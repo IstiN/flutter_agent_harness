@@ -1690,6 +1690,9 @@ final class CliConfig {
         '  shellJobDrainMs: ${headless.shellJobDrainMs}',
       if (headless.shellJobQuietMs != defaultShellJobQuietMs)
         '  shellJobQuietMs: ${headless.shellJobQuietMs}',
+      // The compact-on-exit kill switch (gh-2507) — `false` only; the
+      // default (on) is never written.
+      if (!headless.compactOnExit) '  compactOnExit: false',
     ];
     if (lines.isEmpty) return '';
     return 'headless:\n${lines.join('\n')}\n';
