@@ -349,6 +349,9 @@ export 'model_presets.dart' show bundledCatalogModelIds, knownModelPresets;
 
 part 'provider_flow_helpers.dart';
 part 'provider_commands.dart';
+part 'provider_commands_chatgpt.dart';
+part 'provider_commands_copilot.dart';
+part 'provider_commands_openrouter.dart';
 part 'provider_codemie_sso.dart';
 part 'provider_proxy_gate.dart';
 part 'provider_key_persist.dart';
