@@ -51,6 +51,21 @@
     return stable || versioned;
   }
 
+  // gh-2502: the windows-app twin pick - the daily build-windows leg
+  // attaches the STABLE name (build-windows.yml header); the versioned
+  // twin matcher keeps the resolver working regardless of upload order,
+  // same two-pass pick as the DMGs.
+  function pickWindowsApp(assets) {
+    var stable = null;
+    var versioned = null;
+    for (var j = 0; j < assets.length; j++) {
+      var name = assets[j].name;
+      if (!stable && /^fa-app-windows-x64\.zip$/i.test(name)) stable = assets[j];
+      if (!versioned && /^fa-app-windows-x64-.+\.zip$/i.test(name)) versioned = assets[j];
+    }
+    return stable || versioned;
+  }
+
   // Hint only — both arch links stay visible once resolved (gh-2209 border
   // case). Intel GPUs advertise "Intel …"; Apple Silicon, headless and
   // anything unknown default to arm64 (the majority desktop Mac).
@@ -90,14 +105,44 @@
     } catch (_) { /* private mode — every view resolves live */ }
   }
 
+  function readWindowsCache() {
+    try {
+      var hit = JSON.parse(localStorage.getItem('fa-dl-windows') || 'null');
+      if (!hit || !hit.url || typeof hit.ts !== 'number' ||
+          Date.now() - hit.ts > TTL_MS) {
+        return null;
+      }
+      return hit;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function writeWindowsCache(hit) {
+    try {
+      localStorage.setItem('fa-dl-windows', JSON.stringify(hit));
+    } catch (_) { /* private mode - every view resolves live */ }
+  }
+
   // Newest release that carries any no-sandbox DMG, with per-arch download
   // URLs. The unauthenticated list never contains drafts and is newest-
   // first, so the walk IS the bounded lookback (gh-2209 AC4).
+  // ONE bounded list-releases GET per page view, shared by every wiring
+  // (the 60/h unauth budget: a landing view resolves the macOS DMG AND
+  // the Windows app from the same response).
+  var releasesPromise = null;
+  function releasesList() {
+    if (!releasesPromise) {
+      releasesPromise = fetch(API).then(function (res) {
+        if (!res.ok) throw new Error('releases list HTTP ' + res.status);
+        return res.json();
+      });
+    }
+    return releasesPromise;
+  }
+
   function fetchResolution() {
-    return fetch(API).then(function (res) {
-      if (!res.ok) throw new Error('releases list HTTP ' + res.status);
-      return res.json();
-    }).then(function (releases) {
+      return releasesList().then(function (releases) {
       for (var i = 0; i < releases.length && i < LOOKBACK; i++) {
         if (releases[i].draft) continue;
         var assets = releases[i].assets || [];
@@ -175,9 +220,78 @@
     });
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', wire);
-  } else {
+  // gh-2502: the Windows-app twin of the macOS wiring - resolve the newest
+  // daily-leg portable zip (stable name preferred), swap the button href,
+  // render the version in the subtitle. Same failure doctrine: the
+  // releases PAGE, never a dead end; an API failure keeps the DOM fallback.
+  function fetchWindowsResolution() {
+    return releasesList().then(function (releases) {
+      for (var i = 0; i < releases.length && i < LOOKBACK; i++) {
+        if (releases[i].draft) continue;
+        var asset = pickWindowsApp(releases[i].assets || []);
+        if (asset) {
+          return {
+            url: asset.browser_download_url,
+            version: versionOf(asset.name) || releases[i].tag_name,
+            ts: 0,
+          };
+        }
+      }
+      return null;
+    });
+  }
+
+  function wireWindows() {
+    var btn = document.getElementById('windows-app-download');
+    var sub = document.getElementById('windows-app-dl-sub');
+    var redirect = document.querySelector('[data-fa-dl="windows"]');
+    if (!btn && !redirect) return;
+
+    var cached = readWindowsCache();
+    var live = cached
+      ? Promise.resolve(cached)
+      : fetchWindowsResolution().then(function (res) {
+          if (res) {
+            res.ts = Date.now();
+            writeWindowsCache(res);
+          }
+          return res;
+        });
+
+    live.then(function (res) {
+      if (res && res.url) {
+        if (btn) btn.href = res.url;
+        if (redirect) window.location.replace(res.url);
+        if (sub) {
+          sub.textContent = '';
+          sub.append(res.version + ' \u00b7 x64 portable');
+          sub.hidden = false;
+        }
+      } else {
+        if (redirect) window.location.replace(RELEASES_PAGE);
+        if (sub) {
+          var link = document.createElement('a');
+          link.href = RELEASES_PAGE;
+          link.textContent = 'see releases';
+          sub.textContent = '';
+          sub.append('builds: ', link);
+          sub.hidden = false;
+        }
+      }
+    }).catch(function () {
+      if (redirect) window.location.replace(RELEASES_PAGE);
+    });
+  }
+
+  // gh-2502: wire both platforms (one shared releases GET inside).
+  function wireAll() {
     wire();
+    wireWindows();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', wireAll);
+  } else {
+    wireAll();
   }
 })();

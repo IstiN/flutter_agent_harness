@@ -47,6 +47,19 @@ void main() {
         isNot(contains('[macOS app]($repo/releases/latest)')),
         reason: 'the old releases-page detour must be gone',
       );
+    expect(
+      readme,
+      contains('[Windows app](https://fa1.dev/dl/windows/)'),
+      reason:
+          'the README Windows-app link must use the /dl/windows/ '
+          'redirect (one resolver behavior on both surfaces)',
+    );
+    expect(
+      readme,
+      isNot(contains('[Windows app]($repo/releases/latest)')),
+      reason: 'the app link never ships as a releases-page detour',
+    );
+
     },
   );
 
@@ -56,7 +69,7 @@ void main() {
       final index = read('site/index.html');
       // The shared resolver is loaded (replacing the old releases/latest-only
       // inline fetch — which could never see past the CLI-only Latest).
-      expect(index, contains('<script src="dl.js?v=1" defer></script>'));
+      expect(index, contains('<script src="dl.js?v=2" defer></script>'));
       expect(
         index,
         isNot(contains('api.github.com')),
@@ -78,6 +91,21 @@ void main() {
         index,
         contains('id="macos-dl-sub"'),
         reason: 'the subtitle element the resolver fills must exist',
+    );
+    expect(
+      RegExp(
+        'id="windows-app-download"[^>]*href="$repo/releases/latest"',
+      ).hasMatch(index),
+      isTrue,
+      reason:
+          'the windows app button keeps a guaranteed-resolvable fallback '
+          'href (gh-2194 doctrine: daily-leg assets ride the release page)',
+    );
+    expect(
+      index,
+      contains('id="windows-app-dl-sub"'),
+      reason: 'the subtitle element the windows resolver fills must exist',
+
       );
     },
   );
@@ -114,10 +142,39 @@ void main() {
       );
       expect(
         page,
-        contains('<script src="/dl.js?v=1" defer></script>'),
+        contains('<script src="/dl.js?v=2" defer></script>'),
         reason:
             'the redirect page must load the SAME resolver as the '
             'landing button (AC5: one behavior on both surfaces)',
+      );
+      expect(
+        page,
+        contains('content="noindex"'),
+        reason: 'a redirect utility page stays out of search indexes',
+      );
+      expect(
+        page.contains('flutter_agent_harness/releases/latest'),
+        isTrue,
+        reason: 'the static releases-page link must survive for the no-JS path',
+      );
+    },
+  );
+
+  test(
+    '/dl/windows/ redirect page shares the resolver with a static fallback',
+    () {
+      final page = read('site/dl/windows/index.html');
+      expect(
+        page,
+        contains('data-fa-dl="windows"'),
+        reason: 'the marker dl.js keys the redirect behavior on',
+      );
+      expect(
+        page,
+        contains('<script src="/dl.js?v=2" defer></script>'),
+        reason:
+            'the redirect page must load the SAME resolver as the '
+            'landing button (one behavior on both surfaces)',
       );
       expect(
         page,
@@ -191,6 +248,29 @@ void main() {
       // Arch is a hint only — the other arch's link renders beside the
       // default (gh-2209 border case).
       expect(js, contains('archHint'));
+    // gh-2502: the windows-app wiring shares the SAME bounded fetch and
+    // doctrine - stable name preferred over the versioned twin.
+    expect(
+      js,
+      contains('/^fa-app-windows-x64\\.zip\$/i'),
+      reason: 'windows stable-name matcher',
+    );
+    expect(
+      js,
+      contains('/^fa-app-windows-x64-.+\\.zip\$/i'),
+      reason: 'windows versioned-twin matcher',
+    );
+    expect(
+      js,
+      contains("'fa-dl-windows'"),
+      reason: 'windows cache key under the shared TTL discipline',
+    );
+    expect(
+      js,
+      contains('releasesList()'),
+      reason: 'both wirings consume one shared list-releases GET',
+    );
+
     },
   );
 
