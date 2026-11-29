@@ -362,7 +362,14 @@
   wall-clock ceiling `headless.shellJobDrainMs` (default 30 min; 0 =
   shell-job-scoped kill switch: live shell jobs detach at once while the
   pre-existing subagent drain stays unconditional), then the detach
-  summary applies (gh-1459). The drain wrap-up also raises the
+  summary applies (gh-1459). Armed `schedule_message` timers are
+  deliberately OUTSIDE the drain condition (gh-2496): a far-future timer
+  would pin a factory runner for the whole ceiling, so the run exits and
+  the record delivers on the NEXT run start (records persist and re-arm
+  at boot); the detach summary names the armed timers, `--wait-for-jobs`
+  is the opt-in hold (bounded by `waiting.waitCeilingMinutes`), and the
+  tool text (`scheduleMessageTool`) directs in-run waits to background
+  shell jobs. The drain wrap-up also raises the
   settle→reaction fence: from `_finishHeadlessDrain` on, a job settle (or
   task completion) does bookkeeping only — no reaction run (gh-1589 I2).
   While the drain waits, every `headless.shellJobQuietMs`

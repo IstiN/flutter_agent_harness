@@ -48,7 +48,12 @@ AgentTool scheduleMessageTool(
     description:
         'Send a delayed message to an agent mailbox (your own by default) '
         '— schedule a follow-up task to check on something later. The '
-        'message wakes the recipient when it fires; it survives restarts.',
+        'message wakes the recipient when it fires; it survives restarts. '
+        'In headless runs the process may EXIT before the timer fires — '
+        'delivery then happens on the NEXT run start, not in the same '
+        'run; for an in-run wait use a background shell job instead (bash '
+        'background:true — headless drains those). Never use timers as a '
+        'polling alternative in factory runs.',
     parameters: {
       'type': 'object',
       'properties': {
