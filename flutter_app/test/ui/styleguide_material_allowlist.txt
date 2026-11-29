@@ -41,8 +41,10 @@ lib/ui/screens/oauth_webview_scaffold.dart 1
 lib/ui/screens/onboarding_mockups.dart 35
 lib/ui/screens/onboarding_screen.dart 31
 lib/ui/screens/redaction_section.dart 1
-lib/ui/screens/settings.dart 18
+lib/ui/screens/settings.dart 3
 lib/ui/screens/settings_flows.dart 3
+lib/ui/screens/settings_home_sections.dart 13
+lib/ui/screens/settings_keys_section.dart 2
 lib/ui/screens/settings_navigation.dart 6
 lib/ui/screens/settings_sections.dart 9
 lib/ui/screens/settings_tiles.dart 2
