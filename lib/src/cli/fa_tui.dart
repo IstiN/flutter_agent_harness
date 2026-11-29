@@ -66,6 +66,10 @@ part 'fa_tui_viewport.dart';
 part 'fa_tui_kaomoji.dart';
 part 'fa_tui_busy.dart';
 part 'fa_tui_subagent_board.dart';
+part 'fa_tui_dispatch.dart';
+part 'fa_tui_keys.dart';
+part 'fa_tui_actions.dart';
+part 'fa_tui_render.dart';
 
 // Record type aliases (issue #1997, crap4dart record gates): the update
 // pipeline and the composer/viewport geometry shapes are declared once,
@@ -540,130 +544,6 @@ final class FaTuiModel extends Model {
   /// Whether the E4 degrade hint already printed this session.
   bool _mouseHintShown = false;
 
-  List<String> _formattedStickyRows(int width) {
-    final src = stickyLines;
-    final cached = _stickyFmtRows;
-    final cachedSrc = _stickyFmtSource;
-    if (_stickyFmtWidth == width &&
-        cachedSrc != null &&
-        cachedSrc.length == src.length) {
-      var same = true;
-      for (var i = 0; i < src.length; i++) {
-        if (cachedSrc[i] != src[i]) {
-          same = false;
-          break;
-        }
-      }
-      if (same) return cached;
-    }
-    final md = AnsiMarkdown(width: width);
-    final rows = [for (final line in src) md.formatLine(line)];
-    _stickyFmtSource = List.of(src);
-    _stickyFmtWidth = width;
-    _stickyFmtRows = rows;
-    return rows;
-  }
-
-  /// Whether a turn echo is ARMED to pin: a run streams and an echo
-  /// exists; whether it pins is the frame plan's call — [_framePlanFor]
-  /// dedupes the pin against the painted window (#917). No scroll math.
-  bool get _stickyArmed => busy && stickyLines.isNotEmpty && stickyIndex >= 0;
-
-  /// The first wrapped row just past the pinned echo (rows are counted
-  /// wrapped — earlier lines may wrap — and the echo counts as out of a
-  /// window iff the window top is at or past this row). Served from the
-  /// shared wrap cache, refreshed here when stale. Comparing against the
-  /// RAW [stickyIndex] line instead once pinned a duplicate while the
-  /// message was still visible in the chat.
-  ///
-  /// Returns -1 when the cache holds no row starts (no geometry to dedupe
-  /// against) — callers keep the echo with the transcript then.
-  int _echoEndRow() {
-    _wrappedLines();
-    final starts = _wrapCache.lineStartRows;
-    if (starts.isEmpty) return -1;
-    final echoEndLine = (stickyIndex + stickyEchoLineCount).clamp(
-      0,
-      starts.length - 1,
-    );
-    return starts[echoEndLine];
-  }
-
-  /// The visible window of menu items (start inclusive, end exclusive).
-  MenuWindow _menuWindow() {
-    // Issue #706: the window must fit the glass. The classic fixed
-    // 6-row window plus its title/hint/footer chrome could exceed a
-    // short terminal; the frame then overran and the hard glass guard
-    // cropped the menu's TOP — the title and first items became
-    // selectable-but-invisible while the '↑ more' hint below stayed
-    // painted (list top unreachable). The cap starts from the classic
-    // reserve (progress indicator + frame rules + status = 4, one input
-    // row, the menu title, both scroll hints, the models-picker footer)
-    // and then shrinks until the rows the window will ACTUALLY render —
-    // counted by the same [_menuLines] math [_menuReservedLines] uses —
-    // fit under the 5 fixed chrome rows: a fixed reserve cannot know
-    // the group-header rows the slash menu interleaves (#275), and
-    // ignoring them let grouped menus reopen the top-crop. Floor 1
-    // keeps even a degenerate terminal functional (E3).
-    var maxVisible = (termHeight - 9).clamp(1, 6);
-    while (maxVisible > 1) {
-      final (start, end) = _windowFor(maxVisible);
-      if (5 + _menuLines(start, end) <= termHeight) break;
-      maxVisible--;
-    }
-    return _windowFor(maxVisible);
-  }
-
-  /// The item window a [maxVisible]-row cap would show (the pure half
-  /// of [_menuWindow]; the cap loop re-evaluates it as it shrinks).
-  MenuWindow _windowFor(int maxVisible) {
-    var start = 0;
-    if (menuItems.length > maxVisible) {
-      start = (menuSelected - (maxVisible ~/ 2)).clamp(
-        0,
-        menuItems.length - maxVisible,
-      );
-    }
-    final end = menuItems.length < start + maxVisible
-        ? menuItems.length
-        : start + maxVisible;
-    return (start, end);
-  }
-
-  /// Exact number of lines the open menu occupies in the view (including
-  /// the models-table footer hint row when a models-family picker is open).
-  int get _menuReservedLines {
-    if (!menuOpen || menuItems.isEmpty) return 0;
-    final (start, end) = _menuWindow();
-    return _menuLines(start, end);
-  }
-
-  /// Lines the window `[start, end)` renders: title + items + group
-  /// headers + '↑/↓ more' hints + the models-picker footer. The cap in
-  /// [_menuWindow] and the frame-height budget both pay THIS number, so
-  /// a window that fits the budget here cannot overrun the glass.
-  int _menuLines(int start, int end) {
-    var lines = 1 + (end - start); // title + items
-    lines += _groupHeadersIn(start, end); // section headers
-    if (start > 0) lines++; // '↑ more'
-    if (end < menuItems.length) lines++; // '↓ more'
-    if (_modelPickerFamilyOpen) lines++; // footer hint
-    return lines;
-  }
-
-  /// Group-header rows the visible window renders (one per group change,
-  /// issue #275) — the height math and the renderer must agree.
-  int _groupHeadersIn(int start, int end) {
-    var count = 0;
-    var last = '';
-    for (var i = start; i < end; i++) {
-      final group = menuItems[i].group;
-      if (group.isNotEmpty && group != last) count++;
-      last = group;
-    }
-    return count;
-  }
-
   FaTuiModel copyWith({
     TuiPromptState? prompt,
     bool clearPrompt = false,
@@ -816,20 +696,6 @@ final class FaTuiModel extends Model {
   Cmd? init() =>
       forceSyncUpdates ? () => ModeReportMsg(mode: 2026, value: 1) : null;
 
-  /// Arms the one-shot minute-boundary repaint for the scheduled-follow-ups
-  /// countdown (issue #213, fix option A): the ETA renders in whole minutes
-  /// (`ScheduledMessageQueue.formatDelay`), so waking at the next wall-clock
-  /// minute boundary is exact — no sub-minute waste, no timers while nothing
-  /// is scheduled, and the "due now" flip appears within a minute.
-  Cmd _scheduleScheduledTick() {
-    final nowMs = nowFn().millisecondsSinceEpoch;
-    final delayMs = 60000 - (nowMs % 60000);
-    return () async {
-      await Future<void>.delayed(Duration(milliseconds: delayMs));
-      return const ScheduledTickMsg();
-    };
-  }
-
   @override
   (Model, Cmd?) update(Msg msg) {
     // Activity heartbeat for the busy row: any real message while busy
@@ -844,65 +710,6 @@ final class FaTuiModel extends Model {
         ? copyWith(busyLastEventMs: DateTime.now().millisecondsSinceEpoch)
         : this;
     return self._updateWithHeartbeat(msg);
-  }
-
-  /// Scheduled/waiting dispatch group ([_updateWithHeartbeat] prefix):
-  /// host-pushed count/ETA updates, the minute-boundary tick, the job
-  /// board and the waiting row. Returns `null` when [msg] belongs to a
-  /// later group.
-  UiUpdate? _updateScheduled(Msg msg) {
-    if (msg is ScheduledStatusMsg) return _handleScheduledStatus(msg);
-    if (msg is ScheduledTickMsg) return _handleScheduledTick();
-    if (msg is JobBoardMsg) return _handleJobBoard(msg);
-    if (msg is SubagentBoardMsg) return _handleSubagentBoard(msg);
-    if (msg is WaitingStatusMsg) return _handleWaitingStatus(msg);
-    return null;
-  }
-
-  /// The scheduled follow-ups indicator is a host push for the count/ETA;
-  /// while a countdown is showing the model also arms a one-shot
-  /// minute-boundary tick (issue #213) so the idle "next in Nm" keeps
-  /// ticking — [scheduledTickPending] caps the chain at one timer.
-  UiUpdate _handleScheduledStatus(ScheduledStatusMsg msg) {
-    final next = copyWith(
-      scheduledCount: msg.count,
-      scheduledNextDueMs: msg.nextDueMs ?? -1,
-    );
-    if (next.scheduledCount > 0 &&
-        next.scheduledNextDueMs >= 0 &&
-        !scheduledTickPending) {
-      return (
-        next.copyWith(scheduledTickPending: true),
-        _scheduleScheduledTick(),
-      );
-    }
-    return (next, null);
-  }
-
-  /// The background-job board's live region (issue #429): the host pushes
-  /// pre-rendered lines; an empty list hides the region.
-  UiUpdate _handleJobBoard(JobBoardMsg msg) =>
-      (copyWith(jobBoardLines: msg.lines), null);
-
-  /// True while any countdown is on screen (issue #115 scheduled row, and
-  /// the waiting row's timer countdown — issue #450): the shared
-  /// minute-boundary tick chain repaints both.
-  bool get _hasCountdown =>
-      (scheduledCount > 0 && scheduledNextDueMs >= 0) ||
-      waitingTimers.isNotEmpty;
-
-  /// The minute-boundary countdown tick fired (issue #213): the row
-  /// recomputes from [nowFn] at render time, so the repaint alone refreshes
-  /// the ETA; re-arm while there is still a countdown to show ([_hasCountdown]).
-  UiUpdate _handleScheduledTick() {
-    final next = copyWith(scheduledTickPending: false);
-    if (!next._hasCountdown) {
-      return (next, null);
-    }
-    return (
-      next.copyWith(scheduledTickPending: true),
-      _scheduleScheduledTick(),
-    );
   }
 
   UiUpdate _handleOutputMsg(OutputMsg msg) {
@@ -948,177 +755,12 @@ final class FaTuiModel extends Model {
   /// The diagnostic log names the last armer.
   static const busyWatchdogMs = 10 * 60 * 1000;
 
-  UiUpdate _handleDrainQueue(DrainQueueMsg msg) {
-    // The host drains queued messages as separate turns after the run
-    // settles; echo them into the history as they are handed out. Flush
-    // order is queue order (AC2).
-    final queued = queue;
-    msg.completer.complete([for (final m in queued) m.text]);
-    if (queued.isEmpty) return (this, null);
-    var lines = outputLines;
-    var echoCut = 0;
-    for (final message in queued) {
-      final (appended, cut) = _echoAppend(lines, message.text);
-      lines = appended;
-      echoCut += cut;
-    }
-    final cleared = copyWith(
-      queue: const [],
-      outputLines: lines,
-      // Echo-time head trims shift every anchored index (#827 review): the
-      // sticky pin from the running turn survives the drain. The boot
-      // anchor dissolves either way.
-      stickyIndex: _stickyShiftedBy(echoCut),
-      bootAnchorLine: 0,
-    );
-    final next = cleared.copyWith(
-      scrollOffset: cleared._followAnchor(cleared._wrappedLines()),
-      follow: const FollowMode.live(),
-      heldAnchorLine: -1,
-    );
-    return (next, null);
-  }
-
-  /// Picker dispatch: atomic open + the gh-1049 reveal hook (extracted so
-  /// `_updateAfterExitCheck` stays under the CRAP complexity threshold).
-  UiUpdate? _handlePickerMsg(Msg msg) {
-    if (msg is OpenPickerMsg) return _handleOpenPicker(msg);
-    if (msg is _RevealPickerRowsMsg) return _handleRevealPickerRows();
-    return null;
-  }
-
-  UiUpdate _handleClearQueue() {
-    if (queue.isEmpty) return (this, null);
-    return (copyWith(queue: const []), null);
-  }
-
-  /// Test seam: drives the composer prefill (`/skills` menu →
-  /// `sendInputText`) into the model without a running program, so the
-  /// message branch is exercisable headlessly.
-  @visibleForTesting
-  FaTuiModel setInputTextForTest(String text) {
-    final (model, _) = update(_SetInputTextMsg(text));
-    return model as FaTuiModel;
-  }
-
-  UiUpdate _updateAfterExitCheck(Msg msg) {
-    if (msg is _ModelsRefreshMsg) return _handleModelsRefresh();
-    if (msg is _ThemeChangedMsg) return _handleThemeChanged();
-    if (msg is _OpenModelMenuMsg) return _handleOpenModelMenu();
-    if (_handlePickerMsg(msg) case final picker?) return picker;
-    if (_handleHostStateMsg(msg) case final host?) return host;
-    if (msg is _QuitRequestedMsg) return (this, () => quit());
-    if (msg is ThemeSwappedMsg) return _handleThemeSwapped();
-    if (msg is PasteboardResultMsg) return _handlePasteboardResult(msg);
-    return _handleTerminalMsg(msg);
-  }
-
-  /// Terminal events: resizes, mouse wheel scrolling, pastes, keys.
-  /// Mouse and pastes route through the double-press window too (issue
-  /// #830 review): the contract says "any other key/input", and a paste
-  /// between two presses must never turn press 2 into an exit.
-  UiUpdate _handleTerminalMsg(Msg msg) {
-    if (msg is WindowSizeMsg) return _handleWindowSize(msg);
-    if (msg is MouseClickMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseClick(msg));
-    }
-    if (msg is MouseMotionMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseMotion(msg));
-    }
-    if (msg is MouseReleaseMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseRelease(msg));
-    }
-    if (msg is MouseWheelMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseWheel(msg));
-    }
-    if (msg is PasteMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handlePaste(msg));
-    }
-    if (msg is PromptClipboardTextMsg) {
-      return _handlePromptClipboardText(msg);
-    }
-    return _handleKeyMsg(msg);
-  }
-
-  /// Key events: runes split, then every key through the mode-aware clusters.
-  UiUpdate _handleKeyMsg(Msg msg) {
-    // dart_tui's input decoder groups up to 4 ASCII bytes into a single rune,
-    // and the cursor would advance by 1 instead of the inserted text length.
-    // Split multi-character runes into individual key events so pasting plain
-    // text (or fast typing) does not scramble the input.
-    if (msg is KeyPressMsg &&
-        msg.keyEvent.code == KeyCode.rune &&
-        msg.keyEvent.text.length > 1) {
-      return _withFreshCtrlCWindow(msg, () => _handleMultiCharRunes(msg));
-    }
-
-    if (msg is KeyMsg) {
-      return _withFreshCtrlCWindow(
-        msg,
-        () => _handleKey(msg),
-        keepWindow: msg.key == 'ctrl+c',
-      );
-    }
-    return (this, null);
-  }
-
-  UiUpdate _handleModelsRefresh() {
-    // Only refresh while the model picker is actually open — the message
-    // also arrives when the slash menu (or no menu) is up and must not
-    // clobber its items.
-    if (_modelPickerOpen) return _refreshedModelMenu();
-    return (this, null);
-  }
-
-  /// Theme switched (issue #279): drop rendered-color caches and repaint.
-  /// The wrap cache holds text geometry only (colors apply at emit time),
-  /// so invalidation is a cache reset plus a redraw on the next frame
-  /// boundary — never a torn frame (E1).
-  UiUpdate _handleThemeChanged() {
-    final copy = copyWith(menuSelected: menuSelected);
-    copy._wrapCache = _WrapCache();
-    // The sticky echo caches formatted rows keyed on width+content —
-    // both unchanged by a theme switch — so drop it explicitly or the
-    // pinned lines keep the old palette until the next submit.
-    copy._stickyFmtSource = null;
-    return (copy, null);
-  }
-
   /// Test seam: the private [_ThemeChangedMsg] (tests drive the model
   /// update loop directly and cannot name the class).
   static Msg themeChangedMsgForTest() => _ThemeChangedMsg();
 
   /// Whether the open menu is the model picker (not the slash menu).
   bool get _modelPickerOpen => menuOpen && menuModelMode;
-
-  /// Rebuilds the open model picker's items, keeping the selection in
-  /// bounds.
-  UiUpdate _refreshedModelMenu() {
-    final items = callbacks.buildModelMenu(modelFilter, termWidth);
-    final selected = items.isEmpty
-        ? 0
-        : menuSelected.clamp(0, items.length - 1);
-    return (copyWith(menuItems: items, menuSelected: selected), null);
-  }
-
-  UiUpdate _handleOpenModelMenu() {
-    final items = callbacks.buildModelMenu('', termWidth);
-    return (
-      copyWith(
-        menuOpen: true,
-        menuModelMode: true,
-        modelFilter: '',
-        menuItems: items,
-        // The models picker rebuilds via buildModelMenu — the generic
-        // pickers' local-filter base does not apply here.
-        menuAllItems: const [],
-        menuSelected: 0,
-        pickerId: 'models',
-        pickerTitle: '',
-      ),
-      null,
-    );
-  }
 
   /// gh-1049 test hook: per-row reveal delay for the generic picker, read
   /// from `FA_TUI_PICKER_REVEAL_MS`. 0/unset = the production atomic open.
@@ -1140,27 +782,6 @@ final class FaTuiModel extends Model {
   /// the production random pick.
   @visibleForTesting
   static int? kaomojiFacePinOverride;
-
-  UiUpdate _handleOpenPicker(OpenPickerMsg msg) {
-    final reveal = _pickerRevealOpen(msg);
-    if (reveal != null) return reveal;
-    return (
-      copyWith(
-        menuOpen: true,
-        menuModelMode: true,
-        modelFilter: '',
-        menuItems: msg.items,
-        menuAllItems: msg.items,
-        menuSelected: msg.initialIndex.clamp(
-          0,
-          msg.items.isEmpty ? 0 : msg.items.length - 1,
-        ),
-        pickerId: msg.pickerId,
-        pickerTitle: msg.title,
-      ),
-      null,
-    );
-  }
 
   /// The progressive-reveal open (gh-1049 test hook), or null when the
   /// hook is off (the production atomic open above) or the picker has a
@@ -1190,31 +811,6 @@ final class FaTuiModel extends Model {
     );
   }
 
-  Cmd _schedulePickerReveal(int delayMs) {
-    return () async {
-      await Future<void>.delayed(Duration(milliseconds: delayMs));
-      return const _RevealPickerRowsMsg();
-    };
-  }
-
-  /// Reveals the next picker row; re-arms while rows remain. A close, a
-  /// full reveal, or an ACTIVE TYPE-TO-FILTER stops the chain: the filter
-  /// owns [menuItems] (the rows are the filtered set) and the leg must
-  /// never clobber it with an unfiltered prefix (a reveal landing on a
-  /// closed picker is a no-op — the menu keys rebuilt/cleared [menuItems]
-  /// in between).
-  UiUpdate _handleRevealPickerRows() {
-    final all = menuAllItems;
-    if (!menuOpen || modelFilter.isNotEmpty || menuItems.length >= all.length) {
-      return (this, null);
-    }
-    final revealed = (menuItems.length + 1).clamp(0, all.length);
-    final model = copyWith(menuItems: all.take(revealed).toList());
-    // The row set is complete after this leg — nothing left to schedule.
-    if (revealed >= all.length) return (model, null);
-    return (model, _pickerRevealNextCmd());
-  }
-
   /// The next reveal leg, or null when the hook switched off mid-run
   /// (row-set completeness is the caller's check).
   Cmd? _pickerRevealNextCmd() {
@@ -1223,417 +819,9 @@ final class FaTuiModel extends Model {
     return _schedulePickerReveal(revealMs);
   }
 
-  UiUpdate _handleMultiCharRunes(KeyPressMsg msg) {
-    Model current = this;
-    Cmd? lastCmd;
-    for (final ch in msg.keyEvent.text.split('')) {
-      final (next, cmd) = current.update(
-        KeyPressMsg(TeaKey(code: KeyCode.rune, text: ch)),
-      );
-      current = next;
-      if (cmd != null) lastCmd = cmd;
-    }
-    return (current, lastCmd);
-  }
-
-  UiUpdate _handleKey(KeyMsg msg) {
-    // Hub overlay: a full-screen modal owns every key while open (before
-    // prompt/menu so the overlay is not shortcut through those zones).
-    if (hub != null) return _handleHubKey(msg);
-
-    // Prompt mode: route keys to the interactive prompt zone.
-    if (prompt != null) return _handlePromptKey(msg);
-
-    // Picker mode: arrows navigate, enter/tab select, esc closes.
-    if (menuOpen && menuModelMode) return _handlePickerKey(msg);
-
-    // Slash/menu mode: arrows navigate, enter/tab accept, esc closes, and
-    // typing keeps editing so `/models` can be typed in full. Path
-    // overlays (@token / !word) are passive — Tab accepts, Enter keeps
-    // submitting (issue #275 review).
-    if (menuOpen) {
-      if (menuTokenStart > 0) {
-        final pathKey = _handlePathMenuKey(msg);
-        if (pathKey != null) return pathKey;
-      } else {
-        return _handleSlashMenuKey(msg);
-      }
-    }
-
-    // Normal input editing.
-    return _handleControlKey(msg) ??
-        _handleJumpLiveKey(msg) ??
-        _handleScrollKey(msg) ??
-        _handleCursorNavKey(msg) ??
-        _handleEditKey(msg);
-  }
-
-  /// Normal-mode control keys (submit/steer/newline/interrupt/abort); null
-  /// when the key belongs to another cluster.
-  UiUpdate? _handleControlKey(KeyMsg msg) {
-    return _handlePasteImageKey(msg) ??
-        _handleSubmitKeys(msg) ??
-        _handleQueueKeys(msg) ??
-        _handleInterruptKeys(msg);
-  }
-
-  /// Normal-mode submit keys (enter/ctrl+s) and the newline-insertion
-  /// fallbacks (ctrl+o/ctrl+j); null when the key belongs to another cluster.
-  UiUpdate? _handleSubmitKeys(KeyMsg msg) {
-    switch (msg.key) {
-      case 'enter':
-        return _handleEnterKey();
-      case 'ctrl+s':
-        if (busy) {
-          // Marks the pending input as a steering row (AC2 badge has a
-          // production producer), then steers the whole queue — the
-          // steered payload is unchanged.
-          final pending = inputText.trim();
-          var model = this;
-          if (pending.isNotEmpty) {
-            final (enqueued, _) = model._enqueue(pending, steer: true);
-            model = enqueued;
-          }
-          return model._steerAll(includePending: false);
-        }
-        // Ctrl+S always submits, regardless of terminal Shift+Enter support.
-        final text = inputText.trim();
-        if (text.isEmpty) return (this, null);
-        return _submit(text);
-      case 'ctrl+o':
-      case 'ctrl+j':
-      case 'shift+enter':
-      case 'alt+enter':
-        // Fallback newline insertion (modifyOtherKeys Shift+Enter is mapped
-        // to Ctrl+O by the input preprocessor on supporting terminals;
-        // kitty-protocol terminals deliver Shift+Enter as a literal
-        // 'shift+enter' keystroke — it used to fall through and die as a
-        // no-op; legacy terminals without kitty/modifyOtherKeys send the
-        // ESC CR encoding, which decodes as 'alt+enter').
-        return _insertNewlineAtCursor();
-      default:
-        return null;
-    }
-  }
-
   /// ONE implementation of a ctrl+c press for every key path (normal mode
   /// and the hub overlay — issue #830) lives in fa_tui_interrupt.dart, as
   /// do the other double-press members.
-
-  /// Queue-row keys while a run streams: ctrl+x deletes the last queued
-  /// row (issue #275 AC2). Idle ctrl+x is NOT handled here — it stays an
-  /// unhandled combo that must never insert its letter.
-  UiUpdate? _handleQueueKeys(KeyMsg msg) {
-    if (msg.key != 'ctrl+x') return null;
-    if (!busy || queue.isEmpty) return (this, null);
-    return (copyWith(queue: queue.sublist(0, queue.length - 1)), null);
-  }
-
-  /// Normal-mode Enter: submit, queue while busy, or Shift+Enter newline.
-  UiUpdate _handleEnterKey() {
-    // Enter submits; Shift+Enter inserts a newline. Terminals that do not
-    // distinguish Shift+Enter in the input stream use the host modifier
-    // check (Core Graphics on macOS, session-gated — issue #355).
-    if (callbacks.isShiftPressed?.call() ?? false) {
-      return _insertNewlineAtCursor();
-    }
-    final line = inputText.trim();
-    // Empty submits are NOT dropped: guided flows (custom provider
-    // setup) use "empty = keep the default" answers, and the host's
-    // line handler ignores stray empties outside a pending prompt.
-    if (busy &&
-        line.isNotEmpty &&
-        !line.startsWith('/') &&
-        !line.startsWith('!')) {
-      // While a run streams, plain messages queue up (kimi-cli); slash
-      // and bang commands execute immediately via the normal path.
-      return _enqueue(line);
-    }
-    return _submit(line);
-  }
-
-  /// Normal-mode history scroll keys; null when the key belongs to another
-  /// cluster.
-  UiUpdate? _handleScrollKey(KeyMsg msg) {
-    return _handleArrowScrollKey(msg) ?? _handlePageScrollKey(msg);
-  }
-
-  /// The ↑ arm of the arrow scroll cluster. Browsing: step to the older
-  /// entry (stop at the oldest). With an empty input ↑ first pops the
-  /// message queue, then browses the submitted-message history, else
-  /// nudges the viewport up one row.
-  UiUpdate _handleArrowScrollUp() {
-    if (historyIndex != -1) {
-      if (historyIndex > 0) {
-        final index = historyIndex - 1;
-        final entry = inputHistory[index];
-        return (
-          copyWith(historyIndex: index, inputText: entry, cursor: entry.length),
-          null,
-        );
-      }
-      return (this, null);
-    }
-    if (inputText.isEmpty) {
-      // With a non-empty queue, ↑ pops the last queued message back into
-      // the input for editing (kimi-cli).
-      if (queue.isNotEmpty) {
-        final popped = queue.last;
-        return (
-          copyWith(
-            queue: queue.sublist(0, queue.length - 1),
-            inputText: popped.text,
-            cursor: popped.text.length,
-          ),
-          null,
-        );
-      }
-      // Then the submitted-message history.
-      if (inputHistory.isNotEmpty) {
-        final index = inputHistory.length - 1;
-        final entry = inputHistory[index];
-        return (
-          copyWith(
-            historyIndex: index,
-            historyDraft: '',
-            inputText: entry,
-            cursor: entry.length,
-          ),
-          null,
-        );
-      }
-      return (_scrolledTo(scrollOffset - 1), null);
-    }
-    return (this, null);
-  }
-
-  /// Normal-mode arrow scroll keys (↑/↓); null when the key belongs to
-  /// another cluster. With an empty input ↑ first pops the message queue,
-  /// then browses the submitted-message history; ↓ walks it back.
-  /// Viewport scrolling lives on PgUp/PgDn (and the wheel when captured).
-  UiUpdate? _handleArrowScrollKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'up':
-        return _handleArrowScrollUp();
-      case 'down':
-        // Browsing: step to the newer entry; past the newest restores the
-        // (empty) draft.
-        if (historyIndex != -1) {
-          if (historyIndex < inputHistory.length - 1) {
-            final index = historyIndex + 1;
-            final entry = inputHistory[index];
-            return (
-              copyWith(
-                historyIndex: index,
-                inputText: entry,
-                cursor: entry.length,
-              ),
-              null,
-            );
-          }
-          final draft = historyDraft ?? '';
-          return (
-            copyWith(
-              historyIndex: -1,
-              historyDraft: null,
-              inputText: draft,
-              cursor: draft.length,
-            ),
-            null,
-          );
-        }
-        if (inputText.isEmpty) {
-          return (_scrolledTo(scrollOffset + 1), null);
-        }
-        return (this, null);
-      default:
-        return null;
-    }
-  }
-
-  /// Normal-mode page scroll keys (pgup/pgdown); null when the key belongs
-  /// to another cluster. gh-1439: PgUp parks beyond the near-bottom band
-  /// (disengages); PgDn re-engages when it lands inside the band (past
-  /// the newest content).
-  UiUpdate? _handlePageScrollKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'pgup':
-        return (
-          _scrolledTo(scrollOffset - _viewportHeight, pageGesture: true),
-          null,
-        );
-      case 'pgdown':
-        return (
-          _scrolledTo(scrollOffset + _viewportHeight, pageGesture: true),
-          null,
-        );
-      default:
-        return null;
-    }
-  }
-
-  /// gh-1439 re-engage key: End jumps to live when the composer is empty
-  /// (one action, count flushed). With composer text End stays the caret
-  /// key — the cluster below owns it.
-  UiUpdate? _handleJumpLiveKey(KeyMsg msg) {
-    if (msg.key != 'end' || inputText.isNotEmpty) return null;
-    return (_jumpToLive(), null);
-  }
-
-  /// Normal-mode cursor motion keys; null when the key belongs to another
-  /// cluster.
-  UiUpdate? _handleCursorNavKey(KeyMsg msg) {
-    final result =
-        _handleLeftRightKey(msg) ??
-        _handleWordNavKey(msg) ??
-        _handleHomeEndKey(msg);
-    if (result == null) return null;
-    // The completion token is cursor-anchored: motion re-evaluates the
-    // overlay (issue #275) — moving off a token closes it, moving onto
-    // one opens it.
-    final (navModel, navCmd) = result;
-    return (_updateMenuForInput(navModel as FaTuiModel), navCmd);
-  }
-
-  /// Normal-mode left/right arrow keys; null when the key belongs to
-  /// another cluster.
-  UiUpdate? _handleLeftRightKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'left':
-        return (copyWith(cursor: cursor > 0 ? cursor - 1 : 0), null);
-      case 'right':
-        return (
-          copyWith(cursor: cursor < inputText.length ? cursor + 1 : cursor),
-          null,
-        );
-      default:
-        return null;
-    }
-  }
-
-  /// Normal-mode word-motion keys; null when the key belongs to another
-  /// cluster. Word motion like pi's editor: alt+left/right jump by words.
-  UiUpdate? _handleWordNavKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'alt+left':
-        return (copyWith(cursor: _wordStartBefore(inputText, cursor)), null);
-      case 'alt+right':
-        return (copyWith(cursor: _wordEndAfter(inputText, cursor)), null);
-      default:
-        return null;
-    }
-  }
-
-  /// Normal-mode home/end keys; null when the key belongs to another
-  /// cluster.
-  UiUpdate? _handleHomeEndKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'home':
-      case 'ctrl+a': // readline — also what macOS Cmd+Left sends (^A)
-        return (copyWith(cursor: 0), null);
-      case 'end':
-      case 'ctrl+e': // readline — macOS Cmd+Right (^E)
-        return (copyWith(cursor: inputText.length), null);
-      default:
-        return null;
-    }
-  }
-
-  /// Normal-mode text-editing keys (deletion and character insert); catches
-  /// every key the other clusters did not claim.
-  UiUpdate _handleEditKey(KeyMsg msg) {
-    final result =
-        _handleBackspaceKey(msg) ??
-        _handleKillKey(msg) ??
-        _handleReadlineKey(msg) ??
-        _handleDeleteKey(msg) ??
-        _handleCharInsertKey(msg);
-    // Any real edit exits history browsing (the recalled entry becomes the
-    // new draft).
-    if (historyIndex == -1) return result;
-    final (model, cmd) = result;
-    return (
-      (model as FaTuiModel).copyWith(historyIndex: -1, historyDraft: null),
-      cmd,
-    );
-  }
-
-  /// Normal-mode backspace; null when the key belongs to another cluster.
-  UiUpdate? _handleBackspaceKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'backspace':
-        if (cursor == 0 || inputText.isEmpty) return (this, null);
-        return (
-          _updateMenuForInput(copyWith(editor: editor.backspace())),
-          null,
-        );
-      default:
-        return null;
-    }
-  }
-
-  /// Normal-mode kill keys on the editor's kill-ring (issue #275): ctrl+u
-  /// kills back to the line start, ctrl+w the word before the cursor.
-  /// Null when the key belongs to another cluster.
-  UiUpdate? _handleKillKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'ctrl+u':
-        // Kill from the cursor back to the start of the line (readline's
-        // unix-line-discard — also what most terminals send for Cmd+Backspace).
-        if (cursor == 0) return (this, null);
-        return (
-          _updateMenuForInput(copyWith(editor: editor.killToLineStart())),
-          null,
-        );
-      case 'ctrl+w':
-        if (cursor == 0) return (this, null);
-        return (
-          _updateMenuForInput(copyWith(editor: editor.killWordBefore())),
-          null,
-        );
-      default:
-        return null;
-    }
-  }
-
-  /// Readline single-key editing beyond kills (issue #275): ctrl+k kill to
-  /// line end, ctrl+y yank (consecutive ctrl+y walks the ring older),
-  /// ctrl+t transpose, ctrl+z grouped undo. Null when unclaimed.
-  UiUpdate? _handleReadlineKey(KeyMsg msg) {
-    final TuiLineEditor edited;
-    switch (msg.key) {
-      case 'ctrl+k':
-        if (cursor >= inputText.length) return (this, null);
-        edited = editor.killToLineEnd();
-      case 'ctrl+y':
-        if (!editor.canYank) return (this, null);
-        edited = editor.lastActionWasYank ? editor.yankOlder() : editor.yank();
-      case 'ctrl+t':
-        edited = editor.transpose();
-        if (identical(edited, editor)) return (this, null);
-      case 'ctrl+z':
-        if (!editor.canUndo) return (this, null);
-        edited = editor.undo();
-      default:
-        return null;
-    }
-    return (_updateMenuForInput(copyWith(editor: edited)), null);
-  }
-
-  /// Normal-mode forward delete; null when the key belongs to another
-  /// cluster.
-  UiUpdate? _handleDeleteKey(KeyMsg msg) {
-    switch (msg.key) {
-      case 'delete':
-        if (cursor >= inputText.length) return (this, null);
-        return (
-          _updateMenuForInput(copyWith(editor: editor.deleteForward())),
-          null,
-        );
-      default:
-        return null;
-    }
-  }
 
   /// Whether [keystroke] carries a command modifier (ctrl/alt/meta/hyper/
   /// super). The dart_tui decoder puts the BASE LETTER into `text` for
@@ -1661,72 +849,6 @@ final class FaTuiModel extends Model {
     return (this, null);
   }
 
-  /// Prompt-mode key routing: forwards the key to [handleTuiPromptKey] and
-  /// resolves the host completer when it produces an answer (closing the
-  /// prompt zone and handing control back to normal input).
-  UiUpdate _handlePromptKey(KeyMsg msg) {
-    // Ctrl+V inside a prompt sheet (provider key, secret, ask): the sheet owns
-    // typed input, so the terminal's paste gesture never reaches the composer's
-    // bracketed-paste path — and this key used to be a silent no-op, which read
-    // as "the token cannot be pasted here". Read the clipboard's TEXT and feed
-    // the sheet the same PromptPaste a terminal paste produces (masked in a
-    // secret field, CRLF-normalised). Without a wired reader the old no-op is
-    // preserved, so web/headless hosts keep behaving exactly as before.
-    if (msg.key == 'ctrl+v') {
-      final reader = callbacks.readClipboardText;
-      if (reader == null || prompt == null) return (this, null);
-      // The terminal's bracketed paste of this same gesture already landed (or
-      // the clipboard read is still in flight): one gesture, one insertion.
-      if (_pasteboardProbeInFlight()) return (this, null);
-      final armed = copyWith();
-      final gestureMs = nowFn().millisecondsSinceEpoch;
-      armed._pasteboardProbeFiredAtMs = gestureMs;
-      return (
-        armed,
-        () async => PromptClipboardTextMsg(await reader(), gestureMs),
-      );
-    }
-    final key = _promptKeyFromMsg(msg);
-    if (key == null) return (this, null);
-    final (state: next, resolved: answer) = handleTuiPromptKey(prompt!, key);
-    if (answer != null) {
-      _promptCompleter?.complete(answer);
-      _promptCompleter = null;
-      return (copyWith(clearPrompt: true), null);
-    }
-    return (copyWith(prompt: next), null);
-  }
-
-  /// Re-shapes a dart_tui [KeyMsg] into a transport-neutral [PromptKey] for
-  /// the pure-Dart prompt handler.
-  PromptKey? _promptKeyFromMsg(KeyMsg msg) {
-    return switch (msg.key) {
-      // dart_tui maps CR to 'enter' and LF to 'ctrl+j' — both mean Enter.
-      // A kitty-protocol Shift+Enter arrives as 'shift+enter' and still
-      // means confirm inside a prompt. ctrl+c is NOT mapped here: it stays
-      // the global interrupt/quit key.
-      'enter' ||
-      'ctrl+j' ||
-      'shift+enter' ||
-      'alt+enter' => const PromptEnter(),
-      'ctrl+r' => const PromptCtrlR(),
-      'ctrl+u' => const PromptCtrlU(),
-      'esc' => const PromptEscape(),
-      'tab' => const PromptTab(),
-      'backspace' => const PromptBackspace(),
-      _ => _promptNavKey(msg) ?? _promptChar(msg),
-    };
-  }
-
-  /// The arrow-key subset of the prompt keys.
-  PromptKey? _promptNavKey(KeyMsg msg) => switch (msg.key) {
-    'up' => const PromptArrowUp(),
-    'down' => const PromptArrowDown(),
-    'left' => const PromptArrowLeft(),
-    'right' => const PromptArrowRight(),
-    _ => null,
-  };
-
   /// A printable character keystroke, unless it is a command chord.
   PromptKey? _promptChar(KeyMsg msg) =>
       !_isCommandKeystroke(msg.key) && msg.keyEvent.text.length == 1
@@ -1734,10 +856,6 @@ final class FaTuiModel extends Model {
       : null;
 
   static bool _isWordBreak(String ch) => ch == ' ' || ch == '\n' || ch == '\t';
-
-  FaTuiUpdate _insertNewlineAtCursor() {
-    return (copyWith(editor: editor.insert('\n')), null);
-  }
 
   /// The user-message echo: a dim full-width rule above backgrounded input
   /// lines (background stored UNPADDED — the view-time formatter pads it to
@@ -1848,12 +966,6 @@ final class FaTuiModel extends Model {
     );
   }
 
-  /// The host-submit command both submit shapes end with.
-  Cmd _submitCmd(String text, List<TuiImageAttachment> images) => () async {
-    await callbacks.onSubmit(text, images: images);
-    return null;
-  };
-
   /// The pinned echo for long answers (Copilot-style) and its echo-line
   /// count: the first input line, truncated to the width with an ellipsis
   /// marking any remainder — a multi-line message or one simply longer
@@ -1889,27 +1001,6 @@ final class FaTuiModel extends Model {
     }
     final next = [...history, text];
     return next.length > 100 ? next.sublist(next.length - 100) : next;
-  }
-
-  /// Busy-mode Enter: queues the message (kimi-cli semantics — it is run as
-  /// a separate turn after the current one settles). Slash/bang commands go
-  /// through the normal submit path since they execute instantly.
-  /// [steer] marks the row as a steering interrupt (ctrl+s later flushes
-  /// the whole queue through the steering path); it renders badged.
-  FaTuiUpdate _enqueue(String text, {bool steer = false}) {
-    return (
-      copyWith(
-        inputText: '',
-        cursor: 0,
-        menuOpen: false,
-        menuTokenStart: -1,
-        queue: [
-          ...queue,
-          QueuedMessage(text, steer: steer),
-        ],
-      ),
-      null,
-    );
   }
 
   /// Busy-mode Ctrl+S: steers the queue into the running agent (each
@@ -2000,9 +1091,6 @@ final class FaTuiModel extends Model {
     }
     return i;
   }
-
-  FaTuiModel _updateMenuForInput(FaTuiModel model) =>
-      updateMenuForInput(model, callbacks);
 
   @override
   View view() {
@@ -2143,67 +1231,6 @@ final class FaTuiModel extends Model {
   /// cell-motion tracking for the wheel/click routing).
   MouseMode get _viewMouseMode =>
       mouseCapture ? MouseMode.cellMotion : MouseMode.none;
-
-  /// Prompt-mode frame tail: the prompt zone replaces the input zone and
-  /// the status row owns the bottom; no physical cursor anywhere.
-  View _promptModeView(StringBuffer b) {
-    for (final line in renderTuiPrompt(prompt!, termWidth)) {
-      b.writeln(line);
-    }
-    b.writeln(); // spacer
-    b.write(_statusRow());
-    return View(
-      content: _cropToGlass(b.toString()),
-      cursor: null,
-      mouseMode: _viewMouseMode,
-    );
-  }
-
-  /// Hard glass guard (#503): whatever the sections miscounted, the frame
-  /// must NEVER exceed the terminal — in a shorter terminal the rows past
-  /// the bottom clamp onto the last row and overwrite the status with
-  /// blanks (owner: status gone at 100x10). Drops the overflow from the
-  /// TOP (oldest history/padding — the most dispensable rows) so the
-  /// bottom chrome always lands on the glass. Frame rows are complete
-  /// self-contained lines by construction, so dropping leading lines is
-  /// ANSI-safe. Caveat: hit-regions shift by the dropped count on this
-  /// rare path; the next frame re-derives them.
-  String _cropToGlass(String body) {
-    final paintedRows = _lineCount(body);
-    if (paintedRows <= termHeight || termHeight <= 0) return body;
-    var idx = 0;
-    for (var d = paintedRows - termHeight; d > 0; d--) {
-      final nl = body.indexOf('\n', idx);
-      if (nl < 0) break;
-      idx = nl + 1;
-    }
-    return body.substring(idx);
-  }
-
-  /// The menu title row: '[Commands]' for the slash menu, otherwise the
-  /// picker title with the active filter.
-  String _menuTitle() {
-    if (!menuModelMode) return '[Commands]';
-    final title = pickerId == 'models' ? 'Select model' : pickerTitle;
-    return modelFilter.isNotEmpty ? '[$title: $modelFilter]' : '[$title]';
-  }
-
-  /// The slash/model/picker menu block above the input zone. A picker whose
-  /// filter matched nothing keeps its title row plus a dim '(no matches)'
-  /// hint — vanishing entirely would hide the query being edited.
-  int _writeMenu(StringBuffer b, int baseRow) {
-    if (!menuOpen) return 0;
-    if (menuItems.isEmpty) {
-      if (menuModelMode) {
-        b.writeln(_accent2(_menuTitle()));
-        b.writeln(_dim('  (no matches)'));
-        return 2;
-      }
-      return 0;
-    }
-    b.writeln(_accent2(_menuTitle()));
-    return 1 + _writeMenuItems(b, baseRow + 1);
-  }
 
   /// Matches a code-fence opener/closer line exactly like the view-time
   /// markdown walk (ansi_markdown.dart `_fenceRe`): parity over the
