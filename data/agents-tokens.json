@@ -3400,5 +3400,18 @@
       "source": "reported",
       "model": "glm-5.3-flash"
     }
+  ],
+  "pr-2522": [
+    {
+      "leg": "review",
+      "at": "2026-11-29T11:22:33Z",
+      "prompt": 22198,
+      "completion": 9780,
+      "total": 31978,
+      "cacheRead": 447744,
+      "requests": 15,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
