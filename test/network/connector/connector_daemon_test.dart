@@ -246,6 +246,96 @@ void main() {
     },
   );
 
+  test('name-only DM (no sessionId) wakes the sleeping session by alias', () async {
+    final server = FakeDeviceServer()
+      ..seedDevice(
+        'dev-mac-2',
+        deviceToken: 'tok-device-2',
+        networks: const ['net-personal'],
+      );
+    addTearDown(server.dropAll);
+    final rosterClient = DeviceEnrollmentClient(
+      httpClient: MockClient((request) async => http.Response('{}', 200)),
+    );
+    final woke = <String>[];
+    final keyStore = MemoryDeviceDmKeyStore();
+    final catalogRows = <SessionCatalogEntry>[
+      SessionCatalogEntry(
+        id: 'sess-sleep',
+        title: 'Sleeping Session',
+        sessionName: 'sleep',
+        cwd: '/tmp/sleep',
+        lastActiveAt: DateTime.utc(2026, 11, 24, 12, 0),
+        live: false,
+      ),
+    ];
+    final host = MultiSessionConnectorHost(
+      device: const NetworkDeviceCredentials(
+        deviceId: 'dev-mac-2',
+        deviceToken: 'tok-device-2',
+        personalNetworkId: 'net-personal',
+      ),
+      baseUrl: 'https://network.fa1.dev',
+      ticketProvider: () async => 'ticket-2',
+      transport: server.transport,
+      rosterClient: rosterClient,
+      catalogStore: _StaticCatalogStore(() => catalogRows),
+      dmKeyStore: keyStore,
+      rosterDebounce: const Duration(milliseconds: 10),
+      catalogPollInterval: Duration.zero,
+      wakeLauncher: ({required cwd, required sessionId, sessionName}) async {
+        woke.add('$sessionId@$cwd');
+        return null;
+      },
+    );
+    addTearDown(host.dispose);
+    await host.start();
+    await _waitFor(() => host.phase == ConnectorLinkState.connected);
+    await host.registerSession(
+      CliNetworkSession(
+        sessionId: 'sess-live',
+        mailboxPrefix: 'live',
+        displayName: 'Live Session',
+        cwd: '/tmp/live',
+        dmSink: (_) async {},
+      ),
+    );
+
+    // The DM is addressed `sleep@dev-mac-2` and carries NO sessionId — the
+    // shape a sender produces for `agent_message to "sleep@mymac"`. The
+    // sleeping session's DM keys are still in the shared store.
+    final dmKeys = DeviceDmKeyProvider(keyStore);
+    final sleepKey = await dmKeys.loadOrCreate('sleep@dev-mac-2');
+    final userKey = await X25519().newKeyPair();
+    const channel = 'dm:user:u-2:sleep@dev-mac-2';
+    final ciphertext = await hubSealFanet1(
+      senderDhKeyPair: userKey,
+      recipientDhPubkey: await sleepKey.keyPair.extractPublicKey(),
+      frameId: 'dm-alias-1',
+      aadTarget: channel,
+      plaintext: wrapDeviceDmText(
+        'wake by name',
+        sessionId: null,
+        threaded: true,
+      ),
+    );
+    server.deliverTo(
+      deviceId: 'dev-mac-2',
+      mail: NetworkEnvelope(
+        kind: NetworkEnvelopeKind.mail,
+        msgId: 'dm-alias-1',
+        network: 'net-personal',
+        channel: channel,
+        from: 'user:u-2',
+        to: 'sleep@dev-mac-2',
+        ts: '2026-11-24T12:05:00.000Z',
+        ciphertext: ciphertext,
+      ),
+    );
+    await _waitFor(() => woke.isNotEmpty);
+    expect(woke.single, 'sess-sleep@/tmp/sleep');
+  });
+
   test(
     'MultiSessionConnectorHost publishes catalog pages and wakes sleeping sessions',
     () async {
