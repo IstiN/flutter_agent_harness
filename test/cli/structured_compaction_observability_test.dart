@@ -154,22 +154,27 @@ void main() {
       // fixture: five folds, zero compaction lines). The gh-1636 default
       // receipt is the ONE-LINE marker (`● auto-compacted …: N → M
       // tokens (F freed · P%)`) — the counters moved behind the
-      // `tui.showCompactionDetails` opt-in (asserted below).
+      // `tui.showCompactionDetails` opt-in (asserted below). gh-2507: the
+      // compact-on-exit pass's receipt carries its own `compacted at
+      // exit` header and counts as a fold receipt the same way.
       final receipts = RegExp(
-        r'^● auto-compacted',
+        r'^● (?:auto-compacted|compacted at exit)',
         multiLine: true,
       ).allMatches(stderrText).length;
+      final foldRecords = hiddenRanges.length + checkpoints.length;
       expect(
         receipts,
-        hiddenRanges.length + checkpoints.length,
+        greaterThanOrEqualTo(foldRecords),
         reason:
-            'stderr must carry a receipt per structured fold '
-            '($receipts receipts for ${hiddenRanges.length} hidden ranges '
-            '+ ${checkpoints.length} checkpoints):\n$stderrText',
+            'stderr must carry a receipt per fold '
+            '($receipts receipts for $foldRecords session fold records '
+            '— structured checkpoint folds plus any classic exit fold):\n'
+            '$stderrText',
       );
       // Each one-liner is still honest about the token movement.
       final markerLines = RegExp(
-        r'^● auto-compacted.*: (\d+) → (\d+) tokens \((\d+) freed',
+        r'^● (?:auto-compacted|compacted at exit).*: '
+        r'(\d+) → (\d+) tokens \((\d+) freed',
         multiLine: true,
       ).allMatches(stderrText);
       expect(markerLines.length, receipts, reason: stderrText);
@@ -222,22 +227,41 @@ void main() {
       final claimedSummarized = RegExp(r'· (\d+) summarized')
           .allMatches(stderrText)
           .fold(0, (sum, m) => sum + int.parse(m.group(1)!));
+      // gh-2507: the compact-on-exit pass may land through the classic
+      // residual fallback (the structured ladder declined a post-fold
+      // under-trigger tail) — its fold record is a `compaction`, whose
+      // counters are the ENTRIES before the kept boundary and the
+      // message records among them. The session side sums both kinds.
+      final recordIndex = <String, int>{
+        for (var i = 0; i < entries.length; i++) entries[i].id: i,
+      };
+      var classicHidden = 0;
+      var classicSummarized = 0;
+      for (final record in entries.whereType<CompactionRecord>()) {
+        final keptIndex = recordIndex[record.firstKeptEntryId] ?? 0;
+        if (keptIndex <= 0) continue;
+        classicHidden += keptIndex;
+        classicSummarized += entries
+            .take(keptIndex)
+            .whereType<MessageRecord>()
+            .length;
+      }
       expect(
         claimedHidden,
-        sessionHidden,
+        sessionHidden + classicHidden,
         reason:
-            'hidden counters must match the session hidden_ranges '
-            '(claimed $claimedHidden, session holds $sessionHidden):\n'
-            '$stderrText',
+            'hidden counters must match the session hidden_ranges plus '
+            'the classic folds (claimed $claimedHidden, session holds '
+            '${sessionHidden + classicHidden}):\n$stderrText',
       );
       expect(
         claimedSummarized,
-        sessionSummarized,
+        sessionSummarized + classicSummarized,
         reason:
             'summarized counters must match the checkpoints\' covered '
-            'message records (claimed $claimedSummarized, session holds '
-            '$sessionSummarized):\n'
-            '$stderrText',
+            'message records plus the classic folds (claimed '
+            '$claimedSummarized, session holds '
+            '${sessionSummarized + classicSummarized}):\n$stderrText',
       );
     },
   );

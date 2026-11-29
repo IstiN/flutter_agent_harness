@@ -365,16 +365,20 @@ const fileOnlyConfigKeys = <String, String>{
       '(issue #450), and the per-call tool-liveness thresholds '
       '(gh-1055) — operational knobs, tuned in the file.',
 
-  // Headless drain ceiling + liveness cadence (gh-1459): how long `fa -p`
-  // may keep draining live background jobs after the final answer before
-  // it detaches, and how often an interim still-running notice is steered
-  // while it waits — operational ceilings tuned per environment; 0
-  // disables the drain / the liveness steers.
+  // Headless drain ceiling + liveness cadence (gh-1459) + the
+  // compact-on-exit kill switch (gh-2507): how long `fa -p` may keep
+  // draining live background jobs after the final answer before it
+  // detaches, how often an interim still-running notice is steered while
+  // it waits, and whether the run compacts its raw history into a
+  // checkpoint at exit — operational ceilings/knobs tuned per
+  // environment; 0 disables the drain / the liveness steers, `false` the
+  // exit pass.
   'headless':
       'The headless background-job drain ceiling and interim liveness '
       'cadence (gh-1459) — how long `fa -p` stays alive for awaited '
       'background jobs after the final answer, and how often it reminds '
-      'the model what it waits for; operational, tuned in the file.',
+      'the model what it waits for — plus the compact-on-exit kill '
+      'switch (gh-2507, `compactOnExit`); operational, tuned in the file.',
   // The fabric section carries the HOST's discovery announcements (issue
   // #27 phase 2) — written by hosts, read by the runtime, never user-edited.
   'fabric':

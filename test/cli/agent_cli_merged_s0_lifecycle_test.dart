@@ -13,6 +13,7 @@
 library;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/cli/headless_config.dart';
 import 'package:test/test.dart';
 
 import 'agent_cli_test_support.dart';
@@ -70,21 +71,23 @@ void main() {
 
   tearDown(() => io.close());
 
-  AgentCli buildCli(StreamFunction stream) => AgentCli(
-    config: AgentCliConfig(
-      // gh-2411: overflow through messages, not overhead.
-      systemPrompt: tinyPrompt,
-      runtimeTools: tinyTools(const ['read']),
-      model: _tinyModel,
-      apiKey: '[REDACTED:Sensitive-Value]',
-      env: env,
-      sessionRoot: '/sessions',
-      providerKind: 'openai-completions',
-      compactionSettings: _settings,
-    ),
-    io: io,
-    streamFunction: stream,
-  );
+  AgentCli buildCli(StreamFunction stream, {HeadlessConfig? headless}) =>
+      AgentCli(
+        config: AgentCliConfig(
+          // gh-2411: overflow through messages, not overhead.
+          systemPrompt: tinyPrompt,
+          runtimeTools: tinyTools(const ['read']),
+          model: _tinyModel,
+          apiKey: '[REDACTED:Sensitive-Value]',
+          env: env,
+          sessionRoot: '/sessions',
+          providerKind: 'openai-completions',
+          compactionSettings: _settings,
+          headless: headless ?? const HeadlessConfig(),
+        ),
+        io: io,
+        streamFunction: stream,
+      );
 
   Future<Session> openSession() async {
     final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
@@ -166,7 +169,14 @@ void main() {
       return _streamOf(textTurn('done: counted the words'));
     }
 
-    final cli = buildCli(stream);
+    // gh-2507: the exit pass is OUT of this test's scope — it pins what a
+    // FAILED post-run merged pass appends (nothing), and the exit pass is
+    // a separate, later, successful pass that would legitimately land its
+    // own checkpoint.
+    final cli = buildCli(
+      stream,
+      headless: const HeadlessConfig(compactOnExit: false),
+    );
     final exitCode = await cli.runHeadless('count the words');
     expect(exitCode, 0, reason: 'a failed compaction never kills the turn');
 

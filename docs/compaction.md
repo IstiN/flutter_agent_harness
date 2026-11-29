@@ -774,3 +774,65 @@ context-hygiene includes: what the pins protect, why the parent must not
 re-send steering to keep it visible (the newest delivery is already
 pinned — re-sending just spends window), how to read the engine-labelled
 folded ledger, and that the notices carry the harness's honest numbers.
+
+## Compact on exit — the end-of-run headless pass (gh-2507)
+
+A headless run (`fa -p`, `fa "prompt"`) is the leg of a cached factory
+session: dev → rework → review legs reopen the SAME session file, and
+every resumed request rides the full raw history of every previous leg —
+the original assignment plus every turn and tool output. Mid-run
+compaction fires only at the window trigger, which a short leg never
+crosses, so the history rode to the seal intact. The exit pass closes
+that gap:
+
+- **When.** After the background-job drain (settle-driven reaction turns
+  may still grow the transcript), before the session seal. ONE bounded
+  pass per run, fired BELOW the mid-run trigger on purpose — the FLOOR
+  gates it, not the trigger: more than 16 foldable live messages OR more
+  than 4096 estimated transcript tokens of foldable content (everything
+  before the newest real user turn — the original assignment never folds,
+  so a lone huge prompt clears no floor). A trivial one-turn session
+  stays untouched: below the floor the smol summarization call costs
+  about what the cold-start it saves is worth. The gate is pure
+  (`compactOnExitSkipReason` in `headless_config.dart`, unit-tested), and
+  every skip names itself on the diagnostic log — the line the A/B
+  measurement reads (`exit-compaction skipped sid=…: below the floor`).
+- **How.** The same pipeline as every pass (`_runAutoCompact`, forced
+  past the trigger's own under-target re-check — the manual `/compact`
+  semantics), with NO request snapshot: at exit the S0 cache-warm
+  rationale is gone, so the mode table falls to `standalone` and the
+  digest rides the cheap/smol summarizer role instead of a main-model
+  merged call. If the structured ladder declines (the session was already
+  compacted this run — its gate sees a post-fold under-trigger tail), the
+  engine's own classic residual fallback may land the fold; a genuine
+  zero-pass verdict stays QUIET (a no-op diagnostic, no failure line).
+  Best-effort by contract: a dead summarizer prints one dim failure line
+  and the run exits exactly as it would have — the next resume simply
+  re-reads the raw history.
+- **What the resume keeps.** Everything the resume flow depends on is
+  preserved by construction, not by the pass: the working set rides the
+  SYSTEM channel (no hide path can see it), the newest real user turn —
+  at exit that is the original assignment — is exempt from every fold
+  range, and the checkpoint prompt itself pins decisions, file paths and
+  test verdicts (`prompts/compaction/structured_checkpoint.md`). The
+  summary the next leg opens with therefore carries the leg's key facts:
+  branch, PR, touched files, test verdicts.
+- **The honest record.** The pass appends its own checkpoint (never a
+  silent rewrite), its stderr receipt carries its own `compacted at
+  exit` header (one-line by default, full counters behind
+  `tui.showCompactionDetails` — never reading as a mid-run auto fold),
+  and the post-hide notice is PERSISTED at the session leaf with the
+  `at run exit` clause — `compacted: N records hidden at run exit;
+  context now ≈X/W (was ≈Y); …` — so the next leg's first request
+  carries the boundary (a queued in-memory notice would die with the
+  process). The compaction diagnostics name the pass
+  `exit-compaction skipped/cancelled/done/no-op/failed sid=…`.
+- **The A/B knob.** `headless: compactOnExit: false` opts every headless
+  run out (the `headless:` section, strict parse like its siblings; the
+  default — on — is never written to the file). Trade-off to measure
+  end-to-end, not by compacted size: compaction rewrites the history
+  prefix, so a restored session loses cross-run provider cache hits —
+  compare raw-history resume WITH cache vs compacted resume WITHOUT on
+  input tokens and cost over 2–3 consecutive legs. The exit pass is a
+  `fa` CLI behavior; the REPL (a session stays open) and the Flutter app
+  host do not run it.

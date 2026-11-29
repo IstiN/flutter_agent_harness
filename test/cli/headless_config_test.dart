@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter_agent_harness/src/cli/headless_config.dart';
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 void main() {
   group('HeadlessConfig', () {
@@ -81,6 +82,135 @@ void main() {
         () => HeadlessConfig.fromYaml({'shellJobQuietMs': 'soon'}),
         throwsA(anything),
       );
+    });
+
+    test('compactOnExit defaults to true (gh-2507)', () {
+      expect(const HeadlessConfig().compactOnExit, isTrue);
+      expect(HeadlessConfig.fromYaml(null).compactOnExit, isTrue);
+    });
+
+    test('fromYaml parses compactOnExit: false (the kill switch)', () {
+      final config = HeadlessConfig.fromYaml({'compactOnExit': false});
+      expect(config.compactOnExit, isFalse);
+      // Untouched knobs keep their defaults.
+      expect(config.shellJobDrainMs, 30 * 60 * 1000);
+    });
+
+    test('fromYaml rejects a non-bool compactOnExit', () {
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExit': 'no'}),
+        throwsA(anything),
+      );
+      expect(
+        () => HeadlessConfig.fromYaml({'compactOnExit': 1}),
+        throwsA(anything),
+      );
+    });
+
+    test('toYaml round-trips compactOnExit through fromYaml', () {
+      const config = HeadlessConfig(compactOnExit: false);
+      final yaml = config.toYaml();
+      expect(yaml, contains('compactOnExit: false'));
+      expect(
+        HeadlessConfig.fromYaml(loadYaml(yaml)['headless']).compactOnExit,
+        isFalse,
+      );
+    });
+  });
+
+  group('compactOnExitFloorReached (the raw-history floor, gh-2507)', () {
+    test('a trivial one-turn session stays under both floors', () {
+      expect(
+        compactOnExitFloorReached(messageCount: 3, estimatedTokens: 200),
+        isFalse,
+      );
+    });
+
+    test('the token floor alone fires (a few messages, one big result)', () {
+      expect(
+        compactOnExitFloorReached(
+          messageCount: 4,
+          estimatedTokens: compactOnExitMinTokens + 1,
+        ),
+        isTrue,
+      );
+    });
+
+    test('the message floor alone fires (many tiny turns)', () {
+      expect(
+        compactOnExitFloorReached(
+          messageCount: compactOnExitMinMessages + 1,
+          estimatedTokens: 100,
+        ),
+        isTrue,
+      );
+    });
+
+    test('AT a floor is NOT over it (strictly-greater gate)', () {
+      expect(
+        compactOnExitFloorReached(
+          messageCount: compactOnExitMinMessages,
+          estimatedTokens: compactOnExitMinTokens,
+        ),
+        isFalse,
+      );
+      expect(
+        compactOnExitFloorReached(
+          messageCount: 0,
+          estimatedTokens: compactOnExitMinTokens,
+        ),
+        isFalse,
+      );
+      expect(
+        compactOnExitFloorReached(
+          messageCount: compactOnExitMinMessages,
+          estimatedTokens: 0,
+        ),
+        isFalse,
+      );
+    });
+  });
+
+  group('compactOnExitSkipReason (the exit-pass gate, gh-2507)', () {
+    String? skip({
+      bool hasSession = true,
+      bool compactOnExit = true,
+      bool compactionEnabled = true,
+      bool abortRequested = false,
+      int messageCount = 4,
+      int estimatedTokens = compactOnExitMinTokens + 1,
+    }) => compactOnExitSkipReason(
+      hasSession: hasSession,
+      compactOnExit: compactOnExit,
+      compactionEnabled: compactionEnabled,
+      abortRequested: abortRequested,
+      messageCount: messageCount,
+      estimatedTokens: estimatedTokens,
+    );
+
+    test('a clean above-floor session runs the pass', () {
+      expect(skip(), isNull);
+    });
+
+    test('no session, kill switch, disabled engine, abort → skip', () {
+      expect(skip(hasSession: false), isNotNull);
+      expect(skip(compactOnExit: false), isNotNull);
+      expect(skip(compactionEnabled: false), isNotNull);
+      expect(skip(abortRequested: true), isNotNull);
+    });
+
+    test('an empty transcript and a below-floor session → skip', () {
+      expect(skip(messageCount: 0), isNotNull);
+      expect(skip(messageCount: 2, estimatedTokens: 100), isNotNull);
+    });
+
+    test('the reasons are distinct and diagnostic (the A/B fa.log reads)', () {
+      expect(skip(hasSession: false), 'no session');
+      expect(skip(compactOnExit: false), contains('compactOnExit'));
+      expect(skip(compactionEnabled: false), contains('disabled'));
+      expect(skip(abortRequested: true), contains('abort'));
+      expect(skip(messageCount: 0), contains('empty'));
+      expect(skip(messageCount: 2, estimatedTokens: 100), contains('floor'));
     });
   });
 
@@ -183,43 +313,37 @@ void main() {
         const Duration(milliseconds: 40),
       );
     });
-    test(
-      'a due steer keeps the instant wake — the crossing fires right '
-      'after the round, on cadence',
-      () {
-        expect(
-          headlessDrainRoundSleep(
-            wake: Duration.zero,
-            steerDue: true,
-            remainingCeiling: const Duration(milliseconds: 60),
-          ),
-          Duration.zero,
-        );
-      },
-    );
-    test(
-      'a non-positive wake with nothing to consume sleeps the remaining '
-      'ceiling — never a spin that beats the wall budget to the round cap '
-      '(run 38120494810)',
-      () {
-        expect(
-          headlessDrainRoundSleep(
-            wake: Duration.zero,
-            steerDue: false,
-            remainingCeiling: const Duration(milliseconds: 60),
-          ),
-          const Duration(milliseconds: 60),
-        );
-        expect(
-          headlessDrainRoundSleep(
-            wake: const Duration(milliseconds: -1),
-            steerDue: false,
-            remainingCeiling: const Duration(seconds: 3),
-          ),
-          const Duration(seconds: 3),
-        );
-      },
-    );
+    test('a due steer keeps the instant wake — the crossing fires right '
+        'after the round, on cadence', () {
+      expect(
+        headlessDrainRoundSleep(
+          wake: Duration.zero,
+          steerDue: true,
+          remainingCeiling: const Duration(milliseconds: 60),
+        ),
+        Duration.zero,
+      );
+    });
+    test('a non-positive wake with nothing to consume sleeps the remaining '
+        'ceiling — never a spin that beats the wall budget to the round cap '
+        '(run 38120494810)', () {
+      expect(
+        headlessDrainRoundSleep(
+          wake: Duration.zero,
+          steerDue: false,
+          remainingCeiling: const Duration(milliseconds: 60),
+        ),
+        const Duration(milliseconds: 60),
+      );
+      expect(
+        headlessDrainRoundSleep(
+          wake: const Duration(milliseconds: -1),
+          steerDue: false,
+          remainingCeiling: const Duration(seconds: 3),
+        ),
+        const Duration(seconds: 3),
+      );
+    });
   });
 
   group(

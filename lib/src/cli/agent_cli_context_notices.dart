@@ -63,14 +63,20 @@ extension AgentCliContextNotices on AgentCli {
   /// hide-record id snapshot taken BEFORE the compaction run; the
   /// notice fires only when the run appended hides (a summary-only or
   /// zero-pass run hid nothing — no notice), naming the total (multi-pass:
-  /// one notice, E4). [relief] = the hide ran inside the over-window /
-  /// message-cap relief (see [_deliverContextNotice]).
+  /// one notice, E4). [persistAtLeaf]: there is no next request in THIS
+  /// run to ride (the over-window relief's retry, and the headless
+  /// compact-on-exit after the drain) — the notice is persisted at the
+  /// session leaf and mirrored into the live transcript at the same
+  /// position instead of queued; the next run's first request carries it.
+  /// [atRunExit] (gh-2507): the hide ran at the END of a headless run —
+  /// the notice clause names the run-exit boundary.
   Future<void> _emitPostHideNotice({
     required Set<String> knownHiddenRanges,
     required int tokensBefore,
     required int tokensNow,
     Session? session,
-    bool relief = false,
+    bool persistAtLeaf = false,
+    bool atRunExit = false,
   }) async {
     session ??= _session;
     if (session == null) return;
@@ -88,9 +94,10 @@ extension AgentCliContextNotices on AgentCli {
       window: window,
       hasWorkingSet: snapshot != null && !snapshot.isClear,
       estimated: _noticeNumbersEstimated,
+      atRunExit: atRunExit,
     );
     if (line.isEmpty) return;
-    await _deliverContextNotice(line, relief: relief);
+    await _deliverContextNotice(line, persistAtLeaf: persistAtLeaf);
     _hep?.contextNotice(
       kind: 'post-hide',
       tokens: tokensNow,
@@ -127,16 +134,22 @@ extension AgentCliContextNotices on AgentCli {
   /// `_agent.steer`: the steering queue's stop-check drain (issue #314)
   /// would open a whole extra model turn for a notice — and under a low
   /// trigger turn every notice into a notice → answer → hide → notice
-  /// loop. [relief]: the loop builds its retry request from the relieved
-  /// transcript without passing the injection point, so there the notice
+  /// loop. [persistAtLeaf]: the run has no next injection point — the
+  /// over-window relief builds its retry request from the relieved
+  /// transcript without passing the injection point, and the headless
+  /// compact-on-exit runs after the run's last request — so the notice
   /// is persisted at the session leaf first and mirrored into the
   /// agent's in-memory state at the same position; the relief returns
-  /// that very state as the relieved transcript, so the retried request
-  /// carries it and nothing stays queued.
-  Future<void> _deliverContextNotice(String line, {bool relief = false}) async {
+  /// that very state as the relieved transcript (and the sealed session
+  /// hands it to the next run), so the retried request / the resumed
+  /// session carries it and nothing stays queued.
+  Future<void> _deliverContextNotice(
+    String line, {
+    bool persistAtLeaf = false,
+  }) async {
     final message = UserMessage.text(contextNoticeEnvelope(line));
     io.writeln(_style.dim(line));
-    if (!relief) {
+    if (!persistAtLeaf) {
       _agent.queueContextNotice(message);
       return;
     }

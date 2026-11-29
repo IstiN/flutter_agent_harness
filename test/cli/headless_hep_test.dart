@@ -379,10 +379,18 @@ void main() {
       for (final line in frames) jsonDecode(line) as Map<String, dynamic>,
     ];
     final types = [for (final f in parsed) f['type'] as String];
-    expect(types.where((t) => t == 'compaction_start'), hasLength(1));
+    expect(
+      types.where((t) => t == 'compaction_start'),
+      hasLength(2),
+      reason:
+          'the mid-run pass plus the gh-2507 compact-on-exit pass — '
+          'each opens its own HEP bracket',
+    );
     final ends = parsed.where((f) => f['type'] == 'compaction_end').toList();
-    expect(ends, hasLength(1));
-    expect(ends.single['tokens_freed'] as int, greaterThanOrEqualTo(0));
+    expect(ends, hasLength(2));
+    expect([
+      for (final end in ends) end['tokens_freed'] as int,
+    ], everyElement(greaterThanOrEqualTo(0)));
   });
 
   test('zero-pass structured run closes its bracket without counting a run '
