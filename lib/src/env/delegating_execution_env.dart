@@ -191,6 +191,22 @@ mixin ForwardingBackgroundShell on ForwardingFs implements BackgroundShell {
   }
 }
 
+/// Shell-identity forwarding for decorators over a
+/// [ShellFlavorReporting] delegate (gh-2497): the flavor answer forwards
+/// through the delegate; a non-reporting delegate answers the honest
+/// [ShellFlavor.unknown] — wrapping never fakes the capability.
+mixin ForwardingShellFlavorReporting on ForwardingFs
+    implements ShellFlavorReporting {
+  @override
+  Future<ShellFlavor> shellFlavor() async {
+    final d = delegate;
+    if (d case final ShellFlavorReporting reporting) {
+      return reporting.shellFlavor();
+    }
+    return ShellFlavor.unknown;
+  }
+}
+
 /// Byte-range-read forwarding for decorators over a
 /// [RangedReadFileSystem] delegate.
 mixin ForwardingRangedReadFs on ForwardingFs implements RangedReadFileSystem {
