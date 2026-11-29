@@ -335,4 +335,45 @@ void main() {
       expect(description, isNot(contains('bash -c')));
     });
   });
+
+  // Owned CI regressions this feature shipped (gh-2497 rework): the
+  // guidance line changed the bash tool's RESULT SHAPE and CHARTER.
+  group('bash tool result contract (gh-2497 rework)', () {
+    test(
+      'the guidance rides the ONE text block — content stays single',
+      () async {
+        // Tool-result consumers (run-token isolation test, redaction hooks,
+        // session persistence) read `result.content.single`. A second
+        // content block throws `Bad state: Too many elements` there.
+        final tool = shellTool(
+          _FlavoredEnv(
+            shell: const _ScriptedShell('ok', '', 0),
+            flavor: ShellFlavor.dash,
+          ),
+        );
+        final result = await tool.execute({'command': 'echo ok'}, null, null);
+        expect(result.content, hasLength(1), reason: '${result.content}');
+        final text = (result.content.single as TextContent).text;
+        expect(text, contains('ok'));
+        expect(text, contains('dash'));
+      },
+    );
+
+    test('the guidance and hint texts are latin-1-safe', () {
+      bool latin1Safe(String s) =>
+          s.codeUnits.every((c) => c >= 0x20 && c < 0x7F);
+      // fa_llm_mock's SSE writer answers `text/event-stream` without a
+      // charset, so dart:io encodes the body latin-1 — an em dash or
+      // ellipsis in the agent-visible text kills the response mid-write
+      // and the CLI hangs to its spawn timeout.
+      for (final flavor in ShellFlavor.values) {
+        final guidance = shellFlavorGuidance(flavor);
+        if (guidance == null) continue;
+        expect(latin1Safe(guidance), isTrue, reason: guidance);
+      }
+      final hint = bashShellSyntaxHint('Bad substitution');
+      expect(hint, isNotNull);
+      expect(latin1Safe(hint!), isTrue, reason: hint);
+    });
+  });
 }

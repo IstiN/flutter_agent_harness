@@ -40,7 +40,7 @@ const List<String> _shellSyntaxFailureMarkers = [
 /// evidence, on any host.
 const String _shellSyntaxHintText =
     '[shell] That failure reads as a bash-only construct under a '
-    'POSIX-only sh — rerun it wrapped in `bash -c \'…\'` when you need '
+    'POSIX-only sh - rerun it wrapped in `bash -c \'...\'` when you need '
     'bash syntax ([[ ]], arrays, <( ), == in [ ]).';
 
 /// The bash-only-syntax failure hint for [output] (a command's raw
@@ -56,14 +56,14 @@ String? bashShellSyntaxHint(String output) =>
 /// static prompt blob. `unknown` teaches nothing (no guessed lessons).
 String? shellFlavorGuidance(ShellFlavor flavor) => switch (flavor) {
   ShellFlavor.dash =>
-    '[shell] `sh` here is dash: POSIX only — no `[[ ]]`, arrays, '
-        "`<( )` or `==` in `[ ]`; wrap bash-only syntax in `bash -c '…'`.",
+    '[shell] `sh` here is dash: POSIX only - no `[[ ]]`, arrays, '
+        "`<( )` or `==` in `[ ]`; wrap bash-only syntax in `bash -c '...'`.",
   ShellFlavor.busybox =>
-    '[shell] `sh` here is busybox ash: POSIX only — no `[[ ]]`, arrays, '
-        "`<( )` or `==` in `[ ]`; wrap bash-only syntax in `bash -c '…'`.",
+    '[shell] `sh` here is busybox ash: POSIX only - no `[[ ]]`, arrays, '
+        "`<( )` or `==` in `[ ]`; wrap bash-only syntax in `bash -c '...'`.",
   ShellFlavor.bash =>
     "[shell] `sh` here is bash (POSIX mode): bashisms mostly work but "
-        "subtle differences remain — use `bash -c '…'` when you need full "
+        "subtle differences remain - use `bash -c '...'` when you need full "
         'bash.',
   ShellFlavor.unknown => null,
 };
@@ -329,16 +329,23 @@ AgentTool shellTool(
       // guidance, appended AFTER the output (tail truncation keeps the
       // tail — a head-prefixed notice would be cut exactly when the output
       // is long, the _settledInlineResult lesson). Failures are coached by
-      // the evidence-based syntax hint instead.
+      // the evidence-based syntax hint instead. The line rides the LAST
+      // text block — a second content block breaks the tool-result
+      // contract (`content.single` consumers, gh-2497 rework).
       final guidance = await shellGuidance.take();
       if (guidance == null) return result;
-      return ToolExecutionResult(
-        content: [
-          ...result.content,
-          TextContent(text: guidance),
-        ],
-        terminate: result.terminate,
-      );
+      final merged = [...result.content];
+      var lastText = -1;
+      for (var i = 0; i < merged.length; i++) {
+        if (merged[i] is TextContent) lastText = i;
+      }
+      if (lastText >= 0) {
+        final block = merged[lastText] as TextContent;
+        merged[lastText] = TextContent(text: '${block.text}\n$guidance');
+      } else {
+        merged.add(TextContent(text: guidance));
+      }
+      return ToolExecutionResult(content: merged, terminate: result.terminate);
     },
   );
 }
