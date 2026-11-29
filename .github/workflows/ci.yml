@@ -4327,7 +4327,18 @@ jobs:
     # missing asset on a fresh allocation. Skipped producers (PR arm,
     # deduped twins) satisfy `needs` as `skipped` — no added latency
     # there.
-    needs: [changes, static, test-core, coverage-gate, guards, flutter-tests, test-faui, app-crap-gate, pty-integration-linux, pty-visual, binaries, web-spa, build-extension]
+    # gh-2538: the self-hosted build legs ride along too — build-ios and
+    # build-macos are the canonical degraded-runner victims (gh-2358 =
+    # fa-m5-1 lost mid-`flutter build ios`; gh-2538 = fa-m5-3 died before
+    # the first step report of the same leg) and both were absent from
+    # `needs`: a death landing in the tail of the gate window settles
+    # AFTER the scan and never gets its one-shot retrigger. v1.0.804
+    # (46300261254) got lucky — the iOS job died at 19:44:00Z and the
+    # scan ran at 20:07:18Z, slack that exists only because the gate is
+    # slower than the builds. Both legs skip on the PR arm
+    # (release-pending is false off the tag/dispatch arms), so the
+    # ride-along adds no PR latency.
+    needs: [changes, static, test-core, coverage-gate, guards, flutter-tests, test-faui, app-crap-gate, pty-integration-linux, pty-visual, binaries, web-spa, build-extension, build-ios, build-macos]
     # Same-repo PRs: the empty-commit retrigger pushes to the PR branch,
     # which this token cannot do for a fork's ref. Tag pushes: the
     # release gate (gh-2290).

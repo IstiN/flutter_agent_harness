@@ -161,6 +161,36 @@ void main() {
             '15:45, trip never evaluated against the kill)',
       );
     });
+
+    test('watchdog waits for the self-hosted build legs before scanning', () {
+      // gh-2538 review lap: `build-ios`/`build-macos` are the canonical
+      // degraded-runner victims (gh-2358 = fa-m5-1 death mid-`flutter
+      // build ios`, gh-2538 = fa-m5-3 death before the first step
+      // report of the same leg) and they take the longest of any leg —
+      // but neither was in the watchdog `needs`, so a death landing in
+      // the tail of the gate window settles after the scan and never
+      // gets its one-shot retrigger (the exact gh-2455 shape on the
+      // legs that die the most). v1.0.804 (46300261254) got lucky:
+      // build-ios died at 19:44:00Z, the scan ran at 20:07:18Z — 23
+      // minutes of slack that exist only because the gate is slower
+      // than the builds. Both legs MUST be in `needs`. On the PR arm
+      // they skip (release-pending is false off the tag/dispatch arms),
+      // so the ride-along adds no PR latency; skipped needs satisfy the
+      // watchdog the same way the gh-2455 producers do.
+      final needs = watchdog!['needs'];
+      final names = needs is YamlList
+          ? needs.map((n) => n.toString()).toSet()
+          : <String>{needs.toString()};
+      expect(
+        names,
+        containsAll(<String>['build-ios', 'build-macos']),
+        reason:
+            'the self-hosted build legs are the legs that actually die '
+            '(gh-2358, gh-2538) — if one dies after the watchdog '
+            'settles, the trip decision never evaluates against the '
+            'kill and the release train sits red until a manual rerun',
+      );
+    });
   });
 
   group('AC2 — the trip decision is a network-free repo script', () {
@@ -273,6 +303,47 @@ void main() {
             'a run-level cancel racing the lost heartbeat can land the '
             'same frozen-steps shape under job conclusion `cancelled` — '
             'still a mid-flight cut, still no failed step',
+      );
+    });
+
+    test('trips on the gh-2538 zero-step death mode: failed job, EMPTY '
+        'steps array (death before any step was reported)', () {
+      final out = _runScript(
+        _jobsJson([_jobRaw('Build iOS (debug, unsigned)', 'failure', [])]),
+      );
+      expect(
+        out.trip,
+        isTrue,
+        reason:
+            'gh-2538 (v1.0.804 tag run 46300261254, job 141464338833): '
+            'the self-hosted fa-m5-3 runner died BEFORE any step record '
+            'reached the service — the job ran 10m02s, concluded '
+            '`failure` with a zero-length steps array, and never '
+            'uploaded a log (BlobNotFound). The gh-2358 frozen-`null` '
+            'signature requires at least one step row; `any()` over an '
+            'empty array is false, so the watchdog scanned this exact '
+            'JSON, tripped false, and the release train sat red until a '
+            'manual rerun. A `failure` conclusion over zero steps can '
+            'only be a death (a real red ends with a failed step; a '
+            'run-level cancel lands `cancelled`) — the watchdog must '
+            'dispatch the fresh-allocation retrigger',
+      );
+    });
+
+    test('does NOT trip on a zero-step job under the cancelled '
+        'conclusion (queued never-started, FC2c twin)', () {
+      final out = _runScript(
+        _jobsJson([_jobRaw('Binaries smoke gate', 'cancelled', [])]),
+      );
+      expect(
+        out.trip,
+        isFalse,
+        reason:
+            'the zero-step widening (gh-2538) must stay bound to the '
+            '`failure` conclusion: a run-level cancel reaching a queued '
+            'never-started job lands `cancelled` with an empty steps '
+            'array — no runner was ever allocated, so there is nothing '
+            'a fresh allocation would fix',
       );
     });
 
