@@ -312,6 +312,11 @@ extension AgentCliRunOrchestration on AgentCli {
         // Visible waiting (issue #450): stay for the waiters when opted in,
         // otherwise print the honest detach summary before exiting.
         await _waiting.waitForJobsOrSummarize(waitForJobs: waitForJobs);
+        // gh-2507: compact on exit — after the drain (settle-driven
+        // reaction turns may still have grown the transcript), before the
+        // finally below seals the session. One bounded pass, floor-gated,
+        // best-effort; see [AgentCliExitCompaction].
+        await _compactOnHeadlessExit();
       }
     } catch (error) {
       // gh-1589: the run is over — settles from here do bookkeeping only

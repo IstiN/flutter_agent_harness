@@ -388,6 +388,7 @@ part 'agent_cli_tools.dart';
 part 'agent_cli_io.dart';
 part 'agent_cli_hep_io.dart';
 part 'agent_cli_headless_exit.dart';
+part 'agent_cli_exit_compaction.dart';
 part 'agent_cli_model_caps.dart';
 part 'agent_cli_banner.dart';
 part 'agent_cli_waiting.dart';
