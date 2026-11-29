@@ -2634,6 +2634,17 @@
       "requests": 26,
       "source": "reported",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-11-29T06:56:12Z",
+      "prompt": 85674,
+      "completion": 6103,
+      "total": 91777,
+      "cacheRead": 620160,
+      "requests": 9,
+      "source": "reported",
+      "model": "glm-5.3-flash"
     }
   ],
   "pr-2468": [
