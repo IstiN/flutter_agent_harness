@@ -35,65 +35,131 @@ final class ParsedWebShellGet {
 
   /// Parses curl's bounded GET surface at the existing parsed-argv seam.
   static ParsedWebShellGet curl(List<String> args, {String cwd = '/'}) {
-    var silent = false;
-    var follow = false;
-    var fail = false;
-    String? output;
-    String? writeOut;
-    Duration? timeout;
-    String? rawUrl;
-    final headers = <String, String>{};
-    var positionalOnly = false;
-
+    final parsed = _CurlGetArgs();
     for (var i = 0; i < args.length; i++) {
-      final arg = args[i];
-      if (!positionalOnly && arg == '--') {
-        positionalOnly = true;
-      } else if (!positionalOnly && (arg == '-s' || arg == '--silent')) {
-        silent = true;
-      } else if (!positionalOnly && (arg == '-L' || arg == '--location')) {
-        follow = true;
-      } else if (!positionalOnly && (arg == '-f' || arg == '--fail')) {
-        fail = true;
-      } else if (!positionalOnly && _optionMatches(arg, '-A', '--user-agent')) {
-        final option = _optionValue(args, i, 'curl', '-A', '--user-agent');
-        i += option.consumed;
-        _setHeader(headers, 'User-Agent', option.value, 'curl');
-      } else if (!positionalOnly && _optionMatches(arg, '-H', '--header')) {
-        final option = _optionValue(args, i, 'curl', '-H', '--header');
-        i += option.consumed;
-        _parseHeader(headers, option.value, 'curl');
-      } else if (!positionalOnly && _optionMatches(arg, null, '--max-time')) {
-        final option = _optionValue(args, i, 'curl', null, '--max-time');
-        i += option.consumed;
-        timeout = _parseTimeout(option.value, 'curl');
-      } else if (!positionalOnly && _optionMatches(arg, '-w', '--write-out')) {
-        final option = _optionValue(args, i, 'curl', '-w', '--write-out');
-        i += option.consumed;
-        _validateWriteOut(option.value, 'curl');
-        writeOut = option.value;
-      } else if (!positionalOnly && _optionMatches(arg, '-o', '--output')) {
-        final option = _optionValue(args, i, 'curl', '-o', '--output');
-        i += option.consumed;
-        output = option.value;
-      } else if (!positionalOnly && arg.startsWith('-') && arg != '-') {
+      i = parsed.consume(args, i);
+    }
+    return parsed.build(cwd);
+  }
+
+  /// Parses wget's bounded GET surface. Redirects are on by default.
+  static ParsedWebShellGet wget(List<String> args, {String cwd = '/'}) {
+    final parsed = _WgetGetArgs();
+    for (var i = 0; i < args.length; i++) {
+      i = parsed.consume(args, i);
+    }
+    return parsed.build(cwd);
+  }
+
+  final String program;
+  final Uri url;
+  final Map<String, String> headers;
+  final String? outputFile;
+  final bool silent;
+  final bool followRedirects;
+  final Duration? timeout;
+  final String? writeOut;
+  final bool fail;
+}
+
+/// Shared positional-argument handling for the curl/wget argv builders.
+mixin _WebShellGetPositional {
+  String? rawUrl;
+  var positionalOnly = false;
+
+  void _consumePositional(String arg, String program) {
+    if (rawUrl != null) {
+      throw WebShellGetException(program, 2, 'exactly one URL is supported');
+    }
+    rawUrl = arg;
+  }
+}
+
+/// Mutable curl argv accumulator; one [consume] call per argv element.
+final class _CurlGetArgs with _WebShellGetPositional {
+  var silent = false;
+  var follow = false;
+  var fail = false;
+  String? output;
+  String? writeOut;
+  Duration? timeout;
+  final headers = <String, String>{};
+
+  /// Consumes args[i] (and any option value); returns the new index.
+  int consume(List<String> args, int i) {
+    final arg = args[i];
+    if (!positionalOnly) {
+      if (_consumeSimpleFlag(arg)) return i;
+      final consumed = _consumeOption(args, i);
+      if (consumed != null) return consumed;
+      if (arg.startsWith('-') && arg != '-') {
         throw WebShellGetException('curl', 2, 'unsupported option: $arg');
-      } else {
-        if (rawUrl != null) {
-          throw const WebShellGetException(
-            'curl',
-            2,
-            'exactly one URL is supported',
-          );
-        }
-        rawUrl = arg;
       }
     }
-    if (rawUrl == null) {
+    _consumePositional(arg, 'curl');
+    return i;
+  }
+
+  bool _consumeSimpleFlag(String arg) {
+    switch (arg) {
+      case '--':
+        positionalOnly = true;
+        return true;
+      case '-s':
+      case '--silent':
+        silent = true;
+        return true;
+      case '-L':
+      case '--location':
+        follow = true;
+        return true;
+      case '-f':
+      case '--fail':
+        fail = true;
+        return true;
+    }
+    return false;
+  }
+
+  int? _consumeOption(List<String> args, int i) {
+    final arg = args[i];
+    if (_optionMatches(arg, '-A', '--user-agent')) {
+      final option = _optionValue(args, i, 'curl', '-A', '--user-agent');
+      _setHeader(headers, 'User-Agent', option.value, 'curl');
+      return i + option.consumed;
+    }
+    if (_optionMatches(arg, '-H', '--header')) {
+      final option = _optionValue(args, i, 'curl', '-H', '--header');
+      _parseHeader(headers, option.value, 'curl');
+      return i + option.consumed;
+    }
+    if (_optionMatches(arg, null, '--max-time')) {
+      final option = _optionValue(args, i, 'curl', null, '--max-time');
+      timeout = _parseTimeout(option.value, 'curl');
+      return i + option.consumed;
+    }
+    if (_optionMatches(arg, '-w', '--write-out')) {
+      final option = _optionValue(args, i, 'curl', '-w', '--write-out');
+      _validateWriteOut(option.value, 'curl');
+      writeOut = option.value;
+      return i + option.consumed;
+    }
+    if (_optionMatches(arg, '-o', '--output')) {
+      final option = _optionValue(args, i, 'curl', '-o', '--output');
+      output = option.value;
+      return i + option.consumed;
+    }
+    return null;
+  }
+
+  ParsedWebShellGet build(String cwd) {
+    final raw = rawUrl;
+    if (raw == null) {
       throw const WebShellGetException('curl', 2, 'no URL specified');
     }
-    final url = _parseUrl(rawUrl, 'curl');
-    if (output != null) _validateOutputPath(output, cwd, 'curl');
+    final url = _parseUrl(raw, 'curl');
+    final out = output;
+    if (out != null) _validateOutputPath(out, cwd, 'curl');
     return ParsedWebShellGet._(
       program: 'curl',
       url: url,
@@ -106,58 +172,77 @@ final class ParsedWebShellGet {
       fail: fail,
     );
   }
+}
 
-  /// Parses wget's bounded GET surface. Redirects are on by default.
-  static ParsedWebShellGet wget(List<String> args, {String cwd = '/'}) {
-    var silent = false;
-    String? output;
-    Duration? timeout;
-    String? rawUrl;
-    final headers = <String, String>{};
-    var positionalOnly = false;
+/// Mutable wget argv accumulator; one [consume] call per argv element.
+final class _WgetGetArgs with _WebShellGetPositional {
+  var silent = false;
+  String? output;
+  Duration? timeout;
+  final headers = <String, String>{};
 
-    for (var i = 0; i < args.length; i++) {
-      final arg = args[i];
-      if (!positionalOnly && arg == '--') {
-        positionalOnly = true;
-      } else if (!positionalOnly && (arg == '-q' || arg == '--quiet')) {
-        silent = true;
-      } else if (!positionalOnly &&
-          _optionMatches(arg, '-O', '--output-document')) {
-        final option = _optionValue(args, i, 'wget', '-O', '--output-document');
-        i += option.consumed;
-        output = option.value;
-      } else if (!positionalOnly && _optionMatches(arg, null, '--header')) {
-        final option = _optionValue(args, i, 'wget', null, '--header');
-        i += option.consumed;
-        _parseHeader(headers, option.value, 'wget');
-      } else if (!positionalOnly && _optionMatches(arg, null, '--user-agent')) {
-        final option = _optionValue(args, i, 'wget', null, '--user-agent');
-        i += option.consumed;
-        _setHeader(headers, 'User-Agent', option.value, 'wget');
-      } else if (!positionalOnly && _optionMatches(arg, null, '--timeout')) {
-        final option = _optionValue(args, i, 'wget', null, '--timeout');
-        i += option.consumed;
-        timeout = _parseTimeout(option.value, 'wget');
-      } else if (!positionalOnly && arg.startsWith('-') && arg != '-') {
+  /// Consumes args[i] (and any option value); returns the new index.
+  int consume(List<String> args, int i) {
+    final arg = args[i];
+    if (!positionalOnly) {
+      if (_consumeSimpleFlag(arg)) return i;
+      final consumed = _consumeOption(args, i);
+      if (consumed != null) return consumed;
+      if (arg.startsWith('-') && arg != '-') {
         throw WebShellGetException('wget', 2, 'unsupported option: $arg');
-      } else {
-        if (rawUrl != null) {
-          throw const WebShellGetException(
-            'wget',
-            2,
-            'exactly one URL is supported',
-          );
-        }
-        rawUrl = arg;
       }
     }
-    if (rawUrl == null) {
+    _consumePositional(arg, 'wget');
+    return i;
+  }
+
+  bool _consumeSimpleFlag(String arg) {
+    switch (arg) {
+      case '--':
+        positionalOnly = true;
+        return true;
+      case '-q':
+      case '--quiet':
+        silent = true;
+        return true;
+    }
+    return false;
+  }
+
+  int? _consumeOption(List<String> args, int i) {
+    final arg = args[i];
+    if (_optionMatches(arg, '-O', '--output-document')) {
+      final option = _optionValue(args, i, 'wget', '-O', '--output-document');
+      output = option.value;
+      return i + option.consumed;
+    }
+    if (_optionMatches(arg, null, '--header')) {
+      final option = _optionValue(args, i, 'wget', null, '--header');
+      _parseHeader(headers, option.value, 'wget');
+      return i + option.consumed;
+    }
+    if (_optionMatches(arg, null, '--user-agent')) {
+      final option = _optionValue(args, i, 'wget', null, '--user-agent');
+      _setHeader(headers, 'User-Agent', option.value, 'wget');
+      return i + option.consumed;
+    }
+    if (_optionMatches(arg, null, '--timeout')) {
+      final option = _optionValue(args, i, 'wget', null, '--timeout');
+      timeout = _parseTimeout(option.value, 'wget');
+      return i + option.consumed;
+    }
+    return null;
+  }
+
+  ParsedWebShellGet build(String cwd) {
+    final raw = rawUrl;
+    if (raw == null) {
       throw const WebShellGetException('wget', 2, 'no URL specified');
     }
-    final url = _parseUrl(rawUrl, 'wget');
-    if (output != null && output != '-') {
-      _validateOutputPath(output, cwd, 'wget');
+    final url = _parseUrl(raw, 'wget');
+    final out = output;
+    if (out != null && out != '-') {
+      _validateOutputPath(out, cwd, 'wget');
     }
     return ParsedWebShellGet._(
       program: 'wget',
@@ -171,16 +256,6 @@ final class ParsedWebShellGet {
       fail: false,
     );
   }
-
-  final String program;
-  final Uri url;
-  final Map<String, String> headers;
-  final String? outputFile;
-  final bool silent;
-  final bool followRedirects;
-  final Duration? timeout;
-  final String? writeOut;
-  final bool fail;
 }
 
 /// A usage/validation failure raised before either transport is called.
@@ -622,28 +697,34 @@ String renderWebShellWriteOut(String template, int? status) {
       if (i + 1 >= template.length) {
         throw const FormatException('trailing write-out escape');
       }
-      final escaped = template[++i];
-      out.write(switch (escaped) {
-        'n' => '\n',
-        'r' => '\r',
-        't' => '\t',
-        _ => throw const FormatException('unsupported write-out escape'),
-      });
+      out.write(_writeOutEscape(template[++i]));
     } else if (char == '%') {
-      if (i + 1 < template.length && template[i + 1] == '%') {
-        out.write('%');
-        i++;
-      } else if (template.startsWith('%{http_code}', i)) {
-        out.write(status == null ? '000' : '$status');
-        i += '%{http_code}'.length - 1;
-      } else {
-        throw const FormatException('unsupported write-out variable');
-      }
+      i = _writeOutVariable(out, template, i, status);
     } else {
       out.write(char);
     }
   }
   return out.toString();
+}
+
+String _writeOutEscape(String escaped) => switch (escaped) {
+  'n' => '\n',
+  'r' => '\r',
+  't' => '\t',
+  _ => throw const FormatException('unsupported write-out escape'),
+};
+
+/// Handles the `%` at [index]; returns the new loop index.
+int _writeOutVariable(StringBuffer out, String template, int index, int? status) {
+  if (index + 1 < template.length && template[index + 1] == '%') {
+    out.write('%');
+    return index + 1;
+  }
+  if (template.startsWith('%{http_code}', index)) {
+    out.write(status == null ? '000' : '$status');
+    return index + '%{http_code}'.length - 1;
+  }
+  throw const FormatException('unsupported write-out variable');
 }
 
 void _validateWriteOut(String template, String program) {
@@ -851,16 +932,18 @@ void _validateResponse(
   }
 }
 
+bool _isHighSurrogate(int unit) => unit >= 0xd800 && unit <= 0xdbff;
+
+bool _isLowSurrogate(int unit) => unit >= 0xdc00 && unit <= 0xdfff;
+
 bool _validUnicode(String value) {
   for (var i = 0; i < value.length; i++) {
     final unit = value.codeUnitAt(i);
-    if (unit >= 0xd800 && unit <= 0xdbff) {
-      if (i + 1 >= value.length) return false;
-      final next = value.codeUnitAt(++i);
-      if (next < 0xdc00 || next > 0xdfff) return false;
-    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
-      return false;
-    }
+    if (_isLowSurrogate(unit)) return false;
+    if (!_isHighSurrogate(unit)) continue;
+    if (i + 1 >= value.length) return false;
+    final next = value.codeUnitAt(++i);
+    if (!_isLowSurrogate(next)) return false;
   }
   return true;
 }
