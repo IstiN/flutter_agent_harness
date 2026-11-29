@@ -61,12 +61,14 @@
 # (gh-236/gh-2372 convention: visible in the summary, never a stale-draft
 # finding — a designed expiry must not re-file the recurring sweep issue,
 # gh-250) and names the owning train (gh-2105 diagnosis) on the entry.
-# Fail-safe keeps mirror the train guard: an in-flight owner run or a
-# queued/in-flight train on the tag KEEPS the stale draft (a rerun --failed
-# may be actively using the vessel — the next sweep re-examines it);
-# unmarked drafts and ANY lookup failure keep the existing bot-bucket
-# finding semantics (never delete blind on an incomplete diagnosis, and a
-# stale draft with NO failed train to explain it stays a finding).
+# Fail-safe mirrors the train guard: a queued/in-flight train on the tag
+# KEEPS the stale draft (a rerun --failed may be actively using the vessel
+# — the next sweep re-examines it); an in-flight owner run keeps the
+# FINDING (delete + file — unchanged from the old bot bucket, the draft
+# may be mid-upload from a hung run); unmarked drafts and ANY lookup
+# failure keep the existing bot-bucket finding semantics (never delete
+# blind on an incomplete diagnosis, and a stale draft with NO failed
+# train to explain it stays a finding).
 #
 # ── artefact-cache drafts have their own lifecycle (gh-236) ────────────────
 # The machine loop (dmtools-agents factory: timerAutoCommitAndSave.js →
@@ -392,12 +394,15 @@ while IFS=$'\t' read -r bucket tag id created author stale marker_run; do
       # guard and the gh-2318 fresh reclaim both defer the vessel to this
       # sweep) and a superseded failed train is never rerun, so the 24h
       # expiry landing here is the designed lifecycle completing, not a
-      # rot event. Fail-safe keeps mirror the train guard (see the header
-      # block): an in-flight owner run or a queued/in-flight train on the
-      # tag keeps the draft; unmarked drafts and any lookup failure fall
-      # through to the bot-bucket finding below — an incomplete diagnosis
-      # must never reclassify, and a stale draft with NO failed train to
-      # explain it stays a finding (the create really may have died).
+      # rot event. Fail-safe mirrors the train guard (see the header
+      # block): a queued/in-flight train on the tag KEEPS the draft (a
+      # rerun --failed may be actively using the vessel); an in-flight
+      # owner run keeps the FINDING (delete + file — unchanged from the
+      # old bot bucket: the draft may be mid-upload from a hung run);
+      # unmarked drafts and any lookup failure fall through to the
+      # bot-bucket finding below — an incomplete diagnosis must never
+      # reclassify, and a stale draft with NO failed train to explain it
+      # stays a finding (the create really may have died).
       if [ -n "$marker_run" ] && [ "$tag" != "(untagged)" ]; then
         owner_status=$(gh run view "$marker_run" --repo "$repo" --json status 2>/dev/null \
           | jq -r '.status // empty' 2>/dev/null || echo "")
@@ -419,16 +424,27 @@ while IFS=$'\t' read -r bucket tag id created author stale marker_run; do
               rv_kept="$rv_kept- \`$tag\` — created $created by @$author — kept although stale: a queued/in-flight ci.yml push train on the tag may still publish it (a rerun --failed re-uses the staged draft as its gh-1899 recovery vessel); re-examined at the next sweep\n"
               continue
             fi
-            # Publish point diagnosable? An empty conclusion (provenance
-            # job absent from the failed train's job list, or the lookup
-            # failed) cannot prove the lifecycle — fall through to the
-            # finding below (never reclassify blind).
-            if [ -n "$prov_conclusion" ]; then
-              if [ "$prov_conclusion" = "skipped" ]; then
-                reason="its publish point is unreachable (failed train, skipped release-provenance — rerun --failed cannot resurrect skipped jobs; the gh-2318 criterion, reaching this sweep only because the draft was created after the train-guard ran)"
-              else
-                reason="its publish point was rerunnable (${prov_conclusion} release-provenance) but the rerun --failed recovery vessel (gh-1899) was never recovered — a superseded failed train is never rerun (verify_pubdev_release.sh heals the LATEST tag only)"
-              fi
+            # Publish point diagnosable? Only the documented set
+            # (docs/ci.md): skipped = unreachable, failure/cancelled =
+            # rerunnable-but-never-recovered. An empty conclusion
+            # (provenance job absent from the failed train's job list,
+            # or the lookup failed) or any OTHER conclusion (e.g.
+            # success — the publish point RAN and a staged draft still
+            # rotted: anomaly needing eyes) cannot prove the lifecycle —
+            # fall through to the finding below (never reclassify on an
+            # incomplete diagnosis).
+            prov_reason=""
+            case "$prov_conclusion" in
+              skipped)
+                prov_reason="its publish point is unreachable (failed train, skipped release-provenance — rerun --failed cannot resurrect skipped jobs; the gh-2318 criterion, reaching this sweep only because the draft was created after the train-guard ran)"
+                ;;
+              failure | cancelled)
+                prov_reason="its publish point was rerunnable (${prov_conclusion} release-provenance) but the rerun --failed recovery vessel (gh-1899) was never recovered — a superseded failed train is never rerun (verify_pubdev_release.sh heals the LATEST tag only)"
+                ;;
+              *) ;;
+            esac
+            if [ -n "$prov_reason" ]; then
+              reason="$prov_reason"
               gh api -X DELETE "repos/$repo/releases/$id" >/dev/null
               rv_reclaimed_count=$((rv_reclaimed_count + 1))
               run_url="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$marker_run"

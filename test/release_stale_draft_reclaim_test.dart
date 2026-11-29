@@ -472,45 +472,42 @@ void main() {
         },
       );
 
-      test(
-        'multi-item: twin vessels on the same failed tag are both reclaimed '
-        '(failure AND cancelled provenance conclusions are the same class)',
-        () {
-          final run = runSweeper(
-            'vessel-twins',
-            fixtures(
-                trainRuns: jsonEncode([
-                  {
-                    'databaseId': 46024478783,
-                    'conclusion': 'cancelled',
-                    'url': trainUrl,
-                  },
-                ]),
-                trainJobs: jsonEncode({
-                  'jobs': [
-                    {'name': 'Sign release checksums', 'conclusion': 'failure'},
-                    {'name': 'Advance vpinned marker', 'conclusion': 'failure'},
-                  ],
-                }),
-              )
-              ..['releases.json'] = jsonEncode([
-                staleMarkerDraft('v1.0.788', 788002),
-                staleMarkerDraft('v1.0.788', 788003),
+      test('multi-item: twin vessels on the same failed tag are both reclaimed '
+          '(the prov=cancelled JOB arm is pinned separately below)', () {
+        final run = runSweeper(
+          'vessel-twins',
+          fixtures(
+              trainRuns: jsonEncode([
+                {
+                  'databaseId': 46024478783,
+                  'conclusion': 'cancelled',
+                  'url': trainUrl,
+                },
               ]),
-          );
-          final logText = run.log.join('\n');
-          expect(
-            logText,
-            contains('api -X DELETE repos/OWNER/REPO/releases/788002'),
-          );
-          expect(
-            logText,
-            contains('api -X DELETE repos/OWNER/REPO/releases/788003'),
-            reason: 'the gh-1899 twin vessel must be reclaimed too',
-          );
-          expect(run.body, isNull, reason: 'hygiene reclaims never file');
-        },
-      );
+              trainJobs: jsonEncode({
+                'jobs': [
+                  {'name': 'Sign release checksums', 'conclusion': 'failure'},
+                  {'name': 'Advance vpinned marker', 'conclusion': 'failure'},
+                ],
+              }),
+            )
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.788', 788002),
+              staleMarkerDraft('v1.0.788', 788003),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/788002'),
+        );
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/788003'),
+          reason: 'the gh-1899 twin vessel must be reclaimed too',
+        );
+        expect(run.body, isNull, reason: 'hygiene reclaims never file');
+      });
 
       test(
         'when an open sweep issue exists, the clean-sweep auto-close names the '
@@ -641,6 +638,138 @@ void main() {
           );
         },
       );
+
+      test(
+        'a STALE marker draft on a failed train with a SUCCESS publish point '
+        'stays a finding — success is outside the diagnosable set '
+        '(skipped/failure/cancelled): the publish point ran and a staged '
+        'draft still rotted, an anomaly that must not reclassify as hygiene',
+        () {
+          final run = runSweeper(
+            'vessel-prov-success',
+            fixtures(
+                trainRuns: jsonEncode([
+                  {
+                    'databaseId': 46024478783,
+                    'conclusion': 'failure',
+                    'url': trainUrl,
+                  },
+                ]),
+                trainJobs: jsonEncode({
+                  'jobs': [
+                    {'name': 'Sign release checksums', 'conclusion': 'success'},
+                    {'name': 'Advance vpinned marker', 'conclusion': 'failure'},
+                  ],
+                }),
+              )
+              ..['releases.json'] = jsonEncode([
+                staleMarkerDraft('v1.0.788', 788007),
+              ]),
+          );
+          final logText = run.log.join('\n');
+          expect(
+            logText,
+            contains('api -X DELETE repos/OWNER/REPO/releases/788007'),
+            reason:
+                'deletion timing is unchanged (gh-2105) — the anomaly is '
+                'deleted either way; only the accounting differs',
+          );
+          expect(
+            run.body,
+            isNotNull,
+            reason:
+                'a success publish point is not diagnosable (docs/ci.md: '
+                'skipped = unreachable, failure/cancelled = rerunnable) — '
+                'a draft that rotted under a SUCCESSFUL publish point is an '
+                'anomaly needing eyes, so the bot-bucket finding holds',
+          );
+          expect(
+            run.body,
+            contains('Rerun the train'),
+            reason:
+                'the finding names the recovery action, not routine '
+                'hygiene prose ("rerunnable (success ...)" would be inverted)',
+          );
+        },
+      );
+
+      test('a STALE vessel whose failed train has a CANCELLED publish point is '
+          'reclaimed like the failure arm — cancelled provenance is '
+          'rerunnable-but-never-recovered, the same vessel class', () {
+        final run = runSweeper(
+          'vessel-prov-cancelled',
+          fixtures(
+              trainRuns: jsonEncode([
+                {
+                  'databaseId': 46024478783,
+                  'conclusion': 'cancelled',
+                  'url': trainUrl,
+                },
+              ]),
+              trainJobs: jsonEncode({
+                'jobs': [
+                  {'name': 'Sign release checksums', 'conclusion': 'cancelled'},
+                  {'name': 'Advance vpinned marker', 'conclusion': 'failure'},
+                ],
+              }),
+            )
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.788', 788008),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/788008'),
+          reason: 'the never-recovered vessel is reclaimed at the expiry',
+        );
+        expect(
+          run.body,
+          isNull,
+          reason:
+              'cancelled provenance is rerunnable-but-never-recovered — '
+              'the same vessel class as failure (hygiene, never a finding)',
+        );
+        expect(
+          run.stdoutText,
+          contains('vessels=v1.0.788'),
+          reason: 'the reclaim is accounted in the vessel summary line',
+        );
+      });
+
+      test('a STALE marker draft whose owner run is STILL IN-FLIGHT keeps the '
+          'FINDING (delete + file) — the old bot-bucket semantics; only a '
+          'queued/in-flight TRAIN keeps the draft', () {
+        final run = runSweeper(
+          'vessel-owner-inflight',
+          fixtures(runStatus: '{"status":"in_progress"}')
+            ..['releases.json'] = jsonEncode([
+              staleMarkerDraft('v1.0.788', 788009),
+            ]),
+        );
+        final logText = run.log.join('\n');
+        expect(
+          logText,
+          contains('api -X DELETE repos/OWNER/REPO/releases/788009'),
+          reason:
+              'an in-flight owner run does NOT keep the stale draft — the '
+              'delete is unchanged from the old bot bucket (the draft may '
+              'be mid-upload from a hung run)',
+        );
+        expect(
+          run.body,
+          isNotNull,
+          reason:
+              'the finding semantics hold (docs/ci.md: an in-flight owner '
+              'run keeps the existing bot-bucket finding) — the sweep '
+              'files the issue so the anomaly gets eyes',
+        );
+        expect(
+          run.stdoutText,
+          isNot(contains('vessels-kept=v1.0.788')),
+          reason: 'this is a finding, not a vessel keep',
+        );
+      });
     },
   );
 }

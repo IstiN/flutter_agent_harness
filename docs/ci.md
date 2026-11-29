@@ -342,7 +342,9 @@ No orphan drafts, one naming scheme, a truthful `Latest`, useful notes:
   draft (a rerun --failed may be actively using the vessel — the next
   sweep re-examines it), and unmarked drafts, an in-flight owner run, an
   undiagnosable publish point (provenance job absent from the failed
-  train's jobs), or any lookup failure keep the existing bot-bucket
+  train's jobs, or its conclusion outside the diagnosable set — e.g.
+  `success`: the publish point ran and a staged draft still rotted, an
+  anomaly), or any lookup failure keep the existing bot-bucket
   finding semantics — the deletion point is unchanged from the old bot
   bucket, only the accounting is. Pinned by
   `test/release_stale_draft_reclaim_test.dart` (gh-250 group).
