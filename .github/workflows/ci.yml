@@ -4335,9 +4335,15 @@ jobs:
     # AFTER the scan and never gets its one-shot retrigger. v1.0.804
     # (46300261254) got lucky — the iOS job died at 19:44:00Z and the
     # scan ran at 20:07:18Z, slack that exists only because the gate is
-    # slower than the builds. Both legs skip on the PR arm
-    # (release-pending is false off the tag/dispatch arms), so the
-    # ride-along adds no PR latency.
+    # slower than the builds. On the tag/dispatch arms both legs always
+    # run, so the ride-along is the point. On the PR arm the legs run
+    # only for app/shared-classified diffs — the skip hinges on the
+    # path classifier, not on release-pending:
+    # pending stays `true` on PR arms — only the schedule arm's empty
+    # tick ever sets it false — and dedupe is false off release events.
+    # For those PRs the watchdog waits for both self-hosted builds
+    # before scanning. Scripts/docs-only PRs see both legs skipped and
+    # pay nothing.
     needs: [changes, static, test-core, coverage-gate, guards, flutter-tests, test-faui, app-crap-gate, pty-integration-linux, pty-visual, binaries, web-spa, build-extension, build-ios, build-macos]
     # Same-repo PRs: the empty-commit retrigger pushes to the PR branch,
     # which this token cannot do for a fork's ref. Tag pushes: the

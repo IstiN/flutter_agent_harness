@@ -173,10 +173,14 @@ void main() {
       // legs that die the most). v1.0.804 (46300261254) got lucky:
       // build-ios died at 19:44:00Z, the scan ran at 20:07:18Z — 23
       // minutes of slack that exist only because the gate is slower
-      // than the builds. Both legs MUST be in `needs`. On the PR arm
-      // they skip (release-pending is false off the tag/dispatch arms),
-      // so the ride-along adds no PR latency; skipped needs satisfy the
-      // watchdog the same way the gh-2455 producers do.
+      // than the builds. Both legs MUST be in `needs`. On the
+      // tag/dispatch arms the legs always run, so the ride-along is
+      // the point; on the PR arm they run only for app/shared
+      // diffs (release-pending stays `true` off the schedule arm;
+      // dedupe is false off release), so those PRs pay the build wait
+      // before the scan — scripts/docs-only PRs see them skipped, and
+      // skipped needs satisfy the watchdog the same way the gh-2455
+      // producers do.
       final needs = watchdog!['needs'];
       final names = needs is YamlList
           ? needs.map((n) => n.toString()).toSet()
@@ -189,6 +193,58 @@ void main() {
             '(gh-2358, gh-2538) — if one dies after the watchdog '
             'settles, the trip decision never evaluates against the '
             'kill and the release train sits red until a manual rerun',
+      );
+    });
+
+    test('the ride-along comment states the TRUE PR-arm skip mechanism '
+        '(gh-2538 review lap)', () {
+      // The gh-2538 review lap found the ride-along justification
+      // claiming "release-pending is false off the tag/dispatch arms"
+      // — factually wrong: `release-pending` initializes pending=true
+      // and only the schedule arm's empty-tick branch ever sets it
+      // false (ci.yml release-pending job), so pending is `true` on PR
+      // arms. On the PR arm the build legs skip hinges on the PATH
+      // CLASSIFIER, not release-pending: their `if` is
+      // `(changes.app || changes.shared) && pending && !dedupe`, and
+      // app=true for any PR whose diff selects the fast-gate flutter
+      // stage (flutter_app/** and packages/**). So for app-touching
+      // PRs the legs RUN on the PR arm and the watchdog waits for both
+      // self-hosted builds before scanning; scripts/docs-only PRs see
+      // them skipped and pay nothing. This repo's ci.yml comments are
+      // doctrine — a false invariant here misleads the next editor the
+      // same way a wrong `if` would. The comment must not carry the
+      // false claim and must state the true mechanism.
+      final rideAlongComment = ciText
+          .split('\n')
+          .take(
+            ciText
+                .split('\n')
+                .indexWhere((l) => l.contains('needs: [changes, static')),
+          )
+          .toList()
+          .reversed
+          .take(16)
+          .toList()
+          .reversed
+          .join('\n');
+      expect(
+        rideAlongComment,
+        isNot(contains('release-pending is false off the tag/dispatch arms')),
+        reason:
+            'the false invariant "release-pending is false off the '
+            'tag/dispatch arms" contradicts the workflow itself '
+            '(pending is `true` on every non-schedule arm, PRs '
+            'included) — comment doctrine must match the mechanism',
+      );
+      expect(
+        rideAlongComment,
+        contains('pending stays `true` on PR arms'),
+        reason:
+            'the corrected mechanism statement must name the real '
+            'gating: on the PR arm the legs run only for app/shared '
+            'diffs (pending is true off schedule, dedupe is false off '
+            'release), so those PRs pay the build wait in the watchdog '
+            'needs; scripts/docs-only PRs see them skipped',
       );
     });
   });

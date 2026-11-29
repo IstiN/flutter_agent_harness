@@ -19,9 +19,13 @@ issue: 2538
   now ride in the watchdog `needs` too (the gh-2455 producer rule): a
   death landing in the tail of the gate window settles after the scan
   and never got its one-shot retrigger — v1.0.804 only escaped that
-  timing because the gate is slower than the builds. Both legs skip on
-  the PR arm (release-pending is false off the tag/dispatch arms), so
-  no PR latency is added. Pinned by `scripts/watchdog_trip_selftest.sh`
+  timing because the gate is slower than the builds. On the tag/dispatch
+  arms the legs always run, so the ride-along is the point; on the PR
+  arm they run only for app/shared-classified diffs (release-pending
+  stays `true` off the schedule arm; dedupe is false off release), so
+  only those PRs pay the build wait in the watchdog `needs` —
+  scripts/docs-only PRs see them skipped. Pinned by
+  `scripts/watchdog_trip_selftest.sh`
   AC4* and `test/ci_watchdog_tag_retrigger_guard_test.dart` (gh-2538
   tests + the needs pin); verified against the real v1.0.801/803/804
   jobs documents.
