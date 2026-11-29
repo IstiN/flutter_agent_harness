@@ -343,6 +343,43 @@ void main() async {
       );
     });
 
+    test('gh-2513: the window-end grain — a whole-second lstart in the '
+        'exit second classifies even against a mid-second execEnd', () {
+      // ps lstart has whole-second resolution while _execEnd is stamped at
+      // full millisecond precision at exit observation (io_execution_env).
+      // A survivor ps-reports as started in the exit second must still
+      // classify (its truncated start never exceeds the full-precision
+      // end); the FIRST whole second AFTER the observed exit must not —
+      // the exact shape the gh-2513 hostile-env flake swung on when the
+      // exit→scan gap crossed a second boundary.
+      final marker = shellCommandOwnerMarker(50);
+      final wrapper = 'sh -c . \$1 sh /T/${marker}Ab/cmd.sh';
+      final exitSecond = _lstartOf(DateTime(2026, 11, 16, 11, 0, 0, 0));
+      final nextSecond = _lstartOf(DateTime(2026, 11, 16, 11, 0, 1, 0));
+      final survivors = classifyShellSurvivors(
+        childPid: 100,
+        ownGroup: false,
+        ourPgid: 50,
+        execStart: spawn,
+        execEnd: DateTime(
+          2026,
+          11,
+          16,
+          11,
+          0,
+          0,
+          0,
+          950, // observed exit mid-second: 11:00:00.950
+        ),
+        ownerMarker: marker,
+        table: [
+          (pid: 600, ppid: 1, pgid: 50, lstart: exitSecond, command: wrapper),
+          (pid: 601, ppid: 1, pgid: 50, lstart: nextSecond, command: wrapper),
+        ],
+      );
+      expect(survivors.map((s) => s.pid), {600});
+    });
+
     test('gh-2413: no owner marker (harness pid unknown) adopts nothing '
         'on the window alone; the ownGroup scan needs no marker', () {
       final row = (
