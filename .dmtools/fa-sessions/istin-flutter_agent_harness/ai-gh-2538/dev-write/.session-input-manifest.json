@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-29T21:15:26.456Z",
+  "ticketKey": "gh-2538",
+  "headSha": "07e57206214413a947cdf2e801520a9032a66a92",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b49415166513d2df",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:ec70916519824395",
+      "size": 7894
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:98ff735c75f9082a",
+      "size": 3534
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:a89dd87caeac09e3",
+      "size": 3927
+    },
+    "request.md": {
+      "hash": "fnv1a64:7bfb58f511ff3dfc",
+      "size": 651
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:8b00693a8f9ae82f",
+      "size": 706
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:414db307c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:167d4e8802a93d06",
+      "size": 710
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7bfb58f511ff3dfc",
+      "size": 651
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc69SPh_",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml:4339",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the \"both legs skip on the PR arm\" justification is factually wrong — `release-pending` is `true` on PR arms, and the ride-along does add watchdog latency on app-touching PRs**\n\nThe new comment (and its three mirrors) asserts the ride-along is latency-free because *\"release-pending is false off the tag/dispatch arms\"*. The workflow itself contradicts the mechanism:\n\n- `release-pending` initializes `pending=true` and only the **schedule** arm's empty-tick branch ever sets it `false` (ci.yml:194, 209–212). Every non-schedule event — **pull_request included** — falls into the else branch whose own text says the pending check \"never blocks tag pushes, release events or dispatch arms\" (ci.yml:217). So `pending` is `true` on PRs.\n- On the PR arm, build-ios/build-macos skip hinges on the **path classifier**, not release-pending: their `if` is `(changes.app || changes.shared) && pending && !dedupe` (ci.yml:3251). `dedupe=false` on non-release arms (scripts/release_dedupe_check.sh:65–66, 110 — \"dedupe applies to release events only\"), and `app=true` for any PR whose diff selects the fast-gate `flutter` stage — i.e. `flutter_app/**` and `packages/**` changes (ci.yml:478 via `scripts/ci_fast_gate.sh:166,177`).\n\n**Consequence:** for every app-touching PR (a large fraction of PRs in this repo), build-ios and build-macos **run today on the PR arm** on the self-hosted m5 box. With this change they join the watchdog `needs` (ci.yml:4341), and the watchdog — which runs on every same-repo PR — will now wait for **both** self-hosted macOS builds (each with a 150-minute ceiling, ci.yml:3254) to settle before its trip scan. \"The ride-along adds no PR latency\" holds only for PRs like this one (scripts/docs-only diffs, where `app=false` skips the legs). For the tag arm the ride-along is correct and necessary; the defect is the false invariant, which this repo's comment-doctrine CI file treats as documentation.\n\nThe claim is propagated in four places:\n1. `.github/workflows/ci.yml:4338–4340` (this hunk)\n2. `changelog/entries/2538-watchdog-zero-step-death.md:23–24` (\"no PR latency is added\" — published at cut)\n3. `test/ci_watchdog_tag_retrigger_guard_test.dart:176–178` (the pin test's reason string)\n4. The PR description (Fix + Notes sections)\n\n**Suggested fix:** correct the mechanism statement to the truth, e.g. *\"Both legs ride the `needs` for the tag/dispatch arms where they always run; on the PR arm they run only for app/shared-classified diffs (pending is `true` off schedule; dedupe is `false` off release), so for those PRs the watchdog waits for the builds before scanning — scripts/docs-only PRs see them skipped and pay nothing.\"* Or, if the no-PR-wait property is actually desired, gate the ride-along's scan on the tag arm only — but `needs` cannot be event-scoped, so the honest option is the corrected comment in all four mirrors.\n\nThe code change itself (adding the legs to `needs`) is right — the trip decision must evaluate against the legs that actually die (gh-2358/gh-2538), exactly per the gh-2455 producer rule. This thread asks only for the justification to match reality."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:84ef7266",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the \"both legs skip on the PR arm\" justification is factually wrong — `release-pending` is `true` on PR arms, and the ride-along does add watchdog latency on app-touching PRs**\n\nThe new comment (and its three mirrors) asserts the ride-along is latency-free because *\"release-pending is false off the tag/dispatch arms\"*. The workflow itself contradicts the mechanism:\n\n- `release-pending` initializes `pending=true` and only the **schedule** arm's empty-tick branch ever sets it `false` (ci.yml:194, 209–212). Every non-schedule event — **pull_request included** — falls into the else branch whose own text says the pending check \"never blocks tag pushes, release events or dispatch arms\" (ci.yml:217). So `pending` is `true` on PRs.\n- On the PR arm, build-ios/build-macos skip hinges on the **path classifier**, not release-pending: their `if` is `(changes.app || changes.shared) && pending && !dedupe` (ci.yml:3251). `dedupe=false` on non-release arms (scripts/release_dedupe_check.sh:65–66, 110 — \"dedupe applies to release events only\"), and `app=true` for any PR whose diff selects the fast-gate `flutter` stage — i.e. `flutter_app/**` and `packages/**` changes (ci.yml:478 via `scripts/ci_fast_gate.sh:166,177`).\n\n**Consequence:** for every app-touching PR (a large fraction of PRs in this repo), build-ios and build-macos **run today on the PR arm** on the self-hosted m5 box. With this change they join the watchdog `needs` (ci.yml:4341), and the watchdog — which runs on every same-repo PR — will now wait for **both** self-hosted macOS builds (each with a 150-minute ceiling, ci.yml:3254) to settle before its trip scan. \"The ride-along adds no PR latency\" holds only for PRs like this one (scripts/docs-only diffs, where `app=false` skips the legs). For the tag arm the ride-along is correct and necessary; the defect is the false invariant, which this repo's comment-doctrine CI file treats as documentation.\n\nThe claim is propagated in four places:\n1. `.github/workflows/ci.yml:4338–4340` (this hunk)\n2. `changelog/entries/2538-watchdog-zero-step-death.md:23–24` (\"no PR latency is added\" — published at cut)\n3. `test/ci_watchdog_tag_retrigger_guard_test.dart:176–178` (the pin test's reason string)\n4. The PR description (Fix + Notes sections)\n\n**Suggested fix:** correct the mechanism statement to the truth, e.g. *\"Both legs ride the `needs` for the tag/dispatch arms where they always run; on the PR arm they run only for app/shared-classified diffs (pending is `true` off schedule; dedupe is `false` off release), so for those PRs the watchdog waits for the builds before scanning — scripts/docs-only PRs see them skipped and pay nothing.\"* Or, if the no-PR-wait property is actually desired, gate the ride-along's scan on the tag arm only — but `needs` cannot be event-scoped, so the honest option is the corrected comment in all four mirrors.\n\nThe code change itself (adding the legs to `needs`) is right — the trip decision must evaluate against the legs that actually die (gh-2358/gh-2538), exactly per the gh-2455 producer rule. This thread asks only for the justification to match reality."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:4c9dc7b2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The watchdog fix itself is correct and well-tested (zero-step death shape verified; selftest green; 26 dart tests pass), but the PR's central latency claim — \"both legs skip on the PR arm (release-pending is false off the tag/dispatch arms), so the ride-along adds no PR latency\" — is contradicted by the workflow: `release-pending` stays `true` on PR arms (ci.yml:194,217), so build-ios/build-macos run on app-touching PRs and the watchdog now waits for both self-hosted builds there.\n\n**Next Steps**:\n1. Correct the false mechanism claim in the four mirrors: ci.yml:4338–4340, changelog/entries/2538-watchdog-zero-step-death.md:23–24, test/ci_watchdog_tag_retrigger_guard_test.dart:176–178, PR description — see inline thread for the evidence chain and suggested wording.\n\n**Digest** (below thread threshold / outside the diff):\n- PR body vs ticket contract: the PR uses the `Closes #2538` keyword, which auto-closes the issue at merge, while the ticket's own rule is \"Closes manually when the ref goes green\" and the PR Notes repeat that close-on-green rule — pick one (drop the keyword, or state that closing rides the v1.0.805 tag run)."
+    }
+  ]
+}
