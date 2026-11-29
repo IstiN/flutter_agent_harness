@@ -206,6 +206,7 @@ import '../providers/provider_common.dart'
         effectiveProviderStreamIdleTimeout,
         messagesContainImages,
         providerConnectTimeout,
+        providerPayloadRedactor,
         providerStreamIdleTimeout,
         providerTimeoutsOverride,
         sharedProviderHttpClient,
@@ -1033,6 +1034,14 @@ class AgentCli {
     // masking keeps running alongside (attached lazily on runtime tokens).
     if (config.redactionPipeline != null) {
       attachRedactionPipeline(_agent, config.redactionPipeline!);
+      // gh-2476 review: the provider payload capture surfaces (non-200
+      // bodies, finish-reason / SSE error detail) honor the session
+      // pipeline too — registered exact-value secrets mask in provider
+      // error payloads, not only on tool I/O. The tear-off reads the
+      // pipeline's live state (`config` swaps + `registerSecret` on the
+      // SAME instance the settings flow reloads), so the seam stays in
+      // sync with no further bookkeeping.
+      providerPayloadRedactor = config.redactionPipeline!.redact;
     }
     attachSpillWiring();
     // Busy-row honesty: name the executing tool ('Running bash…') instead
@@ -1692,6 +1701,13 @@ class AgentCli {
         : (message) => persistRedactMessage(config.redactionPipeline!, message),
   );
   Session? _session;
+
+  /// gh-2476 review: the transport replay's per-attempt facts (elapsed +
+  /// pooled-connection reuse), landed by the ladder's
+  /// `transientRetryAttemptFacts` seam immediately before its notice —
+  /// `_recordNetRetry` consumes them when it stamps the `net_retry`
+  /// record. Lives on [AgentCli]: extensions can't declare fields.
+  TransientRetryAttemptFacts? _netRetryAttemptFacts;
 
   /// The gh-1746 retention boot note, filled by `_retentionBootCheck`
   /// before the session opens; printed dim through the roles-drop notice
