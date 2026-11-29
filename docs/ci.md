@@ -296,7 +296,8 @@ No orphan drafts, one naming scheme, a truthful `Latest`, useful notes:
   publish it; the same criterion as the gh-2230 train-draft-guard, which
   only sees drafts visible at train end). A rerunnable (FAILED) provenance
   keeps the draft as the `rerun --failed` recovery vessel (gh-1899) until
-  it goes stale; an in-flight owner run, ANY queued/in-flight tag train
+  it goes stale, where the gh-250 vessel lifecycle reclaims it as hygiene
+  (below); an in-flight owner run, ANY queued/in-flight tag train
   (even with an older failed train), and any lookup failure keep too
   (never delete blind). The job grants
   `actions: read` — unmarked swept drafts name their creating run via
@@ -321,6 +322,30 @@ No orphan drafts, one naming scheme, a truthful `Latest`, useful notes:
   author-bot drafts on a published tag keep the bot-bucket finding (no
   marker → no ownership proof). Pinned by
   `test/release_fresh_twin_reclaim_test.dart`.
+- **Recovery-vessel lifecycle** (gh-250) — the gh-2230 train-draft-guard
+  and the gh-2318 fresh reclaim both deliberately KEEP a failed train's
+  staged draft when its release-provenance is rerunnable (FAILED/CANCELLED
+  — the `rerun --failed` recovery vessel, gh-1899), and a superseded
+  failed train is never rerun (`verify_pubdev_release.sh` heals the LATEST
+  tag only), so the 24h sweep IS that vessel's designed expiry, not a rot
+  event. The sweeper therefore reclaims a STALE well-formed-marker draft
+  whose owner run completed, whose tag has NO queued/in-flight ci.yml push
+  train, and whose newest concluded train's release-provenance conclusion
+  is diagnosable (`skipped` = unreachable, `failure`/`cancelled` =
+  rerunnable-but-never-recovered) as routine hygiene (gh-236/gh-2372
+  convention: own issue section + summary counter, train named on the
+  entry per gh-2105, never a finding — a designed expiry must not re-file
+  the recurring sweep issue, which auto-closes when only this traffic
+  remains; if the tag should still ship, re-mint the release — a rerun
+  cannot rebuild the staged draft once reclaimed). Fail-safe keeps mirror
+  the train guard: a queued/in-flight train on the tag keeps the stale
+  draft (a rerun --failed may be actively using the vessel — the next
+  sweep re-examines it), and unmarked drafts, an in-flight owner run, an
+  undiagnosable publish point (provenance job absent from the failed
+  train's jobs), or any lookup failure keep the existing bot-bucket
+  finding semantics — the deletion point is unchanged from the old bot
+  bucket, only the accounting is. Pinned by
+  `test/release_stale_draft_reclaim_test.dart` (gh-250 group).
 - **Artefact-cache lifecycle** (gh-236) — the machine loop writes every fa
   leg's session/output snapshots into a per-ticket DRAFT release
   `ai-gh-<n>` / `ai-pr-<n>` (dmtools-agents factory: `timerAutoCommitAndSave.js`
