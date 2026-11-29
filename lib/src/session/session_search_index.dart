@@ -304,6 +304,13 @@ final class SessionSearchIndexStore {
 
   /// Writes [index] for [segmentPath]; true when a write was observed
   /// successful. Any failure is swallowed (cache-only concern).
+  ///
+  /// Never deletes anything (session-zone AC3: the only removal gate is
+  /// the session repo's): a rename-refused backend leaves the staged
+  /// `<segment>.idx.tmp` behind as an inert orphan — nothing reads it
+  /// (the store reads only `<segment>.idx`) and the next write
+  /// overwrites the same name, so it neither accumulates nor affects
+  /// results.
   Future<bool> write(
     FileSystem fs,
     String segmentPath,
@@ -322,9 +329,8 @@ final class SessionSearchIndexStore {
       if (fs case final RenamableFileSystem renamable) {
         final renamed = await renamable.renamePath(tmpPath, finalPath);
         if (renamed.isOk) return true;
-        // Rename refused: fall through to the direct write, and clean the
-        // staged tmp so the segment's directory does not litter.
-        await fs.remove(tmpPath, force: true);
+        // Rename refused: fall through to the direct write. The staged
+        // tmp stays as an inert orphan (see the doc above).
       }
       final direct = await fs.writeFile(finalPath, text);
       return direct.isOk;
