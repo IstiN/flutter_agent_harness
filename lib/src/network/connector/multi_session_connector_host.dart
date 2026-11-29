@@ -26,6 +26,7 @@ import 'catalog_poller.dart';
 import 'connector_mux.dart';
 import 'device_api.dart';
 import 'device_dm.dart';
+import 'dm_wake_target.dart';
 import 'device_dm_keys.dart';
 import 'device_registry.dart';
 import 'envelope.dart';
@@ -588,6 +589,17 @@ final class MultiSessionConnectorHost {
         return entry;
       }
     }
+    // Name-only DM addressed by an alias (folder / session title): deliver
+    // to the live session the catalog resolves it to, if there is exactly
+    // one and it listens.
+    final target = resolveDmCatalogTarget(
+      catalog: _catalogEntries,
+      agentName: dmAddressedAgentName(envelope),
+    );
+    if (target != null) {
+      final byId = _sessions[target.id];
+      if (byId != null && byId.session.dmSink != null) return byId;
+    }
     return null;
   }
 
@@ -640,7 +652,10 @@ final class MultiSessionConnectorHost {
     InboundMail mail,
     DeviceDmReplyRoute route,
   ) async {
-    final target = _findWakeableCatalogRow(mail.sessionId);
+    final target = _findWakeableCatalogRow(
+      mail.sessionId,
+      dmAddressedAgentName(mail.envelope),
+    );
     final launcher = wakeLauncher;
     if (target == null || launcher == null) return false;
     await _launchWakeOnce(launcher, target);
@@ -653,11 +668,19 @@ final class MultiSessionConnectorHost {
     return true;
   }
 
-  SessionCatalogEntry? _findWakeableCatalogRow(String? targetId) {
-    if (targetId == null || _sessions.containsKey(targetId)) return null;
-    return normalizeSessionCatalog(
-      _catalogEntries,
-    ).where((row) => row.id == targetId).firstOrNull;
+  SessionCatalogEntry? _findWakeableCatalogRow(
+    String? targetId, [
+    String? agentName,
+  ]) {
+    // Name-only DMs (targetId == null) resolve by alias as well; without
+    // that a sleeping session addressed as `office@mymac` was never woken.
+    final target = resolveDmCatalogTarget(
+      catalog: _catalogEntries,
+      sessionId: targetId,
+      agentName: targetId == null ? agentName : null,
+    );
+    if (target == null || _sessions.containsKey(target.id)) return null;
+    return target;
   }
 
   Future<void> _launchWakeOnce(
