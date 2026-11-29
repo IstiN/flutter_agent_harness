@@ -91,7 +91,7 @@ extension MemoryLlmSlotResolution on AgentCli {
 }
 
 class _AutoCompactorCliHooks implements AutoCompactorHooks {
-  _AutoCompactorCliHooks(this.cli, {required this.auto});
+  _AutoCompactorCliHooks(this.cli, {required this.auto, this.exitRun = false});
 
   final AgentCli cli;
 
@@ -99,6 +99,17 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
   /// report header names what happened — a manual compact must not read
   /// as "auto-compacted".
   final bool auto;
+
+  /// The gh-2507 compact-on-exit pass: its receipt prints its own
+  /// `compacted at exit` header (never reads as a mid-run auto fold) but
+  /// follows the auto fold's one-line-by-default details rule — a
+  /// full-details block for an exit pass would bury the headless log the
+  /// same way the pre-gh-1636 report did.
+  final bool exitRun;
+
+  /// The passes [AutoCompactorHooks.onDone] closed the bracket with —
+  /// 0 = the engine folded nothing (a quiet no-op for the exit pass).
+  int donePasses = 0;
 
   /// Whether [onPass] rendered a real report block this run — the
   /// manual-compact no-op note must not fire over a printed report.
@@ -237,7 +248,11 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       );
       return;
     }
-    cli._printCompactionReport(pass, auto: auto);
+    cli._printCompactionReport(
+      pass,
+      auto: auto || exitRun,
+      headerLabel: exitRun ? 'compacted at exit' : null,
+    );
     reportedPass = true;
     // The over-window badge: a real fold freed (or reshaped) the window
     // mid-run — the run is alive and continuing (issue #438 AC3). The
@@ -277,6 +292,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
 
   @override
   void onDone(int passes, int tokens, {String? reason}) {
+    donePasses = passes;
     if (passes > 0) {
       cli._logDiagnostic(
         'auto-compact done sid=${cli._logSid} passes=$passes tokens=$tokens',
@@ -399,6 +415,7 @@ List<String> formatCompactionReport(
   AutoCompactorPass pass, {
   required bool auto,
   bool details = false,
+  String? headerLabel,
 }) {
   final freedRaw = pass.tokensBefore - pass.tokensAfter;
   // A restamped estimator can report a slightly larger after-count (same
@@ -417,7 +434,12 @@ List<String> formatCompactionReport(
       : '$freed freed · $pct%';
   final engine = pass.fallback == null ? '' : ' · ${pass.fallback}';
   final passSuffix = pass.pass == 1 ? '' : ' · pass ${pass.pass}';
-  final header = '${auto ? 'auto-compacted' : 'compacted'}$engine$passSuffix';
+  // gh-2507: an exit pass names itself (`compacted at exit`) instead of
+  // borrowing the auto or manual voice; [headerLabel] null keeps the
+  // legacy two-voice header byte-identically.
+  final header =
+      '${headerLabel ?? (auto ? 'auto-compacted' : 'compacted')}'
+      '$engine$passSuffix';
   // gh-2101: the pass's wall-clock duration rides the one-line report —
   // slow-path regressions visible at a glance, absent on unmeasured
   // passes (byte-identical legacy lines).
@@ -495,15 +517,16 @@ String _balanceSummaryFences(String summary) {
 /// Renders [formatCompactionReport] through the styled transcript writer
 /// so both line mode and the TUI see the same block.
 extension _AgentCliCompactionReportPrinter on AgentCli {
-  void _printCompactionReport(AutoCompactorPass pass, {required bool auto}) {
+  void _printCompactionReport(
+    AutoCompactorPass pass, {
+    required bool auto,
+    String? headerLabel,
+  }) {
     final lines = formatCompactionReport(
       pass,
       auto: auto,
-      // gh-1636: an auto-fold prints the one-line marker unless
-      // `tui.showCompactionDetails` opts in; a manual /compact is the
-      // user's explicit ask — the on-demand expansion always renders the
-      // full block.
       details: !auto || config.showCompactionDetails,
+      headerLabel: headerLabel,
     );
     final header = lines.first;
     final body = lines.sublist(1);
@@ -1278,7 +1301,7 @@ extension AgentCliCompactionRun on AgentCli {
     // honest numbers.
     final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
     try {
-      final reported = await _runAutoCompact('[compacted]');
+      final reported = (await _runAutoCompact('[compacted]')).reportedPass;
       await _emitPostHideNotice(
         session: session,
         knownHiddenRanges: knownHiddenRanges,
@@ -1314,11 +1337,12 @@ extension AgentCliCompactionRun on AgentCli {
   /// resume boot cap (which passes the session explicitly — at boot
   /// `_session` is not assigned yet). Returns whether a pass reported
   /// success (a rendered report block).
-  Future<bool> _runAutoCompact(
+  Future<({bool reportedPass, int donePasses})> _runAutoCompact(
     String label, {
     Session? session,
     bool force = false,
     bool softTriggered = false,
+    bool mergedHandOver = true,
   }) async {
     // The user's explicit stop wins over any compaction (issue #1085
     // round-1): the abort must not merely cancel the IN-FLIGHT pass — it
@@ -1364,6 +1388,7 @@ extension AgentCliCompactionRun on AgentCli {
         session: session,
         force: force,
         softTriggered: softTriggered,
+        mergedHandOver: mergedHandOver,
       );
     } finally {
       _activeCompactionAbort = null;
@@ -1380,17 +1405,25 @@ extension AgentCliCompactionRun on AgentCli {
     }
   }
 
-  Future<bool> _runAutoCompactWithToken(
+  /// One compaction run's outcome for callers that distinguish a real
+  /// pass from a quiet no-op: [reportedPass] = a pass rendered its
+  /// report; [donePasses] = the passes [AutoCompactorHooks.onDone] closed
+  /// the bracket with (0 = the engine folded nothing — under-trigger or
+  /// gate-declined; ≥ 1 without a report = local-trim-only or a failed
+  /// ladder).
+  Future<({bool reportedPass, int donePasses})> _runAutoCompactWithToken(
     String label,
     CancelToken token, {
     Session? session,
     bool force = false,
     bool softTriggered = false,
+    bool mergedHandOver = true,
   }) async {
     final smol = config.modelRolesResolver?.resolveRole(smolModelRole);
     final hooks = _AutoCompactorCliHooks(
       this,
       auto: label == '[auto-compacted]',
+      exitRun: label == '[compacted-on-exit]',
     );
     await AutoCompactorFactory(
       session: session ?? _session!,
@@ -1428,7 +1461,13 @@ extension AgentCliCompactionRun on AgentCli {
       // snapshot valid for the session's model selects the merged
       // hand-over (cache-affine prefix); the budget knob is
       // `compaction.handOver.maxTokens` (null → the adapter's default).
-      requestSnapshot: _agent.requestSnapshots.validFor(_agent.state.model),
+      // The compact-on-exit pass (gh-2507) opts out: the run is OVER, so
+      // the cache-warm-bucket rationale is gone and the mode table falls
+      // to `standalone` — the digest rides the cheap/smol summarizer
+      // role instead of a main-model merged call.
+      requestSnapshot: mergedHandOver
+          ? _agent.requestSnapshots.validFor(_agent.state.model)
+          : null,
       handOverMaxTokens: config.compactionTuning?.handOverMaxTokens,
       // GOAL #2394 (AC11): the post-run soft line armed this run.
       softTriggered: softTriggered,
@@ -1477,7 +1516,7 @@ extension AgentCliCompactionRun on AgentCli {
     // moved the projection the snapshot described.
     _agent.invalidateRequestSnapshot('compaction run');
     _persistedCount = _agent.state.messages.length;
-    return hooks.reportedPass;
+    return (reportedPass: hooks.reportedPass, donePasses: hooks.donePasses);
   }
 }
 
@@ -1616,7 +1655,7 @@ extension OverWindowGuardRelief on AgentCli {
         knownHiddenRanges: knownHiddenRanges,
         tokensBefore: tokensBefore,
         tokensNow: _liveRequestTokens(),
-        relief: true,
+        persistAtLeaf: true,
       );
     }
     return outcome;
@@ -1936,7 +1975,10 @@ extension OverWindowContinuation on AgentCli {
     final model = _agent.state.model;
     final e1Armed = _modelCaps.isPremptivePassPending(model.provider, model.id);
     if (_effectiveCompactionSettings.enabled &&
-        await _runAutoCompact('[auto-compacted]', force: !e1Armed)) {
+        await _runAutoCompact(
+          '[auto-compacted]',
+          force: !e1Armed,
+        ).then((r) => r.reportedPass)) {
       await _resumeAfterOverflowPass();
       return true;
     }
