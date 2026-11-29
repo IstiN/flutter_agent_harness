@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-29T00:50:46.575Z",
+  "ticketKey": "gh-2479",
+  "headSha": "1e7778e74f673e73f4c50d5b9be5cea789fd78c5",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:d335162759a9fb42",
+      "size": 474
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:6bb3fcab28afcf88",
+      "size": 65024
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:96c1b1b0014d3694",
+      "size": 1534964
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:ef3228c4a7bc2bad",
+      "size": 728
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:2a032e38fa1acd8a",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:9a8e58dd7324d3b5",
+      "size": 11903
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:d773e555ce175f59",
+      "size": 571
+    },
+    "request.md": {
+      "hash": "fnv1a64:735119b12307c5d6",
+      "size": 3898
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:4d2e4a87c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:a59ab3fa4076e3b0",
+      "size": 3991
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:735119b12307c5d6",
+      "size": 3898
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-28:30621ae4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the \"remote catalog\" provenance the ticket names is unreachable from the app surface**\n\nThe SDK enum gained `CapabilityWindowLayer.remoteCatalog` (capability_resolver.dart) and the l10n ships `settingsWindowSourceRemoteCatalog`, but no production call site ever feeds `remoteCatalogContextWindow` into `resolveModelCapabilities` — grep over `lib/` + `flutter_app/lib` finds the parameter only in the resolver itself and its test. This getter therefore can never produce the \"remote catalog\" caption.\n\nConsequence for the ticket's motivating scenario (ain 1M, gh-2479 ticket \"Requested UI\" item 1 — example provenance \"remote catalog: 1,000,000\" — and the Acceptance bullet \"a model whose remote catalog reports 1M displays exactly that provenance\"): the picker stores the remote-catalog-filled 1M into `config.contextWindow` (via `RemoteCatalogEnrichment`), and since it differs from the ain spec's 200000 it falls to the `endpoint` branch below and displays **\"1,048,576 · endpoint report\"** — the number is exact, but the layer attribution may be wrong when the endpoint's `/v1/models` never reported the value and the remote catalog filled the gap.\n\nThe number, the override path and the cap-last semantics are all correct and tested — this is display provenance only. Please confirm whether the ain endpoint reports `contextWindow` in `/v1/models`: if it does, the \"endpoint report\" caption is right and only the dead `remoteCatalog` label remains (then consider dropping it or wiring the catalog layer through); if it does not, the catalog-filled case displays the wrong layer for the ticket's named acceptance scenario."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-28:8e86a9cd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `layer: project` with a null `projectDir` silently targets the wrong file**\n\nWith `AppContextCapSource.project` and `projectDir == null`, this line interpolates to the literal path `null/.fah/config.yaml`, and the `ConfigService` env below falls back to `cwd: home` — so the \"project-layer\" set would silently land in the **user** file while the caller asked for the project layer (and the remove path would touch a `null/.fah/config.yaml` path). A wrong-scope write is exactly the failure mode this feature exists to avoid.\n\nNo current caller can hit it: `ContextWindowCapSection._writeLayer` only picks the project layer when `widget.projectDir != null`. But `writeAppContextWindowCap` is a public service API — a cheap guard keeps the contract honest:\n\n```dart\nif (layer == AppContextCapSource.project && projectDir == null) {\n  throw ArgumentError('layer project requires a projectDir');\n}\n```"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-28:e8768a4d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `_onSave` has no re-entrancy guard (the sibling section has one) and `_reload()` mutates without `setState`**\n\nTwo small consistency gaps in this section, both on the save path:\n\n1. The per-model section (`_ModelContextWindowSectionState._save`) guards concurrent saves with a `_busy` flag and disables its button; `_onSave` here has no such guard. A Save/Clear double-tap fires two concurrent read-modify-write edits of `config.yaml` (`ConfigService.set` / `_removeYamlKey`) — the writes can interleave and the UI can end up showing a value the file does not carry until the next `_reload()`.\n\n2. `_reload()` assigns `_resolution` and `_cap.text` without `setState` (and `_onSave` never calls `setState`), so after a successful save the `sourceCaption` and the Clear-button visibility only refresh if an ancestor rebuilds (the live-service path gets there via `applyContextWindowCap` → `_notify()`; bare-section usage does not).\n\nMirror the sibling: flip a `_busy` flag around the `try` block, and wrap the post-save `_reload()` in `setState`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:9c0ba030",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 **SUGGESTION: the \"remote catalog\" provenance the ticket names is unreachable from the app surface**\n\n**Confirmed on the first fork: the ain endpoint DOES report `contextWindow` in `/v1/models` — so the \"endpoint report\" caption is right, and the catalog-filled wrong-layer scenario cannot arise on the app surface.**\n\nEvidence (all verified against this PR's head):\n\n- The ain gateway serves per-entry windows: `/models` answers are parsed by `_reportedWindow` (`lib/src/providers/models_endpoint.dart` — `context_length` / `context_window` / `max_context_length`, plus DIAL `limits`), and `normalizeAiinModelInfo` (gh-246, same commit this PR branches from) exists precisely because the gateway reports them — it rewrites only the blanket ≈1M stamps `{1048576, 1000000}` for curated families and keeps precise endpoint reports.\n- The app picker stores **endpoint-reported windows only**: `EndpointModelsController.fetch()` (`flutter_app/lib/ui/screens/endpoint_models_controller.dart`) goes through `fetchModelsForEndpointReport` and keeps `windows` verbatim. `grep -rn \"mergeFor\\|remoteCatalogEnrichment\" flutter_app/lib` finds **zero call sites** — `RemoteCatalogEnrichment.mergeFor` is CLI-only (and even there, media slots only). So a catalog-filled value never reaches `AgentConfig.contextWindow` from this app: the picker writes either the endpoint's own report or the app preset fallback. The ticket's motivating failure mode (\"catalog 1M displayed as endpoint report\") is structurally unreachable here.\n- The `remoteCatalog` rung stays: it is the resolver's documented precedence (`override > role slot > endpoint > remote catalog > spec > unknown default`, `lib/src/model_roles/capability_resolver.dart`), a public resolver parameter covered by `test/model_roles/capability_resolver_test.dart`, and the `settingsWindowSourceRemoteCatalog` arm is required by Dart's exhaustive switch over `CapabilityWindowLayer`. Dropping it would remove tested SDK API for hosts that do merge catalog windows — beyond this display-provenance finding.\n\n**Change:** the contract is now documented at the resolution site — `modelContextWindow` in `flutter_app/lib/services/agent_service.dart` states why the catalog rung is deliberately left unfed (endpoint reports win; passing catalog values without the merge would fabricate provenance, not fix it), so the next reader doesn't have to re-derive the grep.\n\nNo behavior change: the caption logic, the override path and the cap-last semantics are untouched (all 7 provenance tests in `flutter_app/test/agent_service_context_window_test.dart` pass unchanged)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:70c4968b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 **SUGGESTION: `layer: project` with a null `projectDir` silently targets the wrong file**\n\n**Fixed — the suggested `ArgumentError` guard is in.**\n\n`writeAppContextWindowCap` (`flutter_app/lib/services/context_window_config_io.dart`) now refuses the project layer without a directory, before any path is built:\n\n```dart\nif (layer == AppContextCapSource.project && projectDir == null) {\n  // A project-layer write without a directory would interpolate\n  // `null/.fah/config.yaml` (and the ConfigService env would fall back\n  // to the user home) — the \"project\" choice silently landing in the\n  // user file. The caller contract: project requires a projectDir.\n  throw ArgumentError('layer project requires a projectDir');\n}\n```\n\nThe guard sits before the `value == null` branch, so both the set path and the `_removeYamlKey` clear path are covered — the remove path can no longer touch a `null/.fah/config.yaml` path either.\n\nTDD: `flutter_app/test/context_window_config_test.dart` → *\"project layer without a projectDir is refused\"* — asserts the `ArgumentError` on both the set and the clear call **and** that the user file is never created/touched (`$homeDir/.fah/config.yaml` stays absent). Red before the fix (the set call interpolated `null/.fah/…` and returned), green after."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:b7abb334",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 **SUGGESTION: `_onSave` has no re-entrancy guard (the sibling section has one) and `_reload()` mutates without `setState`**\n\n**Fixed — `_ContextWindowCapSectionState._onSave` now mirrors the sibling `_ModelContextWindowSectionState._save` exactly** (`flutter_app/lib/ui/screens/context_window_settings.dart`):\n\n1. **Re-entrancy:** a `bool _busy` gate (`if (_busy) return;` → `setState(() => _busy = true);` → `try … finally { if (mounted) setState(() => _busy = false); }`), and both buttons are disabled while a save is in flight — `onPressed: _busy ? null : …` on Save **and** Clear cap. A Save/Clear double-tap can no longer fire two concurrent read-modify-write edits of `config.yaml`.\n2. **`setState`-wrapped reload:** the post-save `_reload()` now runs as `setState(_reload)`, so the `sourceCaption` and the Clear-button visibility rebuild from the re-resolution immediately — bare-section usage (no live `AgentService`, hence no ancestor `_notify()` rebuild) included. `initState`/`didUpdateWidget` reloads stay as-is (they run inside build-phase callbacks where the sibling pattern applies equally).\n\nTDD — two new widget tests in `flutter_app/test/context_window_settings_test.dart`, both red before the fix and green after:\n\n- *\"a save in flight blocks re-entry (the sibling pattern)\"* — the write seam parks on a `Completer`; Save tapped twice plus Clear while in flight; exactly one write reaches the seam.\n- *\"a saved cap refreshes the caption without an ancestor pump\"* — the write seam clears the backing cap; after Save the stale `user ~/.fah/config.yaml` caption is gone and the Clear button disappears, with no ancestor rebuild."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-28:97239c6d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (with suggestions)\n\n**Summary**: The gh-2479 settings surface is well built — the SDK provenance enum, the live re-cap seam (`Agent.contextWindowCap` read per run, compaction wiring re-resolved per access) and the validated surgical config writes reuse the exact CLI machinery; widget/golden/parity coverage matches the ticket ACs (verified `flutter test test/context_window_settings_test.dart` — 11 passed). No blocking or important findings; three suggestions below.\n\n**Key Issues** (all 💡 SUGGESTION — none block merge):\n1. `agent_service.dart:1470` — the \"remote catalog\" provenance label is unreachable: no production call site feeds `remoteCatalogContextWindow`, so the ticket's named aiin-1M scenario may display \"endpoint report\" for a catalog-filled value.\n2. `context_window_config_io.dart:69` — `layer: project` with a null `projectDir` silently writes the wrong scope (`'null/.fah/config.yaml'` / home cwd); add an `ArgumentError` guard.\n3. `context_window_settings.dart:353` — the cap section lacks the `_busy` re-entrancy guard its sibling section has, and `_reload()` mutates state without `setState`.\n\n**Digest**: test/integration/screenshots/*.png + flutter_app/fastlane metadata images — ~300 regenerated binary screenshots swept into a settings-UI PR (dev-run regen noise; harmless, CI green). 🪶\n\n**Next Steps**:\n1. Confirm the aiin endpoint's `/v1/models` window report; wire (or drop) the dead `remoteCatalog` provenance label.\n2. Guard `writeAppContextWindowCap` against a project-layer write without a `projectDir`.\n3. Add the `_busy` guard + `setState`-wrapped reload to `ContextWindowCapSection`."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-28:53df2795",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel c4b75a5c8f667a549199cd943d51c7604093b408 — stale base at 2026-11-28T23:23:13.211Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
