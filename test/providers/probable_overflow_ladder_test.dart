@@ -107,6 +107,47 @@ AssistantMessageEventStream finishReasonError(
   return stream;
 }
 
+/// gh-2476 review: the ticket's failure shape WITH the gh-2476 detail
+/// capture — the literal head plus the provider's own error chunk, which
+/// carries a FRESH completion `id` on every attempt exactly like real
+/// OpenAI-compatible gateways stamp per response. Returns a per-test
+/// factory so the id counter restarts with each test.
+AssistantMessageEventStream Function(
+  Model model,
+  Context context, {
+  CancelToken? cancelToken,
+})
+finishReasonErrorFreshId() {
+  var calls = 0;
+  return (model, context, {cancelToken}) {
+    final n = ++calls;
+    final stream = AssistantMessageEventStream();
+    scheduleMicrotask(() {
+      stream.push(
+        ErrorEvent(
+          reason: StopReason.error,
+          error: AssistantMessage(
+            content: const [],
+            api: 'test-api',
+            provider: 'copilot',
+            model: 'poisoned-model',
+            usage: Usage.zero,
+            stopReason: StopReason.error,
+            rawStopReason: 'error',
+            errorMessage:
+                'Provider finish_reason: error — provider said: '
+                '{"id":"chatcmpl-$n","error":{"message":"dead pooled '
+                'connection","code":"upstream_error"}}',
+            timestamp: DateTime.utc(2026),
+          ),
+        ),
+      );
+      stream.end();
+    });
+    return stream;
+  };
+}
+
 /// A successful turn for the recovery tests: the fresh connection (after
 /// the re-dial) finally serves the request.
 AssistantMessageEventStream succeedWith(Model model, Context context) {
@@ -349,6 +390,59 @@ void main() {
       expect(message.stopReason, StopReason.error);
       expect(isProbableOverflowError(message.errorMessage), isTrue);
       expect(message.errorMessage, contains('/compact'));
+    });
+
+    test('gh-2476 review: error chunks differing ONLY in the completion '
+        '`id` still prove determinism — the 2nd identical failure '
+        're-dials (the fresh-id payload must not blind the gate)',
+        () async {
+      var recoveries = 0;
+      transientConnectionRecovery = () => recoveries++;
+      final failing = finishReasonErrorFreshId();
+      var calls = 0;
+      final wrapped = transientRetryStreamFunction((
+        model,
+        context, {
+        cancelToken,
+      }) {
+        calls++;
+        if (recoveries == 0) {
+          return failing(model, context, cancelToken: cancelToken);
+        }
+        return succeedWith(model, context);
+      });
+
+      final message = await wrapped(poisonedModel, smallContext()).result;
+
+      expect(recoveries, 1, reason: 'the HEADS are identical — the per-'
+          'attempt completion `id` in the detail must not read as '
+          'non-determinism and starve the stale-pool cure');
+      expect(calls, 3, reason: '2 dead-pool failures + the re-dialed dial');
+      expect(message.stopReason, isNot(StopReason.error));
+    });
+
+    test('gh-2476 review: fresh-id per attempt still ends in the '
+        'probable-overflow terminal on a large request — the verdict '
+        'keys on the literal head, not the payload', () async {
+      var recoveries = 0;
+      transientConnectionRecovery = () => recoveries++;
+      final failing = finishReasonErrorFreshId();
+      final wrapped = transientRetryStreamFunction(
+        (model, context, {cancelToken}) =>
+            failing(model, context, cancelToken: cancelToken),
+      );
+
+      final message = await wrapped(poisonedModel, largeContext()).result;
+
+      expect(recoveries, 1, reason: 'one re-dial before the exhaustion');
+      expect(message.stopReason, StopReason.error);
+      expect(
+        isProbableOverflowError(message.errorMessage),
+        isTrue,
+        reason: 'identical HEADS keep the chain deterministic — the '
+            'poisonous history gets the probable-overflow terminal, not '
+            'the generic "try again later" story',
+      );
     });
 
     test('the default recovery action drops the shared provider client '

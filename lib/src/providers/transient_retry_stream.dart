@@ -356,10 +356,91 @@ typedef TransientRetryNotice =
 /// provider error, display-truncated), `ts`.
 const String rateLimitRetryRecordType = '429_retry';
 
+/// The hidden session-JSONL record type the CLI appends for EVERY replayed
+/// provider attempt that is NOT rate-limit class (gh-2476): the always-on
+/// per-attempt post-mortem surface — a transport replay currently leaves
+/// nothing in the session, so "what did the provider say per attempt" is
+/// unanswerable after the fact. Payload mirrors `429_retry` plus
+/// `status` (the HTTP status when the failure message carries the
+/// `ProviderHttpError` `"<code>: …"` head) and the reason carrying the
+/// provider's own detail (gh-2476 capture).
+const String netRetryRecordType = 'net_retry';
+
+/// The HTTP status head of a transport-failure reason (gh-2476): the
+/// `ProviderHttpError` `"<code>: …"` head. Matched ANYWHERE in the
+/// reason, not only at its start — the watchdog replay story prefixes the
+/// provider line (`run-idle watchdog replay of zero-byte request (idle
+/// window …): 502: …`), and a start-anchored match would drop the status
+/// exactly on the replays where it matters most. Null when the reason
+/// carries no status head (a bare socket-level wording).
+int? netRetryStatusFromReason(String reason) {
+  final match = RegExp(r'\b(\d{3}): ').firstMatch(reason);
+  return match == null ? null : int.tryParse(match.group(1)!);
+}
+
+/// The per-attempt transport facts behind the gh-2476 `net_retry` record
+/// (ticket.md:18): the failed attempt's own duration and whether it still
+/// rode the reused pooled keep-alive. The ladder owns both facts — the
+/// attempt clock is its loop, the re-dial
+/// (`recycleProviderHttpClientAfterHeal` + cached-token drop) is its cure
+/// — so they surface here instead of the `FA_CONN_DEBUG` conn-trace (the
+/// always-on post-mortem surface must not depend on that knob,
+/// ticket.md:20).
+final class TransientRetryAttemptFacts {
+  const TransientRetryAttemptFacts({
+    required this.elapsed,
+    required this.connReused,
+  });
+
+  /// The failed attempt's own wall-clock duration (dial → failure
+  /// surfaced). Inter-record `ts` gaps cannot yield this — only a
+  /// start/end pair (or a duration) can.
+  final Duration elapsed;
+
+  /// Whether the attempt rode the REUSED pooled keep-alive: true until
+  /// the chain's stale-connection cure has fired, false from the first
+  /// post-heal dial on — the `net_retry` record stamps this verbatim, so
+  /// the post-mortem sees the re-dial without the conn-trace knob.
+  final bool connReused;
+}
+
+/// The separator between the mapped finish_reason literal and the
+/// provider's own error detail (gh-2476): the composition
+/// `Provider finish_reason: <word> — provider said: <payload>` keeps every
+/// prefix-keyed classifier working (the literal stays the head) while the
+/// detail rides the SAME line into the per-attempt evidence log. The
+/// console classifier and the trajectory TUI split on this exact text.
+const String providerErrorDetailSeparator = ' — provider said: ';
+
+/// The determinism-key head of a captured gh-2476 message: everything
+/// before [providerErrorDetailSeparator], or the whole text when the
+/// message carries no captured detail. The identical-failure gate
+/// ([deterministicFailureText]) compares THIS head, never the whole
+/// composed line: real OpenAI-compatible gateways stamp a fresh
+/// completion `id` into every error chunk, so a payload-varying key
+/// would read the stale-pool chains gh-2470 was built on as
+/// non-deterministic — the re-dial cure and the probable-overflow
+/// terminal would never fire again. The rich detail stays on the
+/// display surfaces (the per-attempt evidence log, the session record);
+/// only the comparison is head-only.
+String providerErrorDetailHead(String message) {
+  final at = message.indexOf(providerErrorDetailSeparator);
+  return at < 0 ? message : message.substring(0, at);
+}
+
 /// The host-visible retry hook (the CLI prints it + logs to fa.log).
 /// Null keeps retries silent. Global like `providerTimeoutsOverride`: the
 /// wrap happens deep inside [providerStreamFunction], far from any host io.
 TransientRetryNotice? transientRetryNotice;
+
+/// The host hook receiving the [TransientRetryAttemptFacts] of a
+/// transport-class replay (gh-2476 ticket.md:18). Fires immediately
+/// BEFORE [transientRetryNotice] for the SAME replay, so the notice
+/// handler stamps the `net_retry` record in the same synchronous turn —
+/// a separate seam because the notice signature is 4-positional-stable
+/// across a dozen hosts (a fifth parameter would break every wiring).
+/// Null = the host ignores the facts; the notice alone still works.
+void Function(TransientRetryAttemptFacts facts)? transientRetryAttemptFacts;
 
 /// The retry sleep — injectable so tests don't wait real seconds. Returns
 /// false when the wait was cancelled (the retry is abandoned).
@@ -571,13 +652,19 @@ Future<bool> _pauseBetweenAttempts(
   Duration delay,
   int attempt,
   int maxAttempts,
-  String reason,
-) async {
+  String reason, [
+  // gh-2476: the transport branch's per-attempt facts (ticket.md:18) —
+  // null on the rate-limit branch (the `429_retry` shape is frozen).
+  TransientRetryAttemptFacts? facts,
+]) async {
   final survived = await transientRetrySleeper(delay, cancelToken);
   if (!survived && cancelToken?.cancelReason is! RunIdleWatchdogFire) {
     _pushAborted(out, model, lastFailure, resume: resume);
     return false;
   }
+  // The facts land BEFORE the notice: the host's notice handler stamps
+  // the `net_retry` record in the same synchronous turn and reads them.
+  if (facts != null) transientRetryAttemptFacts?.call(facts);
   transientRetryNotice?.call(
     attempt,
     maxAttempts,
@@ -664,6 +751,7 @@ Future<void> _drive(
       _pushAborted(out, model, state.lastFailure, resume: resume);
       return;
     }
+    final attemptStartedAt = DateTime.now();
     final outcome = await _runAttempt(
       out,
       inner,
@@ -685,6 +773,9 @@ Future<void> _drive(
           resume,
           delay,
           maxAttempts,
+          // The failed attempt's own clock (gh-2476 ticket.md:18): the
+          // `net_retry` record stamps it as `elapsed_ms`.
+          attemptStartedAt,
         )) {
           return;
         }
@@ -745,10 +836,15 @@ Future<bool> _afterTransientFailure(
   _ResumeState resume,
   Duration delay,
   int maxAttempts,
+  DateTime attemptStartedAt,
 ) async {
   final error = failure.error;
   state.lastFailure = error;
-  state.failureTexts.add(error.errorMessage ?? '');
+  // gh-2476 review: the determinism key is the message HEAD (the mapped
+  // literal), never the captured detail — the detail carries a fresh
+  // completion `id` per attempt, and a payload-varying key would blind
+  // the re-dial cure and the probable-overflow terminal.
+  state.failureTexts.add(providerErrorDetailHead(error.errorMessage ?? ''));
   // A machine-cancelled latch re-arms IN PLACE (the issue #1132
   // discipline): the run-idle watchdog fired over a request that never
   // received a byte, and the replay re-opens the SAME token so the loop,
@@ -863,6 +959,13 @@ Future<bool> _afterTransientFailure(
   // the same dead connection. The notice reason carries the re-dial
   // story (appended AFTER the provider line — the face classifier
   // matches patterns anywhere in the text).
+  // gh-2476 review: the pooled-connection fact snapshots BEFORE the heal
+  // — the FAILED attempt rode the pooled keep-alive unless the chain had
+  // already re-dialed before it.
+  final facts = TransientRetryAttemptFacts(
+    elapsed: DateTime.now().difference(attemptStartedAt),
+    connReused: !state.connectionRecovered,
+  );
   final redialStory = _maybeRecoverConnection(state);
   final reasonSuffix = redialStory == null ? '' : ' — $redialStory';
   return _pauseBetweenAttempts(
@@ -880,6 +983,9 @@ Future<bool> _afterTransientFailure(
     // structured render still reads as rate limited and records. gh-1617
     // AC5: the watchdog replay names the governing window + its source.
     '${_noticeReason(watchdogReplay, error, windowStory)}$reasonSuffix',
+    // gh-2476: the per-attempt facts ride only the transport branch —
+    // the `429_retry` record keeps its frozen gh-1602 shape.
+    facts,
   );
 }
 
@@ -952,6 +1058,8 @@ Future<bool> _afterRateLimitFailure(
     // Untruncated — see the transport branch above (gh-1602 review r1
     // thread 5): the face classifies the full line.
     failure.error.errorMessage ?? 'network error',
+    // The `429_retry` record keeps its frozen gh-1602 shape — no facts.
+    null,
   );
 }
 

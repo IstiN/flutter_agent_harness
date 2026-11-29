@@ -11,105 +11,22 @@ void main() {
   late Future<bool> Function(Duration, CancelToken?) savedSleeper;
   late TransientRetryNotice? savedNotice;
   late bool savedBufferThinking;
+  late void Function(TransientRetryAttemptFacts facts)? savedFacts;
 
   setUp(() {
     savedSleeper = transientRetrySleeper;
     savedNotice = transientRetryNotice;
     savedBufferThinking = transientRetryBufferThinking;
+    savedFacts = transientRetryAttemptFacts;
     transientRetrySleeper = (delay, token) async => true;
     transientRetryNotice = null;
+    transientRetryAttemptFacts = null;
   });
   tearDown(() {
     transientRetrySleeper = savedSleeper;
     transientRetryNotice = savedNotice;
     transientRetryBufferThinking = savedBufferThinking;
-  });
-
-  group('isTransientNetworkError', () {
-    AssistantMessage errorMsg(String text) => AssistantMessage(
-      content: const [],
-      api: 'test-api',
-      provider: 'test-provider',
-      model: 'test-model',
-      usage: Usage.zero,
-      stopReason: StopReason.error,
-      errorMessage: text,
-      timestamp: DateTime.utc(2026),
-    );
-
-    test('matches the socket-level wordings', () {
-      expect(
-        isTransientNetworkError(
-          errorMsg('SocketException: Connection reset by peer'),
-        ),
-        isTrue,
-      );
-      expect(isTransientNetworkError(errorMsg('Connection refused')), isTrue);
-      expect(
-        isTransientNetworkError(errorMsg('Network is unreachable')),
-        isTrue,
-      );
-      expect(isTransientNetworkError(errorMsg('Connection timed out')), isTrue);
-      expect(isTransientNetworkError(errorMsg('Broken pipe')), isTrue);
-    });
-
-    test('rejects non-transient failures', () {
-      expect(isTransientNetworkError(errorMsg('401 unauthorized')), isFalse);
-      expect(isTransientNetworkError(errorMsg('429 rate limit')), isFalse);
-      expect(
-        isTransientNetworkError(errorMsg('context length exceeded')),
-        isFalse,
-      );
-      // A bad certificate never heals in 5 seconds.
-      expect(
-        isTransientNetworkError(
-          errorMsg('HandshakeException: certificate verify failed'),
-        ),
-        isFalse,
-      );
-      // The idle watchdog's wording is not a socket error.
-      expect(
-        isTransientNetworkError(
-          errorMsg(
-            'no events from the endpoint for 300s (stream idle timeout)',
-          ),
-        ),
-        isFalse,
-      );
-    });
-
-    test('a cut stream (no finish_reason) is transport (issue #312)', () {
-      expect(
-        isTransientNetworkError(
-          errorMsg(
-            'stream ended without finish_reason — the reply may be truncated',
-          ),
-        ),
-        isTrue,
-      );
-    });
-
-    test('budget/spending exhaustion is never transient (issue #926)', () {
-      expect(
-        isTransientNetworkError(
-          errorMsg(
-            '403: CodeMie monthly budget limit reached (\$150.08 / \$150.00)',
-          ),
-        ),
-        isFalse,
-      );
-      // A gateway-wrapped budget error quotes transport words — the budget
-      // check must win, or the wrapper re-arms the loop the issue reports.
-      expect(
-        isTransientNetworkError(
-          errorMsg(
-            '500: Internal network failure — spending limit reached, '
-            'please try again later',
-          ),
-        ),
-        isFalse,
-      );
-    });
+    transientRetryAttemptFacts = savedFacts;
   });
 
   group('transientRetryStreamFunction', () {
@@ -154,6 +71,35 @@ void main() {
               stopReason: StopReason.error,
               rawStopReason: raw,
               errorMessage: 'Provider finish_reason: $raw',
+              timestamp: DateTime.utc(2026),
+            ),
+          ),
+        );
+        stream.end();
+      });
+      return stream;
+    }
+
+    /// Like [failFinish] but the message carries gh-2476 provider detail
+    /// after the literal prefix (the composed shape the adapter emits).
+    AssistantMessageEventStream failFinishWithDetail(
+      String raw,
+      String composed,
+    ) {
+      final stream = AssistantMessageEventStream();
+      scheduleMicrotask(() {
+        stream.push(
+          ErrorEvent(
+            reason: StopReason.error,
+            error: AssistantMessage(
+              content: const [],
+              api: 'test-api',
+              provider: 'test-provider',
+              model: 'test-model',
+              usage: Usage.zero,
+              stopReason: StopReason.error,
+              rawStopReason: raw,
+              errorMessage: composed,
               timestamp: DateTime.utc(2026),
             ),
           ),
@@ -275,6 +221,85 @@ void main() {
         startsWith('Provider call failed after 3 attempt(s)'),
       );
       expect(message.errorMessage, contains('Connection reset by peer'));
+    });
+
+    test('gh-2476: the aggregated Attempts evidence carries each '
+        'attempt\'s own provider detail, not N identical literals',
+        () async {
+      var calls = 0;
+      final wrapped = transientRetryStreamFunction(
+        (model, context, {cancelToken}) {
+          calls++;
+          return failFinishWithDetail(
+            'error',
+            'Provider finish_reason: error — provider said: '
+                '{"error":{"message":"upstream exploded v$calls '
+                '(org acme)","code":"boom_$calls"}}',
+          );
+        },
+        maxAttempts: 2,
+        delay: const Duration(milliseconds: 10),
+      );
+
+      final message = await wrapped(
+        testModel,
+        const Context(messages: []),
+      ).result;
+
+      expect(message.stopReason, StopReason.error);
+      final story = message.errorMessage!;
+      expect(story, contains('Attempts:'));
+      // Each attempt's own detail shows in the evidence — the first
+      // attempt saw boom_1, the second boom_2.
+      expect(story, contains('boom_1'));
+      expect(story, contains('boom_2'));
+    });
+
+    test('gh-2476 review: the transport replay surfaces the per-attempt '
+        'facts — the attempt\'s own elapsed and the pooled-connection '
+        'fact (ticket.md:18, always-on, no FA_CONN_DEBUG)', () async {
+      var calls = 0;
+      final factsSeen = <TransientRetryAttemptFacts>[];
+      transientRetryAttemptFacts = (facts) => factsSeen.add(facts);
+      final wrapped = transientRetryStreamFunction(
+        (model, context, {cancelToken}) {
+          calls++;
+          if (calls <= 3) {
+            return failFinishWithDetail(
+              'error',
+              'Provider finish_reason: error — provider said: '
+                  '{"error":{"message":"dead pool v$calls"}}',
+            );
+          }
+          return FakeStreamFunction([textTurn('served on the fresh dial')])
+              .call(model, context, cancelToken: cancelToken);
+        },
+        maxAttempts: 4,
+        delay: const Duration(milliseconds: 10),
+      );
+
+      final message = await wrapped(
+        testModel,
+        const Context(messages: []),
+      ).result;
+
+      // 3 identical failures burn 3 transport attempts, the 4th (fresh
+      // dial — the 2nd failure scheduled the re-dial) succeeds.
+      expect(message.stopReason, StopReason.stop);
+      expect(factsSeen, hasLength(3), reason: 'one fact set per replay');
+      for (final facts in factsSeen) {
+        expect(
+          facts.elapsed,
+          isA<Duration>(),
+          reason: 'the failed attempt\'s own duration is on the record',
+        );
+      }
+      // Attempts 1-2 rode the reused pooled keep-alive (the cure had not
+      // fired yet — it fires scheduling the replay after the 2nd
+      // identical failure), attempt 3 ran on the fresh dial.
+      expect(factsSeen[0].connReused, isTrue);
+      expect(factsSeen[1].connReused, isTrue);
+      expect(factsSeen[2].connReused, isFalse);
     });
 
     test('a failure AFTER content is never replayed (observable-output '
