@@ -43,6 +43,7 @@ abstract interface class ProjectMountHost {
 final class ProjectMountEnv extends ForwardingFs
     with
         ForwardingBackgroundShell,
+        ForwardingShellFlavorReporting,
         ForwardingRangedReadFs,
         ForwardingRenamableFs
     implements LiveProjectMount {
