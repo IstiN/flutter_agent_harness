@@ -21,6 +21,7 @@ import 'secret_presence.dart';
 final class SecretsExecutionEnv extends ForwardingFs
     with
         ForwardingBackgroundShell,
+        ForwardingShellFlavorReporting,
         ForwardingRangedReadFs,
         ForwardingRenamableFs {
   /// Creates a decorator over [delegate] injecting [secrets] (name → value).
