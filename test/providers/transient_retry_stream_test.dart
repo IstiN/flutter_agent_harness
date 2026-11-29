@@ -11,18 +11,22 @@ void main() {
   late Future<bool> Function(Duration, CancelToken?) savedSleeper;
   late TransientRetryNotice? savedNotice;
   late bool savedBufferThinking;
+  late void Function(TransientRetryAttemptFacts facts)? savedFacts;
 
   setUp(() {
     savedSleeper = transientRetrySleeper;
     savedNotice = transientRetryNotice;
     savedBufferThinking = transientRetryBufferThinking;
+    savedFacts = transientRetryAttemptFacts;
     transientRetrySleeper = (delay, token) async => true;
     transientRetryNotice = null;
+    transientRetryAttemptFacts = null;
   });
   tearDown(() {
     transientRetrySleeper = savedSleeper;
     transientRetryNotice = savedNotice;
     transientRetryBufferThinking = savedBufferThinking;
+    transientRetryAttemptFacts = savedFacts;
   });
 
   group('isTransientNetworkError', () {
@@ -108,6 +112,27 @@ void main() {
           ),
         ),
         isFalse,
+      );
+    });
+  });
+
+  group('net_retry record vocabulary (gh-2476)', () {
+    test('the HTTP status head parses from anywhere in the reason — the '
+        'watchdog replay story prefixes the provider line', () {
+      expect(netRetryStatusFromReason('502: upstream exploded'), 502);
+      expect(
+        netRetryStatusFromReason(
+          'run-idle watchdog replay of zero-byte request '
+          '(idle window 300s from provider.connect_timeout): '
+          '502: upstream exploded',
+        ),
+        502,
+        reason: 'a start-anchored match loses the status exactly on the '
+            'replays where it matters most',
+      );
+      expect(
+        netRetryStatusFromReason('SocketException: Connection reset by peer'),
+        isNull,
       );
     });
   });
@@ -336,6 +361,53 @@ void main() {
       // attempt saw boom_1, the second boom_2.
       expect(story, contains('boom_1'));
       expect(story, contains('boom_2'));
+    });
+
+    test('gh-2476 review: the transport replay surfaces the per-attempt '
+        'facts — the attempt\'s own elapsed and the pooled-connection '
+        'fact (ticket.md:18, always-on, no FA_CONN_DEBUG)', () async {
+      var calls = 0;
+      final factsSeen = <TransientRetryAttemptFacts>[];
+      transientRetryAttemptFacts = (facts) => factsSeen.add(facts);
+      final wrapped = transientRetryStreamFunction(
+        (model, context, {cancelToken}) {
+          calls++;
+          if (calls <= 3) {
+            return failFinishWithDetail(
+              'error',
+              'Provider finish_reason: error — provider said: '
+                  '{"error":{"message":"dead pool v$calls"}}',
+            );
+          }
+          return FakeStreamFunction([textTurn('served on the fresh dial')])
+              .call(model, context, cancelToken: cancelToken);
+        },
+        maxAttempts: 4,
+        delay: const Duration(milliseconds: 10),
+      );
+
+      final message = await wrapped(
+        testModel,
+        const Context(messages: []),
+      ).result;
+
+      // 3 identical failures burn 3 transport attempts, the 4th (fresh
+      // dial — the 2nd failure scheduled the re-dial) succeeds.
+      expect(message.stopReason, StopReason.stop);
+      expect(factsSeen, hasLength(3), reason: 'one fact set per replay');
+      for (final facts in factsSeen) {
+        expect(
+          facts.elapsed,
+          isA<Duration>(),
+          reason: 'the failed attempt\'s own duration is on the record',
+        );
+      }
+      // Attempts 1-2 rode the reused pooled keep-alive (the cure had not
+      // fired yet — it fires scheduling the replay after the 2nd
+      // identical failure), attempt 3 ran on the fresh dial.
+      expect(factsSeen[0].connReused, isTrue);
+      expect(factsSeen[1].connReused, isTrue);
+      expect(factsSeen[2].connReused, isFalse);
     });
 
     test('a failure AFTER content is never replayed (observable-output '

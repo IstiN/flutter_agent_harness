@@ -446,16 +446,17 @@ final class _OpenAICompletionsSession {
   /// budget; null when nothing was captured.
   String? _providerErrorDetail(Map<String, dynamic> finalChunk) {
     final parts = <String>[];
+    final finalEncoded = _encodeErrorDetail(finalChunk);
     final sseError = _sseErrorPayload;
     if (sseError != null) {
       final encoded = _encodeErrorDetail(sseError);
       parts.add(encoded);
-      if (encoded == _encodeErrorDetail(finalChunk)) {
+      if (encoded == finalEncoded) {
         // The final chunk IS the SSE error payload — encode it once.
         return redactProviderPayload(encoded);
       }
     }
-    parts.add(_encodeErrorDetail(finalChunk));
+    parts.add(finalEncoded);
     return redactProviderPayload(parts.join(' | '));
   }
 

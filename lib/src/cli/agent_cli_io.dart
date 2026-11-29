@@ -183,6 +183,10 @@ extension AgentCliRunNotices on AgentCli {
   /// `429_retry` record to the session JSONL — the post-mortem surface
   /// that shows a quota blip was absorbed instead of killing the trial.
   void _wireTransientRetryNotice() {
+    // gh-2476: the per-attempt facts (elapsed + pooled-connection reuse)
+    // land immediately before each transport notice — the handler below
+    // consumes them when it stamps the `net_retry` record.
+    transientRetryAttemptFacts = (facts) => _netRetryAttemptFacts = facts;
     transientRetryNotice = (attempt, maxAttempts, delay, reason) {
       // A zero delay is not a retry schedule — it's the connect-stall
       // janitor reporting an abandoned attempt that answered late
@@ -288,7 +292,12 @@ extension AgentCliRunNotices on AgentCli {
   /// persist failure never takes the run down. The reason rides WHOLE (the
   /// gh-2476 capture keeps it bounded ≤2KB) so the record carries the
   /// provider's own detail, plus the HTTP status when the failure message
-  /// carries the `ProviderHttpError` `"<code>: …"` head.
+  /// carries the `ProviderHttpError` `"<code>: …"` head — matched anywhere
+  /// in the reason (a watchdog replay story prefixes the provider line).
+  /// The ticket-required per-attempt facts (gh-2476 review: elapsed +
+  /// pooled-connection reuse, ticket.md:18) ride from the ladder's facts
+  /// seam, consumed on read so a facts-less notice (a mid-answer resume)
+  /// never stamps a stale replay's facts.
   void _recordNetRetry(
     int attempt,
     int maxAttempts,
@@ -297,10 +306,8 @@ extension AgentCliRunNotices on AgentCli {
   ) {
     final session = _session;
     if (session == null) return;
-    final statusHead = RegExp(r'^(\d{3}): ').firstMatch(reason);
-    final status = statusHead == null
-        ? null
-        : int.tryParse(statusHead.group(1)!);
+    final facts = _netRetryAttemptFacts;
+    _netRetryAttemptFacts = null;
     unawaited(
       session
           .appendCustomEntry(
@@ -311,7 +318,12 @@ extension AgentCliRunNotices on AgentCli {
               'attempt': attempt,
               'max_attempts': maxAttempts,
               'delay_ms': delay.inMilliseconds,
-              'status': ?status,
+              'status': ?netRetryStatusFromReason(reason),
+              // ticket.md:18 — the failed attempt's own duration and the
+              // pooled-connection fact, always-on (never a FA_CONN_DEBUG
+              // dependency).
+              'elapsed_ms': ?facts?.elapsed.inMilliseconds,
+              'conn_reused': ?facts?.connReused,
               'reason': reason,
               'ts': DateTime.now().toIso8601String(),
             },
