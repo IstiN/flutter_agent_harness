@@ -298,6 +298,30 @@ String _clampLabelToCountHead(String label, int hiddenCount) {
 /// text, no injection surface. Empty when there is nothing to name (the
 /// caller renders the bare pointer).
 String toolHistogramLabel(List<SessionRecord?> records) {
+  final (:counts, :first, :last) = _scanToolHistogram(records);
+  final parts = <String>[];
+  final names = counts.keys.toList()
+    ..sort((a, b) {
+      final byCount = (counts[b] ?? 0).compareTo(counts[a] ?? 0);
+      return byCount != 0 ? byCount : a.compareTo(b);
+    });
+  for (final name in names.take(toolHistogramMaxEntries)) {
+    parts.add('$name ×${counts[name]}');
+  }
+  final span = (first != null && last != null)
+      ? '${_hhmm(first)}–${_hhmm(last)}'
+      : null;
+  return _capEngineLabel(parts, span);
+}
+
+/// The C5 scan behind [toolHistogramLabel]: per-tool invocation counts
+/// over the covered records plus the covered time span. Records that
+/// are missing (`null`, an id the projection lost) and pre-epoch
+/// timestamps are skipped. Extracted so the label builder stays a
+/// shape-and-cap function (CRAP ratchet).
+({Map<String, int> counts, DateTime? first, DateTime? last}) _scanToolHistogram(
+  List<SessionRecord?> records,
+) {
   final counts = <String, int>{};
   DateTime? first;
   DateTime? last;
@@ -321,19 +345,7 @@ String toolHistogramLabel(List<SessionRecord?> records) {
       }
     }
   }
-  final parts = <String>[];
-  final names = counts.keys.toList()
-    ..sort((a, b) {
-      final byCount = (counts[b] ?? 0).compareTo(counts[a] ?? 0);
-      return byCount != 0 ? byCount : a.compareTo(b);
-    });
-  for (final name in names.take(toolHistogramMaxEntries)) {
-    parts.add('$name ×${counts[name]}');
-  }
-  final span = (first != null && last != null)
-      ? '${_hhmm(first)}–${_hhmm(last)}'
-      : null;
-  return _capEngineLabel(parts, span);
+  return (counts: counts, first: first, last: last);
 }
 
 /// Caps the built label at the marker-predicate budget

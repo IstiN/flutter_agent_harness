@@ -22,6 +22,7 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
+
 import '../cancel_token.dart';
 import '../compaction/cache_policy.dart';
 import '../compaction/compaction.dart';
@@ -973,6 +974,66 @@ final class _PickOutcome {
   final int summarizedMessages;
 }
 
+/// The kept-region start of the [localTrimValve] walk: accumulate
+/// tokens newest-first until the budget is exceeded; the cut is the
+/// first index that fits (0 when nothing needs dropping).
+int _valveCut(List<Message> messages, int budget) {
+  var cut = 0;
+  var accumulated = 0;
+  for (var i = messages.length - 1; i >= 0; i--) {
+    accumulated += estimateTokens(messages[i]);
+    if (accumulated > budget) {
+      cut = i + 1;
+      break;
+    }
+  }
+  return cut;
+}
+
+/// The records the [localTrimValve] cut CARRIES behind its marker
+/// (carried, never dropped): the pinned boundary summaries, the
+/// unanswered inbound inter-agent mail, and — gh-2492 C2 — the child's
+/// pinned records (the task prompt, the newest steering). All are taken
+/// only from the trimmed region (index < cut), never the kept tail; the
+/// newest real user turn is skipped in the pin pass — it already rides
+/// `carried`. Pins match by identity first, then by user text (the
+/// pinned records arrive as persisted copies whose content matches the
+/// live transcript).
+({List<Message> summaries, List<Message> mail, List<Message> pinned})
+_valveCaried(
+  List<Message> messages,
+  int cut, {
+  required int turnIndex,
+  required List<Message> pinnedMessages,
+}) {
+  final summaries = [
+    for (final i in pinnedBoundarySummaryIndices(messages))
+      if (i < cut) messages[i],
+  ];
+  // PR #2435 addendum: an open peer request must never vanish with the
+  // trimmed region. Answered mail folds like any other data.
+  final mail = [
+    for (final i in unansweredAgentMailMessageIndices(messages))
+      if (i < cut) messages[i],
+  ];
+  final pinned = <Message>[];
+  for (final pinnedMessage in pinnedMessages) {
+    final index = messages.indexWhere(
+      (message) =>
+          identical(message, pinnedMessage) ||
+          (message is UserMessage &&
+              pinnedMessage is UserMessage &&
+              _userTextOf(message) == _userTextOf(pinnedMessage) &&
+              _userTextOf(pinnedMessage).isNotEmpty),
+    );
+    if (index < 0 || index >= cut) continue;
+    if (index == turnIndex) continue;
+    if (pinned.contains(messages[index])) continue;
+    pinned.add(messages[index]);
+  }
+  return (summaries: summaries, mail: mail, pinned: pinned);
+}
+
 /// The mechanical over-window valve, host-callable (the resume boot cap
 /// applies it INSTANTLY when a resumed transcript cannot fit the window:
 /// an LM compaction pass there takes minutes on slow providers and blocks
@@ -1016,15 +1077,7 @@ final class _PickOutcome {
       estimateTokens(messages.last), // never an empty window
     ),
   );
-  var cut = 0; // first kept index
-  var accumulated = 0;
-  for (var i = messages.length - 1; i >= 0; i--) {
-    accumulated += estimateTokens(messages[i]);
-    if (accumulated > budget) {
-      cut = i + 1;
-      break;
-    }
-  }
+  final cut = _valveCut(messages, budget); // first kept index
   if (cut <= 0) return null;
   // gh-2411: a cut BEHIND the newest real user turn dropped the
   // question two records back, and the model saw only its record tag.
@@ -1041,41 +1094,12 @@ final class _PickOutcome {
   // model answered "I see no earlier conversation". They re-home right
   // after the marker, oldest first; older summaries beyond the pinned
   // ones stay droppable.
-  final summaries = [
-    for (final i in pinnedBoundarySummaryIndices(messages))
-      if (i < cut) messages[i],
-  ];
-  // PR #2435 addendum: unanswered inbound inter-agent mail behind the
-  // cut is CARRIED like the turn and the summaries — an open peer
-  // request must never vanish with the trimmed region. Answered mail
-  // folds like any other data.
-  final carriedMail = [
-    for (final i in unansweredAgentMailMessageIndices(messages))
-      if (i < cut) messages[i],
-  ];
-  // gh-2492 C2: the child's PINNED records behind the cut (the task
-  // prompt, the newest steering) re-home like the summaries and the mail
-  // — a pinned record must never leave the live context through the
-  // mechanical valve. Matched by identity first, then by user text (the
-  // pinned records arrive as persisted copies whose content matches the
-  // live transcript); the newest real user turn is skipped here — it
-  // already rides `carried`.
-  final turnIndex = turn;
-  final carriedPinned = <Message>[];
-  for (final pinned in pinnedMessages) {
-    final index = messages.indexWhere(
-      (message) =>
-          identical(message, pinned) ||
-          (message is UserMessage &&
-              pinned is UserMessage &&
-              _userTextOf(message) == _userTextOf(pinned) &&
-              _userTextOf(pinned).isNotEmpty),
-    );
-    if (index < 0 || index >= cut) continue;
-    if (index == turnIndex) continue;
-    if (carriedPinned.contains(messages[index])) continue;
-    carriedPinned.add(messages[index]);
-  }
+  final (:summaries, mail: carriedMail, pinned: carriedPinned) = _valveCaried(
+    messages,
+    cut,
+    turnIndex: turn,
+    pinnedMessages: pinnedMessages,
+  );
   final dropped =
       cut -
       summaries.length -
