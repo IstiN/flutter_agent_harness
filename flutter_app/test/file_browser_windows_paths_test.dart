@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:fa/ui/widgets/file_browser.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// gh-2536 — Windows drive-letter paths in the Files browser.
@@ -80,4 +81,69 @@ void main() {
       expect(find.text('Directory listing failed'), findsNothing);
     },
   );
+
+  test('LocalExecutionEnv.absolutePath keeps Windows-absolute forms '
+      'unprefixed (UNC and bare drive roots, gh-2536 round 2)', () {
+    if (!Platform.isWindows) return;
+    final env = LocalExecutionEnv(cwd: r'C:\some\app');
+    // UNC paths are absolute on Windows — the resolver must not glue the
+    // cwd onto them (a mid-path backslash is not a UNC intro).
+    expect(
+      env.absolutePath(r'\\host/share/x'),
+      completion(
+        isA<Ok<String, FileError>>().having(
+          (r) => r.value,
+          'resolved',
+          r'\\host/share/x',
+        ),
+      ),
+    );
+    // Bare drive roots are drive-absolute too; gluing cwd onto `D:` is
+    // always invalid Win32 (mid-path colon, errno 123).
+    expect(
+      env.absolutePath('d:'),
+      completion(
+        isA<Ok<String, FileError>>().having((r) => r.value, 'resolved', 'd:'),
+      ),
+    );
+  });
+
+  testWidgets('up-navigation stops at the drive root and never strands '
+      'the panel between namespaces (Windows only)', (tester) async {
+    if (!Platform.isWindows) return;
+    final target = await _makeTempRoot();
+    addTearDown(() async {
+      await target.delete(recursive: true);
+    });
+    final env = LocalExecutionEnv(cwd: target.path);
+    await tester.pumpWidget(
+      _wrap(FileBrowser(env: env, initialPath: target.path)),
+    );
+    await tester.pumpAndSettle();
+
+    // Walk up until the button disables (at the drive segment): every
+    // intermediate level must list cleanly — before the fix, one Up past
+    // the drive root silently re-rooted the panel onto the env cwd.
+    final upButton = find.byWidgetPredicate(
+      (w) =>
+          w is IconButton &&
+          w.icon is Icon &&
+          (w.icon as Icon).icon == Icons.arrow_upward,
+    );
+    final upDisabled = find.byWidgetPredicate(
+      (w) =>
+          w is IconButton &&
+          w.icon is Icon &&
+          (w.icon as Icon).icon == Icons.arrow_upward &&
+          w.onPressed == null,
+    );
+    for (var taps = 0; taps < 24; taps++) {
+      if (tester.any(upDisabled)) break;
+      await tester.tap(upButton.first);
+      await tester.pumpAndSettle();
+      expect(find.text('Directory listing failed'), findsNothing);
+      expect(find.text('Could not list folder'), findsNothing);
+    }
+    expect(upDisabled, findsOneWidget);
+  });
 }

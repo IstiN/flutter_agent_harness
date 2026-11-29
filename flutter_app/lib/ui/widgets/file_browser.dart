@@ -441,7 +441,15 @@ class _FileBrowserState extends State<FileBrowser> {
     if (_segmentsAbsolute) {
       if (_segments.isEmpty) return _driveRooted ? '' : '/';
       final joined = _segments.join('/');
-      if (_driveRooted) return joined;
+      if (_driveRooted) {
+        // A bare drive root (`D:`) is not an absolute Win32 path: the
+        // resolver regex `^[a-zA-Z]:[\\/]` requires a separator after the
+        // colon, so `D:` was glued onto the cwd and Directory.list failed
+        // with errno 123 — the bare-drive pick (gh-2536 round 2). Emit
+        // the root form with a separator instead.
+        if (_segments.length == 1) return '$joined/';
+        return joined;
+      }
       if (_uncRooted) return '\\$joined';
       return '/$joined';
     }
@@ -610,6 +618,12 @@ class _FileBrowserState extends State<FileBrowser> {
 
   void _goUp() {
     if (_segments.isEmpty) return;
+    // The drive segment IS the namespace root: popping past it strands
+    // the panel between namespaces — _envPath returns '' and the
+    // resolver silently re-roots onto the env cwd under a stale
+    // breadcrumb. POSIX is immune: at '/' the list is already empty
+    // (gh-2536 round 2).
+    if (_driveRooted && _segments.length <= 1) return;
     setState(() {
       _segments.removeLast();
       _preview = null;
@@ -619,6 +633,9 @@ class _FileBrowserState extends State<FileBrowser> {
 
   /// Jumps to the breadcrumb at [index] (-1 = root).
   void _jumpTo(int index) {
+    // For drive-rooted paths the drive segment is the root: index -1
+    // would clear it and strand the panel in the inter-namespace ''.
+    if (_driveRooted && index < 0) index = 0;
     setState(() {
       _segments.removeRange(index + 1, _segments.length);
       _preview = null;
@@ -1204,7 +1221,10 @@ class _FileBrowserState extends State<FileBrowser> {
             _chromeIconButton(
               icon: Icons.arrow_upward,
               tooltip: context.l10n.filesUpTooltip,
-              onPressed: _segments.isEmpty ? null : _goUp,
+              onPressed:
+                  _segments.isEmpty || (_driveRooted && _segments.length <= 1)
+                  ? null
+                  : _goUp,
             ),
             const SizedBox(width: 8),
             Expanded(
