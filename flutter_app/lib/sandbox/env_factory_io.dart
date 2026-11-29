@@ -20,6 +20,7 @@ import 'package:fa/sandbox/memory_shell.dart';
 import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:fa/sandbox/sandbox_host_paths.dart';
 import 'package:fa/sandbox/wasm_shell.dart';
+import 'package:fa/sandbox/web_shell_http.dart';
 
 /// Creates the execution environment for the current platform.
 ///
@@ -44,7 +45,13 @@ String? desktopHomeDir([Map<String, String>? environment]) {
   return env['HOME'] ?? env['USERPROFILE'];
 }
 
-Future<ExecutionEnv> createPlatformEnv({http.Client? httpClient}) async {
+Future<ExecutionEnv> createPlatformEnv({
+  http.Client? httpClient,
+  // Browser-only conditional-factory seam. Native/stock/mobile deliberately
+  // ignore this value and retain their existing transport.
+  WebShellHttpRelay? webShellRelay,
+  FsSnapshotStore? snapshotStore,
+}) async {
   if (kIsWeb) {
     // Fallback for the unlikely case this file is compiled for web; the stub
     // implementation is preferred via conditional import.
