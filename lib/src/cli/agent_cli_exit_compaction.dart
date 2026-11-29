@@ -49,32 +49,83 @@ extension AgentCliExitCompaction on AgentCli {
       messageCount: foldable.length,
       estimatedTokens: estimateContextTokens(foldable).tokens,
     );
-    final session = _session;
-    if (session == null) return;
     if (skip != null) {
       _logDiagnostic('exit-compaction skipped sid=$_logSid: $skip');
       return;
     }
+    // Unreachable in practice (skip == null implies hasSession), kept
+    // for the non-null promotion the pass body reads `session` through.
+    final session = _session;
+    if (session == null) return;
     final tokensBefore = _liveRequestTokens();
-    // gh-2423 C3: the hide snapshot the post-hide notice counts against.
-    final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
-    _pushBusyPhase('Compacting context…');
-    final ({bool reportedPass, int donePasses}) outcome;
+    // Best-effort covers the WHOLE pass's session I/O (gh-2507 review):
+    // the snapshot read below and the persisted notice at the bottom sit
+    // inside the same guard as the compaction call — any exit-pass
+    // failure (a disk-full write included) stays ONE dim line on a
+    // finished run and never flips its verdict (gh-1589 semantics).
     try {
-      // One bounded pass, forced past the trigger's own under-target
-      // re-check (the floor is the gate — the trigger was never the
-      // point). The label keeps the pass distinguishable in the compaction
-      // diagnostics from a mid-run auto fold.
-      outcome = await _runAutoCompact(
-        '[compacted-on-exit]',
-        force: true,
-        mergedHandOver: false,
+      // gh-2423 C3: the hide snapshot the post-hide notice counts
+      // against.
+      final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
+      _pushBusyPhase('Compacting context…');
+      final ({bool reportedPass, int donePasses}) outcome;
+      try {
+        // One bounded pass, forced past the trigger's own under-target
+        // re-check (the floor is the gate — the trigger was never the
+        // point). The label keeps the pass distinguishable in the
+        // compaction diagnostics from a mid-run auto fold.
+        outcome = await _runAutoCompact(
+          '[compacted-on-exit]',
+          force: true,
+          mergedHandOver: false,
+        );
+      } finally {
+        _pushBusyPhase('');
+      }
+      if (!outcome.reportedPass) {
+        // 0 passes = the engine folded nothing (the session was already
+        // compacted this run, or its gate declined) — a quiet no-op, not
+        // a failure. ≥ 1 pass without a report = a local-trim-only ladder
+        // or a failed one: no checkpoint landed, and the in-memory trim
+        // (if any) dies with the process — honest dim line, raw session.
+        final quiet = outcome.donePasses == 0;
+        _logDiagnostic(
+          'exit-compaction ${quiet ? 'no-op' : 'failed'} sid=$_logSid '
+          'passes=${outcome.donePasses}',
+        );
+        if (!quiet) {
+          io.writeln(
+            _style.dim(
+              'exit compaction failed — no checkpoint landed; the session '
+              'stays raw and the next resume re-reads the full history',
+            ),
+          );
+        }
+        return;
+      }
+      final after = _liveRequestTokens();
+      _logDiagnostic(
+        'exit-compaction done sid=$_logSid tokens≈$after (estimate; '
+        'was ≈$tokensBefore)',
+      );
+      // The honest record: PERSISTED at the leaf (no next request exists
+      // in this run to queue it on), so the resumed session opens with
+      // the boundary named. The notice's own clauses carry what the
+      // resume flow depends on: the count, the context now/before on the
+      // harness's basis, and that the working set is pinned. The append
+      // rides the same guard — a failed notice write is an exit-pass
+      // failure like any other.
+      await _emitPostHideNotice(
+        knownHiddenRanges: knownHiddenRanges,
+        tokensBefore: tokensBefore,
+        tokensNow: after,
+        persistAtLeaf: true,
+        atRunExit: true,
       );
     } on CancelledException {
       // The user stopped the exit window; the turn already settled and
       // reported its outcome — the session stays raw, honestly.
       _logDiagnostic('exit-compaction cancelled sid=$_logSid');
-      return;
     } on Object catch (error) {
       _logDiagnostic('exit-compaction failed sid=$_logSid: $error');
       io.writeln(
@@ -83,47 +134,6 @@ extension AgentCliExitCompaction on AgentCli {
           'the next resume re-reads the full history',
         ),
       );
-      return;
-    } finally {
-      _pushBusyPhase('');
     }
-    if (!outcome.reportedPass) {
-      // 0 passes = the engine folded nothing (the session was already
-      // compacted this run, or its gate declined) — a quiet no-op, not a
-      // failure. ≥ 1 pass without a report = a local-trim-only ladder or
-      // a failed one: no checkpoint landed, and the in-memory trim (if
-      // any) dies with the process — honest dim line, raw session.
-      final quiet = outcome.donePasses == 0;
-      _logDiagnostic(
-        'exit-compaction ${quiet ? 'no-op' : 'failed'} sid=$_logSid '
-        'passes=${outcome.donePasses}',
-      );
-      if (!quiet) {
-        io.writeln(
-          _style.dim(
-            'exit compaction failed — no checkpoint landed; the session '
-            'stays raw and the next resume re-reads the full history',
-          ),
-        );
-      }
-      return;
-    }
-    final after = _liveRequestTokens();
-    _logDiagnostic(
-      'exit-compaction done sid=$_logSid tokens≈$after (estimate; '
-      'was ≈$tokensBefore)',
-    );
-    // The honest record: PERSISTED at the leaf (no next request exists in
-    // this run to queue it on), so the resumed session opens with the
-    // boundary named. The notice's own clauses carry what the resume flow
-    // depends on: the count, the context now/before on the harness's
-    // basis, and that the working set is pinned.
-    await _emitPostHideNotice(
-      knownHiddenRanges: knownHiddenRanges,
-      tokensBefore: tokensBefore,
-      tokensNow: after,
-      persistAtLeaf: true,
-      atRunExit: true,
-    );
   }
 }

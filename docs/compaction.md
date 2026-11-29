@@ -826,7 +826,7 @@ that gap:
   context now ≈X/W (was ≈Y); …` — so the next leg's first request
   carries the boundary (a queued in-memory notice would die with the
   process). The compaction diagnostics name the pass
-  `exit-compaction start/done/no-op/failed sid=…`.
+  `exit-compaction skipped/cancelled/done/no-op/failed sid=…`.
 - **The A/B knob.** `headless: compactOnExit: false` opts every headless
   run out (the `headless:` section, strict parse like its siblings; the
   default — on — is never written to the file). Trade-off to measure

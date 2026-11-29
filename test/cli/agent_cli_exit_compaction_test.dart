@@ -74,6 +74,7 @@ void main() {
     FakeStreamFunction stream, {
     HeadlessConfig? headless,
     ModelRolesResolver? rolesResolver,
+    String? homeDir,
   }) => AgentCli(
     config: AgentCliConfig(
       systemPrompt: tinyPrompt,
@@ -89,6 +90,7 @@ void main() {
       initialOverheadCalibration: _measured,
       headless: headless ?? const HeadlessConfig(),
       modelRolesResolver: rolesResolver,
+      homeDir: homeDir,
     ),
     io: io,
     streamFunction: stream.call,
@@ -328,6 +330,108 @@ void main() {
   );
 
   test(
+    'the exit-pass snapshot read failing never flips a finished run '
+    '(best-effort covers the session I/O around the pass)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final repo = _FaultRepo(
+        JsonlSessionRepo(fs: env, sessionsRoot: '/sessions'),
+      );
+      // Arm while the 'task complete' turn streams: its request build
+      // has already read entries; the next getEntries is the exit
+      // pass's own snapshot.
+      final stream = _HookedStream(
+        [
+          bigReadTurn(),
+          textTurn('task complete: all files counted'),
+          exitSummaryTurn(),
+        ],
+        (callIndex) {
+          if (callIndex == 1) repo.faults.failSnapshotRead = true;
+        },
+      );
+      final cli = buildCli(stream);
+      cli.repoForTest = repo;
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(
+        exitCode,
+        0,
+        reason:
+            'the getEntries() snapshot sits before the compaction call '
+            'but inside the same best-effort guard — a finished run '
+            'keeps its verdict (gh-1589 semantics)',
+      );
+      expect(io.out.toString(), contains('exit compaction failed'));
+    },
+  );
+
+  test(
+    'the persisted exit notice failing to write never flips a finished '
+    'run (best-effort covers the post-hide notice persist)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      final stream = FakeStreamFunction([
+        bigReadTurn(),
+        textTurn('task complete: all files counted'),
+        exitSummaryTurn(),
+      ]);
+      final cli = buildCli(stream);
+      cli.repoForTest = _FaultRepo(
+        JsonlSessionRepo(fs: env, sessionsRoot: '/sessions'),
+        failNoticePersist: true,
+      );
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(
+        exitCode,
+        0,
+        reason:
+            'the notice persist is a session append AFTER the guarded '
+            'pass — under a full disk it must stay one dim line, not '
+            'exit 1 on a successful run',
+      );
+      expect(io.out.toString(), contains('exit compaction failed'));
+    },
+  );
+
+  test(
+    'a session dropped before the exit pass still names its skip on the '
+    'diagnostic log — the no-session reason reaches the A/B log',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      AgentCli? cliRef;
+      // Swap the session out while the last turn streams: its request
+      // build already ran, and the exit pass then gates on
+      // `hasSession: false`.
+      final stream = _HookedStream(
+        [bigReadTurn(), textTurn('task complete: all files counted')],
+        (callIndex) {
+          if (callIndex == 1) cliRef?.sessionForTest = null;
+        },
+      );
+      final cli = buildCli(stream, homeDir: '/home');
+      cliRef = cli;
+
+      final exitCode = await cli.runHeadless('count the words');
+
+      expect(exitCode, 0);
+      final log =
+          (await env.readTextFile('/home/.fah/logs/fa.log')).valueOrNull ?? '';
+      expect(
+        log,
+        contains('exit-compaction skipped'),
+        reason:
+            'every skip names itself on the diagnostic log — the line '
+            'the A/B measurement reads — including the null-session bail',
+      );
+      expect(log, contains('no session'));
+    },
+  );
+
+  test(
     'with a separate smol role wired, the exit digest rides the smol '
     'stream — never the main model (gh-2507: the cheap summarizer)',
     timeout: const Timeout(Duration(seconds: 120)),
@@ -377,4 +481,158 @@ SessionMetadata singles(List<SessionMetadata> sessions) {
     throw StateError('expected exactly one session, got ${sessions.length}');
   }
   return sessions.single;
+}
+
+/// The exit-pass fault switches (the review-thread regression seam): the
+/// snapshot read ([SessionStorage.getEntries]) the pass takes before its
+/// compaction call. The stream arms it mid-run — a shared mutable switch
+/// is deterministic here because the arm lands while a scripted turn
+/// streams: every request build has already read its entries (a request
+/// build precedes its stream call), so arming during the turn BEFORE the
+/// exit pass puts the fault live for the pass's own snapshot and nothing
+/// earlier (arming any later lands inside the guarded compaction pass).
+final class _ExitFaults {
+  var failSnapshotRead = false;
+}
+
+/// A [FakeStreamFunction] that reports every call index before serving
+/// the scripted turn — each test arms its fault at the exact turn it
+/// names.
+final class _HookedStream extends FakeStreamFunction {
+  _HookedStream(super.turns, this._onCall);
+
+  final void Function(int callIndex) _onCall;
+
+  @override
+  AssistantMessageEventStream call(
+    Model model,
+    Context context, {
+    CancelToken? cancelToken,
+  }) {
+    _onCall(calls);
+    return super.call(model, context, cancelToken: cancelToken);
+  }
+}
+
+/// The storage fault seam: forwards everything to [inner] except the two
+/// exit-pass failures the review thread pins — the snapshot read (armed
+/// via [_ExitFaults]) and the persisted post-hide notice append (the
+/// record carrying the `records hidden at run exit` needle — only that
+/// record of the whole run matches).
+final class _FaultStorage implements SessionStorage {
+  _FaultStorage(this._inner, this._faults, {required this.failNoticePersist});
+
+  final SessionStorage _inner;
+  final _ExitFaults _faults;
+  final bool failNoticePersist;
+  var _snapshotFaultSpent = false;
+
+  @override
+  Future<List<SessionRecord>> getEntries() async {
+    if (_faults.failSnapshotRead && !_snapshotFaultSpent) {
+      _snapshotFaultSpent = true;
+      throw StateError('disk full reading the session file');
+    }
+    return _inner.getEntries();
+  }
+
+  @override
+  Future<void> appendEntry(SessionRecord record) async {
+    if (failNoticePersist &&
+        record is MessageRecord &&
+        messageText(record.message).contains('records hidden at run exit')) {
+      throw StateError('disk full appending the exit notice');
+    }
+    return _inner.appendEntry(record);
+  }
+
+  @override
+  Future<SessionMetadata> getMetadata() => _inner.getMetadata();
+
+  @override
+  Future<String?> getLeafId() => _inner.getLeafId();
+
+  @override
+  Future<void> setLeafId(String? leafId) => _inner.setLeafId(leafId);
+
+  @override
+  Future<String> createEntryId() => _inner.createEntryId();
+
+  @override
+  Future<SessionRecord?> getEntry(String id) => _inner.getEntry(id);
+
+  @override
+  Future<List<SessionRecord>> findEntries(String type) =>
+      _inner.findEntries(type);
+
+  @override
+  Future<String?> getLabel(String id) => _inner.getLabel(id);
+
+  @override
+  Future<List<SessionRecord>> getPathToRoot(String? leafId) =>
+      _inner.getPathToRoot(leafId);
+}
+
+/// The repo seam: decorates every session it hands out with
+/// [_FaultStorage] (the CLI boots its session through the repo, so the
+/// faults reach the exit pass without swapping a live session mid-run).
+final class _FaultRepo implements SessionRepo {
+  _FaultRepo(this._inner, {this.failNoticePersist = false});
+
+  final SessionRepo _inner;
+  final _ExitFaults _faults = _ExitFaults();
+  final bool failNoticePersist;
+
+  /// The fault switches the scripted stream arms mid-run.
+  _ExitFaults get faults => _faults;
+
+  Session _decorate(Session session) => session.decorateStorage(
+    (storage) =>
+        _FaultStorage(storage, _faults, failNoticePersist: failNoticePersist),
+  );
+
+  @override
+  Future<Session> create(JsonlSessionCreateOptions options) async =>
+      _decorate(await _inner.create(options));
+
+  @override
+  Future<Session> open(
+    SessionMetadata metadata, {
+    bool windowed = false,
+    bool wholeFileOnly = false,
+  }) async => _decorate(
+    await _inner.open(
+      metadata,
+      windowed: windowed,
+      wholeFileOnly: wholeFileOnly,
+    ),
+  );
+
+  @override
+  Future<List<SessionMetadata>> list({String? cwd}) => _inner.list(cwd: cwd);
+
+  @override
+  Future<void> delete(SessionMetadata metadata, {String actor = 'unknown'}) =>
+      _inner.delete(metadata, actor: actor);
+
+  @override
+  Future<Session> fork(
+    SessionMetadata source, {
+    required String cwd,
+    String? entryId,
+    ForkPosition position = ForkPosition.before,
+    String? id,
+    String? parentSessionPath,
+    Map<String, dynamic>? metadata,
+  }) async => _decorate(
+    await _inner.fork(
+      source,
+      cwd: cwd,
+      entryId: entryId,
+      position: position,
+      id: id,
+      parentSessionPath: parentSessionPath,
+      metadata: metadata,
+    ),
+  );
 }
