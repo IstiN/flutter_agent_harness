@@ -181,13 +181,15 @@ void main() {
       expect(outcome.usedTrimValve, isFalse);
 
       final messages = state.messages;
+      // gh-2492 C5: the relief's r1 pair consolidates — ONE
+      // engine-labelled pointer at the carrier instead of two markers.
       final markerTexts = messages
           .whereType<UserMessage>()
           .map((m) => m.content as String)
-          .where((text) => text.contains(':hidden'))
+          .where((text) => text.contains('[expand'))
           .toList();
-      // The r1 pair became two markers.
-      expect(markerTexts, hasLength(2));
+      expect(markerTexts, hasLength(1));
+      expect(markerTexts.single, contains('read ×'));
       // The two other read copies stay live.
       final liveReads = messages
           .whereType<ToolResultMessage>()
@@ -441,6 +443,34 @@ void main() {
       // Lossless: the full payload stays on disk.
       final fileText = await sessionFileText(session);
       expect(fileText, contains('x' * 400));
+    });
+
+    test('a non-positive window never reaches the session (guard)', () async {
+      // The `window <= 0` guard: a host calling the tier with a
+      // degenerate window must get the honest no-op (already under,
+      // nothing measured, nothing written) instead of a run against a
+      // negative relief target. CI CRAP ratchet: this guard was the one
+      // uncovered branch of EmergencyRelief.run (CRAP 12.0015 > 12).
+      final session = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      await session.appendMessage(UserMessage.text('tiny'));
+      final state = _state(await session.buildContextMessages());
+      final relief = EmergencyRelief(
+        session: session,
+        state: state,
+        window: 0,
+        settings: _settings,
+      );
+
+      final outcome = await relief.run();
+
+      expect(outcome.ok, isTrue);
+      expect(outcome.alreadyUnder, isTrue);
+      expect(outcome.hiddenRecords, 0);
+      expect(outcome.dedupedPaths, 0);
+      expect(outcome.usedTrimValve, isFalse);
+      expect(outcome.tokensBefore, outcome.tokensAfter);
     });
 
     test('already-under target: no-op outcome, nothing written', () async {
@@ -719,9 +749,10 @@ void main() {
         // markers, none dropped).
         final replayed = await session.buildContextMessages();
         expect(replayed, isNotEmpty);
+        // gh-2492 C5: hidden batches render as consolidated pointers.
         final markers = replayed
             .whereType<UserMessage>()
-            .where((m) => (m.content as String).contains(':hidden'))
+            .where((m) => (m.content as String).contains('[expand'))
             .length;
         expect(markers, greaterThan(0));
       },

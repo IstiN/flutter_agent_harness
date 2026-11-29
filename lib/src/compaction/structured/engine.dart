@@ -47,6 +47,7 @@ import '../token_estimation.dart';
 import 'judge.dart';
 import 'judge_health.dart';
 import 'ledger.dart';
+import '../ledger_budget.dart' show hideBatchLabels;
 import 'markers.dart';
 import 'projection.dart';
 import '../cache_policy.dart';
@@ -505,7 +506,8 @@ final class StructuredCompactor {
     if (evictions.isEmpty) return;
     final watch = Stopwatch()..start();
     final usageBefore = usage?.snapshot();
-    await session.appendHiddenRange(recordIds: evictions.toList()..sort());
+    // gh-2492 C5: the re-hide batch consolidates with its engine label.
+    await _appendConsolidatedHide(evictions, view: view);
     // #2258: a kill landing while the append was in flight leaves the
     // record written-but-unprojected — skip the refresh and the receipt;
     // the factory's local trim stays the tail (resume replays the record).
@@ -792,7 +794,8 @@ final class StructuredCompactor {
       },
     );
     if (ids.isEmpty) return (killed: false, decided: true);
-    await session.appendHiddenRange(recordIds: ids.toList()..sort());
+    // gh-2492 C5: the hide batch consolidates with its engine label.
+    await _appendConsolidatedHide(ids, view: view);
     // #2258: see _runLruRehidePasses — written-but-unprojected stops
     // here; the verdict's local trim stays the tail.
     if (_ladderTerminated) return (killed: true, decided: false);
@@ -1060,6 +1063,28 @@ final class StructuredCompactor {
     }
   }
 
+  /// gh-2492 C5: appends the hide batch consolidated with its engine
+  /// label — the shared append for the three hide passes (LRU re-hide,
+  /// judge, deterministic fallback) so the labeled-append shape cannot
+  /// drift between them. Ids are sorted (the session-file contract).
+  Future<void> _appendConsolidatedHide(
+    Iterable<String> recordIds, {
+    required _LedgerView view,
+  }) async {
+    final ids = recordIds.toList()..sort();
+    await session.appendHiddenRange(
+      recordIds: ids,
+      labels: hideBatchLabels(
+        ids,
+        recordAt: (id) {
+          final seq = view.seqs.seqOf(id);
+          return seq == null ? null : view.seqs.recordAt(seq);
+        },
+      ),
+      consolidated: true,
+    );
+  }
+
   /// The deterministic judge-less hide (issue #541): the judge is down
   /// after N consecutive failures — hide oldest-first, whole pair
   /// groups, past the recency floor, until the request fits under the
@@ -1123,7 +1148,8 @@ final class StructuredCompactor {
     }
     final watch = Stopwatch()..start();
     final usageBefore = usage?.snapshot();
-    await session.appendHiddenRange(recordIds: ids.toList()..sort());
+    // gh-2492 C5: the fallback batch consolidates with its engine label.
+    await _appendConsolidatedHide(ids, view: view);
     // #2258: see _runLruRehidePasses — written-but-unprojected stops
     // here; the verdict's local trim stays the tail.
     if (_ladderTerminated) return false;

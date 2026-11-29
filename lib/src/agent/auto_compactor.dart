@@ -22,6 +22,7 @@ library;
 
 import 'dart:async';
 import 'dart:math' as math;
+
 import '../cancel_token.dart';
 import '../compaction/cache_policy.dart';
 import '../compaction/compaction.dart';
@@ -225,6 +226,7 @@ final class AutoCompactor {
     this.runToken,
     this.messageCap,
     this.messageCapMargin = kMessageCapDefaultMargin,
+    this.pinnedMessages = const [],
   });
 
   /// The session to compact and to read the projected transcript from.
@@ -608,6 +610,14 @@ final class AutoCompactor {
     return (done: false, success: false);
   }
 
+  /// gh-2492 C2: the PINNED messages of this session (the task prompt and
+  /// the newest steering of a task child, derived from its `segment_pin`
+  /// records). The mechanical trim valve carries them behind its cut —
+  /// a pinned record must never leave the LIVE context either; the hide
+  /// tiers already skip pinned ids. Empty on hosts without pins (the
+  /// CLI main agent today) — byte-identical valve behavior.
+  final List<Message> pinnedMessages;
+
   /// gh-2101: the usage this pass consumed over an earlier snapshot — null
   /// when no run ledger is wired or no metered call landed in the window.
   CompactionUsageTotals? _passUsage(CompactionUsageTotals? earlier) {
@@ -639,6 +649,7 @@ final class AutoCompactor {
           tools: state.tools,
           calibration: state.overheadCalibration,
         ),
+        pinnedMessages: pinnedMessages,
       );
 
   /// Picks the summarizer for this pass: smol first, main as fallback when
@@ -963,6 +974,66 @@ final class _PickOutcome {
   final int summarizedMessages;
 }
 
+/// The kept-region start of the [localTrimValve] walk: accumulate
+/// tokens newest-first until the budget is exceeded; the cut is the
+/// first index that fits (0 when nothing needs dropping).
+int _valveCut(List<Message> messages, int budget) {
+  var cut = 0;
+  var accumulated = 0;
+  for (var i = messages.length - 1; i >= 0; i--) {
+    accumulated += estimateTokens(messages[i]);
+    if (accumulated > budget) {
+      cut = i + 1;
+      break;
+    }
+  }
+  return cut;
+}
+
+/// The records the [localTrimValve] cut CARRIES behind its marker
+/// (carried, never dropped): the pinned boundary summaries, the
+/// unanswered inbound inter-agent mail, and — gh-2492 C2 — the child's
+/// pinned records (the task prompt, the newest steering). All are taken
+/// only from the trimmed region (index < cut), never the kept tail; the
+/// newest real user turn is skipped in the pin pass — it already rides
+/// `carried`. Pins match by identity first, then by user text (the
+/// pinned records arrive as persisted copies whose content matches the
+/// live transcript).
+({List<Message> summaries, List<Message> mail, List<Message> pinned})
+_valveCaried(
+  List<Message> messages,
+  int cut, {
+  required int turnIndex,
+  required List<Message> pinnedMessages,
+}) {
+  final summaries = [
+    for (final i in pinnedBoundarySummaryIndices(messages))
+      if (i < cut) messages[i],
+  ];
+  // PR #2435 addendum: an open peer request must never vanish with the
+  // trimmed region. Answered mail folds like any other data.
+  final mail = [
+    for (final i in unansweredAgentMailMessageIndices(messages))
+      if (i < cut) messages[i],
+  ];
+  final pinned = <Message>[];
+  for (final pinnedMessage in pinnedMessages) {
+    final index = messages.indexWhere(
+      (message) =>
+          identical(message, pinnedMessage) ||
+          (message is UserMessage &&
+              pinnedMessage is UserMessage &&
+              _userTextOf(message) == _userTextOf(pinnedMessage) &&
+              _userTextOf(pinnedMessage).isNotEmpty),
+    );
+    if (index < 0 || index >= cut) continue;
+    if (index == turnIndex) continue;
+    if (pinned.contains(messages[index])) continue;
+    pinned.add(messages[index]);
+  }
+  return (summaries: summaries, mail: mail, pinned: pinned);
+}
+
 /// The mechanical over-window valve, host-callable (the resume boot cap
 /// applies it INSTANTLY when a resumed transcript cannot fit the window:
 /// an LM compaction pass there takes minutes on slow providers and blocks
@@ -974,6 +1045,7 @@ final class _PickOutcome {
   required int window,
   required CompactionSettings settings,
   required int overheadTokens,
+  List<Message> pinnedMessages = const [],
 }) {
   if (messages.isEmpty) return null;
   // gh-1425: the valve must land UNDER the compaction trigger, not
@@ -1005,15 +1077,7 @@ final class _PickOutcome {
       estimateTokens(messages.last), // never an empty window
     ),
   );
-  var cut = 0; // first kept index
-  var accumulated = 0;
-  for (var i = messages.length - 1; i >= 0; i--) {
-    accumulated += estimateTokens(messages[i]);
-    if (accumulated > budget) {
-      cut = i + 1;
-      break;
-    }
-  }
+  final cut = _valveCut(messages, budget); // first kept index
   if (cut <= 0) return null;
   // gh-2411: a cut BEHIND the newest real user turn dropped the
   // question two records back, and the model saw only its record tag.
@@ -1030,20 +1094,18 @@ final class _PickOutcome {
   // model answered "I see no earlier conversation". They re-home right
   // after the marker, oldest first; older summaries beyond the pinned
   // ones stay droppable.
-  final summaries = [
-    for (final i in pinnedBoundarySummaryIndices(messages))
-      if (i < cut) messages[i],
-  ];
-  // PR #2435 addendum: unanswered inbound inter-agent mail behind the
-  // cut is CARRIED like the turn and the summaries — an open peer
-  // request must never vanish with the trimmed region. Answered mail
-  // folds like any other data.
-  final carriedMail = [
-    for (final i in unansweredAgentMailMessageIndices(messages))
-      if (i < cut) messages[i],
-  ];
+  final (:summaries, mail: carriedMail, pinned: carriedPinned) = _valveCaried(
+    messages,
+    cut,
+    turnIndex: turn,
+    pinnedMessages: pinnedMessages,
+  );
   final dropped =
-      cut - summaries.length - carriedMail.length - (carried == null ? 0 : 1);
+      cut -
+      summaries.length -
+      carriedMail.length -
+      carriedPinned.length -
+      (carried == null ? 0 : 1);
   // Nothing actually dropped (the one record behind the cut WAS the
   // turn): the same "nothing droppable" null as an empty walk.
   if (dropped <= 0) return null;
@@ -1069,6 +1131,9 @@ final class _PickOutcome {
     // PR #2435 addendum: unanswered inbound mail re-homes oldest-first,
     // ahead of the pinned turn (the mail may BE what the turn answers).
     ...carriedMail,
+    // gh-2492 C2: the pinned records re-home after the mail, ahead of the
+    // newest turn — the assignment and the latest steering stay visible.
+    ...carriedPinned,
     ?carried,
     // Zero the kept generations' usage anchors — a stale generation-time
     // anchor would keep the estimate over the window and retrigger the
@@ -1167,6 +1232,7 @@ class AutoCompactorFactory {
     this.requestSnapshot,
     this.handOverMaxTokens,
     this.softTriggered = false,
+    this.pinnedMessages = const [],
   });
 
   final Session session;
@@ -1253,6 +1319,10 @@ class AutoCompactorFactory {
   CompactionUsageAccumulator? _usageLedgerInst;
   CompactionUsageAccumulator? get _usageLedger =>
       _usageLedgerInst ??= CompactionUsageAccumulator();
+
+  /// gh-2492 C2: the pinned messages the mechanical trim valve carries
+  /// (see [AutoCompactor.pinnedMessages]). Forwarded unchanged.
+  final List<Message> pinnedMessages;
 
   /// Per-attempt wall-clock budget, forwarded to the built [AutoCompactor].
   final Duration attemptBudget;
@@ -1664,6 +1734,7 @@ class AutoCompactorFactory {
       operativeSkills: operativeSkills,
       messageCap: messageCap,
       messageCapMargin: messageCapMargin,
+      pinnedMessages: pinnedMessages,
     );
   }
 }
@@ -1741,3 +1812,15 @@ final class _StructuredHooksAdapter implements StructuredCompactorHooks {
 /// if a future regression reaches it, instead of silently hiding.
 Future<String?> _unusedJudge(String ledgerText, [CancelToken? cancelToken]) =>
     throw StateError('the hide judge must not run on the merged path');
+
+/// The joined text of a user message's content (gh-2492 C2 valve pin
+/// matching) — empty for non-user or non-text content.
+String _userTextOf(Message message) {
+  if (message is! UserMessage) return '';
+  final content = message.content;
+  if (content is String) return content;
+  if (content is List<ContentBlock>) {
+    return content.whereType<TextContent>().map((b) => b.text).join('\n');
+  }
+  return '';
+}
