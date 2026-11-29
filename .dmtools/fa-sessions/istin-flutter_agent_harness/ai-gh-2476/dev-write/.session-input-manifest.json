@@ -1,0 +1,189 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-29T07:00:16.214Z",
+  "ticketKey": "pr-2477",
+  "headSha": "0010efdb22d906b441df5e8a3844bdf594fd1bb4",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2f9742c45686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:c162709ea0861d16",
+      "size": 105258
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:8cb84a26ce624f35",
+      "size": 2714606
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:402754b460a0930d",
+      "size": 312
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:7ce2750687f228f0",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:5a08d039109200b4",
+      "size": 18983
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:b37c2da321670d47",
+      "size": 3390
+    },
+    "request.md": {
+      "hash": "fnv1a64:047521790f4cd9f2",
+      "size": 3050
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:6f23a3f0c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:bd0bc1baeac5df8f",
+      "size": 3129
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:047521790f4cd9f2",
+      "size": 3050
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:1913ad36",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `providerPayloadRedactor` is declared but no host wires it — registered secrets don't guard the new capture surfaces**\n\nThe seam (this line) is the intended path for \"captured payloads honor registered secrets and host config\", but nothing in the repo assigns it (only declaration + internal fallback use in `provider_common.dart`). The default fallback is `RedactionPipeline(registeredSecrets: const [])` with a default `RedactionConfig` — i.e. **only the built-in pattern layers**. The CLI builds a real session pipeline with the user's config and dynamically registered exact-value secrets (`agent_cli.dart:1035` `attachRedactionPipeline`, `startup.dart:1174` `buildRedactionPipeline`, settings-flow secret registration), yet the provider capture paths this PR adds/extends never see it:\n\n- `formatProviderError` non-200 bodies → `redactProviderPayload` → default pipeline only (`provider_common.dart:413`);\n- `_formatJsonAnswer` 200-JSON gateway answers → same (`:516`);\n- the gh-2476 finish-reason / SSE error captures → same (`openai_completions.dart`).\n\nConcrete leak path: a gateway echoes a user-registered secret value back in an error body (401 \"invalid key `tok_…`\", quota pages echoing account metadata). Vendor-shaped keys (sk-…) are covered by the pattern layers — the new test proves that — but an exact registered value with a non-vendor shape rides the session JSONL unmasked, while the same value IS masked on every tool I/O surface the session pipeline guards.\n\n**Suggested fix**: wire the seam where the session pipeline already exists — at CLI startup next to `attachRedactionPipeline`, e.g. `providerPayloadRedactor = pipeline.redact;` (and keep it in sync on `_reloadRedactionPipeline`). If wiring is deliberately deferred to a follow-up, say so on the ticket; as shipped, the PR's \"redacted\" claim holds only for the default pattern layers."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:d27f9bdc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: two ticket-required per-attempt facts are missing from the always-on record**\n\nTicket gh-2476 (`ticket.md:18`): \"Per-attempt trajectory records: HTTP status, provider error payload, **elapsed**, and **transport facts** (pooled-connection reuse / re-dial via `recycleProviderHttpClientAfterHeal` / token-refresh attempt)\" and `ticket.md:20`: \"Always-on recording (the postmortem source of truth), **independent of `FA_CONN_DEBUG`**.\"\n\nWhat `net_retry` actually records (this map): attempt / max / delay_ms / status / reason / ts. Against the AC:\n\n- ✅ HTTP status (via the `<code>: ` head), provider payload (rides `reason` whole), re-dial + token-refresh (named inside the re-dial story appended to `reason`).\n- ❌ **pooled-connection reuse** — still a conn-trace fact, gated by `FA_CONN_DEBUG` (off by default), which is exactly the dependency `ticket.md:20` forbids for the post-mortem surface. The PR Notes declare this deviation, but the ticket says \"Required\".\n- ❌ **elapsed** — not derivable from the single `ts` field (only inter-record gaps are). If per-attempt elapsed is meant to be the attempt's own duration, it needs a start/end pair (or a duration field).\n\n**Ask**: either carry the two missing facts on the record (the notice seam already sees the re-dial story; a `conn_reused` bool needs the heal/recycle callback to surface, mirroring how `transientConnectionRecovery` already exists), or amend the ticket AC with the written justification before merge so the contract and the artifact agree."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:59f40db5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — the determinism key is the literal head again; the rich detail stays display-only.**\n\n`transient_retry_stream.dart` now feeds `failureTexts` through a new head-only accessor placed right next to the separator constant, so the composition vocabulary and the comparison vocabulary stay one thing:\n\n```dart\n/// lib/src/providers/transient_retry_stream.dart\nString providerErrorDetailHead(String message) {\n  final at = message.indexOf(providerErrorDetailSeparator);\n  return at < 0 ? message : message.substring(0, at);\n}\n```\n\nThe recording site is the only consumer that changed (`_afterTransientFailure`):\n\n```dart\nstate.failureTexts.add(providerErrorDetailHead(error.errorMessage ?? ''));\n```\n\n`failureTexts` has exactly one reader — `deterministicFailureText` — so `_maybeRecoverConnection` (re-dial + pool recycle + Copilot token invalidation) and `_probableOverflowVerdict`/the probable-overflow terminal both see the same byte-stable evidence gh-2470 was built on. The per-attempt detail itself is untouched where it belongs: the notice reason, the aggregated `Attempts:` evidence log (`attemptLog`), the session error record and the trajectory `provider detail:` section all still carry the full ` — provider said: <payload>` line.\n\n**Regression tests** (both failed before the fix, exactly as the finding predicts — fresh `id` per chunk starved the recovery and degraded the terminal):\n\n- `test/providers/probable_overflow_ladder_test.dart` — «gh-2476 review: error chunks differing ONLY in the completion `id` still prove determinism»: every attempt answers `Provider finish_reason: error — provider said: {\"id\":\"chatcmpl-N\",…}`; before the fix the chain read as non-deterministic (`recoveries == 0`, 3+ doomed calls), now the 2nd identical failure re-dials and the fresh dial serves the turn.\n- same file — «fresh-id per attempt still ends in the probable-overflow terminal on a large request»: before the fix the exhaustion terminal degraded to the generic \"try again later\" story; now `isProbableOverflowError` holds on the identical-head chain with the recovery spent exactly once.\n\nThe fix is on branch `ai/gh-2476` (pushed; the WIP auto-save head series carries it — content: `transient_retry_stream.dart`, `probable_overflow_ladder_test.dart`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:3d73fba9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — the CLI now wires the seam where it builds the session pipeline, and the wire is live.**\n\n`lib/src/cli/agent_cli.dart` (the `AgentCli` constructor, directly under the existing `attachRedactionPipeline` call):\n\n```dart\nif (config.redactionPipeline != null) {\n  attachRedactionPipeline(_agent, config.redactionPipeline!);\n  // gh-2476 review: the provider payload capture surfaces (non-200\n  // bodies, finish-reason / SSE error detail) honor the session\n  // pipeline too …\n  providerPayloadRedactor = config.redactionPipeline!.redact;\n}\n```\n\nBecause the seam receives the pipeline method tear-off (not a snapshot), the `_reloadRedactionPipeline` sync the finding asked for is structural: the reload swaps `pipeline.config` on the SAME instance and `registerSecret`/`unregisterSecret` mutate its live secret list, and `RedactionPipeline.redact` reads both at call time — no second wiring point to forget. Every capture surface this PR added or extended inherits it through the single choke point `redactProviderPayload`: `formatProviderError` non-200 bodies (`provider_common.dart:414`), `_formatJsonAnswer` 200-JSON gateway answers (`:516`), and the gh-2476 finish-reason / SSE error captures in `openai_completions.dart`. Hosts without a session pipeline keep the default pattern-layer fallback, and a later `AgentCli` constructed without a pipeline never clobbers the wiring.\n\n**Regression tests** (`test/cli/gh2476_provider_redactor_wiring_test.dart`, both failed before the fix — the seam stayed `null` after constructing the CLI):\n\n- constructing the `AgentCli` with a session pipeline carrying a non-vendor-shaped registered secret (`tok_live_…`, invisible to the built-in pattern layers) wires `providerPayloadRedactor`; a gateway-echoing 401/quota body through `redactProviderPayload` masks the exact value.\n- the wired seam reads the LIVE pipeline: swapping `pipeline.config` (what `_reloadRedactionPipeline` does) to `RedactionConfig(enabled: false)` turns the capture pass-through without re-wiring — no stale snapshot.\n\nThe fix is on branch `ai/gh-2476` (pushed; the WIP auto-save head series carries it — content: `agent_cli.dart` (ctor), `test/cli/gh2476_provider_redactor_wiring_test.dart`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:8dfa3a19",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — both facts are carried on the always-on record; no ticket amendment needed.**\n\n**`elapsed`** — the ladder now times each attempt and hands the facts to the host through a dedicated seam (`lib/src/providers/transient_retry_stream.dart`):\n\n```dart\nfinal class TransientRetryAttemptFacts {\n  final Duration elapsed;   // the failed attempt's own duration (dial → failure)\n  final bool connReused;    // true while the chain rides the pooled keep-alive\n}\nvoid Function(TransientRetryAttemptFacts facts)? transientRetryAttemptFacts;\n```\n\n`_drive` stamps `attemptStartedAt` before `_runAttempt`; the transport branch of `_afterTransientFailure` builds the facts (the `conn_reused` snapshot is taken BEFORE `_maybeRecoverConnection` runs, so the value describes the attempt that FAILED, not the replay it schedules); `_pauseBetweenAttempts` fires the seam immediately before the notice so the CLI stamps the record in the same synchronous turn. The seam is separate from `transientRetryNotice` because that signature is 4-positional-stable across a dozen hosts — a fifth parameter would break every wiring; it stays `null` on the rate-limit branch so the gh-1602 `429_retry` shape is untouched.\n\n**Pooled-connection reuse** — surfaced from the ladder's own cure state (the heal callback the finding pointed at): the record's `conn_reused` is `true` while the failed attempt rode the reused pooled keep-alive, `false` from the first post-heal dial on (the `recycleProviderHttpClientAfterHeal` + token-drop re-dial is its complement, and the re-dial story still rides the `reason` text). Always-on by construction — it never consults `FA_CONN_DEBUG`.\n\n`_recordNetRetry` (`lib/src/cli/agent_cli_io.dart`) now stamps, next to `status`/`reason`/`ts`:\n\n```dart\n'elapsed_ms': ?facts?.elapsed.inMilliseconds,\n'conn_reused': ?facts?.connReused,\n```\n\nconsumed-on-read, so a facts-less notice (a mid-answer resume) can never stamp a stale replay's facts.\n\n**Regression tests** (all failed before the fix — the fields were absent and the seam didn't exist):\n\n- `test/providers/transient_retry_stream_test.dart` — three identical transport failures then a success: the facts hook fires per replay, `connReused` reads `true, true, false` across the three records (the 2nd identical failure schedules the re-dial), each carries a real elapsed `Duration`.\n- `test/cli/gh2476_net_retry_record_test.dart` — the headless session's `net_retry` records carry `elapsed_ms` (int) and the `conn_reused` true→true→false story, proving the post-mortem surface answers both ticket facts independent of `FA_CONN_DEBUG`.\n\nAlso picked up the digest nit this thread's record touches: the status head is now parsed by `netRetryStatusFromReason` (word-bounded match anywhere in the reason), so a prefixed watchdog-replay reason (`run-idle watchdog replay …: 502: …`) keeps its `status` — with its own test.\n\nThe fix is on branch `ai/gh-2476` (pushed; the WIP auto-save head series carries it — content: `transient_retry_stream.dart`, `agent_cli_io.dart`, `test/providers/transient_retry_stream_test.dart`, `test/cli/gh2476_net_retry_record_test.dart`)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-28:e067405c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 rework arm withheld on head 5cce2ec371c95d7734c02c25d16d2721e2d0f9e9 — 3/3 red arming attempts left the head unchanged (gh-917). The rework leg keeps closing without a fix (a violation class the agent cannot repair without the local toolchain) — the machine stops retrying here. A human owns this PR: push a fix (a NEW head restarts the budget and validation) or resolve the violation at its source."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:3626ef71",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The captured per-attempt detail defeats the retry ladder's determinism key**\n\nThe new composed message — literal + ` — provider said: <encoded final chunk>` (this line) — is what `transient_retry_stream.dart:769` feeds into `state.failureTexts`, and that list is the determinism key for two recovery features shipped in #2473/#2470:\n\n- `_maybeRecoverConnection` (`transient_retry_stream.dart:283`) re-dials (pool recycle + Copilot token invalidation) only when `deterministicFailureText` (`:1205`) sees **all** failure texts byte-identical;\n- `_probableOverflowVerdict` (`:1184`) and the probable-overflow terminal (`:852`) key on the same identical-text evidence.\n\nEncoded into the key is now the **whole final chunk JSON** (`_providerErrorDetail` → `jsonEncode(chunk)`), including the `id` field. Real OpenAI-compatible gateways put a fresh completion id on every response, so virtually every `finish_reason: error` chain that used to read as deterministic (N × the identical literal — exactly the evidence gh-2470 was built on) now reads as non-deterministic. Consequences on a stale-pool / poisonous-history chain:\n\n- no re-dial + token invalidation (the stale-connection cure never fires);\n- the probable-overflow terminal degrades to the generic \"check the provider status / try again later\" exhaustion story;\n- extra doomed attempts burn the budget before the generic terminal.\n\nThe ticket itself notes the bare literal was \"fine for determinism detection\" — the detail capture must not change what that detection compares.\n\n**Suggested fix**: keep the rich detail for display/evidence, but key determinism on the stable head — e.g. feed `failureTexts` the text before `providerErrorDetailSeparator` (the adapters own the composition, so a `headOnly` accessor next to the separator constant keeps one vocabulary), or compare `rawStopReason` + error `code` instead of the raw composed text. A regression test: two attempts whose error chunks differ only in `id` must still produce the identical-failure re-dial story and the probable-overflow terminal."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-28:6f11c82b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2026-11-28T21:31:16.771Z"
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-28:afe94a75",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 2 at 2026-11-28T22:07:59.867Z"
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-28:66a2be64",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-28",
+      "updatedAt": "2026-11-28",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel d630218d58e18b38f5ca272ee7fa5ed32cb58a07 — stale base at 2026-11-28T22:08:40.884Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:df7d58e4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The capture work is solid — literal head stays byte-compatible, redaction-before-truncation is ordered correctly, tests are failing-first and green (107 tests across the touched files pass locally, `dart analyze` clean). Three ⚠️ issues gate merge: the captured detail defeats the retry ladder's identical-failure determinism key (re-dial + probable-overflow terminal go dead), the `providerPayloadRedactor` seam is never wired so registered secrets don't guard the new capture surfaces, and two ticket-required per-attempt facts (elapsed, pooled-connection reuse) are missing from the `net_retry` record.\n\n**Key Issues**:\n- ⚠️ openai_completions.dart:435 — whole-chunk JSON (incl. per-request `id`) rides `failureTexts`; identical-text determinism (`_maybeRecoverConnection`, `_probableOverflowVerdict`) is defeated for error-class finish chains — key determinism on the literal head instead.\n- ⚠️ provider_common.dart:1079 — `providerPayloadRedactor` declared, never wired by any host; default pipeline has `registeredSecrets: const []`, so user-registered secret values echoed by a gateway ride the session JSONL unmasked.\n- ⚠️ agent_cli_io.dart:315 — `net_retry` lacks the ticket-required elapsed and pooled-connection-reuse facts (cite: ticket.md:18, ticket.md:20); carry them or amend the AC with justification.\n\n**Next Steps**:\n1. Key `failureTexts` on the stable head (before `providerErrorDetailSeparator`) + add a \"differs only in `id`\" determinism regression test.\n2. Wire `providerPayloadRedactor` to the CLI's session pipeline at startup (next to `attachRedactionPipeline`).\n3. Add elapsed + pooled-reuse facts to `net_retry` (or amend ticket.md:18 with written justification).\n\n**Digest (non-blocking, ranked)**:\n- lib/src/providers/openai_completions.dart:351 — `_sseErrorPayload` persists for the whole stream: a stale mid-stream error object from an otherwise-healthy stream rides a later error-class finish message; consider clearing on a healthy finish. (💡)\n- lib/src/cli/agent_cli_io.dart:300 — status-head regex matches only at reason start; a prefixed reason (e.g. a watchdog story) would lose the `status` field. (🪶)\n- lib/src/cli/trajectory_tui.dart:453 — the `provider detail` section body keeps the ` — provider said: ` separator, rendering \"provider detail: — provider said: …\" (duplicated label; the test enshrines it). (🪶)\n- lib/src/providers/openai_completions.dart:453 — `_providerErrorDetail` encodes the SSE payload twice for the equality check; encode once and compare. (🪶)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:52a8ae60",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework resolves all three round-1 ⚠️ findings with citable hunks and failing-first regression tests (73 tests across the touched files pass locally, `dart analyze` clean). The determinism key is the literal head again, the CLI wires `providerPayloadRedactor` to the live session pipeline, and `net_retry` now carries the ticket-required `elapsed_ms` + `conn_reused` facts always-on.\n\n**Key Issues**: none open — F1/F2/F3 verified fixed (see the finding-identity registry dispositions).\n\n**Next Steps**: merge; the digest items below are optional polish, none blocks.\n\n**Digest (non-blocking, ranked)**:\n- lib/src/providers/openai_completions.dart:351 — `_sseErrorPayload` persists for the whole stream: a stale mid-stream error object from an otherwise-healthy stream rides a later error-class finish message; consider clearing on a healthy finish. (💡, carried from round 1, unchanged)\n- lib/src/providers/transient_retry_stream.dart:967 — `conn_reused` derives from `!state.connectionRecovered`, so the FIRST attempt of a chain reports `true` although its dial created the pool rather than reusing it; the post-heal story (the actionable part) is correct — a doc-word tweak (\"not re-dialed yet\") would make the field honest for attempt 1. (🪶)\n- lib/src/cli/trajectory_tui.dart:453 — the `provider detail` section body keeps the ` — provider said: ` separator, rendering \"provider detail: — provider said: …\" (duplicated label). (🪶, carried from round 1, unchanged)"
+    }
+  ]
+}
