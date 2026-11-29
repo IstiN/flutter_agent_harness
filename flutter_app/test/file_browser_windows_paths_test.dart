@@ -111,11 +111,17 @@ void main() {
   testWidgets('up-navigation stops at the drive root and never strands '
       'the panel between namespaces (Windows only)', (tester) async {
     if (!Platform.isWindows) return;
+    // The env cwd must NOT contain the initial path: with cwd ==
+    // initialPath the rebase branch starts the panel at the relative
+    // cwd root where Up is already disabled — the leg would never tap
+    // and pass vacuously on the pre-fix tree too (round-3 review).
+    final cwdRoot = await _makeTempRoot();
     final target = await _makeTempRoot();
     addTearDown(() async {
+      await cwdRoot.delete(recursive: true);
       await target.delete(recursive: true);
     });
-    final env = LocalExecutionEnv(cwd: target.path);
+    final env = LocalExecutionEnv(cwd: cwdRoot.path);
     await tester.pumpWidget(
       _wrap(FileBrowser(env: env, initialPath: target.path)),
     );
@@ -137,13 +143,19 @@ void main() {
           (w.icon as Icon).icon == Icons.arrow_upward &&
           w.onPressed == null,
     );
-    for (var taps = 0; taps < 24; taps++) {
+    var taps = 0;
+    for (; taps < 24; taps++) {
       if (tester.any(upDisabled)) break;
       await tester.tap(upButton.first);
       await tester.pumpAndSettle();
       expect(find.text('Directory listing failed'), findsNothing);
       expect(find.text('Could not list folder'), findsNothing);
+      // The stale-label symptom: at the drive root the breadcrumb must
+      // never degrade to the POSIX root '/'.
+      expect(find.text('/'), findsNothing);
     }
+    // The walk must have REACHED the guarded state, not started there.
+    expect(taps, greaterThan(0));
     expect(upDisabled, findsOneWidget);
   });
 }

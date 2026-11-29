@@ -450,7 +450,10 @@ class _FileBrowserState extends State<FileBrowser> {
         if (_segments.length == 1) return '$joined/';
         return joined;
       }
-      if (_uncRooted) return '\\$joined';
+      // UNC needs TWO runtime backslashes: `'\\\\'` in source. A single
+      // leading backslash is current-drive-root-relative in Win32 — the
+      // picked share never opens (gh-2536 round 3 review).
+      if (_uncRooted) return '\\\\$joined';
       return '/$joined';
     }
     if (_segments.isEmpty) {
@@ -467,7 +470,8 @@ class _FileBrowserState extends State<FileBrowser> {
     // uploads too, not just listDir (review: absolute-path sibling drift).
     if (_segmentsAbsolute) {
       if (_driveRooted) return joined;
-      if (_uncRooted) return '\\$joined';
+      // Two runtime backslashes for UNC — see _envPath (gh-2536 round 3).
+      if (_uncRooted) return '\\\\$joined';
       return '/$joined';
     }
     // The mount namespace prefix covers EVERY depth (gh-2131 round 3):
@@ -624,6 +628,10 @@ class _FileBrowserState extends State<FileBrowser> {
     // breadcrumb. POSIX is immune: at '/' the list is already empty
     // (gh-2536 round 2).
     if (_driveRooted && _segments.length <= 1) return;
+    // UNC namespace root is the SHARE: segments [host, share]. Popping
+    // below it re-roots the panel onto the current drive (or cwd) —
+    // same stranded-namespace defect class (gh-2536 round 3 review).
+    if (_uncRooted && _segments.length <= 2) return;
     setState(() {
       _segments.removeLast();
       _preview = null;
@@ -636,6 +644,8 @@ class _FileBrowserState extends State<FileBrowser> {
     // For drive-rooted paths the drive segment is the root: index -1
     // would clear it and strand the panel in the inter-namespace ''.
     if (_driveRooted && index < 0) index = 0;
+    // UNC: segments [0]=host and [1]=share form the namespace root.
+    if (_uncRooted && index < 2) index = 2;
     setState(() {
       _segments.removeRange(index + 1, _segments.length);
       _preview = null;
@@ -1222,7 +1232,9 @@ class _FileBrowserState extends State<FileBrowser> {
               icon: Icons.arrow_upward,
               tooltip: context.l10n.filesUpTooltip,
               onPressed:
-                  _segments.isEmpty || (_driveRooted && _segments.length <= 1)
+                  _segments.isEmpty ||
+                      (_driveRooted && _segments.length <= 1) ||
+                      (_uncRooted && _segments.length <= 2)
                   ? null
                   : _goUp,
             ),
