@@ -94,7 +94,10 @@ final class HostWebToolErrorDecoder {
   const HostWebToolErrorDecoder({
     DateTime Function()? clock,
     List<String> sensitiveValues = const [],
-  }) : _clock = clock,
+  }) : // Public option names stay stable while storage remains private.
+       // ignore: prefer_initializing_formals
+       _clock = clock,
+       // ignore: prefer_initializing_formals
        _sensitiveValues = sensitiveValues;
 
   final DateTime Function()? _clock;
