@@ -11,12 +11,16 @@
 /// opt-in, offline maintenance pass (a live-session presence guard sits
 /// in the CLI command), never a lazy on-load rewrite. Every line the
 /// pass does not recognize rides byte-verbatim (the same
-/// allowMalformed-decode convention the repair engine uses); record ids
-/// and the tree structure cannot move (only `image` blocks inside a
-/// message's content list are replaced). Requires a
-/// [RangedReadFileSystem] (bounded streaming — a 7.4 GiB ledger never
-/// materializes) and a [RenamableFileSystem] (atomic swap) — anything
-/// else fails named rather than half-applying.
+/// allowMalformed-decode convention the repair engine uses); only
+/// `image` blocks inside a message's content list are replaced. The
+/// pass VERIFIES before it swaps: the per-offset record-id map of pass 1
+/// must equal pass 2's and the record count must match — any mismatch
+/// aborts, removes the temp, and leaves the original in place (so a
+/// concurrent mutation between the scans can never reach the live
+/// ledger). Requires a [RangedReadFileSystem] (bounded streaming — a
+/// 7.4 GiB ledger never materializes) and a [RenamableFileSystem]
+/// (atomic swap) — anything else fails named rather than
+/// half-applying.
 library;
 
 import 'dart:convert';
@@ -134,10 +138,14 @@ Future<SessionSlimReport> slimSessionImages(
   final bytesBefore = stat.valueOrNull!.size;
   final dir = sessionImageRegistryDir(path);
 
-  // Pass 1: stream the file, build replacement lines for the
-  // image-bearing ones. Blobs write here (before the swap) so a crash
-  // leaves the original intact plus inert orphan blobs — never a dangler.
+  // Pass 1 (projection): stream the file, build replacement lines for
+  // the image-bearing ones, and record the per-offset id of EVERY record
+  // line — the map pass 2 is verified against (review round 1: a
+  // self-referential comparison verifies nothing). Blobs write here
+  // (before the swap) so a crash leaves the original intact plus inert
+  // orphan blobs — never a dangler.
   final replacements = <int, _SlimmedLine>{};
+  final idsBefore = <int, String>{};
   var recordsRead = 0;
   var imagesExternalized = 0;
   var blobsWritten = 0;
@@ -151,6 +159,8 @@ Future<SessionSlimReport> slimSessionImages(
       return;
     }
     recordsRead++;
+    final lineId = _extractRecordId(line.text);
+    if (lineId != null) idsBefore[line.start] = lineId;
     if (!line.text.contains('"type":"image"')) {
       projectedBytes += line.byteLength;
       return;
@@ -188,12 +198,15 @@ Future<SessionSlimReport> slimSessionImages(
     );
   }
 
-  // Pass 2: stream the file again, writing the replacement line for
-  // every rewritten offset and the original text for everything else,
-  // then swap atomically behind the `.bak` rename.
+  // Pass 2 (rewrite): the temp is REMOVED first — an interrupted earlier
+  // run's partial `.slimming` file must never append into the fresh
+  // rewrite (review round 1, stale-temp finding). Every image line is
+  // re-externalized from the PASS-2 bytes (never pass-1 text over
+  // mutated content), every line's id lands in the verification map.
   final tempPath = '$path.slimming';
+  await fs.remove(tempPath, force: true);
   var writtenRecords = 0;
-  final idsAfter = <String, String>{};
+  final idsAfter = <int, String>{};
   firstLine = true;
   await SessionLineScanner(fs: fs, path: path).scan((line) async {
     if (firstLine) {
@@ -202,18 +215,22 @@ Future<SessionSlimReport> slimSessionImages(
       return;
     }
     writtenRecords++;
-    final slimmed = replacements[line.start];
+    final lineId = _extractRecordId(line.text);
+    if (lineId != null) idsAfter[line.start] = lineId;
+    if (!line.text.contains('"type":"image"')) {
+      await _appendOrThrow(fs, tempPath, '${line.text}\n');
+      return;
+    }
+    final slimmed = await _externalizeLine(line.text, fs: fs, dir: dir);
     if (slimmed == null) {
       await _appendOrThrow(fs, tempPath, '${line.text}\n');
       return;
     }
-    idsAfter[slimmed.id] = slimmed.id;
     await _appendOrThrow(fs, tempPath, '${slimmed.line}\n');
   }, fileSize: bytesBefore);
-  final idsBefore = {
-    for (final slimmed in replacements.values) slimmed.id: slimmed.id,
-  };
-  if (writtenRecords != recordsRead || !mapsEqual(idsBefore, idsAfter)) {
+  final idsMoved =
+      writtenRecords != recordsRead || !mapsEqual(idsBefore, idsAfter);
+  if (idsMoved) {
     await fs.remove(tempPath, force: true);
     throw SessionSlimException(
       'record ids changed during slim of $path — aborting',
@@ -231,14 +248,23 @@ Future<SessionSlimReport> slimSessionImages(
     imagesExternalized: imagesExternalized,
     blobsWritten: blobsWritten,
     dedupHits: dedupHits,
-    recordIdsChanged: false,
+    recordIdsChanged: idsMoved,
     backupPath: backupPath,
     dryRun: false,
     untouchedSegments: await _countPartSiblings(fs, path),
   );
 }
 
-bool mapsEqual(Map<String, String> a, Map<String, String> b) {
+/// The record id of a scanned line, extracted from the canonical writer
+/// order (`"id":"…"` follows the type field) — the same extraction in
+/// both passes, so the id maps compare like for like. Null for lines
+/// without an id (the header, foreign garbage): absent on both sides
+/// compares equal.
+final RegExp _recordIdPattern = RegExp(r'"id":"([^"]*)"');
+
+String? _extractRecordId(String line) => _recordIdPattern.firstMatch(line)?[1];
+
+bool mapsEqual(Map<int, String> a, Map<int, String> b) {
   if (a.length != b.length) return false;
   for (final entry in a.entries) {
     if (b[entry.key] != entry.value) return false;
@@ -294,29 +320,23 @@ Future<_SlimmedLine?> _externalizeLine(
   for (final block in blocks) {
     final data = block['data'] as String;
     if (data.startsWith(imageRefUriScheme)) continue;
-    final mimeType = block['mimeType'] as String? ?? '';
     final Uint8List bytes;
-    final String sha;
     try {
       bytes = base64Decode(data);
-      sha = sessionImageSha(mimeType, data);
     } on FormatException {
       continue;
     }
+    final sha = sessionImageSha(bytes);
     final blobPath = sessionImageBlobPath(dir, sha);
-    final exists = await fs.exists(blobPath);
-    if (exists.valueOrNull == true) {
+    if (await blobHoldsBytes(fs, blobPath, bytes)) {
       dedups++;
     } else if (dryRun) {
       // Registry only probed, never written: the line still counts as
       // externalizable so the projection reports the real reduction.
-    } else {
-      final created = await fs.createDir(dir, recursive: true);
-      final written = created.isErr
-          ? created
-          : await fs.writeBinaryFile(blobPath, bytes);
-      if (written.isErr) continue; // keep this line inline
+    } else if (await writeBlobBytes(fs, blobPath, bytes)) {
       blobs++;
+    } else {
+      continue; // registry write failed — keep this line inline
     }
     block
       ..remove('data')
@@ -380,7 +400,10 @@ Future<String> _swapWithBackup(
   }
   final swap = await renamable.renamePath(tempPath, path);
   if (swap case Err<void, FileError>(:final error)) {
+    // Roll the original back and drop the temp — a leftover `.slimming`
+    // file must never survive to poison a later run (review round 1).
     await renamable.renamePath(backupPath, path);
+    await fs.remove(tempPath, force: true);
     throw SessionSlimException(
       'cannot move the slimmed file into place at $path: ${error.message}',
       code: SessionSlimErrorCode.unknown,

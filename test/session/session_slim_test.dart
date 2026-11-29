@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:flutter_agent_harness/src/env/execution_env.dart';
 import 'package:flutter_agent_harness/src/env/memory_execution_env.dart';
 import 'package:flutter_agent_harness/src/session/session_chunk_reader.dart';
 import 'package:flutter_agent_harness/src/session/session_images.dart';
@@ -254,5 +256,150 @@ void main() {
       expect((await fs.readTextFile(path)).valueOrNull, contains('"to'));
       expect(torn.length, greaterThan(original.length));
     });
+
+    test("an interrupted run's stale .slimming temp never merges into the "
+        'live ledger', () async {
+      await writeFixture();
+      // Simulate the crash aftermath: a partial rewrite left on disk.
+      await fs.writeFile('$path.slimming', 'STALE-PARTIAL-CONTENT\n');
+
+      await slimSessionImages(fs, path);
+
+      final live = (await fs.readTextFile(path)).valueOrNull!;
+      expect(live, isNot(contains('STALE-PARTIAL-CONTENT')));
+      expect(live, contains('"type":"imageRef"'));
+      expect(
+        await fs.exists('$path.slimming').then((r) => r.valueOrNull),
+        isFalse,
+      );
+    });
+
+    test('a ledger mutated between the scans aborts with the original '
+        'intact', () async {
+      await writeFixture();
+      final mutating = _MutateBetweenScansFs(fs, path);
+      // Replace img0 with imgA (same byte length, different id): pass 2
+      // must see the mutation and abort instead of writing pass-1 text.
+      mutating.mutate = () async {
+        final text = (await fs.readTextFile(path)).valueOrNull!;
+        await fs.writeFile(
+          path,
+          text.replaceFirst('"id":"img0"', '"id":"imgA"'),
+        );
+      };
+
+      await expectLater(
+        slimSessionImages(mutating, path),
+        throwsA(
+          isA<SessionSlimException>().having(
+            (e) => e.code,
+            'code',
+            SessionSlimErrorCode.integrity,
+          ),
+        ),
+      );
+
+      // The live file is the MUTATED ORIGINAL — slim aborted before the
+      // swap, so no slimmed rewrite replaced it and no temp survives.
+      final live = (await fs.readTextFile(path)).valueOrNull!;
+      expect(live, contains('"id":"imgA"')); // the mutation is the source
+      expect(live, contains('"type":"image"')); // not slimmed in place
+      expect(live, isNot(contains('"type":"imageRef"')));
+      expect(
+        await fs.exists('$path.slimming').then((r) => r.valueOrNull),
+        isFalse,
+      );
+    });
   });
+}
+
+/// Delegates everything; fires [mutate] right before the second scan's
+/// first ranged read — the concurrent-mutation window the id-map check
+/// exists to catch.
+final class _MutateBetweenScansFs
+    implements FileSystem, RangedReadFileSystem, RenamableFileSystem {
+  _MutateBetweenScansFs(this._delegate, this.path);
+
+  final FileSystem _delegate;
+  final String path;
+  int _reads = 0;
+  Future<void> Function()? mutate;
+
+  @override
+  String get cwd => _delegate.cwd;
+
+  @override
+  Future<Result<String, FileError>> absolutePath(String path) =>
+      _delegate.absolutePath(path);
+
+  @override
+  Future<Result<String, FileError>> joinPath(List<String> parts) =>
+      _delegate.joinPath(parts);
+
+  @override
+  Future<Result<String, FileError>> readTextFile(String path) =>
+      _delegate.readTextFile(path);
+
+  @override
+  Future<Result<Uint8List, FileError>> readBinaryFile(String path) =>
+      _delegate.readBinaryFile(path);
+
+  @override
+  Future<Result<List<String>, FileError>> readTextLines(
+    String path, {
+    int? maxLines,
+  }) => _delegate.readTextLines(path, maxLines: maxLines);
+
+  @override
+  Future<Result<void, FileError>> writeBinaryFile(
+    String path,
+    Uint8List content,
+  ) => _delegate.writeBinaryFile(path, content);
+
+  @override
+  Future<Result<void, FileError>> writeFile(String path, String content) =>
+      _delegate.writeFile(path, content);
+
+  @override
+  Future<Result<void, FileError>> appendFile(String path, String content) =>
+      _delegate.appendFile(path, content);
+
+  @override
+  Future<Result<FileInfo, FileError>> fileInfo(String path) =>
+      _delegate.fileInfo(path);
+
+  @override
+  Future<Result<List<FileInfo>, FileError>> listDir(String path) =>
+      _delegate.listDir(path);
+
+  @override
+  Future<Result<bool, FileError>> exists(String path) => _delegate.exists(path);
+
+  @override
+  Future<Result<void, FileError>> createDir(
+    String path, {
+    bool recursive = true,
+  }) => _delegate.createDir(path, recursive: recursive);
+
+  @override
+  Future<Result<void, FileError>> remove(
+    String path, {
+    bool recursive = false,
+    bool force = false,
+  }) => _delegate.remove(path, recursive: recursive, force: force);
+
+  @override
+  Future<Result<Uint8List, FileError>> readRange(
+    String path,
+    int start,
+    int end,
+  ) async {
+    _reads++;
+    if (_reads == 2) await mutate?.call();
+    return (_delegate as RangedReadFileSystem).readRange(path, start, end);
+  }
+
+  @override
+  Future<Result<void, FileError>> renamePath(String from, String to) =>
+      (_delegate as RenamableFileSystem).renamePath(from, to);
 }

@@ -10,17 +10,21 @@
 /// {"type":"imageRef","sha":"<64 hex>","mimeType":"image/png","bytes":123}
 /// ```
 ///
-/// The sha is the image's content key — the same hash the per-request
-/// image registry (`../agent/image_registry.dart`) derives over
-/// `data:<mime>;base64,<payload>` — so dedup and `[Image N]` numbering
-/// are identical between an inline (legacy) and an externalized record.
+/// The sha is the SHA-256 of the DECODED image bytes — the file's content
+/// address. `[Image N]` numbering stays identical between an inline
+/// (legacy) and an externalized record regardless of the blob naming:
+/// the per-request registry (`../agent/image_registry.dart`) recomputes
+/// its content keys from the hydrated bytes, which are bit-identical.
 ///
 /// Registry layout: `<dir-of-session-file>/images/<sha>.bin`, holding the
 /// DECODED image bytes. The record carries the sha only — never a path —
 /// so refs resolve on every host from the file's own location
 /// (registry-relative addressing, the cross-host AC). Duplicate writes
-/// dedup by sha; orphaned blobs (session deletion, hard-cap record drops)
-/// are inert and reclaimable by a future vacuum.
+/// dedup by sha AND size (a torn crash-write is rewritten, never
+/// trusted); hydration verifies the sha over the blob bytes, so a blob
+/// that does not hash to its name is treated as missing and degrades —
+/// wrong bytes can never hydrate. Orphaned blobs (session deletion,
+/// hard-cap record drops) are inert and reclaimable by a future vacuum.
 ///
 /// Read path: the JSON decode of an `imageRef` block lands as an
 /// [ImageContent] carrying a `session-image://<sha>` data URI (see
@@ -29,10 +33,14 @@
 /// providers, expand — sees exactly the image that was attached. A blob
 /// that cannot be read stays a URI; the request build degrades it to an
 /// unavailable note instead of ever shipping a URI as payload bytes.
+/// Only a sha matching [isValidImageRefSha] ever reaches a path join —
+/// a crafted or corrupted ref degrades, never escapes the registry dir.
 ///
 /// Append path: [encodeRecordLine] writes blobs BEFORE the record line
 /// lands (a crash between the two leaves an inert orphan blob, never a
-/// dangling ref). A registry write failure falls back to the legacy
+/// dangling ref); blob writes go through temp + atomic rename where the
+/// filesystem supports it, so a partial write can never masquerade as a
+/// complete blob. A registry write failure falls back to the legacy
 /// inline line — persistence never fails and never loses bytes because
 /// registry IO hiccuped.
 library;
@@ -56,25 +64,70 @@ String sessionImageRegistryDir(String sessionFilePath) {
   return '${sessionFilePath.substring(0, slash)}/images';
 }
 
-/// The blob file for [sha] inside [registryDir].
+/// The blob file for [sha] inside [registryDir]. Callers pass only shas
+/// that satisfy [isValidImageRefSha] — the join must never be reachable
+/// with crafted bytes (review round 1, path-escape finding).
 String sessionImageBlobPath(String registryDir, String sha) =>
     '$registryDir/$sha.bin';
 
-/// The content key of an inline image payload — the same hash the
-/// per-request registry uses, so dedup and `[Image N]` numbering agree
-/// across inline and externalized records.
-String sessionImageSha(String mimeType, String base64Data) =>
-    sha256.convert(utf8.encode('data:$mimeType;base64,$base64Data')).toString();
+/// The content address of an image: SHA-256 over the DECODED bytes
+/// ([isValidImageRefSha] from `../types.dart` names the accepted shape).
+String sessionImageSha(Uint8List bytes) => sha256.convert(bytes).toString();
+
+/// Whether a registry blob at [blobPath] already holds exactly [bytes]:
+/// the dedup probe compares SIZE, not bare existence — a torn crash-write
+/// (short file) is rewritten, never trusted (review round 1).
+Future<bool> blobHoldsBytes(
+  FileSystem fs,
+  String blobPath,
+  Uint8List bytes,
+) async {
+  final info = await fs.fileInfo(blobPath);
+  final size = info.valueOrNull?.size;
+  return size != null && size == bytes.length;
+}
+
+/// Writes [bytes] to [blobPath] through temp + atomic rename where the
+/// filesystem supports it, so a partial write can never masquerade as a
+/// complete blob (review round 1). Returns false when the write failed —
+/// the caller falls back to inline persistence.
+Future<bool> writeBlobBytes(
+  FileSystem fs,
+  String blobPath,
+  Uint8List bytes,
+) async {
+  final created = await fs.createDir(
+    blobPath.substring(0, blobPath.lastIndexOf('/')),
+    recursive: true,
+  );
+  if (created.isErr) return false;
+  final Object maybeRenamable = fs;
+  if (maybeRenamable is! RenamableFileSystem) {
+    return !(await fs.writeBinaryFile(blobPath, bytes)).isErr;
+  }
+  final tempPath =
+      '$blobPath.tmp-${DateTime.now().microsecondsSinceEpoch % 1000000}';
+  final written = await fs.writeBinaryFile(tempPath, bytes);
+  if (written.isErr) return false;
+  final renamed = await maybeRenamable.renamePath(tempPath, blobPath);
+  if (renamed case Err<void, FileError>()) {
+    await fs.remove(tempPath, force: true);
+    return false;
+  }
+  return true;
+}
 
 /// Serializes [record] to its JSONL line, externalizing inline image
 /// payloads into the registry beside [filePath].
 ///
 /// Records without inline images encode exactly as before (the fast
 /// path). Inline image blocks become `imageRef` blocks; their bytes land
-/// as registry blobs first (deduped by sha). ANY registry failure falls
-/// back to the legacy inline line — persistence is never blocked by
-/// registry IO, and a partially transformed map is never written (the
-/// fallback re-encodes from the record itself).
+/// as registry blobs first (deduped by sha + size). ANY registry failure
+/// falls back to the legacy inline line — persistence is never blocked
+/// by registry IO, and a partially transformed map is never written (the
+/// fallback re-encodes from the record itself). A `session-image://`
+/// block whose sha is not a valid content address degrades to the
+/// unavailable note — crafted refs never re-enter a ledger.
 Future<String> encodeRecordLine(
   SessionRecord record, {
   required FileSystem fs,
@@ -88,31 +141,33 @@ Future<String> encodeRecordLine(
   for (final block in blocks) {
     final data = block['data'] as String;
     if (data.startsWith(imageRefUriScheme)) {
+      final sha = data.substring(imageRefUriScheme.length);
+      if (!isValidImageRefSha(sha)) {
+        // A crafted or corrupted ref degrades at the boundary — it never
+        // re-enters a ledger as a ref, never reaches a path join.
+        _degradeBlockToNote(block, sha);
+        continue;
+      }
       // Already externalized (a hydrated-elsewhere record re-appended):
       // normalize to the ref shape without touching the registry.
       block
         ..remove('data')
         ..['type'] = 'imageRef'
-        ..['sha'] = data.substring(imageRefUriScheme.length);
+        ..['sha'] = sha;
       continue;
     }
-    final mimeType = block['mimeType'] as String? ?? '';
     final Uint8List bytes;
-    final String sha;
     try {
       bytes = base64Decode(data);
-      sha = sessionImageSha(mimeType, data);
     } on FormatException {
       // Undecodable payload: keep it inline — the tolerant shapes win.
       continue;
     }
+    final sha = sessionImageSha(bytes);
     final blobPath = sessionImageBlobPath(dir, sha);
-    final exists = await fs.exists(blobPath);
-    if (exists.valueOrNull != true) {
-      final created = await fs.createDir(dir, recursive: true);
-      if (created.isErr) return jsonEncode(record.toJson());
-      final written = await fs.writeBinaryFile(blobPath, bytes);
-      if (written.isErr) return jsonEncode(record.toJson());
+    if (!await blobHoldsBytes(fs, blobPath, bytes)) {
+      final written = await writeBlobBytes(fs, blobPath, bytes);
+      if (!written) return jsonEncode(record.toJson());
     }
     block
       ..remove('data')
@@ -121,6 +176,15 @@ Future<String> encodeRecordLine(
       ..['bytes'] = bytes.length;
   }
   return jsonEncode(json);
+}
+
+/// Replaces an untrustworthy image block's JSON map with the degraded
+/// note text, in place inside its content list.
+void _degradeBlockToNote(Map<String, dynamic> block, String sha) {
+  block
+    ..clear()
+    ..['type'] = 'text'
+    ..['text'] = imageRefShaNote(sha);
 }
 
 /// The inline `image` blocks of a record JSON map (message records and
@@ -143,25 +207,40 @@ List<Map<String, dynamic>> inlineImageBlocksOf(Map<String, dynamic> json) {
   return blocks;
 }
 
-/// Per-open blob cache: sha → base64 payload (null = known-missing blob,
-/// so a lost blob costs one read per open, not one per record).
+/// Per-open blob cache: sha → base64 payload (null = known-missing or
+/// known-corrupt blob, so a bad blob costs one read per open, not one
+/// per record).
 final class SessionImageBlobCache {
   final Map<String, String?> _bySha = {};
 
-  /// The image's base64 payload, or null when the blob cannot be read.
+  /// The image's base64 payload, or null when the blob cannot be read OR
+  /// does not hash to [sha] — a torn or tampered blob is treated exactly
+  /// like a missing one (stays a URI → degrades), never hydrated as
+  /// wrong bytes (review round 1).
   Future<String?> read(
     String sha, {
     required FileSystem fs,
     required String filePath,
   }) async {
     if (_bySha.containsKey(sha)) return _bySha[sha];
+    _bySha[sha] = await _readVerified(sha, fs, filePath);
+    return _bySha[sha];
+  }
+
+  Future<String?> _readVerified(
+    String sha,
+    FileSystem fs,
+    String filePath,
+  ) async {
+    // A sha that is not a content address never reaches a path join.
+    if (!isValidImageRefSha(sha)) return null;
     final blob = await fs.readBinaryFile(
       sessionImageBlobPath(sessionImageRegistryDir(filePath), sha),
     );
     final raw = blob.valueOrNull;
-    final data = raw == null ? null : base64Encode(raw);
-    _bySha[sha] = data;
-    return data;
+    if (raw == null) return null;
+    if (sessionImageSha(raw) != sha) return null;
+    return base64Encode(raw);
   }
 
   /// The warmed value for [sha] without IO — null when unknown/missing.

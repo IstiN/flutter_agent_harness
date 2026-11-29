@@ -294,6 +294,151 @@ void main() {
     );
   });
 
+  group('torn registry blob (#2509 review round 1)', () {
+    test('a size-mismatched blob is rewritten, never deduped', () async {
+      final storage = await create();
+      final b64 = payloadB64(11);
+      await storage.appendEntry(userImageRecord('m1', b64: b64));
+      final dir = sessionImageRegistryDir(path);
+      final blobPath = (await fs.listDir(dir)).valueOrNull!.single.path;
+
+      // Simulate a crash mid-blob-write: half the decoded bytes on disk.
+      final full = (await fs.readBinaryFile(blobPath)).valueOrNull!;
+      await fs.writeBinaryFile(blobPath, full.sublist(0, full.length ~/ 2));
+
+      // The next append of the same image must NOT trust the torn blob.
+      final reopened = await JsonlSessionStorage.open(fs, path);
+      await reopened.appendEntry(
+        userImageRecord('m2', b64: b64, parentId: 'm1'),
+      );
+      expect((await fs.readBinaryFile(blobPath)).valueOrNull, full);
+    });
+
+    test('a torn blob never hydrates as wrong bytes — it degrades', () async {
+      final storage = await create();
+      final b64 = payloadB64(12);
+      await storage.appendEntry(userImageRecord('m1', b64: b64));
+      final dir = sessionImageRegistryDir(path);
+      final blobPath = (await fs.listDir(dir)).valueOrNull!.single.path;
+      final full = (await fs.readBinaryFile(blobPath)).valueOrNull!;
+      await fs.writeBinaryFile(blobPath, full.sublist(0, full.length ~/ 2));
+
+      final reopened = await JsonlSessionStorage.open(fs, path);
+      final message = (await reopened.getEntries()).single as MessageRecord;
+      final content =
+          (message.message as UserMessage).content as List<ContentBlock>;
+      final image = content.whereType<ImageContent>().singleOrNull;
+      // Either the ref stayed a URI or degraded — NEVER partial bytes.
+      if (image != null) {
+        expect(image.data, startsWith('session-image://'));
+      } else {
+        expect(content.last, isA<TextContent>());
+      }
+      final rewritten = rewriteHistoryImages([message.message]);
+      final textBlocks =
+          ((rewritten.single as UserMessage).content as List<ContentBlock>)
+              .whereType<TextContent>();
+      expect(
+        textBlocks.any((block) => block.text.startsWith('[image unavailable:')),
+        isTrue,
+      );
+    });
+  });
+
+  group('crafted refs (#2509 review round 1)', () {
+    String header() => jsonEncode({
+      'type': 'session',
+      'version': 3,
+      'id': 'crafted',
+      'timestamp': '2026-11-01T00:00:00.000Z',
+      'cwd': '/work',
+    });
+
+    String refLine(String id, String sha) => jsonEncode({
+      'type': 'message',
+      'id': id,
+      'parentId': null,
+      'timestamp': '2026-11-01T00:00:01.000Z',
+      'message': {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': 'crafted'},
+          {'type': 'imageRef', 'sha': sha, 'mimeType': 'image/png'},
+        ],
+        'timestamp': 1700000000000,
+      },
+    });
+
+    Future<MessageRecord> openSingleRecord() async {
+      final reopened = await JsonlSessionStorage.open(fs, path);
+      return (await reopened.getEntries()).single as MessageRecord;
+    }
+
+    test('a path-escape sha never hydrates outside the registry', () async {
+      await fs.writeFile(
+        path,
+        '${[header(), refLine('m1', '../../evil')].join('\n')}\n',
+      );
+      await fs.writeFile('/sessions/evil.bin', 'STOLEN-BYTES');
+
+      final record = await openSingleRecord();
+      final content =
+          (record.message as UserMessage).content as List<ContentBlock>;
+      // Degraded at decode to a note — never an ImageContent, never a
+      // read outside the registry dir.
+      expect(content.whereType<ImageContent>(), isEmpty);
+      expect(
+        content.whereType<TextContent>().last.text,
+        '[image unavailable: ../../ev]',
+      );
+    });
+
+    test('a short sha cannot crash the request build', () async {
+      await fs.writeFile(
+        path,
+        '${[header(), refLine('m1', 'ab')].join('\n')}\n',
+      );
+
+      final record = await openSingleRecord();
+      final content =
+          (record.message as UserMessage).content as List<ContentBlock>;
+      expect(content.whereType<ImageContent>(), isEmpty);
+      // The request build over the degraded record never throws.
+      final rewritten = rewriteHistoryImages([record.message]);
+      expect(rewritten.single, isA<UserMessage>());
+    });
+
+    test(
+      'append normalizes an invalid ref to the note, not a new ref',
+      () async {
+        final storage = await create();
+        await storage.appendEntry(
+          MessageRecord(
+            id: 'm1',
+            parentId: null,
+            timestamp: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+            message: UserMessage(
+              content: [
+                const TextContent(text: 'look'),
+                ImageContent(
+                  data: imageRefDataUri('../../evil'),
+                  mimeType: 'image/png',
+                ),
+              ],
+              timestamp: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+            ),
+          ),
+        );
+
+        final line = await readRecordLine(1);
+        final content = (line['message'] as Map)['content'] as List;
+        expect(content.last['type'], 'text');
+        expect(content.last['text'], '[image unavailable: ../../ev]');
+        expect(jsonEncode(line), isNot(contains('imageRef')));
+      },
+    );
+  });
+
   group('inline fallback (#2509)', () {
     test('a failing registry write persists the record inline', () async {
       final storage = await JsonlSessionStorage.create(

@@ -312,14 +312,25 @@ sealed class ContentBlock {
       // carrying a `session-image://<sha>` data URI; the session loaders
       // hydrate those from the blob registry, and the request build
       // degrades an unresolved URI to an unavailable note — the URI never
-      // rides as payload bytes.
-      'imageRef' => ImageContent(
-        data: imageRefDataUri(json['sha'] as String? ?? ''),
-        mimeType: json['mimeType'] as String? ?? '',
-      ),
+      // rides as payload bytes. A sha that is not a content address
+      // degrades AT DECODE (review round 1): a crafted or corrupted ref
+      // becomes a note, never a path join or a payload.
+      'imageRef' => _imageRefFromJson(json),
       _ => throw FormatException('Unknown content block type: ${json['type']}'),
     };
   }
+}
+
+/// The bounded unavailable-image note for a ref sha: previews the first
+/// 8 hex chars, or the whole value when shorter (never throws).
+String imageRefShaNote(String sha) =>
+    '[image unavailable: ${sha.length >= 8 ? sha.substring(0, 8) : sha}]';
+
+ContentBlock _imageRefFromJson(Map<String, dynamic> json) {
+  final sha = json['sha'] as String? ?? '';
+  final mimeType = json['mimeType'] as String? ?? '';
+  if (!isValidImageRefSha(sha)) return TextContent(text: imageRefShaNote(sha));
+  return ImageContent(data: imageRefDataUri(sha), mimeType: mimeType);
 }
 
 /// The `session-image://` data-URI scheme an externalized image block
@@ -328,6 +339,13 @@ const String imageRefUriScheme = 'session-image://';
 
 /// The data URI carrying an externalized image's content-address [sha].
 String imageRefDataUri(String sha) => '$imageRefUriScheme$sha';
+
+/// Whether [sha] is a well-formed image-ref content address (64 hex) —
+/// the shape the writer always produces; anything else degrades at the
+/// boundary instead of reaching a registry path join.
+final RegExp _imageRefShaPattern = RegExp(r'^[0-9a-f]{64}$');
+
+bool isValidImageRefSha(String sha) => _imageRefShaPattern.hasMatch(sha);
 
 /// Plain text produced by the model.
 ///

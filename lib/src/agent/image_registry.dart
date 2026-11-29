@@ -73,10 +73,11 @@ const unavailableImageNote = '(image no longer available)';
 
 /// The text note replacing an unresolved `session-image://` ref (issue
 /// #2509): the registry blob beside the session file could not be read
-/// (missing, moved, unreadable). The sha preview names what was lost —
-/// the URI itself never rides as payload bytes.
-String imageRefUnavailableNote(String sha) =>
-    '[image unavailable: ${imageKeyPreview(sha)}]';
+/// (missing, moved, unreadable, or a sha that is not a content address).
+/// Bounded for crafted/corrupt shas — the URI itself never rides as
+/// payload bytes (review round 1: a short sha must not crash the
+/// request build).
+String imageRefUnavailableNote(String sha) => imageRefShaNote(sha);
 
 /// Issue #2509 pre-pass: every [ImageContent] whose data is an
 /// unresolved `session-image://` URI (hydration found no blob) becomes
