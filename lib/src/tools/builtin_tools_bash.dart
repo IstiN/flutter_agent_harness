@@ -22,6 +22,82 @@ String _appendStatus(String text, String status) {
   return text.isEmpty ? status : '$text\n\n$status';
 }
 
+/// The dash-only syntax failure markers (gh-2497): the exact stderr shapes
+/// the POSIX shells (dash, busybox ash) emit when fed a bash-only
+/// construct — `[[ ]]` is command-not-found, process substitution dies at
+/// parse, and `${var,,}`-style expansions are `Bad substitution`. Matched
+/// against the RAW failing output (before tail truncation — a marker at
+/// the head of a huge log must still count as evidence).
+const List<String> _shellSyntaxFailureMarkers = [
+  '[: not found',
+  'Syntax error: "(" unexpected',
+  'Bad substitution',
+];
+
+/// The evidence-based hint text (gh-2497): appended to the bash tool's
+/// failure verdict exactly when [_shellSyntaxFailureMarkers] matched the
+/// actual failure output. Pure, flavor-agnostic — the marker IS the
+/// evidence, on any host.
+const String _shellSyntaxHintText =
+    '[shell] That failure reads as a bash-only construct under a '
+    'POSIX-only sh - rerun it wrapped in `bash -c \'...\'` when you need '
+    'bash syntax ([[ ]], arrays, <( ), == in [ ]).';
+
+/// The bash-only-syntax failure hint for [output] (a command's raw
+/// stdout/stderr or an exec error's captures), or null when nothing in it
+/// is dash-only syntax evidence. One hint even when several markers match.
+String? bashShellSyntaxHint(String output) =>
+    _shellSyntaxFailureMarkers.any(output.contains)
+    ? _shellSyntaxHintText
+    : null;
+
+/// The runtime guidance line for [flavor] (gh-2497): names the actual
+/// shell behind `sh -c` and teaches its limits once, at runtime — never a
+/// static prompt blob. `unknown` teaches nothing (no guessed lessons).
+String? shellFlavorGuidance(ShellFlavor flavor) => switch (flavor) {
+  ShellFlavor.dash =>
+    '[shell] `sh` here is dash: POSIX only - no `[[ ]]`, arrays, '
+        "`<( )` or `==` in `[ ]`; wrap bash-only syntax in `bash -c '...'`.",
+  ShellFlavor.busybox =>
+    '[shell] `sh` here is busybox ash: POSIX only - no `[[ ]]`, arrays, '
+        "`<( )` or `==` in `[ ]`; wrap bash-only syntax in `bash -c '...'`.",
+  ShellFlavor.bash =>
+    "[shell] `sh` here is bash (POSIX mode): bashisms mostly work but "
+        "subtle differences remain - use `bash -c '...'` when you need full "
+        'bash.',
+  ShellFlavor.unknown => null,
+};
+
+/// The gh-2497 one-shot guidance carrier for one [shellTool] instance:
+/// probes the env's flavor lazily (null reporting = no capability, no
+/// probe) and hands the guidance line out exactly once — the first
+/// successful result appends it, later results stay clean.
+final class _ShellGuidance {
+  _ShellGuidance(ShellFlavorReporting? reporting)
+    : _probe = reporting?.shellFlavor();
+
+  final Future<ShellFlavor>? _probe;
+  Future<String?>? _memo;
+  bool _taken = false;
+
+  /// The guidance line once, then always null.
+  Future<String?> take() {
+    if (_taken) return Future<String?>.value();
+    _taken = true;
+    return _memo ??= _resolve();
+  }
+
+  Future<String?> _resolve() async {
+    final probe = _probe;
+    if (probe == null) return null;
+    try {
+      return shellFlavorGuidance(await probe);
+    } on Object {
+      return null;
+    }
+  }
+}
+
 /// Extracts the effective timeout in whole seconds from a shell timeout
 /// error message (`timeout: 0:00:30` — the shape both LocalShell and the
 /// WASI sandbox emit), or null when no parseable duration is present.
@@ -195,6 +271,11 @@ AgentTool shellTool(
   // Issue #2201: adoption (and its prompt line) rides the jobs capability
   // — no registry or a no-jobs environment teaches nothing.
   final canAdopt = jobs != null && jobs.isSupported;
+  final ShellFlavorReporting? flavorReporting = switch (env) {
+    final ShellFlavorReporting r => r,
+    _ => null,
+  };
+  final shellGuidance = _ShellGuidance(flavorReporting);
   return AgentTool(
     name: bashToolName,
     label: 'bash',
@@ -231,18 +312,41 @@ AgentTool shellTool(
       },
       'required': ['command'],
     },
-    execute: (arguments, cancelToken, onUpdate) => _executeShellCall(
-      env,
-      jobs,
-      arguments: arguments,
-      cancelToken: cancelToken,
-      retryBackoff: retryBackoff,
-      onPasswordPrompt: onPasswordPrompt,
-      passwordQuiet: passwordQuiet,
-      autoBackgroundAfter: autoBackgroundAfter,
-      redactionConfig: redactionConfig,
-      approvedSecretLiterals: approvedSecretLiterals,
-    ),
+    execute: (arguments, cancelToken, onUpdate) async {
+      final result = await _executeShellCall(
+        env,
+        jobs,
+        arguments: arguments,
+        cancelToken: cancelToken,
+        retryBackoff: retryBackoff,
+        onPasswordPrompt: onPasswordPrompt,
+        passwordQuiet: passwordQuiet,
+        autoBackgroundAfter: autoBackgroundAfter,
+        redactionConfig: redactionConfig,
+        approvedSecretLiterals: approvedSecretLiterals,
+      );
+      // gh-2497: the first successful result carries the shell-environment
+      // guidance, appended AFTER the output (tail truncation keeps the
+      // tail — a head-prefixed notice would be cut exactly when the output
+      // is long, the _settledInlineResult lesson). Failures are coached by
+      // the evidence-based syntax hint instead. The line rides the LAST
+      // text block — a second content block breaks the tool-result
+      // contract (`content.single` consumers, gh-2497 rework).
+      final guidance = await shellGuidance.take();
+      if (guidance == null) return result;
+      final merged = [...result.content];
+      var lastText = -1;
+      for (var i = 0; i < merged.length; i++) {
+        if (merged[i] is TextContent) lastText = i;
+      }
+      if (lastText >= 0) {
+        final block = merged[lastText] as TextContent;
+        merged[lastText] = TextContent(text: '${block.text}\n$guidance');
+      } else {
+        merged.add(TextContent(text: guidance));
+      }
+      return ToolExecutionResult(content: merged, terminate: result.terminate);
+    },
   );
 }
 
@@ -583,12 +687,15 @@ Future<ToolExecutionResult> _runForegroundBash(
     await _adoptExecSurvivors(jobs, command, execResult.survivors, notices);
     final rawOutput = _bashOutput(execResult);
     if (execResult.exitCode != 0) {
-      throw StateError(
-        _appendStatus(
-          '${_retryNoticePrefix(notices)}${_truncateBashOutput(rawOutput)}',
-          'Command exited with code ${execResult.exitCode}',
-        ),
+      var verdict = _appendStatus(
+        '${_retryNoticePrefix(notices)}${_truncateBashOutput(rawOutput)}',
+        'Command exited with code ${execResult.exitCode}',
       );
+      // gh-2497: the hint matches the RAW output (pre-truncation) so a
+      // marker at the head of a huge log still counts as evidence.
+      final syntaxHint = bashShellSyntaxHint(rawOutput);
+      if (syntaxHint != null) verdict = _appendStatus(verdict, syntaxHint);
+      throw StateError(verdict);
     }
     final output = _truncateBashOutput(rawOutput);
     final text = output.isEmpty ? '(no output)' : output;
@@ -631,7 +738,10 @@ String? _execRetryNotice(
   return null;
 }
 
-/// The user-visible error for a non-retryable bash exec failure.
+/// The user-visible error for a non-retryable bash exec failure. A
+/// dash-only syntax marker in the error's captures or message (gh-2497)
+/// appends the evidence-based `bash -c` hint — the same coaching the
+/// exit-code verdict gets.
 StateError _bashFailureError(
   ExecutionError error,
   List<String> notices,
@@ -640,11 +750,17 @@ StateError _bashFailureError(
   // gh-1053 (review rework): a killed call's error carries the captured
   // partial output — render it so the model sees WHERE the call stalled,
   // not just the verdict.
+  final syntaxHint = bashShellSyntaxHint(
+    '${error.stdout}\n${error.stderr}\n${error.message}',
+  );
+  StateError finish(String message) => syntaxHint == null
+      ? StateError(message)
+      : StateError(_appendStatus(message, syntaxHint));
   return switch (error.code) {
-    ExecutionErrorCode.aborted => StateError(
+    ExecutionErrorCode.aborted => finish(
       _bashFailureWithCapture(error, _appendStatus('', 'Command aborted')),
     ),
-    ExecutionErrorCode.timeout => StateError(
+    ExecutionErrorCode.timeout => finish(
       _bashFailureWithCapture(
         error,
         _appendStatus(
@@ -656,7 +772,7 @@ StateError _bashFailureError(
         ),
       ),
     ),
-    _ => StateError('${_retryNoticePrefix(notices)}$error'),
+    _ => finish('${_retryNoticePrefix(notices)}$error'),
   };
 }
 
@@ -954,15 +1070,25 @@ Future<ToolExecutionResult> _settledInlineResult(
             '${truncation.totalLines - truncation.outputLines + 1}-'
             '${truncation.totalLines} of ${truncation.totalLines}.]';
   if (rewriteNotice != null) output = '$rewriteNotice\n$output';
-  return _settledOutcome(entry, output, timeoutArg: timeoutArg);
+  return _settledOutcome(
+    entry,
+    output,
+    timeoutArg: timeoutArg,
+    // gh-2497: the hint matches the RAW log (pre-truncation) so a marker
+    // at the head of a huge job log still counts as evidence.
+    syntaxHint: bashShellSyntaxHint(rawOutput),
+  );
 }
 
 /// The settled-job verdict: timeout / cancel / non-zero exit all throw the
-/// evidence-carrying StateError the bash contract has always had.
+/// evidence-carrying StateError the bash contract has always had. A
+/// non-null [syntaxHint] (gh-2497: dash-only syntax evidence in the job
+/// log) rides the non-zero-exit verdict only.
 ToolExecutionResult _settledOutcome(
   ShellJobEntry entry,
   String output, {
   required num? timeoutArg,
+  String? syntaxHint,
 }) {
   final exitCode = entry.exitCode ?? -1;
   if (entry.stopReason == 'timeout') {
@@ -980,9 +1106,9 @@ ToolExecutionResult _settledOutcome(
     throw StateError(_appendStatus(output, 'Command aborted'));
   }
   if (exitCode != 0) {
-    throw StateError(
-      _appendStatus(output, 'Command exited with code $exitCode'),
-    );
+    var verdict = _appendStatus(output, 'Command exited with code $exitCode');
+    if (syntaxHint != null) verdict = _appendStatus(verdict, syntaxHint);
+    throw StateError(verdict);
   }
   return ToolExecutionResult.text(output.isEmpty ? '(no output)' : output);
 }

@@ -14,6 +14,7 @@ import 'execution_env.dart';
 final class CwdOverrideEnv extends ForwardingFs
     with
         ForwardingBackgroundShell,
+        ForwardingShellFlavorReporting,
         ForwardingRangedReadFs,
         ForwardingRenamableFs,
         ForwardingExclusiveCreateFs {
