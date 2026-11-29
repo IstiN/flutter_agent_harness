@@ -18,8 +18,12 @@ import 'package:test/test.dart';
 import 'agent_cli_test_support.dart';
 
 final _postHideLine = RegExp(
-  r'^compacted: (\d+) records hidden; context now ≈(\d+)/(\d+) '
-  r'\(was ≈(\d+)\); (.*)$',
+  // gh-2507: the end-of-run exit pass's notice carries the
+  // `at run exit` clause between the count and the context numbers —
+  // both variants are post-hide notices with the same real-numbers
+  // contract this suite pins.
+  r'^compacted: (\d+) records hidden(?: at run exit)?; context now '
+  r'≈(\d+)/(\d+) \(was ≈(\d+)\); (.*)$',
   multiLine: true,
 );
 final _nearLimitLine = RegExp(
@@ -196,7 +200,9 @@ void main() {
       );
 
       // The model saw it: a synthetic user record ahead of a later request.
-      final noticeText = 'records hidden; context now ≈';
+      // gh-2507: the exit pass's notice carries `at run exit` between the
+      // count and the numbers — the needle anchors on the shared prefix.
+      final noticeText = 'records hidden';
       final seeing = run.contexts
           .where(
             (c) => c.messages.whereType<UserMessage>().any(

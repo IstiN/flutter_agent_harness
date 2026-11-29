@@ -85,6 +85,54 @@ void main() {
     });
   });
 
+  group('post-hide notice at run exit (gh-2507)', () {
+    test('the exit clause names the run-exit trigger, prefix unchanged', () {
+      final line = postHideNoticeLine(
+        hiddenRecords: 12,
+        tokensNow: 53924,
+        tokensBefore: 185555,
+        window: 200000,
+        hasWorkingSet: true,
+        atRunExit: true,
+      );
+      expect(line, startsWith('compacted: 12 records hidden at run exit; '));
+      expect(line, contains('context now ≈53924/200000 (was ≈185555)'));
+      expect(line, endsWith('your working set is pinned — continue'));
+      // Still a context notice for every classifier: the `compacted: `
+      // prefix is what `isContextNoticeText` anchors on.
+      expect(isContextNoticeText(contextNoticeEnvelope(line)), isTrue);
+      expect(containsForbiddenContextPhrase(line), isFalse);
+    });
+
+    test('the no-working-set variant keeps the fix clause', () {
+      final line = postHideNoticeLine(
+        hiddenRecords: 3,
+        tokensNow: 900,
+        tokensBefore: 5000,
+        window: 200000,
+        hasWorkingSet: false,
+        atRunExit: true,
+      );
+      expect(line, contains('no working set yet — write one now'));
+      expect(isContextNoticeText(contextNoticeEnvelope(line)), isTrue);
+    });
+
+    test('default stays byte-identical (no exit clause)', () {
+      expect(
+        postHideNoticeLine(
+          hiddenRecords: 303,
+          tokensNow: 53924,
+          tokensBefore: 185555,
+          window: 200000,
+          hasWorkingSet: true,
+        ),
+        'compacted: 303 records hidden; '
+        'context now ≈53924/200000 (was ≈185555); '
+        'your working set is pinned — continue',
+      );
+    });
+  });
+
   group('near-limit notice (AC7)', () {
     test('the card wording with the real numbers at the threshold', () {
       expect(

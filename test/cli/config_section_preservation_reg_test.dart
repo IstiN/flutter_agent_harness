@@ -52,6 +52,7 @@ jobs:
 headless:
   shellJobDrainMs: 600
   shellJobQuietMs: 300
+  compactOnExit: false
 agent:
   mode: pi
   contextWindowCap: 256000
@@ -88,6 +89,11 @@ void expectTicketSectionsLoaded(CliConfig config) {
     config.headless.shellJobQuietMs,
     300,
     reason: 'headless.shellJobQuietMs',
+  );
+  expect(
+    config.headless.compactOnExit,
+    false,
+    reason: 'headless.compactOnExit',
   );
   expect(config.agentLoadMode, 'pi', reason: 'agent.mode');
   expect(config.contextWindowCap, 256000, reason: 'agent.contextWindowCap');

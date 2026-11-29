@@ -261,7 +261,10 @@ int newlyHiddenRecordCount(
 /// [hasWorkingSet] selects the last clause: the pinned working set, or
 /// the fix when the model wrote none. [estimated]: X and Y are heuristic
 /// figures (the default — see [estimateMark]); an exact, provider-reported
-/// pair drops the marker. Empty for an unknown window — no honest
+/// pair drops the marker. [atRunExit] (gh-2507): the hide ran at the END
+/// of a headless run (compact-on-exit) — the clause names the boundary so
+/// the NEXT leg's agent sees the fold happened at a leg boundary, not
+/// mid-task. Empty for an unknown window — no honest
 /// number, no notice.
 String postHideNoticeLine({
   required int hiddenRecords,
@@ -270,6 +273,7 @@ String postHideNoticeLine({
   required int window,
   required bool hasWorkingSet,
   bool estimated = true,
+  bool atRunExit = false,
 }) {
   if (window <= 0) return '';
   final mark = estimated ? estimateMark : '';
@@ -277,7 +281,8 @@ String postHideNoticeLine({
       ? 'your working set is pinned — continue'
       : 'no working set yet — write one now with working_set(text), '
             'then continue';
-  return '$postHideNoticePrefix$hiddenRecords records hidden; '
+  final exitClause = atRunExit ? ' at run exit' : '';
+  return '$postHideNoticePrefix$hiddenRecords records hidden$exitClause; '
       'context now $mark$tokensNow/$window (was $mark$tokensBefore); $tail';
 }
 
@@ -290,6 +295,7 @@ String postHideContextNotice({
   required int window,
   required bool hasWorkingSet,
   bool estimated = true,
+  bool atRunExit = false,
 }) {
   final line = postHideNoticeLine(
     hiddenRecords: hiddenRecords,
@@ -298,6 +304,7 @@ String postHideContextNotice({
     window: window,
     hasWorkingSet: hasWorkingSet,
     estimated: estimated,
+    atRunExit: atRunExit,
   );
   return line.isEmpty ? '' : contextNoticeEnvelope(line);
 }

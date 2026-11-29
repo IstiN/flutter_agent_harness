@@ -28,6 +28,63 @@ const defaultShellJobDrainMs = 30 * 60 * 1000;
 /// to the ceiling. `0` disables the steers.
 const defaultShellJobQuietMs = 5 * 60 * 1000;
 
+/// The message floor of the end-of-run compaction (gh-2507): the live
+/// transcript must carry MORE than this many messages for the exit pass
+/// to fire — a trivial probe session has no cold-start worth buying.
+const int compactOnExitMinMessages = 16;
+
+/// The token floor of the end-of-run compaction (gh-2507): the live
+/// transcript must estimate MORE than this many tokens (transcript
+/// content only — the request overhead is not history) for the exit pass
+/// to fire. The net-win line: below it the smol summarization call costs
+/// about as much as the cold-start it saves.
+const int compactOnExitMinTokens = 4096;
+
+/// Whether the end-of-run headless compaction (gh-2507) fires for a
+/// session whose raw history is [messageCount] messages ≈
+/// [estimatedTokens] transcript tokens: the floor is cleared when EITHER
+/// dimension is strictly over its bound — a few messages with one huge
+/// tool result compact just like many tiny turns, and a session AT a
+/// floor is not over it. Pure — unit-tested directly.
+bool compactOnExitFloorReached({
+  required int messageCount,
+  required int estimatedTokens,
+}) =>
+    messageCount > compactOnExitMinMessages ||
+    estimatedTokens > compactOnExitMinTokens;
+
+/// Why the end-of-run headless compaction (gh-2507) must NOT run for a
+/// session in this state, or `null` when the pass may fire. The gates in
+/// order: no session, the kill switch, the compaction engine's own
+/// enablement, a requested abort (a deliberate shutdown never spawns a
+/// fresh pass — issue #1085 rule), an empty transcript, the floor. The
+/// counts are the FOLDABLE history — everything before the newest real
+/// user turn (the original assignment never folds), passed by the CLI —
+/// so a lone huge prompt clears no floor. Pure
+/// — unit-tested directly; the CLI maps a non-null reason onto its dim
+/// skip diagnostic (the fa.log line the A/B measurement reads).
+String? compactOnExitSkipReason({
+  required bool hasSession,
+  required bool compactOnExit,
+  required bool compactionEnabled,
+  required bool abortRequested,
+  required int messageCount,
+  required int estimatedTokens,
+}) {
+  if (!hasSession) return 'no session';
+  if (!compactOnExit) return 'headless.compactOnExit: false (kill switch)';
+  if (!compactionEnabled) return 'compaction disabled';
+  if (abortRequested) return 'run abort requested';
+  if (messageCount == 0) return 'empty transcript';
+  if (!compactOnExitFloorReached(
+    messageCount: messageCount,
+    estimatedTokens: estimatedTokens,
+  )) {
+    return 'below the floor';
+  }
+  return null;
+}
+
 /// The `headless:` yaml section (gh-1459): knobs of the headless
 /// (`fa -p`) run lifecycle. Parsed strictly like `waiting:`/`jobs:` — a
 /// bad schema throws at boot; negative values are rejected.
@@ -35,6 +92,7 @@ final class HeadlessConfig {
   const HeadlessConfig({
     this.shellJobDrainMs = defaultShellJobDrainMs,
     this.shellJobQuietMs = defaultShellJobQuietMs,
+    this.compactOnExit = true,
   });
 
   /// How long a headless run may keep draining live background jobs
@@ -51,21 +109,37 @@ final class HeadlessConfig {
   /// (the drain still waits, silently, to the ceiling).
   final int shellJobQuietMs;
 
+  /// The end-of-run compaction kill switch (gh-2507): `false` opts every
+  /// headless run out of the exit pass that folds the run's raw history
+  /// into a checkpoint before the session seals — the A/B knob for the
+  /// raw-history-resume (with provider cache) vs compacted-resume
+  /// measurement. Default on.
+  final bool compactOnExit;
+
   factory HeadlessConfig.fromYaml(Object? node) {
     if (node == null) return const HeadlessConfig();
     if (node is! Map) {
       throw ConfigException('headless must be a map, got: $node');
     }
     for (final key in node.keys) {
-      if (!{'shellJobDrainMs', 'shellJobQuietMs'}.contains('$key')) {
+      if (!{
+        'shellJobDrainMs',
+        'shellJobQuietMs',
+        'compactOnExit',
+      }.contains('$key')) {
         throw ConfigException('unknown "headless" key: $key');
       }
     }
     final drainMs = _nonNegativeInt(node, 'shellJobDrainMs');
     final quietMs = _nonNegativeInt(node, 'shellJobQuietMs');
+    final compactOnExit = node['compactOnExit'];
+    if (compactOnExit != null && compactOnExit is! bool) {
+      throw ConfigException('"headless.compactOnExit" must be a boolean');
+    }
     return HeadlessConfig(
       shellJobDrainMs: drainMs ?? defaultShellJobDrainMs,
       shellJobQuietMs: quietMs ?? defaultShellJobQuietMs,
+      compactOnExit: compactOnExit is bool ? compactOnExit : true,
     );
   }
 
@@ -84,7 +158,8 @@ final class HeadlessConfig {
   String toYaml() =>
       'headless:\n'
       '  shellJobDrainMs: $shellJobDrainMs\n'
-      '  shellJobQuietMs: $shellJobQuietMs\n';
+      '  shellJobQuietMs: $shellJobQuietMs\n'
+      '  compactOnExit: $compactOnExit\n';
 }
 
 /// What one round of the headless background-job drain does right now
