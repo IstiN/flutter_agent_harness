@@ -676,7 +676,7 @@ async function main() {
   //   AC3/AC5 /dl/macos/       → location.replace to the resolved asset
   //                              (success), the releases page (rate-limit),
   //                              and the static fallback link without JS.
-  console.log('gh-2209 — macOS direct-download resolver');
+  console.log('gh-2209 + gh-2502 - direct-download resolvers (macOS DMG + Windows app)');
   {
     const ASSET_BASE = 'https://github.com/IstiN/flutter_agent_harness/releases/download';
     const rel = (tag, names, draft = false) => ({
@@ -694,6 +694,7 @@ async function main() {
       rel(tag, [
         'fa-linux-x64.tar.gz',
         `fa-macos-nosandbox-arm64-${v}.dmg`,
+        'fa-app-windows-x64.zip',
         `fa-macos-nosandbox-x86_64-${v}.dmg`,
         ...extra,
       ]);
@@ -854,6 +855,47 @@ async function main() {
           .first()
           .isVisible());
       await ctxN.close();
+    }
+
+    // gh-2502: /dl/windows/ - the README-facing twin: resolve to the
+    // portable zip, rate-limit falls back, no-JS keeps the manual link.
+    await withApi([cliOnly('v1.0.734'), appRelease('v1.0.731', '1.0.731')],
+      async (page) => {
+        await page.route(`${ASSET_BASE}/**`, (r) =>
+          r.fulfill({ status: 200, body: 'zip' }));
+        await page.goto(`${BASE}/dl/windows/`, { waitUntil: 'load' });
+        await page.waitForURL(
+          `${ASSET_BASE}/v1.0.731/fa-app-windows-x64.zip`,
+          { timeout: 5000 });
+        ok('AC3/AC5 /dl/windows/ redirects to the resolved zip', true);
+      });
+
+    {
+      const ctxL2 = await browser.newContext();
+      await ctxL2.route(/^https:\/\/api\.github\.com\/repos\/.*\/releases\?/,
+        (r) => r.fulfill({ status: 403, body: '{"message":"rate limited"}' }));
+      await ctxL2.route(
+        'https://github.com/IstiN/flutter_agent_harness/releases/latest',
+        (r) => r.fulfill({ status: 200, body: 'releases' }));
+      const page = await ctxL2.newPage();
+      await page.goto(`${BASE}/dl/windows/`, { waitUntil: 'load' });
+      await page.waitForURL(
+        'https://github.com/IstiN/flutter_agent_harness/releases/latest',
+        { timeout: 5000 });
+      ok('AC4 rate-limited /dl/windows/ falls back to the releases page', true);
+      await ctxL2.close();
+    }
+
+    {
+      const ctxN2 = await browser.newContext({ javaScriptEnabled: false });
+      const pageN = await ctxN2.newPage();
+      await pageN.goto(`${BASE}/dl/windows/`, { waitUntil: 'load' });
+      ok('no-JS /dl/windows/ keeps the releases-page link',
+        await pageN
+          .locator('a[href*="flutter_agent_harness/releases"]')
+          .first()
+          .isVisible());
+      await ctxN2.close();
     }
   }
 
