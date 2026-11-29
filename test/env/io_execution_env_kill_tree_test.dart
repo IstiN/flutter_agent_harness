@@ -262,15 +262,48 @@ void main() async {
       LocalShell.signalPidOverride = (_, _) {};
       final wrapper =
           'sh -c . \$1 sh /T/${currentProcessOwnerMarker()}Live/cmd.sh';
-      final fresh = _lstartOf(DateTime.now());
-      // The post-exit table of job A (just settled): the harness itself,
-      // job B still running (its wrapper wears OUR marker + its `sleep 4`
-      // child), and A's genuine leftover (an orphaned tagged subshell).
+      // The snapshot rows' lstart must sit INSIDE the env's own exit
+      // window ([floor(execStart), execEnd]). A wall-clock `DateTime.now()`
+      // captured HERE races a second-boundary roll between this capture
+      // and the job's spawn (CI 2026-11-29: Expected [90200] / Actual []
+      // — the whole table fell before the window and adoption adopted
+      // nothing; reproduced locally ~1-in-9). Stamp the rows with the
+      // SPAWN timestamp instead: the registry entry records `startedAt`
+      // after the spawn returns, so `floor(startedAt) >= floor(execStart)`
+      // and `floor(startedAt) <= startedAt <= execEnd` hold by
+      // construction, and the sync stretch before the next await cannot
+      // interleave with the exit-handler continuation that reads this
+      // table.
+      var spawnAt = DateTime.now();
       LocalShell.processDetailTableSnapshotOverride = () async => [
-        (pid: pid, ppid: 1, pgid: 700, lstart: fresh, command: 'dart test'),
-        (pid: 90100, ppid: pid, pgid: 700, lstart: fresh, command: wrapper),
-        (pid: 90101, ppid: 90100, pgid: 700, lstart: fresh, command: 'sleep 4'),
-        (pid: 90200, ppid: 1, pgid: 700, lstart: fresh, command: wrapper),
+        (
+          pid: pid,
+          ppid: 1,
+          pgid: 700,
+          lstart: _lstartOf(spawnAt),
+          command: 'dart test',
+        ),
+        (
+          pid: 90100,
+          ppid: pid,
+          pgid: 700,
+          lstart: _lstartOf(spawnAt),
+          command: wrapper,
+        ),
+        (
+          pid: 90101,
+          ppid: 90100,
+          pgid: 700,
+          lstart: _lstartOf(spawnAt),
+          command: 'sleep 4',
+        ),
+        (
+          pid: 90200,
+          ppid: 1,
+          pgid: 700,
+          lstart: _lstartOf(spawnAt),
+          command: wrapper,
+        ),
       ];
       final adoptedBatches = <List<ShellJobEntry>>[];
       final registry = ShellJobRegistry(
@@ -280,6 +313,7 @@ void main() async {
         stopAdoptedOverride: (_) async => const [],
       );
       final job = await registry.start('echo done');
+      spawnAt = job.startedAt; // inside the env's exit window by construction
       await job.settled;
       await pumpEventQueue();
       final batches = [
