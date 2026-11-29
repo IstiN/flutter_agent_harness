@@ -632,6 +632,45 @@ abstract interface class SurvivorReporting {
   List<ShellSurvivor> takeSurvivors();
 }
 
+/// What `sh -c` actually runs on this host (gh-2497).
+///
+/// The harness spawn contract is `sh -c` everywhere POSIX, but the binary
+/// behind `sh` differs per host: dash on Debian/Ubuntu runners, busybox
+/// ash on Alpine, bash in POSIX mode on macOS. The same command text
+/// therefore behaves differently across hosts — `[[ ]]`, arrays, process
+/// substitution and `==` in `[ ]` fail on dash with `[[: not found` /
+/// `Syntax error: "(" unexpected` / `Bad substitution` — and the agent
+/// has no way to know which world it is in.
+enum ShellFlavor {
+  /// bash behind `sh` (macOS `/bin/sh`, some distros): bashisms mostly
+  /// work, subtle POSIX-mode differences remain.
+  bash,
+
+  /// dash (Debian/Ubuntu `/bin/sh`): POSIX only — no `[[ ]]`, arrays,
+  /// `<( )`, `==` in `[ ]`.
+  dash,
+
+  /// busybox ash (Alpine): POSIX only, the same limits as dash.
+  busybox,
+
+  /// Unidentified (probe failed, unusual shell) — guidance stays silent
+  /// rather than teach a guess.
+  unknown,
+}
+
+/// Optional [Shell] capability (gh-2497): identifies the effective shell
+/// behind the `sh -c` spawn contract, so the bash tool can teach the agent
+/// the actual environment instead of letting it discover dash by failure.
+/// Environments that cannot identify their shell never implement this;
+/// decorators forward through the `ForwardingShellFlavorReporting` mixin —
+/// wrapping never fakes the capability. `unknown` is the honest answer,
+/// never a guess.
+abstract interface class ShellFlavorReporting {
+  /// The shell flavor `sh -c` resolves to on this host. Memoized by the
+  /// implementation; safe to await repeatedly.
+  Future<ShellFlavor> shellFlavor();
+}
+
 /// Filesystem and process execution environment used by the harness.
 ///
 /// Ported from pi's `ExecutionEnv` (`interface ExecutionEnv extends
