@@ -5,6 +5,7 @@ The `fah` / `fa` CLI (`bin/fah.dart`). Related: [providers.md](providers.md) for
 ## Top-level
 
 - `bin/fah.dart` — the `fah`/`fa` CLI. REPL (no args) or headless (`fa "prompt"`/`-p`, mutually exclusive). First positional naming an EXISTING file is the prompt source (`.md`/`.txt` inlined, others attached by reference; `-p` is verbatim). Args parsed in `lib/src/cli/cli_args.dart` (pure Dart). Headless: exit 0/1/130; `CliIO` contract — `write` = primary stream, `writeln` = diagnostics (stderr headless). TUI leaves the mouse to the terminal by default (native select-to-copy); `FA_TUI_MOUSE=1` (`AgentCliConfig.tuiMouseCapture`) captures it for wheel scrolling.
+- Headless exit vs waiters (the timer/job asymmetry, gh-2496): after the final answer headless DRAINS live background shell jobs and in-flight subagents (shared ceiling `headless.shellJobDrainMs`, default 30 min), but ARMED `schedule_message` timers do NOT hold the run — the process exits and the message delivers on the NEXT run start (records persist and re-arm at boot). The detach summary on stderr says so (`N background jobs detached (logs: .fah/bash_jobs/) · M timers armed`). For an in-run wait, start a background shell job (`bash background:true` — it rides the drain) instead of a timer; `--wait-for-jobs` is the opt-in that stays alive for waiters incl. due timers (bounded by `waiting.waitCeilingMinutes`). Tool description: `scheduleMessageTool` (`lib/src/messaging/schedule_message_tool.dart`).
 
 ## REPL machinery
 
