@@ -56,6 +56,12 @@ import 'media_player.dart';
 import 'secret_request_sheet.dart';
 
 part 'fa_chat_screen_header.dart';
+part 'fa_chat_screen_trajectory.dart';
+part 'fa_chat_screen_files_panel.dart';
+part 'fa_chat_screen_scroll.dart';
+part 'fa_chat_screen_sync.dart';
+part 'fa_chat_screen_message_list.dart';
+part 'fa_chat_screen_composer.dart';
 
 /// Minimum body width (logical px) at which the files panel becomes a
 /// persistent, collapsible panel instead of an end drawer.
@@ -473,28 +479,12 @@ class _FaChatScreenState extends State<FaChatScreen>
     if (status == AnimationStatus.dismissed && mounted) setState(() {});
   }
 
-  /// Whether the docked panel's content is on screen at all — opening,
-  /// settled open, or mid-exit. Presence (not the target flag) mounts
-  /// the slot so the exit animates out instead of vanishing.
-  bool get _filesPanelMounted =>
-      _filesPanelOpen ||
-      _filesPanelReveal.status == AnimationStatus.forward ||
-      (_filesPanelReveal.status == AnimationStatus.reverse &&
-          _filesPanelReveal.value > 0);
-
-  /// The curved reveal for the current tick (the sidebar's curve).
-  double get _filesPanelRevealValue =>
-      Curves.easeInOutCubic.transform(_filesPanelReveal.value);
-
   /// Screen-local desired inspector width. The live width is clamped to the
   /// viewport during layout; closing the panel never discards this value.
   double _filesPanelWidth = kFaChatFilesPanelWidth;
   static const double _minFilesPanelWidth = 240;
   static const double _maxFilesPanelWidth = 520;
   static const double _minChatBodyWidth = 320;
-
-  double _liveFilesPanelWidth(double viewportWidth) =>
-      _clampFilesPanelWidth(_filesPanelWidth, viewportWidth);
 
   double _clampFilesPanelWidth(double width, double viewportWidth) {
     final viewportMax = viewportWidth - _minChatBodyWidth - 1;
@@ -520,83 +510,12 @@ class _FaChatScreenState extends State<FaChatScreen>
   /// Whether the narrow layout currently shows the trajectory page.
   bool _showTrajectory = false;
 
-  /// The screen-level trajectory controller, created (and subscribed to the
-  /// service's snapshot stream) on first use.
-  TrajectoryController get _trajectory {
-    if (_trajectoryController == null) {
-      final controller = TrajectoryController();
-      controller.resolveHiddenRecords = widget.service.resolveHiddenRecords;
-      _trajectoryController = controller;
-      _trajectorySubscription = widget.service.trajectory.listen(
-        _onTrajectorySnapshot,
-      );
-    }
-    return _trajectoryController!;
-  }
-
   void _onTrajectorySnapshot(TrajectorySnapshot snapshot) {
     _trajectoryController?.updateSnapshot(snapshot);
     if (_trajectoryLoaded) return;
     _trajectoryLoaded = true;
     if (mounted) setState(() {});
   }
-
-  void _unbindTrajectory() {
-    _trajectorySubscription?.cancel();
-    _trajectorySubscription = null;
-    final controller = _trajectoryController;
-    final route = _trajectoryRoute;
-    _trajectoryRoute = null;
-    _trajectoryController = null;
-    _trajectoryLoaded = false;
-    if (controller == null) return;
-    if (!mounted) {
-      // Screen teardown: children have unmounted; dispose directly.
-      controller.dispose();
-      return;
-    }
-    if (route != null && route.isActive) {
-      // A pushed wide-trajectory route still renders the old session:
-      // close it outside the build phase, and dispose its controller
-      // only once the pop has fully completed so it never listens to a
-      // disposed ChangeNotifier.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (route.isActive && route.isCurrent) route.navigator?.pop();
-      });
-      route.popped.whenComplete(controller.dispose);
-    } else {
-      // Post-frame: the in-flight build may still unmount a narrow
-      // trajectory page bound to this controller.
-      WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
-    }
-  }
-
-  /// Wide entry: pushes the full-screen master-detail route (AC1).
-  void _openTrajectoryRoute() {
-    final route = MaterialPageRoute<void>(
-      builder: (_) => TrajectoryScreen(
-        controller: _trajectory,
-        loaded: _trajectoryLoaded,
-        scope: TrajectoryProjectionScope(
-          above: widget.service.historyAboveCount,
-          below: widget.service.historyBelowCount,
-          total: widget.service.historyTotalCount,
-        ),
-        onRecordActivate: (record) =>
-            widget.service.jumpToMessage(record.recordId),
-        onClose: () => Navigator.pop(context),
-      ),
-    );
-    _trajectoryRoute = route;
-    Navigator.push(context, route).whenComplete(() {
-      if (_trajectoryRoute == route) _trajectoryRoute = null;
-    });
-  }
-
-  /// The files panel content builder: the constructor override, else the
-  /// host hook.
-  WidgetBuilder? get _fileBrowserBuilder =>
-      widget.fileBrowserBuilder ?? FaChatHost.fileBrowserBuilder;
 
   /// Opens the file browser: toggles the right side panel on wide layouts,
   /// opens the end drawer on narrow ones. The docked panel reveals through
@@ -670,50 +589,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     }
   }
 
-  /// The follow-tail latch (YoLoIT's pattern): scrolling up unlatches,
-  /// scrolling back to the bottom relatches. Streaming then keeps the tail
-  /// pinned only while the user is at the bottom. REVERSED list: offset 0
-  /// IS the bottom, so "near bottom" = small offset.
-  void _trackNearBottom() {
-    if (!_chatScrollController.hasClients) return;
-    final position = _chatScrollController.position;
-    _userNearBottom = position.pixels < _armExtent(position);
-  }
-
-  /// The near-bottom re-arm band for this viewport (gh-1439 open question
-  /// 1): the shared ~10%-of-viewport fraction, one rule on every surface.
-  int _armExtent(ScrollPosition position) =>
-      FollowMode.nearBottomArmExtent(position.viewportDimension.round());
-
-  /// Whether this notification reaches the follow classifier at all:
-  /// depth 0 only (inner tool-output scrollables don't count) and only
-  /// position-carrying activity (updates and ends).
-  bool _isTrackableScroll(ScrollNotification notification) =>
-      notification.depth == 0 &&
-      (notification is ScrollUpdateNotification ||
-          notification is ScrollEndNotification);
-
-  /// Classifies scroll activity on the transcript's own scrollable
-  /// through the shared [FollowMode] machine (gh-1439): a user drag
-  /// parking beyond the near-bottom arm band holds (no more yank);
-  /// landing inside the band re-arms live and flushes the count. E6
-  /// debounce: only the USER's position classifies — programmatic moves
-  /// (the tail follow and the #379 clamp's own animateTo) never hold and
-  /// never re-arm; non-drag updates can only relatch at the near-bottom.
-  void _trackUserScroll(ScrollNotification notification) {
-    if (!_isTrackableScroll(notification)) return;
-    if (!_chatScrollController.hasClients) return;
-    final wasAway = _follow.isHeld;
-    _classifyScroll(notification);
-    if (wasAway && !_follow.isHeld) {
-      // Landing back at the bottom with a deep-paged window rejoins the
-      // live tail on its own — no stuck banner post-run (issue #1159
-      // AC4).
-      _followTailIfPinned();
-    }
-    _maybeLoadOlderHistory();
-  }
-
   /// Infinite-scroll companion to the manual history banner. Only real
   /// transcript scroll activity calls this: opening a short tail or a
   /// layout settle never starts reading the session by itself.
@@ -738,26 +613,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     unawaited(widget.service.loadOlderHistory());
   }
 
-  /// One trackable scroll update: measures the landing position, applies
-  /// the user-gesture or momentum-coast rule, then settles the gesture
-  /// gate on the ballistic end.
-  void _classifyScroll(ScrollNotification notification) {
-    final position = _chatScrollController.position;
-    final distance = position.pixels.round();
-    final arm = _armExtent(position);
-    if (notification is ScrollUpdateNotification &&
-        (notification.dragDetails != null || _wheelGesturePending)) {
-      _applyUserGesture(notification, distance, arm);
-    } else {
-      _relatchMomentumCoast(distance, arm);
-    }
-    if (notification is ScrollEndNotification) {
-      // The finger lifted → a coast may follow (the gate stays up); the
-      // ballistic end → the gesture is over.
-      _userGestureInFlight = notification.dragDetails != null;
-    }
-  }
-
   /// USER gesture: the landing position classifies — inside the band
   /// re-arms live (flushed), beyond it holds.
   void _applyUserGesture(
@@ -775,12 +630,6 @@ class _FaChatScreenState extends State<FaChatScreen>
       setState(() => _follow = next);
     }
   }
-
-  /// Whether a non-drag update may relatch the held follow at the
-  /// near-bottom (E6 debounce): only a momentum coast of a real user
-  /// gesture.
-  bool _coastMayRelatch(int distance, int arm) =>
-      _userGestureInFlight && distance <= arm && _follow.isHeld && mounted;
 
   /// Momentum-coast updates only ever RELATCH at the near-bottom — they
   /// never classify away (the #379 follow clamp's own animateTo must keep
@@ -806,96 +655,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     if (!mounted) return;
     if (_chatScrollController.hasClients) {
       _chatScrollController.jumpTo(0);
-    }
-  }
-
-  /// User-at-bottom follow (issue #1159 AC2/AC4): a deep-paged window
-  /// never strands a "Load newer" banner under a user parked at the
-  /// bottom — the view rejoins the live tail on its own, mid-run
-  /// included. A deliberately scrolled-away user is never auto-paged.
-  void _followTailIfPinned() {
-    if (!_historyHasNewer || _userScrolledAway || _historyLoading) return;
-    widget.service.loadNewerHistory();
-  }
-
-  /// Pins the chat to the tail after a sync when the user hasn't scrolled
-  /// away. The REVERSED list already sits at the bottom (offset 0) and new
-  /// rows grow upwards without shifting the viewport — this is only needed
-  /// when the user scrolled up a little during streaming. The live-widget
-  /// clamp (issue #379) runs on the scrolled-away latch alone: its own
-  /// scrolling carries the viewport past the near-bottom threshold by
-  /// design, and that must not disarm it — only a real user drag does.
-  void _scrollToTailIfFollowing() {
-    if (_userScrolledAway) return;
-    final clampActive =
-        _clampTarget() != null &&
-        MediaQuery.sizeOf(context).width < kWideLayoutBreakpoint;
-    if (!clampActive && !_userNearBottom) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      // The screen may be gone by the time the frame lands (mode switch,
-      // page swap) — a defunct State has no usable context.
-      if (!mounted) return;
-      // Issue #379: while the current turn holds a live (un-interacted)
-      // widget, the follow clamps to keep the widget's leading edge
-      // inside the viewport instead of pinning the tail. Manual scroll
-      // still wins — this only runs while following (AC2).
-      final target = _liveWidgetClampOffset() ?? 0.0;
-      if ((target - _chatScrollController.offset).abs() >= 1) {
-        _chatScrollController.animateTo(
-          target,
-          duration: const Duration(milliseconds: 150),
-          curve: Curves.linearToEaseOut,
-        );
-      }
-      // The animated list mounts the freshly inserted row one frame
-      // later, so this frame's geometry (and the target above) lags one
-      // chunk behind. Re-measure even when the first target was already 0;
-      // otherwise that unchanged target skipped the only correction pass.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_chatScrollController.hasClients) return;
-        if (_userScrolledAway) return;
-        final corrected = _liveWidgetClampOffset();
-        if (corrected == null) return;
-        if ((corrected - _chatScrollController.offset).abs() < 1) return;
-        _chatScrollController.animateTo(
-          corrected,
-          duration: const Duration(milliseconds: 100),
-          curve: Curves.linearToEaseOut,
-        );
-      });
-    });
-  }
-
-  /// Brings the transcript row [messageId] into view (jump-to-message).
-  /// Exact via the row's key when it is built; otherwise the reversed
-  /// list is positioned by index fraction first — the jump lands within
-  /// the sliver's build extent, the row mounts, and the next pass is
-  /// exact. A target ABOVE the loaded window is paged in first through
-  /// [FaChatService.jumpToMessage] (issue #135 AC6) — the jump never
-  /// silently gives up on out-of-window targets anymore.
-  Future<void> _scrollToMessage(String messageId) async {
-    final index = int.tryParse(messageId.replaceFirst('msg-', ''));
-    if (index != null && index >= _lastSynced.length) {
-      await widget.service.jumpToMessage(messageId);
-    }
-    for (var pass = 0; pass < 4; pass++) {
-      final target = _itemKeys[messageId]?.currentContext;
-      if (target != null && target.mounted) {
-        await Scrollable.ensureVisible(
-          target,
-          duration: const Duration(milliseconds: 250),
-          alignment: 0.35,
-        );
-        return;
-      }
-      if (!_chatScrollController.hasClients) return;
-      final total = _lastSynced.length;
-      if (index == null || index < 0 || index >= total || total < 2) return;
-      final fraction = (total - 1 - index) / (total - 1);
-      _chatScrollController.jumpTo(
-        fraction * _chatScrollController.position.maxScrollExtent,
-      );
-      await WidgetsBinding.instance.endOfFrame;
     }
   }
 
@@ -1053,86 +812,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     if (!opened) await _scrollToMessage(target.$2);
   }
 
-  /// Rebuilds the host-facing [FaChatMessage] of a synced custom message
-  /// (the same fields [_buildCustomMessage] renders from).
-  FaChatMessage _faMessageFromMetadata(Message message) {
-    final metadata = message.metadata ?? const {};
-    return FaChatMessage(
-      role: (metadata['role'] as String?) ?? 'system',
-      content: (metadata['content'] as String?) ?? '',
-      toolName: metadata['toolName'] as String?,
-      isError: (metadata['isError'] as bool?) ?? false,
-      data: metadata['data'],
-      deliveryStatus: metadata['deliveryStatus'] as FaChatDeliveryStatus?,
-    );
-  }
-
-  void _subscribeToService(FaChatService service) {
-    service.addListener(_onServiceChanged);
-    service.scrollToMessageHandler = _scrollToMessage;
-    // This screen renders approval prompts as Material dialogs; clearing the
-    // handler on dispose restores the deny-by-default for headless runs.
-    if (widget.features.approvals) {
-      service.approvalPromptHandler = _handleApprovalPrompt;
-    }
-    // Same pattern for the ask tool: this screen renders the questions as a
-    // modal bottom sheet; without a handler, ask calls resolve as cancelled.
-    if (widget.features.askSheets) {
-      service.askHandler = _handleAskQuestions;
-    }
-    // And for the request_secret tool: this screen renders the credential
-    // prompt as a modal bottom sheet; without a handler, requests resolve as
-    // declined. The service persists and activates a granted key itself.
-    if (widget.features.secretRequests) {
-      service.secretRequestHandler = _handleSecretRequest;
-    }
-    // Password asks (issue #367): masked sheet above the composer; the
-    // value streams to the live process stdin, never into the composer.
-    service.passwordPromptHandler = _handlePasswordPrompt;
-  }
-
-  void _unsubscribeFromService(FaChatService service) {
-    service.removeListener(_onServiceChanged);
-    if (service.scrollToMessageHandler == _scrollToMessage) {
-      service.scrollToMessageHandler = null;
-    }
-    if (service.approvalPromptHandler == _handleApprovalPrompt) {
-      service.approvalPromptHandler = null;
-    }
-    if (service.askHandler == _handleAskQuestions) {
-      service.askHandler = null;
-    }
-    if (service.secretRequestHandler == _handleSecretRequest) {
-      service.secretRequestHandler = null;
-    }
-    if (service.passwordPromptHandler == _handlePasswordPrompt) {
-      service.passwordPromptHandler = null;
-    }
-  }
-
-  Future<ApprovalDecision> _handleApprovalPrompt(ApprovalRequest request) {
-    if (!mounted) return Future.value(ApprovalDecision.deny);
-    return showApprovalPrompt(context, request, modeController: widget.service);
-  }
-
-  Future<List<AskAnswer>?> _handleAskQuestions(List<AskQuestion> questions) {
-    if (!mounted) return Future.value(null);
-    return showAskSheet(context, questions);
-  }
-
-  Future<RequestSecretResult?> _handleSecretRequest(
-    String name,
-    String reason,
-  ) {
-    if (!mounted) return Future.value(null);
-    return showSecretRequestSheet(context, name, reason);
-  }
-
-  Future<String?> _handlePasswordPrompt(String prompt) {
-    if (!mounted) return Future.value(null);
-    return showPasswordPromptSheet(context, prompt);
-  }
-
   @override
   void dispose() {
     _syncDebounce?.cancel();
@@ -1144,69 +823,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     _chatController.dispose();
     _filesPanelReveal.dispose();
     super.dispose();
-  }
-
-  /// Re-syncs the transcript soon: the 50ms debounce coalesces a burst of
-  /// service notifications (and a sync racing a new notification) into
-  /// one sync pass.
-  void _scheduleDeferredSync() {
-    _syncDebounce?.cancel();
-    _syncDebounce = Timer(const Duration(milliseconds: 50), () {
-      if (mounted) _syncMessages();
-    });
-  }
-
-  /// Whether a mirrored service field moved (the rebuild trigger): one
-  /// structural compare of the whole mirror row.
-  bool _serviceStateMoved() {
-    final s = widget.service;
-    return (
-          s.isStreaming,
-          s.error,
-          s.historyAboveCount,
-          s.historyLoadError,
-          s.historyLoading,
-          s.historyHasNewer,
-          s.historyBelowCount,
-          s.historyTotalCount,
-        ) !=
-        (
-          _isStreaming,
-          _error,
-          _historyAbove,
-          _historyLoadError,
-          _historyLoading,
-          _historyHasNewer,
-          _historyBelow,
-          _historyTotal,
-        );
-  }
-
-  /// Mirrors the service's user-facing state into the screen fields that
-  /// drive the build (streaming flag, error, history paging state).
-  void _mirrorServiceState() {
-    final s = widget.service;
-    _isStreaming = s.isStreaming;
-    _error = s.error;
-    _historyAbove = s.historyAboveCount;
-    _historyLoadError = s.historyLoadError;
-    _historyLoading = s.historyLoading;
-    _historyHasNewer = s.historyHasNewer;
-    _historyBelow = s.historyBelowCount;
-    _historyTotal = s.historyTotalCount;
-  }
-
-  /// Issue #379: the turn ended while the user had scrolled away —
-  /// release the clamp for the current target; returning to the tail
-  /// later must not re-clamp it (GOAL §1).
-  void _releaseClampOnStreamEnd(bool wasStreaming) {
-    if (!wasStreaming || _isStreaming || !_userScrolledAway) return;
-    _releaseCurrentClamp();
-  }
-
-  void _releaseCurrentClamp() {
-    final target = _clampTarget();
-    if (target != null) _releasedClamps.add(target.$1);
   }
 
   void _onServiceChanged() {
@@ -1249,136 +865,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     }
   }
 
-  /// Applies one transcript diff to the chat controller. Returns whether
-  /// a held follow counted arrivals (the pill's rebuild trigger).
-  Future<bool> _applyDiff(List<Message> newList) async {
-    if (_lastSynced.isEmpty || newList.isEmpty) {
-      // History load: instant, no set animation (messages are read from
-      // disk; they must appear as one frame, not slide in).
-      await _chatController.setMessages(newList, animated: false);
-      return false;
-    }
-    final commonPrefix = _commonIdPrefix(newList);
-    final followCounted = _countHeldArrivals(newList);
-    final oldLen = _lastSynced.length;
-    final changes =
-        (commonPrefix - math.min(oldLen, commonPrefix)) +
-        (oldLen - commonPrefix) +
-        (newList.length - commonPrefix);
-    // A big diff (a session switch, an external-history load) syncs in
-    // ONE setMessages pass: per-message inserts rebuild the list per
-    // row and stream in bottom-up, visibly slow on long transcripts.
-    if (changes > 12) {
-      await _replaceWholeList(newList);
-    } else {
-      await _applyIncrementalDiff(newList, commonPrefix);
-    }
-    return followCounted;
-  }
-
-  /// The id-based common prefix between the synced and the new list:
-  /// in-place edits inside it must updateMessage, not remove+insert.
-  int _commonIdPrefix(List<Message> newList) {
-    final minLen = math.min(_lastSynced.length, newList.length);
-    var commonPrefix = 0;
-    while (commonPrefix < minLen &&
-        _lastSynced[commonPrefix].id == newList[commonPrefix].id) {
-      commonPrefix++;
-    }
-    return commonPrefix;
-  }
-
-  /// gh-1439: held appends are COUNTED (the model keeps everything —
-  /// zero loss, AC4); the pill's counter is the affordance. Live
-  /// appends never count (the viewport shows them — today's
-  /// behavior). Counted for BOTH render paths (big-diff setMessages
-  /// and the per-row insert loop alike).
-  /// (re-review) Only pure tail growth is an arrival — and the prefix for
-  /// COUNTING must be content-aware: ids are index-based
-  /// (`msg-$index`), so a "Load earlier" PREPEND shifts every row's
-  /// content while REUSING every id; the id-based `commonPrefix`
-  /// stays == oldLen and `newLen - commonPrefix` billed the loaded
-  /// page as arrivals. A length-preserving content edit must not
-  /// count either. The render diff keeps the id-based prefix; only
-  /// the count scans content.
-  bool _countHeldArrivals(List<Message> newList) {
-    final oldLen = _lastSynced.length;
-    final isTailAppend =
-        _countedContentPrefix(newList) == oldLen && newList.length > oldLen;
-    if (isTailAppend && _follow.isHeld) {
-      _follow = _follow.appended(newList.length - oldLen);
-      return true;
-    }
-    return false;
-  }
-
-  /// The content-aware prefix for ARRIVAL COUNTING: an id match alone is
-  /// not enough (prepends reuse index-based ids); a content edit breaks
-  /// it too.
-  int _countedContentPrefix(List<Message> newList) {
-    final minLen = math.min(_lastSynced.length, newList.length);
-    var countedPrefix = 0;
-    while (countedPrefix < minLen &&
-        _lastSynced[countedPrefix].id == newList[countedPrefix].id &&
-        !_messageChanged(_lastSynced[countedPrefix], newList[countedPrefix])) {
-      countedPrefix++;
-    }
-    return countedPrefix;
-  }
-
-  Future<void> _replaceWholeList(List<Message> newList) async {
-    // (re-review) The replacement re-anchors the scrollable: its
-    // corrections glide for several frames and are programmatic —
-    // invalidate any in-flight gesture so the settle cannot flush
-    // the held count by "landing" inside the arm band.
-    _userGestureInFlight = false;
-    _wheelGesturePending = false;
-    await _chatController.setMessages(newList, animated: false);
-  }
-
-  Future<void> _applyIncrementalDiff(
-    List<Message> newList,
-    int commonPrefix,
-  ) async {
-    await _updateEditedPrefix(newList, commonPrefix);
-    await _removeShrunkenTail(commonPrefix);
-    await _insertAppendedRows(newList, commonPrefix);
-  }
-
-  Future<void> _updateEditedPrefix(
-    List<Message> newList,
-    int commonPrefix,
-  ) async {
-    for (var i = 0; i < commonPrefix; i++) {
-      if (_messageChanged(_lastSynced[i], newList[i])) {
-        await _chatController.updateMessage(_lastSynced[i], newList[i]);
-      }
-    }
-  }
-
-  Future<void> _removeShrunkenTail(int commonPrefix) async {
-    for (var i = _lastSynced.length - 1; i >= commonPrefix; i--) {
-      await _chatController.removeMessage(_lastSynced[i]);
-    }
-  }
-
-  Future<void> _insertAppendedRows(
-    List<Message> newList,
-    int commonPrefix,
-  ) async {
-    // A big append (an external-history reload pulled many rows at
-    // once) skips the per-row insert animations the same way.
-    final appended = newList.length - commonPrefix;
-    final oldSuppress = _suppressInsertAnimations;
-    if (appended > 12) {
-      _suppressInsertAnimations = true;
-    }
-    for (var i = commonPrefix; i < newList.length; i++) {
-      await _chatController.insertMessage(newList[i], index: i);
-    }
-    _suppressInsertAnimations = oldSuppress;
-  }
-
   /// Post-diff bookkeeping: swap the synced mirror, repaint the counted
   /// pill / emptiness flip, re-arm turn widgets, prune jump anchors, and
   /// re-pin the tail when following.
@@ -1403,20 +889,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     _scrollToTailIfFollowing();
   }
 
-  /// E3 (issue #379): a widget id entering the current turn afresh —
-  /// a NEW dynamic message, or the same widget re-presented later —
-  /// re-arms its chip/clamp state.
-  void _rearmTurnWidgetIds() {
-    final turnIds = {for (final (id, _) in _turnWidgets()) id};
-    for (final id in turnIds) {
-      if (_turnWidgetIds.contains(id)) continue;
-      _dismissedWidgetChips.remove(id);
-      _interactedWidgets.remove(id);
-      _releasedClamps.remove(id);
-    }
-    _turnWidgetIds = turnIds;
-  }
-
   /// The widget chip lives outside the animated list: rebuild the shell
   /// when a sync changed its target (a new widget appeared, or the
   /// current one aged out of the turn).
@@ -1425,41 +897,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     if (chipId == _lastChipTargetId) return;
     _lastChipTargetId = chipId;
     if (mounted) setState(() {});
-  }
-
-  /// The sync may have attached the list (first message) or changed
-  /// the scroll extents (a paged-in page) — re-measure the reveal
-  /// gate on the laid-out frame (issue #974).
-  void _remeasureRevealPostFrame() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _updateTopReveal();
-    });
-  }
-
-  bool _messageChanged(Message a, Message b) {
-    if (a.runtimeType != b.runtimeType) return true;
-    return switch (a) {
-      TextMessage textA => textA.text != (b as TextMessage).text,
-      CustomMessage customA =>
-        customA.metadata?.toString() !=
-            (b as CustomMessage).metadata?.toString(),
-      ImageMessage imageA =>
-        // ignore: unnecessary_cast
-        imageA.source != (b as ImageMessage).source ||
-            // ignore: unnecessary_cast
-            imageA.text != (b as ImageMessage).text,
-      _ => true,
-    };
-  }
-
-  Future<User?> _resolveUser(UserID id) async {
-    return switch (id) {
-      'user' => _user,
-      'assistant' => _assistant,
-      'tool' => _tool,
-      'system' => _system,
-      _ => User(id: id, name: id),
-    };
   }
 
   /// Copies the whole session transcript to the clipboard as plain text.
@@ -1474,85 +911,6 @@ class _FaChatScreenState extends State<FaChatScreen>
         duration: const Duration(seconds: 2),
       );
     }
-  }
-
-  // Text and custom (tool/thinking/system) messages share one renderer —
-  // see ChatMessageTile.
-  Widget _buildTextMessage(
-    BuildContext context,
-    TextMessage message,
-    int index, {
-    required bool isSentByMe,
-    MessageGroupStatus? groupStatus,
-  }) {
-    return _keyed(
-      message.id,
-      ChatMessageTile(
-        message: FaChatMessage(
-          role: isSentByMe ? 'user' : 'assistant',
-          content: message.text,
-        ),
-        images: _images,
-        avatarBuilder: widget.avatarBuilder,
-        onPermissionAction: widget.onPermissionAction,
-        onAuthRecovery: widget.onAuthRecovery,
-        audioControllerFactory: widget.audioControllerFactory,
-        videoControllerFactory: widget.videoControllerFactory,
-        imageCacheWidth: widget.imagePreviewCacheWidth,
-      ),
-    );
-  }
-
-  Widget _buildCustomMessage(
-    BuildContext context,
-    CustomMessage message,
-    int index, {
-    required bool isSentByMe,
-    MessageGroupStatus? groupStatus,
-  }) {
-    final metadata = message.metadata ?? const {};
-    final row = _keyed(
-      message.id,
-      ChatMessageTile(
-        message: FaChatMessage(
-          role: (metadata['role'] as String?) ?? 'system',
-          content: (metadata['content'] as String?) ?? '',
-          attachments:
-              (metadata['attachments'] as List<Object?>?)
-                  ?.cast<FaChatAttachment>() ??
-              const <FaChatAttachment>[],
-          toolName: metadata['toolName'] as String?,
-          isError: (metadata['isError'] as bool?) ?? false,
-          data: metadata['data'],
-          deliveryStatus: metadata['deliveryStatus'] as FaChatDeliveryStatus?,
-        ),
-        images: _images,
-        avatarBuilder: widget.avatarBuilder,
-        onPermissionAction: widget.onPermissionAction,
-        onAuthRecovery: widget.onAuthRecovery,
-        audioControllerFactory: widget.audioControllerFactory,
-        videoControllerFactory: widget.videoControllerFactory,
-        imageCacheWidth: widget.imagePreviewCacheWidth,
-        dynamicWidgetTileBuilder: widget.dynamicWidgetTileBuilder,
-        // Only the LIVE thinking block animates (issue #1374 AC4): the
-        // transcript's NEWEST thinking message, matched by its index —
-        // finished thinking notes (every earlier turn) keep a frozen
-        // face. The global isStreaming flag animated all of them.
-        thinkingLive:
-            (metadata['transcriptIndex'] as int?) ==
-            liveThinkingMessageIndex(widget.service),
-      ),
-    );
-    // Issue #379 AC3: a touch anywhere on a live widget row is an
-    // interaction — the chip auto-hides and the clamp releases for it.
-    if ((metadata['role'] as String?) == 'widget') {
-      final widgetId = (metadata['data'] ?? message.id).toString();
-      return Listener(
-        onPointerDown: (_) => _markWidgetInteracted(widgetId),
-        child: row,
-      );
-    }
-    return row;
   }
 
   Widget _buildChatBody(BuildContext context) {
@@ -1755,30 +1113,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     );
   }
 
-  Widget? _buildTopHistoryBanner(FaChatStrings strings, int? historyAbove) {
-    if (!_topBannerVisible(historyAbove)) return null;
-    return _historyPinnedBanner(
-      top: true,
-      label: _topBannerLabel(strings, historyAbove),
-      // An error banner IS the retry surface (round-1 behavior).
-      tappable:
-          !_historyLoading && !(historyAbove == 0 && _historyLoadError == null),
-    );
-  }
-
-  Widget _buildNewerHistoryBanner(FaChatStrings strings) {
-    final historyBelow = _historyBelow;
-    return _historyPinnedBanner(
-      top: false,
-      label: _historyLoadError != null
-          ? strings.chatLoadEarlierFailed
-          : historyBelow == null || historyBelow <= 0
-          ? strings.chatLoadNewer
-          : strings.chatLoadNewerCount('$historyBelow'),
-      tappable: !_historyLoading,
-    );
-  }
-
   bool _onGlassChromeResized(SizeChangedLayoutNotification notification) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _updateGlassChromeExtents();
@@ -1801,203 +1135,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     });
   }
 
-  Widget _buildComposer(BuildContext context) {
-    final composerBuilder = widget.composerBuilder;
-    final composer = composerBuilder != null
-        ? composerBuilder(context, widget.service, _dropBridge)
-        : ChatComposer(
-            service: widget.service,
-            features: widget.features,
-            mentionOptionsBuilder: widget.mentionOptionsBuilder,
-            dropBridge: _dropBridge,
-          );
-    // Measure the agents/header slot WITH the composer. The transcript's
-    // bottom inset then reserves it automatically instead of letting the
-    // floating header cover the newest message.
-    final content = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (widget.inputHeader case final header?)
-          Padding(padding: const EdgeInsets.only(bottom: 4), child: header),
-        composer,
-      ],
-    );
-    final duo =
-        FaDuoLayoutScope.maybeOf(context)?.isDuo ??
-        FaDuoControlRail.isActive(context);
-    if (!duo) return content;
-    return Align(
-      alignment: Alignment.bottomCenter,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: SizedBox(width: double.infinity, child: content),
-      ),
-    );
-  }
-
-  /// The transcript column child: scroll/metrics notification plumbing
-  /// around the chat list (follow classifier, reveal gate, wheel gate).
-  Widget _buildTranscript(BuildContext context) =>
-      _buildScrollLayer(_buildChatList(context));
-
-  /// Tap-to-dismiss for the on-screen keyboard (the iOS messenger
-  /// contract): any pointer-down on the message area drops the composer's
-  /// focus so the keyboard hides, exactly like the native chat apps.
-  ///
-  /// Gated on a VISIBLE keyboard: desktop pointer sessions never report
-  /// view insets, so the gate is a no-op there and desktop focus behavior
-  /// (clicking the transcript keeps the composer focused) is unchanged.
-  /// A raw [Listener] — not a tap recognizer — keeps the gesture arena
-  /// untouched: scrolling, long-press selection and message interactions
-  /// all behave exactly as before while still dismissing the keyboard.
-  Widget _wrapTranscriptKeyboardDismiss(BuildContext context, Widget child) {
-    // Resolved at build time so the state depends on the ambient view
-    // insets: the gate flips exactly when the keyboard appears/hides.
-    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return Listener(
-      onPointerDown: (event) {
-        if (!keyboardVisible) return;
-        FocusManager.instance.primaryFocus?.unfocus();
-      },
-      child: child,
-    );
-  }
-
-  /// The three notification layers around the [Chat]:
-  /// - layout-time extent changes never move the scroll position, so the
-  ///   reveal-on-top gate (issue #974) listens for them on metrics; the
-  ///   framework defers the dispatch until after the frame completes (a
-  ///   mid-layout dispatch would be useless), and the post-frame
-  ///   re-measure keeps the gate in sync regardless of when a given
-  ///   Flutter version dispatches it;
-  /// - scroll updates classify the follow mode;
-  /// - raw pointer signals mark wheel/trackpad ticks as user gestures.
-  Widget _buildScrollLayer(Widget child) {
-    return NotificationListener<ScrollMetricsNotification>(
-      onNotification: (notification) {
-        if (notification.depth != 0) return false;
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _updateTopReveal();
-        });
-        return false;
-      },
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (notification) {
-          _trackUserScroll(notification);
-          return false;
-        },
-        child: Listener(
-          onPointerSignal: (event) {
-            if (event is PointerScrollEvent) {
-              _wheelGesturePending = true;
-            }
-          },
-          child: child,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildChatList(BuildContext context) {
-    final wallpaper = widget.wallpaperBuilder;
-    return Chat(
-      currentUserId: 'user',
-      resolveUser: _resolveUser,
-      chatController: _chatController,
-      // With a wallpaper layer the transcript surface paints
-      // transparent so the layer underneath shows through (E2: the
-      // layer itself owns the color fallback when the image is gone).
-      backgroundColor: wallpaper == null ? null : const Color(0x00000000),
-      builders: _chatBuilders(context),
-      theme: _chatTheme(context),
-    );
-  }
-
-  ChatTheme _chatTheme(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.light
-      ? buildFahChatThemeLight(uiTheme: FaUiThemeProvider.of(context))
-      : buildFahChatTheme(uiTheme: FaUiThemeProvider.of(context));
-
-  Builders _chatBuilders(BuildContext context) {
-    return Builders(
-      textMessageBuilder: _buildTextMessage,
-      customMessageBuilder: _buildCustomMessage,
-      chatAnimatedListBuilder: (context, itemBuilder) => ChatAnimatedList(
-        // Tests target the transcript's scrollable
-        // through this key (E2E scroll-to-top for the
-        // reveal-on-top banner) instead of tree order.
-        key: const ValueKey('faChatTranscriptList'),
-        itemBuilder: itemBuilder,
-        scrollController: _chatScrollController,
-        // Floating chrome overlays the viewport, not its layout. These
-        // measured insets make both extremes fully scrollable into view.
-        topPadding: (widget.showAppBar ? _glassHeaderExtent : 0) + 16,
-        bottomPadding: _glassComposerExtent + 16,
-        handleSafeArea: false,
-        // Reversed list (the learn.ai pattern): index 0 is the
-        // newest message, the list starts AT the bottom — no
-        // initial scroll-to-end, no jump, or "stuck mid-list"
-        // on long transcripts. New rows grow upwards, exactly
-        // like a chat.
-        reversed: true,
-        // The initial history load (and big external reloads)
-        // renders without the per-row insert animation cascade;
-        // live messages keep the default animation. 1ms instead
-        // of a true zero: a zero duration leaves the package's
-        // initial-scroll timer unsettled inside fake_async
-        // test bindings.
-        insertAnimationDurationResolver: (_) => _suppressInsertAnimations
-            ? const Duration(milliseconds: 1)
-            : const Duration(milliseconds: 250),
-        // The single transient status row lives IN the list
-        // (issues #459, #1042): in a reversed scroll view
-        // the bottom sliver renders visually LAST — below
-        // the newest message, right above the composer —
-        // and on completion it is replaced by the assistant
-        // message (it self-hides when the run ends; never a
-        // composer-docked second row).
-        bottomSliver: SliverToBoxAdapter(
-          key: const ValueKey('faChatRunStatusRow'),
-          child: FaRunStatusRow(service: widget.service),
-        ),
-      ),
-      // While streaming with an empty transcript the status row
-      // is the only item (E1) — the package's default
-      // "No messages yet" overlay would stack under it; idle
-      // keeps the default (the row renders nothing then).
-      emptyChatListBuilder: (context) =>
-          _isStreaming ? const SizedBox.shrink() : const EmptyChatList(),
-      composerBuilder: (_) => const SizedBox.shrink(),
-    );
-  }
-
-  /// The drop highlight rides in a Stack above the body so the border
-  /// overlay never shifts the transcript layout (AC3).
-  Widget _wrapDropHighlight(Widget body) {
-    return Stack(
-      children: [
-        Positioned.fill(child: body),
-        if (_dropHovering)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: Container(
-                key: const ValueKey('faChatDropHighlight'),
-                margin: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  border: Border.all(
-                    color: fahChatColorsOf(context).indigo,
-                    width: 2,
-                  ),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-
   /// The theme-pack wallpaper paints under the transcript; null keeps
   /// the stock opaque surface.
   Widget _wrapWallpaper(Widget body) {
@@ -2011,57 +1148,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     );
   }
 
-  /// The `⌄ N new` jump-to-live pill (gh-1439): a floating, live-updating
-  /// affordance in the banner slot family — centered, compact, one tap
-  /// re-engages the live tail and flushes the count (AC2). The count is
-  /// the shared [FollowMode.unseen]; approval prompts are NOT affected
-  /// (AC6: they render through their own surface above this slot).
-  Widget _followLivePill(FaChatStrings strings) {
-    return Align(
-      alignment: Alignment.center,
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Semantics(
-          label: strings.chatJumpToLive,
-          button: true,
-          child: Material(
-            key: const ValueKey('faChatJumpToLivePill'),
-            color: Theme.of(context).colorScheme.primaryContainer,
-            borderRadius: BorderRadius.circular(999),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: _jumpToLive,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 6,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      strings.chatFollowNewCount('${_follow.unseen}'),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onPrimaryContainer,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(
-                      Icons.keyboard_arrow_down,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.onPrimaryContainer,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   /// Forwards a completed drop to the mounted composer through the bridge
   /// (files stage as chips, a text-only drop inserts at the cursor).
   void _onDropDone(DropDoneDetails details) {
@@ -2069,99 +1155,6 @@ class _FaChatScreenState extends State<FaChatScreen>
     final handler = _dropBridge.handler;
     if (handler == null) return;
     unawaited(handler(details.files, details.rawText));
-  }
-
-  /// The top banner hides only on non-windowed hosts (no total, nothing
-  /// above); a windowed host always shows it — count, spinner, or the
-  /// terminal "Beginning of session" state (E6).
-  ///
-  /// Reveal-on-top (issue #974): the banner only renders while the
-  /// viewport is parked at the oldest edge (or the transcript fits) —
-  /// never over the live tail. Reads the measured cache, not the live
-  /// getter: until the first post-frame measurement lands the banner
-  /// stays hidden, so a windowed open never flashes it on frame one.
-  ///
-  /// Empty-session escape (issue #223): with no transcript rows loaded
-  /// and nothing above the window there is nothing to page in, so no
-  /// banner renders — even while the background count is still in flight
-  /// or has failed. The terminal state likewise never renders for a
-  /// header-only or single-record session (a "1 of 0"/"1 of 1" banner is
-  /// nonsense over an already-complete transcript).
-  bool _topBannerVisible(int? historyAbove) {
-    if (!_topBannerRevealed) return false;
-    final total = _historyTotal;
-    if (historyAbove != null &&
-        historyAbove <= 0 &&
-        total != null &&
-        total <= 1) {
-      return false;
-    }
-    if (_lastSynced.isEmpty && (historyAbove ?? 0) <= 0) return false;
-    return historyAbove == null || historyAbove > 0 || total != null;
-  }
-
-  String _topBannerLabel(FaChatStrings strings, int? historyAbove) {
-    if (_historyLoadError != null) return strings.chatLoadEarlierFailed;
-    if (_historyLoading) return '';
-    if (historyAbove == null) return strings.chatLoadEarlier;
-    if (historyAbove == 0) {
-      return strings.chatBeginningOfSession('${_historyTotal ?? '?'}');
-    }
-    return strings.chatLoadEarlierCount('$historyAbove');
-  }
-
-  /// One pinned history banner row: a spinner while a page load is in
-  /// flight, otherwise the label; tappable only when [tappable].
-  Widget _historyPinnedBanner({
-    required bool top,
-    required String label,
-    required bool tappable,
-  }) {
-    final loading = _historyLoading;
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: InkWell(
-        onTap: tappable
-            ? (top
-                  ? widget.service.loadOlderHistory
-                  // The tap's promise is the live tail (issue #1159 AC1):
-                  // one owner for the re-engage — relatch + the E4
-                  // deep-page-then-jump ordering. _jumpToLive already
-                  // awaits the page-in before landing at 0; the tear-off
-                  // is fire-and-forget (gh-1439 re-review).
-                  : _jumpToLive)
-            : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 16),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (loading)
-                const Padding(
-                  padding: EdgeInsets.only(right: 8),
-                  child: SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-              // Long error labels must wrap/ellipsize, never overflow.
-              Flexible(
-                child: Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 2,
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 
   @override
@@ -2319,16 +1312,6 @@ class _FaChatScreenState extends State<FaChatScreen>
           onPressed: appsToggleButton.onPressed,
         ),
     ];
-  }
-
-  /// The files end drawer (narrow layouts only — wide uses the side
-  /// panel in the body row); null hides it.
-  Widget? _buildEndDrawer(bool isWide, WidgetBuilder? fileBrowserBuilder) {
-    if (isWide || fileBrowserBuilder == null) return null;
-    return Drawer(
-      width: kFaChatFilesPanelWidth,
-      child: SafeArea(child: fileBrowserBuilder(context)),
-    );
   }
 
   /// Narrow + trajectory swaps Chat ⇄ Trajectory in an IndexedStack
