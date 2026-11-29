@@ -90,7 +90,12 @@ Future<bool> blobHoldsBytes(
 /// Writes [bytes] to [blobPath] through temp + atomic rename where the
 /// filesystem supports it, so a partial write can never masquerade as a
 /// complete blob (review round 1). Returns false when the write failed —
-/// the caller falls back to inline persistence.
+/// the caller falls back to inline persistence. A failed temp stays on
+/// disk as an INERT orphan (`<sha>.bin.tmp-NNN` — exact-name blob reads
+/// never resolve it, the slim part-glob never matches it) under the same
+/// inert-orphan contract as the blobs themselves, reclaimable by the
+/// future vacuum; session-zone files are removed only through the
+/// session_repo.dart deletion gate, so this module never deletes.
 Future<bool> writeBlobBytes(
   FileSystem fs,
   String blobPath,
@@ -110,11 +115,7 @@ Future<bool> writeBlobBytes(
   final written = await fs.writeBinaryFile(tempPath, bytes);
   if (written.isErr) return false;
   final renamed = await maybeRenamable.renamePath(tempPath, blobPath);
-  if (renamed case Err<void, FileError>()) {
-    await fs.remove(tempPath, force: true);
-    return false;
-  }
-  return true;
+  return renamed.isOk;
 }
 
 /// Serializes [record] to its JSONL line, externalizing inline image
