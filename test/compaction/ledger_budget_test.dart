@@ -395,10 +395,11 @@ void main() {
       );
     });
 
-    test('the label cap leaves room for the collapsed count line — BOTH '
-        'persisted shapes resolve as markers', () {
+    test('the histogram cap and the collapsed clamp together keep BOTH '
+        'persisted shapes resolving as markers', () {
       final label = toolHistogramLabel(recordsWithLongNames());
-      // The persisted consolidated marker (head = the label alone).
+      // The persisted consolidated marker (head = the label alone — the
+      // build-time cap covers it exactly).
       expect(
         isCompactionMarkerText(
           consolidatedHideMarker(from: 3, to: 5, label: label),
@@ -406,8 +407,8 @@ void main() {
         isTrue,
         reason: 'the engine-consolidated marker itself must resolve',
       );
-      // The collapsed ledger pointer (worst-case `999 records hidden · `
-      // head rides the same budget).
+      // The collapsed ledger pointer (the count head is clamped at
+      // render, gh-2492 review round 2).
       expect(
         isCompactionMarkerText(
           collapsedLedgerMarkerText(
@@ -460,6 +461,67 @@ void main() {
       expect(label, contains('bash ×2'));
       expect(label, contains('read ×1'));
       expect(label, contains('12:41–13:44'));
+    });
+  });
+
+  group('the collapsed pointer clamps its label to the FULL rendered head '
+      '(gh-2492 review round 2)', () {
+    // A 75-char label is the round-1 cap's own maximum — but the count
+    // line's char cost GROWS with the digits of hiddenCount (a ≥1000-
+    // record chain-merge adds one more char per digit), so the head
+    // budget can only be enforced where the count is known: at render.
+    final maxLabel = 'a' * 75;
+
+    test('a ≥1000-record collapsed pointer stays a marker at the cap', () {
+      for (final (count, from, to) in const [
+        (999, 2, 1000),
+        (1000, 3, 1002),
+        (10000, 3, 10002),
+        (100000, 3, 100002),
+      ]) {
+        final text = collapsedLedgerMarkerText(
+          hiddenCount: count,
+          fromSeq: from,
+          toSeq: to,
+          label: maxLabel,
+        );
+        expect(
+          isCompactionMarkerText(text),
+          isTrue,
+          reason: 'count=$count: the rendered head must resolve as a marker',
+        );
+        final ref = ledgerMarkerRef(0, UserMessage.text(text));
+        expect(
+          ref,
+          isNotNull,
+          reason: 'count=$count: the pointer must count toward the ledger',
+        );
+        expect(ref!.hiddenCount, count);
+      }
+    });
+
+    test('the clamp degrades honestly: parts drop, then the label', () {
+      // At count=1000 the head room is 96 − '1000 records hidden · ' =
+      // 72 chars: a two-part 75-char label drops its tail part first.
+      final text = collapsedLedgerMarkerText(
+        hiddenCount: 1000,
+        fromSeq: 3,
+        toSeq: 1002,
+        label: '${'a' * 60} · ${'b' * 12}',
+      );
+      expect(isCompactionMarkerText(text), isTrue);
+      expect(text, contains('a' * 60), reason: 'the leading part survives');
+      expect(text, isNot(contains('b' * 12)), reason: 'the tail part drops');
+      // A single part longer than ANY head room degrades to the
+      // documented count-only shape.
+      final countOnly = collapsedLedgerMarkerText(
+        hiddenCount: 1000,
+        fromSeq: 3,
+        toSeq: 1002,
+        label: 'c' * 95,
+      );
+      expect(isCompactionMarkerText(countOnly), isTrue);
+      expect(countOnly, startsWith('1000 records hidden [expand 3-1002]'));
     });
   });
 }

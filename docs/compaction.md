@@ -725,11 +725,15 @@ cycles × ~280 records).
   tight `sanitizeHideLabel` budget (48 chars / 6 words) — a sanitizer
   output always fits the predicate. The histogram label caps AT that
   budget at build time: `toolHistogramLabel` drops histogram entries —
-  least significant first — then the time span, minus the room the
-  collapsed pointer's count line (`999 records hidden · `) reserves, so
-  BOTH persisted shapes always resolve as markers (gh-2492 review
-  round 1; an uncapped label stopped resolving and escaped the ledger
-  budget).
+  least significant first — then the time span. The collapsed pointer
+  (`N records hidden · <label> [expand a-b]`) clamps the label against
+  its OWN rendered head (`collapsedLedgerMarkerText`): the count line's
+  char cost grows with the digits of the hidden count (`999…` costs 21
+  chars, `1000…` 22), so no fixed reserve can cover it — over-budget
+  labels degrade honestly, trailing `·` parts first, then the count-only
+  shape. Every shape the engine renders therefore resolves as a marker
+  for ANY hidden count (gh-2492 review rounds 1–2; an uncapped label
+  stopped resolving and escaped the ledger budget).
 - **C4 — render time.** Still, five passes leave five pointers. The
   dedicated ledger budget (`hiddenLedgerBudgetTokens` = 1000, over ALL
   hidden markers of ONE request) collapses OLDEST-FIRST: each merge

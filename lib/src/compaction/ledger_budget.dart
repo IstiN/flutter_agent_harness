@@ -256,11 +256,36 @@ String collapsedLedgerMarkerText({
 }) {
   if (fromSeq <= 0) return '';
   final pointer = expandMarker(from: fromSeq, to: toSeq);
-  final cleanLabel = label?.trim() ?? '';
+  final cleanLabel = _clampLabelToCountHead(label?.trim() ?? '', hiddenCount);
   final head = cleanLabel.isEmpty
       ? '$hiddenCount records hidden'
       : '$hiddenCount records hidden · $cleanLabel';
   return '$head $pointer';
+}
+
+/// Clamps [label] to the room the FULL rendered count head has inside
+/// the marker-predicate budget: the count line's char cost grows with
+/// the digits of [hiddenCount] (`999…` costs 21 chars, `1000…` 22, one
+/// more per digit — the gh-2492 round-2 boundary a fixed reserve cannot
+/// cover), so the budget is enforced HERE, where the count is known.
+/// Over-budget labels degrade honestly — trailing `·` parts drop first,
+/// then the label — leaving the count-only shape, which always fits.
+String _clampLabelToCountHead(String label, int hiddenCount) {
+  if (label.isEmpty) return '';
+  final headChars = '$hiddenCount records hidden · '.length;
+  final maxChars = markerLabelMaxChars - headChars;
+  // '<count>', 'records', 'hidden', '·' — four words regardless of the
+  // digit count.
+  final maxWords = markerLabelMaxWords - 4;
+  bool fits(String candidate) =>
+      candidate.length <= maxChars &&
+      candidate.split(RegExp(r'\s+')).length <= maxWords;
+  if (fits(label)) return label;
+  final parts = label.split(' · ');
+  while (parts.isNotEmpty && !fits(parts.join(' · '))) {
+    parts.removeLast();
+  }
+  return parts.join(' · ');
 }
 
 /// The C5 per-range label over [records] (the covered session records):
@@ -311,30 +336,22 @@ String toolHistogramLabel(List<SessionRecord?> records) {
   return _capEngineLabel(parts, span);
 }
 
-/// The room the collapsed ledger marker's count line reserves before the
-/// label: the marker predicate must accept the FULL head, and
-/// `999 records hidden · ` (21 chars / 4 words) is the worst case the
-/// count can add. Capping the label under this reserve keeps BOTH
-/// persisted shapes — `<label> [expand a-b]` and
-/// `N records hidden · <label> [expand a-b]` — resolving as markers
-/// (gh-2492 review round 1).
-const int _collapsedHeadReserveChars = '999 records hidden · '.length;
-const int _collapsedHeadReserveWords = 4;
-
 /// Caps the built label at the marker-predicate budget
-/// ([markerLabelMaxChars]/[markerLabelMaxWords] in `markers.dart`, minus
-/// the collapsed count-line reserve): drops histogram entries — least
-/// significant first — then the time span, until the head both persisted
-/// shapes render fits. The share of entries a label keeps shrinks with
-/// the names' length; the expandable set never depends on the label. An
+/// ([markerLabelMaxChars]/[markerLabelMaxWords] in `markers.dart`):
+/// drops histogram entries — least significant first — then the time
+/// span, until the `<label> [expand a-b]` head fits. The collapsed
+/// pointer's count head needs NO reserve here: the count is known only
+/// at render, so `collapsedLedgerMarkerText` clamps against its own
+/// full head (`_clampLabelToCountHead`); the cap-shape head is the
+/// label alone. The share of entries a label keeps shrinks with the
+/// names' length; the expandable set never depends on the label. An
 /// empty result renders the bare pointer (the caller's documented
 /// no-label shape).
 String _capEngineLabel(List<String> entries, String? span) {
   bool fits(List<String> candidate) {
     final label = candidate.join(' · ');
-    return label.length <= markerLabelMaxChars - _collapsedHeadReserveChars &&
-        label.split(RegExp(r'\s+')).length <=
-            markerLabelMaxWords - _collapsedHeadReserveWords;
+    return label.length <= markerLabelMaxChars &&
+        label.split(RegExp(r'\s+')).length <= markerLabelMaxWords;
   }
 
   List<String> shaped() => [...entries, ?span];

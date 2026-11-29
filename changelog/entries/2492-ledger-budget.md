@@ -16,7 +16,9 @@ issue: 2492
   the newest run keeps its per-record detail, the expandable set never
   changes, and a rebuild derives the identical view from the file (no
   rewrite). The engine-marker predicate's label budget grows to the engine's
-  own shapes (96 chars / 20 words), and the histogram label caps AT that
+  own shapes (96 chars / 20 words), the histogram label caps AT that
   budget at build time (long tool names drop histogram entries, then the
-  span, so the engine's own markers always resolve); model-written labels
-  stay at the tight sanitizer budget.
+  span), and the collapsed pointer clamps its label against its own
+  rendered head — the count line grows with the hidden count's digits, so
+  every shape resolves as a marker for ANY hidden count; model-written
+  labels stay at the tight sanitizer budget.
