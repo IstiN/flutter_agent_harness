@@ -3090,5 +3090,18 @@
       "source": "",
       "model": "glm-5.3-flash"
     }
+  ],
+  "issue-2500": [
+    {
+      "leg": "dev",
+      "at": "2026-11-29T05:49:23Z",
+      "prompt": 1279530,
+      "completion": 65998,
+      "total": 1345528,
+      "cacheRead": 16342720,
+      "requests": 167,
+      "source": "",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
