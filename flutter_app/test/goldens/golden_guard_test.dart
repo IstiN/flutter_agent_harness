@@ -242,6 +242,15 @@ const _exempt = <String, String>{
       'dialog needs the live SSO flow context to render meaningfully',
   'lib/services/chatgpt_oauth_flow.dart':
       'OAuth flow orchestrator; no widget of its own',
+  // #2481 settings split: part files of settings.dart — no test imports
+  // them, their widgets render through the parent library and are covered
+  // by the parent's golden (settings_golden_test.dart).
+  'lib/ui/screens/settings_keys_section.dart':
+      'part of settings.dart — its widgets render through the parent '
+      'library; covered by settings_golden_test.dart',
+  'lib/ui/screens/settings_home_sections.dart':
+      'part of settings.dart — its widgets render through the parent '
+      'library; covered by settings_golden_test.dart',
 };
 
 final _widgetPattern = RegExp(
