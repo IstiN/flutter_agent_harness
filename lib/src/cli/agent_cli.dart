@@ -347,6 +347,8 @@ import 'termios_guard.dart';
 export '../model_roles/provider_catalog.dart' show providerStreamFunction;
 export 'model_presets.dart' show bundledCatalogModelIds, knownModelPresets;
 
+part 'agent_cli_run_orchestration.dart';
+part 'agent_cli_accessors.dart';
 part 'provider_flow_helpers.dart';
 part 'provider_commands.dart';
 part 'provider_codemie_sso.dart';
@@ -422,13 +424,6 @@ part 'agent_cli_working_set.dart';
 part 'agent_cli_context_notices.dart';
 part 'agent_cli_session.dart';
 part 'agent_cli_test_seams.dart';
-
-/// gh-1603: the explicit headless marker for a run that settled WITHOUT a
-/// final answer (an unrecoverable empty completion after the nudge budget).
-/// Written to the diagnostics channel next to a non-zero exit so the bench
-/// adapter can classify "ended mid-task" instead of recording a clean
-/// completion.
-const String headlessIncompleteMarker = '__FA_INCOMPLETE';
 
 /// The CLI harness: agent + built-in tools + session persistence +
 /// compaction, driven by a [CliIO].
@@ -1163,33 +1158,6 @@ class AgentCli {
     _restoreCodeMieCookieAuthIfNeeded();
   }
 
-  /// The active mode.
-  AgentMode get currentMode => _currentMode;
-
-  /// The live API key of the active provider connection: boot-resolved,
-  /// replaced by a `/provider` switch. The media-slot resolvers read it
-  /// per resolution so a same-host slot's main-key reuse follows the
-  /// CURRENT connection (the same live accessor `MediaToolServices`
-  /// rides), never a boot-pinned value.
-  String get apiKey => _apiKey;
-
-  /// The effective system prompt sent to the model.
-  String get systemPrompt => _agent.state.systemPrompt;
-
-  /// The underlying [Agent] driving the session.
-  Agent get agent => _agent;
-
-  /// The approval gate attached to the agent: mode, per-tool overrides, and
-  /// the session always-allow set (`/approval`, `/allow`).
-  ApprovalManager get approval => _approval;
-
-  /// The checkpoint/rewind controller: its `checkpoint` and `rewind` tools
-  /// are registered on the agent, and it applies rewinds at turn end.
-  CheckpointRewindController get checkpoints => _checkpoints;
-
-  /// The TTSR controller, when stream rules are configured ([AgentCliConfig.ttsr]).
-  TtsrController? get ttsr => _ttsr;
-
   /// The static configuration.
   final AgentCliConfig config;
 
@@ -1227,15 +1195,6 @@ class AgentCli {
   /// Whether the live key came from an explicit `/provider` token (the key
   /// status line then reads "provided" instead of naming an env var).
   var _explicitToken = false;
-
-  /// The live provider adapter kind (see [_providerKind]).
-  String get providerKind => _providerKind;
-
-  /// The active saved custom provider entry's name, or null when the
-  /// session runs on a catalog provider or an explicit token. Hosts
-  /// persist it with the model triple so a restore can re-pin the same
-  /// account (gh-1000).
-  String? get activeCustomProviderName => _activeCustomName;
 
   /// Removes a saved custom provider from the registry (the `/provider`
   /// picker's Delete action). Clears the active-entry marker when needed and
@@ -1403,15 +1362,6 @@ class AgentCli {
   /// clock) and make record-count pins deterministic — a CI stall
   /// cannot open a second window mid-test. Null = wall clock.
   final DateTime Function()? ledgerClock;
-
-  /// The session's retained-subagent registry (tests, the app settings
-  /// Agents panel, hosts observing children).
-  SubagentManager get subagentManager => _subagentManager;
-
-  /// The session's task-tool wiring (job registry, subagent registry,
-  /// child-session opener) — tests and hosts verifying the lifecycle
-  /// wiring read it instead of reaching into private state.
-  TaskToolConfig get taskConfig => _taskConfig;
 
   late final A2aManager _a2aManager;
 
@@ -1950,11 +1900,6 @@ class AgentCli {
   /// can refresh the picker while it is open.
   FaTuiController? _tuiController;
 
-  /// The active TUI controller for the SIGINT handler in `bin/fah.dart`:
-  /// press 1 of the double-press contract (issue #830) reaches the model
-  /// through it (composer clear + footer hint). Null in line mode.
-  FaTuiController? get tuiController => _tuiController;
-
   /// The process-wide double-press Ctrl+C window (issue #830): the SIGINT
   /// handler and the TUI's ctrl+c KeyMsg path resolve THIS instance, so
   /// the two input paths can never disagree (ACX.5). Injectable (gh-1014):
@@ -2049,116 +1994,6 @@ class AgentCli {
   /// (including post-run compaction): the busy gate for every isBusy reader.
   bool _runStarting = false;
 
-  /// Runs the REPL until `/exit` or the input stream closes.
-  Future<void> run() async {
-    await _cubeBootRestore();
-    await _requireLeaseClaim();
-    await _loadAgentContext();
-    // Persisted model cache (stale-while-revalidate): the /model picker
-    // serves the last fetched lists instantly at boot; the live refresh
-    // revalidates on the first menu open (stale entries) — no boot HTTP.
-    await _loadPersistedModelCache();
-    _session = await _initializeSession();
-    _notifyPluginSessionReady();
-    // Restart honesty (issue #450): jobs in the manifest were left
-    // running by the previous run — count them, then take the file over.
-    // gh-2413: AFTER the session opens — the reconcile adopts only this
-    // session's owner-tagged entries, so it needs the session id.
-    await _waiting.captureLostJobs();
-    // Ownership lease (#428): claim before anything can drive — a live
-    // lease flips this boot into viewer mode (no takeover exists).
-    await _requireLeaseClaim();
-    // gh-1241: NO segment marker here — an idle owner boot must add zero
-    // session bytes (issue #428 invariant); the marker lands lazily at the
-    // first drive ([_runPrompt]) instead.
-    // Sleep prevention (#325/#326): only the EXPLICIT session hold
-    // acquires here — the default per-run hold acquires at every run
-    // start instead, so an idle agent never pins the machine awake.
-    await acquirePowerAssertions();
-    // Session scope (tools.yaml next to the session file) is live now.
-    unawaited(AgentCliTools(this).rebuildToolAvailability());
-    _syncMailboxPrefix();
-    // Boot marker: every wedge post-mortem starts with "which BUILD held
-    // the busy row?" — parallel fa processes share this log, so name the
-    // version next to the session id before any lifecycle line.
-    await _logBootLine();
-    _wireTransientRetryNotice();
-    _wireCopilotProviderCard();
-    _wireDeliverySloNotice();
-    _wireDeliverableDurabilityLog();
-    _wireImageDropNotice();
-    _wirePayloadStallAdvice();
-    _wireOperativePinNotice();
-    onUnknownFinishReason = (reason) =>
-        _logDiagnostic('unknown finish_reason sid=$_logSid reason=$reason');
-    _livePresence = await _registerLivePresence();
-    // Phase 3a: rehydrate the subagent registry from the resumed session's
-    // `subagent_registry` records — agents of this session are visible again
-    // (across restarts AND across instances sharing the session repo).
-    // AWAITED (issue #332): zombie queued/running rows are settled to
-    // terminal BEFORE the first prompt can spawn children — a fire-and-
-    // forget load let a same-id first spawn race it (the snapshot copy
-    // would clobber the live row). [SubagentManager.rehydrate] also skips
-    // ids already registered by this process, so the race stays closed.
-    await _subagentManager.rehydrate();
-    // gh-1956 AC6: kick the durable-artifact restore so an early
-    // parent-side agent:// resolution already sees the re-seeded store
-    // (the capture also restores lazily before any delivery decision).
-    unawaited(_taskConfig.executor.ensureDeliverablesRestored());
-    // Phase 2: session-start maintenance trigger — fire-and-forget when the
-    // last run is >24h old; never blocks the first turn.
-    unawaited(
-      _memory.maintenanceDue().then((due) async {
-        if (due) await _memory.maintain();
-      }),
-    );
-    // Due scheduled messages (schedule_message): re-arm any pending records
-    // from previous runs — restart-survivable reminders.
-    unawaited(_scheduledMessages.start());
-    // herdr pane state (issue #1481): the boot report — the pane never sits
-    // `unknown` before the first turn. No-op outside herdr.
-    _herdrBootIdle();
-    final interruptSub = io.interrupts.listen((_) {
-      if (isBusy) {
-        // Line-mode abort marker: the settle path uses it to DROP the
-        // leftover steering loudly instead of re-running it (the TUI sets
-        // the same flag in its onInterrupt and resets it in its submit
-        // finally).
-        _abortRequested = true;
-        _abortRunOrCompaction();
-      } else if (_activeCompactionAbort != null) {
-        // Compaction-ONLY interrupt (issue #1085 round-2 review): a bare
-        // /compact or post-run compaction runs outside the run bracket —
-        // Ctrl+C stops the compaction while the SESSION stays alive. No
-        // run-abort markers here: the sticky abort belt would otherwise
-        // insta-abort the next prompt and kill the REPL.
-        _activeCompactionAbort?.cancel('interrupted by user');
-      }
-    });
-    final taskSub = _taskConfig.jobManager.completions.listen(
-      _onTaskJobCompleted,
-    );
-    // Subagent status board (gh-1415): every registry event refreshes the
-    // TUI's live rows (spawn → row appears; settle → flash + collapse).
-    _subagentBoardSub = _subagentManager.events.listen(
-      (_) => _subagentBoard.refresh(),
-    );
-    _hubEnsureEventSubs();
-    final inboxTimer = _startInboxWatcher();
-    try {
-      if (_useTui) {
-        // The TUI prints the banner itself into its output history (buffered
-        // by the controller until the program's event loop is listening).
-        await _runTuiRepl();
-      } else {
-        await _runLineRepl();
-      }
-    } finally {
-      await _teardownAfterRepl(interruptSub, taskSub, inboxTimer);
-    }
-    await printSessionResumeHint();
-  }
-
   /// The line-mode REPL: banner, restored-session replay, then the
   /// read-dispatch loop.
 
@@ -2223,261 +2058,6 @@ class AgentCli {
   /// picker scoped to these matches once the TUI owns the screen.
   List<SessionMetadata>? _startupAmbiguousSessions;
   String? _startupAmbiguousName;
-
-  /// Runs a single non-interactive prompt (headless mode: `fah "<prompt>"`)
-  /// and returns the process exit code: 0 on success, 1 when the run ends
-  /// with a provider error, 130 when aborted (Ctrl-C via [CliIO.interrupts]).
-  /// Tool errors the agent recovers from still exit 0 — the exit code
-  /// reflects the run's terminal state, like claude/pi.
-  ///
-  /// Unlike [run] there is no banner, no input prompt, no slash-command
-  /// handling, and no steering; the session persists exactly like a REPL
-  /// turn (including auto-compaction). The host's [CliIO] should be
-  /// non-interactive and route [CliIO.writeln] diagnostics to stderr so
-  /// [CliIO.write] (the assistant text) is the only stdout content.
-  Future<int> runHeadless(
-    String prompt, {
-    List<ImageContent> images = const [],
-    HepWriter? hep,
-    bool waitForJobs = false,
-    StreamJsonWriter? streamJson,
-  }) async {
-    _hep = hep;
-    // gh-1589 (review): the settle→reaction fence is per-RUN state (I5 —
-    // the same per-run semantics as the seal). Reset it at entry, before
-    // the prompt drive, so a second runHeadless on this instance (a
-    // wake/continuation loop, a test harness reusing one CLI) starts
-    // unsealed: a fence inherited from the previous run's wrap-up would
-    // drop this run's mid-drain settles to bookkeeping only, silently.
-    _reactionRunsSealed = false;
-    // The [net] retry voice reaches headless too (issue #1121): the bench
-    // runs `fa -p`, and retries that stayed silent there made a
-    // connect-stall death indistinguishable from a no-retry one in the
-    // trial artifacts.
-    _wireTransientRetryNotice();
-    _wireCopilotProviderCard();
-    // Cube cache restore, mirroring [run]'s boot (the headless run sees the
-    // same cached trees a REPL session would).
-    await _cubeBootRestore();
-    _session = await _initializeSession();
-    _notifyPluginSessionReady();
-    // Ownership lease (#428, E7): a headless run NEVER spawns a second
-    // writer over a live lease — it refuses with the banner (exit 3) so
-    // wake loops reopen interactively instead of fighting the owner.
-    // Restart honesty (issue #450): detached jobs from the previous run.
-    await _waiting.captureLostJobs();
-    final leaseExit = await _resolveHeadlessLeaseGate();
-    if (leaseExit != null) return leaseExit;
-    // Headless has no REPL mailbox sync; project this session explicitly.
-    await _startNetworkPresenceFor(this);
-    // gh-1241: the owner opens a usage segment (viewer never appends).
-    await _markUsageSegmentStart();
-    // HEP (issue #155) + stream-json (issue #695) headers: the FIRST
-    // stdout line of each structured mode, written the moment the
-    // session id exists — before any event can race them.
-    await _writeHeadlessEventHeaders(hep: hep, streamJson: streamJson);
-    // Issue #332: rehydrate/settle the subagent registry exactly like the
-    // interactive [run] boot. A headless run (a wake run, a restart) used
-    // to start from an EMPTY registry, so zombie 'running' rows from the
-    // previous process were never settled here AND the headless run's
-    // first spawn persisted a snapshot that REPLACED the old rows. Awaited
-    // before the prompt: any spawn the run triggers must see the loaded
-    // registry instead of racing it.
-    await _subagentManager.rehydrate();
-    // gh-1956 AC6: same durable-artifact restore kick as the interactive
-    // boot — a headless run may resolve a resumed spill immediately.
-    unawaited(_taskConfig.executor.ensureDeliverablesRestored());
-    // Session scope (tools.yaml next to the session file) is live now.
-    unawaited(AgentCliTools(this).rebuildToolAvailability());
-    // Transient retry voice (issue #1168 review): the interactive boot
-    // wires it in [run]; headless - wake runs, `fa -p`, restarts - needs
-    // the same `[net]` line, or a multi-second retry pause is silent
-    // exactly where nobody watches a TUI.
-    _wireTransientRetryNotice();
-    _wireCopilotProviderCard();
-    // Sleep prevention (#325/#326) — headless wraps exactly ONE run, so
-    // both holds bracket it the same way: session-held acquires on the
-    // session open, per-run on the run start (the prompt below).
-    await acquirePowerAssertions();
-    runPowerAssertionsStarted();
-    // Warm the endpoint metadata (model list, dial features, reported
-    // limits) BEFORE the first turn; failures are silent.
-    await _warmModelCacheQuietly();
-    // The interrupt listener MUST be registered BEFORE the pre-flight
-    // compaction (issue #1085 round-4 review): that window runs with no
-    // run bracket, and a listener registered after it made Ctrl+C there
-    // uncancellable for the whole 15-30 min pass.
-    final interruptSub = io.interrupts.listen((_) {
-      // Headless has no run bracket for pre-flight (`_runStarting` stays
-      // false): a live run aborts; a bare compaction window (pre-flight,
-      // post-run) is cancelled ALONE (issue #1085 round-2 review) — the
-      // turn then proceeds and fails loudly over-window if it must,
-      // instead of the session dying on a fake abort.
-      if (isBusy) {
-        _abortRunOrCompaction();
-      } else if (_activeCompactionAbort != null) {
-        _activeCompactionAbort?.cancel('interrupted by user');
-      }
-    });
-    final taskSub = _taskConfig.jobManager.completions.listen(
-      _onTaskJobCompleted,
-    );
-    final hepSub = hep == null ? null : _agent.subscribe(hep.handleEvent);
-    // Stream-json subscription (issue #695): like the HEP writer, the
-    // stream writer sees every agent event; its encoder drops the
-    // fa-native ones. Unsubscribed in the finally below so a failed run
-    // never leaks the listener into the next one.
-    final streamJsonSub = streamJson == null
-        ? null
-        : _agent.subscribe(streamJson.handleEvent);
-    // Terminal-outcome capture (issue #413): the visible transcript is
-    // REBUILT by post-run compaction (checkpoint records replace the
-    // assistant turns entirely), so the exit code cannot be derived from
-    // `state.messages` — the last completed turn's stop reason is taken
-    // from the turn events as they fire, before any folding.
-    StopReason? terminalStopReason;
-    // gh-1603: set inside the guarded section right after the settle (the
-    // probe must run before post-run compaction folds the transcript).
-    var endedOnEmptyCompletion = false;
-    final turnSub = _agent.subscribe((event, _) {
-      if (event is TurnEndEvent) {
-        terminalStopReason = event.message.stopReason;
-      }
-    });
-    _headlessMode = true;
-    // gh-1603: unattended runs get a wider empty-reply nudge budget than
-    // the REPL's one-shot (#1085 M2b) — the session may end only after
-    // `1 + headlessEmptyReplyNudges` consecutive unrecoverable empties.
-    _emptyReplyNudgesLeft = config.headlessEmptyReplyNudges;
-    try {
-      // The same pre-flight compaction guard as the REPL's [_runPrompt]:
-      // a resumed session already over the threshold must compact BEFORE
-      // the first request, or it goes out over-window and gets rejected.
-      // Inside the guarded section (issue #1085 round-4): the listener
-      // above is already live for it. gh-1929: a cancel HERE — the
-      // pre-flight window, the prompt never sent — exits with the
-      // CANCELLED semantics (130, the aborted-run code) and the neutral
-      // dim receipt; a cancel DURING the run (in-flight relief, settle
-      // funnel) keeps its loud abort via the error line + exit 1 below
-      // (the pinned mid-run contract).
-      try {
-        await _maybeAutoCompact();
-      } on CancelledException {
-        _sealReactionRuns();
-        _renderUserCancel('submission cancelled');
-        return 130;
-      }
-      if (images.isEmpty) {
-        await _agent.prompt(_redactUserText(prompt));
-      } else {
-        // --attach (issue #155): the files ride the first user message as
-        // image content blocks next to the (redacted) prompt text.
-        await _agent.promptMessage(
-          UserMessage(
-            content: [
-              TextContent(text: _redactUserText(prompt)),
-              ...images,
-            ],
-            timestamp: DateTime.now(),
-          ),
-        );
-      }
-      // Settle the finished turn exactly like the REPL's [_runPrompt]
-      // (issue #413): the over-window guard's one-shot compaction +
-      // continuation used to be REPL-only, so a headless run that
-      // exhausted the window mid-task abandoned it and exited — the
-      // freed window was never used.
-      final lastMessage = _agent.state.messages.lastOrNull;
-      final finished = await _settleAfterPrompt(
-        lastMessage,
-        isAutoContinue: false,
-      );
-      // gh-1603: captured BEFORE [_afterRun] — post-run compaction folds
-      // assistant turns out of the visible transcript (issue #413), so the
-      // last-message probe is only valid here. A run that still settles on
-      // an empty completion after the nudge budget is an UNFINISHED session
-      // (no final answer was produced); error/aborted terminals keep their
-      // own exit codes below.
-      endedOnEmptyCompletion = _settledOnEmptyCompletion();
-      // Awaits any in-flight TTSR retry chain, persists the messages, and
-      // auto-compacts — the same end-of-turn sequence as a REPL run. The
-      // continuation paths recurse through [_runPrompt], which finalizes
-      // with its own [_afterRun]; only a normally-finished turn does.
-      if (finished) await _afterRun();
-      // gh-1455: an aborted turn is a deliberate run shutdown (a signal,
-      // harness teardown, or the watchdog) — headless fa must EXIT
-      // promptly, not drain job-reaction rounds or stand at the waiter
-      // ceiling. Jobs own their lifecycle: they keep running, and the
-      // honest detach summary says so. gh-1589: the settle fence goes up
-      // here too — the run is exiting, settles do bookkeeping only.
-      if (terminalStopReason == StopReason.aborted) {
-        _sealReactionRuns();
-        await _waiting.printHeadlessDetachSummary();
-      } else {
-        await _awaitHeadlessBackgroundJobs();
-        // Visible waiting (issue #450): stay for the waiters when opted in,
-        // otherwise print the honest detach summary before exiting.
-        await _waiting.waitForJobsOrSummarize(waitForJobs: waitForJobs);
-        // gh-2507: compact on exit — after the drain (settle-driven
-        // reaction turns may still have grown the transcript), before the
-        // finally below seals the session. One bounded pass, floor-gated,
-        // best-effort; see [AgentCliExitCompaction].
-        await _compactOnHeadlessExit();
-      }
-    } catch (error) {
-      // gh-1589: the run is over — settles from here do bookkeeping only
-      // (the finally below still seals the file).
-      _sealReactionRuns();
-      _renderRunModelError('$error');
-      return 1;
-    } finally {
-      await _stopNetworkPresenceFor(this);
-      _headlessMode = false;
-      _autoFoldCount = 0;
-      // gh-1589: the fence is up before the flushes — a settle racing the
-      // wrap-up must not start a run whose writes would fight the close
-      // sequence.
-      _sealReactionRuns();
-      turnSub();
-      await releasePowerAssertions();
-      await _cubeCacheSaveQuietly();
-      await interruptSub.cancel();
-      await taskSub.cancel();
-      hepSub?.call();
-      streamJsonSub?.call();
-      // gh-1241: close the usage segment — fold the chain, write
-      // usage.json, log the `fa-tokens:` line (a kill mid-segment loses
-      // nothing: the fold rebuilds from the chain on the next close).
-      // gh-1292: mirror that line onto the diagnostics channel (stderr
-      // on this headless leg) — the diag file dies with the runner, and
-      // the token reporter greps the captured run log. Stdout stays the
-      // pipeable prose stream (issue #774 AC3).
-      await _flushUsageLedger(mirrorTokensLineToRunLog: true);
-      // gh-1590: land a coalesced job-board snapshot and disarm the
-      // throttle's trailing leg — a headless exit must not leave a
-      // pending Timer holding the isolate, nor a final board state
-      // missing from the ledger. The obligations ledger and the
-      // subagent registry flush the same way.
-      await _flushJobBoardPersist();
-      await _flushObligationsLedger();
-      await _subagentManager.flushPersist();
-      // gh-2097: drain the diagnostic-append chain — a headless exit
-      // must not leave compaction pass lines in flight.
-      await flushDiagnosticLog();
-      // gh-1589: the seal is the LAST session action of the run — every
-      // deliberate flush has landed, and any straggler write from here
-      // (a late settle's registry snapshot, a lost usage record) is
-      // dropped with one stderr warning per writer class.
-      _sealSessionForExit();
-    }
-    // gh-1603: the exit-code policy lives in the part-file extension — an
-    // unfinished session prints the explicit marker and exits 1; error/
-    // aborted terminals keep their own codes.
-    return _headlessExitCode(
-      endedOnEmptyCompletion: endedOnEmptyCompletion,
-      terminalStopReason: terminalStopReason,
-    );
-  }
 
   /// Runs one user prompt to completion. On a CodeMie auth-session expiry,
   /// opens the browser SSO flow to refresh the token automatically. Other
@@ -2575,22 +2155,6 @@ class AgentCli {
   /// stays pending; the 2s tick retries after boot).
   var _sessionLoadsInFlight = 0;
 
-  /// Test seam: drive one inbox-watcher wake tick deterministically.
-  @visibleForTesting
-  Future<void> inboxWakeTickForTest() => _wakeOnInboxMail();
-
-  /// Test seam: simulate a mid-boot session load for the wake gate.
-  @visibleForTesting
-  set sessionLoadsInFlightForTest(int value) => _sessionLoadsInFlight = value;
-
-  /// Test seam: observe/reset the inbox-wake streak without driving ten
-  /// real runs. The streak lives in [_inboxWakePolicy] — this proxy keeps
-  /// the old seam name working for REG tests.
-  @visibleForTesting
-  int get inboxWakeStreakForTest => _inboxWakePolicy.streak;
-  @visibleForTesting
-  set inboxWakeStreakForTest(int value) => _inboxWakePolicy.streak = value;
-
   /// The idle inbox-wake lane policy (gh-1180, issue #2226): user-kind
   /// mail always wakes; delivered scheduled self-mail is exempt; foreign
   /// chatter is bounded by the smart chain guard (ON by default) and —
@@ -2609,16 +2173,6 @@ class AgentCli {
 
   /// Completes when the boot-time chain-state restore landed.
   Future<void> _chainStateRestored = Future.value();
-
-  /// Test seam: the chain guard's spend counter (issue #2226).
-  @visibleForTesting
-  int get chainSpendForTest => _chainState?.$2.tokensSpent ?? 0;
-
-  /// Test seam for the persisted wake-receipt trail (gh-1180 AC4): reads
-  /// the non-nullable [_scheduledReceipts] the production wake path
-  /// writes through. Mirrors the app host's `scheduledReceiptsForTest`.
-  @visibleForTesting
-  ScheduledReceiptLog get scheduledReceiptsForTest => _scheduledReceipts;
 
   /// Whether a guided flow is between prompts.
   var _providerFlowActive = false;
