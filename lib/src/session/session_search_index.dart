@@ -177,24 +177,42 @@ final class SessionSearchIndexEntry {
 
 /// The decoded `<segment>.idx` content: the validity header plus one
 /// entry per indexed record. [end] is the byte position the entries'
-/// scan reached (a line boundary, or EOF when the last line has no
-/// trailing newline); [mtimeMs] is the segment's mtime at index time.
+/// scan settled at — the end of the last NEWLINE-TERMINATED line; a
+/// segment whose final line lacks the trailing newline leaves that line
+/// to [tailEntry] (decoded at index time) and keeps [end] before it.
+/// [size] is the segment's byte size at scan time — together with
+/// [mtimeMs] the warm-read fingerprint: equal values mean the segment is
+/// byte-identical to what the scan saw.
 final class SessionSearchIndexFile {
   /// Creates an index file snapshot.
   const SessionSearchIndexFile({
     required this.end,
+    required this.size,
     required this.mtimeMs,
     required this.entries,
+    this.tailEntry,
   });
 
-  /// Byte position the indexed scan covered.
+  /// Byte position the indexed scan settled at (before an unterminated
+  /// final line, at EOF otherwise).
   final int end;
+
+  /// Segment byte size at scan time.
+  final int size;
 
   /// Segment mtime (epoch ms) when the scan covered [end].
   final int mtimeMs;
 
-  /// One entry per decodable record, in file order.
+  /// One entry per decodable TERMINATED record, in file order.
   final List<SessionSearchIndexEntry> entries;
+
+  /// The segment's final line when it is a decodable record WITHOUT the
+  /// trailing newline (a crash between the content flush and the newline
+  /// flush). Indexed separately — never settled — so a later append that
+  /// merges or completes those bytes re-derives the region instead of
+  /// trusting a stale extent. Null when the final line is terminated or
+  /// not a decodable record.
+  final SessionSearchIndexEntry? tailEntry;
 
   /// Decodes the index file content; null on any foreign/corrupt shape
   /// (fail-open — the caller rebuilds).
@@ -202,11 +220,14 @@ final class SessionSearchIndexFile {
     if (json is! Map) return null;
     final version = json['v'];
     final end = json['end'];
+    final size = json['size'];
     final mtime = json['mtime'];
     final rows = json['entries'];
     if (version != sessionSearchIndexVersion ||
         end is! int ||
         end < 0 ||
+        size is! int ||
+        size < 0 ||
         mtime is! int ||
         mtime < 0 ||
         rows is! List) {
@@ -218,15 +239,24 @@ final class SessionSearchIndexFile {
       if (entry == null) return null;
       entries.add(entry);
     }
-    return SessionSearchIndexFile(end: end, mtimeMs: mtime, entries: entries);
+    final tail = SessionSearchIndexEntry.fromJson(json['tail']);
+    return SessionSearchIndexFile(
+      end: end,
+      size: size,
+      mtimeMs: mtime,
+      entries: entries,
+      tailEntry: tail,
+    );
   }
 
   /// Encodes the index file content.
   Map<String, Object?> toJson() => {
     'v': sessionSearchIndexVersion,
     'end': end,
+    'size': size,
     'mtime': mtimeMs,
     'entries': [for (final entry in entries) entry.toJson()],
+    if (tailEntry != null) 'tail': tailEntry!.toJson(),
   };
 }
 

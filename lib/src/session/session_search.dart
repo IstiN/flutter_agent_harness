@@ -1148,6 +1148,9 @@ Future<void> _scanRanged(
   if (info.isErr) return;
   final meta = info.valueOrNull;
   if (meta == null || meta.kind != FileKind.file) return;
+  // The raw scan ignores the EOF flag: a failed block read leaves a
+  // partial scan (the accumulator's stop state decides the outcome),
+  // exactly the pre-#2508 behavior.
   await _streamSegmentLines(
     ranged,
     path,
@@ -1160,9 +1163,12 @@ Future<void> _scanRanged(
 
 /// The bounded block stream from byte [start] to [size]: whole lines go
 /// to [sink] as they complete; a partial tail carries into the next
-/// block (or drains once at EOF). Shared by the raw scan and the index
-/// build (issue #2508) — one line-seam behavior, two sinks.
-Future<void> _streamSegmentLines(
+/// block (or drains once at EOF). Returns true when the stream reached
+/// EOF (the sink saw every byte); false on a failed block read or a
+/// sink stop — the caller cannot claim coverage then. Shared by the raw
+/// scan and the index build (issue #2508) — one line-seam behavior, two
+/// sinks.
+Future<bool> _streamSegmentLines(
   RangedReadFileSystem fs,
   String path,
   int start,
@@ -1180,13 +1186,13 @@ Future<void> _streamSegmentLines(
     final end = (offset + blockBytes).clamp(0, size);
     final read = await fs.readRange(path, offset, end);
     final Uint8List? block = read.valueOrNull;
-    if (block == null) return;
+    if (block == null) return false;
     final result = _scanBlock(sink, block, carry, carryStart, offset);
     carry = result.carry;
     carryStart = result.carryStart;
     offset = end;
     sink.checkDeadline();
-    if (sink.stopped) return;
+    if (sink.stopped) return false;
   }
   if (carry.isNotEmpty) {
     sink.seeLine(
@@ -1195,6 +1201,7 @@ Future<void> _streamSegmentLines(
       size,
     );
   }
+  return true;
 }
 
 /// Feeds every complete line in [block] (splicing a carried partial
@@ -1239,13 +1246,18 @@ Future<void> _streamSegmentLines(
 }
 
 /// Builds sidecar-index entries while a segment streams by (issue
-/// #2508). Decodable records become [SessionSearchIndexEntry] rows; a
-/// NON-decodable line still advances [end] — settled bytes are never
-/// rescanned, and the line stays as invisible to the index as it is to
-/// the raw scan. A final unterminated (torn-tail) line does NOT advance
-/// [end]: an append can complete it, and the next tail extension must
-/// see it. A budget stop leaves the sink partial — the covered prefix
-/// is persisted and the next search resumes the build.
+/// #2508). Decodable TERMINATED records become [SessionSearchIndexEntry]
+/// rows; a NON-decodable line still advances [end] — settled bytes are
+/// never rescanned, and the line stays as invisible to the index as it
+/// is to the raw scan. A final unterminated line NEVER advances [end]
+/// and never enters [entries] — its bytes are not settled, so a later
+/// append that merges or completes them must re-derive the region. A
+/// decodable unterminated record is remembered as [tailEntry]: the raw
+/// scan still finds such a record (it drains the final partial line at
+/// EOF), so the walk must serve it too — from the header, never as a
+/// settled row that a warm re-derivation would duplicate. A budget stop
+/// leaves the sink partial — the covered prefix is persisted and the
+/// next search resumes the build.
 final class _IndexBuildSink implements _LineSink {
   _IndexBuildSink({
     this.deadline,
@@ -1267,6 +1279,10 @@ final class _IndexBuildSink implements _LineSink {
   /// covered, when resuming).
   final List<SessionSearchIndexEntry> entries;
 
+  /// The segment's decodable-but-unterminated final line, when the scan
+  /// saw one. Only the LAST line can be unterminated, so at most one.
+  SessionSearchIndexEntry? tailEntry;
+
   /// The byte position the build has settled (a line boundary, or EOF).
   int _settled;
 
@@ -1287,10 +1303,13 @@ final class _IndexBuildSink implements _LineSink {
   void seeLine(String line, int start, int end) {
     if (_stopped) return;
     // Settle through the newline when the line is complete; an
-    // unterminated tail line (a crash-torn write) stays UNSETTLED — a
-    // later append can complete it, and its bytes must be re-derived
-    // from the settled position then, never skipped as covered.
-    _settled = end < _segmentSize ? end + 1 : _settled;
+    // unterminated tail line (a crash between the content flush and the
+    // newline flush) stays UNSETTLED and OUT of [entries] — its bytes
+    // are not covered, so a later append that merges or completes them
+    // re-derives the region from the settled position (a settled entry
+    // here would duplicate on every tail extension).
+    final unterminated = end >= _segmentSize;
+    if (!unterminated) _settled = end + 1;
     if (line.isEmpty) return;
     final Object? json;
     try {
@@ -1341,33 +1360,41 @@ final class _IndexBuildSink implements _LineSink {
       default:
         break;
     }
-    entries.add(
-      SessionSearchIndexEntry(
-        offset: start,
-        length: end - start,
-        id: record.id,
-        parentId: record.parentId,
-        timestampIso: timestampIso,
-        kind: record.type,
-        textPrefix: prefix,
-        textComplete: complete,
-        hiddenIdCount: hiddenIdCount,
-        checkpointFirstId: checkpointFirstId,
-        checkpointLastId: checkpointLastId,
-        checkpointCoversCount: checkpointCoversCount,
-        leafTarget: leafTarget,
-      ),
+    final entry = SessionSearchIndexEntry(
+      offset: start,
+      length: end - start,
+      id: record.id,
+      parentId: record.parentId,
+      timestampIso: timestampIso,
+      kind: record.type,
+      textPrefix: prefix,
+      textComplete: complete,
+      hiddenIdCount: hiddenIdCount,
+      checkpointFirstId: checkpointFirstId,
+      checkpointLastId: checkpointLastId,
+      checkpointCoversCount: checkpointCoversCount,
+      leafTarget: leafTarget,
     );
+    if (unterminated) {
+      tailEntry = entry;
+    } else {
+      entries.add(entry);
+    }
   }
 }
 
 /// One segment's freshly loaded (or tail-extended) index plus its path —
-/// the indexed walk's unit.
+/// the indexed walk's unit. [tailEntry] rides AFTER [entries]: the
+/// segment's decodable-but-unterminated final line.
 final class _IndexedSegment {
-  _IndexedSegment(this.path, this.entries);
+  _IndexedSegment(this.path, this.entries, this.tailEntry);
 
   final String path;
   final List<SessionSearchIndexEntry> entries;
+  final SessionSearchIndexEntry? tailEntry;
+
+  /// Every record the segment holds, in file order.
+  List<SessionSearchIndexEntry> get allEntries => [...entries, ?tailEntry];
 }
 
 /// Loads (building or tail-extending as needed) a sidecar index for
@@ -1375,6 +1402,15 @@ final class _IndexedSegment {
 /// [deadline] — the caller then falls back to the full decode scan
 /// (fail-open; a budget-stopped build persists its covered prefix and
 /// the next search resumes it).
+///
+/// Warm vs extend vs rebuild, all keyed on the segment's own stat pair
+/// (the listing index's fingerprint pattern): an index whose recorded
+/// size+mtime match the segment is served as-is — ZERO segment bytes;
+/// a grown segment (recorded size < current) extends from `end`, the
+/// stale unterminated-tail entry (whose bytes the append may have
+/// merged or completed) is re-derived, never trusted; a shrunk segment
+/// (truncate, rewrite, rotation reseed) or a same-size mtime drift
+/// rebuilds from zero.
 Future<List<_IndexedSegment>?> _loadSegmentIndexes(
   FileSystem fs,
   RangedReadFileSystem ranged,
@@ -1390,23 +1426,30 @@ Future<List<_IndexedSegment>?> _loadSegmentIndexes(
     final meta = info.valueOrNull;
     if (meta == null || meta.kind != FileKind.file) return null;
     final existing = await store.read(fs, segment);
-    // Validity by size+mtime (the listing index's fingerprint pattern):
-    // end == size with a matching mtime uses the entries as-is; a grown
-    // segment extends from `end`; a shrunk one (truncate, rewrite,
-    // rotation reseed) or a same-size mtime drift rebuilds from zero.
-    final reusable =
+    final warm =
+        existing != null &&
+        existing.end <= existing.size &&
+        existing.size == meta.size &&
+        existing.mtimeMs == meta.mtimeMs;
+    if (warm) {
+      loaded.add(
+        _IndexedSegment(segment, existing.entries, existing.tailEntry),
+      );
+      continue;
+    }
+    final extendable =
         existing != null &&
         existing.end <= meta.size &&
+        existing.size <= meta.size &&
         (existing.end < meta.size || existing.mtimeMs == meta.mtimeMs);
-    final startEnd = reusable ? existing.end : 0;
-    final startEntries = reusable ? existing.entries.length : 0;
+    final startEnd = extendable ? existing.end : 0;
     final sink = _IndexBuildSink(
       deadline: deadline,
       segmentSize: meta.size,
       end: startEnd,
-      seedEntries: reusable ? existing.entries : const [],
+      seedEntries: extendable ? existing.entries : const [],
     );
-    await _streamSegmentLines(
+    final reachedEof = await _streamSegmentLines(
       ranged,
       segment,
       startEnd,
@@ -1415,22 +1458,21 @@ Future<List<_IndexedSegment>?> _loadSegmentIndexes(
       blockBytes,
     );
     // Persist the covered prefix — complete or partial — so the next
-    // search pays only the new tail. A write failure is cache-only. A
-    // warm segment that added nothing is left untouched (no rewrite).
-    if (sink.end != startEnd || sink.entries.length != startEntries) {
-      await store.write(
-        fs,
-        segment,
-        SessionSearchIndexFile(
-          end: sink.end,
-          mtimeMs: meta.mtimeMs,
-          entries: sink.entries,
-        ),
-      );
-    }
+    // search pays only the new tail. A write failure is cache-only.
+    await store.write(
+      fs,
+      segment,
+      SessionSearchIndexFile(
+        end: sink.end,
+        size: meta.size,
+        mtimeMs: meta.mtimeMs,
+        entries: sink.entries,
+        tailEntry: sink.tailEntry,
+      ),
+    );
     if (sink.stopped) return null; // budget spent mid-build — raw fallback.
-    if (sink.end < meta.size) return null; // scan could not reach EOF.
-    loaded.add(_IndexedSegment(segment, sink.entries));
+    if (!reachedEof) return null; // a failed block read — coverage unproven.
+    loaded.add(_IndexedSegment(segment, sink.entries, sink.tailEntry));
   }
   return loaded;
 }
@@ -1439,7 +1481,11 @@ Future<List<_IndexedSegment>?> _loadSegmentIndexes(
 /// whenever the stored prefix settles match AND preview exactly, else a
 /// byte-offset read of the record itself (the verification path — the
 /// index can then never change hit semantics, only skip byte reads).
-Future<_SearchItem> _walkItem(
+/// Returns null when the verification read fails: the caller aborts the
+/// indexed walk and the query falls back to the raw scan (fail-open —
+/// substituting the index view here would silently DROP a hit the raw
+/// scan would deliver, or confirm one the bytes contradict).
+Future<_SearchItem?> _walkItem(
   RangedReadFileSystem ranged,
   String segmentPath,
   SessionSearchIndexEntry entry,
@@ -1459,7 +1505,7 @@ Future<_SearchItem> _walkItem(
       sessionSearchPreviewChars;
   if (prefixMatch && previewExact) return base;
   final record = await _decodeRecordAt(ranged, segmentPath, entry);
-  return record == null ? base : _RecordItem(record);
+  return record == null ? null : _RecordItem(record);
 }
 
 /// The verification read: the record's own line by byte offset.
@@ -1519,7 +1565,11 @@ Future<SessionSearchOutcome> searchSessionFile(
       blockBytes,
     );
     if (indexed != null) {
-      return _searchIndexed(ranged, indexed, query, deadline);
+      final outcome = await _searchIndexed(ranged, indexed, query, deadline);
+      if (outcome != null) return outcome;
+      // A verification read failed mid-walk: fail open to the raw scan
+      // (the worst case is today's full decode scan, never a dropped
+      // hit) — the deadline carries over, matching a budget stop.
     }
   }
   final needsCensus =
@@ -1559,8 +1609,10 @@ Future<SessionSearchOutcome> searchSessionFile(
 /// with the byte-offset verification resolving any match or preview the
 /// bounded text prefix cannot settle. Hits, ordering, continuation
 /// tokens and the map fold are produced by the SAME accumulator as the
-/// raw scan, so the outcomes are identical by construction.
-Future<SessionSearchOutcome> _searchIndexed(
+/// raw scan, so the outcomes are identical by construction. Returns
+/// null when a verification read fails mid-walk — the caller falls back
+/// to the raw scan for the whole query (fail-open).
+Future<SessionSearchOutcome?> _searchIndexed(
   RangedReadFileSystem ranged,
   List<_IndexedSegment> segments,
   SessionSearchQuery query,
@@ -1575,7 +1627,7 @@ Future<SessionSearchOutcome> _searchIndexed(
   if (needsCensus) {
     final census = _ScanAccumulator(query, censusOnly: true);
     for (final segment in segments) {
-      for (final entry in segment.entries) {
+      for (final entry in segment.allEntries) {
         census.seeItem(_IndexItem(entry));
         if (census.stopped) break;
       }
@@ -1593,8 +1645,9 @@ Future<SessionSearchOutcome> _searchIndexed(
   final pattern = accumulator._pattern;
   outer:
   for (final segment in segments) {
-    for (final entry in segment.entries) {
+    for (final entry in segment.allEntries) {
       final item = await _walkItem(ranged, segment.path, entry, query, pattern);
+      if (item == null) return null; // verification failed — raw fallback.
       accumulator.seeItem(item);
       if (accumulator.stopped) break outer;
       accumulator.checkDeadline();

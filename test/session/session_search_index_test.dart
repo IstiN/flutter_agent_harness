@@ -156,6 +156,94 @@ final class _CountingFs implements FileSystem, RangedReadFileSystem {
   }) => _inner.remove(path, recursive: recursive, force: force);
 }
 
+/// Fails every ranged read that does not start at byte 0 (a flaky
+/// backend shape): full-file block reads succeed, byte-offset
+/// verification reads fail — the fail-open probe of review round 1.
+final class _ZeroStartOnlyRangeFs implements FileSystem, RangedReadFileSystem {
+  _ZeroStartOnlyRangeFs(this._inner);
+
+  final FileSystem _inner;
+
+  @override
+  Future<Result<Uint8List, FileError>> readRange(
+    String path,
+    int start,
+    int end,
+  ) async {
+    if (start > 0) {
+      return Err(
+        FileError(
+          FileErrorCode.unknown,
+          'injected verification read failure',
+          path: path,
+        ),
+      );
+    }
+    return (_inner as RangedReadFileSystem).readRange(path, start, end);
+  }
+
+  @override
+  String get cwd => _inner.cwd;
+
+  @override
+  Future<Result<String, FileError>> absolutePath(String path) =>
+      _inner.absolutePath(path);
+
+  @override
+  Future<Result<String, FileError>> joinPath(List<String> parts) =>
+      _inner.joinPath(parts);
+
+  @override
+  Future<Result<String, FileError>> readTextFile(String path) =>
+      _inner.readTextFile(path);
+
+  @override
+  Future<Result<Uint8List, FileError>> readBinaryFile(String path) =>
+      _inner.readBinaryFile(path);
+
+  @override
+  Future<Result<List<String>, FileError>> readTextLines(
+    String path, {
+    int? maxLines,
+  }) => _inner.readTextLines(path, maxLines: maxLines);
+
+  @override
+  Future<Result<void, FileError>> writeBinaryFile(String path, Uint8List b) =>
+      _inner.writeBinaryFile(path, b);
+
+  @override
+  Future<Result<void, FileError>> writeFile(String path, String content) =>
+      _inner.writeFile(path, content);
+
+  @override
+  Future<Result<void, FileError>> appendFile(String path, String content) =>
+      _inner.appendFile(path, content);
+
+  @override
+  Future<Result<FileInfo, FileError>> fileInfo(String path) =>
+      _inner.fileInfo(path);
+
+  @override
+  Future<Result<List<FileInfo>, FileError>> listDir(String path) =>
+      _inner.listDir(path);
+
+  @override
+  Future<Result<bool, FileError>> exists(String path) => _inner.exists(path);
+
+  @override
+  Future<Result<void, FileError>> createDir(
+    String path, {
+    bool recursive = true,
+  }) => _inner.createDir(path, recursive: recursive);
+
+  @override
+  Future<Result<void, FileError>> remove(
+    String path, {
+    bool recursive = false,
+    bool force = false,
+  }) => _inner.remove(path, recursive: recursive, force: force);
+}
+
 void main() {
   late MemoryFileSystem fs;
   late JsonlSessionRepo repo;
@@ -416,7 +504,7 @@ void main() {
       expect(outcome.hits, isNotEmpty);
     });
 
-    test('a torn tail falls back to the raw scan, then heals', () async {
+    test('a torn fragment stays unindexed and settles once completed', () async {
       final query = SessionSearchQuery.fromArgs({'query': 'seed'});
       await searchSessionFile(fs, sessionPath, query); // cold build.
       // Append an incomplete line (no newline): the index must not claim
@@ -498,6 +586,184 @@ void main() {
       expect(resumed.hits, isNotEmpty);
     });
   });
+
+  group('regression: complete-but-unterminated tail line (review round 1)', () {
+    test(
+      'no duplicate tail entry; warm searches read zero segment bytes',
+      () async {
+        // A segment ending with COMPLETE JSON and no trailing newline (a
+        // crash between the content flush and the newline flush): the raw
+        // scan still finds that record, so the walk must serve it — once,
+        // from the header — never re-appended per warm search.
+        const tailRecord =
+            '{"type":"message","id":"tailrec","parentId":null,'
+            '"timestamp":"2026-04-04T00:00:00.000Z",'
+            '"message":{"role":"user","content":"unterminated tail with '
+            '$_needle"}}';
+        await fs.writeFile(
+          sessionPath,
+          '{"type":"message","id":"kept1","parentId":null,'
+          '"timestamp":"2026-01-01T00:00:00.000Z",'
+          '"message":{"role":"user","content":"seed one"}}\n',
+        );
+        await fs.appendFile(sessionPath, tailRecord); // no trailing newline.
+
+        final query = SessionSearchQuery.fromArgs({'query': _needle});
+        final counting = _CountingFs(fs);
+        final cold = await searchSessionFile(counting, sessionPath, query);
+        // Identical to the raw scan (which drains the final partial line).
+        final raw = await searchSessionFile(
+          _NonRangedFs(fs),
+          sessionPath,
+          query,
+        );
+        expect(
+          cold.hits.map((h) => h.toJson()).toList(),
+          raw.hits.map((h) => h.toJson()).toList(),
+        );
+        expect(cold.recordsTotal, raw.recordsTotal);
+
+        final idxAfterCold = await fs.readTextFile('$sessionPath.idx');
+        final idxLen = idxAfterCold.valueOrNull!.length;
+        expect(
+          'tailrec'.allMatches(idxAfterCold.valueOrNull!).length,
+          1,
+          reason: 'the tail record is indexed exactly once',
+        );
+
+        // Two identical warm searches: zero segment bytes, no idx growth,
+        // no duplicated entries.
+        counting.segmentBytesRead = 0;
+        for (var i = 0; i < 2; i++) {
+          final warm = await searchSessionFile(counting, sessionPath, query);
+          expect(
+            warm.hits.map((h) => h.toJson()).toList(),
+            raw.hits.map((h) => h.toJson()).toList(),
+          );
+          expect(counting.segmentBytesRead, 0);
+          final idx = await fs.readTextFile('$sessionPath.idx');
+          expect(
+            idx.valueOrNull!.length,
+            idxLen,
+            reason: 'idx stable across warm searches',
+          );
+          expect(
+            'tailrec'.allMatches(idx.valueOrNull!).length,
+            1,
+            reason: 'no duplicate tail entry per warm search',
+          );
+        }
+      },
+    );
+
+    test(
+      'a later append re-derives the tail region, never duplicates',
+      () async {
+        const tailRecord =
+            '{"type":"message","id":"tailrec","parentId":null,'
+            '"timestamp":"2026-04-04T00:00:00.000Z",'
+            '"message":{"role":"user","content":"unterminated tail with '
+            '$_needle"}}';
+        await fs.writeFile(
+          sessionPath,
+          '{"type":"message","id":"kept1","parentId":null,'
+          '"timestamp":"2026-01-01T00:00:00.000Z",'
+          '"message":{"role":"user","content":"seed one"}}\n',
+        );
+        await fs.appendFile(sessionPath, tailRecord);
+        final query = SessionSearchQuery.fromArgs({'query': _needle});
+        await searchSessionFile(fs, sessionPath, query); // cold build.
+
+        // Blind append (the storage's own appendEntry never truncates a
+        // torn tail): the unterminated bytes MERGE with the new record
+        // into one invalid line — invisible to the raw scan, so the walk
+        // must drop the stale tail entry, not keep serving it.
+        await fs.appendFile(
+          sessionPath,
+          '{"type":"message","id":"merged","parentId":"tailrec",'
+          '"timestamp":"2026-05-05T00:00:00.000Z",'
+          '"message":{"role":"user","content":"merged"}}\n',
+        );
+        final afterMerge = await searchSessionFile(fs, sessionPath, query);
+        final rawMerge = await searchSessionFile(
+          _NonRangedFs(fs),
+          sessionPath,
+          query,
+        );
+        expect(
+          afterMerge.hits.map((h) => h.toJson()).toList(),
+          rawMerge.hits.map((h) => h.toJson()).toList(),
+          reason: 'the merged line is invisible to both paths alike',
+        );
+        expect(afterMerge.hits.map((h) => h.id), isNot(contains('tailrec')));
+
+        // Fresh fixture: a newline completion on an INTACT unterminated
+        // tail terminates the record — it stays findable, exactly once,
+        // and the idx shrinks the unsettled region to zero.
+        await fs.writeFile(
+          sessionPath,
+          '{"type":"message","id":"kept1","parentId":null,'
+          '"timestamp":"2026-01-01T00:00:00.000Z",'
+          '"message":{"role":"user","content":"seed one"}}\n',
+        );
+        await fs.appendFile(sessionPath, tailRecord);
+        await searchSessionFile(fs, sessionPath, query); // cold build.
+        await fs.appendFile(sessionPath, '\n');
+        final afterComplete = await searchSessionFile(fs, sessionPath, query);
+        expect(
+          afterComplete.hits
+              .map((h) => h.id)
+              .where((id) => id.startsWith('tail')),
+          ['tailrec'],
+        );
+        final idx = await fs.readTextFile('$sessionPath.idx');
+        expect(
+          'tailrec'.allMatches(idx.valueOrNull!).length,
+          1,
+          reason: 'the completed record is indexed exactly once',
+        );
+      },
+    );
+  });
+
+  group(
+    'regression: verification read failure fails open (review round 1)',
+    () {
+      test('a failed byte-offset read falls back to the raw scan, not the '
+          'index view', () async {
+        // A record whose needle sits past the stored prefix forces the
+        // verification read; the wrapper fails every ranged read that does
+        // not start at 0 (the cold build's single full-file block still
+        // succeeds), so the walk MUST abort to the raw scan instead of
+        // silently dropping the hit.
+        final longText = 'x' * 600 + _needle + 'y' * 600;
+        await session.appendMessage(UserMessage.text(longText));
+        final counting = _CountingFs(fs);
+        final failing = _ZeroStartOnlyRangeFs(counting);
+        final query = SessionSearchQuery.fromArgs({'query': _needle});
+
+        final outcome = await searchSessionFile(failing, sessionPath, query);
+        final raw = await searchSessionFile(
+          _NonRangedFs(fs),
+          sessionPath,
+          query,
+        );
+        expect(
+          outcome.hits.map((h) => h.toJson()).toList(),
+          raw.hits.map((h) => h.toJson()).toList(),
+          reason: 'fail-open: the raw scan answers, the needle is found',
+        );
+        // The fallback really re-read the segment (full decode scan ran).
+        expect(counting.segmentBytesRead, greaterThan(0));
+        // A repeated search degrades the same honest way.
+        final again = await searchSessionFile(failing, sessionPath, query);
+        expect(
+          again.hits.map((h) => h.toJson()).toList(),
+          raw.hits.map((h) => h.toJson()).toList(),
+        );
+      });
+    },
+  );
 
   group('degraded timestamps reproduce through the index', () {
     test('a strict-parse failure hits with the epoch placeholder', () async {
