@@ -445,6 +445,34 @@ void main() {
       expect(fileText, contains('x' * 400));
     });
 
+    test('a non-positive window never reaches the session (guard)', () async {
+      // The `window <= 0` guard: a host calling the tier with a
+      // degenerate window must get the honest no-op (already under,
+      // nothing measured, nothing written) instead of a run against a
+      // negative relief target. CI CRAP ratchet: this guard was the one
+      // uncovered branch of EmergencyRelief.run (CRAP 12.0015 > 12).
+      final session = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      await session.appendMessage(UserMessage.text('tiny'));
+      final state = _state(await session.buildContextMessages());
+      final relief = EmergencyRelief(
+        session: session,
+        state: state,
+        window: 0,
+        settings: _settings,
+      );
+
+      final outcome = await relief.run();
+
+      expect(outcome.ok, isTrue);
+      expect(outcome.alreadyUnder, isTrue);
+      expect(outcome.hiddenRecords, 0);
+      expect(outcome.dedupedPaths, 0);
+      expect(outcome.usedTrimValve, isFalse);
+      expect(outcome.tokensBefore, outcome.tokensAfter);
+    });
+
     test('already-under target: no-op outcome, nothing written', () async {
       final session = await repo.create(
         JsonlSessionCreateOptions(cwd: '/work'),
