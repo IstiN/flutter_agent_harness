@@ -370,6 +370,10 @@ part 'settings_flow_harness_mode.dart';
 part 'settings_flow_model_caps.dart';
 part 'settings_flow_context_cap.dart';
 part 'settings_flow_config_sync.dart';
+part 'settings_flow_mcp_servers.dart';
+part 'settings_flow_redaction.dart';
+part 'settings_flow_images.dart';
+part 'settings_flow_power.dart';
 part 'agent_commands.dart';
 part 'approval_commands.dart';
 part 'skill_commands.dart';
@@ -386,6 +390,7 @@ part 'agent_cli_tools.dart';
 part 'agent_cli_io.dart';
 part 'agent_cli_hep_io.dart';
 part 'agent_cli_headless_exit.dart';
+part 'agent_cli_exit_compaction.dart';
 part 'agent_cli_model_caps.dart';
 part 'agent_cli_banner.dart';
 part 'agent_cli_waiting.dart';
@@ -2413,6 +2418,11 @@ class AgentCli {
         // Visible waiting (issue #450): stay for the waiters when opted in,
         // otherwise print the honest detach summary before exiting.
         await _waiting.waitForJobsOrSummarize(waitForJobs: waitForJobs);
+        // gh-2507: compact on exit — after the drain (settle-driven
+        // reaction turns may still have grown the transcript), before the
+        // finally below seals the session. One bounded pass, floor-gated,
+        // best-effort; see [AgentCliExitCompaction].
+        await _compactOnHeadlessExit();
       }
     } catch (error) {
       // gh-1589: the run is over — settles from here do bookkeeping only

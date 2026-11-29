@@ -366,6 +366,7 @@ bool get isWebPlatform => false;
 final class SandboxedExecutionEnv extends ForwardingFs
     with
         ForwardingBackgroundShell,
+        ForwardingShellFlavorReporting,
         ForwardingRangedReadFs,
         ForwardingRenamableFs {
   /// Creates an env mapping sandbox-absolute paths onto [_sandboxRoot],
