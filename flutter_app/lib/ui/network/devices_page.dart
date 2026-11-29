@@ -18,6 +18,7 @@ import 'package:fa/ui/chats/chat_list_panel.dart' show chatListRelativeTime;
 import 'package:fa/ui/chats/local_session_folders.dart'
     show folderAvatarGradient;
 import 'package:fa/ui/chats/messenger_drilldown_panel.dart';
+import 'package:fa/ui/network/stable_session_order.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
 
 import 'package:fa_ui/fa_ui.dart';
@@ -867,6 +868,7 @@ class _DevicesPageState extends State<DevicesPage> {
   });
 
   Widget _devicePane(_DeviceEntry selected) => _DevicePane(
+    key: ValueKey('devicePaneState:${selected.id}'),
     device: selected,
     now: widget.now ?? DateTime.now,
     onOpenSession: widget.onOpenSession,
@@ -1503,8 +1505,9 @@ class _DeviceAvatar extends StatelessWidget {
 /// cards. The glass appbar owns the device identity; it is not repeated here.
 /// (local ones tappable through the shell's open flow, remote exposed
 /// ones read-only) — or the muted no-sessions hint.
-class _DevicePane extends StatelessWidget {
+class _DevicePane extends StatefulWidget {
   const _DevicePane({
+    super.key,
     required this.device,
     required this.now,
     this.onOpenSession,
@@ -1534,6 +1537,24 @@ class _DevicePane extends StatelessWidget {
 
   /// The remote session whose DM is open in the shell's message column.
   final String? selectedRemoteSessionId;
+
+  @override
+  State<_DevicePane> createState() => _DevicePaneState();
+}
+
+/// Holds the stable session ordering across roster refreshes (see
+/// [StableSessionOrder]); the pane itself stays a dumb projection of the
+/// latest roster frame.
+class _DevicePaneState extends State<_DevicePane> {
+  final StableSessionOrder _sessionOrder = StableSessionOrder();
+
+  _DeviceEntry get device => widget.device;
+  DateTime Function() get now => widget.now;
+  ValueChanged<ChatListEntry>? get onOpenSession => widget.onOpenSession;
+  String? get selectedSessionId => widget.selectedSessionId;
+  String? get selectedRemoteSessionId => widget.selectedRemoteSessionId;
+  void Function(String, String, String?, String?)? get onOpenConversation =>
+      widget.onOpenConversation;
 
   @override
   Widget build(BuildContext context) {
@@ -1584,7 +1605,14 @@ class _DevicePane extends StatelessWidget {
     ];
     DateTime? activity(MapEntry<String, ConnectorSessionPresence> entry) =>
         device.sessionMetadata[entry.key]?.lastActivity;
-    remote.sort((left, right) {
+    // Roster frames (presence heartbeats, a full merge after every
+    // reconnect) arrive with fresh activity timestamps many times a
+    // minute. Sorting by them on every frame made the rows jump under the
+    // user's finger: order once, then keep the layout stable.
+    final ordered = _sessionOrder.apply(remote, (entry) => entry.key, (
+      left,
+      right,
+    ) {
       final leftActivity = activity(left);
       final rightActivity = activity(right);
       if (leftActivity == null && rightActivity != null) return 1;
@@ -1592,6 +1620,9 @@ class _DevicePane extends StatelessWidget {
       final byActivity = rightActivity?.compareTo(leftActivity!) ?? 0;
       return byActivity != 0 ? byActivity : left.key.compareTo(right.key);
     });
+    remote
+      ..clear()
+      ..addAll(ordered);
     // Match Networks' channel adapter: every device uses one flat session
     // list. cwd stays visible as row metadata; missing remote cwd can no
     // longer silently disable grouping or change the navigation shape.
