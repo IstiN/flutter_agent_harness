@@ -151,12 +151,28 @@ void main() async {
       addTearDown(() => workspace.delete(recursive: true));
       LocalShell.ownProcessGroupOverride = false;
       LocalShell.ourPgidOverride = 700;
-      LocalShell.descendantsOfOverride = (roots) async => Set.of(roots);
+      // Captured on the first walk (killTree walk #1): strictly after the
+      // spawn (_execStart) and strictly before the exit (the leader is
+      // SIGSTOP-frozen across walk #1 — death follows TERM/CONT and the
+      // direct-child kill backstop). The survivor rows must claim a start
+      // INSIDE that window: stamping them at scan time (the old fixture
+      // read DateTime.now() inside processDetailTableSnapshotOverride,
+      // i.e. after the exit) raced the classifier's window-end check —
+      // once the exit→scan gap crossed a second boundary the rows landed
+      // after _execEnd's full-precision stamp, were rejected as
+      // not-this-call's orphans, and adoption never fired (gh-2513
+      // hostile-env flake: TimeoutException, "Future not completed" at
+      // the adoptedBatch wait).
+      var inWindowAt = DateTime.now();
+      LocalShell.descendantsOfOverride = (roots) async {
+        inWindowAt = DateTime.now();
+        return Set.of(roots);
+      };
       // Let stop()'s direct-child backstop reap the shell; the fake table
       // supplies the reparented survivor without requiring real `ps`.
       LocalShell.signalPidOverride = (_, _) {};
       LocalShell.processDetailTableSnapshotOverride = () async =>
-          _survivorRows(990000);
+          _survivorRows(990000, startedAt: inWindowAt);
 
       final adoptedBatch = Completer<List<ShellJobEntry>>();
       final registry = ShellJobRegistry(
@@ -200,10 +216,17 @@ void main() async {
     () async {
       LocalShell.ownProcessGroupOverride = false;
       LocalShell.ourPgidOverride = 700;
-      LocalShell.descendantsOfOverride = (roots) async => Set.of(roots);
+      // In-window capture, same gh-2513 discipline as the registry test
+      // above: the walk fires between the spawn and the exit, so rows
+      // stamped from it always classify as this call's survivors.
+      var inWindowAt = DateTime.now();
+      LocalShell.descendantsOfOverride = (roots) async {
+        inWindowAt = DateTime.now();
+        return Set.of(roots);
+      };
       LocalShell.signalPidOverride = (_, _) {};
       LocalShell.processDetailTableSnapshotOverride = () async =>
-          _survivorRows(990002);
+          _survivorRows(990002, startedAt: inWindowAt);
 
       final result = await const LocalShell().exec(
         'while :; do :; done',
@@ -423,19 +446,22 @@ void main() async {
 /// child that does the work (`sleep` — its own argv carries nothing; it is
 /// ours because the `ppid` chain reaches the tagged subshell). [wrapperPid]
 /// is the subshell, [wrapperPid] + 1 the sleep.
-List<ProcessDetailRow> _survivorRows(int wrapperPid) => [
+List<ProcessDetailRow> _survivorRows(
+  int wrapperPid, {
+  required DateTime startedAt,
+}) => [
   (
     pid: wrapperPid,
     ppid: 1,
     pgid: 700,
-    lstart: _lstartOf(DateTime.now()),
+    lstart: _lstartOf(startedAt),
     command: 'sh -c . \$1 sh /T/${currentProcessOwnerMarker()}AbC/cmd.sh',
   ),
   (
     pid: wrapperPid + 1,
     ppid: wrapperPid,
     pgid: 700,
-    lstart: _lstartOf(DateTime.now()),
+    lstart: _lstartOf(startedAt),
     command: 'sleep 606.2276',
   ),
 ];
