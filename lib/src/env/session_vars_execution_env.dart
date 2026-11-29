@@ -37,6 +37,7 @@ const modelEnvVar = 'FAH_MODEL';
 final class SessionVarsExecutionEnv extends ForwardingFs
     with
         ForwardingBackgroundShell,
+        ForwardingShellFlavorReporting,
         ForwardingRangedReadFs,
         ForwardingRenamableFs {
   /// Creates a decorator over [delegate] injecting the vars returned by

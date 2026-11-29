@@ -22,6 +22,7 @@ import 'fd_limit_stub.dart' if (dart.library.ffi) 'fd_limit_io.dart';
 import 'free_space_io.dart';
 import 'job_log_ceiling.dart';
 import 'job_log_redaction.dart';
+import 'shell_identity_io.dart';
 // Same dart:io subgraph — the survivor-scan `ps` probes (issue #2201).
 import 'process_probe_io.dart';
 
@@ -528,7 +529,7 @@ final class LocalCubeFsProbe implements CubeFsProbe {
 /// callbacks receive output chunks as they arrive; timeout and cancellation
 /// kill the process. This is the v1 shell — pi's richer bash-discovery logic
 /// is deferred until a tool actually needs it.
-final class LocalShell implements Shell, BackgroundShell {
+final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
   /// Creates a [LocalShell].
   const LocalShell({this.diskFreeProbe = diskFreeBytes});
 
@@ -538,6 +539,11 @@ final class LocalShell implements Shell, BackgroundShell {
 
   @override
   bool get backgroundJobsSupported => true;
+
+  /// The effective shell behind this shell's `sh -c` spawns (gh-2497),
+  /// probed once per process — the bash tool's runtime guidance reads it.
+  @override
+  Future<ShellFlavor> shellFlavor() => detectShellFlavor();
 
   /// Test seam: pin the own-process-group decision before the first job of
   /// a test starts. Null = probe the host once.
@@ -1642,7 +1648,8 @@ final class LocalExecutionEnv
         BackgroundShell,
         RangedReadFileSystem,
         RenamableFileSystem,
-        ExclusiveCreateFileSystem {
+        ExclusiveCreateFileSystem,
+        ShellFlavorReporting {
   /// Creates a [LocalExecutionEnv] rooted at [cwd].
   ///
   /// A custom [shell] may be provided to swap the default [LocalShell] for a
@@ -1753,6 +1760,18 @@ final class LocalExecutionEnv
     final shell = _shell;
     if (shell case final BackgroundShell bg) return bg.backgroundJobsSupported;
     return false;
+  }
+
+  /// gh-2497: the effective shell behind this env's `sh` spawns, reported
+  /// by the shell capability itself when it can (LocalShell does); a
+  /// swapped non-reporting shell answers the honest `unknown`.
+  @override
+  Future<ShellFlavor> shellFlavor() async {
+    final shell = _shell;
+    if (shell case final ShellFlavorReporting reporting) {
+      return reporting.shellFlavor();
+    }
+    return ShellFlavor.unknown;
   }
 
   @override
