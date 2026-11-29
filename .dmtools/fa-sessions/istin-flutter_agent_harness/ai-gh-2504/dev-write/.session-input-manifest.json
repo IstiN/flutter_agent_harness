@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-29T08:37:06.320Z",
+  "ticketKey": "pr-2505",
+  "headSha": "327985a7820166de4a5175ec65a4f37615370adc",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a6af3ec75b74d985",
+      "size": 7360
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:840cf1e832513840",
+      "size": 4061
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:3a9e943d7c3171f0",
+      "size": 1247
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:f1eeea5a51579255",
+      "size": 2302
+    },
+    "request.md": {
+      "hash": "fnv1a64:ec1417230d0a11d6",
+      "size": 1966
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:575390233ac8815b",
+      "size": 711
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:cfc99b54c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:f2b18810bb7e8698",
+      "size": 2035
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:ec1417230d0a11d6",
+      "size": 1966
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc69MMqd",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/size_budget/fa-ios.tsv:62",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the new floor blesses a package test fixture into the release IPA**\n\nThis reseeded row pins `flutter_assets/packages/js_widget_runtime/test/assets/jsr_three_web.js` (859,983 bytes) as documented release shape — a `test/assets/` fixture, byte-identical in size to the actually-shipped `assets/three/jsr_three_web.js` (same file, bundled twice). It comes from the upstream `js_widget_runtime` package's asset declaration (the repo pins `js_widget_runtime 0.4.208` at `flutter_app/pubspec.yaml:99`), so it is not fixable in this data-only PR and correctly rides the reseed — a future cleanup will show as an improvement (shrink passes, no red).\n\nPosting only so the blessed ~0.86 MB is a conscious ack rather than an accident: if upstream ever excludes `test/` from its bundled assets, this row disappears and the floor self-heals on the next reseed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:e7c35c93",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the new floor blesses a package test fixture into the release IPA**\n\nThis reseeded row pins `flutter_assets/packages/js_widget_runtime/test/assets/jsr_three_web.js` (859,983 bytes) as documented release shape — a `test/assets/` fixture, byte-identical in size to the actually-shipped `assets/three/jsr_three_web.js` (same file, bundled twice). It comes from the upstream `js_widget_runtime` package's asset declaration (the repo pins `js_widget_runtime 0.4.208` at `flutter_app/pubspec.yaml:99`), so it is not fixable in this data-only PR and correctly rides the reseed — a future cleanup will show as an improvement (shrink passes, no red).\n\nPosting only so the blessed ~0.86 MB is a conscious ack rather than an accident: if upstream ever excludes `test/` from its bundled assets, this row disappears and the floor self-heals on the next reseed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:ee9671d6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Correct use of the size ratchet's documented escape hatch (`scripts/size_manifest.py:65` + the `--reseed` hint in the gate's own failure message; precedent gh-2073/#2076, gh-1954). The reseeded floor is self-consistent (tab-separated, path-sorted, TOTAL = artifact total incl. sub-64 KiB files — the 125,616,726 row-sum vs 126,912,728 TOTAL gap is the `MIN_BYTES` floor mass, same shape as the old file), the dropped rows are verified stale (`GemmaModelConstraintProvider`/`LiteRtLm`/`LiteRtMetalAccelerator`/`StreamProxy`: zero refs in the repo; the gh-2004 gemma-stack removal is pinned in the build-mobile workflow comment), the #1331 wasm keep-set rows (python/qjs/coreutils/lua) are present, the `--forbid` deny-list stays enforceable (no `Symbols/`/`coach_anny.glb` rows), `fa-android.tsv` is untouched, and `python3 scripts/test_size_manifest.py` passes 15/15 — including the REG test that binds this committed floor to the exact build-mobile invocation. The auto-filed \"IPA not found\" signature was echoed script text of the *passing* strip step; the real failure (ratchet step, `GREW +5.3% App`) is what this PR fixes.\n\n**Key Issues**: none blocking. One suggestion (blessed test fixture in the floor, posted inline) and one digest nit:\n- `flutter_app/pubspec.yaml:116` — `cupertino_icons: ^1.0.9` is declared but has zero `CupertinoIcons.` usages in `flutter_app/lib`; its icon font no longer ships in the IPA (the old 257,628 B baseline row was correctly dropped as absent). 🪶 dead dependency — opportunistic cleanup.\n\n**Next Steps**:\n1. Merge as-is — the next daily-publish run validates the new floor against a fresh IPA.\n2. Optional, no lap: consider excluding `test/assets/` from the upstream `js_widget_runtime` asset bundle (~0.86 MB of test fixture ships in the release IPA) and dropping the unused `cupertino_icons` dep."
+    }
+  ]
+}
