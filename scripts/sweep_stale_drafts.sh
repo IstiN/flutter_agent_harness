@@ -50,6 +50,26 @@
 # keeps the bot-bucket finding (no marker → no ownership → existing
 # behavior).
 #
+# ── never-recovered failed-train recovery vessels have a lifecycle (gh-250) ─
+# A MARKED pipeline draft whose tag's newest concluded ci.yml push train
+# FAILED at release-provenance (rerunnable — the gh-2230 train-draft-guard
+# and the gh-2318 fresh reclaim both deliberately KEEP it as the
+# `rerun --failed` recovery vessel, gh-1899) is lifecycle-managed once
+# stale: a superseded failed train is never rerun (verify_pubdev_release.sh
+# heals the LATEST tag only), so the 24h sweep IS the vessel's designed
+# expiry, not a rot event. The sweep reclaims it as routine hygiene
+# (gh-236/gh-2372 convention: visible in the summary, never a stale-draft
+# finding — a designed expiry must not re-file the recurring sweep issue,
+# gh-250) and names the owning train (gh-2105 diagnosis) on the entry.
+# Fail-safe mirrors the train guard: a queued/in-flight train on the tag
+# KEEPS the stale draft (a rerun --failed may be actively using the vessel
+# — the next sweep re-examines it); an in-flight owner run keeps the
+# FINDING (delete + file — unchanged from the old bot bucket, the draft
+# may be mid-upload from a hung run); unmarked drafts and ANY lookup
+# failure keep the existing bot-bucket finding semantics (never delete
+# blind on an incomplete diagnosis, and a stale draft with NO failed
+# train to explain it stays a finding).
+#
 # ── artefact-cache drafts have their own lifecycle (gh-236) ────────────────
 # The machine loop (dmtools-agents factory: timerAutoCommitAndSave.js →
 # releaseArtefacts.uploadRawFile → github_get_or_create_draft_release, tag
@@ -253,6 +273,15 @@ art_kept_count=0
 twins=""
 twin_tags=""
 twin_count=0
+# gh-250: never-recovered failed-train recovery vessels — lifecycle-managed
+# hygiene like twins above: reclaimed at the 24h expiry (the deletion point
+# is unchanged from the old bot bucket), never a stale-draft finding.
+rv_reclaimed=""
+rv_reclaimed_tags=""
+rv_reclaimed_count=0
+rv_kept=""
+rv_kept_tags=""
+rv_kept_count=0
 
 while IFS=$'\t' read -r bucket tag id created author stale marker_run; do
   [ -n "$bucket" ] || continue
@@ -358,6 +387,76 @@ while IFS=$'\t' read -r bucket tag id created author stale marker_run; do
       human_tags="$human_tags $tag"
       ;;
     bot)
+      # gh-250: a stale MARKED draft whose failed train explains it is the
+      # never-recovered `rerun --failed` recovery vessel (gh-1899) —
+      # lifecycle-managed hygiene (gh-236/gh-2372 convention), NOT a
+      # stale-draft finding: the keep was deliberate (the gh-2230 train
+      # guard and the gh-2318 fresh reclaim both defer the vessel to this
+      # sweep) and a superseded failed train is never rerun, so the 24h
+      # expiry landing here is the designed lifecycle completing, not a
+      # rot event. Fail-safe mirrors the train guard (see the header
+      # block): a queued/in-flight train on the tag KEEPS the draft (a
+      # rerun --failed may be actively using the vessel); an in-flight
+      # owner run keeps the FINDING (delete + file — unchanged from the
+      # old bot bucket: the draft may be mid-upload from a hung run);
+      # unmarked drafts and any lookup failure fall through to the
+      # bot-bucket finding below — an incomplete diagnosis must never
+      # reclassify, and a stale draft with NO failed train to explain it
+      # stays a finding (the create really may have died).
+      if [ -n "$marker_run" ] && [ "$tag" != "(untagged)" ]; then
+        owner_status=$(gh run view "$marker_run" --repo "$repo" --json status 2>/dev/null \
+          | jq -r '.status // empty' 2>/dev/null || echo "")
+        if [ "$owner_status" = "completed" ]; then
+          diag=$(train_diagnosis "$tag")
+          if [ -n "$diag" ]; then
+            prov_conclusion=$(printf '%s' "$diag" | cut -f5)
+            train_conclusion=$(printf '%s' "$diag" | cut -f2)
+            train_url_found=$(printf '%s' "$diag" | cut -f3)
+            failed_jobs=$(printf '%s' "$diag" | cut -f4)
+            train_in_flight=$(printf '%s' "$diag" | cut -f6)
+            if [ "$train_in_flight" != "none" ]; then
+              # "in_flight" (a queued/in-flight ci.yml push run on the tag)
+              # or "unknown" (the check itself failed) — the live train may
+              # still publish the staged draft, and a `rerun --failed` of
+              # the failed train re-uses it as the gh-1899 vessel: keep.
+              rv_kept_count=$((rv_kept_count + 1))
+              rv_kept_tags="$rv_kept_tags $tag"
+              rv_kept="$rv_kept- \`$tag\` — created $created by @$author — kept although stale: a queued/in-flight ci.yml push train on the tag may still publish it (a rerun --failed re-uses the staged draft as its gh-1899 recovery vessel); re-examined at the next sweep\n"
+              continue
+            fi
+            # Publish point diagnosable? Only the documented set
+            # (docs/ci.md): skipped = unreachable, failure/cancelled =
+            # rerunnable-but-never-recovered. An empty conclusion
+            # (provenance job absent from the failed train's job list,
+            # or the lookup failed) or any OTHER conclusion (e.g.
+            # success — the publish point RAN and a staged draft still
+            # rotted: anomaly needing eyes) cannot prove the lifecycle —
+            # fall through to the finding below (never reclassify on an
+            # incomplete diagnosis).
+            prov_reason=""
+            case "$prov_conclusion" in
+              skipped)
+                prov_reason="its publish point is unreachable (failed train, skipped release-provenance — rerun --failed cannot resurrect skipped jobs; the gh-2318 criterion, reaching this sweep only because the draft was created after the train-guard ran)"
+                ;;
+              failure | cancelled)
+                prov_reason="its publish point was rerunnable (${prov_conclusion} release-provenance) but the rerun --failed recovery vessel (gh-1899) was never recovered — a superseded failed train is never rerun (verify_pubdev_release.sh heals the LATEST tag only)"
+                ;;
+              *) ;;
+            esac
+            if [ -n "$prov_reason" ]; then
+              reason="$prov_reason"
+              gh api -X DELETE "repos/$repo/releases/$id" >/dev/null
+              rv_reclaimed_count=$((rv_reclaimed_count + 1))
+              run_url="${GITHUB_SERVER_URL:-https://github.com}/$repo/actions/runs/$marker_run"
+              train_line="  - tag train: ${train_url_found:-<url unavailable>} concluded ${train_conclusion:-unknown} — the staged draft was never published (release-provenance, the sole publish point, is gated behind the tag train)"
+              [ -n "$failed_jobs" ] && train_line="$train_line; failed jobs: $failed_jobs"
+              rv_reclaimed="$rv_reclaimed- \`$tag\` — created $created by @$author; creating run: $run_url\n  - reclaimed at the stale expiry: $reason. If the tag should still ship, re-mint the release (a rerun cannot rebuild the staged draft once reclaimed). Routine hygiene (gh-236 convention) — not a stale-draft finding.\n$train_line\n"
+              rv_reclaimed_tags="$rv_reclaimed_tags $tag"
+              continue
+            fi
+          fi
+        fi
+      fi
       gh api -X DELETE "repos/$repo/releases/$id" >/dev/null
       deleted_count=$((deleted_count + 1))
       # Name the creating run so a RECURRING stuck draft points at its
@@ -471,6 +570,15 @@ if [ "$stale_count" -gt 0 ]; then
       echo "**Orphaned twin drafts (gh-2372 — lifecycle-managed hygiene, not release failures):** $twin_count reclaimed"
       printf '%b' "$twins"
     fi
+    # gh-250: never-recovered recovery-vessel reclaims ride the filed issue
+    # for visibility the same way — own section, hygiene prose, never part
+    # of the finding counters.
+    if [ "$((rv_reclaimed_count + rv_kept_count))" -gt 0 ]; then
+      echo
+      echo "**Recovery-vessel drafts (never-recovered failed tag trains — lifecycle-managed hygiene, gh-250):** $rv_reclaimed_count reclaimed at the stale expiry, $rv_kept_count kept (train in flight)"
+      printf '%b' "$rv_reclaimed"
+      printf '%b' "$rv_kept"
+    fi
     echo
     echo "**Fresh drafts (<$((max_age / 3600))h):** $fresh_count — untouched (an in-flight run may own them)"
     if [ "$art_kept_count" -gt 0 ]; then
@@ -525,6 +633,9 @@ else
     if [ "$twin_count" -gt 0 ]; then
       close_note=" Reclaimed $twin_count orphaned twin draft(s) (gh-2372) — routine hygiene, not a finding."
     fi
+    if [ "$rv_reclaimed_count" -gt 0 ]; then
+      close_note+=" Reclaimed $rv_reclaimed_count never-recovered failed-train staged draft(s) (gh-250) — routine hygiene, not a finding."
+    fi
     gh issue close "$existing" --repo "$repo" \
       --comment "✅ sweep found nothing stale — auto-closing.$close_note" >/dev/null
     issue_action="auto-closed #$existing (clean sweep)"
@@ -535,7 +646,7 @@ fi
 {
   echo "### Release-draft sweeper"
   echo
-  echo "Deleted **$deleted_count** stale pipeline-created draft(s) • reclaimed early: **$reclaimed_count** • twin reclaims (gh-2372): **$twin_count** • artefact-cache (gh-236): **$art_reclaimed_count** reclaimed at cycle end, **$art_swept_count** swept, **$art_kept_count** kept • failed tag trains named: **$failed_trains** • kept human drafts: **$(printf '%s' "$humans" | grep -c . || true)** • fresh (<$((max_age / 3600))h): **$fresh_count** • issue lifecycle: $issue_action"
+  echo "Deleted **$deleted_count** stale pipeline-created draft(s) • reclaimed early: **$reclaimed_count** • twin reclaims (gh-2372): **$twin_count** • recovery-vessel reclaims (gh-250): **$rv_reclaimed_count** reclaimed, **$rv_kept_count** kept (train in flight) • artefact-cache (gh-236): **$art_reclaimed_count** reclaimed at cycle end, **$art_swept_count** swept, **$art_kept_count** kept • failed tag trains named: **$failed_trains** • kept human drafts: **$(printf '%s' "$humans" | grep -c . || true)** • fresh (<$((max_age / 3600))h): **$fresh_count** • issue lifecycle: $issue_action"
 } >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
 
-echo "sweeper: deleted=${deleted_tags# } reclaimed-early=${reclaimed_tags# } twins=${twin_tags# } human-kept=${human_tags# } fresh=$fresh_count art-reclaimed=${art_reclaimed_tags# } art-swept=${art_swept_tags# } art-kept=$art_kept_count issue=$issue_action"
+echo "sweeper: deleted=${deleted_tags# } reclaimed-early=${reclaimed_tags# } twins=${twin_tags# } human-kept=${human_tags# } fresh=$fresh_count art-reclaimed=${art_reclaimed_tags# } art-swept=${art_swept_tags# } art-kept=$art_kept_count vessels=${rv_reclaimed_tags# } vessels-kept=${rv_kept_tags# } issue=$issue_action"

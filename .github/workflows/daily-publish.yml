@@ -662,6 +662,13 @@ jobs:
   # lifecycle-managed, not findings: reclaimed the moment their ticket
   # closes, swept after 24h while parked, kept while in flight — so the
   # sweep issue auto-closes when only cache traffic remains.
+  # Exception (gh-250): a stale failed-train recovery vessel (the gh-1899
+  # `rerun --failed` staging draft the gh-2230 train guard / gh-2318 fresh
+  # reclaim deliberately kept for a rerunnable-failed provenance) is
+  # reclaimed as routine hygiene too — a superseded failed train is never
+  # rerun, so the 24h sweep is its designed expiry, never a re-filing
+  # finding; an in-flight train on the tag keeps it (a rerun may be using
+  # the vessel right now).
   # Runs on every daily (and manual) invocation regardless of leg results —
   # change-gating must not gate hygiene.
   sweep-drafts:
