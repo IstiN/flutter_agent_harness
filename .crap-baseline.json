@@ -153,12 +153,6 @@
     },
     {
       "gate": "duplication",
-      "file": "flutter_app/lib/sandbox/memory_shell.dart",
-      "line": 121,
-      "message": "1.24% duplicated lines > 1.0%"
-    },
-    {
-      "gate": "duplication",
       "file": "flutter_app/lib/sandbox/memory_shell/test_expr.dart",
       "line": 65,
       "message": "9.52% duplicated lines > 1.0%"
