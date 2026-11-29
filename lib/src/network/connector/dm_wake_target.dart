@@ -25,12 +25,20 @@ String? dmAddressedAgentName(NetworkEnvelope envelope) =>
 /// rather than waking or delivering to a stranger's session. Without this
 /// resolution a name-only DM to a session that was not live simply sat
 /// unacked on the relay and the owner saw nothing (2026-11-29 incident).
+///
+/// Subagent rows are never DM targets (callers filter them out of the
+/// roster too; the resolver enforces it on its own so the precondition
+/// cannot be lost). Matching is case-SENSITIVE after trimming: `Office`
+/// and `office` are different names, and a mismatch conservatively
+/// resolves to nobody.
 SessionCatalogEntry? resolveDmCatalogTarget({
   required List<SessionCatalogEntry> catalog,
   String? sessionId,
   String? agentName,
 }) {
-  final rows = normalizeSessionCatalog(catalog);
+  final rows = normalizeSessionCatalog(
+    catalog,
+  ).where((row) => !row.isSubagent).toList();
   if (sessionId != null) {
     for (final row in rows) {
       if (row.id == sessionId) return row;
