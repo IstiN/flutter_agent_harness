@@ -94,6 +94,11 @@ part 'wide_layout_shell_session_actions.dart';
 part 'wide_layout_shell_presentation.dart';
 part 'wide_layout_shell_chat_area.dart';
 part 'wide_layout_shell_networks.dart';
+part 'wide_layout_shell_narrow.dart';
+part 'wide_layout_shell_presentation_surface.dart';
+part 'wide_layout_shell_sidebar.dart';
+part 'wide_layout_shell_session_lifecycle.dart';
+part 'wide_layout_shell_session_info.dart';
 
 /// The responsive messenger shell: phones get a conversation list with
 /// Chats / Activity / Apps bottom navigation; wider layouts get a collapsible
@@ -927,59 +932,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
     return BackdropGroup(child: scaffold);
   }
 
-  /// Opens a Local-section row through the existing open flow (live via
-  /// the relay/switch, persisted via the clone path), then clears the
-  /// row's unread count the same way the chat list does.
-  Future<void> _openLocalEntry(ChatListEntry entry) async {
-    if (entry.kind != ChatListEntryKind.localAgent) return;
-    await _openCollapsedChatEntry(entry);
-  }
-
-  Future<void> _openCollapsedChatEntry(ChatListEntry entry) async {
-    await _openChatEntry(entry);
-    await _chatController.markOpened(entry);
-  }
-
-  Future<void> _openChatEntry(ChatListEntry entry) async {
-    if (entry.kind == ChatListEntryKind.localAgent) {
-      final live = widget.manager.sessions
-          .where((session) => session.id == entry.id.value)
-          .firstOrNull;
-      if (live != null) {
-        if (_isNarrow) {
-          await _openNarrowLiveSession(entry.id.value);
-        } else {
-          _openLiveSession(entry.id.value);
-        }
-        return;
-      }
-      final persisted = _persistedSessions
-          .where((session) => session.id == entry.id.value)
-          .firstOrNull;
-      if (persisted != null) {
-        if (_isNarrow) {
-          await _openNarrowPersistedSession(persisted);
-        } else {
-          await _openPersistedSession(persisted);
-        }
-      }
-      return;
-    }
-    final manager = widget.networkSessions;
-    if (manager == null) return;
-    final mode = widget.networkMode;
-    final networkId = entry.networkId;
-    if (entry.kind == ChatListEntryKind.networkChannel &&
-        mode != null &&
-        networkId != null) {
-      await _openNetworkChannel(entry, manager, mode);
-      return;
-    }
-    // Network-agent detail is separate; management remains a secondary
-    // flow and never changes the messenger home or its filter.
-    await showChatNetworksDialog(context, manager: manager, networkMode: mode);
-  }
-
   Future<void> _openNetworkChannel(
     ChatListEntry entry,
     NetworkSessionManager manager,
@@ -1011,33 +963,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
     if (_isNarrow) await _pushNarrowChat();
   }
 
-  Future<void> _showChatEntryMenu(ChatListEntry entry, Rect anchor) async {
-    if (entry.kind != ChatListEntryKind.localAgent) return;
-    final live = widget.manager.sessions
-        .where((session) => session.id == entry.id.value)
-        .firstOrNull;
-    final persisted = _persistedSessions
-        .where((session) => session.id == entry.id.value)
-        .firstOrNull;
-    if (live == null && persisted == null) return;
-    await showSessionActionsMenu(
-      context,
-      manager: widget.manager,
-      namesStore: widget.sessionNamesStore ?? _namesStore,
-      live: live,
-      persisted: persisted,
-      anchor: anchor,
-      sessionId: entry.id.value,
-      createdAt:
-          entry.lastActivity ??
-          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-      onDeleted: _reloadPersistedSessions,
-    );
-  }
-
-  // Per-section surface switch, extracted from [_buildNarrowBody] so the
-  // shared top-inset wrap stays a straight line (the CRAP ladder counts
-  // the switch arms against this method's coverage).
   Widget _narrowSectionSurface(FahColors colors) {
     // Top clearance comes from the single narrow-body wrap in
     // [_buildNarrowBody] — no per-branch SafeArea (it would double the
@@ -1064,117 +989,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
       _WideShellSection.apps => _buildAppsArea(),
       _WideShellSection.settings => _buildSettingsPanel(),
     };
-  }
-
-  Widget _buildNarrowBody(FahColors colors) {
-    final base = _narrowSectionSurface(colors);
-    // One shared titlebar inset for every narrow section (the wide sidebar
-    // panels are flush with the window edge and clear it themselves —
-    // ChatListPanel adds the same inset when not compact).
-    final inset = math.max(8.0, MediaQuery.paddingOf(context).top);
-    // Apps is the one narrow section that owns its SafeArea: the launcher's
-    // Scaffold consumes the phone status bar itself. Removing the top
-    // padding here means the shared inset applies exactly once — the macOS
-    // titlebar breathing room on desktop, the status bar on phones — and
-    // never status bar + panel SafeArea together (the giant empty iOS Apps
-    // gap). padding.top is 0 on desktop, so this is a no-op there.
-    final positioned = Padding(
-      padding: EdgeInsets.only(top: inset),
-      child: _section == _WideShellSection.apps
-          ? MediaQuery.removePadding(
-              context: context,
-              removeTop: true,
-              child: base,
-            )
-          : base,
-    );
-    final showPresentation =
-        _presentationMounted || _presentationReveal.value > 0;
-    // The presented surface (app or Files) fades in/out over the section.
-    final surface = showPresentation ? _buildPresentedSurface() : null;
-    return Stack(
-      children: [
-        positioned,
-        if (_appPresentation == null && _runningApps.isNotEmpty)
-          Positioned.fill(child: Offstage(child: _buildRunningAppsStack())),
-        if (surface != null)
-          Positioned.fill(
-            child: AnimatedBuilder(
-              animation: _presentationReveal,
-              builder: (context, _) {
-                final t = Curves.easeInOutCubic.transform(
-                  _presentationReveal.value,
-                );
-                return IgnorePointer(
-                  ignoring: t < .02,
-                  child: Opacity(opacity: t, child: surface),
-                );
-              },
-            ),
-          ),
-        if (_runningApps.isNotEmpty)
-          Positioned(
-            right: 0,
-            top: 88,
-            bottom: 88,
-            child: Center(child: _buildRunningAppsDock()),
-          ),
-      ],
-    );
-  }
-
-  Future<void> _openNarrowProfile() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (routeContext) => Scaffold(
-          key: const ValueKey('narrowShellProfileRoute'),
-          appBar: faAppBar(
-            context: context,
-            title: Text(context.l10n.appTitle),
-          ),
-          body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                const Center(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: FaBrandTile(size: 64),
-                  ),
-                ),
-                if (widget.networkSessions != null && _networksVisible)
-                  ListTile(
-                    key: const ValueKey('narrowProfileNetworks'),
-                    leading: const Icon(Icons.hub_outlined),
-                    title: Text(context.l10n.networkNetworksTitle),
-                    trailing: const Icon(Icons.chevron_right_rounded),
-                    onTap: () => unawaited(
-                      showChatNetworksDialog(
-                        context,
-                        manager: widget.networkSessions!,
-                      ),
-                    ),
-                  ),
-                ListTile(
-                  key: const ValueKey('narrowProfileFiles'),
-                  leading: const Icon(Icons.folder_outlined),
-                  title: Text(context.l10n.chatFilesTooltip),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => unawaited(_openFiles()),
-                ),
-                ListTile(
-                  key: const ValueKey('narrowProfileSettings'),
-                  leading: const Icon(Icons.settings_outlined),
-                  title: Text(context.l10n.settingsTitle),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => unawaited(_openSettings()),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   /// All is the chats-home reset, not merely another list facet. In
@@ -1281,20 +1095,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
     return true;
   }
 
-  /// Arms the presented surface's animated entrance. A surface already on
-  /// screen (pin/Full toggles, app swaps) must not replay it.
-  void _presentSurface() {
-    if (!mounted) return;
-    _presentationEpoch++;
-    _bumpPresentationWidthForDuo();
-    _collapseSidebarForDuoPresentation();
-    if (FaMotion.reduceMotionOf(context)) {
-      _presentationReveal.value = 1;
-      return;
-    }
-    unawaited(_presentationReveal.forward());
-  }
-
   /// First Duo presentation sizes the dock to the window (the desktop
   /// default of [_defaultPresentationWidth] reads cramped beside the
   /// expanded chat). A user drag overwrites [_presentationWidth], so the
@@ -1310,34 +1110,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
       _defaultPresentationWidth,
       math.min(720.0, windowWidth * .65),
     );
-  }
-
-  /// Owner call (Duo): a presented surface (a JS app OR the native Files
-  /// browser — both dock right) owns the right dock, so the chats list
-  /// collapses and the chat fills the left area. The pre-presentation state
-  /// is saved once per presentation run and restored on close/minimize; a
-  /// manual toggle in between clears the save (the user's intent wins).
-  void _collapseSidebarForDuoPresentation() {
-    if (!_presentationMounted ||
-        _sidebarStateBeforePresentation != null ||
-        _isNarrow ||
-        !FaDuoControlRail.isActive(context)) {
-      return;
-    }
-    _sidebarStateBeforePresentation = _sidebarCollapsed;
-    if (!_sidebarCollapsed) _sidebarCollapsed = true;
-  }
-
-  /// Restores the sidebar state saved by
-  /// [_collapseSidebarForDuoPresentation] when the presented surface (app
-  /// or Files) goes away. A chat files panel still open keeps owning the
-  /// collapse — its own close restores instead.
-  void _restoreSidebarAfterPresentation() {
-    if (_chatFilesPanelActive) return;
-    final saved = _sidebarStateBeforePresentation;
-    if (saved == null) return;
-    _sidebarStateBeforePresentation = null;
-    if (_sidebarCollapsed != saved) _sidebarCollapsed = saved;
   }
 
   /// The chat's docked files panel toggled (the [FaChatHost]
@@ -1443,85 +1215,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
     });
   }
 
-  Future<void> _backToChatsFromPresentedApp() async {
-    await _minimizePresentedApp();
-    if (!mounted) return;
-    _selectSection(_WideShellSection.chats);
-  }
-
-  /// Quick installed/running app chooser hosted by Duo's vertical rail.
-  /// Selecting an app changes only the presented surface: the center pane
-  /// stays on its current destination instead of becoming a cramped Apps
-  /// directory beside the open app.
-  Future<void> _showQuickApps() async {
-    final installed = await _appsStore.listApps();
-    if (!mounted) return;
-    final runningIds = _runningApps.map((entry) => entry.app.id).toSet();
-    final apps = <JsAppInfo>[
-      for (final presentation in _runningApps) presentation.app,
-      for (final app in installed)
-        if (!runningIds.contains(app.id)) app,
-    ];
-    if (apps.isEmpty) return;
-    final size = MediaQuery.sizeOf(context);
-    final duoRailWidth = FaDuoControlRail.widthOf(context);
-    final menuWidth = math.min(
-      320.0,
-      math.max(240.0, size.width - duoRailWidth - 24),
-    );
-    final left = math.max(8.0, size.width - duoRailWidth - menuWidth - 8);
-    final top = math.min(FaDuoControlRail.topOf(context), size.height - 80);
-    final selected = await showMenu<JsAppInfo>(
-      context: context,
-      position: RelativeRect.fromRect(
-        Rect.fromLTWH(left, top, menuWidth, 1),
-        Offset.zero & size,
-      ),
-      constraints: BoxConstraints(
-        maxWidth: menuWidth,
-        maxHeight: math.min(420.0, size.height * .65),
-      ),
-      items: [
-        for (final app in apps)
-          PopupMenuItem<JsAppInfo>(
-            key: ValueKey('quickApp-${app.id}'),
-            value: app,
-            child: Row(
-              children: [
-                AppIcon(app: app, env: widget.manager.env, size: 24),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    app.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (runningIds.contains(app.id))
-                  Icon(
-                    Icons.circle,
-                    size: 8,
-                    color: FahColors.of(context).indigo,
-                  ),
-              ],
-            ),
-          ),
-      ],
-    );
-    if (selected == null || !mounted) return;
-    if (_appPresentation?.app.id == selected.id) return;
-    if (runningIds.contains(selected.id)) {
-      await _activateRunningApp(selected.id);
-      return;
-    }
-    await pushJsApp(
-      context,
-      manager: widget.manager,
-      app: selected,
-      source: 'launcher',
-    );
-  }
-
   Future<void> _revealApps() async {
     if (!mounted) return;
     if (_section != _WideShellSection.apps ||
@@ -1565,43 +1258,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
   // ---------------------------------------------------------------------------
   // Sidebar
   // ---------------------------------------------------------------------------
-
-  Color _sidebarSurfaceColor(FahColors colors) =>
-      FaDesignTokens.of(context).direction == FaVisualDirection.glass
-      ? Colors.transparent
-      : colors.panel;
-
-  Widget _buildSidebar(FahColors colors, {required bool collapsed}) {
-    // SelectionContainer.disabled prevents macOS spell-check squiggly
-    // underlines from appearing on sidebar text widgets. Section navigation
-    // lives in the vertical rail; the sidebar is per-section content.
-    return SelectionContainer.disabled(
-      child: ColoredBox(
-        color: _sidebarSurfaceColor(colors),
-        child: Column(
-          children: [
-            if (collapsed && _section != _WideShellSection.settings)
-              _buildCollapsedChatHeader(),
-            Expanded(
-              child: collapsed
-                  ? _buildCollapsedSidebarBody()
-                  : switch (_section) {
-                      _WideShellSection.chats =>
-                        _networksSurfaceOpen && _networksVisible
-                            ? _buildNetworksSidebar()
-                            : _buildChatPanel(collapsed: collapsed),
-                      _WideShellSection.activity || _WideShellSection.apps =>
-                        _buildChatPanel(collapsed: collapsed),
-                      _WideShellSection.devices => _buildDevicesPanel(),
-                      _WideShellSection.local => _buildLocalPanel(),
-                      _WideShellSection.settings => _buildSettingsPanel(),
-                    },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   Widget _buildCollapsedChatHeader() {
     // Duo has one global, centered expand control in the collapsed pane.
@@ -1778,55 +1434,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
   }
 
   // ---------------------------------------------------------------------------
-  // Apps section — nested Navigator
-  // ---------------------------------------------------------------------------
-
-  Widget _buildAppsArea() {
-    // The nested Navigator ensures that calls to Navigator.of(context)
-    // from within Apps (app launches via pushJsApp, the Settings tile)
-    // push within the center surface rather than replacing the shell.
-    //
-    // The MOBILE launcher is the single panel implementation on every
-    // form factor (drag&drop folders, live tiles, search, the Widgets /
-    // Get widgets tabs); conversation UI stays in the shell's chat route.
-    return Navigator(
-      key: _appsNavigatorKey,
-      onGenerateRoute: (settings) => MaterialPageRoute(
-        builder: (context) => AppLauncherScreen(
-          manager: widget.manager,
-          controller: _appLauncherController,
-          fullScreen: !_isNarrow,
-          // Files is a first-class tile again (owner call): the launcher
-          // pruned it on every host, so macOS AND mobile lost the app.
-          showFilesTile: true,
-          filesRecentFolders: _recentChatFolders,
-          onProfile: _openNarrowProfile,
-          onBack: _isNarrow
-              ? null
-              : () => _selectSection(_WideShellSection.chats),
-          onOpenSettings: _openSettings,
-          registry: widget.registry,
-          lastConnectionStore: widget.lastConnectionStore,
-          layoutStore: widget.layoutStore,
-          appsStore: _appsStore,
-          tileEngineFactory: widget.tileEngineFactory,
-          networkMode: _isNarrow ? widget.networkMode : null,
-          networkSessions: _isNarrow ? widget.networkSessions : null,
-          onOpenNetworks: widget.networkSessions == null
-              ? null
-              : () => unawaited(
-                  showChatNetworksDialog(
-                    context,
-                    manager: widget.networkSessions!,
-                    networkMode: widget.networkMode,
-                  ),
-                ),
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
   // Actions
   // ---------------------------------------------------------------------------
 
@@ -1871,77 +1478,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
     return (service: service, config: config);
   }
 
-  /// Runs the relay's new-session action when the surface has one;
-  /// true = handled (the local clone path must not run).
-  Future<bool> _resetViaRelay(AgentService service) async {
-    final relayReset = service.newSessionAction;
-    if (relayReset == null) return false;
-    await relayReset();
-    return true;
-  }
-
-  /// New session: asks which folder it belongs to first — the current
-  /// folder (the active mount), a freshly picked Files folder, or a named
-  /// folder inside the Personal sandbox. Null = aborted, no session.
-  Future<({String? sandboxName, String? sessionName})?> _pickNewSessionFolder(
-    AgentService service,
-  ) async {
-    final selection = await showDialog<_NewSessionFolderSelection>(
-      context: context,
-      builder: (_) => _NewSessionFolderDialog(mountedPath: _mountedPath),
-    );
-    if (selection == null || !mounted) return null;
-    final sessionName = selection.sessionName;
-    switch (selection.action) {
-      case _NewSessionFolderAction.current:
-        return (sandboxName: null, sessionName: sessionName);
-      case _NewSessionFolderAction.choose:
-        return await _applyPickedMount(service)
-            ? (sandboxName: null, sessionName: sessionName)
-            : null;
-      case _NewSessionFolderAction.sandbox:
-        final name = await _askNewSandboxFolderName();
-        return name == null
-            ? null
-            : (sandboxName: name, sessionName: sessionName);
-    }
-  }
-
-  Future<String?> _askNewSandboxFolderName() => showDialog<String>(
-    context: context,
-    builder: (_) => const _NewSandboxFolderDialog(),
-  );
-
-  /// The native Files/macOS folder picker: applies the picked mount to the
-  /// whole app (like the info dialog's change button); false = cancelled.
-  Future<bool> _applyPickedMount(AgentService service) async {
-    final l10n = context.l10n;
-    final String? picked;
-    try {
-      picked = await pickAndApplyProjectMount(
-        env: service.env,
-        onApplied: () => service.refreshProjectMountPrompt(),
-        onAccessDenied: () {
-          if (mounted) {
-            showFahErrorSnack(context, l10n.filesFolderAccessDenied);
-          }
-        },
-      );
-    } on Object catch (e) {
-      _showMountPickerError(l10n, e);
-      return false;
-    }
-    return picked != null;
-  }
-
-  /// The mount picker's failure snack (picker channel unavailable etc.)
-  /// — only while the shell lives (gh-1848 split).
-  void _showMountPickerError(AppLocalizations l10n, Object error) {
-    if (mounted) {
-      showFahErrorSnack(context, l10n.filesFolderPickerError(error.toString()));
-    }
-  }
-
   /// The Fa brand mark's long-press (#864): mint one new session straight
   /// from the active config — no folder dialog (the owner ruling is
   /// long-press = new; the sidebar's explicit flow keeps its dialog).
@@ -1949,137 +1485,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
   /// is not internally serialized, so a rapid second long-press inside the
   /// clone window would double-mint (ticket E3).
   bool _mintingFromBrand = false;
-
-  Future<void> _mintSessionFromBrand() async {
-    if (_mintingFromBrand) return;
-    _mintingFromBrand = true;
-    try {
-      final target = _newSessionTarget;
-      if (target == null) return;
-      if (await _resetViaRelay(target.service)) return;
-      // Fire-and-forget: the ack is flow control for nobody.
-      unawaited(HapticFeedback.mediumImpact());
-      await _createSessionInChosenFolder(target.service, target.config);
-    } on Object catch (error) {
-      // The long-press fires through unawaited(...) — a raw clone or
-      // initialize failure would surface as an unhandled zone error with
-      // zero user feedback (review #1144 follow-up). Log + snack; the
-      // active session stays untouched.
-      AppLog.i('sessions', 'Fa-brand mint failed: $error');
-      if (mounted) {
-        showFahErrorSnack(context, context.l10n.sessionMintFailed);
-      }
-    } finally {
-      _mintingFromBrand = false;
-    }
-  }
-
-  Future<void> _openNarrowLiveSession(String sessionId) async {
-    await _openLiveSession(sessionId);
-    if (mounted) await _pushNarrowChat();
-  }
-
-  Future<void> _openNarrowPersistedSession(SessionMetadata metadata) async {
-    await _openPersistedSession(metadata);
-    if (!mounted) return;
-    if (widget.manager.active?.id == metadata.id ||
-        _pendingOpenId == metadata.id) {
-      await _pushNarrowChat();
-    }
-  }
-
-  /// The parent session id when the ACTIVE session is a persisted
-  /// subagent, else null (subagent sessions owner pass). The persisted
-  /// listing is the SAME source the chat projection derives `parentId`
-  /// from, so the close flow and the projection always agree.
-  String? get _activeSubagentParentId {
-    final activeId = widget.manager.active?.id;
-    if (activeId == null) return null;
-    final metadata = _persistedSessions
-        .where((session) => session.id == activeId)
-        .firstOrNull;
-    if (metadata == null || !isSubagentSession(metadata)) return null;
-    return subagentParentId(metadata);
-  }
-
-  /// The subagent chat's close (the narrow chat route's back): return to
-  /// the PARENT session's chat — the active session switches in place and
-  /// the still-open chat route rebuilds with the parent's transcript. A
-  /// parent that is no longer openable (absent/ghost) leaves the pop to
-  /// behave normally.
-  Future<void> _revealSubagentParent() async {
-    final parentId = _activeSubagentParentId;
-    if (parentId == null) return;
-    final live = widget.manager.sessions
-        .where((session) => session.id == parentId)
-        .firstOrNull;
-    if (live != null) {
-      await _openLiveSession(parentId);
-      return;
-    }
-    final persisted = _persistedSessions
-        .where((session) => session.id == parentId)
-        .firstOrNull;
-    if (persisted != null) {
-      await _openPersistedSession(persisted);
-    }
-  }
-
-  Future<void> _pushNarrowChat() async {
-    final service = widget.manager.active?.service;
-    if ((service == null && _activeNetworkEntry == null) ||
-        _narrowChatRouteVisible) {
-      return;
-    }
-    _narrowChatRouteVisible = true;
-    final route = MaterialPageRoute<void>(
-      builder: (routeContext) => service == null
-          ? _buildChatArea(
-              FahColors.of(routeContext),
-              narrowRoute: true,
-              // The chat's MediaQuery override resolves from the ROUTE's
-              // context so keyboard-inset changes rebuild it (iOS resize).
-              narrowChatContext: routeContext,
-            )
-          : ListenableBuilder(
-              // The route tracks the MANAGER too: an active-session switch
-              // under an open route (the subagent chips, or the subagent
-              // close returning to its parent) must rebuild the chat area
-              // around the new active session — the captured service alone
-              // never notifies on a switch.
-              listenable: Listenable.merge([service, widget.manager]),
-              builder: (routeContext, _) {
-                // The subagent chat's back is intercepted INSIDE the
-                // rebuild: the predicate re-evaluates on every manager
-                // notification (active-session switches), so once the
-                // parent takes over, back pops normally.
-                final interceptBack = _activeSubagentParentId != null;
-                return PopScope(
-                  canPop: !interceptBack,
-                  onPopInvokedWithResult: (didPop, result) {
-                    if (didPop) return;
-                    unawaited(_revealSubagentParent());
-                  },
-                  child: _buildChatArea(
-                    FahColors.of(routeContext),
-                    narrowRoute: true,
-                    // The chat's MediaQuery override resolves from the
-                    // ROUTE's context so keyboard-inset changes rebuild it
-                    // (iOS resize).
-                    narrowChatContext: routeContext,
-                  ),
-                );
-              },
-            ),
-    );
-    _narrowChatRoute = route;
-    try {
-      await Navigator.of(context).push(route);
-    } finally {
-      _narrowChatRouteVisible = false;
-      if (identical(_narrowChatRoute, route)) _narrowChatRoute = null;
-    }
-  }
 
   /// A tap on an already-live sidebar row. Hosted surfaces re-dispatch
   /// through the relay (the local slot holds only the boot attach — a
@@ -2168,256 +1573,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
     }
   }
 
-  /// The open fallback when the service holds no clonable config.
-  AgentConfig _fallbackCloneConfig(AgentService service) => AgentConfig(
-    providerKind: service.providerKind,
-    modelId: service.modelId,
-    baseUrl: '',
-    apiKey: '',
-  );
-
-  void _showSessionTooLarge(SessionMetadata metadata) {
-    if (!mounted) return;
-    final sizeMb = (metadata.sizeBytes ?? 0) / (1024 * 1024);
-    showFahErrorSnack(
-      context,
-      context.l10n.sessionTooLargeTitle(sizeMb.toStringAsFixed(0)),
-    );
-  }
-
-  /// The wide shell's attach surface (#2138, contract pt 4): a
-  /// live-lease open lands in the attached view — the transcript follows
-  /// the JSONL 1:1 and the composer hands the message to the owner's
-  /// mailbox — and a banner names the owner (host + pid). Zero bytes are
-  /// ever written to the session file.
-  Future<void> _openAttachedSession(
-    SessionMetadata metadata,
-    SessionDrivenElsewhereException error,
-  ) async {
-    debugPrint(
-      '[fah][shell] ${metadata.id} driven elsewhere '
-      '(${error.ownerLabel}, pid ${error.lease.pid}) — attaching',
-    );
-    if (!mounted) return;
-    final manager = widget.manager;
-    final (root, slug) = sessionRootAndSlugForPath(
-      defaultRoot: manager.sessionsRoot,
-      sessionPath: metadata.path,
-      fallbackCwd: metadata.cwd,
-    );
-    final transport = fileAttachTransport(
-      env: manager.env,
-      sessionsRoot: root,
-      cwdSlug: slug,
-      resolvePath: (_) async => metadata.path,
-    );
-    final controller = AttachedSessionController(
-      sessionId: metadata.id,
-      title: widget.sessionNamesStore?.titleFor(metadata.id) ?? metadata.id,
-      transport: transport,
-    );
-    try {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => AttachedSessionScreen(
-            controller: controller,
-            ownerLease: error.lease,
-          ),
-        ),
-      );
-    } finally {
-      // Success AND failure: a throw out of push must not leak the
-      // transcript poller or the controller's subscription.
-      controller.dispose();
-      await transport.dispose();
-    }
-  }
-
-  void _showLeaseRefused(SessionMetadata metadata, LeaseRefusedException e) {
-    debugPrint('[fah][shell] ${metadata.id} lease refused: $e');
-    if (!mounted) return;
-    showFahErrorSnack(context, context.l10n.leaseUnverified);
-  }
-
-  /// Session info dialog: the active session's name (renameable — same
-  /// model flow the settings "Default chat model" row uses) — see
-  /// [openQuickModelPicker].
-  Future<void> _openModelPicker(FlutterManagedSession session) async {
-    final registry = widget.registry;
-    if (registry == null) return;
-    await openQuickModelPicker(
-      context,
-      service: session.service,
-      registry: registry,
-      lastConnectionStore: widget.lastConnectionStore,
-    );
-  }
-
-  /// Session info dialog: the active session's name (renameable — same
-  /// store the CLI's rename writes), its folder (read-only display: the
-  /// folder is chosen at session creation, not switchable here), the
-  /// restrict-access toggle, and the cross-instance mailbox address.
-  Future<void> _openSessionInfoDialog() async {
-    final service = widget.manager.active?.service;
-    if (service == null) return;
-    final sessionId = service.currentSessionId;
-    final names = widget.sessionNamesStore ?? _namesStore;
-    await showDialog<void>(
-      context: context,
-      builder: (_) => _SessionInfoDialogControllerScope(
-        initialText: sessionId == null ? '' : names?.titleFor(sessionId) ?? '',
-        builder: (dialogContext, nameController) => _sessionInfoDialog(
-          dialogContext,
-          service,
-          sessionId,
-          names,
-          nameController,
-        ),
-      ),
-    );
-  }
-
-  /// The session info dialog: the active session's name (renameable —
-  /// same store the CLI's rename writes), its folder (read-only display:
-  /// the folder is chosen at session creation, not switchable here), the
-  /// restrict-access toggle, and the cross-instance mailbox address.
-  Widget _sessionInfoDialog(
-    BuildContext dialogContext,
-    AgentService service,
-    String? sessionId,
-    SessionNamesStore? names,
-    TextEditingController nameController,
-  ) => AlertDialog(
-    title: Text(dialogContext.l10n.workspaceDialogTitle),
-    content: _sessionInfoContent(
-      dialogContext,
-      service,
-      sessionId,
-      names,
-      nameController,
-    ),
-    actions: _sessionInfoActions(
-      dialogContext,
-      service,
-      sessionId,
-      names,
-      nameController,
-    ),
-  );
-
-  Widget _sessionInfoContent(
-    BuildContext dialogContext,
-    AgentService service,
-    String? sessionId,
-    SessionNamesStore? names,
-    TextEditingController nameController,
-  ) {
-    final l10n = dialogContext.l10n;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        // Session name (rename): the same store the CLI's rename
-        // writes, so a title set here shows in `fa --resume` too.
-        if (sessionId != null && names != null)
-          ..._sessionInfoNameSection(l10n, names, sessionId, nameController),
-        ..._sessionInfoFolderSections(dialogContext, service, l10n),
-        // Cross-instance messaging address — other instances of Fa
-        // (the CLI, a phone, another Mac window) can deliver an
-        // `agent_message` to this exact session by addressing
-        // `<sessionId>/main` over the shared messaging root.
-        const SizedBox(height: 16),
-        const Divider(height: 1),
-        const SizedBox(height: 12),
-        Text(
-          l10n.workspaceDialogMailbox,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          _mailboxAddress(service),
-          style: Theme.of(dialogContext).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          l10n.workspaceDialogMailboxHint,
-          style: Theme.of(dialogContext).textTheme.bodySmall,
-        ),
-      ],
-    );
-  }
-
-  List<Widget> _sessionInfoNameSection(
-    AppLocalizations l10n,
-    SessionNamesStore names,
-    String sessionId,
-    TextEditingController nameController,
-  ) => [
-    Text(
-      l10n.sessionInfoNameLabel,
-      style: const TextStyle(fontWeight: FontWeight.w600),
-    ),
-    const SizedBox(height: 4),
-    TextField(
-      controller: nameController,
-      decoration: InputDecoration(
-        hintText: l10n.sidebarRenameHint,
-        isDense: true,
-      ),
-      onSubmitted: (value) => _saveSessionName(names, sessionId, value),
-    ),
-    const SizedBox(height: 12),
-  ];
-
-  /// The current-folder label plus, when the session has one, its host
-  /// path and the restrict-tools toggle.
-  List<Widget> _sessionInfoFolderSections(
-    BuildContext dialogContext,
-    AgentService service,
-    AppLocalizations l10n,
-  ) {
-    final sessionFolder = service.currentSessionCwd;
-    return [
-      Text(
-        l10n.workspaceDialogCurrentFolder,
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 4),
-      Text(
-        _sessionHasFolder && sessionFolder != null
-            ? p.basename(sessionFolder)
-            : l10n.workspaceDialogPersonal,
-        style: Theme.of(dialogContext).textTheme.bodyMedium,
-      ),
-      if (_sessionHasFolder && sessionFolder != null)
-        ..._sessionInfoFolderDetails(
-          dialogContext,
-          service,
-          l10n,
-          sessionFolder,
-        ),
-    ];
-  }
-
-  List<Widget> _sessionInfoFolderDetails(
-    BuildContext dialogContext,
-    AgentService service,
-    AppLocalizations l10n,
-    String sessionFolder,
-  ) => [
-    const SizedBox(height: 2),
-    Text(
-      l10n.workspaceDialogHostPath,
-      style: Theme.of(dialogContext).textTheme.bodySmall,
-    ),
-    const SizedBox(height: 2),
-    Text(sessionFolder, style: Theme.of(dialogContext).textTheme.bodySmall),
-    const SizedBox(height: 8),
-    // 'Restrict tools to this folder' — gates read/write/bash
-    // outside the session's folder root.
-    _sessionInfoRestrictTile(dialogContext, service, l10n),
-  ];
-
   Widget _sessionInfoRestrictTile(
     BuildContext dialogContext,
     AgentService service,
@@ -2459,37 +1614,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
     },
   );
 
-  List<Widget> _sessionInfoActions(
-    BuildContext dialogContext,
-    AgentService service,
-    String? sessionId,
-    SessionNamesStore? names,
-    TextEditingController nameController,
-  ) {
-    final l10n = dialogContext.l10n;
-    return [
-      if (sessionId != null && names != null)
-        TextButton(
-          onPressed: () =>
-              _saveSessionName(names, sessionId, nameController.text),
-          child: Text(l10n.settingsSaveButton),
-        ),
-      TextButton(
-        onPressed: () async {
-          final address = _mailboxAddress(service);
-          await Clipboard.setData(ClipboardData(text: address));
-          if (!dialogContext.mounted) return;
-          showFahSnack(dialogContext, l10n.workspaceDialogMailboxCopied);
-        },
-        child: Text(l10n.workspaceDialogMailboxCopy),
-      ),
-      TextButton(
-        onPressed: () => Navigator.pop(dialogContext),
-        child: Text(l10n.workspaceDialogClose),
-      ),
-    ];
-  }
-
   /// Saves the session title from the info dialog (empty clears → the
   /// derived title), writing through the shared names store.
   Future<void> _saveSessionName(
@@ -2499,17 +1623,6 @@ class _WideLayoutShellState extends State<WideLayoutShell>
   ) async {
     await names.rename(sessionId, value.trim().isEmpty ? null : value.trim());
     if (mounted) setState(() {});
-  }
-
-  Future<void> _openModelSettings(AgentService service) async {
-    await pushFaPage<void>(
-      context,
-      ModelsSettingsPage(
-        service: service,
-        registry: widget.registry,
-        lastConnectionStore: widget.lastConnectionStore,
-      ),
-    );
   }
 
   /// Distinct chat folders, most recently active first (max 6) — the
