@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-29T06:26:20.506Z",
+  "ticketKey": "gh-2500",
+  "headSha": "b3c90d6f2956d6333c1467797b7e193850de87dd",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:0d5c464aa4561c56",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:feb2a6bed0e2e3f0",
+      "size": 10692
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:0970121d436092fd",
+      "size": 4811
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:3abffeb452e71f17",
+      "size": 2530
+    },
+    "request.md": {
+      "hash": "fnv1a64:2306c8fcba118cfa",
+      "size": 5506
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:92f2122adfb88900",
+      "size": 804
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:eaf76223c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:e4b9c8f9e5f08d57",
+      "size": 5593
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:2306c8fcba118cfa",
+      "size": 5506
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc69LiBV",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/sweep_stale_drafts.sh:426",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the vessel gate classifies any non-empty provenance conclusion — a `success` publish point is swept as silent hygiene instead of staying a finding**\n\n`scripts/sweep_stale_drafts.sh:426` treats *any* non-empty `$prov_conclusion` as a diagnosable never-recovered vessel:\n\n```bash\nif [ -n \"$prov_conclusion\" ]; then\n  if [ \"$prov_conclusion\" = \"skipped\" ]; then ...\n  else\n    reason=\"its publish point was rerunnable (${prov_conclusion} release-provenance) but the rerun --failed recovery vessel (gh-1899) was never recovered ...\"\n```\n\nThis PR's own documentation enumerates exactly the diagnosable set — `docs/ci.md:334-335` (added in this PR): \"diagnosable (`skipped` = unreachable, `failure`/`cancelled` = rerunnable-but-never-recovered)\". A `success` conclusion belongs to neither arm: it means the publish point **ran** and a staged draft still rotted — an anomaly (\"why does a draft exist when its publish point succeeded?\"), i.e. precisely the \"an incomplete diagnosis must never reclassify\" case the header comment (lines 66-68) and the fail-safe doctrine declare finding-only. Today that state is deleted and reported as routine hygiene with factually inverted prose (\"rerunnable (**success** release-provenance) ... never recovered\"), instead of the bot-bucket finding that names the train and says \"Rerun the train\".\n\nThe gh-2372 twin pre-check absorbs the common publish-succeeded leftovers (published release exists → twin), but the residual — published release absent (deleted release, edited-away twin, `--draft=false` flip raced) — is exactly when eyes are needed, and it is now swept silently. Reachability is narrow, which is why the residual must remain a finding rather than be absorbed; deletion timing is unchanged, so this is an accounting regression (lost finding + wrong prose), not data loss — hence IMPORTANT, not BLOCKING.\n\nFix is one line — whitelist the documented conclusions, fall through otherwise:\n\n```bash\ncase \"$prov_conclusion\" in\n  skipped|failure|cancelled)\n    ...existing vessel-reclaim accounting...\n    continue ;;\nesac # anything else: fall through to the bot-bucket finding\n```\n\nAnd pin both edges the current tests miss:\n- a prov=`success` fixture asserts the finding semantics (`run.body` notNull, \"Rerun the train\");\n- a prov=`cancelled` **job** fixture asserts the reclaim — the twin-vessel test's title claims that arm (\"failure AND cancelled provenance conclusions are the same class\") but its fixture only exercises prov=`failure`; the `cancelled` there is the *run* conclusion."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc69LiB0",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/sweep_stale_drafts.sh:396",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the new comments state the opposite of the code for the in-flight-owner fail-safe**\n\nBoth new comment blocks claim an in-flight owner run **keeps** the stale draft:\n\n- header block, `scripts/sweep_stale_drafts.sh:64-66`: \"an in-flight owner run or a queued/in-flight train on the tag KEEPS the stale draft\"\n- branch comment, lines 394-397: \"an in-flight owner run or a queued/in-flight train on the tag keeps the draft\"\n\nThe code does the opposite for the owner run: `owner_status != \"completed\"` falls through all three gates to the unchanged bot-bucket path at line 444 — `gh api -X DELETE` **plus a finding**. Only the train-in-flight arm keeps the draft (line 412). The PR description and `docs/ci.md:343-346` both agree with the code (\"unmarked drafts, an in-flight owner run, ... keep the existing bot-bucket finding semantics\") — only these two shell comments are inverted, and on a keep/delete fail-safe decision the next maintainer will trust the comment over the docs.\n\nSuggested wording: \"an in-flight owner run keeps the FINDING (delete + file — unchanged from the old bot bucket, the draft may be mid-upload from a hung run); a queued/in-flight train on the tag keeps the draft (a rerun --failed may be actively using the vessel)\".\n\nNote this path has no test either; the gh-2318 group pins only its fresh-bucket analog (owner in-flight → kept untouched). A cheap fixture (run-status `{\"status\":\"in_progress\"}` on a stale marker draft → `run.body` notNull, delete issued) would pin the finding semantics you documented."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:d74dd0d3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the vessel gate classifies any non-empty provenance conclusion — a `success` publish point is swept as silent hygiene instead of staying a finding**\n\n`scripts/sweep_stale_drafts.sh:426` treats *any* non-empty `$prov_conclusion` as a diagnosable never-recovered vessel:\n\n```bash\nif [ -n \"$prov_conclusion\" ]; then\n  if [ \"$prov_conclusion\" = \"skipped\" ]; then ...\n  else\n    reason=\"its publish point was rerunnable (${prov_conclusion} release-provenance) but the rerun --failed recovery vessel (gh-1899) was never recovered ...\"\n```\n\nThis PR's own documentation enumerates exactly the diagnosable set — `docs/ci.md:334-335` (added in this PR): \"diagnosable (`skipped` = unreachable, `failure`/`cancelled` = rerunnable-but-never-recovered)\". A `success` conclusion belongs to neither arm: it means the publish point **ran** and a staged draft still rotted — an anomaly (\"why does a draft exist when its publish point succeeded?\"), i.e. precisely the \"an incomplete diagnosis must never reclassify\" case the header comment (lines 66-68) and the fail-safe doctrine declare finding-only. Today that state is deleted and reported as routine hygiene with factually inverted prose (\"rerunnable (**success** release-provenance) ... never recovered\"), instead of the bot-bucket finding that names the train and says \"Rerun the train\".\n\nThe gh-2372 twin pre-check absorbs the common publish-succeeded leftovers (published release exists → twin), but the residual — published release absent (deleted release, edited-away twin, `--draft=false` flip raced) — is exactly when eyes are needed, and it is now swept silently. Reachability is narrow, which is why the residual must remain a finding rather than be absorbed; deletion timing is unchanged, so this is an accounting regression (lost finding + wrong prose), not data loss — hence IMPORTANT, not BLOCKING.\n\nFix is one line — whitelist the documented conclusions, fall through otherwise:\n\n```bash\ncase \"$prov_conclusion\" in\n  skipped|failure|cancelled)\n    ...existing vessel-reclaim accounting...\n    continue ;;\nesac # anything else: fall through to the bot-bucket finding\n```\n\nAnd pin both edges the current tests miss:\n- a prov=`success` fixture asserts the finding semantics (`run.body` notNull, \"Rerun the train\");\n- a prov=`cancelled` **job** fixture asserts the reclaim — the twin-vessel test's title claims that arm (\"failure AND cancelled provenance conclusions are the same class\") but its fixture only exercises prov=`failure`; the `cancelled` there is the *run* conclusion."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:05f4960e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the new comments state the opposite of the code for the in-flight-owner fail-safe**\n\nBoth new comment blocks claim an in-flight owner run **keeps** the stale draft:\n\n- header block, `scripts/sweep_stale_drafts.sh:64-66`: \"an in-flight owner run or a queued/in-flight train on the tag KEEPS the stale draft\"\n- branch comment, lines 394-397: \"an in-flight owner run or a queued/in-flight train on the tag keeps the draft\"\n\nThe code does the opposite for the owner run: `owner_status != \"completed\"` falls through all three gates to the unchanged bot-bucket path at line 444 — `gh api -X DELETE` **plus a finding**. Only the train-in-flight arm keeps the draft (line 412). The PR description and `docs/ci.md:343-346` both agree with the code (\"unmarked drafts, an in-flight owner run, ... keep the existing bot-bucket finding semantics\") — only these two shell comments are inverted, and on a keep/delete fail-safe decision the next maintainer will trust the comment over the docs.\n\nSuggested wording: \"an in-flight owner run keeps the FINDING (delete + file — unchanged from the old bot bucket, the draft may be mid-upload from a hung run); a queued/in-flight train on the tag keeps the draft (a rerun --failed may be actively using the vessel)\".\n\nNote this path has no test either; the gh-2318 group pins only its fresh-bucket analog (owner in-flight → kept untouched). A cheap fixture (run-status `{\"status\":\"in_progress\"}` on a stale marker draft → `run.body` notNull, delete issued) would pin the finding semantics you documented."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-29:2e9b4f33",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-250 vessel lifecycle is structurally right — deletion timing unchanged, hygiene accounting correct, auto-close covered by tests — but the vessel gate accepts any non-empty provenance conclusion instead of the documented `skipped`/`failure`/`cancelled` set, so a `success` publish point gets swept as silent hygiene with inverted prose instead of staying a finding. Two new comments also invert the in-flight-owner fail-safe.\n\n**Key Issues**:\n1. ⚠️ `scripts/sweep_stale_drafts.sh:426` — prov-conclusion gate not whitelisted; contradicts `docs/ci.md:334-335` added in this same PR (details in comment thread)\n2. 💡 `scripts/sweep_stale_drafts.sh:396` (also :64) — comments say an in-flight owner run keeps the draft; the code deletes + files (details in comment thread)\n\n**Next Steps**:\n1. Whitelist `skipped|failure|cancelled` at the gate; every other conclusion falls through to the bot-bucket finding\n2. Pin the two untested edges: prov=`success` → finding; prov=`cancelled` job → reclaim\n3. Correct the two fail-safe comments (in-flight owner = finding, not keep)\n\n**Ranked digest** (no threads):\n- `scripts/sweep_stale_drafts.sh:402,410,482` — fall-through re-runs `train_diagnosis`: up to 5 gh API calls per stale marked draft (acceptable for a daily sweep; memoizing the diag would halve it)\n- `scripts/sweep_stale_drafts.sh:557,621` — `failed_trains` doesn't count vessel-train entries, so \"Failed tag trains named above: N\" undercounts when the vessel section names trains; `rv_kept` vessels also don't appear in the auto-close note (summary/stdout only)\n- PR description claims \"reclaim 13\" tests; `test/release_stale_draft_reclaim_test.dart` runs 12 (5 gh-250 + 7 gh-2318)\n- Twin-vessel test title claims \"failure AND cancelled provenance conclusions are the same class\" but only prov=`failure` is exercised"
+    }
+  ]
+}
