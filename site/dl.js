@@ -84,9 +84,12 @@
     return m ? 'v' + m[1] : '';
   }
 
-  function readCache(arch) {
+  // The cache helpers are key-parameterized: macOS uses per-arch keys
+  // ('fa-dl-macos-' + arch), Windows uses one key ('fa-dl-windows') —
+  // one copy of the guarded TTL logic for every wiring.
+  function readCache(key) {
     try {
-      var hit = JSON.parse(localStorage.getItem('fa-dl-macos-' + arch) || 'null');
+      var hit = JSON.parse(localStorage.getItem(key) || 'null');
       // typeof guard: a corrupted entry with a non-numeric ts must never
       // stick forever (NaN comparisons are always false).
       if (!hit || !hit.url || typeof hit.ts !== 'number' ||
@@ -99,29 +102,10 @@
     }
   }
 
-  function writeCache(arch, hit) {
+  function writeCache(key, hit) {
     try {
-      localStorage.setItem('fa-dl-macos-' + arch, JSON.stringify(hit));
+      localStorage.setItem(key, JSON.stringify(hit));
     } catch (_) { /* private mode — every view resolves live */ }
-  }
-
-  function readWindowsCache() {
-    try {
-      var hit = JSON.parse(localStorage.getItem('fa-dl-windows') || 'null');
-      if (!hit || !hit.url || typeof hit.ts !== 'number' ||
-          Date.now() - hit.ts > TTL_MS) {
-        return null;
-      }
-      return hit;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  function writeWindowsCache(hit) {
-    try {
-      localStorage.setItem('fa-dl-windows', JSON.stringify(hit));
-    } catch (_) { /* private mode - every view resolves live */ }
   }
 
   // Newest release that carries any no-sandbox DMG, with per-arch download
@@ -172,13 +156,13 @@
     if (!btn && !redirect) return;
 
     var arch = archHint();
-    var cached = readCache(arch);
+    var cached = readCache('fa-dl-macos-' + arch);
     var live = cached
       ? Promise.resolve(cached)
       : fetchResolution().then(function (res) {
           if (res) {
             res.ts = Date.now();
-            writeCache(arch, res);
+            writeCache('fa-dl-macos-' + arch, res);
           }
           return res;
         });
@@ -247,13 +231,13 @@
     var redirect = document.querySelector('[data-fa-dl="windows"]');
     if (!btn && !redirect) return;
 
-    var cached = readWindowsCache();
+    var cached = readCache('fa-dl-windows');
     var live = cached
       ? Promise.resolve(cached)
       : fetchWindowsResolution().then(function (res) {
           if (res) {
             res.ts = Date.now();
-            writeWindowsCache(res);
+            writeCache('fa-dl-windows', res);
           }
           return res;
         });

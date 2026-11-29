@@ -47,19 +47,18 @@ void main() {
         isNot(contains('[macOS app]($repo/releases/latest)')),
         reason: 'the old releases-page detour must be gone',
       );
-    expect(
-      readme,
-      contains('[Windows app](https://fa1.dev/dl/windows/)'),
-      reason:
-          'the README Windows-app link must use the /dl/windows/ '
-          'redirect (one resolver behavior on both surfaces)',
-    );
-    expect(
-      readme,
-      isNot(contains('[Windows app]($repo/releases/latest)')),
-      reason: 'the app link never ships as a releases-page detour',
-    );
-
+      expect(
+        readme,
+        contains('[Windows app](https://fa1.dev/dl/windows/)'),
+        reason:
+            'the README Windows-app link must use the /dl/windows/ '
+            'redirect (one resolver behavior on both surfaces)',
+      );
+      expect(
+        readme,
+        isNot(contains('[Windows app]($repo/releases/latest)')),
+        reason: 'the app link never ships as a releases-page detour',
+      );
     },
   );
 
@@ -91,21 +90,20 @@ void main() {
         index,
         contains('id="macos-dl-sub"'),
         reason: 'the subtitle element the resolver fills must exist',
-    );
-    expect(
-      RegExp(
-        'id="windows-app-download"[^>]*href="$repo/releases/latest"',
-      ).hasMatch(index),
-      isTrue,
-      reason:
-          'the windows app button keeps a guaranteed-resolvable fallback '
-          'href (gh-2194 doctrine: daily-leg assets ride the release page)',
-    );
-    expect(
-      index,
-      contains('id="windows-app-dl-sub"'),
-      reason: 'the subtitle element the windows resolver fills must exist',
-
+      );
+      expect(
+        RegExp(
+          'id="windows-app-download"[^>]*href="$repo/releases/latest"',
+        ).hasMatch(index),
+        isTrue,
+        reason:
+            'the windows app button keeps a guaranteed-resolvable fallback '
+            'href (gh-2194 doctrine: daily-leg assets ride the release page)',
+      );
+      expect(
+        index,
+        contains('id="windows-app-dl-sub"'),
+        reason: 'the subtitle element the windows resolver fills must exist',
       );
     },
   );
@@ -248,29 +246,28 @@ void main() {
       // Arch is a hint only — the other arch's link renders beside the
       // default (gh-2209 border case).
       expect(js, contains('archHint'));
-    // gh-2502: the windows-app wiring shares the SAME bounded fetch and
-    // doctrine - stable name preferred over the versioned twin.
-    expect(
-      js,
-      contains('/^fa-app-windows-x64\\.zip\$/i'),
-      reason: 'windows stable-name matcher',
-    );
-    expect(
-      js,
-      contains('/^fa-app-windows-x64-.+\\.zip\$/i'),
-      reason: 'windows versioned-twin matcher',
-    );
-    expect(
-      js,
-      contains("'fa-dl-windows'"),
-      reason: 'windows cache key under the shared TTL discipline',
-    );
-    expect(
-      js,
-      contains('releasesList()'),
-      reason: 'both wirings consume one shared list-releases GET',
-    );
-
+      // gh-2502: the windows-app wiring shares the SAME bounded fetch and
+      // doctrine - stable name preferred over the versioned twin.
+      expect(
+        js,
+        contains('/^fa-app-windows-x64\\.zip\$/i'),
+        reason: 'windows stable-name matcher',
+      );
+      expect(
+        js,
+        contains('/^fa-app-windows-x64-.+\\.zip\$/i'),
+        reason: 'windows versioned-twin matcher',
+      );
+      expect(
+        js,
+        contains("'fa-dl-windows'"),
+        reason: 'windows cache key under the shared TTL discipline',
+      );
+      expect(
+        js,
+        contains('releasesList()'),
+        reason: 'both wirings consume one shared list-releases GET',
+      );
     },
   );
 
