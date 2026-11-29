@@ -308,10 +308,26 @@ sealed class ContentBlock {
       'image' => ImageContent.fromJson(json),
       'audio' => AudioContent.fromJson(json),
       'video' => VideoContent.fromJson(json),
+      // Session imageRef blocks (issue #2509) decode to an ImageContent
+      // carrying a `session-image://<sha>` data URI; the session loaders
+      // hydrate those from the blob registry, and the request build
+      // degrades an unresolved URI to an unavailable note — the URI never
+      // rides as payload bytes.
+      'imageRef' => ImageContent(
+        data: imageRefDataUri(json['sha'] as String? ?? ''),
+        mimeType: json['mimeType'] as String? ?? '',
+      ),
       _ => throw FormatException('Unknown content block type: ${json['type']}'),
     };
   }
 }
+
+/// The `session-image://` data-URI scheme an externalized image block
+/// decodes to until the session loaders hydrate it (issue #2509).
+const String imageRefUriScheme = 'session-image://';
+
+/// The data URI carrying an externalized image's content-address [sha].
+String imageRefDataUri(String sha) => '$imageRefUriScheme$sha';
 
 /// Plain text produced by the model.
 ///

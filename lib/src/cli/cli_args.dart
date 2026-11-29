@@ -1662,10 +1662,11 @@ const String _sessionUsage =
     'usage: fa session list [--json] [--flat]\n'
     '       fa session repair <sessionId|path> [--dry-run]'
     '\n'
+    '       fa session slim <sessionId|path> [--dry-run]\n'
     '       fa session info [<sessionId>] [--json]\n'
     '       fa session clean [--dry-run]';
 
-const Set<String> sessionVerbs = {'list', 'repair', 'clean', 'info'};
+const Set<String> sessionVerbs = {'list', 'repair', 'clean', 'info', 'slim'};
 
 CliArgsResult _parseSessionArgs(List<String> args) {
   if (args.contains('--help') || args.contains('-h')) {
@@ -1685,9 +1686,9 @@ CliArgsResult _parseSessionArgs(List<String> args) {
     verb,
     args,
   );
-  if (verb == 'repair' && repairTarget == null) {
+  if ((verb == 'repair' || verb == 'slim') && repairTarget == null) {
     throw CliArgsException(
-      'session repair needs a session id or a .jsonl path\n$_sessionUsage',
+      'session $verb needs a session id or a .jsonl path\n$_sessionUsage',
     );
   }
   return CliArgs(
@@ -1701,12 +1702,12 @@ CliArgsResult _parseSessionArgs(List<String> args) {
   );
 }
 
-/// Whether [arg] is the positional target of `fa session repair` or
-/// `fa session info` (the optional session id): the first non-flag
-/// operand (a later one stays a usage error). Split out of
-/// [_parseSessionVerbArgs] to keep it under the CRAP ratchet.
+/// Whether [arg] is the positional target of `fa session repair`,
+/// `fa session slim`, or `fa session info` (the optional session id):
+/// the first non-flag operand (a later one stays a usage error). Split
+/// out of [_parseSessionVerbArgs] to keep it under the CRAP ratchet.
 bool _isSessionRepairTarget(String verb, String arg, String? current) =>
-    (verb == 'repair' || verb == 'info') &&
+    (verb == 'repair' || verb == 'slim' || verb == 'info') &&
     current == null &&
     !arg.startsWith('-');
 
@@ -1727,7 +1728,8 @@ _parseSessionVerbArgs(String verb, List<String> args) {
         json = true;
       case '--flat' when verb == 'list':
         flat = true;
-      case '--dry-run' when verb == 'repair' || verb == 'clean':
+      case '--dry-run'
+          when verb == 'repair' || verb == 'clean' || verb == 'slim':
         dryRun = true;
       default:
         if (_isSessionRepairTarget(verb, args[i], repairTarget)) {

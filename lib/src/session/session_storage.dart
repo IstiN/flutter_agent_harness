@@ -18,6 +18,7 @@ import '../exceptions.dart';
 import '../session_io_retry.dart';
 import '../session_line_scanner.dart';
 import 'record_quarantine.dart';
+import 'session_images.dart';
 import 'session_io_health.dart';
 import 'session_record.dart';
 import 'uuid.dart';
@@ -949,6 +950,9 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
     phaseSw
       ..reset()
       ..start();
+    // Issue #2509: imageRef blocks hydrate from the registry beside the
+    // file so resident records carry the real bytes.
+    await hydrateSessionImageRecords(entries, fs: fs, filePath: filePath);
     // Rehydrate the LATEST giant custom per ledger type at full fidelity.
     for (final rawLine in latestGiantCustoms.values) {
       final full = parseSessionEntryLine(rawLine, filePath, 0);
@@ -1321,6 +1325,9 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
       rewriteMs += load.rewriteMs;
     }
     if (header == null) _invalidSession(filePath, 'missing session header');
+    // Issue #2509: imageRef blocks hydrate from the registry beside the
+    // file so resident records carry the real bytes.
+    await hydrateSessionImageRecords(entries, fs: fs, filePath: filePath);
     final (:leafId, healed: healedLeafEntries) = _resolveTrackedLeaf(entries);
     phaseSw
       ..reset()
@@ -1622,8 +1629,11 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
     // can never interleave their byte ranges mid-record.
     // Encode once: the same line feeds the rotation size math and the
     // append itself (records reach ~0.75 MB — two serializations per
-    // append, inside the file lock, was measurable).
-    final line = jsonEncode(record.toJson());
+    // append, inside the file lock, was measurable). Issue #2509: inline
+    // image payloads land in the registry beside the file first, so the
+    // line carries imageRef blocks (an inline fallback keeps persistence
+    // alive when registry IO fails).
+    final line = await encodeRecordLine(record, fs: _fs, filePath: _filePath);
     var chainMutated = false;
     await withSessionFileLock(
       _filePath,
