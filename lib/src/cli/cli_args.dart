@@ -1662,10 +1662,11 @@ const String _sessionUsage =
     'usage: fa session list [--json] [--flat]\n'
     '       fa session repair <sessionId|path> [--dry-run]'
     '\n'
+    '       fa session slim <sessionId|path> [--dry-run]\n'
     '       fa session info [<sessionId>] [--json]\n'
     '       fa session clean [--dry-run]';
 
-const Set<String> sessionVerbs = {'list', 'repair', 'clean', 'info'};
+const Set<String> sessionVerbs = {'list', 'repair', 'clean', 'info', 'slim'};
 
 CliArgsResult _parseSessionArgs(List<String> args) {
   if (args.contains('--help') || args.contains('-h')) {
@@ -1685,9 +1686,9 @@ CliArgsResult _parseSessionArgs(List<String> args) {
     verb,
     args,
   );
-  if (verb == 'repair' && repairTarget == null) {
+  if ((verb == 'repair' || verb == 'slim') && repairTarget == null) {
     throw CliArgsException(
-      'session repair needs a session id or a .jsonl path\n$_sessionUsage',
+      'session $verb needs a session id or a .jsonl path\n$_sessionUsage',
     );
   }
   return CliArgs(
@@ -1701,44 +1702,62 @@ CliArgsResult _parseSessionArgs(List<String> args) {
   );
 }
 
-/// Whether [arg] is the positional target of `fa session repair` or
-/// `fa session info` (the optional session id): the first non-flag
-/// operand (a later one stays a usage error). Split out of
-/// [_parseSessionVerbArgs] to keep it under the CRAP ratchet.
+/// Whether [arg] is the positional target of `fa session repair`,
+/// `fa session slim`, or `fa session info` (the optional session id):
+/// the first non-flag operand (a later one stays a usage error). Split
+/// out of [_parseSessionVerbArgs] to keep it under the CRAP ratchet.
 bool _isSessionRepairTarget(String verb, String arg, String? current) =>
-    (verb == 'repair' || verb == 'info') &&
+    (verb == 'repair' || verb == 'slim' || verb == 'info') &&
     current == null &&
     !arg.startsWith('-');
 
-/// The flags and operands after `fa session <verb>`: `--json`/`--flat`
-/// for `list`, `--json` and the optional session id for `info`,
-/// `--dry-run` and the single repair target for `repair`. Anything else
-/// is a usage error. Split out of [_parseSessionArgs] so each piece
-/// stays under the CRAP ratchet.
+/// The mutable flag bag of one `fa session <verb>` parse — the loop in
+/// [_parseSessionVerbArgs] fills it token by token.
+final class _SessionVerbFlags {
+  bool json = false;
+  bool flat = false;
+  bool dryRun = false;
+  String? repairTarget;
+}
+
 ({bool json, bool flat, bool dryRun, String? repairTarget})
 _parseSessionVerbArgs(String verb, List<String> args) {
-  var json = false;
-  var flat = false;
-  var dryRun = false;
-  String? repairTarget;
+  final flags = _SessionVerbFlags();
   for (var i = 1; i < args.length; i++) {
-    switch (args[i]) {
-      case '--json' when verb == 'list' || verb == 'info':
-        json = true;
-      case '--flat' when verb == 'list':
-        flat = true;
-      case '--dry-run' when verb == 'repair' || verb == 'clean':
-        dryRun = true;
-      default:
-        if (_isSessionRepairTarget(verb, args[i], repairTarget)) {
-          repairTarget = args[i];
-          continue;
-        }
-        throw CliArgsException('unknown argument: ${args[i]}\n$_sessionUsage');
-    }
+    _parseSessionVerbToken(verb, args[i], flags);
   }
-  return (json: json, flat: flat, dryRun: dryRun, repairTarget: repairTarget);
+  return (
+    json: flags.json,
+    flat: flags.flat,
+    dryRun: flags.dryRun,
+    repairTarget: flags.repairTarget,
+  );
 }
+
+/// One token of `fa session <verb>`: a recognized flag sets its slot,
+/// the positional operand fills the target (once), anything else is a
+/// usage error. Split out of [_parseSessionVerbArgs] to stay under the
+/// CRAP ratchet.
+void _parseSessionVerbToken(String verb, String arg, _SessionVerbFlags flags) {
+  if (_setSessionVerbFlag(verb, arg, flags)) return;
+  if (_isSessionRepairTarget(verb, arg, flags.repairTarget)) {
+    flags.repairTarget = arg;
+    return;
+  }
+  throw CliArgsException('unknown argument: $arg\n$_sessionUsage');
+}
+
+/// [arg] as a `fa session <verb>` flag: sets its slot and reports the
+/// match, or reports false for anything the verb does not flag. Split
+/// out of [_parseSessionVerbToken] to stay under the CRAP ratchet.
+bool _setSessionVerbFlag(String verb, String arg, _SessionVerbFlags flags) =>
+    switch (arg) {
+      '--json' when verb == 'list' || verb == 'info' => flags.json = true,
+      '--flat' when verb == 'list' => flags.flat = true,
+      '--dry-run' when verb == 'repair' || verb == 'clean' || verb == 'slim' =>
+        flags.dryRun = true,
+      _ => false,
+    };
 
 /// The `fa import` subcommand (issue #1562): cross-harness session import.
 ///

@@ -71,6 +71,73 @@ const int defaultMaxImageBytesPerRequest = 8 * 1024 * 1024;
 /// (compaction interplay / cap drops — never a dangling ref).
 const unavailableImageNote = '(image no longer available)';
 
+/// The text note replacing an unresolved `session-image://` ref (issue
+/// #2509): the registry blob beside the session file could not be read
+/// (missing, moved, unreadable, or a sha that is not a content address).
+/// Bounded for crafted/corrupt shas — the URI itself never rides as
+/// payload bytes (review round 1: a short sha must not crash the
+/// request build).
+String imageRefUnavailableNote(String sha) => imageRefShaNote(sha);
+
+/// Issue #2509 pre-pass: every [ImageContent] whose data is an
+/// unresolved `session-image://` URI (hydration found no blob) becomes
+/// its [imageRefUnavailableNote] text block. Returns the SAME list when
+/// nothing carries a ref URI — the common path pays one `startsWith` per
+/// image block.
+List<Message> degradeUnresolvedImageRefs(List<Message> messages) {
+  var hit = false;
+  final out = <Message>[];
+  for (final message in messages) {
+    List<ContentBlock>? content;
+    if (message is UserMessage && message.content is List<ContentBlock>) {
+      content = message.content as List<ContentBlock>;
+    } else if (message is ToolResultMessage) {
+      content = message.content;
+    }
+    if (content == null || !_carriesRefUri(content)) {
+      out.add(message);
+      continue;
+    }
+    hit = true;
+    final blocks = [
+      for (final block in content)
+        if (block is ImageContent && block.data.startsWith(imageRefUriScheme))
+          TextContent(
+            text: imageRefUnavailableNote(
+              block.data.substring(imageRefUriScheme.length),
+            ),
+          )
+        else
+          block,
+    ];
+    out.add(switch (message) {
+      UserMessage(:final timestamp) => UserMessage(
+        content: blocks,
+        timestamp: timestamp,
+      ),
+      ToolResultMessage(
+        :final toolCallId,
+        :final toolName,
+        :final isError,
+        :final timestamp,
+      ) =>
+        ToolResultMessage(
+          toolCallId: toolCallId,
+          toolName: toolName,
+          content: blocks,
+          isError: isError,
+          timestamp: timestamp,
+        ),
+      _ => message,
+    });
+  }
+  return hit ? out : messages;
+}
+
+bool _carriesRefUri(List<ContentBlock> content) => content.any(
+  (block) => block is ImageContent && block.data.startsWith(imageRefUriScheme),
+);
+
 /// The reference grammar: `[Image 3]` inline text.
 final RegExp imageRefPattern = RegExp(r'\[Image (\d+)\]');
 
@@ -574,6 +641,9 @@ List<Message> rewriteHistoryImages(
   bool stripAll = false,
   Set<String>? evictedKeys,
 }) {
+  // Issue #2509: unresolved session-image refs degrade to notes BEFORE
+  // any scan — a URI must never register as an image or ride as payload.
+  messages = degradeUnresolvedImageRefs(messages);
   final currentIdx0 = _lastUserMessageIndex(messages);
   // gh-1985 AC7: the strip-all latch strips VIDEO blocks too (the gh-1934
   // pass-2 semantics — every later request of a latched session rides
