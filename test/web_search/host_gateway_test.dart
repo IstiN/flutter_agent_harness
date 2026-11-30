@@ -301,6 +301,123 @@ void main() {
     );
   });
 
+  group('typed actionable host rate limits (gh-2524 addendum 10 B)', () {
+    const rateLimitBody = {
+      'error': {
+        'type': 'rate_limited',
+        'message': 'rate limit exceeded for this credential',
+        'retry_after_s': 10,
+        'secret': 'raw-canary-must-not-leak',
+      },
+      'raw': 'raw-canary-must-not-leak',
+    };
+
+    test('web_fetch returns one normal actionable 429 result', () async {
+      final log = <http.Request>[];
+      final client = _hostOnlyClient(log, {
+        _fetchUrl: (_) => http.Response(
+          jsonEncode({
+            'error': {
+              'type': 'rate_limited',
+              'message':
+                  'rate limit exceeded for this credential '
+                  'raw-canary-must-not-leak',
+              'retry_after_s': 10,
+            },
+          }),
+          429,
+          headers: {'retry-after': '60'},
+        ),
+      });
+      final result = await webFetchTool(
+        config: WebSearchConfig(
+          httpClient: client,
+          hostFetchUrl: Uri.parse(_fetchUrl),
+          hostBearerToken: () => 'raw-canary-must-not-leak',
+        ),
+      ).execute({'url': 'https://example.com/page'}, null, null);
+      final text = _textOf(result);
+      expect(text, contains('web_fetch'));
+      expect(text, contains('HTTP 429'));
+      expect(text, contains('retry after 60 seconds'));
+      expect(text, contains('do not retry until then'));
+      expect(text, contains('rate limit exceeded for this credential'));
+      expect(text, isNot(contains('raw-canary-must-not-leak')));
+      expect(log, hasLength(1), reason: 'no automatic retry/direct fallback');
+    });
+
+    test(
+      'web_search never falls through to a direct provider on 429',
+      () async {
+        final log = <http.Request>[];
+        final client = _hostOnlyClient(log, {
+          _searchUrl: (_) => http.Response(jsonEncode(rateLimitBody), 429),
+        });
+        final result = await webSearchTool(
+          config: WebSearchConfig(
+            httpClient: client,
+            hostSearchUrl: Uri.parse(_searchUrl),
+          ),
+        ).execute({'query': 'dart'}, null, null);
+        final text = _textOf(result);
+        expect(text, contains('web_search'));
+        expect(text, contains('HTTP 429'));
+        expect(text, contains('retry after 10 seconds'));
+        expect(text, contains('do not retry until then'));
+        expect(text, isNot(contains('StateError')));
+        expect(text, isNot(contains('raw-canary-must-not-leak')));
+        expect(log, hasLength(1));
+      },
+    );
+
+    test('a 429 without a cooldown invents no delay or retry', () async {
+      final client = _hostOnlyClient(<http.Request>[], {
+        _searchUrl: (_) => http.Response(
+          jsonEncode({
+            'error': {'type': 'rate_limited', 'message': 'slow down'},
+          }),
+          429,
+        ),
+      });
+      final result = await webSearchTool(
+        config: WebSearchConfig(
+          httpClient: client,
+          hostSearchUrl: Uri.parse(_searchUrl),
+        ),
+      ).execute({'query': 'dart'}, null, null);
+      expect(_textOf(result), contains('HTTP 429'));
+      expect(_textOf(result), isNot(contains('retry after')));
+    });
+
+    test(
+      'legacy fetch request bytes and no-version negotiation stay exact',
+      () async {
+        final log = <http.Request>[];
+        final client = _hostOnlyClient(log, {
+          _fetchUrl: (_) => http.Response(
+            jsonEncode({
+              'url': 'https://example.com/page',
+              'content_type': 'text/plain',
+              'truncated': false,
+              'body': 'ok',
+            }),
+            200,
+          ),
+        });
+        final result = await webFetchTool(
+          config: WebSearchConfig(
+            httpClient: client,
+            hostFetchUrl: Uri.parse(_fetchUrl),
+          ),
+        ).execute({'url': 'https://example.com/page'}, null, null);
+        expect(_textOf(result), 'ok');
+        expect(log.single.body, '{"url":"https://example.com/page"}');
+        expect(log.single.headers.containsKey('X-AIN-Host-Http'), isFalse);
+        expect(jsonDecode(log.single.body), isNot(contains('v')));
+      },
+    );
+  });
+
   test('withNetworkGate preserves the host fields', () {
     final config = WebSearchConfig(
       hostSearchUrl: Uri.parse(_searchUrl),

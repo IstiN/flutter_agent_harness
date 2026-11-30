@@ -22,9 +22,8 @@ Duration? parseRetryAfter(String? value, {DateTime? now}) {
     return null;
   }
   final trimmed = value.trim();
-  final seconds = int.tryParse(trimmed);
-  if (seconds != null) {
-    return Duration(seconds: seconds < 0 ? 0 : seconds);
+  if (RegExp(r'^-?[0-9]+$').hasMatch(trimmed)) {
+    return _parseDecimalRetryAfter(trimmed);
   }
   final date = _parseHttpDate(trimmed) ?? DateTime.tryParse(trimmed);
   if (date == null) {
@@ -32,6 +31,27 @@ Duration? parseRetryAfter(String? value, {DateTime? now}) {
   }
   final delta = date.difference(now ?? DateTime.now());
   return delta.isNegative ? Duration.zero : delta;
+}
+
+// Cross-platform overflow guard, not an AIN quota: 100 years keeps the
+// Duration's microseconds below 2^53 for exact JS compilation. Compare
+// decimal text before parsing so 64-bit/JS integer overflow cannot turn a
+// syntactically valid, far-future retry into an absent or negative delay.
+const _maxRetryAfterSeconds = '3153600000';
+const _maxRetryAfterDuration = Duration(days: 36500);
+
+Duration _parseDecimalRetryAfter(String value) {
+  if (value.startsWith('-')) return Duration.zero;
+  var digits = value.replaceFirst(RegExp(r'^0+'), '');
+  if (digits.isEmpty) return Duration.zero;
+  if (digits.length > _maxRetryAfterSeconds.length ||
+      (digits.length == _maxRetryAfterSeconds.length &&
+          digits.compareTo(_maxRetryAfterSeconds) >= 0)) {
+    return _maxRetryAfterDuration;
+  }
+  final seconds = int.tryParse(digits);
+  if (seconds == null) return _maxRetryAfterDuration;
+  return Duration(seconds: seconds);
 }
 
 const _httpMonths = {
@@ -64,14 +84,28 @@ DateTime? _parseHttpDate(String value) {
   if (month == null) {
     return null;
   }
-  return DateTime.utc(
-    int.parse(match[3]!),
-    month,
-    int.parse(match[1]!),
-    int.parse(match[4]!),
-    int.parse(match[5]!),
-    int.parse(match[6]!),
-  );
+  final day = int.parse(match[1]!);
+  final year = int.parse(match[3]!);
+  final hour = int.parse(match[4]!);
+  final minute = int.parse(match[5]!);
+  final second = int.parse(match[6]!);
+  final DateTime date;
+  try {
+    date = DateTime.utc(year, month, day, hour, minute, second);
+  } on Object {
+    return null;
+  }
+  // DateTime.utc normalizes impossible fields (for example 31 February).
+  // IMF-fixdate requires the actual calendar components, not normalization.
+  if (date.year != year ||
+      date.month != month ||
+      date.day != day ||
+      date.hour != hour ||
+      date.minute != minute ||
+      date.second != second) {
+    return null;
+  }
+  return date;
 }
 
 /// The structured decode of a provider 429 (issue #867). Every field is
