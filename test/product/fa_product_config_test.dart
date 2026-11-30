@@ -828,6 +828,104 @@ void main() {
       );
     });
   });
+
+  group('product header links (gh-2547)', () {
+    test('parses valid links in declaration order, including duplicates', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': [
+          {
+            'label': ' Pricing ',
+            'url': '  https://example.com/models?plan=pro  ',
+            'icon': 'open_in_new',
+          },
+          {'label': 'Docs', 'url': 'http://localhost:8080/docs'},
+          {'label': 'Docs', 'url': 'http://localhost:8080/docs'},
+        ],
+      });
+
+      expect(config.headerLinks, hasLength(3));
+      expect(config.headerLinks[0].label, 'Pricing');
+      expect(
+        config.headerLinks[0].url,
+        Uri.parse('https://example.com/models?plan=pro'),
+      );
+      expect(config.headerLinks[0].icon, 'open_in_new');
+      expect(config.headerLinks[1].icon, isNull);
+      expect(config.headerLinks[2].url, config.headerLinks[1].url);
+      expect(
+        () => config.headerLinks.add(config.headerLinks[0]),
+        throwsUnsupportedError,
+      );
+    });
+
+    test(
+      'missing, null, and empty declarations render the stock empty slot',
+      () {
+        expect(FaProductConfig.stock.headerLinks, isEmpty);
+        expect(FaProductConfig.fromJson(_valid()).headerLinks, isEmpty);
+        expect(
+          FaProductConfig.fromJson({
+            ..._valid(),
+            'headerLinks': null,
+          }).headerLinks,
+          isEmpty,
+        );
+        expect(
+          FaProductConfig.fromJson({
+            ..._valid(),
+            'headerLinks': <Object?>[],
+          }).headerLinks,
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'drops malformed and unsafe entries with a warning, keeping valid links',
+      () {
+        final warnings = <String>[];
+        final config = FaProductConfig.fromJson({
+          ..._valid(),
+          'headerLinks': [
+            {'label': 'Before', 'url': 'https://example.com/before'},
+            {'label': 'JS', 'url': 'javascript:alert(1)'},
+            {'label': 'Data', 'url': 'data:text/html,hello'},
+            {'label': 'File', 'url': 'file:///etc/passwd'},
+            {'label': 'Empty', 'url': '   '},
+            {'label': 'Relative', 'url': '/docs'},
+            {'label': 'Malformed', 'url': 'https://exa mple.com'},
+            {'label': '', 'url': 'https://example.com/no-label'},
+            {
+              'label': 'Bad icon',
+              'url': 'https://example.com/icon',
+              'icon': 'code',
+            },
+            'not-an-entry',
+            {'label': 'After', 'url': 'https://example.com/after'},
+          ],
+        }, onWarning: warnings.add);
+
+        expect(config.headerLinks.map((link) => link.label), [
+          'Before',
+          'After',
+        ]);
+        expect(warnings, hasLength(9));
+        expect(warnings.join('\n'), contains('headerLinks[1]'));
+        expect(warnings.join('\n'), contains('headerLinks[9]'));
+      },
+    );
+
+    test('a malformed headerLinks container is ignored with a warning', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': 'https://example.com',
+      }, onWarning: warnings.add);
+      expect(config.headerLinks, isEmpty);
+      expect(warnings.single, contains('headerLinks'));
+    });
+  });
 }
 
 /// The hostConnection section under test, with every field overridable.

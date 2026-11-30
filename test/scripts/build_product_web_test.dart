@@ -621,6 +621,57 @@ void main() {
       expect(Directory(output).existsSync(), isFalse);
     },
   );
+
+  test(
+    'IT-1: staged runtime emits safe headerLinks in declaration order',
+    () async {
+      final json = _profile()
+        ..['headerLinks'] = [
+          {
+            'label': 'Pricing',
+            'url': ' https://www.example.com/models ',
+            'icon': 'open_in_new',
+          },
+          {'label': 'Unsafe', 'url': 'javascript:alert(1)'},
+          {'label': 'Docs', 'url': 'http://localhost:8080/docs'},
+        ];
+      profile.writeAsStringSync(jsonEncode(json));
+      final output = '${temp.path}/header-links-web';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+
+      final script = File('$output/product_config.js').readAsStringSync();
+      expect(script, isNot(contains('javascript:')));
+      final encoded = RegExp(
+        r'window.__faProductProfile = (.*);',
+      ).firstMatch(script)!.group(1)!;
+      final runtime = jsonDecode(encoded) as Map<String, Object?>;
+      expect(runtime['headerLinks'], [
+        {
+          'label': 'Pricing',
+          'url': 'https://www.example.com/models',
+          'icon': 'open_in_new',
+        },
+        {'label': 'Docs', 'url': 'http://localhost:8080/docs', 'icon': null},
+      ]);
+      final stagedProfileText = File(
+        '$output/product_config.json',
+      ).readAsStringSync();
+      expect(stagedProfileText, isNot(contains('javascript:')));
+      final staged = jsonDecode(stagedProfileText) as Map<String, Object?>;
+      expect(staged['headerLinks'], runtime['headerLinks']);
+
+      final runtimeConfig = FaProductConfig.fromJson(runtime);
+      expect(runtimeConfig.headerLinks.map((link) => link.label), [
+        'Pricing',
+        'Docs',
+      ]);
+    },
+  );
 }
 
 Map<String, Object?> _profile({

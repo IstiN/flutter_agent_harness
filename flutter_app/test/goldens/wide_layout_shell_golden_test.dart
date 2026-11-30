@@ -31,6 +31,7 @@ import 'package:fa/ui/chats/chat_list_panel.dart'
 import 'package:fa/ui/widgets/fah_wallpaper.dart';
 import 'package:fa/ui/widgets/messenger_navigation_controls.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/file_browser.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show ProgressiveBlur, ProgressiveBlurDirection;
@@ -234,6 +235,20 @@ void main() {
     divisions: [],
   );
 
+  FaProductConfig productHeaderConfig() => FaProductConfig.fromJson({
+    'productId': 'host',
+    'displayName': 'Host',
+    'featureFlags': <Object?>[],
+    'headerLinks': [
+      {
+        'label': 'Pricing',
+        'url': 'https://example.com/models',
+        'icon': 'open_in_new',
+      },
+      {'label': 'Documentation', 'url': 'https://example.com/docs'},
+    ],
+  });
+
   Future<FlutterSessionManager> pumpShell(
     WidgetTester tester, {
     Size size = goldenSizeDesktop,
@@ -248,6 +263,7 @@ void main() {
     bool settingsFixtures = false,
     bool networkFixtures = false,
     bool persistedNetworkAccount = false,
+    FaProductConfig? productConfig,
     FaVisualDirection direction = FaVisualDirection.glass,
   }) async {
     final env = MemoryExecutionEnv(cwd: '/work/fa_network');
@@ -496,6 +512,12 @@ void main() {
                 ),
               ),
             ),
+          );
+        }
+        if (productConfig != null) {
+          child = ProductConfigScope(
+            productConfig: productConfig,
+            child: child,
           );
         }
         return duo == null
@@ -1364,6 +1386,35 @@ void main() {
     expect(find.byType(ChatListPanel), findsOneWidget);
     expect(find.byType(MessengerSectionHeader), findsOneWidget);
     await expectGolden(tester, 'wide_layout_shell_chats');
+  });
+
+  testWidgets('desktop product header actions', (tester) async {
+    await pumpShell(
+      tester,
+      populateChats: true,
+      productConfig: productHeaderConfig(),
+    );
+    await tester.drag(find.byKey(kSidebarDragHandleKey), const Offset(220, 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('productHeaderLink-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('productHeaderLink-1')), findsOneWidget);
+    await expectGolden(tester, 'product_header_actions_desktop');
+  });
+
+  testWidgets('phone product header actions overflow', (tester) async {
+    await pumpShell(
+      tester,
+      size: goldenSizePhone,
+      populateChats: true,
+      productConfig: productHeaderConfig(),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey('productHeaderActionsOverflow')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Pricing'), findsOneWidget);
+    expect(find.text('Documentation'), findsOneWidget);
+    await expectGolden(tester, 'product_header_actions_phone');
   });
 
   testWidgets('desktop Chats with Files docked keeps header in center', (

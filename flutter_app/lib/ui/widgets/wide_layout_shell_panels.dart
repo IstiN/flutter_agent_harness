@@ -148,7 +148,7 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
           ? null
           : () => unawaited(_newSession()),
       onProfile: _openNarrowProfile,
-      onBrandTap: compact ? () => unawaited(_pushNarrowChat()) : null,
+      onBrandTap: () async => _revealActiveChat(),
       onBrandLongPress: () => unawaited(_mintSessionFromBrand()),
       onCollapse: () => _updateShell(() {
         _sidebarCollapsed = true;
