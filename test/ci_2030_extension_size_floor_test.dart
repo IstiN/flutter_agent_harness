@@ -36,6 +36,17 @@
 // validation run 43986372662's Linux artifact (78 tracked rows + TOTAL), not
 // the historical gh-2030 shape. The green, +10% rejection, and byte-exact
 // round-trip checks above are deliberately unchanged in strength.
+//
+// gh-2555 rework follow-up — the web_fetch full-capture tier (this PR)
+// compiles `package:archive` into the extension's dart2js agent, moving
+// sw/agent.js 2090896 → 2308077 (+10.4%, past the +5% budget; the CI gate
+// measured +10.3% at 2305699 on the pre-merge head). Intentional feature
+// weight → the gate's documented remediation again: reseed from the
+// artifact built at the rework head and re-pin the fixture to that shape
+// (still 78 tracked rows ≥ 64 KiB + TOTAL; the canvaskit/skwasm engine rows
+// moved with the pinned Flutter patch). The three checks above are
+// deliberately unchanged in strength — a +10%-inflated sw/agent.js is still
+// rejected, now against the 2308077-byte floor.
 library;
 
 import 'dart:convert';
@@ -48,14 +59,14 @@ const baseline = 'scripts/size_budget/fa-extension.tsv';
 
 /// Run 43986372662 fa-extension.zip TOTAL (gate output, uncompressed
 /// bytes — includes the sub-64 KiB payload below the manifest floor).
-const artifactTotalBytes = 164042708;
+const artifactTotalBytes = 164598962;
 
 /// The gate-printed manifest of validation run 43986372662's Linux artifact
 /// (job "Extension size gate (fa-extension.zip)"): every row ≥ 64 KiB,
 /// `<bytes>\t<path>`, path-sorted — the exact `size_manifest.py --reseed`
 /// output shape. This is an independent literal, not loaded from the baseline.
 const artifactManifest = [
-  [1641820, 'panel/app/assets/NOTICES'],
+  [1642998, 'panel/app/assets/NOTICES'],
   [90384, 'panel/app/assets/assets/fonts/Geist-Bold.ttf'],
   [90360, 'panel/app/assets/assets/fonts/Geist-ExtraBold.ttf'],
   [90388, 'panel/app/assets/assets/fonts/Geist-Medium.ttf'],
@@ -105,11 +116,11 @@ const artifactManifest = [
     'panel/app/assets/packages/flutter_inappwebview_web/assets/web/web_support.js',
   ],
   [
-    898445,
+    898758,
     'panel/app/assets/packages/js_widget_runtime/assets/three/jsr_three_native.js',
   ],
   [
-    859738,
+    859983,
     'panel/app/assets/packages/js_widget_runtime/assets/three/jsr_three_web.js',
   ],
   [
@@ -122,17 +133,17 @@ const artifactManifest = [
   [86270, 'panel/app/canvaskit/<rev>/chromium/canvaskit.js'],
   [1242746, 'panel/app/canvaskit/<rev>/chromium/canvaskit.js.symbols'],
   [5463539, 'panel/app/canvaskit/<rev>/chromium/canvaskit.wasm'],
-  [1550249, 'panel/app/canvaskit/<rev>/skwasm.js.symbols'],
-  [3612036, 'panel/app/canvaskit/<rev>/skwasm.wasm'],
-  [1682137, 'panel/app/canvaskit/<rev>/skwasm_heavy.js.symbols'],
-  [5232173, 'panel/app/canvaskit/<rev>/skwasm_heavy.wasm'],
+  [1550388, 'panel/app/canvaskit/<rev>/skwasm.js.symbols'],
+  [3612593, 'panel/app/canvaskit/<rev>/skwasm.wasm'],
+  [1682276, 'panel/app/canvaskit/<rev>/skwasm_heavy.js.symbols'],
+  [5232730, 'panel/app/canvaskit/<rev>/skwasm_heavy.wasm'],
   [76114, 'panel/app/canvaskit/<rev>/webparagraph/canvaskit.js'],
   [967481, 'panel/app/canvaskit/<rev>/webparagraph/canvaskit.js.symbols'],
   [3753480, 'panel/app/canvaskit/<rev>/webparagraph/canvaskit.wasm'],
-  [1810576, 'panel/app/canvaskit/<rev>/wimp.js.symbols'],
-  [3604253, 'panel/app/canvaskit/<rev>/wimp.wasm'],
-  [12965432, 'panel/app/main.dart.js'],
-  [2090896, 'sw/agent.js'],
+  [1810678, 'panel/app/canvaskit/<rev>/wimp.js.symbols'],
+  [3604775, 'panel/app/canvaskit/<rev>/wimp.wasm'],
+  [13286548, 'panel/app/main.dart.js'],
+  [2308077, 'sw/agent.js'],
   [1070863, 'vendor/interpreters/asyncify/emscripten-module.wasm'],
   [2224743, 'vendor/interpreters/index.global.js'],
   [106335, 'vendor/interpreters/pyodide-lock.json'],
@@ -234,7 +245,7 @@ void main() {
     // +5% budget, shaped like a next real regression. The committed floor
     // must refuse it — a floor that accepts anything would not have caught
     // the original gh-2030 regression or the post-reseed platform skew.
-    final artifact = buildArtifactFixture(swAgentExtraBytes: 209090);
+    final artifact = buildArtifactFixture(swAgentExtraBytes: 230808);
     final result = runGate(artifact: artifact, baselinePath: baseline);
     expect(
       result.exitCode,
