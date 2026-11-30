@@ -225,6 +225,13 @@ QUICK COMMANDS
                                snapshots) so a marathon session resumes
                                instead of exhausting the heap; the
                                conversation is kept verbatim and the
+                               original preserved as <file>.bak. fa
+                               session slim <sessionId|path>
+                               [--dry-run]: externalize a legacy
+                               ledger's inline base64 image payloads
+                               into the image registry beside the file
+                               (issue #2509 — ≥80% off a photo-heavy
+                               ledger); ids and tree untouched, the
                                original preserved as <file>.bak. A live
                                session (fresh heartbeat) is refused.
   import                       fa import --harness=<omp|kimi|opencode|
