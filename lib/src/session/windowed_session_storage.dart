@@ -28,6 +28,7 @@ import '../exceptions.dart';
 import '../env/session_parse_executor.dart';
 import '../session_io_retry.dart';
 import 'session_chunk_reader.dart';
+import 'session_images.dart';
 import 'session_record.dart';
 import 'session_storage.dart';
 
@@ -100,6 +101,23 @@ final class WindowedSessionStorage
   final FileSystem _fs;
   final String _filePath;
   final SessionChunkReader _reader;
+
+  /// Issue #2509: per-open registry blob cache for imageRef hydration.
+  final SessionImageBlobCache _imageCache = SessionImageBlobCache();
+
+  /// Resolves `session-image://` images in [chunk] to the real bytes, in
+  /// place, before the chunk's records enter the window (issue #2509).
+  /// The registry sits beside the session file; a missing blob stays a
+  /// URI (the request build degrades it to a note).
+  Future<void> _hydrateChunk(SessionChunk chunk) async {
+    if (chunk.isEmpty) return;
+    await hydrateChunkEntries(
+      chunk,
+      fs: _fs,
+      filePath: _filePath,
+      cache: _imageCache,
+    );
+  }
 
   /// Transient-ENOENT retry wiring (issue #427) for the disk appends;
   /// the reader-side page-ins stay outside the retry window.
@@ -248,6 +266,7 @@ final class WindowedSessionStorage
       maxRecords: chunkRecords,
       maxBytes: chunkBytes,
     );
+    await hydrateChunkEntries(chunk, fs: fs, filePath: filePath);
     final tailMs = phaseSw.elapsedMilliseconds;
     final storage = WindowedSessionStorage._(
       fs,
@@ -511,6 +530,7 @@ final class WindowedSessionStorage
       // means the file was TRUNCATED below the window top mid-scan (the
       // same "empty read ends the walk" convention as [_readOlderBlock]).
       if (chunk.isEmpty) break;
+      await _hydrateChunk(chunk);
       final entries = chunk.entries;
       for (var i = 0; i < entries.length; i++) {
         final entry = entries[i];
@@ -655,6 +675,7 @@ final class WindowedSessionStorage
       _hasOlder = false;
       return;
     }
+    await _hydrateChunk(chunk);
     _windowTopOffset = chunk.firstOffset;
     _hasOlder = chunk.hasOlder;
     _indexChunk(chunk, prepend: true);
@@ -685,6 +706,7 @@ final class WindowedSessionStorage
       _hasOlder = false;
       return null;
     }
+    await _hydrateChunk(chunk);
     _windowTopOffset = chunk.firstOffset;
     _hasOlder = chunk.hasOlder;
     _indexChunk(chunk, prepend: true);
@@ -710,6 +732,7 @@ final class WindowedSessionStorage
       _belowCount = 0;
       return const [];
     }
+    await _hydrateChunk(chunk);
     _indexChunk(chunk);
     _knownFileBytes = chunk.endOffset;
     final below = _belowCount;
@@ -746,6 +769,7 @@ final class WindowedSessionStorage
       maxBytes: maxBytes,
     );
     if (chunk.isEmpty) return const [];
+    await _hydrateChunk(chunk);
     _replaceWindowWithChunk(chunk);
     _hasOlder = chunk.hasOlder;
     return _branchWithinChunk(chunk, byteOffset);
@@ -817,6 +841,7 @@ final class WindowedSessionStorage
   Future<({bool reanchored, List<SessionRecord> delta})>
   _ingestBelowWindow() async {
     final chunk = await _reader.readForward(_knownFileBytes);
+    await _hydrateChunk(chunk);
     for (final entry in chunk.entries) {
       _offsetById[entry.record.id] = entry.offset;
       _appendedBelow[entry.record.id] = entry.record;
@@ -832,6 +857,7 @@ final class WindowedSessionStorage
   /// directly. The delta is the part of the branch below the old bottom.
   Future<({bool reanchored, List<SessionRecord> delta})> _ingestAtTail() async {
     final chunk = await _reader.readForward(_knownFileBytes);
+    await _hydrateChunk(chunk);
     _indexChunk(chunk);
     if (chunk.entries.isNotEmpty) {
       _currentLeafId = leafIdAfterSessionRecord(chunk.entries.last.record);
@@ -859,6 +885,7 @@ final class WindowedSessionStorage
   /// the new file tail.
   Future<void> _reAnchorToTail() async {
     final chunk = await _reader.readTail();
+    await _hydrateChunk(chunk);
     _fileSize = chunk.fileSize;
     _fileMtimeMs = chunk.fileMtimeMs;
     _totalRecords = null;
@@ -1203,6 +1230,7 @@ final class WindowedSessionStorage
     if (offset == null) return;
     final chunk = await _reader.readAround(offset);
     if (chunk.isEmpty) return;
+    await _hydrateChunk(chunk);
     _replaceWindowWithChunk(chunk);
     _hasOlder = chunk.hasOlder;
     _aboveCount = null;

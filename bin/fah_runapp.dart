@@ -223,6 +223,22 @@ Future<void> _runApp(List<String> args) async {
         ),
       );
     }
+    if (sessionList.verb == 'slim') {
+      // Issue #2509: `fa session slim <sessionId|path> [--dry-run]` —
+      // externalize a legacy ledger's inline base64 images into the
+      // registry beside the file, original kept at `<path>.bak`.
+      exit(
+        await runSessionSlimCliCommand(
+          write: io.write,
+          writeln: io.writeln,
+          env: listEnv,
+          sessionRoot: sessionRoot,
+          sessionId: sessionList.repairTarget,
+          dryRun: sessionList.dryRun,
+          presenceStore: sessionPresenceStore,
+        ),
+      );
+    }
     if (sessionList.verb == 'info') {
       // issue #1882 AC5: the size/records breakdown over one streaming
       // pass. Progress rides stderr; SIGINT cancels into a partial

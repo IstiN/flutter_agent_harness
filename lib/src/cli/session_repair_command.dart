@@ -34,7 +34,8 @@ Future<int> runSessionRepairCliCommand({
     writeln('usage: fa session repair <sessionId|path> [--dry-run]');
     return 1;
   }
-  final path = await _resolveRepairTarget(
+  final path = await resolveSessionCliTarget(
+    verb: 'repair',
     target: target,
     writeln: writeln,
     env: env,
@@ -60,14 +61,15 @@ Future<int> runSessionRepairCliCommand({
   }
 }
 
-/// Resolves the repair target to a session file path, enforcing the
-/// live-session guard for BOTH target shapes (a `.jsonl` path and a
-/// session id/name): a fresh heartbeat means a running process owns the
-/// session — repairing under a writer loses appends (the same rule as
-/// `delete`, minus the own-process pass: repair never runs in the owning
-/// process). Returns null when the target is unusable or live — the
-/// refusal message is already written.
-Future<String?> _resolveRepairTarget({
+/// Resolves a `fa session` maintenance target (repair/slim) to a session
+/// file path, enforcing the live-session guard for BOTH target shapes (a
+/// `.jsonl` path and a session id/name): a fresh heartbeat means a
+/// running process owns the session — rewriting under a writer loses
+/// appends (the same rule as `delete`, minus the own-process pass: these
+/// verbs never run in the owning process). Returns null when the target
+/// is unusable or live — the refusal message is already written.
+Future<String?> resolveSessionCliTarget({
+  required String verb,
   required String target,
   required void Function(String text) writeln,
   required FileSystem env,
@@ -79,7 +81,7 @@ Future<String?> _resolveRepairTarget({
   if (target.endsWith('.jsonl')) {
     final exists = await env.exists(target);
     if (exists.isErr || !exists.valueOrNull!) {
-      writeln('session repair: no such file: $target');
+      writeln('session $verb: no such file: $target');
       return null;
     }
     path = target;
@@ -93,7 +95,7 @@ Future<String?> _resolveRepairTarget({
     final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
     final metadata = await resolveRepairableSession(repo, target);
     if (metadata == null) {
-      writeln('session repair: session not found: $target');
+      writeln('session $verb: session not found: $target');
       return null;
     }
     path = metadata.path;
@@ -101,7 +103,7 @@ Future<String?> _resolveRepairTarget({
   }
   if (liveRow != null) {
     writeln(
-      'session repair: session ${liveRow.sessionId} is live (pid '
+      'session $verb: session ${liveRow.sessionId} is live (pid '
       '${liveRow.pid ?? 'unknown'}, heartbeat ${liveRow.touchedAt}) — '
       'stop the owning process first.',
     );
