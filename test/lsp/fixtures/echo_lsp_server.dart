@@ -20,22 +20,34 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-/// Buffered bytes not yet consumed by [_drainMessages].
-final _pending = BytesBuilder(copy: true);
+/// The result of parsing one chunk: complete messages plus the bytes of
+/// the trailing (still incomplete) frame, if any.
+final class _ParsedChunk {
+  _ParsedChunk(this.messages, this.remainder);
 
-/// Extracts every complete `Content-Length`-framed JSON text from the
-/// pending buffer, consuming exactly the bytes it returns.
+  /// Complete `Content-Length`-framed JSON texts, in order.
+  final List<String> messages;
+
+  /// Unconsumed tail bytes (a partial frame), to prepend the next chunk.
+  final Uint8List remainder;
+}
+
+/// Extracts every complete `Content-Length`-framed JSON text from [bytes],
+/// returning them together with the unconsumed tail.
 ///
 /// A header block without a `Content-Length` is skipped up to its
 /// `\r\n\r\n` terminator instead of stalling forever (same resync
 /// behavior as the production framer).
-List<String> _drainMessages() {
-  final bytes = _pending.takeBytes();
+_ParsedChunk _parseChunk(Uint8List bytes) {
   final messages = <String>[];
   var start = 0;
-  while (true) {
+  var complete = true;
+  while (complete && start < bytes.length) {
     final headerEnd = _indexOfHeaderEnd(bytes, start);
-    if (headerEnd == -1) break;
+    if (headerEnd == -1) {
+      complete = false; // no full header block buffered yet
+      break;
+    }
     final headerText = utf8.decode(bytes.sublist(start, headerEnd));
     final match = RegExp(
       r'Content-Length: (\d+)',
@@ -47,14 +59,14 @@ List<String> _drainMessages() {
     }
     final bodyStart = headerEnd + 4;
     final bodyEnd = bodyStart + int.parse(match.group(1)!);
-    if (bytes.length < bodyEnd) break;
+    if (bytes.length < bodyEnd) {
+      complete = false; // body still partially buffered
+      break;
+    }
     messages.add(utf8.decode(bytes.sublist(bodyStart, bodyEnd)));
     start = bodyEnd;
   }
-  if (start < bytes.length) {
-    _pending.add(bytes.sublist(start));
-  }
-  return messages;
+  return _ParsedChunk(messages, bytes.sublist(start));
 }
 
 /// Index of the `\r\n\r\n` terminator at/after [from], or -1.
@@ -78,9 +90,12 @@ Uint8List _frame(String jsonText) {
 }
 
 void main() {
+  final pending = BytesBuilder(copy: true);
   stdin.listen((chunk) {
-    _pending.add(chunk);
-    for (final text in _drainMessages()) {
+    pending.add(chunk);
+    final parsed = _parseChunk(pending.takeBytes());
+    pending.add(parsed.remainder);
+    for (final text in parsed.messages) {
       final message = jsonDecode(text);
       if (message is! Map<String, dynamic>) continue;
       final method = message['method'];
