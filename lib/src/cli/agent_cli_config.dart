@@ -29,6 +29,7 @@ final class AgentCliConfig {
     // hermetic tests set this so the rebuilt stream stays scripted and
     // records the model a restored turn would serve (gh-1226 AC1).
     this.catalogStreamOverride,
+    this.providerExportIterationsOverride,
     this.presenceStore,
     this.leaseStore,
     this.networkPresence,
@@ -856,6 +857,18 @@ final class AgentCliConfig {
   /// /provider switch would serve for [kind]/[key]; null (every
   /// production boot) keeps the real catalog adapter.
   final StreamFunction Function(String kind, String key)? catalogStreamOverride;
+
+  /// Test-only seam (never set by bin/fah.dart): PBKDF2-HMAC-SHA256 work
+  /// factor for `/provider export` `.fahx` containers. Null (every
+  /// production boot) uses the spec default [providerExportIterations]
+  /// (210000) — byte-identical envelopes; hermetic transfer tests set a
+  /// small count because a 210k-round derive costs ~270ms each and every
+  /// round-trip test pays it 2-3x (encrypt + decrypt + wrong-passphrase
+  /// decrypts). Protocol-honest: the decrypt side reads the iteration
+  /// count FROM the envelope, so low-iteration containers exercise the
+  /// exact same encrypt/decrypt/AEAD/failure paths (the golden-vector
+  /// compat suite already pins low-iteration vectors).
+  final int? providerExportIterationsOverride;
 
   /// Live-session presence heartbeats: the running CLI registers its
   /// session here so the Fa app (sharing the sessions root) can mark the

@@ -127,6 +127,12 @@ void main() {
                 ? const PasteboardUnavailable('clipboard empty')
                 : PasteboardText(clipboardBox!),
         activeCustomName: activeCustomName,
+        // Test seam (see AgentCliConfig.providerExportIterationsOverride):
+        // 1000 rounds instead of the production 210000 — a 210k derive
+        // costs ~270ms and every round-trip test pays it 2-3x. The
+        // decrypt side reads the count from the envelope, so the codec
+        // paths under test are identical.
+        providerExportIterationsOverride: 1000,
       ),
       io: ioOverride ?? io,
       streamFunction: streamFunction,
@@ -252,6 +258,8 @@ void main() {
           ],
         }),
         'p',
+        // Test seam: 1000 rounds — decrypt honors the envelope's count.
+        iterations: 1000,
       );
       final payload = jsonDecode(decryptFahxEnvelope(legacy, 'p', version: 1));
       expect(
@@ -1122,6 +1130,8 @@ void main() {
       final resealed = encryptFahxEnvelope(
         jsonEncode(payload),
         'pass-phrase-1',
+        // Test seam: 1000 rounds — decrypt honors the envelope's count.
+        iterations: 1000,
       );
       clipboardBox = jsonEncode(resealed);
 
@@ -1255,6 +1265,8 @@ void main() {
         encryptFahxEnvelope(
           jsonEncode({'version': 1, 'exportedAt': 'x', 'providers': []}),
           'pass-phrase-1',
+          // Test seam: 1000 rounds — decrypt honors the envelope's count.
+          iterations: 1000,
         ),
       );
 
