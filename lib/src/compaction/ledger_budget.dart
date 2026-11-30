@@ -73,12 +73,21 @@ final class LedgerMarkerRef {
 
 /// The ledger-budget collapse plan over one request's markers.
 final class LedgerCollapsePlan {
-  const LedgerCollapsePlan({required this.replace, required this.remove});
+  const LedgerCollapsePlan({
+    required this.replace,
+    required this.remove,
+    this.mergedSpans = const {},
+  });
 
   /// index → the collapsed marker message that replaces it (the pair's
   /// first marker's position; the tag epoch keeps the first hidden
   /// record's seq).
   final Map<int, Message> replace;
+
+  /// index → the merged seq span the collapsed pointer stands for
+  /// (gh-2554: the chat presentation channel reads the STRUCTURED span,
+  /// never the rendered text).
+  final Map<int, (int, int)> mergedSpans;
 
   /// The marker positions folded away by [replace].
   final Set<int> remove;
@@ -159,6 +168,7 @@ LedgerCollapsePlan planLedgerBudget(
 }) {
   final replace = <int, Message>{};
   final remove = <int>{};
+  final mergedSpans = <int, (int, int)>{};
   // Contiguous emission runs, planned separately (adjacency above).
   final runs = <List<_Span>>[];
   for (final marker in markers) {
@@ -206,6 +216,7 @@ LedgerCollapsePlan planLedgerBudget(
         timestamp: _timestampOf(first.message),
       );
       remove.add(second.index);
+      mergedSpans[first.index] = (first.firstSeq, second.lastSeq);
       spans
         ..[pairStart] = _Span(
           firstSeq: first.firstSeq,
@@ -218,7 +229,11 @@ LedgerCollapsePlan planLedgerBudget(
         ..removeAt(pairStart + 1);
     }
   }
-  return LedgerCollapsePlan(replace: replace, remove: remove);
+  return LedgerCollapsePlan(
+    replace: replace,
+    remove: remove,
+    mergedSpans: mergedSpans,
+  );
 }
 
 final class _Span {

@@ -20,6 +20,7 @@ import '../context.dart';
 import '../exceptions.dart';
 import '../session_seal.dart';
 import '../types.dart';
+import 'chat_transcript.dart';
 import 'obligations_ledger.dart';
 import 'session_record.dart';
 import 'session_storage.dart';
@@ -808,17 +809,40 @@ final class Session {
     List<SessionRecord> path, {
     List<SessionRecord> classicHidden = const [],
   }) async {
+    final (rows, seqs, index) = await _projectTranscriptRows(
+      path,
+      classicHidden: classicHidden,
+    );
+    return (
+      messages: [for (final row in rows) row.message],
+      seqs: seqs,
+      index: index,
+    );
+  }
+
+  /// [_projectTranscript] with the gh-2554 chat-presentation channel:
+  /// every row carries the compaction-engine record kind that produced it
+  /// (cards, expand controls, hidden markers), `null` for ordinary rows.
+  Future<(List<ChatTranscriptRow>, List<int?>, RecordSeqIndex)>
+  _projectTranscriptRows(
+    List<SessionRecord> path, {
+    List<SessionRecord> classicHidden = const [],
+  }) async {
     final entries = await getEntries();
     final seqs = RecordSeqIndex(entries);
-    final messages = <Message>[];
+    final rows = <ChatTranscriptRow>[];
     final aligned = <int?>[];
     // Every projected message reports the record it projects from (its
     // file alias) — or null for a non-record — so the transcript and the
     // tag epoch stay one build (GOAL #2394).
-    void emit(SessionRecord record, Iterable<Message> projected) {
+    void emit(
+      SessionRecord record,
+      Iterable<Message> projected,
+      ChatRowPresentation? presentation,
+    ) {
       final seq = seqs.seqOf(record.id);
       for (final message in projected) {
-        messages.add(message);
+        rows.add(ChatTranscriptRow(message, presentation: presentation));
         aligned.add(seq);
       }
     }
@@ -829,28 +853,99 @@ final class Session {
     List<Message> projectEntry(SessionRecord record) =>
         _entryToMessages(record, classicHidden: classicHidden, seqs: seqs);
     if (hasStructured) {
-      final rendered = renderStructuredMessages(
+      renderStructuredMessages(
         path: path,
         seqs: seqs,
         projectEntry: projectEntry,
         onMessage: (record, _) =>
             aligned.add(record == null ? null : seqs.seqOf(record.id)),
+        onChatRow: (record, message, presentation) =>
+            rows.add(ChatTranscriptRow(message, presentation: presentation)),
       );
-      messages.addAll(rendered);
     } else {
       for (final entry in path) {
-        emit(entry, projectEntry(entry));
+        emit(entry, projectEntry(entry), _classicPresentation(entry));
       }
     }
     final leveled = await _withLevel0Blocks(
-      messages,
+      [for (final row in rows) row.message],
       path: path,
       entries: entries,
       dropped: classicHidden,
     );
     // The level-0 blocks are additive tail messages — non-records.
-    final tail = List<int?>.filled(leveled.length - messages.length, null);
-    return (messages: leveled, seqs: [...aligned, ...tail], index: seqs);
+    final tail = List<int?>.filled(leveled.length - rows.length, null);
+    for (var i = rows.length; i < leveled.length; i++) {
+      rows.add(ChatTranscriptRow(leveled[i]));
+      aligned.add(null);
+    }
+    return (rows, [...aligned, ...tail], seqs);
+  }
+
+  /// The classic arm's compaction presentations (gh-2554): the record
+  /// kinds the pre-structured sessions carry — a classic summary and a
+  /// branch summary render as cards, everything else is an ordinary row.
+  ChatRowPresentation? _classicPresentation(SessionRecord record) =>
+      switch (record) {
+        CompactionRecord() => ChatRowPresentation(
+          kind: ChatRowKind.legacySummary,
+          summary: record.summary,
+          coveredTokens: record.tokensBefore,
+        ),
+        BranchSummaryRecord() => ChatRowPresentation(
+          kind: ChatRowKind.branchSummary,
+          summary: record.summary,
+        ),
+        _ => null,
+      };
+
+  /// The chat transcript of the active branch ([buildContextMessages]
+  /// walks the same projection) with the gh-2554 presentation channel:
+  /// compaction-engine rows classify by record kind, ordinary rows carry
+  /// a null presentation.
+  Future<List<ChatTranscriptRow>> buildChatTranscriptRows() async {
+    final path = await getBranch();
+    final (kept, dropped) = _applyCompactionTransform(path);
+    final (rows, _, _) = await _projectTranscriptRows(
+      kept,
+      classicHidden: dropped,
+    );
+    return rows;
+  }
+
+  /// [projectPath] with the gh-2554 chat-presentation channel — and the
+  /// SAME structured awareness the context projection applies: a windowed
+  /// view renders compaction cards/controls instead of either dropping
+  /// structured records (today's view arm) or showing them raw. Stock
+  /// sessions (no compaction records) project byte-identical rows.
+  Future<List<ChatTranscriptRow>> projectPathForChat(
+    List<SessionRecord> path,
+  ) async {
+    final (kept, _) = _applyCompactionTransform(path);
+    final entries = await getEntries();
+    final seqs = RecordSeqIndex(entries);
+    final hasStructured = kept.any(
+      (entry) => entry is HiddenRangeRecord || entry is CompactCheckpointRecord,
+    );
+    if (!hasStructured) {
+      return [
+        for (final entry in kept)
+          for (final message in _entryToMessages(entry, seqs: seqs))
+            ChatTranscriptRow(
+              message,
+              presentation: _classicPresentation(entry),
+            ),
+      ];
+    }
+    final rows = <ChatTranscriptRow>[];
+    renderStructuredMessages(
+      path: kept,
+      seqs: seqs,
+      projectEntry: (record) => _entryToMessages(record, seqs: seqs),
+      onChatRow: (record, message, presentation) =>
+          rows.add(ChatTranscriptRow(message, presentation: presentation)),
+    );
+    return rows;
   }
 
   /// Appends the gh-210 level-0 blocks at the context tail: the
