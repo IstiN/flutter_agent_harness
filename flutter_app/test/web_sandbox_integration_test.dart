@@ -13,18 +13,70 @@
 /// On the host VM `createPlatformEnv()` is the LocalExecutionEnv (real
 /// processes), not the sandbox, so every test here skips unless kIsWeb.
 ///
-/// curl/wget coverage goes through the `httpClient` injection point on
-/// `createPlatformEnv` (a MockClient), because real cross-origin requests
-/// from Chrome would be subject to CORS.
+/// curl/wget coverage uses a fake V1 host; the injected direct `httpClient`
+/// is a poison pill proving the browser never falls back to CORS transport.
 library;
+
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:fa/sandbox/env_factory.dart';
+import 'package:fa/sandbox/fs_persistence.dart';
+import 'package:fa/sandbox/host_web_shell_http.dart';
 import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+HostWebShellHttpGateway fakeV1Host(
+  Map<String, Object?> Function(Map<String, Object?> request) answer, {
+  List<http.Request>? log,
+}) {
+  return HostWebShellHttpGateway(
+    WebSearchConfig(
+      hostFetchUrl: Uri.parse('https://api.aiin.by/v1/web/fetch'),
+      hostBearerToken: () => 'browser-session-token',
+      httpClient: MockClient((request) async {
+        log?.add(request);
+        final payload = jsonDecode(request.body) as Map<String, Object?>;
+        expect(request.headers['X-AIN-Host-Http'], '1');
+        expect(
+          request.headers['authorization'],
+          'Bearer browser-session-token',
+        );
+        expect(payload['v'], 1);
+        expect(payload['method'], 'GET');
+        expect(payload['follow_redirects'], isFalse);
+        return http.Response(
+          jsonEncode(answer(payload)),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    ),
+  );
+}
+
+Map<String, Object?> v1Success(
+  Map<String, Object?> request, {
+  int status = 200,
+  String body = '',
+  String contentType = 'text/plain',
+  Map<String, String> headers = const {},
+  bool truncated = false,
+  int? bodyBytes,
+}) => {
+  'v': 1,
+  'status': status,
+  'final_url': request['url'],
+  'redirects': 0,
+  'content_type': contentType,
+  'headers': {'content-type': contentType, ...headers},
+  'body': body,
+  'truncated': truncated,
+  'body_bytes': bodyBytes ?? utf8.encode(body).length,
+};
 
 void main() {
   Future<ShellExecResult> run(ExecutionEnv env, String command) async {
@@ -130,18 +182,24 @@ void main() {
       },
     );
 
-    // Mirrors integration_test/dart_native_tools_test.dart (MockClient
-    // instead of live HTTP; see the library doc comment).
-    test('curl/wget against an injected MockClient', () async {
+    // Browser curl/wget GETs use the versioned host relay; the old direct
+    // MockClient remains only as a poison pill proving no target fallback.
+    test('bounded curl/wget GET against a fake V1 host', () async {
+      var directCalls = 0;
+      final hostLog = <http.Request>[];
       final env = await createPlatformEnv(
         httpClient: MockClient((request) async {
-          if (request.method == 'POST') {
-            expect(request.headers['authorization'], 'Bearer token');
-            expect(request.body, '{"name":"fah"}');
-            return http.Response('{"id":42}', 201);
-          }
-          return http.Response('<title>Example Domain</title>', 200);
+          directCalls++;
+          return http.Response('direct must not run', 500);
         }),
+        webShellRelay: fakeV1Host(
+          (request) => v1Success(
+            request,
+            body: '<title>Example Domain</title>',
+            contentType: 'text/html',
+          ),
+          log: hostLog,
+        ),
       );
 
       var r = await run(env, 'curl --version');
@@ -166,12 +224,14 @@ void main() {
       expect(r.stdout, contains('Example Domain'));
       expect(r.stderr, isEmpty);
 
+      final hostBeforeUnsupported = hostLog.length;
       r = await run(
         env,
         r'''curl -X POST -H 'Authorization: Bearer token' -d '{"name":"fah"}' https://api.example.com/items''',
       );
-      expect(r.exitCode, 0);
-      expect(r.stdout, contains('"id":42'));
+      expect(r.exitCode, isNonZero);
+      expect(hostLog, hasLength(hostBeforeUnsupported));
+      expect(directCalls, 0);
 
       r = await run(env, 'curl -s -o /server.txt https://api.example.com/x');
       expect(r.exitCode, 0);
@@ -181,7 +241,6 @@ void main() {
         contains('Example Domain'),
       );
 
-      // Mirrors the wget line in shell_builtins_test.dart.
       r = await run(
         env,
         'wget -q -O /builtins_example.html https://example.com',
@@ -189,6 +248,7 @@ void main() {
       expect(r.exitCode, 0);
       r = await run(env, 'grep -i "Example Domain" /builtins_example.html');
       expect(r.exitCode, 0);
+      expect(directCalls, 0);
     });
 
     // pip-lite (micropip) usage/version paths are pure Dart and never load
@@ -275,29 +335,109 @@ void main() {
       expect(r.stderr, contains('usage: nslookup'));
     });
 
-    // Uploaded (and agent-written) files survive a page reload: the env
-    // factory wraps the memory FS in a PersistentWebExecutionEnv mirrored
-    // into IndexedDB. Real IndexedDB in Chrome; fully offline-safe.
-    test('sandbox FS persists across env rebuilds via IndexedDB', () async {
-      final env = await createPlatformEnv();
-      (await env.writeFile(
-        '/persisted_probe.txt',
-        'survives reload',
-      )).getOrThrow();
-      await (env as PersistentWebExecutionEnv).flush();
+    // Exercise the actual snapshot/restore wrapper with a deterministic store;
+    // fs_store.js/IndexedDB has its own script-gate tests and is not served by
+    // Flutter's generated Chrome test HTML.
+    test(
+      'sandbox FS persists across env rebuilds via snapshot store',
+      () async {
+        final store = InMemoryFsSnapshotStore();
+        final env = await createPlatformEnv(snapshotStore: store);
+        (await env.writeFile(
+          '/persisted_probe.txt',
+          'survives reload',
+        )).getOrThrow();
+        await (env as PersistentWebExecutionEnv).flush();
 
-      // A fresh env is what a page reload gets: restore runs before the
-      // AgentService is built.
-      final rebuilt = await createPlatformEnv();
-      expect(
-        (await rebuilt.readTextFile('/persisted_probe.txt')).getOrThrow(),
-        'survives reload',
-      );
+        // A fresh env is what a page reload gets: restore runs before the
+        // AgentService is built.
+        final rebuilt = await createPlatformEnv(snapshotStore: store);
+        expect(
+          (await rebuilt.readTextFile('/persisted_probe.txt')).getOrThrow(),
+          'survives reload',
+        );
 
-      // Leave no trace for the other tests (or the next run).
-      (await rebuilt.remove('/persisted_probe.txt')).getOrThrow();
-      await (rebuilt as PersistentWebExecutionEnv).flush();
-    });
+        // Leave no trace for the other tests (or the next run).
+        (await rebuilt.remove('/persisted_probe.txt')).getOrThrow();
+        await (rebuilt as PersistentWebExecutionEnv).flush();
+      },
+    );
+
+    test(
+      'incident curl and wget relay once, persist -o, and never use direct',
+      () async {
+        const body = '<html>зимние шины 265/35 R22</html>';
+        var directCalls = 0;
+        final hostLog = <http.Request>[];
+        final store = InMemoryFsSnapshotStore();
+        final env = await createPlatformEnv(
+          snapshotStore: store,
+          httpClient: MockClient((request) async {
+            directCalls++;
+            return http.Response('direct must not run', 500);
+          }),
+          webShellRelay: fakeV1Host(
+            (request) =>
+                v1Success(request, body: body, contentType: 'text/html'),
+            log: hostLog,
+          ),
+        );
+        final r = await run(
+          env,
+          'curl -s -L --max-time 40 -A "Mozilla/5.0 incident" '
+          '"https://tyreg.by/catalog/tires/zima-265-35-r22/" '
+          '-o /tmp/tyreg265.html; '
+          'echo "265: \$(wc -c < /tmp/tyreg265.html)"',
+        );
+        expect(r.exitCode, 0, reason: r.stderr);
+        expect(
+          r.stdout,
+          '265: ${utf8.encode(body).length}\n',
+          reason: r.stderr,
+        );
+        expect(jsonDecode(hostLog.single.body)['timeout_ms'], 40000);
+        expect(directCalls, 0);
+
+        await (env as PersistentWebExecutionEnv).flush();
+        final rebuilt = await createPlatformEnv(snapshotStore: store);
+        expect(
+          (await rebuilt.readTextFile('/tmp/tyreg265.html')).getOrThrow(),
+          body,
+        );
+        final wget = await run(
+          env,
+          "wget -q -O - --header='Accept: text/html' https://example.com/twin",
+        );
+        expect(wget.exitCode, 0, reason: wget.stderr);
+        expect(wget.stdout, body);
+        expect(hostLog, hasLength(2));
+        expect(directCalls, 0);
+        (await rebuilt.remove('/tmp/tyreg265.html')).getOrThrow();
+        await (rebuilt as PersistentWebExecutionEnv).flush();
+      },
+    );
+
+    test(
+      'browser without a host fails closed before either transport',
+      () async {
+        var directCalls = 0;
+        final env = await createPlatformEnv(
+          httpClient: MockClient((request) async {
+            directCalls++;
+            return http.Response('direct must not run', 500);
+          }),
+        );
+        for (final command in [
+          'curl -s https://example.com',
+          'wget -q https://example.com',
+        ]) {
+          final r = await run(env, command);
+          expect(r.exitCode, isNonZero);
+          expect(r.stderr, contains('tools.webFetch.url'));
+        }
+        expect(directCalls, 0);
+      },
+    );
 
     // ssh/scp/sftp are registered on web (so `which` finds them) but always
     // exit 127: browsers cannot open raw TCP connections.
@@ -332,7 +472,14 @@ void main() {
     test('jq/yq filter files and curl pipes into jq', () async {
       final env = await createPlatformEnv(
         httpClient: MockClient(
-          (request) async => http.Response('{"result":true}', 200),
+          (request) async => http.Response('direct must not run', 500),
+        ),
+        webShellRelay: fakeV1Host(
+          (request) => v1Success(
+            request,
+            body: '{"result":true}',
+            contentType: 'application/json',
+          ),
         ),
       );
       await env.writeFile(
@@ -712,80 +859,65 @@ void main() {
 
     // Mirrors integration_test/sqlite_sandbox_test.dart (sql.js instead of
     // the WASI sqlite3 CLI binary).
-    test(
-      'sqlite3 works in the web sandbox via sql.js',
-      () async {
-        final env = await createPlatformEnv();
-        await env.exec('rm -f /demo.db');
+    test('sqlite3 works in the web sandbox via sql.js', () async {
+      final env = await createPlatformEnv();
+      await env.exec('rm -f /demo.db');
 
-        var r = await run(env, 'sqlite3 --version');
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout, contains('3.'));
+      var r = await run(env, 'sqlite3 --version');
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout, contains('3.'));
 
-        r = await run(
-          env,
-          "sqlite3 /demo.db \"CREATE TABLE t(x TEXT, n INTEGER); "
-          "INSERT INTO t VALUES ('hello', 42), ('world', 7);\"",
-        );
-        expect(r.exitCode, 0, reason: r.stderr);
+      r = await run(
+        env,
+        "sqlite3 /demo.db \"CREATE TABLE t(x TEXT, n INTEGER); "
+        "INSERT INTO t VALUES ('hello', 42), ('world', 7);\"",
+      );
+      expect(r.exitCode, 0, reason: r.stderr);
 
-        r = await run(
-          env,
-          'sqlite3 /demo.db "SELECT x, n*n FROM t ORDER BY n;"',
-        );
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout, contains('world|49'));
-        expect(r.stdout, contains('hello|1764'));
+      r = await run(env, 'sqlite3 /demo.db "SELECT x, n*n FROM t ORDER BY n;"');
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout, contains('world|49'));
+      expect(r.stdout, contains('hello|1764'));
 
-        // The database file persists across exec calls.
-        r = await run(env, 'sqlite3 /demo.db "SELECT count(*) FROM t;"');
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout.trim(), '2');
+      // The database file persists across exec calls.
+      r = await run(env, 'sqlite3 /demo.db "SELECT count(*) FROM t;"');
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout.trim(), '2');
 
-        // SQL from stdin via a pipe (in-memory database).
-        r = await run(env, 'echo "SELECT 40 + 2;" | sqlite3');
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout.trim(), '42');
+      // SQL from stdin via a pipe (in-memory database).
+      r = await run(env, 'echo "SELECT 40 + 2;" | sqlite3');
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout.trim(), '42');
 
-        // A syntax error surfaces with a non-zero exit code.
-        r = await run(env, 'sqlite3 /demo.db "SELEC nonsense;"');
-        expect(r.exitCode, isNot(0));
-        expect(r.stderr, contains('error'));
-      },
-      timeout: const Timeout(Duration(seconds: 180)),
-    );
+      // A syntax error surfaces with a non-zero exit code.
+      r = await run(env, 'sqlite3 /demo.db "SELEC nonsense;"');
+      expect(r.exitCode, isNot(0));
+      expect(r.stderr, contains('error'));
+    }, timeout: const Timeout(Duration(seconds: 180)));
 
     // Mirrors integration_test/qjs_sandbox_test.dart (smoke level; the full
     // coverage lives in web_interpreters_test.dart).
-    test(
-      'qjs smoke in the web sandbox',
-      () async {
-        final env = await createPlatformEnv();
-        var r = await run(env, "qjs -e 'console.log(6 * 7)'");
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout.trim(), '42');
+    test('qjs smoke in the web sandbox', () async {
+      final env = await createPlatformEnv();
+      var r = await run(env, "qjs -e 'console.log(6 * 7)'");
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout.trim(), '42');
 
-        r = await run(env, "js -e 'console.log(JSON.stringify({ok:true}))'");
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout, contains('"ok":true'));
-      },
-      timeout: const Timeout(Duration(seconds: 120)),
-    );
+      r = await run(env, "js -e 'console.log(JSON.stringify({ok:true}))'");
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout, contains('"ok":true'));
+    }, timeout: const Timeout(Duration(seconds: 120)));
 
     // Mirrors integration_test/python_sandbox_test.dart (smoke level).
-    test(
-      'python3 smoke in the web sandbox',
-      () async {
-        final env = await createPlatformEnv();
-        var r = await run(env, 'python3 --version');
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout, contains('3.'));
+    test('python3 smoke in the web sandbox', () async {
+      final env = await createPlatformEnv();
+      var r = await run(env, 'python3 --version');
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout, contains('3.'));
 
-        r = await run(env, "python3 -c 'print(6 * 7)'");
-        expect(r.exitCode, 0, reason: r.stderr);
-        expect(r.stdout.trim(), '42');
-      },
-      timeout: const Timeout(Duration(seconds: 180)),
-    );
+      r = await run(env, "python3 -c 'print(6 * 7)'");
+      expect(r.exitCode, 0, reason: r.stderr);
+      expect(r.stdout.trim(), '42');
+    }, timeout: const Timeout(Duration(seconds: 180)));
   });
 }

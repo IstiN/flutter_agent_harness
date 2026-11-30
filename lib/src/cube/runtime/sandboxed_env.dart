@@ -79,6 +79,10 @@ final class SandboxedExecutionEnv
   /// The spec currently enforced, or `null` in passthrough mode.
   CubeSpec? get activeSpec => _shellActiveSpec;
 
+  /// The wrapped environment, exposed so outer decorators can traverse the
+  /// real env chain without weakening cube policy or duplicating live state.
+  ExecutionEnv get delegate => _delegate;
+
   /// The backend the shell actually executes with (`null` = passthrough or
   /// a refused kernel spec): hosts display/audit what actually ran.
   CubeBackendMode? get effectiveBackend => _shell.effectiveBackend;

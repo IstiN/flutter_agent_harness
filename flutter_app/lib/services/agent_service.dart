@@ -45,6 +45,9 @@ import 'package:fa/apps/dynamic_messages.dart';
 import 'package:fa/apps/open_app_tool.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/sandbox/env_factory.dart';
+import 'package:fa/sandbox/host_web_shell_http.dart';
+import 'package:fa/sandbox/memory_shell.dart';
+import 'package:fa/sandbox/web_shell_http.dart';
 import 'package:fa/services/approval_mode_store.dart';
 import 'package:fa/services/platform_http_client.dart';
 import 'package:fa/services/asr_service.dart';
@@ -447,6 +450,7 @@ class AgentService extends ChangeNotifier
     SessionKeysStore? sessionKeys,
     ProviderRegistry? providerRegistry,
     TaskModelsStore? taskModelsStore,
+    @visibleForTesting WebSearchConfig? webSearchConfigOverride,
     @visibleForTesting StreamFunction? streamFunction,
     @visibleForTesting bool watchExternalSessions = true,
     String? sessionsRoot,
@@ -534,7 +538,9 @@ class AgentService extends ChangeNotifier
       parseExecutor: parseExecutor ?? createSessionParseExecutor(),
       sessionsRoot: resolvedSessionsRoot,
       officeApi: officeApi ?? bootOfficeApi(),
-      webSearchConfig: _webSearchConfigFor(secretsStore, providerRegistry),
+      webSearchConfig:
+          webSearchConfigOverride ??
+          _webSearchConfigFor(secretsStore, providerRegistry),
       initialApprovalMode: savedApprovalMode,
       approvalModeStore: approvalModeStore,
       initialSkillsAccess: savedSkillsAccess ?? SkillsAccess.granted,
@@ -927,6 +933,27 @@ class AgentService extends ChangeNotifier
         // (the kill switch) through the same parsed-section handoff.
         subagentsConfig: appConfig?.subagents,
       ),
+    );
+    // The env predates secrets/provider registry creation (and may already be
+    // wrapped in persistence + secrets decorators). Attach the browser shell
+    // relay only now, with the SAME live bridged Bearer resolver and live cube
+    // gate as the host web tools. Native/stock shells reject this attachment.
+    // The app host sandbox capability stays off. When the caller supplied an
+    // actual SDK cube decorator, its activeSpec is the sole live source: the
+    // stable gate observes updateSpec/clearSpec on every initial/hop check.
+    final shellNetworkGate =
+        wired.networkGate ??
+        webShellNetworkGateFor(env) ??
+        webSearchConfig?.networkGate;
+    final shellRelay = webSearchConfig?.hostFetchUrl == null
+        ? const UnavailableWebShellHttpRelay()
+        : HostWebShellHttpGateway(
+            webSearchConfig!.withNetworkGate(shellNetworkGate),
+          );
+    attachWebShellHttpRelay(
+      env,
+      shellRelay,
+      networkGate: () => shellNetworkGate,
     );
     wiredFileFabric = wired.fileFabric;
     // Builder-owned complex (issue #1079 slice 3): the shell keeps only

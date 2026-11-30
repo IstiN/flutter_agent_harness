@@ -17,3 +17,4 @@ export 'search_types.dart';
 export 'site_handlers.dart';
 export 'web_fetch_tool.dart';
 export 'web_search_tool.dart';
+export 'host_shell_http.dart';

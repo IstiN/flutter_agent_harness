@@ -15,10 +15,285 @@ import 'package:http/http.dart' as http;
 
 import '../agent/agent_loop.dart' show ToolExecutionResult;
 import '../cancel_token.dart';
+import '../rate_limit_info.dart';
 import 'fetch_types.dart';
 import 'search_types.dart';
 import 'web_fetch_tool.dart' show renderWebPageForHost;
 import 'web_search_tool.dart';
+
+const _hostRetryAfterCap = Duration(hours: 24);
+
+/// A safe, typed failure returned by a product-profile host web endpoint.
+///
+/// The error deliberately has no raw response body or credential field. It
+/// extends [StateError] to preserve the legacy host tools' error contract;
+/// host 429s are caught and rendered as ordinary tool results instead.
+final class HostWebToolError extends StateError {
+  HostWebToolError._({
+    required this.operation,
+    required this.statusCode,
+    required this.errorType,
+    required this.serverMessage,
+    required this.retryAfter,
+    required this.retryAfterCapped,
+    required String message,
+  }) : super(message);
+
+  /// Creates an error whose public text is bounded and credential-safe.
+  factory HostWebToolError({
+    required String operation,
+    required int? statusCode,
+    String? errorType,
+    String? serverMessage,
+    Duration? retryAfter,
+    bool retryAfterCapped = false,
+  }) {
+    final safeOperation = _safeHostText(operation, 64) ?? 'web_tool';
+    final safeType = _safeHostText(errorType, 64);
+    final safeMessage = _safeHostText(serverMessage, 200);
+    final capped = _capHostRetryAfter(retryAfter);
+    final message = statusCode == 401
+        ? 'Host session expired (HTTP 401) — sign in again to use web tools'
+        : _hostErrorSummary(safeOperation, statusCode, safeType, safeMessage);
+    return HostWebToolError._(
+      operation: safeOperation,
+      statusCode: statusCode,
+      errorType: safeType,
+      serverMessage: safeMessage,
+      retryAfter: capped.$1,
+      retryAfterCapped: retryAfterCapped || capped.$2,
+      message: message,
+    );
+  }
+
+  /// The tool surface which made the request (`web_fetch`, `web_search`, or
+  /// `web_shell`).
+  final String operation;
+
+  /// The gateway HTTP status, or null for a local transport failure.
+  final int? statusCode;
+
+  /// The optional nested AIN `error.type`, bounded to 64 characters.
+  final String? errorType;
+
+  /// The optional safe host message, bounded to 200 characters.
+  final String? serverMessage;
+
+  /// Alias naming the safety guarantee at renderer call sites.
+  String? get safeMessage => serverMessage;
+
+  /// Parsed cooldown, already clamped to the shared 24-hour safety ceiling.
+  final Duration? retryAfter;
+
+  /// Whether the supplied cooldown exceeded the safety ceiling.
+  final bool retryAfterCapped;
+}
+
+/// Tolerantly decodes legacy and nested AIN host error envelopes.
+final class HostWebToolErrorDecoder {
+  const HostWebToolErrorDecoder({
+    DateTime Function()? clock,
+    List<String> sensitiveValues = const [],
+  }) : // Public option names stay stable while storage remains private.
+       // ignore: prefer_initializing_formals
+       _clock = clock,
+       // ignore: prefer_initializing_formals
+       _sensitiveValues = sensitiveValues;
+
+  final DateTime Function()? _clock;
+  final List<String> _sensitiveValues;
+
+  /// Decodes [response] without exposing its body, including on malformed
+  /// JSON and incorrectly typed fields.
+  HostWebToolError decode({
+    required String operation,
+    required http.Response response,
+  }) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } on Object {
+      decoded = null;
+    }
+
+    String? errorType;
+    String? serverMessage;
+    Object? nestedRetry;
+    var hasNestedRetry = false;
+    if (decoded is Map) {
+      final error = decoded['error'];
+      if (error is String) {
+        serverMessage = error;
+      } else if (error is Map) {
+        // Keep the complete raw type until sensitive values have been
+        // redacted; bounding first can expose a long secret's prefix.
+        errorType = _asString(error['type']);
+        // An untyped object is not an AIN error envelope. In particular, do
+        // not promote arbitrary object contents to model-visible text.
+        final hasTypedEnvelope =
+            errorType != null &&
+            _safeHostText(errorType, errorType.length) != null;
+        if (hasTypedEnvelope) serverMessage = _asString(error['message']);
+        if (error.containsKey('retry_after_s')) {
+          nestedRetry = error['retry_after_s'];
+          hasNestedRetry = true;
+        }
+      } else {
+        serverMessage = _asString(decoded['message']);
+      }
+      if (error is! Map && error is! String) {
+        serverMessage ??= _asString(decoded['message']);
+      }
+    }
+
+    final headerRetry = parseRetryAfter(
+      response.headers['retry-after'],
+      now: _clock?.call(),
+    );
+    Duration? retryAfter = headerRetry;
+    if (retryAfter == null && hasNestedRetry) {
+      retryAfter = _parseNestedRetryAfter(nestedRetry);
+    }
+    final capped = _capHostRetryAfter(retryAfter);
+    return HostWebToolError(
+      operation: operation,
+      statusCode: response.statusCode,
+      errorType: _redactSensitiveHostText(errorType, _sensitiveValues),
+      serverMessage: _redactSensitiveHostText(serverMessage, _sensitiveValues),
+      retryAfter: capped.$1,
+      retryAfterCapped: capped.$2,
+    );
+  }
+}
+
+Duration? _parseNestedRetryAfter(Object? value) {
+  if (value is int) return parseRetryAfter(value.toString());
+  if (value is! double ||
+      !value.isFinite ||
+      value != value.truncateToDouble()) {
+    return null;
+  }
+  // JSON may widen a large integer to double. Saturate before fixed-point
+  // conversion can become exponential or overflow Duration; the common cap
+  // below still records this as a server delay clamped to 24 hours.
+  if (value <= 0) return Duration.zero;
+  if (value > _hostRetryAfterCap.inSeconds) {
+    return _hostRetryAfterCap + const Duration(seconds: 1);
+  }
+  return parseRetryAfter(value.toStringAsFixed(0));
+}
+
+/// Renders a typed host failure without raw bodies or automatic retries.
+String renderHostWebToolError(HostWebToolError error) {
+  if (error.statusCode == 401) return error.message;
+  final text = StringBuffer(error.message);
+  if (error.statusCode == 429) {
+    final retryAfter = error.retryAfter;
+    if (retryAfter != null && retryAfter > Duration.zero) {
+      text.write('; retry after ');
+      if (error.retryAfterCapped) text.write('at least ');
+      text.write(_formatHostRetryAfter(retryAfter));
+      if (error.retryAfterCapped) text.write(' (capped)');
+      text.write('; do not retry until then');
+    }
+  }
+  text.write('.');
+  return text.toString();
+}
+
+/// Shared renderer for host tools and shell adapters. A shell adapter can
+/// override the operation to retain its `curl:`/`wget:` diagnostic prefix.
+final class HostToolResultRenderer {
+  const HostToolResultRenderer();
+
+  String render(HostWebToolError error, {String? operation}) {
+    if (operation == null || operation == error.operation) {
+      return renderHostWebToolError(error);
+    }
+    return renderHostWebToolError(
+      HostWebToolError(
+        operation: operation,
+        statusCode: error.statusCode,
+        errorType: error.errorType,
+        serverMessage: error.serverMessage,
+        retryAfter: error.retryAfter,
+        retryAfterCapped: error.retryAfterCapped,
+      ),
+    );
+  }
+}
+
+String _hostErrorSummary(
+  String operation,
+  int? statusCode,
+  String? errorType,
+  String? serverMessage,
+) {
+  final category = statusCode == 429
+      ? 'host rate limit'
+      : 'host request failed';
+  final status = statusCode == null ? '' : ' (HTTP $statusCode)';
+  final details = <String>[
+    if (errorType != 'rate_limited') ?errorType,
+    ?serverMessage,
+  ];
+  return '$operation: $category$status'
+      '${details.isEmpty ? '' : ': ${details.join(': ')}'}';
+}
+
+String _formatHostRetryAfter(Duration duration) {
+  if (duration == _hostRetryAfterCap) return '24 hours';
+  final seconds =
+      duration.inSeconds +
+      (duration.inMicroseconds % Duration.microsecondsPerSecond == 0 ? 0 : 1);
+  return '$seconds second${seconds == 1 ? '' : 's'}';
+}
+
+(Duration?, bool) _capHostRetryAfter(Duration? value) {
+  if (value == null) return (null, false);
+  if (value.isNegative) return (Duration.zero, false);
+  if (value > _hostRetryAfterCap) return (_hostRetryAfterCap, true);
+  return (value, false);
+}
+
+String? _redactSensitiveHostText(String? value, List<String> secrets) {
+  if (value == null) return null;
+  var text = value;
+  for (final secret in secrets) {
+    if (secret.isNotEmpty) text = text.replaceAll(secret, '[redacted]');
+  }
+  return text;
+}
+
+/// Strips Unicode Cc controls, bounds by code point, and redacts common
+/// credential/userinfo shapes. It never receives or returns the raw body.
+String? _safeHostText(Object? value, int maxLength) {
+  if (value is! String) return null;
+  final runes = value.runes
+      .where((rune) => !(rune <= 0x1f || (rune >= 0x7f && rune <= 0x9f)))
+      .toList();
+  var text = String.fromCharCodes(runes).trim();
+  if (text.isEmpty) return null;
+  // A stringified object is not a legacy string error message.
+  if (text.startsWith('{') || text.startsWith('[')) return null;
+  text = text.replaceAll(
+    RegExp(r'Bearer\s+[^\s,;]+', caseSensitive: false),
+    'Bearer [redacted]',
+  );
+  text = text.replaceAll(
+    RegExp(
+      r'(authorization|cookie|set-cookie|api[_-]?key|access[_-]?token|secret)'
+      r'(\s*[:=]\s*)[^\s,;]+',
+      caseSensitive: false,
+    ),
+    '[redacted credential]',
+  );
+  text = text.replaceAll(
+    RegExp(r'(https?://)[^\s/@]+@', caseSensitive: false),
+    r'$1[redacted]@',
+  );
+  return String.fromCharCodes(text.runes.take(maxLength));
+}
 
 /// Runs `web_search` through the host gateway: `POST {query, max_results}`
 /// → Perplexity-shaped `{results: [{title, url, snippet, …}]}`.
@@ -29,10 +304,21 @@ Future<ToolExecutionResult> executeHostWebSearch(
   CancelToken? cancelToken,
 }) async {
   cancelToken?.throwIfCancelled();
-  final response = await _postHostJson(config, config.hostSearchUrl!, {
-    'query': query,
-    'max_results': count,
-  }, cancelToken);
+  final Map<String, dynamic> response;
+  try {
+    response = await _postHostJson(
+      config,
+      config.hostSearchUrl!,
+      {'query': query, 'max_results': count},
+      cancelToken,
+      operation: 'web_search',
+    );
+  } on HostWebToolError catch (error) {
+    if (error.statusCode == 429) {
+      return ToolExecutionResult.text(renderHostWebToolError(error));
+    }
+    rethrow;
+  }
   final results = response['results'];
   if (results is! List) {
     throw StateError('Host web search returned no results array');
@@ -65,9 +351,21 @@ Future<ToolExecutionResult> executeHostWebFetch(
   CancelToken? cancelToken,
 ) async {
   cancelToken?.throwIfCancelled();
-  final response = await _postHostJson(config, config.hostFetchUrl!, {
-    'url': uri.toString(),
-  }, cancelToken);
+  final Map<String, dynamic> response;
+  try {
+    response = await _postHostJson(
+      config,
+      config.hostFetchUrl!,
+      {'url': uri.toString()},
+      cancelToken,
+      operation: 'web_fetch',
+    );
+  } on HostWebToolError catch (error) {
+    if (error.statusCode == 429) {
+      return ToolExecutionResult.text(renderHostWebToolError(error));
+    }
+    rethrow;
+  }
   final finalUrl = Uri.tryParse(_asString(response['url']) ?? '') ?? uri;
   final page = WebPage(
     url: uri,
@@ -90,15 +388,15 @@ Future<ToolExecutionResult> executeHostWebFetch(
 String? _asString(Object? value) => value is String ? value : null;
 
 /// One POST to the host endpoint with the live bridged Bearer, decoding
-/// the JSON body. Failures surface as ordinary tool errors: 401 reads as
-/// an expired session (re-sign-in, never a key prompt), everything else
-/// carries the status plus the host's own error message.
+/// the JSON body. The unversioned request bytes and headers intentionally
+/// remain unchanged for legacy AIN compatibility.
 Future<Map<String, dynamic>> _postHostJson(
   WebSearchConfig config,
   Uri endpoint,
   Map<String, Object?> payload,
-  CancelToken? cancelToken,
-) async {
+  CancelToken? cancelToken, {
+  required String operation,
+}) async {
   final base = config.httpClient ?? http.Client();
   final token = config.hostBearerToken?.call() ?? '';
   try {
@@ -114,16 +412,10 @@ Future<Map<String, dynamic>> _postHostJson(
         )
         .timeout(config.timeout);
     cancelToken?.throwIfCancelled();
-    if (response.statusCode == 401) {
-      throw StateError(
-        'Host session expired (HTTP 401) — sign in again to use web tools',
-      );
-    }
     if (response.statusCode != 200) {
-      throw StateError(
-        'Host web tool request failed: HTTP ${response.statusCode} '
-        '${_hostErrorMessage(response)}',
-      );
+      throw HostWebToolErrorDecoder(
+        sensitiveValues: token.isEmpty ? const [] : [token],
+      ).decode(operation: operation, response: response);
     }
     final decoded = jsonDecode(response.body);
     if (decoded is! Map<String, dynamic>) {
@@ -131,25 +423,21 @@ Future<Map<String, dynamic>> _postHostJson(
     }
     return decoded;
   } on TimeoutException {
-    throw StateError('Host web tool request timed out: $endpoint');
+    throw HostWebToolError(
+      operation: operation,
+      statusCode: 504,
+      errorType: 'timeout',
+      serverMessage: 'Host web tool request timed out',
+    );
   } on http.ClientException catch (error) {
-    throw StateError('Host web tool request failed: ${error.message}');
+    throw HostWebToolError(
+      operation: operation,
+      statusCode: null,
+      serverMessage: _redactSensitiveHostText(error.message, [
+        if (token.isNotEmpty) token,
+      ]),
+    );
   } finally {
     if (config.httpClient == null) base.close();
   }
-}
-
-/// The host's own `{"error": …}` / `{"message": …}` text, when present.
-String _hostErrorMessage(http.Response response) {
-  try {
-    final decoded = jsonDecode(response.body);
-    if (decoded is Map) {
-      final message = decoded['error'] ?? decoded['message'];
-      if (message is String && message.isNotEmpty) return message;
-    }
-  } on Object {
-    // Non-JSON error bodies fall through to the trimmed raw text.
-  }
-  final text = response.body.trim();
-  return text.length <= 200 ? text : text.substring(0, 200);
 }
