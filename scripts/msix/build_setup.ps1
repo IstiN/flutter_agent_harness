@@ -1,4 +1,4 @@
-# Builds Fa-Setup-windows-x64.exe from the Flutter Release bundle with
+# Builds fa-setup-windows-x64.exe from the Flutter Release bundle with
 # Inno Setup, then signs it when Azure Trusted Signing is configured.
 #
 # gh-2535: the per-user installer (fa_setup.iss - no UAC, update =
@@ -14,11 +14,11 @@
 # CI usage (build-windows.yml):
 #   powershell -File scripts/msix/build_setup.ps1 `
 #     -BuildDir 'flutter_app/build/windows/x64/runner/Release' `
-#     -Version $msixVersion -OutExe 'Fa-Setup-windows-x64.exe'
+#     -Version $msixVersion -OutExe 'fa-setup-windows-x64.exe'
 param(
   [Parameter(Mandatory = $true)][string]$BuildDir,
   [Parameter(Mandatory = $true)][string]$Version,
-  [string]$OutExe = 'Fa-Setup-windows-x64.exe'
+  [string]$OutExe = 'fa-setup-windows-x64.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -67,7 +67,7 @@ $absBuild = (Resolve-Path $BuildDir).Path
 if ($LASTEXITCODE -ne 0) {
   throw "ISCC failed with exit code $LASTEXITCODE"
 }
-$setupExe = Join-Path $outDir 'Fa-Setup-windows-x64.exe'
+$setupExe = Join-Path $outDir 'fa-setup-windows-x64.exe'
 if (-not (Test-Path $setupExe)) {
   throw "Installer not produced: $setupExe"
 }
@@ -80,16 +80,23 @@ $tsAccount = $env:TRUSTED_SIGNING_ACCOUNT
 if ($tsAccount) {
   Write-Host 'Trusted Signing configured - signing the installer'
   if (-not (Get-Command azuresigntool -ErrorAction SilentlyContinue)) {
-    dotnet tool install --global AzureSignTool
+    # Pinned: AzureSignTool majors routinely break flags (README's own
+    # advice) — the signing leg must not drift under us.
+    dotnet tool install --global AzureSignTool --version 7.0.*
     if (-not (Get-Command azuresigntool -ErrorAction SilentlyContinue)) {
       throw 'azuresigntool unavailable - cannot sign (dotnet tool install failed)'
     }
   }
   # AzureSignTool verb map:
   #   -kvu vault url  -kvi client id  -kvs client secret  -kvt tenant id
-  #   -kvc certificate name  -tr RFC3161 timestamp server
+  #   -kvc certificate name  -tr RFC3161 timestamp server  -td timestamp digest
   $vaultUrl = $env:TRUSTED_SIGNING_ENDPOINT
-  if (-not $vaultUrl) { $vaultUrl = "https://$tsAccount.vault.azure.net" }
+  if (-not $vaultUrl) {
+    # The codesigning endpoint is account-specific and always known for a
+    # Trusted Signing account — guessing a vault.azure.net shape would sign
+    # into a nonexistent vault (round-1 review, gh-2535).
+    throw 'TRUSTED_SIGNING_ENDPOINT is not set - cannot sign without it'
+  }
   & azuresigntool sign `
     -kvu $vaultUrl `
     -kvi $env:TRUSTED_SIGNING_CLIENT_ID `
@@ -97,7 +104,7 @@ if ($tsAccount) {
     -kvt $env:TRUSTED_SIGNING_TENANT_ID `
     -kvc $env:TRUSTED_SIGNING_CERT_NAME `
     -tr http://timestamp.digicert.com `
-    -tdm sha256 `
+    -td sha256 `
     $setupExe
   if ($LASTEXITCODE -ne 0) {
     throw "azuresigntool failed with exit code $LASTEXITCODE"

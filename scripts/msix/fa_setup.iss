@@ -5,7 +5,7 @@
 ;     {autopf} to %LOCALAPPDATA%\Programs\Fa - NO UAC prompt, same shape as
 ;     the VS Code "user installer". A corrupt/partial install never needs
 ;     admin to fix (re-run the installer).
-;   - Stable asset name (Fa-Setup-windows-x64.exe, no version suffix - same
+;   - Stable asset name (fa-setup-windows-x64.exe, no version suffix - same
 ;     contract as fa-app-windows-x64.zip) so the fa1.dev download button
 ;     never rots; re-running a NEW installer over an old install is the
 ;     supported update path (files are replaced in place, CloseApplications
@@ -44,7 +44,7 @@ DefaultDirName={autopf}\{#APP_NAME}
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-OutputBaseFilename=Fa-Setup-windows-x64
+OutputBaseFilename=fa-setup-windows-x64
 OutputDir=.
 Compression=lzma2/max
 SolidCompression=yes

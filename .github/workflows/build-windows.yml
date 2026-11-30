@@ -217,13 +217,13 @@ jobs:
             -File scripts/msix/build_setup.ps1 `
             -BuildDir 'flutter_app/build/windows/x64/runner/Release' `
             -Version $env:APP_VERSION `
-            -OutExe 'Fa-Setup-windows-x64.exe'
+            -OutExe 'fa-setup-windows-x64.exe'
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fa-app-windows-x64-setup
-          path: Fa-Setup-windows-x64.exe
+          path: fa-setup-windows-x64.exe
           if-no-files-found: error
 
       - name: Upload MSIX artifact
@@ -295,7 +295,12 @@ jobs:
           bash scripts/release_attach_or_create.sh "$RELEASE_TAG" msix-asset/fa-app-windows-x64.msix msix-asset/fa-app-windows.cer
 
       # The per-user installer rides the same release (stable asset name,
-      # same contract as the zip — fa1.dev links never rot).
+      # same contract as the zip — fa1.dev links never rot). The name is
+      # lowercase `fa-setup-*` ON PURPOSE: the release gate classifies
+      # case-sensitively (`fa-*` vs uploadable), so the lowercase name
+      # puts the installer under the same immutability policy as the
+      # zip/msix — RELEASE_GATE_PUBLISHED_SKIP makes a published-release
+      # race skip loudly instead of clobbering (gh-2535 round 1).
       - name: Download installer artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -311,7 +316,7 @@ jobs:
         run: |
           set -euo pipefail
           ls -la setup-asset/
-          bash scripts/release_attach_or_create.sh "$RELEASE_TAG" setup-asset/Fa-Setup-windows-x64.exe
+          bash scripts/release_attach_or_create.sh "$RELEASE_TAG" setup-asset/fa-setup-windows-x64.exe
 
       # Draft lifecycle invariant (issue #282): a failed/cancelled run
       # must delete its draft, never orphan it. Ownership-scoped: the
