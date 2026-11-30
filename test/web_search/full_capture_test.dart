@@ -849,6 +849,78 @@ void main() {
     );
 
     test(
+      'relay 200 with INVALID body_base64 stores nothing (no empty artifact)',
+      () async {
+        final env = _env();
+        final client = _jsonClient({
+          'relay.example/v1/web/fetch': (_) => http.Response(
+            jsonEncode({
+              'url': 'https://example.com/page',
+              'content_type': 'text/html',
+              'body_base64': '!!!not-base64!!!',
+            }),
+            200,
+          ),
+        });
+        final tool = webFetchTool(env: env, config: hostConfig(client));
+        await expectLater(
+          tool.execute(
+            {'url': 'https://example.com/page', 'full': true},
+            null,
+            null,
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('EMPTY body'),
+            ),
+          ),
+        );
+        expect(
+          (await env.exists('generated')).valueOrNull,
+          anyOf(isFalse, isNull),
+        );
+      },
+    );
+
+    test(
+      'relay 200 with an EMPTY body string stores nothing (no empty artifact)',
+      () async {
+        final env = _env();
+        final client = _jsonClient({
+          'relay.example/v1/web/fetch': (_) => http.Response(
+            jsonEncode({
+              'url': 'https://example.com/page',
+              'content_type': 'text/html',
+              'body': '',
+            }),
+            200,
+          ),
+        });
+        final tool = webFetchTool(env: env, config: hostConfig(client));
+        await expectLater(
+          tool.execute(
+            {'url': 'https://example.com/page', 'full': true},
+            null,
+            null,
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('EMPTY body'),
+            ),
+          ),
+        );
+        expect(
+          (await env.exists('generated')).valueOrNull,
+          anyOf(isFalse, isNull),
+        );
+      },
+    );
+
+    test(
       'harness-side cap on the relay body: error names both sizes',
       () async {
         final env = _env();

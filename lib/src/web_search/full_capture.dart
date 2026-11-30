@@ -575,6 +575,16 @@ Future<HostFullCaptureReply> fetchHostFullCapture(
       '(expected "body", "body_base64", or "zip_base64")',
     );
   }
+  if (bytes.isEmpty) {
+    // Present-but-empty variants (INVALID body_base64 whose FormatException
+    // was swallowed, `body: ''`) must not store a 0-byte artifact either:
+    // the reference would point at an EMPTY capture while reporting
+    // success (same honesty rule as E1).
+    throw StateError(
+      'Host returned an EMPTY body for the full capture of $uri '
+      '— refusing to store an empty artifact',
+    );
+  }
   if (response['truncated'] == true) {
     throw StateError(
       'Host returned a TRUNCATED body for the full capture of $uri '
