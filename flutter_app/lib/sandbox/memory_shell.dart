@@ -33,6 +33,12 @@ import 'package:fa/sandbox/web_git.dart';
 import 'package:fa/sandbox/web_shell_http.dart';
 import 'package:fa/sandbox/web_interpreters_stub.dart'
     if (dart.library.html) 'web_interpreters_web.dart';
+part 'memory_shell_grep.dart';
+part 'memory_shell_interpreters.dart';
+part 'memory_shell_ls.dart';
+part 'memory_shell_network.dart';
+part 'memory_shell_text.dart';
+part 'memory_shell_types.dart';
 
 /// The normalized command handler signature of `MemoryShell`'s route
 /// table (`_commandRoutes`): one `(shell, ctx)` closure per advertised
@@ -695,19 +701,6 @@ final class MemoryShell implements Shell, BackgroundShell {
     return handler(this, ctx);
   }
 
-  Future<_StageResult> _git(_Context ctx) async {
-    final result = await _gitCommands.run(
-      ctx.args,
-      cwd: ctx.cwd,
-      env: _effectiveEnv(ctx.options),
-    );
-    return _StageResult(
-      stdout: utf8.encode(result.stdout),
-      stderr: utf8.encode(result.stderr),
-      exitCode: result.exitCode,
-    );
-  }
-
   // ---------------------------------------------------------------------------
   // Shared network/JSON builtins (curl, wget, jq, yq)
   // ---------------------------------------------------------------------------
@@ -746,172 +739,13 @@ final class MemoryShell implements Shell, BackgroundShell {
     );
   }
 
-  Future<_StageResult> _toStage(Future<SandboxBuiltinResult> future) async {
-    final r = await future;
-    return _StageResult(
-      stdout: r.stdout,
-      stderr: r.stderr,
-      exitCode: r.exitCode,
-    );
-  }
-
   static SandboxDirEntry _dirEntry(FileInfo e) =>
       (name: e.name, isDirectory: e.kind == FileKind.directory);
-
-  Future<_StageResult> _curl(_Context ctx) {
-    return _toStage(
-      _builtinsFor(ctx).curl(
-        ctx.args,
-        stdinBytes: ctx.stdin == null ? null : utf8.encode(ctx.stdin!),
-        timeout: ctx.options?.timeout,
-        cancelToken: ctx.options?.cancelToken,
-        cwd: ctx.cwd,
-      ),
-    );
-  }
-
-  Future<_StageResult> _wget(_Context ctx) {
-    return _toStage(
-      _builtinsFor(ctx).wget(
-        ctx.args,
-        timeout: ctx.options?.timeout,
-        cancelToken: ctx.options?.cancelToken,
-        cwd: ctx.cwd,
-      ),
-    );
-  }
-
-  Future<_StageResult> _jq(_Context ctx) {
-    return _toStage(_builtinsFor(ctx).jq(ctx.args, stdin: ctx.stdin));
-  }
-
-  Future<_StageResult> _yq(_Context ctx) {
-    return _toStage(_builtinsFor(ctx).yq(ctx.args, stdin: ctx.stdin));
-  }
-
-  Future<_StageResult> _diff(_Context ctx) {
-    return _toStage(_builtinsFor(ctx).diff(ctx.args, stdin: ctx.stdin));
-  }
-
-  Future<_StageResult> _patch(_Context ctx) {
-    return _toStage(_builtinsFor(ctx).patch(ctx.args, stdin: ctx.stdin));
-  }
-
-  Future<_StageResult> _nslookup(_Context ctx) {
-    return _toStage(
-      _builtinsFor(ctx).nslookup(ctx.args, timeout: ctx.options?.timeout),
-    );
-  }
-
-  Future<_StageResult> _dig(_Context ctx) {
-    return _toStage(
-      _builtinsFor(ctx).dig(ctx.args, timeout: ctx.options?.timeout),
-    );
-  }
-
-  Future<_StageResult> _whois(_Context ctx) {
-    return _toStage(
-      _builtinsFor(ctx).whois(ctx.args, timeout: ctx.options?.timeout),
-    );
-  }
-
-  Future<_StageResult> _xz(_Context ctx, {required bool decompress}) =>
-      _toStage(_builtinsFor(ctx).xz(ctx.args, decompress: decompress));
-
-  Future<_StageResult> _bzip2(_Context ctx, {required bool decompress}) =>
-      _toStage(_builtinsFor(ctx).bzip2(ctx.args, decompress: decompress));
-
-  Future<_StageResult> _hashsum(String command, _Context ctx) =>
-      _toStage(_builtinsFor(ctx).hashsum(command, ctx.args, stdin: ctx.stdin));
-
-  // ---------------------------------------------------------------------------
-  // sqlite3 (sql.js in the browser)
-  // ---------------------------------------------------------------------------
-  Future<_StageResult> _runSqlite(_Context ctx) async => _fromInterpreter(
-    await runSqliteCommand(_fs, ctx.cwd, ctx.args, ctx.stdin),
-  );
 
   // ---------------------------------------------------------------------------
   // Text stream utilities (printf)
 
-  /// Wraps a module interpreter result into pipeline bytes.
-  _StageResult _fromInterpreter(InterpreterOutcome r) => _StageResult(
-    stdout: utf8.encode(r.stdout),
-    stderr: utf8.encode(r.stderr),
-    exitCode: r.exitCode,
-  );
-
   // ---------------------------------------------------------------------------
-
-  _StageResult _printf(_Context ctx) {
-    if (ctx.args.isEmpty) {
-      return _error('usage: printf format [arguments...]\n');
-    }
-    final format = _unescapePrintf(ctx.args.first);
-    final args = ctx.args.sublist(1);
-    final out = StringBuffer();
-    var argIndex = 0;
-    // The format string is reused until every argument is consumed (POSIX).
-    while (true) {
-      final consumedBefore = argIndex;
-      argIndex = _formatPrintfPass(format, args, out, argIndex);
-      if (argIndex >= args.length || argIndex == consumedBefore) break;
-    }
-    return _text(out.toString());
-  }
-
-  /// One reuse pass of the printf format string over [args], appending to
-  /// [out] and returning the advanced argument index.
-  int _formatPrintfPass(
-    String format,
-    List<String> args,
-    StringBuffer out,
-    int argIndex,
-  ) {
-    for (var i = 0; i < format.length; i++) {
-      final ch = format[i];
-      if (ch == '%' && i + 1 < format.length) {
-        final spec = format[i + 1];
-        if (spec == '%') {
-          out.write('%');
-          i++;
-          continue;
-        }
-        argIndex = _writePrintfSpec(out, spec, args, argIndex);
-        i++;
-        continue;
-      }
-      out.write(ch);
-    }
-    return argIndex;
-  }
-
-  /// Writes one `%` directive ([spec]) with the next argument (empty once
-  /// exhausted) to [out]; unknown directives pass through literally and
-  /// consume no argument. Returns the advanced argument index.
-  int _writePrintfSpec(
-    StringBuffer out,
-    String spec,
-    List<String> args,
-    int argIndex,
-  ) {
-    final arg = argIndex < args.length ? args[argIndex] : '';
-    switch (spec) {
-      case 's':
-        argIndex++;
-        out.write(arg);
-      case 'd' || 'i':
-        argIndex++;
-        out.write(int.tryParse(arg) ?? 0);
-      case 'c':
-        argIndex++;
-        if (arg.isNotEmpty) out.write(arg[0]);
-      default:
-        out.write('%');
-        out.write(spec);
-    }
-    return argIndex;
-  }
 
   /// The printf format escape carried by a `\` + letter (`\n`, `\t`,
   /// `\r`), or null when the letter is not one.
@@ -1232,47 +1066,6 @@ final class MemoryShell implements Shell, BackgroundShell {
     return _ok;
   }
 
-  Future<_StageResult> _runPython(_Context ctx) async =>
-      _fromInterpreter(await runPythonCommand(_fs, ctx.cwd, ctx.args));
-
-  /// pip-lite for the web sandbox: installs pure-Python wheels through
-  /// pyodide's micropip (loaded from the CDN on first real use; usage errors
-  /// short-circuit before any network). See `sandbox_pip.dart`.
-  Future<_StageResult> _runPip(_Context ctx) async {
-    final r = await WebInterpreters.runPip(ctx.args);
-    if (!r.available) return _interpreterUnavailable('pip');
-    return _StageResult(
-      stdout: utf8.encode(r.stdout),
-      stderr: utf8.encode(r.stderr),
-      exitCode: r.exitCode,
-    );
-  }
-
-  Future<_StageResult> _runQjs(_Context ctx) async =>
-      _fromInterpreter(await runQjsCommand(_fs, ctx.cwd, ctx.args));
-
-  _StageResult _interpreterUnavailable(String name) {
-    return _StageResult(
-      stdout: const [],
-      stderr: utf8.encode('$name: command not found\n'),
-      exitCode: 127,
-    );
-  }
-
-  /// ssh/scp/sftp exist in the web command set (so `which` reports them and
-  /// the agent can react) but raw TCP is impossible in a browser, so every
-  /// invocation fails with exit code 127.
-  _StageResult _sshUnavailable(String name) {
-    return _StageResult(
-      stdout: const [],
-      stderr: utf8.encode(
-        '$name: not available in the web sandbox '
-        '(browsers cannot open raw TCP connections)\n',
-      ),
-      exitCode: 127,
-    );
-  }
-
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
@@ -1318,27 +1111,6 @@ final class MemoryShell implements Shell, BackgroundShell {
   // Commands
   // ---------------------------------------------------------------------------
 
-  _StageResult _echo(List<String> args) {
-    var newline = true;
-    var interpretEscapes = false;
-    var i = 0;
-    while (i < args.length) {
-      if (args[i] == '-n') {
-        newline = false;
-      } else if (args[i] == '-e') {
-        interpretEscapes = true;
-      } else if (args[i] == '-E') {
-        interpretEscapes = false;
-      } else {
-        break;
-      }
-      i++;
-    }
-    var out = args.sublist(i).join(' ');
-    if (interpretEscapes) out = _interpretEchoEscapes(out);
-    return _text(newline ? '$out\n' : out);
-  }
-
   /// POSIX `echo -e` escape char → literal (the subset the sandbox
   /// honors; issue #1713 data table).
   static const _echoEscapes = {
@@ -1367,146 +1139,6 @@ final class MemoryShell implements Shell, BackgroundShell {
   String? _echoEscapeAt(String input, int i) {
     if (input[i] != '\\' || i + 1 >= input.length) return null;
     return _echoEscapes[input[i + 1]];
-  }
-
-  Future<_StageResult> _cat(_Context ctx) async {
-    final split = splitArgs(ctx.args);
-    final number = split.flags.contains('-n');
-    String? errorPath;
-    final input = await readCommandInput(
-      _fs,
-      ctx.cwd,
-      split.paths,
-      ctx.stdin,
-      (path) => errorPath = path,
-    );
-    if (input == null) {
-      return _error('cat: $errorPath: No such file or directory\n');
-    }
-    if (!number) return _text(input);
-    final lines = input.split('\n');
-    if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
-    final numbered = [
-      for (var i = 0; i < lines.length; i++) '     ${i + 1}\t${lines[i]}',
-    ].join('\n');
-    return _text(numbered.isEmpty ? '' : '$numbered\n');
-  }
-
-  Future<_StageResult> _ls(_Context ctx) async {
-    final (showAll, longMode, paths) = _parseLsArgs(ctx.args);
-    if (paths.isEmpty) paths.add('.');
-
-    final out = StringBuffer();
-    final err = StringBuffer();
-    var exitCode = 0;
-    var first = true;
-    for (final arg in paths) {
-      final (headerPrinted, failed) = await _listLsPath(
-        out: out,
-        err: err,
-        arg: arg,
-        cwd: ctx.cwd,
-        showHeader: paths.length > 1,
-        showAll: showAll,
-        longMode: longMode,
-        isFirst: first,
-      );
-      if (headerPrinted) first = false;
-      if (failed) exitCode = 1;
-    }
-    return _StageResult(
-      stdout: utf8.encode(out.toString()),
-      stderr: utf8.encode(err.toString()),
-      exitCode: exitCode,
-    );
-  }
-
-  /// Splits `ls` arguments: a dash-prefixed word (`-la`) sets the short
-  /// flags (`a` → hidden entries, `l` → long form); a bare `-` is a path,
-  /// not a flag. Everything else is a path operand.
-  (bool, bool, List<String>) _parseLsArgs(List<String> args) {
-    var showAll = false;
-    var longMode = false;
-    final paths = <String>[];
-    for (final arg in args) {
-      if (arg.startsWith('-') && arg != '-') {
-        if (arg.contains('a')) showAll = true;
-        if (arg.contains('l')) longMode = true;
-      } else {
-        paths.add(arg);
-      }
-    }
-    return (showAll, longMode, paths);
-  }
-
-  /// Emits one `ls` path into [out]/[err]: missing paths and unreadable
-  /// directories report the shell error (`failed`); files print one line;
-  /// directories print a `name:` header (blank-line separated unless this
-  /// is the first listing) then their entries, dotfiles hidden unless
-  /// [showAll]. Returns `(headerPrinted, failed)`.
-  Future<(bool, bool)> _listLsPath({
-    required StringBuffer out,
-    required StringBuffer err,
-    required String arg,
-    required String cwd,
-    required bool showHeader,
-    required bool showAll,
-    required bool longMode,
-    required bool isFirst,
-  }) async {
-    final resolved = resolveSandboxPath(arg, cwd);
-    final info = await _fs.fileInfo(resolved);
-    if (info.isErr) {
-      err.write('ls: cannot access $arg: No such file or directory\n');
-      return (false, true);
-    }
-    final fileInfo = info.valueOrNull!;
-    if (fileInfo.kind == FileKind.file) {
-      out.writeln(_lsLine(fileInfo, longMode));
-      return (false, false);
-    }
-    var headerPrinted = false;
-    if (showHeader) {
-      if (!isFirst) out.writeln();
-      out.writeln('$arg:');
-      headerPrinted = true;
-    }
-    final entries = await _fs.listDir(resolved);
-    if (entries.isErr) {
-      err.write('ls: cannot open directory $arg\n');
-      return (headerPrinted, true);
-    }
-    _writeLsEntries(
-      out,
-      entries.valueOrNull!,
-      showAll: showAll,
-      longMode: longMode,
-    );
-    return (headerPrinted, false);
-  }
-
-  /// Writes the entries of one listed directory, dotfiles hidden unless
-  /// [showAll].
-  void _writeLsEntries(
-    StringBuffer out,
-    List<FileInfo> entries, {
-    required bool showAll,
-    required bool longMode,
-  }) {
-    for (final entry in entries) {
-      if (!showAll && entry.name.startsWith('.')) continue;
-      out.writeln(_lsLine(entry, longMode));
-    }
-  }
-
-  /// One `ls` line: `ls -l` long form or the bare name.
-  String _lsLine(FileInfo info, bool longMode) =>
-      longMode ? _longLine(info) : info.name;
-
-  String _longLine(FileInfo info) {
-    final perms = info.kind == FileKind.directory ? 'drwxr-xr-x' : '-rw-r--r--';
-    final size = info.size.toString().padLeft(8);
-    return '$perms 1 fah fah $size Jan  1 00:00 ${info.name}';
   }
 
   Future<_StageResult> _mkdir(_Context ctx) async {
@@ -1816,59 +1448,6 @@ final class MemoryShell implements Shell, BackgroundShell {
     return _ok;
   }
 
-  Future<_StageResult> _grep(_Context ctx) async {
-    final parsed = parseGrepArgs(ctx.args);
-    if (parsed == null) {
-      return _error('grep: option requires an argument -- e\n', exitCode: 2);
-    }
-    if (!parsed.isUsable) {
-      return _error(parsed.error!, exitCode: 2);
-    }
-    if (parsed.pattern == null) {
-      return _error(
-        'usage: grep [-ivwxFcclnq] [-m N] [-A N] [-B N] [-C N] '
-        '[--include=GLOB] [--exclude=GLOB] pattern [file...]\n',
-        exitCode: 2,
-      );
-    }
-    // The shared parser hands the letters (`-i`, `-v`, … from separate or
-    // clustered shorts); the Dart engine compiles the rest. The flag
-    // classification lives in `_planGrepEngine` (gh-1393 rework: `-m`/
-    // `-o`/`-h` are honored, every flag the engine cannot honor
-    // faithfully is a loud POSIX exit-2 — never a silent drop).
-    final plan = _planGrepEngine(parsed);
-    if (plan.error != null) {
-      return _error(plan.error!, exitCode: 2);
-    }
-    final compiled = compileGrepQuery(
-      plan.flags,
-      parsed.pattern!,
-      maxCount: plan.maxCount,
-    );
-    final compileError = compiled.error;
-    if (compileError != null) {
-      return _error(compileError.message, exitCode: compileError.exitCode);
-    }
-    final q = compiled.query!;
-    final acc = GrepAccumulator();
-    final err = StringBuffer();
-    final (inputs, operandError) = await _grepResolveInputs(ctx, parsed, err);
-    final runError = await _grepRunOnInputs(
-      ctx,
-      parsed,
-      plan.flags,
-      q,
-      acc,
-      err,
-      inputs,
-    );
-    return _StageResult(
-      stdout: q.quiet ? const [] : utf8.encode(acc.buffer.toString()),
-      stderr: utf8.encode(err.toString()),
-      exitCode: operandError || runError ? 2 : (acc.anyMatch ? 0 : 1),
-    );
-  }
-
   /// Adds one short grep letter to [flags] under the engine's mapping
   /// (`-a` is a no-op: operands are read as text anyway).
   static void _addGrepLetter(Set<String> flags, String letter) {
@@ -1880,18 +1459,6 @@ final class MemoryShell implements Shell, BackgroundShell {
       default:
         flags.add(letter);
     }
-  }
-
-  /// Consumes the `-m` cap token at [i] into [state]; returns the index
-  /// of the last token the flag used.
-  int _grepMaxCountToken(GrepArgs parsed, _GrepEnginePlanState state, int i) {
-    final (count, error, next) = _grepMaxCountAt(parsed.flags, i);
-    if (error != null) {
-      state.error = error;
-      return i;
-    }
-    state.maxCount = count;
-    return next;
   }
 
   /// Consumes one short letter token at [i] into [state]; unsupported
@@ -1910,64 +1477,6 @@ final class MemoryShell implements Shell, BackgroundShell {
     }
     _addGrepLetter(state.flags, letter);
     return i;
-  }
-
-  /// Consumes the flag token at [i] into [state], advancing past the
-  /// tokens it used.
-  int _grepEngineToken(GrepArgs parsed, _GrepEnginePlanState state, int i) {
-    final token = parsed.flags.elementAt(i);
-    if (token.startsWith('-') && token.startsWith('-m')) {
-      // `-m5` attached or `-m 5` detached — the count rides the next
-      // token for the detached shape.
-      return _grepMaxCountToken(parsed, state, i);
-    }
-    return _grepLetterToken(parsed, state, i);
-  }
-
-  /// Scans [parsed.flags] into [state]; returns the exit-2 error for the
-  /// first flag the engine cannot honor faithfully, if any.
-  String? _grepEngineFlags(GrepArgs parsed, _GrepEnginePlanState state) {
-    for (var i = 0; i < parsed.flags.length; i++) {
-      i = _grepEngineToken(parsed, state, i);
-      if (state.error != null) return state.error;
-    }
-    return null;
-  }
-
-  /// The Dart grep engine's view of the parsed flags: the letter set to
-  /// compile, the `-m` cap (null = unlimited), or an exit-2 error message
-  /// for a flag the engine cannot honor faithfully (gh-1393 E2).
-  _GrepEnginePlan _planGrepEngine(GrepArgs parsed) {
-    final state = _GrepEnginePlanState();
-    if (parsed.quiet) state.flags.add('q');
-    final error = _grepEngineFlags(parsed, state);
-    if (error != null) {
-      return _GrepEnginePlan.invalid(error);
-    }
-    if (state.flags.contains('v') && state.flags.contains('o')) {
-      // GNU prints the non-matching segments with `-v -o`; the engine
-      // can't honor that faithfully — a loud error, not a divergence.
-      return _GrepEnginePlan.invalid(
-        'grep: the sandbox grep engine does not support -v with -o\n',
-      );
-    }
-    return _GrepEnginePlan(state.flags, state.maxCount);
-  }
-
-  /// The `-m` cap carried by the flag token at [i]: `-m5` attached, or
-  /// `-m 5` with the count riding the next token. Returns the parsed
-  /// count (null when malformed), the POSIX error message for that case,
-  /// and the index of the last token the flag consumed.
-  (int?, String?, int) _grepMaxCountAt(List<String> flags, int i) {
-    final token = flags.elementAt(i);
-    final value = token.length > 2
-        ? token.substring(2)
-        : (i + 1 < flags.length ? flags.elementAt(i + 1) : null);
-    final count = value == null ? null : int.tryParse(value);
-    if (count == null) {
-      return (null, 'grep: option requires a numeric argument -- m\n', i);
-    }
-    return (count, null, token.length == 2 ? i + 1 : i);
   }
 
   /// The exit-2 message for a short letter the Dart engine cannot honor
@@ -2196,64 +1705,6 @@ final class MemoryShell implements Shell, BackgroundShell {
     final lines = input.split('\n');
     _dropTrailingEmpty(lines);
     return _text(_joinedLines(_headTailLines(lines, args.count, head)));
-  }
-
-  Future<_StageResult> _wc(_Context ctx) async {
-    final split = splitArgs(ctx.args);
-    final showLines =
-        split.flags.isEmpty || split.flags.any((f) => f.contains('l'));
-    final showWords =
-        split.flags.isEmpty || split.flags.any((f) => f.contains('w'));
-    final showBytes =
-        split.flags.isEmpty || split.flags.any((f) => f.contains('c'));
-
-    final out = StringBuffer();
-    var totalLines = 0;
-    var totalWords = 0;
-    var totalBytes = 0;
-
-    void wcContent(String content, String? label) {
-      final lines = content.isEmpty ? 0 : '\n'.allMatches(content).length;
-      final words = content
-          .split(RegExp(r'\s+'))
-          .where((w) => w.isNotEmpty)
-          .length;
-      final bytes = utf8.encode(content).length;
-      totalLines += lines;
-      totalWords += words;
-      totalBytes += bytes;
-      final parts = <String>[
-        if (showLines) '$lines',
-        if (showWords) '$words',
-        if (showBytes) '$bytes',
-        ?label,
-      ];
-      out.writeln(parts.join(' '));
-    }
-
-    if (split.paths.isEmpty) {
-      wcContent(ctx.stdin ?? '', null);
-    } else {
-      for (final arg in split.paths) {
-        final content = await _fs.readTextFile(
-          resolveSandboxPath(arg, ctx.cwd),
-        );
-        if (content.isErr) {
-          return _error('wc: $arg: No such file or directory\n');
-        }
-        wcContent(content.valueOrNull!, arg);
-      }
-      if (split.paths.length > 1) {
-        final parts = <String>[
-          if (showLines) '$totalLines',
-          if (showWords) '$totalWords',
-          if (showBytes) '$totalBytes',
-          'total',
-        ];
-        out.writeln(parts.join(' '));
-      }
-    }
-    return _text(out.toString());
   }
 
   /// Numeric-aware comparator: unparseable words sort as 0.
@@ -2580,87 +2031,4 @@ final class MemoryShell implements Shell, BackgroundShell {
     if (idx == 0) return _text('/\n');
     return _text('${path.substring(0, idx)}\n');
   }
-}
-
-/// The Dart grep engine's compiled view of the parsed flags (gh-1393
-/// rework): the letter set for `compileGrepQuery`, the `-m` cap (null =
-/// unlimited), or an exit-2 message for a flag the engine has no faithful
-/// translation for — E2's "never silently divergent".
-final class _GrepEnginePlanState {
-  final flags = <String>{};
-  int? maxCount;
-  String? error;
-}
-
-final class _GrepEnginePlan {
-  const _GrepEnginePlan(this.flags, this.maxCount) : error = null;
-
-  const _GrepEnginePlan.invalid(this.error)
-    : flags = const <String>{},
-      maxCount = null;
-
-  final Set<String> flags;
-  final int? maxCount;
-
-  /// Non-null when a forwarded flag cannot be honored (exit 2).
-  final String? error;
-}
-
-/// `tr` argv operands (see `MemoryShell._tr`): the delete flag plus
-/// SET1/SET2.
-final class _TrArgsState {
-  var delete = false;
-  String? set1;
-  String? set2;
-}
-
-/// Head/tail argv parse state (see `MemoryShell._headTail`): the line
-/// count and operand paths.
-final class _HeadTailArgsState {
-  var count = 10;
-  final paths = <String>[];
-}
-
-/// Per-stage execution context passed to command implementations.
-final class _Context {
-  const _Context({
-    required this.args,
-    required this.options,
-    required this.stdin,
-    required this.cwd,
-  });
-
-  final List<String> args;
-  final ShellExecOptions? options;
-  final String? stdin;
-  final String cwd;
-}
-
-/// Raw result of a single pipeline stage.
-final class _StageResult {
-  const _StageResult({
-    required this.stdout,
-    required this.stderr,
-    required this.exitCode,
-  });
-
-  final List<int> stdout;
-  final List<int> stderr;
-  final int exitCode;
-}
-
-/// Wires the `test`/`[` evaluator to the in-memory filesystem.
-final class _MemoryTestFs implements TestFs {
-  const _MemoryTestFs(this._fs, this._cwd);
-
-  final MemoryFileSystem _fs;
-  final String _cwd;
-
-  @override
-  Future<bool> exists(String path) async =>
-      (await _fs.exists(resolveSandboxPath(path, _cwd))).valueOrNull ?? false;
-
-  @override
-  Future<FileInfo?> fileInfo(String path) async =>
-      (await _fs.fileInfo(resolveSandboxPath(path, _cwd))).valueOrNull;
 }
