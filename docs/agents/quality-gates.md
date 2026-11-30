@@ -156,7 +156,9 @@ dir. An explicit `--stages coverage` still runs the ratchet standalone.
   rerun`, which reallocates into the same degraded runner pool). The
   trip decision is `scripts/watchdog_trip_check.sh` (fixture-self-tested
   in the static gate): it trips on the timeout-kill AND runner-death
-  shapes (gh-2358) and never on a real test failure. `perf-gate` (issue #303) folds the #262
+  shapes (gh-2358) — including a death BEFORE the first step report, a
+  `failure` job over an empty steps array (gh-2538) — and never on a
+  real test failure. `perf-gate` (issue #303) folds the #262
   DoD `dart test --tags perf` trajectory gate into the aggregate for
   trajectory-touching PRs. Issue #551 adds the `integration-mock` leg to
   the aggregate for `test/integration/**` PRs (no-key legs via

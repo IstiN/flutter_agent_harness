@@ -28,12 +28,29 @@
 # two kill shapes: the mid-flight cut is `cancelled` (GitHub concluded
 # the cancel) or `null` (nothing ever concluded).
 #
+# gh-2538 added the THIRD kill shape: death BEFORE THE FIRST STEP
+# REPORT. The v1.0.804 tag run (46300261254, job 141464338833) was
+# allocated to `fa-m5-3`, ran 10m02s, and concluded `failure` with an
+# EMPTY steps array and no log blob ever uploaded (`BlobNotFound`): the
+# runner died before its first step record reached the service, so the
+# gh-2358 `any()` over steps saw nothing to freeze. The old header
+# claimed a zero-steps job "never started" — falsified: a started,
+# 10-minute job can still die pre-report. The discriminator that keeps
+# the never-started case out: a run-level cancel reaching a queued job
+# lands `cancelled` (FC2c), while a lost-runner death lands `failure`
+# (the gh-2358 empirical landing) — so the zero-step clause is bound to
+# `failure` only. A `failure` job with zero steps cannot contain a
+# failed step (there are no steps), so the real-red guard holds
+# trivially.
+#
 # The degraded-runner-kill signature, as one predicate over the jobs JSON:
 #
 #   job conclusion == "failure" OR "cancelled"      (both kill shapes land)
 #   AND at least one step concluded "cancelled" OR "null"
 #     (a step was cut mid-flight — the kill itself; `null` is the
 #     frozen runner-death tail, gh-2358)
+#   OR (gh-2538) conclusion == "failure" AND steps array empty
+#     (death before any step was reported)
 #   AND NO step concluded "failure"                  (a real test failure
 #     ENDS with a failed step — in these shards the `if: always()`
 #     evidence steps often trail it with `success` — so a genuine red
@@ -42,10 +59,11 @@
 #     concluded, only the trailing steps freeze at `null`)
 #
 # A cancelled job with NO steps (never started — a run-level cancel
-# reaching a queued job) is NOT a kill (`any()` over an empty steps
-# array is false). Success/skipped never trip. A job whose conclusion
-# is still null is in flight — the first select filters it out, so an
-# in-progress leg can never fake the signature.
+# reaching a queued job) is NOT a kill: the zero-step clause above is
+# bound to `failure`, and a cancelled never-started job has no runner
+# to re-allocate (FC2c/AC4c fixtures). Success/skipped never trip. A
+# job whose conclusion is still null is in flight — the first select
+# filters it out, so an in-progress leg can never fake the signature.
 #
 # Network-free by contract: the caller fetches the run's jobs document in
 # ONE call (the jobs API embeds each job's steps array — `gh run view
@@ -77,10 +95,15 @@ fi
 # and the diagnostics below project over the same filter — a duplicated
 # literal can drift silently, and the selftest pins only the trip=
 # contract): failed-or-cancelled jobs with a mid-flight cut (>=1 step
-# concluded `cancelled` OR frozen unconcluded `null`) and NO failed step.
+# concluded `cancelled` OR frozen unconcluded `null`) — or, gh-2538, a
+# `failure` job with an EMPTY steps array (death before the first step
+# report) — and NO failed step.
 filter='.jobs[]?
    | select(.conclusion == "failure" or .conclusion == "cancelled")
-   | select(any(.steps[]?; .conclusion == "cancelled" or .conclusion == null))
+   | select(
+       any(.steps[]?; .conclusion == "cancelled" or .conclusion == null)
+       or (.conclusion == "failure" and ((.steps // []) | length) == 0)
+     )
    | select(all(.steps[]?; .conclusion != "failure"))'
 
 matches="$(printf '%s' "$jobs_json" | jq -r "[$filter] | length")"
@@ -99,12 +122,16 @@ if [ "$matches" -gt 0 ]; then
 fi
 
 if [ "$trip" = "true" ]; then
-  echo "::notice::watchdog_trip_check: $matches job(s) match the degraded-runner-kill signature (gh-2290/gh-2358):"
+  echo "::notice::watchdog_trip_check: $matches job(s) match the degraded-runner-kill signature (gh-2290/gh-2358/gh-2538):"
   printf '%s' "$jobs_json" | jq -r "[$filter]
     | (.[] | \"  \" + .name + \": \" + .conclusion
-       + \" (mid-flight cut: \"
-       + ([.steps[]? | select(.conclusion == \"cancelled\" or .conclusion == null) | .name] | join(\", \"))
-       + \")\")
+       + (if ((.steps // []) | length) == 0 then
+            \" (zero steps reported — died before any step reached the service, gh-2538)\"
+          else
+            \" (mid-flight cut: \"
+            + ([.steps[]? | select(.conclusion == \"cancelled\" or .conclusion == null) | .name] | join(\", \"))
+            + \")\"
+          end))
   "
 else
   echo "watchdog_trip_check: no degraded-runner-kill signature — nothing to retrigger"
