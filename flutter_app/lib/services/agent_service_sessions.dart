@@ -536,6 +536,10 @@ extension AgentServiceSessions on AgentService {
     if (info.size > _sessionWatchBytes) {
       _sessionWatchBytes = info.size;
       await _reloadExternalMessages();
+      // The reload await is another async gap (gh-2391 follow-up): the
+      // service can be disposed mid-reload — nothing after dispose may
+      // write to the dead notifier.
+      if (_disposed) return;
       externalSessionRevision.value++;
     }
   }
