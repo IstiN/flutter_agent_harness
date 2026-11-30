@@ -4058,6 +4058,17 @@
       "requests": 149,
       "source": "",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-11-30T20:39:24Z",
+      "prompt": 332825,
+      "completion": 14122,
+      "total": 346947,
+      "cacheRead": 2808960,
+      "requests": 39,
+      "source": "",
+      "model": "glm-5.3-flash"
     }
   ],
   "pr-2558": [
