@@ -837,12 +837,6 @@
     },
     {
       "gate": "duplication",
-      "file": "lib/src/cli/provider_commands.dart",
-      "line": 993,
-      "message": "1.11% duplicated lines > 1.0%"
-    },
-    {
-      "gate": "duplication",
       "file": "lib/src/cli/provider_keys.dart",
       "line": 13,
       "message": "9.17% duplicated lines > 1.0%"
