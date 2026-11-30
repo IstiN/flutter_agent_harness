@@ -15,6 +15,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
 import '../theme/app_theme.dart';
 import '../widgets/snackbars.dart';
 import 'chat_strings.dart';
+import 'compaction_card.dart';
 import 'fa_chat_service.dart';
 import 'fa_glyphs.dart';
 import 'markdown_style.dart';
@@ -73,6 +74,7 @@ class ChatMessageTile extends StatelessWidget {
     this.messageFontSize,
     this.imageCacheWidth = kDefaultImagePreviewCacheWidth,
     this.dynamicWidgetTileBuilder,
+    this.onExpandCompaction,
     this.thinkingLive = false,
   });
 
@@ -126,6 +128,13 @@ class ChatMessageTile extends StatelessWidget {
   /// transcript does (issue #336).
   final FaDynamicWidgetTileBuilder? dynamicWidgetTileBuilder;
 
+  /// The host's reveal action for `compactionExpand` rows (gh-2554 AC3):
+  /// resolves the hidden range's records and inserts them above the
+  /// control. Null → the control degrades to an explicit unavailable
+  /// note on tap (never a dead button, never a user bubble).
+  final Future<List<FaChatMessage>?> Function(FaChatExpandControl control)?
+  onExpandCompaction;
+
   /// Whether the `thinking` row is the LIVE streaming block (issue
   /// #1374): its kaomoji icon swaps on the shared ~0.9 s random cadence
   /// only while the phase runs. Finished thinking notes stay on screen
@@ -143,7 +152,8 @@ class ChatMessageTile extends StatelessWidget {
   /// The bare tile for the message's role: host dynamic-widget tiles for
   /// `widget`, text bubbles for `user`/`assistant`, the thinking note, and
   /// tool/system rows for everything else (incl. `widget` with no builder
-  /// or a null tile).
+  /// or a null tile). Compaction-engine rows (gh-2554) render their
+  /// system card / expand control — never a user bubble.
   Widget _roleTile(BuildContext context) {
     if (message.role == 'systemNoticeHidden') return const SizedBox.shrink();
     final systemNotices = _systemNotices;
@@ -151,6 +161,15 @@ class ChatMessageTile extends StatelessWidget {
       return SystemNoticeTile(notices: systemNotices);
     }
     if (message.role == 'widget') return _dynamicTile(context);
+    if (message.role == 'compaction') {
+      return FaCompactionCardTile(message: message);
+    }
+    if (message.role == 'compactionExpand') {
+      return FaExpandControlTile(
+        message: message,
+        onExpand: onExpandCompaction,
+      );
+    }
     if (message.role == 'user') return _textBubble(context, isUser: true);
     if (message.role == 'assistant') return _textBubble(context, isUser: false);
     if (message.role == 'thinking') return _thinkingTile(context);
