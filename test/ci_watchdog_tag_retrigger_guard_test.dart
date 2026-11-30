@@ -161,6 +161,92 @@ void main() {
             '15:45, trip never evaluated against the kill)',
       );
     });
+
+    test('watchdog waits for the self-hosted build legs before scanning', () {
+      // gh-2538 review lap: `build-ios`/`build-macos` are the canonical
+      // degraded-runner victims (gh-2358 = fa-m5-1 death mid-`flutter
+      // build ios`, gh-2538 = fa-m5-3 death before the first step
+      // report of the same leg) and they take the longest of any leg —
+      // but neither was in the watchdog `needs`, so a death landing in
+      // the tail of the gate window settles after the scan and never
+      // gets its one-shot retrigger (the exact gh-2455 shape on the
+      // legs that die the most). v1.0.804 (46300261254) got lucky:
+      // build-ios died at 19:44:00Z, the scan ran at 20:07:18Z — 23
+      // minutes of slack that exist only because the gate is slower
+      // than the builds. Both legs MUST be in `needs`. On the
+      // tag/dispatch arms the legs always run, so the ride-along is
+      // the point; on the PR arm they run only for app/shared
+      // diffs (release-pending stays `true` off the schedule arm;
+      // dedupe is false off release), so those PRs pay the build wait
+      // before the scan — scripts/docs-only PRs see them skipped, and
+      // skipped needs satisfy the watchdog the same way the gh-2455
+      // producers do.
+      final needs = watchdog!['needs'];
+      final names = needs is YamlList
+          ? needs.map((n) => n.toString()).toSet()
+          : <String>{needs.toString()};
+      expect(
+        names,
+        containsAll(<String>['build-ios', 'build-macos']),
+        reason:
+            'the self-hosted build legs are the legs that actually die '
+            '(gh-2358, gh-2538) — if one dies after the watchdog '
+            'settles, the trip decision never evaluates against the '
+            'kill and the release train sits red until a manual rerun',
+      );
+    });
+
+    test('the ride-along comment states the TRUE PR-arm skip mechanism '
+        '(gh-2538 review lap)', () {
+      // The gh-2538 review lap found the ride-along justification
+      // claiming "release-pending is false off the tag/dispatch arms"
+      // — factually wrong: `release-pending` initializes pending=true
+      // and only the schedule arm's empty-tick branch ever sets it
+      // false (ci.yml release-pending job), so pending is `true` on PR
+      // arms. On the PR arm the build legs skip hinges on the PATH
+      // CLASSIFIER, not release-pending: their `if` is
+      // `(changes.app || changes.shared) && pending && !dedupe`, and
+      // app=true for any PR whose diff selects the fast-gate flutter
+      // stage (flutter_app/** and packages/**). So for app-touching
+      // PRs the legs RUN on the PR arm and the watchdog waits for both
+      // self-hosted builds before scanning; scripts/docs-only PRs see
+      // them skipped and pay nothing. This repo's ci.yml comments are
+      // doctrine — a false invariant here misleads the next editor the
+      // same way a wrong `if` would. The comment must not carry the
+      // false claim and must state the true mechanism.
+      final rideAlongComment = ciText
+          .split('\n')
+          .take(
+            ciText
+                .split('\n')
+                .indexWhere((l) => l.contains('needs: [changes, static')),
+          )
+          .toList()
+          .reversed
+          .take(16)
+          .toList()
+          .reversed
+          .join('\n');
+      expect(
+        rideAlongComment,
+        isNot(contains('release-pending is false off the tag/dispatch arms')),
+        reason:
+            'the false invariant "release-pending is false off the '
+            'tag/dispatch arms" contradicts the workflow itself '
+            '(pending is `true` on every non-schedule arm, PRs '
+            'included) — comment doctrine must match the mechanism',
+      );
+      expect(
+        rideAlongComment,
+        contains('pending stays `true` on PR arms'),
+        reason:
+            'the corrected mechanism statement must name the real '
+            'gating: on the PR arm the legs run only for app/shared '
+            'diffs (pending is true off schedule, dedupe is false off '
+            'release), so those PRs pay the build wait in the watchdog '
+            'needs; scripts/docs-only PRs see them skipped',
+      );
+    });
   });
 
   group('AC2 — the trip decision is a network-free repo script', () {
@@ -273,6 +359,47 @@ void main() {
             'a run-level cancel racing the lost heartbeat can land the '
             'same frozen-steps shape under job conclusion `cancelled` — '
             'still a mid-flight cut, still no failed step',
+      );
+    });
+
+    test('trips on the gh-2538 zero-step death mode: failed job, EMPTY '
+        'steps array (death before any step was reported)', () {
+      final out = _runScript(
+        _jobsJson([_jobRaw('Build iOS (debug, unsigned)', 'failure', [])]),
+      );
+      expect(
+        out.trip,
+        isTrue,
+        reason:
+            'gh-2538 (v1.0.804 tag run 46300261254, job 141464338833): '
+            'the self-hosted fa-m5-3 runner died BEFORE any step record '
+            'reached the service — the job ran 10m02s, concluded '
+            '`failure` with a zero-length steps array, and never '
+            'uploaded a log (BlobNotFound). The gh-2358 frozen-`null` '
+            'signature requires at least one step row; `any()` over an '
+            'empty array is false, so the watchdog scanned this exact '
+            'JSON, tripped false, and the release train sat red until a '
+            'manual rerun. A `failure` conclusion over zero steps can '
+            'only be a death (a real red ends with a failed step; a '
+            'run-level cancel lands `cancelled`) — the watchdog must '
+            'dispatch the fresh-allocation retrigger',
+      );
+    });
+
+    test('does NOT trip on a zero-step job under the cancelled '
+        'conclusion (queued never-started, FC2c twin)', () {
+      final out = _runScript(
+        _jobsJson([_jobRaw('Binaries smoke gate', 'cancelled', [])]),
+      );
+      expect(
+        out.trip,
+        isFalse,
+        reason:
+            'the zero-step widening (gh-2538) must stay bound to the '
+            '`failure` conclusion: a run-level cancel reaching a queued '
+            'never-started job lands `cancelled` with an empty steps '
+            'array — no runner was ever allocated, so there is nothing '
+            'a fresh allocation would fix',
       );
     });
 

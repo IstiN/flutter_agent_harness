@@ -27,6 +27,14 @@
 #     froze at conclusion `null` (never reported). One trip decision,
 #     two kill shapes: the mid-flight cut is `cancelled` (GitHub
 #     concluded the cancel) or `null` (nothing ever concluded).
+#   AC4  the gh-2538 zero-step death kill mode: the box (fa-m5-3,
+#     v1.0.804 tag run 46300261254, job 141464338833) died BEFORE any
+#     step record reached the service — the JOB concluded `failure`
+#     after 10m02s with an EMPTY steps array and no log blob ever
+#     uploaded. A `failure` conclusion over zero steps is a death
+#     (nothing a fresh allocation can't retry); a `cancelled`
+#     conclusion over zero steps stays a never-started queued job
+#     (FC2c) — never a kill.
 #   FC1  a REAL test failure never trips — in either landing shape: the
 #     failed step LAST, or the failed step TRAILED by the `if: always()`
 #     evidence steps (`success`) that every red pty shard actually
@@ -145,6 +153,38 @@ check "AC3 failure job with an UNCONCLUDED (null) mid-flight step trips (gh-2358
 out="$(fixture ac3b "$(json_for cancelled death)")"
 [ "$(trip_line "$out")" = "trip=true" ]
 check "AC3b cancelled job with an unconcluded (null) mid-flight step trips" $?
+
+# AC4 — the gh-2538 zero-step death kill mode (the REAL shape: fa-m5-3
+# died before ANY step record reached the service; the v1.0.804 tag run
+# 46300261254, job 141464338833 concluded `failure` after 10m02s with
+# an EMPTY steps array and no log blob ever uploaded — `BlobNotFound`).
+# The old `any()`-over-steps filter was blind to it (the header claimed
+# zero steps means never started — falsified), the watchdog scanned the
+# same JSON, tripped false, and the release train sat red. A `failure`
+# conclusion over zero steps can only be a death: a real red ENDS with
+# a failed step, and a run-level cancel lands `cancelled` (FC2c).
+out="$(fixture ac4 '{"jobs": [{"name": "Build iOS (debug, unsigned)", "conclusion": "failure", "steps": []}]}')"
+[ "$(trip_line "$out")" = "trip=true" ]
+check "AC4 failure job with ZERO steps (gh-2538 pre-first-report death) trips" $?
+
+# AC4b — same zero-step death but the steps key is MISSING entirely
+# (older API pages / jq null projection): null | length == 0 must hold.
+out="$(fixture ac4b '{"jobs": [{"name": "Build iOS (debug, unsigned)", "conclusion": "failure"}]}')"
+[ "$(trip_line "$out")" = "trip=true" ]
+check "AC4b failure job with no steps KEY (gh-2538 shape, keyless) trips" $?
+
+# AC4c — the FC2c twin pinned EXPLICITLY against the AC4 widening: a
+# zero-step job under the CANCELLED conclusion is still the
+# never-started queued job (run-level cancel reaching a queued leg) —
+# never a kill. Only `failure` + zero steps is the death shape.
+out="$(fixture ac4c '{"jobs": [{"name": "Binaries smoke gate", "conclusion": "cancelled", "steps": []}]}')"
+[ "$(trip_line "$out")" = "trip=false" ]
+check "AC4c cancelled zero-step job (never started) still does NOT trip" $?
+
+# AC4d — a zero-step job under SUCCESS is healthy; never trip.
+out="$(fixture ac4d '{"jobs": [{"name": "Exclusion zone (macOS JS-engine tests)", "conclusion": "success", "steps": []}]}')"
+[ "$(trip_line "$out")" = "trip=false" ]
+check "AC4d success zero-step job does NOT trip" $?
 
 # CK1 — the continue-on-error producer timeout kill (gh-2455 review,
 # thread on ci.yml:4287): build-extension carries job-level
