@@ -187,14 +187,15 @@ List<String> _folderSegments(String path) => [
 ];
 
 /// Trailing-slash-insensitive folder-path comparison form: null for
-/// null/blank, the path with any trailing slashes stripped (`/` stays
-/// `/`). One normalization so roots and candidates cannot drift apart on
-/// a formatting detail.
+/// null/blank, the path with any trailing slashes (or Windows backslash
+/// tails — gh-2536) stripped (`/` stays `/`). One normalization so roots
+/// and candidates cannot drift apart on a formatting detail.
 String? _normalizeFolderPath(String? path) {
   final trimmed = path?.trim() ?? '';
   if (trimmed.isEmpty) return null;
   var normalized = trimmed;
-  while (normalized.length > 1 && normalized.endsWith('/')) {
+  while (normalized.length > 1 &&
+      (normalized.endsWith('/') || normalized.endsWith(r'\'))) {
     normalized = normalized.substring(0, normalized.length - 1);
   }
   return normalized;

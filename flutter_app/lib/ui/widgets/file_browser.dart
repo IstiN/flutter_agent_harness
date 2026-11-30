@@ -416,9 +416,45 @@ class _FileBrowserState extends State<FileBrowser> {
   /// the listing fails (owner: kidstalk "Could not open folder").
   bool _segmentsAbsolute = false;
 
+  /// The absolute path is Windows drive-rooted (`C:/…`): [_envPath] must
+  /// NOT carry a leading slash (gh-2536: `/D:/git/fa` is not a valid
+  /// Win32 path — Directory.list fails with OS error 123, surfaced as
+  /// the raw "Directory listing failed" in the Files panel).
+  bool _driveRooted = false;
+
+  /// The absolute path is a Windows UNC share (`\\host\share\…`).
+  bool _uncRooted = false;
+
+  static final RegExp _driveSegment = RegExp(r'^[a-zA-Z]:$');
+  static final RegExp _drivePath = RegExp(r'^[a-zA-Z]:[\\/]');
+
+  /// Windows drive-rooted / UNC paths are absolute on their own — a POSIX
+  /// leading-slash check never sees them (gh-2536).
+  bool _isAbsoluteHostPath(String path) =>
+      path.startsWith('/') ||
+      path.startsWith(r'\\') ||
+      _drivePath.hasMatch(path);
+
+  bool _isDriveSegment(String segment) => _driveSegment.hasMatch(segment);
+
   String get _envPath {
     if (_segmentsAbsolute) {
-      return _segments.isEmpty ? '/' : '/${_segments.join('/')}';
+      if (_segments.isEmpty) return _driveRooted ? '' : '/';
+      final joined = _segments.join('/');
+      if (_driveRooted) {
+        // A bare drive root (`D:`) is not an absolute Win32 path: the
+        // resolver regex `^[a-zA-Z]:[\\/]` requires a separator after the
+        // colon, so `D:` was glued onto the cwd and Directory.list failed
+        // with errno 123 — the bare-drive pick (gh-2536 round 2). Emit
+        // the root form with a separator instead.
+        if (_segments.length == 1) return '$joined/';
+        return joined;
+      }
+      // UNC needs TWO runtime backslashes: `'\\\\'` in source. A single
+      // leading backslash is current-drive-root-relative in Win32 — the
+      // picked share never opens (gh-2536 round 3 review).
+      if (_uncRooted) return '\\\\$joined';
+      return '/$joined';
     }
     if (_segments.isEmpty) {
       return _navigatesMountNamespace ? projectMountSegment : '.';
@@ -432,7 +468,12 @@ class _FileBrowserState extends State<FileBrowser> {
     // Listing and file operations share the SAME namespace: direct-access
     // absolute segments must keep the leading slash for previews AND
     // uploads too, not just listDir (review: absolute-path sibling drift).
-    if (_segmentsAbsolute) return '/$joined';
+    if (_segmentsAbsolute) {
+      if (_driveRooted) return joined;
+      // Two runtime backslashes for UNC — see _envPath (gh-2536 round 3).
+      if (_uncRooted) return '\\\\$joined';
+      return '/$joined';
+    }
     // The mount namespace prefix covers EVERY depth (gh-2131 round 3):
     // a subfolder's child path ('src/nested.txt') resolved against the
     // container cwd exactly like the root-level open did — subfolder
@@ -442,7 +483,7 @@ class _FileBrowserState extends State<FileBrowser> {
   }
 
   List<String> _segmentsOf(String path) => [
-    for (final segment in path.split('/'))
+    for (final segment in path.split(RegExp(r'[\\/]')))
       if (segment.isNotEmpty && segment != '.') segment,
   ];
 
@@ -458,20 +499,24 @@ class _FileBrowserState extends State<FileBrowser> {
     return resolved;
   }
 
-  /// Segments (cwd-relative) that open the browser in [path]:
-  /// [FileBrowser.initialPath] resolution. Relative paths resolve against
-  /// the env cwd; absolute ones are used as-is, rebased onto the cwd when
-  /// they live under it (the local desktop env's cwd IS the session
-  /// folder, so the session folder opens as the root listing). Null or
-  /// empty yields no segments — the env cwd itself.
   List<String> _initialSegments(String? path) {
     var target = path?.trim() ?? '';
     if (target.isEmpty || target == '.') {
       _segmentsAbsolute = false;
+      _driveRooted = false;
+      _uncRooted = false;
       return const [];
     }
     final cwd = widget.env.cwd;
-    if (!target.startsWith('/')) {
+    // Windows drive-rooted and UNC paths are absolute on their own
+    // (gh-2536): prefixing them with the env cwd glued `C:\…` paths into
+    // `cwd/D:\…` monsters and the POSIX absolute branch produced
+    // `/D:\…` — both fail Directory.list with OS error 123 ("Directory
+    // listing failed"). Detect them BEFORE the cwd prefix.
+    final targetAbsolute = _isAbsoluteHostPath(target);
+    final driveRooted = _drivePath.hasMatch(target);
+    final uncRooted = !driveRooted && target.startsWith(r'\\');
+    if (!targetAbsolute) {
       target = cwd.endsWith('/') ? '$cwd$target' : '$cwd/$target';
     }
     // Resolve `..` on the absolute target (the cwd keeps `..` inside it —
@@ -483,6 +528,8 @@ class _FileBrowserState extends State<FileBrowser> {
         _segmentsStartWith(resolved, cwdSegments);
     if (underCwd) {
       _segmentsAbsolute = false;
+      _driveRooted = false;
+      _uncRooted = false;
       return resolved.sublist(cwdSegments.length);
     }
     // The mount namespace: a host absolute path under the mounted root
@@ -499,17 +546,28 @@ class _FileBrowserState extends State<FileBrowser> {
       if (resolved.length >= mountSegments.length &&
           _segmentsStartWith(resolved, mountSegments)) {
         _segmentsAbsolute = false;
+        _driveRooted = false;
+        _uncRooted = false;
         return resolved.sublist(mountSegments.length);
       }
     }
     _segmentsAbsolute = true;
+    _driveRooted = driveRooted;
+    _uncRooted = uncRooted;
     return resolved;
   }
 
-  /// Whether [path] starts with exactly the [prefix] segments.
+  /// Whether [path] starts with exactly the [prefix] segments. Windows
+  /// paths compare case-insensitively (NTFS is case-insensitive; the
+  /// user picks `D:\` and the stored root may say `d:\` — gh-2536).
   bool _segmentsStartWith(List<String> path, List<String> prefix) {
+    final ci = prefix.isNotEmpty && _isDriveSegment(prefix.first);
     for (var i = 0; i < prefix.length; i++) {
-      if (path[i] != prefix[i]) return false;
+      if (ci) {
+        if (path[i].toLowerCase() != prefix[i].toLowerCase()) return false;
+      } else if (path[i] != prefix[i]) {
+        return false;
+      }
     }
     return true;
   }
@@ -564,6 +622,16 @@ class _FileBrowserState extends State<FileBrowser> {
 
   void _goUp() {
     if (_segments.isEmpty) return;
+    // The drive segment IS the namespace root: popping past it strands
+    // the panel between namespaces — _envPath returns '' and the
+    // resolver silently re-roots onto the env cwd under a stale
+    // breadcrumb. POSIX is immune: at '/' the list is already empty
+    // (gh-2536 round 2).
+    if (_driveRooted && _segments.length <= 1) return;
+    // UNC namespace root is the SHARE: segments [host, share]. Popping
+    // below it re-roots the panel onto the current drive (or cwd) —
+    // same stranded-namespace defect class (gh-2536 round 3 review).
+    if (_uncRooted && _segments.length <= 2) return;
     setState(() {
       _segments.removeLast();
       _preview = null;
@@ -573,6 +641,13 @@ class _FileBrowserState extends State<FileBrowser> {
 
   /// Jumps to the breadcrumb at [index] (-1 = root).
   void _jumpTo(int index) {
+    // For drive-rooted paths the drive segment is the root: index -1
+    // would clear it and strand the panel in the inter-namespace ''.
+    if (_driveRooted && index < 0) index = 0;
+    // UNC: segments [0]=host and [1]=share form the namespace root —
+    // clamp to the LAST root segment's index (keep [0..1]); index 2
+    // landed one level deeper than the tapped share crumb (round 4).
+    if (_uncRooted && index < 1) index = 1;
     setState(() {
       _segments.removeRange(index + 1, _segments.length);
       _preview = null;
@@ -1158,7 +1233,12 @@ class _FileBrowserState extends State<FileBrowser> {
             _chromeIconButton(
               icon: Icons.arrow_upward,
               tooltip: context.l10n.filesUpTooltip,
-              onPressed: _segments.isEmpty ? null : _goUp,
+              onPressed:
+                  _segments.isEmpty ||
+                      (_driveRooted && _segments.length <= 1) ||
+                      (_uncRooted && _segments.length <= 2)
+                  ? null
+                  : _goUp,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -1220,8 +1300,29 @@ class _FileBrowserState extends State<FileBrowser> {
       );
     }
 
-    final crumbs = <Widget>[crumb('/', -1, _segments.isEmpty)];
-    for (var i = 0; i < _segments.length; i++) {
+    // Namespace-appropriate root crumb (gh-2536 round 4): a POSIX '/'
+    // ancestor above `D:\` or `\\host\share` is semantically wrong — the
+    // drive/UNC root IS the top of this panel's namespace. The root crumb
+    // jumps to the last root segment's index (drive: 0, UNC: 1), matching
+    // the _goUp/_jumpTo namespace guards, and the covered segments are
+    // not rendered again below it.
+    var rootLabel = '/';
+    var rootIndex = -1;
+    var rootCurrent = _segments.isEmpty;
+    var firstSegment = 0;
+    if (_driveRooted && _segments.isNotEmpty) {
+      rootLabel = '${_segments[0]}\\';
+      rootIndex = 0;
+      rootCurrent = _segments.length <= 1;
+      firstSegment = 1;
+    } else if (_uncRooted && _segments.length >= 2) {
+      rootLabel = '\\${_segments[0]}\\${_segments[1]}';
+      rootIndex = 1;
+      rootCurrent = _segments.length <= 2;
+      firstSegment = 2;
+    }
+    final crumbs = <Widget>[crumb(rootLabel, rootIndex, rootCurrent)];
+    for (var i = firstSegment; i < _segments.length; i++) {
       crumbs.add(Icon(Icons.chevron_right, size: 14, color: colors.dim));
       crumbs.add(crumb(_segments[i], i, i == _segments.length - 1));
     }

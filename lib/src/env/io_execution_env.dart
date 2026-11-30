@@ -138,7 +138,12 @@ final class LocalFileSystem
   final String cwd;
 
   String _resolve(String path) {
-    if (path.startsWith('/') || RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(path)) {
+    // Windows-absolute forms: drive paths (`D:/x`, bare `D:`) always, and
+    // UNC (`\\host/share`) on Windows only — on POSIX a backslash is a
+    // legal filename character and must stay relative (gh-2536 round 2).
+    final driveForm = RegExp(r'^[a-zA-Z]:').hasMatch(path);
+    final uncForm = Platform.isWindows && path.startsWith(r'\');
+    if (path.startsWith('/') || driveForm || uncForm) {
       return path;
     }
     return '$cwd/$path';
