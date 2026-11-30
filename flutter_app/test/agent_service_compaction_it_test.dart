@@ -604,11 +604,13 @@ void main() {
         contains('smol role unresolved'),
         reason: 'the roles chain threw; the legacy store build took over',
       );
+
       expect(
         service.messages.first.content,
         contains('compacted into the following summary'),
         reason: 'the main-stream fallback summarized the transcript',
       );
+
       expect(service.error, isNull);
       expect(
         service.messages.any(

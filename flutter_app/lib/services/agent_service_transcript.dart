@@ -130,4 +130,48 @@ extension AgentServiceTranscript on AgentService {
     );
     _notify();
   }
+
+  /// Rebuilds the visible transcript from the session records via the
+  /// presentation-aware projection (gh-2554): compaction cards, expand
+  /// controls and dim marker lines replace the raw marker user bubbles,
+  /// ordinary rows project exactly as before. The provider context is
+  /// never touched — this is a VIEW rebuild. Without a session
+  /// (lightweight test services) the live context maps as before.
+  Future<void> _rebuildTranscriptFromSession({Session? session}) async {
+    session ??= _session;
+    if (session == null) {
+      messages
+        ..clear()
+        ..addAll(_agent.state.messages.map(_toChatMessage));
+      return;
+    }
+    final rows = await session.buildChatTranscriptRows();
+    messages
+      ..clear()
+      ..addAll(
+        _spliceRevealedHistory(
+          chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage),
+        ),
+      );
+  }
+
+  /// Re-inserts the previously revealed history rows (gh-2554 AC3) above
+  /// their controls after a transcript rebuild, so paging or a
+  /// compaction never silently un-reveals what the user opened.
+  List<FahChatMessage> _spliceRevealedHistory(List<FahChatMessage> rebuilt) {
+    if (_revealedHistoryRows.isEmpty) return rebuilt;
+    final result = <FahChatMessage>[];
+    for (final message in rebuilt) {
+      if (message.role == 'compactionExpand' &&
+          message.data is FaChatExpandControl) {
+        final revealed =
+            _revealedHistoryRows[controlKey(
+              message.data as FaChatExpandControl,
+            )];
+        if (revealed != null) result.addAll(revealed);
+      }
+      result.add(message);
+    }
+    return result;
+  }
 }

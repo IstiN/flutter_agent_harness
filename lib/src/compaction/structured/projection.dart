@@ -24,7 +24,18 @@ import '../summary_sanitizer.dart';
 import '../token_estimation.dart';
 import '../../context.dart';
 import '../../types.dart';
+import '../../session/chat_transcript.dart';
 import '../../session/session_record.dart';
+
+/// The typed emission channel of the structured projection: every wire
+/// message reports the record it projects FROM plus the chat presentation
+/// it renders as (gh-2554) — `null` presentation = an ordinary row.
+typedef EmitChatRow =
+    void Function(
+      SessionRecord? source,
+      Message message,
+      ChatRowPresentation? presentation,
+    );
 
 /// Numeric alias index over a session's stored records.
 ///
@@ -285,6 +296,7 @@ List<Message> renderStructuredMessages({
   required RecordSeqIndex seqs,
   required List<Message> Function(SessionRecord record) projectEntry,
   void Function(SessionRecord? source, Message message)? onMessage,
+  EmitChatRow? onChatRow,
 }) {
   final resolution = resolveStructuredFolds(path);
   final state = resolution.state;
@@ -304,9 +316,14 @@ List<Message> renderStructuredMessages({
   // its position) — the record_tag alignment the session transcript and
   // the tag epoch share (GOAL #2394). `null` = a message that projects
   // from NO record (the #2394 fold pointer, deliberately untagged).
-  void emit(SessionRecord? source, Message message) {
+  void emit(
+    SessionRecord? source,
+    Message message, [
+    ChatRowPresentation? presentation,
+  ]) {
     messages.add(message);
     onMessage?.call(source, message);
+    onChatRow?.call(source, message, presentation);
   }
 
   // gh-2492 C4: the budget pass runs over COLLECTED emissions so a
@@ -314,16 +331,23 @@ List<Message> renderStructuredMessages({
   // alignment walks (a post-hoc message splice would desync the tag
   // alignment). Each emission keeps its source record for the C5 label
   // derivation.
-  final emissions = <(SessionRecord?, Message)>[];
-  void collect(SessionRecord? source, Message message) =>
-      emissions.add((source, message));
+  final emissions = <(SessionRecord?, Message, ChatRowPresentation?)>[];
+  void collect(
+    SessionRecord? source,
+    Message message, [
+    ChatRowPresentation? presentation,
+  ]) => emissions.add((source, message, presentation));
 
   for (final record in path) {
     final drop = droppedById[record.id];
     if (drop != null) {
       // The dropped fold's own marker/text never renders — the note
       // replaces it and the span it named renders unfolded.
-      collect(record, _droppedFoldNote(drop, seqs));
+      collect(
+        record,
+        _droppedFoldNote(drop, seqs),
+        const ChatRowPresentation(kind: ChatRowKind.resumeNote),
+      );
       continue;
     }
     _projectRecord(
@@ -339,8 +363,8 @@ List<Message> renderStructuredMessages({
   }
   _applyHiddenLedgerBudget(emissions, state: state, byId: byId, seqs: seqs);
   for (var i = 0; i < emissions.length; i++) {
-    final (source, message) = emissions[i];
-    emit(source, message);
+    final (source, message, presentation) = emissions[i];
+    emit(source, message, presentation);
   }
   return messages;
 }
@@ -352,7 +376,7 @@ List<Message> renderStructuredMessages({
 /// the second away). Checkpoint markers and tool_result pair markers are
 /// out of the budget (they are content, not ledger).
 void _applyHiddenLedgerBudget(
-  List<(SessionRecord?, Message)> emissions, {
+  List<(SessionRecord?, Message, ChatRowPresentation?)> emissions, {
   required StructuredViewState state,
   required Map<String, SessionRecord> byId,
   required RecordSeqIndex seqs,
@@ -375,14 +399,23 @@ void _applyHiddenLedgerBudget(
 
   final plan = planLedgerBudget(refs, labelFor: labelFor);
   if (plan.isEmpty) return;
-  final result = <(SessionRecord?, Message)>[];
+  final result = <(SessionRecord?, Message, ChatRowPresentation?)>[];
   for (var i = 0; i < emissions.length; i++) {
     if (plan.remove.contains(i)) continue;
     final replacement = plan.replace[i];
     if (replacement != null) {
       // The collapsed pointer rides the FIRST merged marker's source
-      // record — the tag epoch keeps the span's first hidden seq.
-      result.add((emissions[i].$1, replacement));
+      // record — the tag epoch keeps the span's first hidden seq. The
+      // merged span's facts ride the presentation channel (gh-2554): the
+      // chat renders it as an expand control over the whole span.
+      final span = plan.mergedSpans[i];
+      result.add((
+        emissions[i].$1,
+        replacement,
+        span == null
+            ? null
+            : expandPointerPresentation(fromSeq: span.$1, toSeq: span.$2),
+      ));
       continue;
     }
     result.add(emissions[i]);
@@ -435,7 +468,8 @@ Set<String> _hiddenToolCallIds(
 }
 
 /// One path record to its wire messages, reported through [emit] with
-/// the record each message projects from.
+/// the record each message projects from and the chat presentation it
+/// renders as (gh-2554).
 void _projectRecord(
   SessionRecord record, {
   required StructuredViewState state,
@@ -444,7 +478,7 @@ void _projectRecord(
   required Set<String> emitted,
   required Set<String> hiddenCallIds,
   required List<Message> Function(SessionRecord record) projectEntry,
-  required void Function(SessionRecord? source, Message message) emit,
+  required EmitChatRow emit,
 }) {
   // A covering checkpoint renders at the position of its first visible
   // path record (D2: markers sit where the content sat); null when the
@@ -485,32 +519,30 @@ void _projectRecord(
         emit: emit,
       );
     case MessageRecord():
-      emit(
+      final (message, presentation) = _messageAt(
         record,
-        _messageAt(
-          record,
-          state: state,
-          seqs: seqs,
-          hiddenCallIds: hiddenCallIds,
-        ),
+        state: state,
+        seqs: seqs,
+        hiddenCallIds: hiddenCallIds,
       );
+      emit(record, message, presentation);
     case CompactionRecord() || BranchSummaryRecord():
-      for (final message in _legacyAt(
+      for (final (message, presentation) in _legacyAt(
         record,
         state: state,
         seqs: seqs,
         projectEntry: projectEntry,
       )) {
-        emit(record, message);
+        emit(record, message, presentation);
       }
     case CustomMessageRecord():
-      for (final message in _customAt(
+      for (final (message, presentation) in _customAt(
         record,
         state: state,
         seqs: seqs,
         projectEntry: projectEntry,
       )) {
-        emit(record, message);
+        emit(record, message, presentation);
       }
     default:
       return;
@@ -529,21 +561,19 @@ void _projectCheckpointRecord(
   required Map<String, SessionRecord> byId,
   required RecordSeqIndex seqs,
   required Set<String> emitted,
-  required void Function(SessionRecord? source, Message message) emit,
+  required EmitChatRow emit,
 }) {
   if (state.hiddenRecordIds.contains(record.id)) return;
   if (!emitted.add(record.id)) return;
   final tail = record.layout == compactCheckpointLayoutTail;
-  emit(
+  final (message, presentation) = _checkpointMessage(
     record,
-    _checkpointMessage(
-      record,
-      byId: byId,
-      seqs: seqs,
-      state: state,
-      taggedIndex: tail,
-    ),
+    byId: byId,
+    seqs: seqs,
+    state: state,
+    taggedIndex: tail,
   );
+  emit(record, message, presentation);
 }
 
 /// Whether [record] is covered and its covering checkpoint rendered here
@@ -555,7 +585,7 @@ bool _coverAt(
   required Map<String, SessionRecord> byId,
   required RecordSeqIndex seqs,
   required Set<String> emitted,
-  required void Function(SessionRecord? source, Message message) emit,
+  required EmitChatRow emit,
 }) {
   final cover = state.coveredRecordIds[record.id];
   if (cover == null || state.hiddenRecordIds.contains(cover.id)) {
@@ -577,12 +607,26 @@ bool _coverAt(
           expandMarker(from: startSeq ?? 0, to: endSeq ?? startSeq ?? 0),
           timestamp: record.timestamp,
         ),
+        // The pointer IS the browsable-history control (gh-2554): its
+        // payload names the covered span by stable record ids.
+        expandPointerPresentation(
+          fromSeq: startSeq,
+          toSeq: endSeq,
+          firstRecordId: cover.firstRecordId,
+          lastRecordId: cover.lastRecordId,
+        ),
       );
     }
     return true;
   }
   if (!emitted.add(cover.id) || state.isCovered(cover.id)) return true;
-  emit(cover, _checkpointMessage(cover, byId: byId, seqs: seqs, state: state));
+  final (message, presentation) = _checkpointMessage(
+    cover,
+    byId: byId,
+    seqs: seqs,
+    state: state,
+  );
+  emit(cover, message, presentation);
   return true;
 }
 
@@ -598,7 +642,7 @@ bool _consolidatedAt(
   required Map<String, SessionRecord> byId,
   required RecordSeqIndex seqs,
   required Set<String> hiddenCallIds,
-  required void Function(SessionRecord? source, Message message) emit,
+  required EmitChatRow emit,
 }) {
   final range = state.consolidatedRanges[record.id];
   if (range == null) return false;
@@ -628,6 +672,13 @@ bool _consolidatedAt(
         ),
         timestamp: record.timestamp,
       ),
+      // The consolidated marker is the range's door (gh-2554): the chat
+      // renders a control revealing the whole range by record ids.
+      expandPointerPresentation(
+        fromSeq: seqs_.firstOrNull,
+        toSeq: seqs_.lastOrNull,
+        recordIds: range.recordIds,
+      ),
     );
     return true;
   }
@@ -635,15 +686,13 @@ bool _consolidatedAt(
   if (message is ToolResultMessage &&
       record is MessageRecord &&
       !hiddenCallIds.contains(message.toolCallId)) {
-    emit(
+    final (projected, presentation) = _messageAt(
       record,
-      _messageAt(
-        record,
-        state: state,
-        seqs: seqs,
-        hiddenCallIds: hiddenCallIds,
-      ),
+      state: state,
+      seqs: seqs,
+      hiddenCallIds: hiddenCallIds,
     );
+    emit(record, projected, presentation);
   }
   return true;
 }
@@ -652,28 +701,36 @@ bool _consolidatedAt(
 /// must never silently vanish on a structured branch — hidden customs
 /// render as notice markers, visible ones project through the classic
 /// per-record projection.
-List<Message> _customAt(
+List<(Message, ChatRowPresentation?)> _customAt(
   CustomMessageRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
   required List<Message> Function(SessionRecord record) projectEntry,
 }) {
-  if (!state.hiddenRecordIds.contains(record.id)) return projectEntry(record);
+  if (!state.hiddenRecordIds.contains(record.id)) {
+    return [for (final message in projectEntry(record)) (message, null)];
+  }
   return [
-    UserMessage(
-      content: hiddenMarker(
-        seq: seqs.seqOf(record.id) ?? 0,
-        kind: markerKinds.notice,
-        tokens: recordTokens(record),
+    (
+      UserMessage(
+        content: hiddenMarker(
+          seq: seqs.seqOf(record.id) ?? 0,
+          kind: markerKinds.notice,
+          tokens: recordTokens(record),
+        ),
+        timestamp: record.timestamp,
       ),
-      timestamp: record.timestamp,
+      hiddenMarkerPresentation(
+        recordId: record.id,
+        seqIndex: seqs.seqOf(record.id),
+      ),
     ),
   ];
 }
 
 /// A [MessageRecord] to its wire message: hidden and orphaned records
 /// become markers, everything else passes through untouched.
-Message _messageAt(
+(Message, ChatRowPresentation?) _messageAt(
   MessageRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -688,20 +745,22 @@ Message _messageAt(
   final orphaned =
       message is ToolResultMessage &&
       hiddenCallIds.contains(message.toolCallId);
-  return hidden || orphaned
-      ? _hiddenMessage(
-          record,
-          message,
-          seq ?? 0,
-          orphaned: orphaned,
-          pinned: state.pinnedRecordIds.contains(record.id),
-        )
-      : message;
+  if (!hidden && !orphaned) return (message, null);
+  return (
+    _hiddenMessage(
+      record,
+      message,
+      seq ?? 0,
+      orphaned: orphaned,
+      pinned: state.pinnedRecordIds.contains(record.id),
+    ),
+    hiddenMarkerPresentation(recordId: record.id, seqIndex: seq),
+  );
 }
 
 /// A classic compaction or branch-summary record: hidden → marker,
-/// visible → the classic projection.
-List<Message> _legacyAt(
+/// visible → the classic projection plus its card presentation.
+List<(Message, ChatRowPresentation?)> _legacyAt(
   SessionRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -710,21 +769,44 @@ List<Message> _legacyAt(
   final seq = seqs.seqOf(record.id);
   if (state.hiddenRecordIds.contains(record.id) && seq != null) {
     return [
-      UserMessage.text(
-        hiddenMarker(
-          seq: seq,
-          kind: markerKindFor(record),
-          tokens: recordTokens(record),
-          preview: markerPreview(recordPreviewSource(record)),
+      (
+        UserMessage.text(
+          hiddenMarker(
+            seq: seq,
+            kind: markerKindFor(record),
+            tokens: recordTokens(record),
+            preview: markerPreview(recordPreviewSource(record)),
+          ),
+          timestamp: record.timestamp,
         ),
-        timestamp: record.timestamp,
+        hiddenMarkerPresentation(recordId: record.id, seqIndex: seq),
       ),
     ];
   }
-  return projectEntry(record);
+  return [
+    for (final message in projectEntry(record))
+      (message, _legacyPresentation(record)),
+  ];
 }
 
-Message _checkpointMessage(
+/// The card presentation of a VISIBLE classic compaction / branch
+/// summary (gh-2554): its text renders as a collapsed card, never a
+/// user bubble.
+ChatRowPresentation? _legacyPresentation(SessionRecord record) =>
+    switch (record) {
+      CompactionRecord() => ChatRowPresentation(
+        kind: ChatRowKind.legacySummary,
+        summary: record.summary,
+        coveredTokens: record.tokensBefore,
+      ),
+      BranchSummaryRecord() => ChatRowPresentation(
+        kind: ChatRowKind.branchSummary,
+        summary: record.summary,
+      ),
+      _ => null,
+    };
+
+(Message, ChatRowPresentation) _checkpointMessage(
   CompactCheckpointRecord record, {
   required StructuredViewState state,
   required Map<String, SessionRecord> byId,
@@ -746,11 +828,12 @@ Message _checkpointMessage(
   // Issue #1131: sanitize once — the header's token estimate must describe
   // the text actually rendered, not the raw (possibly poisoned) record.
   final text = sanitizeSummary(record.text).text;
+  final textTokens = estimateTokens(UserMessage.text(text));
   final header = checkpointMarkerHeader(
     startSeq: startSeq,
     endSeq: endSeq,
     coveredTokens: coveredTokens,
-    textTokens: estimateTokens(UserMessage.text(text)),
+    textTokens: textTokens,
     coversRanges: idsToRanges(covers),
   );
   final index = hiddenIndexSection(
@@ -765,7 +848,23 @@ Message _checkpointMessage(
     seqs,
     tagged: taggedIndex,
   );
-  return UserMessage.text('$header\n$text$index', timestamp: record.timestamp);
+  return (
+    UserMessage.text('$header\n$text$index', timestamp: record.timestamp),
+    // The card's subtitle facts ride the presentation channel (gh-2554):
+    // range, before→after token stats, ids — read straight off the
+    // record, never parsed from the rendered header.
+    ChatRowPresentation(
+      kind: ChatRowKind.checkpointCard,
+      fromSeq: seqs.seqOf(record.firstRecordId),
+      toSeq: seqs.seqOf(record.lastRecordId),
+      firstRecordId: record.firstRecordId,
+      lastRecordId: record.lastRecordId,
+      recordIds: record.coversRecordIds,
+      coveredTokens: coveredTokens,
+      textTokens: textTokens,
+      summary: text,
+    ),
+  );
 }
 
 /// Builds the marker replacement for a hidden [MessageRecord].

@@ -114,7 +114,15 @@ class _FaRunStatusRowState extends State<FaRunStatusRow>
           streaming: widget.service.isStreaming,
           messages: widget.service.messages,
         );
-        if (phase.kind == FaRunPhaseKind.hidden) {
+        // gh-2554 AC4: a compaction in flight shows the explicit
+        // `Compacting history…` label on the standard activity surface —
+        // in place of today's silence — and it disappears the frame the
+        // run completes or fails (the failure notice is the error
+        // surface). A streaming run keeps its richer phase labels.
+        final compacting = !widget.service.isStreaming
+            ? widget.service.isCompacting
+            : false;
+        if (phase.kind == FaRunPhaseKind.hidden && !compacting) {
           _ticker.stop();
           _clockedPhase = null;
           _restartClock();
@@ -127,15 +135,17 @@ class _FaRunStatusRowState extends State<FaRunStatusRow>
         }
         if (!_ticker.isActive) _ticker.start();
         final strings = FaChatStrings.of(context);
-        final label = switch (phase.kind) {
-          // Token emission reads «Fa is typing...» (issue #1042 fix
-          // contract) — the old standalone typing row's string, reused.
-          FaRunPhaseKind.writing => strings.chatTyping,
-          FaRunPhaseKind.tool =>
-            strings.chatStatusRunningTool(phase.toolName!) +
-                (phase.toolCount > 1 ? ' ×${phase.toolCount}' : ''),
-          _ => strings.chatStatusThinking,
-        };
+        final label = compacting
+            ? strings.chatStatusCompacting
+            : switch (phase.kind) {
+                // Token emission reads «Fa is typing...» (issue #1042 fix
+                // contract) — the old standalone typing row's string, reused.
+                FaRunPhaseKind.writing => strings.chatTyping,
+                FaRunPhaseKind.tool =>
+                  strings.chatStatusRunningTool(phase.toolName!) +
+                      (phase.toolCount > 1 ? ' ×${phase.toolCount}' : ''),
+                _ => strings.chatStatusThinking,
+              };
         final theme = Theme.of(context);
         final palette = fahChatColorsOf(context);
         // The face zone scales with the ambient text scale (PR #1419

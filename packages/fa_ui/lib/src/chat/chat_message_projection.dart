@@ -109,6 +109,8 @@ Message _projectDisplayMessage(
     case 'tool':
     case 'thinking':
     case 'widget':
+    case 'compaction':
+    case 'compactionExpand':
       return Message.custom(
         id: id,
         authorId: chat.role == 'tool' ? 'tool' : 'system',

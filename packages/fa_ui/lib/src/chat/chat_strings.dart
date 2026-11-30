@@ -48,6 +48,20 @@ abstract class FaChatStrings {
 
   /// The single run-status row (issues #865, #1042): the phase labels.
   String get chatStatusThinking;
+
+  /// The compaction-in-flight label (gh-2554 AC4): the status row shows
+  /// it while the compaction engine runs, in place of today's silence.
+  String get chatStatusCompacting;
+
+  /// The collapsed compaction card (gh-2554 AC1): the title, the stats
+  /// subtitle parts and the expand-history control's labels.
+  String get chatCompactionTitle;
+  String chatCompactionRecords(int from, int to);
+  String chatCompactionTokens(String before, String after);
+  String chatExpandHistory(bool hasPayload);
+  String get chatExpandHistoryLoading;
+  String get chatExpandHistoryRevealed;
+  String get chatCompactionUnavailable;
   String chatStatusRunningTool(String tool);
   String get chatSendTooltip;
   String get chatSteerTooltip;
@@ -217,6 +231,26 @@ class FaChatStringsEn extends FaChatStrings {
   String get chatTyping => '${FaUiHost.agentNameOrStock} is typing...';
   @override
   String get chatStatusThinking => 'Thinking...';
+  @override
+  String get chatStatusCompacting => 'Compacting history...';
+  @override
+  String get chatCompactionTitle => 'Compaction / Summarization';
+  @override
+  String chatCompactionRecords(int from, int to) =>
+      from == to ? 'record $from' : 'records $from–$to';
+  @override
+  String chatCompactionTokens(String before, String after) =>
+      '$before → $after tokens';
+  @override
+  String chatExpandHistory(bool hasPayload) =>
+      hasPayload ? 'Show earlier messages' : 'Show earlier messages…';
+  @override
+  String get chatExpandHistoryLoading => 'Loading earlier messages…';
+  @override
+  String get chatExpandHistoryRevealed => 'Earlier messages shown';
+  @override
+  String get chatCompactionUnavailable =>
+      'Earlier messages are not available here';
   @override
   String chatStatusRunningTool(String tool) => 'Running $tool';
   @override
@@ -459,6 +493,25 @@ class FaChatStringsRu extends FaChatStrings {
   String get chatTyping => '${FaUiHost.agentNameOrStock} печатает...';
   @override
   String get chatStatusThinking => 'Думает...';
+  @override
+  String get chatStatusCompacting => 'Сжатие истории...';
+  @override
+  String get chatCompactionTitle => 'Сжатие / Суммаризация';
+  @override
+  String chatCompactionRecords(int from, int to) =>
+      from == to ? 'запись $from' : 'записи $from–$to';
+  @override
+  String chatCompactionTokens(String before, String after) =>
+      '$before → $after токенов';
+  @override
+  String chatExpandHistory(bool hasPayload) =>
+      hasPayload ? 'Показать ранние сообщения' : 'Показать ранние сообщения…';
+  @override
+  String get chatExpandHistoryLoading => 'Загружаю ранние сообщения…';
+  @override
+  String get chatExpandHistoryRevealed => 'Ранние сообщения показаны';
+  @override
+  String get chatCompactionUnavailable => 'Ранние сообщения здесь недоступны';
   @override
   String chatStatusRunningTool(String tool) => 'Запускает $tool';
   @override

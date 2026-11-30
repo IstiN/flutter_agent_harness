@@ -12,8 +12,10 @@ import 'package:fa_ui/fa_ui.dart'
         FaApprovalModeController,
         FaChatAttachment,
         FaChatConnection,
+        FaChatExpandControl,
         FaChatMessage,
         FaChatService,
+        FaChatCompactionCard,
         FaUiHost,
         ProviderPreset,
         TrajectoryServiceFeed,
@@ -35,6 +37,7 @@ import 'compaction_engine_loader.dart';
 import 'context_window_config.dart';
 import 'agent_tool_availability.dart';
 import 'relay/ext_runtime.dart';
+import 'chat_compaction_rows.dart';
 import 'session_names_store.dart';
 
 import 'package:fa/apps/apps_store.dart';
@@ -1879,6 +1882,25 @@ class AgentService extends ChangeNotifier
   bool _isStreaming = false;
   int? _backgroundTaskId;
   Timer? _liveActivityEndTimer;
+
+  /// Whether a compaction run is in flight (gh-2554 AC4): the gate flag
+  /// the prompt path already queues behind. Notified on entry/exit by the
+  /// compaction paths so the status row appears/disappears the frame the
+  /// run state flips.
+  @override
+  bool get isCompacting => handOverTrigger.gate.isCompacting;
+
+  /// The browsable-history resolver (gh-2554 AC3): see
+  /// [_expandCompactionRange] in the history part.
+  @override
+  Future<List<FaChatMessage>?> Function(FaChatExpandControl control)?
+  get expandCompactionRange => _expandCompactionRange;
+
+  /// The revealed history rows per expand control (gh-2554 AC3), keyed
+  /// by the control's stable payload. Re-spliced on every transcript
+  /// rebuild so paging or a compaction never silently un-reveals what
+  /// the user opened — the underlying records live in the session file.
+  final Map<String, List<FaChatMessage>> _revealedHistoryRows = {};
 
   /// True under `flutter test` (binding class name; web-safe). False when
   /// no binding exists (plain dart tests — there the real event loop just

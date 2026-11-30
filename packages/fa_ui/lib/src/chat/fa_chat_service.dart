@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'approval_ui.dart';
+import 'compaction_card.dart';
 
 /// Whether [content] is an agent-facing system-notice envelope.
 ///
@@ -206,6 +207,22 @@ abstract interface class FaChatService implements FaApprovalModeController {
     TrajectoryCompactedRecord record,
   )?
   get resolveHiddenRecords => null;
+
+  /// Whether a compaction run is in flight (gh-2554 AC4): the run-status
+  /// row shows the explicit `Compacting history…` label while true and
+  /// disappears when the run completes or fails (the failure notice is
+  /// the error surface). Default `false` — hosts without a compaction
+  /// engine never show it.
+  bool get isCompacting => false;
+
+  /// The browsable-history resolver (gh-2554 AC3): resolves the records a
+  /// `compactionExpand` control names — by stable record ids or, for the
+  /// engine's merged pointers, by the span's seq range — into the chat
+  /// rows the host inserts above the control. Default `null`: the control
+  /// then degrades to an explicit unavailable note (E2, never a dead
+  /// button).
+  Future<List<FaChatMessage>?> Function(FaChatExpandControl control)?
+  get expandCompactionRange => null;
 
   /// Transcript records sitting ABOVE the loaded window: `null` while the
   /// count is still being computed, `0` once the whole transcript is

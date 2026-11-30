@@ -15,6 +15,7 @@ export 'src/chat/chat_composer_draft.dart';
 export 'src/chat/chat_surface_handlers.dart';
 export 'src/chat/chat_message_tile.dart';
 export 'src/chat/chat_strings.dart';
+export 'src/chat/compaction_card.dart';
 export 'src/chat/fa_glyphs.dart';
 export 'src/chat/fa_chat_features.dart';
 export 'src/chat/fa_chat_host.dart';
