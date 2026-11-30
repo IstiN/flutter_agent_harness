@@ -40,16 +40,33 @@ void main() {
       '(Windows drive paths used to glue into cwd-prefixed monsters)', (
     tester,
   ) async {
-    final cwdRoot = await _makeTempRoot();
-    final target = await _makeTempRoot();
+    // Real filesystem IO must run on the REAL event loop: awaited
+    // directly in the testWidgets fake-async zone the createTemp future
+    // never completes, and the browser's listDir continuation started by
+    // pumpWidget never resumes either (gh-2536 CI: this test timed out
+    // after 10 minutes with the spinner still up).
+    final cwdRoot = (await tester.runAsync(() => _makeTempRoot()))!;
+    final target = (await tester.runAsync(() => _makeTempRoot()))!;
     addTearDown(() async {
-      await cwdRoot.delete(recursive: true);
-      await target.delete(recursive: true);
+      await tester.runAsync(() async {
+        await cwdRoot.delete(recursive: true);
+        await target.delete(recursive: true);
+      });
     });
     final env = LocalExecutionEnv(cwd: cwdRoot.path);
-    await tester.pumpWidget(
-      _wrap(FileBrowser(env: env, initialPath: target.path)),
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        _wrap(FileBrowser(env: env, initialPath: target.path)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    });
+    // Flush the real event loop again so the listDir continuation lands
+    // BEFORE the fake-zone settle: a still-spinning loader would keep
+    // pumpAndSettle pumping forever (gh-2536 CI 10-minute timeout).
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
     );
+    await tester.pump();
     await tester.pumpAndSettle();
 
     expect(find.text('win_probe.txt'), findsOneWidget);
@@ -62,9 +79,10 @@ void main() {
     'env cwd and opens as the root listing (Windows only)',
     (tester) async {
       if (!Platform.isWindows) return;
-      final target = await _makeTempRoot();
+      // Same real-event-loop IO rule as the first test (gh-2536).
+      final target = (await tester.runAsync(() => _makeTempRoot()))!;
       addTearDown(() async {
-        await target.delete(recursive: true);
+        await tester.runAsync(() => target.delete(recursive: true));
       });
       // The stored root may differ in drive-letter case from the picked
       // path (NTFS is case-insensitive); the rebase must still match.
@@ -72,9 +90,16 @@ void main() {
           ? target.path.replaceFirst('D:', 'd:')
           : target.path.replaceRange(0, 1, target.path[0].toLowerCase());
       final env = LocalExecutionEnv(cwd: target.path);
-      await tester.pumpWidget(
-        _wrap(FileBrowser(env: env, initialPath: variant)),
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          _wrap(FileBrowser(env: env, initialPath: variant)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      });
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
       );
+      await tester.pump();
       await tester.pumpAndSettle();
 
       expect(find.text('win_probe.txt'), findsOneWidget);
