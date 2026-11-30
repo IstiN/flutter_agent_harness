@@ -13,6 +13,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show authExpiredProvider, stripAuthExpiredMarker;
 
 import '../theme/app_theme.dart';
+import '../widgets/snackbars.dart';
 import 'chat_strings.dart';
 import 'fa_chat_service.dart';
 import 'fa_glyphs.dart';
@@ -520,7 +521,8 @@ class ChatMessageTile extends StatelessWidget {
 
   /// `onTapLink` for chat Markdown: audio/video sandbox links open a small
   /// player dialog (flutter_markdown has no custom link renderer — only
-  /// images render inline). Other links stay dead, as before.
+  /// images render inline). External HTTP(S) links open in the system
+  /// browser; other schemes stay dead, as before.
   void _onMarkdownLink(
     BuildContext context,
     String text,
@@ -529,14 +531,35 @@ class ChatMessageTile extends StatelessWidget {
   ) {
     if (href == null) return;
     final kind = sandboxMediaKind(href);
-    if (kind == null) return;
-    showFahMediaDialog(
-      context,
-      bytes: images.load(href),
-      kind: kind,
-      audioControllerFactory: audioControllerFactory,
-      videoControllerFactory: videoControllerFactory,
-    );
+    if (kind != null) {
+      showFahMediaDialog(
+        context,
+        bytes: images.load(href),
+        kind: kind,
+        audioControllerFactory: audioControllerFactory,
+        videoControllerFactory: videoControllerFactory,
+      );
+      return;
+    }
+    final uri = Uri.tryParse(href.trim());
+    if (uri == null) return;
+    final scheme = uri.scheme.toLowerCase();
+    if ((scheme != 'http' && scheme != 'https') || uri.host.isEmpty) return;
+    _launchExternalLink(context, uri);
+  }
+
+  Future<void> _launchExternalLink(BuildContext context, Uri uri) async {
+    var launched = false;
+    try {
+      launched = await url_launcher.launchUrl(
+        uri,
+        mode: url_launcher.LaunchMode.externalApplication,
+      );
+    } on Object {
+      // The snackbar below is the non-fatal fallback for platform errors.
+    }
+    if (launched || !context.mounted) return;
+    showFahSnack(context, 'Could not open link: $uri');
   }
 
   /// Tool/thinking tiles hug the edges in compact mode (the overlay panel
