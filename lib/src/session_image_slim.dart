@@ -114,28 +114,8 @@ Future<SessionSlimReport> slimSessionImages(
   String path, {
   bool dryRun = false,
 }) async {
-  final Object maybeRanged = fs;
-  final Object maybeRenamable = fs;
-  final ranged = maybeRanged is RangedReadFileSystem ? maybeRanged : null;
-  final renamable = maybeRenamable is RenamableFileSystem
-      ? maybeRenamable
-      : null;
-  if (ranged == null || renamable == null) {
-    throw SessionSlimException(
-      'session slim needs byte-range reads and an atomic rename; this '
-      'filesystem supports neither — copy the file to a local filesystem '
-      'and slim it there',
-      code: SessionSlimErrorCode.unsupported,
-    );
-  }
-  final stat = await fs.fileInfo(path);
-  if (stat.valueOrNull == null) {
-    throw SessionSlimException(
-      'no such session file: $path',
-      code: SessionSlimErrorCode.notFound,
-    );
-  }
-  final bytesBefore = stat.valueOrNull!.size;
+  final renamable = _renamableOrThrow(fs);
+  final bytesBefore = await _statOrThrow(fs, path);
   final dir = sessionImageRegistryDir(path);
 
   // Pass 1 (projection): stream the file, build replacement lines for
@@ -144,23 +124,117 @@ Future<SessionSlimReport> slimSessionImages(
   // self-referential comparison verifies nothing). Blobs write here
   // (before the swap) so a crash leaves the original intact plus inert
   // orphan blobs — never a dangler.
+  final projection = _SlimProjection(fs: fs, dir: dir, dryRun: dryRun);
+  await SessionLineScanner(
+    fs: fs,
+    path: path,
+  ).scan(projection.handleLine, fileSize: bytesBefore);
+
+  if (dryRun) {
+    return projection.dryRunReport(
+      path,
+      bytesBefore,
+      backupPath: '$path.bak',
+      untouchedSegments: await _countPartSiblings(fs, path),
+    );
+  }
+
+  // Pass 2 (rewrite): the temp is REMOVED first — an interrupted earlier
+  // run's partial `.slimming` file must never append into the fresh
+  // rewrite (review round 1, stale-temp finding). Every image line is
+  // re-externalized from the PASS-2 bytes (never pass-1 text over
+  // mutated content), every line's id lands in the verification map.
+  final tempPath = '$path.slimming';
+  await fs.remove(tempPath, force: true);
+  final rewrite = _SlimRewrite(fs: fs, dir: dir, tempPath: tempPath);
+  await SessionLineScanner(
+    fs: fs,
+    path: path,
+  ).scan(rewrite.handleLine, fileSize: bytesBefore);
+
+  // The integrity gate: identical record count and identical per-offset
+  // ids across the two scans — a concurrent mutation can never reach the
+  // live ledger. A mismatch drops the temp and keeps the original.
+  final idsMoved =
+      !mapsEqual(projection.ids, rewrite.ids) ||
+      projection.recordsRead != rewrite.writtenRecords;
+  if (idsMoved) {
+    await fs.remove(tempPath, force: true);
+    throw SessionSlimException(
+      'record ids changed during slim of $path — aborting',
+      code: SessionSlimErrorCode.integrity,
+    );
+  }
+  final backupPath = await _swapWithBackup(fs, renamable, path, tempPath);
+  final afterStat = await fs.fileInfo(path);
+
+  return SessionSlimReport(
+    path: path,
+    bytesBefore: bytesBefore,
+    bytesAfter: afterStat.valueOrNull?.size ?? projection.projectedBytes,
+    recordsRead: projection.recordsRead,
+    imagesExternalized: projection.imagesExternalized,
+    blobsWritten: projection.blobsWritten,
+    dedupHits: projection.dedupHits,
+    recordIdsChanged: idsMoved,
+    backupPath: backupPath,
+    dryRun: false,
+    untouchedSegments: await _countPartSiblings(fs, path),
+  );
+}
+
+/// The [RenamableFileSystem] capability, or a named refusal — the swap
+/// must never half-apply.
+RenamableFileSystem _renamableOrThrow(FileSystem fs) =>
+    fs is RenamableFileSystem && fs is RangedReadFileSystem
+    ? fs as RenamableFileSystem
+    : throw _unsupportedSlimFs();
+
+SessionSlimException _unsupportedSlimFs() => SessionSlimException(
+  'session slim needs byte-range reads and an atomic rename; this '
+  'filesystem supports neither — copy the file to a local filesystem '
+  'and slim it there',
+  code: SessionSlimErrorCode.unsupported,
+);
+
+/// The size of [path], or a named not-found refusal.
+Future<int> _statOrThrow(FileSystem fs, String path) async {
+  final stat = await fs.fileInfo(path);
+  if (stat.valueOrNull == null) {
+    throw SessionSlimException(
+      'no such session file: $path',
+      code: SessionSlimErrorCode.notFound,
+    );
+  }
+  return stat.valueOrNull!.size;
+}
+
+/// Pass-1 accumulator: classifies every line, externalizes image-bearing
+/// ones (blobs write here), and maps every record line's offset → id.
+final class _SlimProjection {
+  _SlimProjection({required this.fs, required this.dir, required this.dryRun});
+
+  final FileSystem fs;
+  final String dir;
+  final bool dryRun;
   final replacements = <int, _SlimmedLine>{};
-  final idsBefore = <int, String>{};
+  final ids = <int, String>{};
   var recordsRead = 0;
   var imagesExternalized = 0;
   var blobsWritten = 0;
   var dedupHits = 0;
   var projectedBytes = 0;
-  var firstLine = true;
-  await SessionLineScanner(fs: fs, path: path).scan((line) async {
-    if (firstLine) {
-      firstLine = false;
+  var _firstLine = true;
+
+  Future<void> handleLine(SessionScannedLine line) async {
+    if (_firstLine) {
+      _firstLine = false;
       projectedBytes += line.byteLength;
       return;
     }
     recordsRead++;
     final lineId = _extractRecordId(line.text);
-    if (lineId != null) idsBefore[line.start] = lineId;
+    if (lineId != null) ids[line.start] = lineId;
     if (!line.text.contains('"type":"image"')) {
       projectedBytes += line.byteLength;
       return;
@@ -180,43 +254,52 @@ Future<SessionSlimReport> slimSessionImages(
     dedupHits += slimmed.dedups;
     replacements[line.start] = slimmed;
     projectedBytes += utf8.encode(slimmed.line).length + 1;
-  }, fileSize: bytesBefore);
-
-  if (dryRun) {
-    return SessionSlimReport(
-      path: path,
-      bytesBefore: bytesBefore,
-      bytesAfter: projectedBytes,
-      recordsRead: recordsRead,
-      imagesExternalized: imagesExternalized,
-      blobsWritten: 0,
-      dedupHits: 0,
-      recordIdsChanged: false,
-      backupPath: '$path.bak',
-      dryRun: true,
-      untouchedSegments: await _countPartSiblings(fs, path),
-    );
   }
 
-  // Pass 2 (rewrite): the temp is REMOVED first — an interrupted earlier
-  // run's partial `.slimming` file must never append into the fresh
-  // rewrite (review round 1, stale-temp finding). Every image line is
-  // re-externalized from the PASS-2 bytes (never pass-1 text over
-  // mutated content), every line's id lands in the verification map.
-  final tempPath = '$path.slimming';
-  await fs.remove(tempPath, force: true);
+  /// The dry-run report: nothing was written, so the numbers are the
+  /// projection itself.
+  SessionSlimReport dryRunReport(
+    String path,
+    int bytesBefore, {
+    required String backupPath,
+    required int untouchedSegments,
+  }) => SessionSlimReport(
+    path: path,
+    bytesBefore: bytesBefore,
+    bytesAfter: projectedBytes,
+    recordsRead: recordsRead,
+    imagesExternalized: imagesExternalized,
+    blobsWritten: 0,
+    dedupHits: 0,
+    recordIdsChanged: false,
+    backupPath: backupPath,
+    dryRun: true,
+    untouchedSegments: untouchedSegments,
+  );
+}
+
+/// Pass-2 accumulator: streams the file into the temp, re-externalizing
+/// image lines from the PASS-2 bytes and mapping every record line's
+/// offset → id for the integrity gate.
+final class _SlimRewrite {
+  _SlimRewrite({required this.fs, required this.dir, required this.tempPath});
+
+  final FileSystem fs;
+  final String dir;
+  final String tempPath;
+  final ids = <int, String>{};
   var writtenRecords = 0;
-  final idsAfter = <int, String>{};
-  firstLine = true;
-  await SessionLineScanner(fs: fs, path: path).scan((line) async {
-    if (firstLine) {
-      firstLine = false;
+  var _firstLine = true;
+
+  Future<void> handleLine(SessionScannedLine line) async {
+    if (_firstLine) {
+      _firstLine = false;
       await _appendOrThrow(fs, tempPath, '${line.text}\n');
       return;
     }
     writtenRecords++;
     final lineId = _extractRecordId(line.text);
-    if (lineId != null) idsAfter[line.start] = lineId;
+    if (lineId != null) ids[line.start] = lineId;
     if (!line.text.contains('"type":"image"')) {
       await _appendOrThrow(fs, tempPath, '${line.text}\n');
       return;
@@ -227,32 +310,7 @@ Future<SessionSlimReport> slimSessionImages(
       return;
     }
     await _appendOrThrow(fs, tempPath, '${slimmed.line}\n');
-  }, fileSize: bytesBefore);
-  final idsMoved =
-      writtenRecords != recordsRead || !mapsEqual(idsBefore, idsAfter);
-  if (idsMoved) {
-    await fs.remove(tempPath, force: true);
-    throw SessionSlimException(
-      'record ids changed during slim of $path — aborting',
-      code: SessionSlimErrorCode.integrity,
-    );
   }
-  final backupPath = await _swapWithBackup(fs, renamable, path, tempPath);
-  final afterStat = await fs.fileInfo(path);
-
-  return SessionSlimReport(
-    path: path,
-    bytesBefore: bytesBefore,
-    bytesAfter: afterStat.valueOrNull?.size ?? projectedBytes,
-    recordsRead: recordsRead,
-    imagesExternalized: imagesExternalized,
-    blobsWritten: blobsWritten,
-    dedupHits: dedupHits,
-    recordIdsChanged: idsMoved,
-    backupPath: backupPath,
-    dryRun: false,
-    untouchedSegments: await _countPartSiblings(fs, path),
-  );
 }
 
 /// The record id of a scanned line, extracted from the canonical writer

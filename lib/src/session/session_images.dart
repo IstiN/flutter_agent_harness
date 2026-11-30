@@ -310,41 +310,119 @@ Future<List<SessionRecord>> hydrateSessionImageRecords(
 }
 
 /// One record's unresolved-ref images: the record index, a mutable copy
-/// of the content blocks, and the shas to warm.
+/// of the content blocks, the shas to warm, and the plan-time rebuild
+/// closure for the record's concrete shape.
 final class _HydrationPlan {
-  _HydrationPlan._(this.recordIndex, this.record, this.content, this.shas);
+  _HydrationPlan._(this.recordIndex, this.content, this.shas, this._rebuild);
 
   final int recordIndex;
-  final SessionRecord record;
   final List<ContentBlock> content;
   final Set<String> shas;
+  final SessionRecord Function(List<ContentBlock> hydrated) _rebuild;
 
   /// The hydration plan for [record], or null when it carries no
-  /// unresolved `session-image://` images.
+  /// unresolved `session-image://` images (or its shape cannot carry
+  /// them — an assistant message never plans).
   static _HydrationPlan? plan(int recordIndex, SessionRecord record) {
-    List<ContentBlock>? content;
+    final rebuild = _rebuilderFor(record);
+    if (rebuild == null) return null;
+    final content = _hydratableContent(record);
+    if (content == null) return null;
+    final shas = _refShas(content);
+    if (shas == null) return null;
+    return _HydrationPlan._(recordIndex, content, shas, rebuild);
+  }
+
+  /// The record's content blocks when they can carry hydrated images,
+  /// copied — null for string contents and non-message records.
+  static List<ContentBlock>? _hydratableContent(SessionRecord record) {
+    final content = switch (record) {
+      MessageRecord(
+        message: UserMessage(content: final List<ContentBlock> c),
+      ) =>
+        c,
+      MessageRecord(message: ToolResultMessage(content: final c)) => c,
+      CustomMessageRecord(content: final List<ContentBlock> c) => c,
+      _ => null,
+    };
+    return content == null ? null : List<ContentBlock>.of(content);
+  }
+
+  /// The rebuild closure for [record]'s concrete shape, or null when the
+  /// shape cannot carry image refs (assistant messages never plan).
+  static SessionRecord Function(List<ContentBlock>)? _rebuilderFor(
+    SessionRecord record,
+  ) {
     if (record is MessageRecord) {
       final message = record.message;
-      if (message is UserMessage && message.content is List<ContentBlock>) {
-        content = List<ContentBlock>.of(message.content as List<ContentBlock>);
-      } else if (message is ToolResultMessage) {
-        content = List<ContentBlock>.of(message.content);
+      if (message is UserMessage) {
+        return (blocks) => _userMessageRecord(record, message, blocks);
       }
-    } else if (record is CustomMessageRecord &&
-        record.content is List<ContentBlock>) {
-      content = List<ContentBlock>.of(record.content as List<ContentBlock>);
+      if (message is ToolResultMessage) {
+        return (blocks) => _toolResultRecord(record, message, blocks);
+      }
+      return null;
     }
-    if (content == null) return null;
+    if (record is CustomMessageRecord) {
+      return (blocks) => _customMessageRecord(record, blocks);
+    }
+    return null;
+  }
+
+  static MessageRecord _userMessageRecord(
+    MessageRecord record,
+    UserMessage message,
+    List<ContentBlock> blocks,
+  ) => MessageRecord(
+    id: record.id,
+    parentId: record.parentId,
+    timestamp: record.timestamp,
+    timestampDegraded: record.timestampDegraded,
+    message: UserMessage(content: blocks, timestamp: message.timestamp),
+  );
+
+  static MessageRecord _toolResultRecord(
+    MessageRecord record,
+    ToolResultMessage message,
+    List<ContentBlock> blocks,
+  ) => MessageRecord(
+    id: record.id,
+    parentId: record.parentId,
+    timestamp: record.timestamp,
+    timestampDegraded: record.timestampDegraded,
+    message: ToolResultMessage(
+      toolCallId: message.toolCallId,
+      toolName: message.toolName,
+      content: blocks,
+      isError: message.isError,
+      timestamp: message.timestamp,
+    ),
+  );
+
+  static CustomMessageRecord _customMessageRecord(
+    CustomMessageRecord record,
+    List<ContentBlock> blocks,
+  ) => CustomMessageRecord(
+    id: record.id,
+    parentId: record.parentId,
+    timestamp: record.timestamp,
+    timestampDegraded: record.timestampDegraded,
+    customType: record.customType,
+    content: blocks,
+    display: record.display,
+    details: record.details,
+  );
+
+  /// The `session-image://` shas of [content], or null when it carries no
+  /// ref at all (nothing to plan).
+  static Set<String>? _refShas(List<ContentBlock> content) {
     final shas = <String>{};
-    var hasRef = false;
     for (final block in content) {
       if (block is! ImageContent) continue;
       if (!block.data.startsWith(imageRefUriScheme)) continue;
-      hasRef = true;
       shas.add(block.data.substring(imageRefUriScheme.length));
     }
-    if (!hasRef) return null;
-    return _HydrationPlan._(recordIndex, record, content, shas);
+    return shas.isEmpty ? null : shas;
   }
 
   /// The rebuilt record with every cached ref resolved to real bytes, or
@@ -363,61 +441,6 @@ final class _HydrationPlan {
       changed = true;
     }
     if (!changed) return null;
-    return switch (record) {
-      MessageRecord(
-        :final message,
-        :final id,
-        :final parentId,
-        :final timestamp,
-        :final timestampDegraded,
-      ) =>
-        MessageRecord(
-          id: id,
-          parentId: parentId,
-          timestamp: timestamp,
-          timestampDegraded: timestampDegraded,
-          message: switch (message) {
-            UserMessage(:final timestamp) => UserMessage(
-              content: content,
-              timestamp: timestamp,
-            ),
-            ToolResultMessage(
-              :final toolCallId,
-              :final toolName,
-              :final isError,
-              :final timestamp,
-            ) =>
-              ToolResultMessage(
-                toolCallId: toolCallId,
-                toolName: toolName,
-                content: content,
-                isError: isError,
-                timestamp: timestamp,
-              ),
-            // Assistant messages never carry image refs.
-            _ => message,
-          },
-        ),
-      CustomMessageRecord(
-        :final customType,
-        :final display,
-        :final details,
-        :final id,
-        :final parentId,
-        :final timestamp,
-        :final timestampDegraded,
-      ) =>
-        CustomMessageRecord(
-          id: id,
-          parentId: parentId,
-          timestamp: timestamp,
-          timestampDegraded: timestampDegraded,
-          customType: customType,
-          content: content,
-          display: display,
-          details: details,
-        ),
-      _ => null,
-    };
+    return _rebuild(content);
   }
 }

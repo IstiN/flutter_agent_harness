@@ -263,6 +263,77 @@ void main() {
       );
     });
 
+    test('a tool-result ref hydrates back to the exact bytes', () async {
+      final b64 = payloadB64(13);
+      final storage = await create();
+      // Round-trip: append inline (externalizes), reopen (hydrates).
+      await storage.appendEntry(
+        MessageRecord(
+          id: 't1',
+          parentId: null,
+          timestamp: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+          message: ToolResultMessage(
+            toolCallId: 'call1',
+            toolName: 'shot',
+            content: [
+              TextContent(text: 'out'),
+              ImageContent(data: b64, mimeType: 'image/jpeg'),
+            ],
+            isError: true,
+            timestamp: DateTime.fromMillisecondsSinceEpoch(1700000000000),
+          ),
+        ),
+      );
+
+      final reopened = await JsonlSessionStorage.open(fs, path);
+      final message =
+          ((await reopened.getEntries()).single as MessageRecord).message
+              as ToolResultMessage;
+      final image = message.content.whereType<ImageContent>().single;
+      expect(image.data, b64);
+      expect(message.toolCallId, 'call1');
+      expect(message.toolName, 'shot');
+      expect(message.isError, isTrue);
+    });
+
+    test('an assistant message never plans a ref — the URI stays', () async {
+      final header = jsonEncode({
+        'type': 'session',
+        'version': 3,
+        'id': 'asst',
+        'timestamp': '2026-11-01T00:00:00.000Z',
+        'cwd': '/work',
+      });
+      final record = jsonEncode({
+        'type': 'message',
+        'id': 'a1',
+        'parentId': null,
+        'timestamp': '2026-11-01T00:00:01.000Z',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': 'hi'},
+            {'type': 'imageRef', 'sha': 'c' * 64, 'mimeType': 'image/png'},
+          ],
+          'timestamp': 1700000000000,
+        },
+      });
+      await fs.writeFile(path, '$header\n$record\n');
+      await fs.createDir(sessionImageRegistryDir(path), recursive: true);
+
+      final reopened = await JsonlSessionStorage.open(fs, path);
+      final content =
+          (((await reopened.getEntries()).single as MessageRecord).message
+                  as AssistantMessage)
+              .content;
+      // No plan was made: the ref block stays an unresolved URI (the
+      // request build degrades it), no rebuild happened.
+      expect(
+        content.whereType<ImageContent>().single.data,
+        startsWith('session-image://'),
+      );
+    });
+
     test(
       'encodeRecordLine normalizes an already-ref record without IO',
       () async {
