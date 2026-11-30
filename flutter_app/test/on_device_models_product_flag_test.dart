@@ -13,6 +13,8 @@ import 'package:fa/services/ondevice_config_store.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/ui/screens/providers_section.dart'
     show buildOnDeviceProviderRoutes;
+import 'package:fa/ui/screens/settings.dart' show SettingsScreen;
+import 'package:fa/ui/screens/settings_navigation.dart' show SettingsCategory;
 import 'package:fa/ui/widgets/product_brand.dart' show ProductConfigScope;
 import 'package:fa/ui/widgets/provider_selection_list.dart'
     show ProviderSelectionList;
@@ -156,6 +158,80 @@ void main() {
 
       expect(find.text('On-device (WebLLM)'), findsOneWidget);
       expect(find.text('On-device (transformers.js)'), findsOneWidget);
+    });
+  });
+
+  /// The note the [WebLlmCacheSection] collapses to on platforms without the
+  /// engine (`app_en.arb` `webllmCacheManagedByOs`) — the findable trace of an
+  /// un-gated Settings render.
+  const webLlmNote =
+      'On-device models are managed by the OS/app storage on this platform.';
+
+  Future<void> pumpSettings(
+    WidgetTester tester, {
+    FaProductConfig? productConfig,
+    SettingsCategory? category,
+  }) async {
+    Widget child = SettingsScreen(registry: ProviderRegistry.inMemory());
+    if (category != null) {
+      child = SettingsScreen(
+        registry: ProviderRegistry.inMemory(),
+        category: category,
+        embedded: true,
+      );
+    }
+    if (productConfig != null) {
+      child = ProductConfigScope(productConfig: productConfig, child: child);
+    }
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: child)));
+    await tester.pumpAndSettle();
+  }
+
+  group('Settings on-device cache sections product flag (gh-2556)', () {
+    testWidgets('a branded profile without the flag hides the on-device '
+        'cache sections from the full settings page', (tester) async {
+      await pumpSettings(tester, productConfig: _branded());
+
+      expect(find.text(webLlmNote), findsNothing);
+    });
+
+    testWidgets('a branded profile without the flag hides the on-device '
+        'cache sections from the categorized models page', (tester) async {
+      await pumpSettings(
+        tester,
+        productConfig: _branded(),
+        category: SettingsCategory.providersModels,
+      );
+
+      expect(find.text(webLlmNote), findsNothing);
+    });
+
+    testWidgets('a branded profile with the flag keeps the sections '
+        '(regression)', (tester) async {
+      await pumpSettings(
+        tester,
+        productConfig: _branded(featureFlags: const ['onDeviceModels']),
+      );
+
+      expect(find.text(webLlmNote), findsOneWidget);
+    });
+
+    testWidgets('a branded profile with the flag keeps the categorized '
+        'sections (regression)', (tester) async {
+      await pumpSettings(
+        tester,
+        productConfig: _branded(featureFlags: const ['onDeviceModels']),
+        category: SettingsCategory.providersModels,
+      );
+
+      expect(find.text(webLlmNote), findsOneWidget);
+    });
+
+    testWidgets('stock Fa (no profile scope) keeps the sections '
+        '(regression)', (tester) async {
+      await pumpSettings(tester);
+
+      expect(find.text(webLlmNote), findsOneWidget);
     });
   });
 }
