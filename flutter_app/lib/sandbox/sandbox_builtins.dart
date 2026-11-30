@@ -9,10 +9,12 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:diffutil_dart/diffutil.dart' as diffutil;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 import 'package:yaml/yaml.dart' as yaml;
 
 import 'bridge_errors.dart';
+import 'web_shell_http.dart';
 
 part 'sandbox_builtins_filetype.dart';
 part 'sandbox_builtins_args.dart';
@@ -197,9 +199,16 @@ final class SandboxBuiltins {
     this.dnsQuery,
     this.whoisConnector,
     this.logFailure,
+    this.webShellRelay,
+    this.webShellNetworkGate,
   }) : _httpClient = httpClient ?? http.Client();
 
   final http.Client _httpClient;
+
+  /// Non-null only on host-mediated browser shells. Stock/native/mobile
+  /// construction leaves this null and follows the legacy transport below.
+  final WebShellHttpRelay? webShellRelay;
+  final CubeNetworkGate? Function()? webShellNetworkGate;
 
   /// Transport-failure sink (gh-1444 AC3): receives one [bridgeFailureLine]
   /// per failed curl/wget exchange; the shell wires it to app.log so a
@@ -334,9 +343,20 @@ final class SandboxBuiltins {
     List<String> args, {
     List<int>? stdinBytes,
     Duration? timeout,
+    CancelToken? cancelToken,
+    String cwd = '/',
   }) async {
     final prelude = _curlPrelude(args);
     if (prelude != null) return prelude;
+    if (webShellRelay != null) {
+      return _webShellGet(
+        args,
+        wget: false,
+        timeout: timeout,
+        cancelToken: cancelToken,
+        cwd: cwd,
+      );
+    }
     final parsed = parseCurlArgs(args);
     if (parsed.url == null) {
       return _error('curl: no URL specified\n', 2);
@@ -394,6 +414,43 @@ final class SandboxBuiltins {
       bytes,
       truncated,
       stderr,
+    );
+  }
+
+  /// Parsed-argv host relay path. Parsing, output validation, redirects and
+  /// emission are shared by curl/wget; no direct client is available to it.
+  Future<SandboxBuiltinResult> _webShellGet(
+    List<String> args, {
+    required bool wget,
+    Duration? timeout,
+    CancelToken? cancelToken,
+    required String cwd,
+  }) async {
+    final program = wget ? 'wget' : 'curl';
+    final ParsedWebShellGet plan;
+    try {
+      plan = wget
+          ? ParsedWebShellGet.wget(args, cwd: cwd)
+          : ParsedWebShellGet.curl(args, cwd: cwd);
+    } on WebShellGetException catch (error) {
+      return _error('${error.program}: ${error.message}\n', error.exitCode);
+    }
+    final result = await WebShellGetExecutor(
+      relay: webShellRelay!,
+      networkGate: webShellNetworkGate,
+      writeOutput: writeBinaryFile,
+      validateOutput: (path) async {
+        if (listDirectory == null) return;
+        final entries = await listDirectory!(path);
+        if (entries != null) {
+          throw WebShellGetException(program, 23, 'output path is a directory');
+        }
+      },
+    ).execute(plan, commandTimeout: timeout, cancelToken: cancelToken);
+    return SandboxBuiltinResult(
+      stdout: result.stdout,
+      stderr: result.stderr,
+      exitCode: result.exitCode,
     );
   }
 
@@ -623,9 +680,20 @@ final class SandboxBuiltins {
   Future<SandboxBuiltinResult> wget(
     List<String> args, {
     Duration? timeout,
+    CancelToken? cancelToken,
+    String cwd = '/',
   }) async {
     if (args.contains('--version') || args.contains('-V')) {
       return _ok(utf8.encode('GNU Wget 1.21.4 (fah-sandbox builtin)\n'));
+    }
+    if (webShellRelay != null) {
+      return _webShellGet(
+        args,
+        wget: true,
+        timeout: timeout,
+        cancelToken: cancelToken,
+        cwd: cwd,
+      );
     }
     return curl(curlArgsFromWget(args), timeout: timeout);
   }
