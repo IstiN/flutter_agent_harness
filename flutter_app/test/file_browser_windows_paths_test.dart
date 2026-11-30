@@ -157,5 +157,8 @@ void main() {
     // The walk must have REACHED the guarded state, not started there.
     expect(taps, greaterThan(0));
     expect(upDisabled, findsOneWidget);
+    // The namespace root crumb (round 4): at the guarded state the
+    // breadcrumb shows the drive root `X:\` — not '/', not nothing.
+    expect(find.text('${target.path[0]}:\\'), findsOneWidget);
   });
 }

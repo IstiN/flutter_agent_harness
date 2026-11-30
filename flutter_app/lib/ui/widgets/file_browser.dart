@@ -644,8 +644,10 @@ class _FileBrowserState extends State<FileBrowser> {
     // For drive-rooted paths the drive segment is the root: index -1
     // would clear it and strand the panel in the inter-namespace ''.
     if (_driveRooted && index < 0) index = 0;
-    // UNC: segments [0]=host and [1]=share form the namespace root.
-    if (_uncRooted && index < 2) index = 2;
+    // UNC: segments [0]=host and [1]=share form the namespace root —
+    // clamp to the LAST root segment's index (keep [0..1]); index 2
+    // landed one level deeper than the tapped share crumb (round 4).
+    if (_uncRooted && index < 1) index = 1;
     setState(() {
       _segments.removeRange(index + 1, _segments.length);
       _preview = null;
@@ -1298,8 +1300,29 @@ class _FileBrowserState extends State<FileBrowser> {
       );
     }
 
-    final crumbs = <Widget>[crumb('/', -1, _segments.isEmpty)];
-    for (var i = 0; i < _segments.length; i++) {
+    // Namespace-appropriate root crumb (gh-2536 round 4): a POSIX '/'
+    // ancestor above `D:\` or `\\host\share` is semantically wrong — the
+    // drive/UNC root IS the top of this panel's namespace. The root crumb
+    // jumps to the last root segment's index (drive: 0, UNC: 1), matching
+    // the _goUp/_jumpTo namespace guards, and the covered segments are
+    // not rendered again below it.
+    var rootLabel = '/';
+    var rootIndex = -1;
+    var rootCurrent = _segments.isEmpty;
+    var firstSegment = 0;
+    if (_driveRooted && _segments.isNotEmpty) {
+      rootLabel = '${_segments[0]}\\';
+      rootIndex = 0;
+      rootCurrent = _segments.length <= 1;
+      firstSegment = 1;
+    } else if (_uncRooted && _segments.length >= 2) {
+      rootLabel = '\\${_segments[0]}\\${_segments[1]}';
+      rootIndex = 1;
+      rootCurrent = _segments.length <= 2;
+      firstSegment = 2;
+    }
+    final crumbs = <Widget>[crumb(rootLabel, rootIndex, rootCurrent)];
+    for (var i = firstSegment; i < _segments.length; i++) {
       crumbs.add(Icon(Icons.chevron_right, size: 14, color: colors.dim));
       crumbs.add(crumb(_segments[i], i, i == _segments.length - 1));
     }
