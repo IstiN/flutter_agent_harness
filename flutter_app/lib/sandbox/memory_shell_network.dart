@@ -29,13 +29,20 @@ extension _MemoryShellNetwork on MemoryShell {
         ctx.args,
         stdinBytes: ctx.stdin == null ? null : utf8.encode(ctx.stdin!),
         timeout: ctx.options?.timeout,
+        cancelToken: ctx.options?.cancelToken,
+        cwd: ctx.cwd,
       ),
     );
   }
 
   Future<_StageResult> _wget(_Context ctx) {
     return _toStage(
-      _builtinsFor(ctx).wget(ctx.args, timeout: ctx.options?.timeout),
+      _builtinsFor(ctx).wget(
+        ctx.args,
+        timeout: ctx.options?.timeout,
+        cancelToken: ctx.options?.cancelToken,
+        cwd: ctx.cwd,
+      ),
     );
   }
 

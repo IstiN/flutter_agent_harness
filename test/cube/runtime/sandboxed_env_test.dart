@@ -280,6 +280,7 @@ void main() {
     test('activeSpec tracks updateSpec and clearSpec', () async {
       final delegate = MemoryExecutionEnv(cwd: '/work');
       final env = SandboxedExecutionEnv(delegate, spec('test-cube'));
+      expect(env.delegate, same(delegate));
       expect(env.activeSpec?.name, 'test-cube');
 
       env.updateSpec(spec('wide-cube'));
