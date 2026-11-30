@@ -1311,74 +1311,119 @@ final class _IndexBuildSink implements _LineSink {
     final unterminated = end >= _segmentSize;
     if (!unterminated) _settled = end + 1;
     if (line.isEmpty) return;
+    final decoded = _decodeIndexedRecord(line);
+    if (decoded == null) return;
+    final entry = _indexedEntryOf(
+      decoded.record,
+      timestampIso: decoded.timestampIso,
+      start: start,
+      end: end,
+    );
+    if (unterminated) {
+      tailEntry = entry;
+    } else {
+      entries.add(entry);
+    }
+  }
+
+  /// Decodes one segment line into the record plus its RAW persisted
+  /// timestamp string (kept verbatim — the strict/degraded timestamp
+  /// decode re-runs on the walk side). Null for a torn / foreign /
+  /// unknown-shape line — invisible to the index exactly as it is to the
+  /// raw scan.
+  static ({SessionRecord record, String timestampIso})? _decodeIndexedRecord(
+    String line,
+  ) {
     final Object? json;
     try {
       json = json_conv.jsonDecode(line);
     } on Object {
-      return; // torn / foreign line — invisible to the index and the scan alike.
+      return null;
     }
-    if (json is! Map) return;
+    if (json is! Map) return null;
     final timestampIso = json['timestamp'];
     final SessionRecord record;
     try {
       record = SessionRecord.fromJson(json.cast<String, dynamic>());
     } on Object {
-      return; // unknown/future record shape (E6) — skip.
+      return null; // unknown/future record shape (E6) — skip.
     }
-    if (timestampIso is! String || timestampIso.isEmpty) return;
-    final text = sessionSearchText(record);
-    final complete = text.length <= sessionSearchIndexPrefixChars;
-    var prefix = complete
-        ? text
-        : text.substring(0, sessionSearchIndexPrefixChars);
-    if (!complete && prefix.isNotEmpty) {
-      final last = prefix.codeUnitAt(prefix.length - 1);
-      if (last >= 0xD800 && last <= 0xDBFF) {
-        // Never split a surrogate pair at the cut — a mismatched prefix
-        // would still match correctly, but keep the prefix whole anyway.
-        prefix = prefix.substring(0, prefix.length - 1);
-      }
-    }
-    var hiddenIdCount = 0;
-    String? checkpointFirstId;
-    String? checkpointLastId;
-    var checkpointCoversCount = 0;
-    String? leafTarget;
-    switch (record) {
-      case HiddenRangeRecord(:final recordIds):
-        hiddenIdCount = recordIds.length;
-      case CompactCheckpointRecord(
-        :final firstRecordId,
-        :final lastRecordId,
-        :final coversRecordIds,
-      ):
-        checkpointFirstId = firstRecordId;
-        checkpointLastId = lastRecordId;
-        checkpointCoversCount = coversRecordIds.length;
-      case LeafRecord(:final targetId?):
-        if (targetId.isNotEmpty) leafTarget = targetId;
-      default:
-        break;
-    }
-    final entry = SessionSearchIndexEntry(
+    if (timestampIso is! String || timestampIso.isEmpty) return null;
+    return (record: record, timestampIso: timestampIso);
+  }
+
+  /// Builds the index entry for one decoded record: the bounded
+  /// searchable-text prefix plus the per-kind structural bits.
+  SessionSearchIndexEntry _indexedEntryOf(
+    SessionRecord record, {
+    required String timestampIso,
+    required int start,
+    required int end,
+  }) {
+    final (textPrefix, textComplete) = _textPrefixOf(record);
+    final (
+      hiddenIdCount,
+      checkpointFirstId,
+      checkpointLastId,
+      checkpointCoversCount,
+      leafTarget,
+    ) = _structuralBitsOf(
+      record,
+    );
+    return SessionSearchIndexEntry(
       offset: start,
       length: end - start,
       id: record.id,
       parentId: record.parentId,
       timestampIso: timestampIso,
       kind: record.type,
-      textPrefix: prefix,
-      textComplete: complete,
+      textPrefix: textPrefix,
+      textComplete: textComplete,
       hiddenIdCount: hiddenIdCount,
       checkpointFirstId: checkpointFirstId,
       checkpointLastId: checkpointLastId,
       checkpointCoversCount: checkpointCoversCount,
       leafTarget: leafTarget,
     );
-    if (unterminated) {
-      tailEntry = entry;
-    } else {
-      entries.add(entry);
+  }
+
+  /// The bounded verbatim prefix of the record's searchable text plus
+  /// whether the prefix IS the whole text. Never splits a surrogate pair
+  /// at the cut — a mismatched prefix would still match correctly, but
+  /// the prefix stays whole anyway.
+  static (String, bool) _textPrefixOf(SessionRecord record) {
+    final text = sessionSearchText(record);
+    final complete = text.length <= sessionSearchIndexPrefixChars;
+    if (complete) return (text, true);
+    var prefix = text.substring(0, sessionSearchIndexPrefixChars);
+    if (prefix.isNotEmpty) {
+      final last = prefix.codeUnitAt(prefix.length - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        prefix = prefix.substring(0, prefix.length - 1);
+      }
+    }
+    return (prefix, false);
+  }
+
+  /// The per-kind structural bits the map fold and the tree walk read:
+  /// `(hiddenIdCount, checkpointFirst, checkpointLast, coversCount,
+  /// leafTarget)` — all defaults for every other kind.
+  static (int, String?, String?, int, String?) _structuralBitsOf(
+    SessionRecord record,
+  ) {
+    switch (record) {
+      case HiddenRangeRecord(:final recordIds):
+        return (recordIds.length, null, null, 0, null);
+      case CompactCheckpointRecord(
+        :final firstRecordId,
+        :final lastRecordId,
+        :final coversRecordIds,
+      ):
+        return (0, firstRecordId, lastRecordId, coversRecordIds.length, null);
+      case LeafRecord(:final targetId?):
+        return (0, null, null, 0, targetId.isNotEmpty ? targetId : null);
+      default:
+        return (0, null, null, 0, null);
     }
   }
 }
@@ -1421,60 +1466,93 @@ Future<List<_IndexedSegment>?> _loadSegmentIndexes(
   const store = SessionSearchIndexStore();
   final loaded = <_IndexedSegment>[];
   for (final segment in segments) {
-    final info = await fs.fileInfo(segment);
-    if (info.isErr) return null;
-    final meta = info.valueOrNull;
-    if (meta == null || meta.kind != FileKind.file) return null;
-    final existing = await store.read(fs, segment);
-    final warm =
-        existing != null &&
-        existing.end <= existing.size &&
-        existing.size == meta.size &&
-        existing.mtimeMs == meta.mtimeMs;
-    if (warm) {
-      loaded.add(
-        _IndexedSegment(segment, existing.entries, existing.tailEntry),
-      );
-      continue;
-    }
-    final extendable =
-        existing != null &&
-        existing.end <= meta.size &&
-        existing.size <= meta.size &&
-        (existing.end < meta.size || existing.mtimeMs == meta.mtimeMs);
-    final startEnd = extendable ? existing.end : 0;
-    final sink = _IndexBuildSink(
-      deadline: deadline,
-      segmentSize: meta.size,
-      end: startEnd,
-      seedEntries: extendable ? existing.entries : const [],
-    );
-    final reachedEof = await _streamSegmentLines(
+    final loadedSegment = await _loadSegmentIndex(
+      fs,
       ranged,
+      store,
       segment,
-      startEnd,
-      meta.size,
-      sink,
+      deadline,
       blockBytes,
     );
-    // Persist the covered prefix — complete or partial — so the next
-    // search pays only the new tail. A write failure is cache-only.
-    await store.write(
-      fs,
-      segment,
-      SessionSearchIndexFile(
-        end: sink.end,
-        size: meta.size,
-        mtimeMs: meta.mtimeMs,
-        entries: sink.entries,
-        tailEntry: sink.tailEntry,
-      ),
-    );
-    if (sink.stopped) return null; // budget spent mid-build — raw fallback.
-    if (!reachedEof) return null; // a failed block read — coverage unproven.
-    loaded.add(_IndexedSegment(segment, sink.entries, sink.tailEntry));
+    if (loadedSegment == null) return null;
+    loaded.add(loadedSegment);
   }
   return loaded;
+}
+
+/// Whether [existing] fingerprint-matches [meta] (size+mtime equal and
+/// coverage within the segment) — the zero-read serve path.
+bool _indexWarm(SessionSearchIndexFile? existing, FileInfo meta) =>
+    existing != null &&
+    existing.end <= existing.size &&
+    existing.size == meta.size &&
+    existing.mtimeMs == meta.mtimeMs;
+
+/// Whether [existing]'s covered prefix can seed a tail extension of
+/// [meta] (a grown segment, or a matching fingerprint at equal size —
+/// the mtime-drift rebuild falls out of the false arm).
+bool _indexExtendable(SessionSearchIndexFile? existing, FileInfo meta) =>
+    existing != null &&
+    existing.end <= meta.size &&
+    existing.size <= meta.size &&
+    (existing.end < meta.size || existing.mtimeMs == meta.mtimeMs);
+
+/// Loads ONE segment's index: warm serve (zero segment bytes), tail
+/// extension from the covered prefix, or a full rebuild; persists the
+/// result so the next search pays only the new tail. Null when the
+/// segment cannot be indexed within [deadline] (budget spent mid-build
+/// or a failed block read — coverage unproven) — the caller falls back
+/// to the raw scan.
+Future<_IndexedSegment?> _loadSegmentIndex(
+  FileSystem fs,
+  RangedReadFileSystem ranged,
+  SessionSearchIndexStore store,
+  String segment,
+  DateTime deadline,
+  int blockBytes,
+) async {
+  final info = await fs.fileInfo(segment);
+  if (info.isErr) return null;
+  final meta = info.valueOrNull;
+  if (meta == null || meta.kind != FileKind.file) return null;
+  final existing = await store.read(fs, segment);
+  // The explicit null conjunct gives the flow analysis the promotion the
+  // helper call alone cannot.
+  if (existing != null && _indexWarm(existing, meta)) {
+    return _IndexedSegment(segment, existing.entries, existing.tailEntry);
+  }
+  final extendable = existing != null && _indexExtendable(existing, meta);
+  final startEnd = extendable ? existing.end : 0;
+  final sink = _IndexBuildSink(
+    deadline: deadline,
+    segmentSize: meta.size,
+    end: startEnd,
+    seedEntries: extendable ? existing.entries : const [],
+  );
+  final reachedEof = await _streamSegmentLines(
+    ranged,
+    segment,
+    startEnd,
+    meta.size,
+    sink,
+    blockBytes,
+  );
+  // Persist the covered prefix — complete or partial — so the next
+  // search pays only the new tail. A write failure is cache-only.
+  await store.write(
+    fs,
+    segment,
+    SessionSearchIndexFile(
+      end: sink.end,
+      size: meta.size,
+      mtimeMs: meta.mtimeMs,
+      entries: sink.entries,
+      tailEntry: sink.tailEntry,
+    ),
+  );
+  if (sink.stopped) return null; // budget spent mid-build — raw fallback.
+  if (!reachedEof) return null; // a failed block read — coverage unproven.
+  return _IndexedSegment(segment, sink.entries, sink.tailEntry);
 }
 
 /// Resolves the walk item for one index entry: the cheap index view
@@ -1622,29 +1700,12 @@ Future<SessionSearchOutcome?> _searchIndexed(
   SessionSearchQuery query,
   DateTime deadline,
 ) async {
-  final needsCensus =
-      query.mode == SessionSearchMode.map ||
-      (query.mode == SessionSearchMode.search &&
-          query.scope == SessionSearchScope.branch);
-  var ordinalWanted = const <String>{};
-  var branchIds = const <String>{};
-  if (needsCensus) {
-    final census = _ScanAccumulator(query, censusOnly: true);
-    for (final segment in segments) {
-      for (final entry in segment.allEntries) {
-        census.seeItem(_IndexItem(entry));
-        if (census.stopped) break;
-      }
-      if (census.stopped) break;
-    }
-    ordinalWanted = census._ordinalWanted;
-    branchIds = census._walkChain(census._activeLeaf);
-  }
+  final seeds = _needsCensus(query) ? _indexedCensus(segments, query) : null;
   final accumulator = _ScanAccumulator(
     query,
     deadline: deadline,
-    ordinalWanted: ordinalWanted,
-    branchIds: branchIds,
+    ordinalWanted: seeds?.ordinalWanted ?? const <String>{},
+    branchIds: seeds?.branchIds ?? const <String>{},
   );
   final pattern = accumulator._pattern;
   outer:
@@ -1659,4 +1720,34 @@ Future<SessionSearchOutcome?> _searchIndexed(
     }
   }
   return accumulator.finish();
+}
+
+/// Whether the query's mode/scope needs the cheap structure-only census
+/// before the real walk (map mode needs the ordinal seeds, branch scope
+/// the final active branch).
+bool _needsCensus(SessionSearchQuery query) =>
+    query.mode == SessionSearchMode.map ||
+    (query.mode == SessionSearchMode.search &&
+        query.scope == SessionSearchScope.branch);
+
+/// The census seeds over the indexed entries: the ids whose ordinals the
+/// checkpoint depth fold needs, and the archive's FINAL active branch
+/// (tip-to-root of the true active leaf) — identical data to the raw
+/// scan's census pass, read from the index instead of the bytes.
+({Set<String> ordinalWanted, Set<String> branchIds}) _indexedCensus(
+  List<_IndexedSegment> segments,
+  SessionSearchQuery query,
+) {
+  final census = _ScanAccumulator(query, censusOnly: true);
+  for (final segment in segments) {
+    for (final entry in segment.allEntries) {
+      census.seeItem(_IndexItem(entry));
+      if (census.stopped) break;
+    }
+    if (census.stopped) break;
+  }
+  return (
+    ordinalWanted: census._ordinalWanted,
+    branchIds: census._walkChain(census._activeLeaf),
+  );
 }

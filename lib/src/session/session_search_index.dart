@@ -104,57 +104,98 @@ final class SessionSearchIndexEntry {
   /// Decodes one entry line; null on any shape drift (fail-open).
   static SessionSearchIndexEntry? fromJson(Object? json) {
     if (json is! Map) return null;
-    final offset = json['o'];
-    final length = json['l'];
-    final id = json['id'];
-    final timestampIso = json['t'];
-    final kind = json['k'];
-    if (offset is! int ||
-        offset < 0 ||
-        length is! int ||
-        length < 0 ||
-        id is! String ||
-        id.isEmpty ||
-        timestampIso is! String ||
-        timestampIso.isEmpty ||
-        kind is! String) {
+    final offset = _requiredNonNegativeInt(json, 'o');
+    final length = _requiredNonNegativeInt(json, 'l');
+    final id = _requiredNonEmptyString(json, 'id');
+    final timestampIso = _requiredNonEmptyString(json, 't');
+    final kind = _requiredNonEmptyString(json, 'k');
+    if (offset == null ||
+        length == null ||
+        id == null ||
+        timestampIso == null ||
+        kind == null) {
       return null;
     }
-    final parentId = json['p'];
-    if (parentId != null && parentId is! String) return null;
-    final textPrefix = json['x'];
-    if (textPrefix != null && textPrefix is! String) return null;
-    final textComplete = json['c'];
-    if (textComplete != null && textComplete is! bool) return null;
-    final hiddenIdCount = json['h'];
-    if (hiddenIdCount != null && hiddenIdCount is! int) return null;
-    final checkpointFirstId = json['cf'];
-    if (checkpointFirstId != null && checkpointFirstId is! String) {
-      return null;
+    final parentId = _optionalString(json, 'p');
+    final textPrefix = _optionalString(json, 'x');
+    final textComplete = _optionalBool(json, 'c');
+    final hiddenIdCount = _optionalInt(json, 'h');
+    final checkpointFirstId = _optionalString(json, 'cf');
+    final checkpointLastId = _optionalString(json, 'cl');
+    final checkpointCoversCount = _optionalInt(json, 'cc');
+    final leafTarget = _optionalString(json, 'lf');
+    final fields = [
+      parentId,
+      textPrefix,
+      textComplete,
+      hiddenIdCount,
+      checkpointFirstId,
+      checkpointLastId,
+      checkpointCoversCount,
+      leafTarget,
+    ];
+    if (fields.contains(_drift)) {
+      return null; // any present-but-wrong-type field rebuilds the index.
     }
-    final checkpointLastId = json['cl'];
-    if (checkpointLastId != null && checkpointLastId is! String) return null;
-    final checkpointCoversCount = json['cc'];
-    if (checkpointCoversCount != null && checkpointCoversCount is! int) {
-      return null;
-    }
-    final leafTarget = json['lf'];
-    if (leafTarget != null && leafTarget is! String) return null;
     return SessionSearchIndexEntry(
       offset: offset,
       length: length,
       id: id,
-      parentId: parentId,
+      parentId: parentId as String?,
       timestampIso: timestampIso,
       kind: kind,
-      textPrefix: textPrefix ?? '',
-      textComplete: textComplete ?? false,
-      hiddenIdCount: hiddenIdCount ?? 0,
-      checkpointFirstId: checkpointFirstId,
-      checkpointLastId: checkpointLastId,
-      checkpointCoversCount: checkpointCoversCount ?? 0,
-      leafTarget: leafTarget,
+      textPrefix: textPrefix as String? ?? '',
+      textComplete: textComplete as bool? ?? false,
+      hiddenIdCount: hiddenIdCount as int? ?? 0,
+      checkpointFirstId: checkpointFirstId as String?,
+      checkpointLastId: checkpointLastId as String?,
+      checkpointCoversCount: checkpointCoversCount as int? ?? 0,
+      leafTarget: leafTarget as String?,
     );
+  }
+
+  /// Shape-drift marker: an optional field was PRESENT with the wrong
+  /// type. Distinct from absent (null) — drift rejects the whole index
+  /// file (rebuild), absence takes the field's default.
+  static const Object _drift = Object();
+
+  /// Reads [key] as a non-negative int (required); null on drift.
+  static int? _requiredNonNegativeInt(Map<Object?, Object?> json, String key) {
+    final value = json[key];
+    return value is int && value >= 0 ? value : null;
+  }
+
+  /// Reads [key] as a non-empty string (required); null on drift.
+  static String? _requiredNonEmptyString(
+    Map<Object?, Object?> json,
+    String key,
+  ) {
+    final value = json[key];
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  /// Reads [key] as an optional String: null when absent, the value when
+  /// present-and-String, [_drift] when present with any other type.
+  static Object? _optionalString(Map<Object?, Object?> json, String key) {
+    final value = json[key];
+    if (value == null) return null;
+    return value is String ? value : _drift;
+  }
+
+  /// Reads [key] as an optional bool: null when absent, the value when
+  /// present-and-bool, [_drift] when present with any other type.
+  static Object? _optionalBool(Map<Object?, Object?> json, String key) {
+    final value = json[key];
+    if (value == null) return null;
+    return value is bool ? value : _drift;
+  }
+
+  /// Reads [key] as an optional int: null when absent, the value (any
+  /// int, negatives included) when present-and-int, [_drift] otherwise.
+  static Object? _optionalInt(Map<Object?, Object?> json, String key) {
+    final value = json[key];
+    if (value == null) return null;
+    return value is int ? value : _drift;
   }
 
   /// Encodes one entry line.
@@ -218,27 +259,21 @@ final class SessionSearchIndexFile {
   /// (fail-open — the caller rebuilds).
   static SessionSearchIndexFile? fromJson(Object? json) {
     if (json is! Map) return null;
-    final version = json['v'];
-    final end = json['end'];
-    final size = json['size'];
-    final mtime = json['mtime'];
+    final end = _headerNonNegativeInt(json, 'end');
+    final size = _headerNonNegativeInt(json, 'size');
+    final mtime = _headerNonNegativeInt(json, 'mtime');
     final rows = json['entries'];
-    if (version != sessionSearchIndexVersion ||
-        end is! int ||
-        end < 0 ||
-        size is! int ||
-        size < 0 ||
-        mtime is! int ||
-        mtime < 0 ||
+    if (json['v'] != sessionSearchIndexVersion ||
+        end == null ||
+        size == null ||
+        mtime == null ||
         rows is! List) {
       return null;
     }
-    final entries = <SessionSearchIndexEntry>[];
-    for (final row in rows) {
-      final entry = SessionSearchIndexEntry.fromJson(row);
-      if (entry == null) return null;
-      entries.add(entry);
-    }
+    final entries = _entriesOf(rows);
+    if (entries == null) return null;
+    // The tail decodes through the same entry reader; a foreign tail
+    // degrades to absent exactly like an absent one (fail-open).
     final tail = SessionSearchIndexEntry.fromJson(json['tail']);
     return SessionSearchIndexFile(
       end: end,
@@ -247,6 +282,24 @@ final class SessionSearchIndexFile {
       entries: entries,
       tailEntry: tail,
     );
+  }
+
+  /// Reads a header scalar as a non-negative int; null on drift.
+  static int? _headerNonNegativeInt(Map<Object?, Object?> json, String key) {
+    final value = json[key];
+    return value is int && value >= 0 ? value : null;
+  }
+
+  /// Decodes every entry row; null on any single foreign row (the whole
+  /// file rebuilds rather than silently dropping records).
+  static List<SessionSearchIndexEntry>? _entriesOf(List<Object?> rows) {
+    final entries = <SessionSearchIndexEntry>[];
+    for (final row in rows) {
+      final entry = SessionSearchIndexEntry.fromJson(row);
+      if (entry == null) return null;
+      entries.add(entry);
+    }
+    return entries;
   }
 
   /// Encodes the index file content.
