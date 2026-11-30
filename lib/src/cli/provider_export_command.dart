@@ -435,8 +435,20 @@ extension on AgentCli {
       ),
       exportedAt: DateTime.now().toUtc().toIso8601String(),
     );
-    final container =
-        '${jsonEncode(encryptFahxEnvelope(jsonEncode(bundle.toJson()), passphrase))}\n';
+    // Test seam: [AgentCliConfig.providerExportIterationsOverride] (null
+    // in production, which keeps the codec's 210000 default verbatim)
+    // lowers the PBKDF2 work factor; decrypt reads the count from the
+    // envelope, so the round trip stays protocol-honest.
+    final plaintext = jsonEncode(bundle.toJson());
+    final iterationsOverride = config.providerExportIterationsOverride;
+    final envelope = iterationsOverride == null
+        ? encryptFahxEnvelope(plaintext, passphrase)
+        : encryptFahxEnvelope(
+            plaintext,
+            passphrase,
+            iterations: iterationsOverride,
+          );
+    final container = '${jsonEncode(envelope)}\n';
     return (
       container,
       subject.entry?.name ?? subject.spec.name,
