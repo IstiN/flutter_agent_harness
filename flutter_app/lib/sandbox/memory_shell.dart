@@ -30,6 +30,7 @@ import 'package:fa/sandbox/shell_script.dart';
 import 'package:fa/sandbox/wasm_shell_builtins.dart'
     show StageRedirects, exportEnvVarName, isNullDevicePath;
 import 'package:fa/sandbox/web_git.dart';
+import 'package:fa/sandbox/web_shell_http.dart';
 import 'package:fa/sandbox/web_interpreters_stub.dart'
     if (dart.library.html) 'web_interpreters_web.dart';
 
@@ -71,17 +72,85 @@ typedef _CommandRoute =
 /// Background jobs (`BackgroundShell`): a job is the script's Future running
 /// on a job-local clone (own cwd/shell-vars/output-capture, shared fs), so a
 /// detached run never clobbers the foreground shell or a sibling job.
+final class _WebShellRelaySlot {
+  _WebShellRelaySlot(this.relay, this.networkGate);
+  WebShellHttpRelay? relay;
+  CubeNetworkGate? Function()? networkGate;
+}
+
+final Expando<MemoryShell> _shellForFilesystem = Expando('web-shell-relay');
+
+Iterable<ExecutionEnv> _executionEnvChain(ExecutionEnv env) sync* {
+  ExecutionEnv current = env;
+  final seen = <ExecutionEnv>{};
+  while (seen.add(current)) {
+    yield current;
+    if (current is ForwardingFs) {
+      current = current.delegate;
+    } else if (current is SandboxedExecutionEnv) {
+      current = current.delegate;
+    } else {
+      break;
+    }
+  }
+}
+
+/// Returns the stable gate over the actual SDK cube in [env]'s decorator
+/// chain. The gate reads [SandboxedExecutionEnv.activeSpec] per decision, so
+/// updateSpec/clearSpec and redirect-time revocation need no parallel state.
+CubeNetworkGate? webShellNetworkGateFor(ExecutionEnv env) {
+  for (final candidate in _executionEnvChain(env)) {
+    if (candidate is SandboxedExecutionEnv) {
+      return CubeNetworkGate(() => candidate.activeSpec);
+    }
+  }
+  return null;
+}
+
+/// Attaches late product configuration to a browser [MemoryShell] hidden
+/// under persistence/secrets/session [ForwardingFs] and SDK cube decorators.
+/// Native/stock shells are deliberately not browser-relay capable.
+bool attachWebShellHttpRelay(
+  ExecutionEnv env,
+  WebShellHttpRelay relay, {
+  CubeNetworkGate? Function()? networkGate,
+}) {
+  for (final candidate in _executionEnvChain(env)) {
+    if (candidate is! MemoryFileSystem) continue;
+    final shell = _shellForFilesystem[candidate];
+    if (shell == null || !shell._browserWebShell) return false;
+    shell._webShellSlot.relay = relay;
+    shell._webShellSlot.networkGate = networkGate;
+    return true;
+  }
+  return false;
+}
+
 final class MemoryShell implements Shell, BackgroundShell {
   /// Creates a shell without a filesystem. Call [attach] before [exec]; this
   /// indirection lets the shell and the [MemoryExecutionEnv] that owns it
   /// reference each other.
   ///
-  /// [httpClient] backs the `curl`/`wget` builtins; tests can inject a
-  /// `MockClient` from `package:http/testing.dart`.
-  MemoryShell({http.Client? httpClient})
-    : _httpClient = httpClient ?? http.Client();
+  /// [httpClient] backs stock/native `curl`/`wget`; tests can inject a
+  /// `MockClient` from `package:http/testing.dart`. Browser construction sets
+  /// [browserWebShell], making host mediation mandatory (fail-closed when no
+  /// relay is attached). A supplied relay also enables the isolated test seam.
+  MemoryShell({
+    http.Client? httpClient,
+    bool browserWebShell = false,
+    WebShellHttpRelay? webShellRelay,
+    CubeNetworkGate? Function()? webShellNetworkGate,
+  }) : _httpClient = httpClient ?? http.Client(),
+       _browserWebShell = browserWebShell,
+       _webShellSlot = _WebShellRelaySlot(
+         webShellRelay ??
+             (browserWebShell ? const UnavailableWebShellHttpRelay() : null),
+         webShellNetworkGate,
+       );
 
   final http.Client _httpClient;
+  final bool _browserWebShell;
+  final _WebShellRelaySlot _webShellSlot;
 
   late final MemoryFileSystem _fs;
   late final WebGitCommands _gitCommands;
@@ -90,6 +159,7 @@ final class MemoryShell implements Shell, BackgroundShell {
   void attach(MemoryFileSystem fs) {
     _fs = fs;
     _gitCommands = WebGitCommands(fs);
+    _shellForFilesystem[fs] ??= this;
   }
 
   String _currentDir = '/';
@@ -237,7 +307,12 @@ final class MemoryShell implements Shell, BackgroundShell {
   /// mutable interpreter state (cwd, shell vars, output capture stack), so a
   /// detached job never clobbers the foreground shell or a sibling job.
   MemoryShell _forJob() {
-    final clone = MemoryShell(httpClient: _httpClient)..attach(_fs);
+    final clone = MemoryShell(
+      httpClient: _httpClient,
+      browserWebShell: _browserWebShell,
+      webShellRelay: _webShellSlot.relay,
+      webShellNetworkGate: _webShellSlot.networkGate,
+    )..attach(_fs);
     clone._currentDir = _currentDir;
     clone._shellEnv.addAll(_shellEnv);
     return clone;
@@ -642,6 +717,8 @@ final class MemoryShell implements Shell, BackgroundShell {
   SandboxBuiltins _builtinsFor(_Context ctx) {
     return SandboxBuiltins(
       httpClient: _httpClient,
+      webShellRelay: _webShellSlot.relay,
+      webShellNetworkGate: _webShellSlot.networkGate,
       readTextFile: (path) async {
         final result = await _fs.readTextFile(
           resolveSandboxPath(path, ctx.cwd),
@@ -687,13 +764,20 @@ final class MemoryShell implements Shell, BackgroundShell {
         ctx.args,
         stdinBytes: ctx.stdin == null ? null : utf8.encode(ctx.stdin!),
         timeout: ctx.options?.timeout,
+        cancelToken: ctx.options?.cancelToken,
+        cwd: ctx.cwd,
       ),
     );
   }
 
   Future<_StageResult> _wget(_Context ctx) {
     return _toStage(
-      _builtinsFor(ctx).wget(ctx.args, timeout: ctx.options?.timeout),
+      _builtinsFor(ctx).wget(
+        ctx.args,
+        timeout: ctx.options?.timeout,
+        cancelToken: ctx.options?.cancelToken,
+        cwd: ctx.cwd,
+      ),
     );
   }
 

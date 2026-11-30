@@ -2,11 +2,13 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:fa/sandbox/fs_persistence.dart';
 import 'package:fa/sandbox/fs_persistence_stub.dart'
     if (dart.library.html) 'fs_persistence_web.dart';
 import 'package:fa/sandbox/memory_shell.dart';
 import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:fa/sandbox/unload_flush.dart';
+import 'package:fa/sandbox/web_shell_http.dart';
 
 /// Creates the execution environment for the current platform.
 ///
@@ -24,13 +26,21 @@ String? desktopHomeDir([Map<String, String>? _]) => null;
 Future<ExecutionEnv> createFolderEnv(String cwd) async =>
     MemoryExecutionEnv(cwd: cwd);
 
-Future<ExecutionEnv> createPlatformEnv({http.Client? httpClient}) async {
-  final shell = MemoryShell(httpClient: httpClient);
+Future<ExecutionEnv> createPlatformEnv({
+  http.Client? httpClient,
+  WebShellHttpRelay? webShellRelay,
+  FsSnapshotStore? snapshotStore,
+}) async {
+  final shell = MemoryShell(
+    httpClient: httpClient,
+    browserWebShell: true,
+    webShellRelay: webShellRelay,
+  );
   final env = MemoryExecutionEnv(cwd: '/', shell: shell);
   shell.attach(env);
   final persistent = await PersistentWebExecutionEnv.restore(
     env,
-    createFsSnapshotStore(),
+    snapshotStore ?? createFsSnapshotStore(),
   );
   // Shrink the loss window: without this, a panel unload inside the 800 ms
   // debounce silently dropped the last mutations (issue #201). No-op off
