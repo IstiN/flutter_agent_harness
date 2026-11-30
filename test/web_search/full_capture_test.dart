@@ -407,6 +407,42 @@ void main() {
     );
 
     test(
+      'stock backend: empty 200 body stores nothing (no empty artifact)',
+      () async {
+        final env = _env();
+        final client = _streamClient(
+          (request, _) async => http.StreamedResponse(
+            Stream.value(Uint8List(0)),
+            200,
+            headers: {'content-type': 'text/html'},
+          ),
+        );
+        final tool = webFetchTool(
+          env: env,
+          config: WebSearchConfig(httpClient: client),
+        );
+        await expectLater(
+          tool.execute(
+            {'url': 'https://example.com/page', 'full': true},
+            null,
+            null,
+          ),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('EMPTY body'),
+            ),
+          ),
+        );
+        expect(
+          (await env.exists('generated')).valueOrNull,
+          anyOf(isFalse, isNull),
+        );
+      },
+    );
+
+    test(
       'AC2: the existing read tool navigates the artifact to the END',
       () async {
         final env = _env();

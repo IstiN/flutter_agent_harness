@@ -250,11 +250,21 @@ Future<WebFullCapture> fetchStockFullCapture({
       actualExact: exact,
     );
   }
+  final bytes = chunks.takeBytes();
+  if (bytes.isEmpty) {
+    // An empty 200 body must not degrade into a 0-byte artifact on disk
+    // (same honesty rule as the relay path: no empty capture is ever
+    // stored — the reference would point at nothing).
+    throw StateError(
+      'Upstream returned an EMPTY body for the full capture of $uri '
+      '— refusing to store an empty artifact',
+    );
+  }
   return WebFullCapture(
     url: uri,
     finalUrl: response.request?.url ?? uri,
     contentType: contentType,
-    bytes: chunks.takeBytes(),
+    bytes: bytes,
   );
 }
 
