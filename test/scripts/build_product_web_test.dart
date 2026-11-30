@@ -623,6 +623,34 @@ void main() {
   );
 
   test(
+    'validate-only build warns on stderr for rejected headerLinks',
+    () async {
+      final json = _profile()
+        ..['headerLinks'] = [
+          {'label': 'Unsafe', 'url': 'javascript:alert(1)'},
+        ];
+      profile.writeAsStringSync(jsonEncode(json));
+
+      final result = await Process.run(Platform.resolvedExecutable, [
+        'run',
+        'scripts/build_product_web.dart',
+        '--profile',
+        profile.path,
+        '--assets',
+        assets.path,
+        '--validate-only',
+      ]);
+
+      expect(result.exitCode, 0, reason: result.stderr as String);
+      expect(result.stdout, contains('valid product profile: host-product'));
+      expect(
+        result.stderr,
+        contains('warning: product headerLinks[0] dropped:'),
+      );
+    },
+  );
+
+  test(
     'IT-1: staged runtime emits safe headerLinks in declaration order',
     () async {
       final json = _profile()

@@ -114,7 +114,10 @@ Future<FaProductConfig> loadExternalProductConfig(String path) async {
   if (decoded is! Map<String, Object?>) {
     throw const FormatException('product profile must be a JSON object');
   }
-  return FaProductConfig.fromJson(decoded);
+  return FaProductConfig.fromJson(
+    decoded,
+    onWarning: (message) => stderr.writeln('warning: $message'),
+  );
 }
 
 final class ValidatedProductAssets {
