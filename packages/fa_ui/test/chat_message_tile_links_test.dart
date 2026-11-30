@@ -2,10 +2,6 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// The platform test seam already comes with url_launcher; keep gh-2544
-// dependency-free rather than adding a direct package entry just for tests.
-// ignore_for_file: depend_on_referenced_packages
-
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
