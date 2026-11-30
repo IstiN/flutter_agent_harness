@@ -30,10 +30,7 @@ void main() {
       ChatTranscriptRow(message, presentation: presentation);
 
   test('ordinary rows pass through untouched (AC6)', () {
-    final rows = [
-      row(_user('hello')),
-      row(_user('fix the login crash')),
-    ];
+    final rows = [row(_user('hello')), row(_user('fix the login crash'))];
     final messages = chatRowsToFaChatMessages(
       rows,
       ordinaryRow: (message) => FaChatMessage(role: 'user', content: 'as-is'),
@@ -42,8 +39,7 @@ void main() {
     expect(messages.every((m) => m.role == 'user'), isTrue);
   });
 
-  test('a checkpoint row becomes ONE compaction card with structured data',
-      () {
+  test('a checkpoint row becomes ONE compaction card with structured data', () {
     final rows = [
       row(
         _user('[2-141:ckpt·139k→864tok·covers:2,7-8,…]\nsummary text'),
@@ -176,5 +172,68 @@ void main() {
       ordinaryRow: (message) => FaChatMessage(role: 'user', content: 'X'),
     );
     expect(messages.single.role, 'system');
+  });
+
+  test('card/control/system rows project block-content user messages, '
+      'tool results and assistant text to their wire text (copy parity)', () {
+    // _messageText's non-plain-string arms: a multi-part user record
+    // (text + image + text), a tool-result record (text + image), and a
+    // non-user/tool message (assistant) projecting to '' — the revealed
+    // history can contain all three shapes (gh-2554 AC3).
+    final rows = [
+      row(
+        UserMessage(
+          content: const [
+            TextContent(text: 'part one'),
+            ImageContent(data: 'aGk=', mimeType: 'image/png'),
+            TextContent(text: 'part two'),
+          ],
+          timestamp: DateTime.utc(2026),
+        ),
+        const ChatRowPresentation(
+          kind: ChatRowKind.checkpointCard,
+          coveredTokens: 100,
+          summary: 's',
+        ),
+      ),
+      row(
+        ToolResultMessage(
+          toolCallId: 'c9',
+          toolName: 'read',
+          content: [
+            TextContent(text: 'res text'),
+            ImageContent(data: 'aGk=', mimeType: 'image/png'),
+          ],
+          isError: false,
+          timestamp: DateTime.utc(2026),
+        ),
+        const ChatRowPresentation(
+          kind: ChatRowKind.expandPointer,
+          fromSeq: 1,
+          toSeq: 2,
+          firstRecordId: 'r1',
+          lastRecordId: 'r2',
+        ),
+      ),
+      row(
+        AssistantMessage(
+          content: [TextContent(text: 'thinking out loud')],
+          api: 'anthropic-messages',
+          provider: 'p',
+          model: 'm1',
+          usage: Usage.zero,
+          stopReason: StopReason.stop,
+          timestamp: DateTime.utc(2026),
+        ),
+        const ChatRowPresentation(kind: ChatRowKind.resumeNote),
+      ),
+    ];
+    final messages = chatRowsToFaChatMessages(
+      rows,
+      ordinaryRow: (message) => FaChatMessage(role: 'user', content: 'X'),
+    );
+    expect(messages[0].content, 'part one\npart two');
+    expect(messages[1].content, 'res text');
+    expect(messages[2].content, '', reason: 'assistant text is not wire text');
   });
 }

@@ -403,7 +403,13 @@ extension AgentServiceSessions on AgentService {
     // indexes stay aligned.
     final rows = await session.buildChatTranscriptRows();
     if (gen != _loadGeneration) return false;
-    final rebuilt = chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage);
+    // gh-2554 AC3: the reveal cache rides the rebuild — paging (a second
+    // load), a persist flush or a session switch-back must not silently
+    // un-reveal what the user opened (the compaction-path rebuild in
+    // agent_service_transcript.dart applies the same splice).
+    final rebuilt = _spliceRevealedHistory(
+      chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage),
+    );
     for (final (index, marker) in widgetMarkers) {
       final at = index > rebuilt.length ? rebuilt.length : index;
       rebuilt.insert(at, marker);

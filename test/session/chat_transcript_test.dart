@@ -25,8 +25,6 @@
 library;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:flutter_agent_harness/src/compaction/structured/projection.dart';
-import 'package:flutter_agent_harness/src/session/chat_transcript.dart';
 import 'package:test/test.dart';
 
 AssistantMessage _assistant(String text, {List<ToolCall>? calls}) {

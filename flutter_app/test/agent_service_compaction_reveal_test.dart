@@ -213,4 +213,65 @@ void main() {
     expect(await service.expandCompactionRange!(ghost), isNull);
     expect(service.messages.length, countBefore);
   });
+
+  test('WT-4: a transcript rebuild keeps the revealed rows above the '
+      'control (no silent un-reveal)', () async {
+    // gh-2554 AC3 persistence: paging (a second load), a persist flush or
+    // a branch switch rebuilds the transcript from the session records;
+    // the previously revealed history must survive that rebuild above its
+    // control — never silently un-reveal.
+    final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+    final ids = await sessionWithHistory(session);
+    await session.appendCompactCheckpoint(
+      firstRecordId: ids[0],
+      lastRecordId: ids[4],
+      text: 'hand-over text rides the tail',
+      coversRecordIds: [ids[1], ids[2], ids[3], ids[4]],
+      flattenedRecordIds: const [],
+      layout: compactCheckpointLayoutTail,
+    );
+    final metadata = await session.getMetadata();
+
+    final service = AgentService(
+      agent: _agent(),
+      env: env,
+      sessionsRoot: '/sessions',
+      watchExternalSessions: false,
+      includeSharedSessionRoots: false,
+    );
+    addTearDown(service.dispose);
+    await service.initialize();
+    await service.loadSession(metadata);
+
+    final controlAt = service.messages.indexWhere(
+      (m) => m.data is FaChatExpandControl,
+    );
+    final control = service.messages[controlAt].data! as FaChatExpandControl;
+    final revealed = await service.expandCompactionRange!(control);
+    expect(revealed, isNotNull);
+    final revealedCount = revealed!.length;
+
+    // The rebuild trigger: a reload of the same session (the persist
+    // flush / branch-switch shape) — the transcript is rebuilt from the
+    // records via buildChatTranscriptRows and the revealed rows must be
+    // re-spliced above the control from the reveal cache.
+    await service.loadSession(metadata);
+
+    final controlAtAfterRebuild = service.messages.indexWhere(
+      (m) => m.data is FaChatExpandControl,
+    );
+    expect(controlAtAfterRebuild, greaterThanOrEqualTo(0));
+    expect(
+      controlAtAfterRebuild,
+      greaterThanOrEqualTo(revealedCount),
+      reason: 'the revealed rows sit above the control after the rebuild',
+    );
+    for (var i = 0; i < revealedCount; i++) {
+      expect(
+        service.messages[controlAtAfterRebuild - revealedCount + i].content,
+        revealed[i].content,
+        reason: 'revealed row $i survives the rebuild above the control',
+      );
+    }
+  });
 }
