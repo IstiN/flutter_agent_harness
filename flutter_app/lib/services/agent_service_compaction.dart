@@ -311,10 +311,18 @@ extension CompactionWindowSizing on AgentService {
     // compaction run can, and that surfaces as the in-chat notice.
     final smolSlot = _resolveCompactionSmol();
 
+    // gh-2554: the session instance the compaction writes through, kept
+    // across the run. The external-file watcher may swap `_session` to a
+    // fresh open WHILE this run is in flight (the run's own persist
+    // flush triggers it) — the fresh open's index predates this run's
+    // appends, so the post-run transcript rebuild must read the WRITING
+    // instance, never the post-swap one.
+    final compactionSession = _session!;
+
     final failures = <Object>[];
     try {
       await AutoCompactorFactory(
-        session: _session!,
+        session: compactionSession,
         state: _agent.state,
         window: conversationWindow,
         settings: settings,
@@ -355,12 +363,12 @@ extension CompactionWindowSizing on AgentService {
       failures.add(error);
     }
 
-    // The AutoCompactor replaces `state.messages` on success; mirror
-    // that into the chat list so the UI reflects the new transcript.
+    // The AutoCompactor replaces `state.messages` on success; rebuild the
+    // chat view from the session records (gh-2554): compaction cards and
+    // expand controls replace the raw marker user bubbles, and the view
+    // stays aligned with the wire projection the compactor just wrote.
     _persistedCount = _agent.state.messages.length;
-    messages
-      ..clear()
-      ..addAll(_agent.state.messages.map(_toChatMessage));
+    await _rebuildTranscriptFromSession(session: compactionSession);
     // Surface the failure AFTER the rebuild so the notice is not wiped
     // (gh-1077 AC2): an in-chat system note naming where to fix the
     // summarizer, plus the debug log for post-mortems.
@@ -399,6 +407,10 @@ extension CompactionWindowSizing on AgentService {
   /// attempt per response; there is no loop here either.
   Future<List<Message>?> _relieveOverWindow(List<Message> overWindow) async {
     if (_session == null) return null;
+    // gh-2554: the instance this relief writes through — the mirror
+    // below must read the SAME instance (the file watcher may swap
+    // `_session` to a stale-index fresh open mid-relief).
+    final reliefSession = _session!;
     overWindowReliefCountForTest++;
     final systemPrompt = _agent.state.systemPrompt;
     final tools = _agent.state.tools;
@@ -432,7 +444,7 @@ extension CompactionWindowSizing on AgentService {
     final wiring = _compactionWiring;
     if (wiring.conversationWindow > 0) {
       await EmergencyRelief(
-        session: _session!,
+        session: reliefSession,
         state: _agent.state,
         window: wiring.conversationWindow,
         settings: wiring.settings,
@@ -456,15 +468,13 @@ extension CompactionWindowSizing on AgentService {
       AppLog.i('compaction', 'over-window relief no-op');
       return null;
     }
-    // The relief replaced `state.messages`; mirror it into the chat list
-    // so the UI reflects the relieved transcript (same contract as the
-    // post-run compaction path above).
+    // The relief replaced `state.messages`; rebuild the chat view from
+    // the session records (gh-2554 — same contract as the post-run
+    // compaction path above).
     // GOAL #2394 (AC2): S0 described the pre-relief, over-window prefix.
     _agent.invalidateRequestSnapshot('over-window relief');
     _persistedCount = after.length;
-    messages
-      ..clear()
-      ..addAll(after.map(_toChatMessage));
+    await _rebuildTranscriptFromSession(session: reliefSession);
     _notify();
     AppLog.i(
       'compaction',

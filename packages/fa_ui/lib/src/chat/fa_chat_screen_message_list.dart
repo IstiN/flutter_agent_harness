@@ -59,6 +59,12 @@ extension _FaChatScreenMessageList on _FaChatScreenState {
         videoControllerFactory: widget.videoControllerFactory,
         imageCacheWidth: widget.imagePreviewCacheWidth,
         dynamicWidgetTileBuilder: widget.dynamicWidgetTileBuilder,
+        // gh-2554 AC3: the browsable-history control resolves through the
+        // service; a host without the resolver degrades the control to an
+        // explicit unavailable note.
+        onExpandCompaction: widget.service.expandCompactionRange == null
+            ? null
+            : (control) => widget.service.expandCompactionRange!(control),
         // Only the LIVE thinking block animates (issue #1374 AC4): the
         // transcript's NEWEST thinking message, matched by its index —
         // finished thinking notes (every earlier turn) keep a frozen

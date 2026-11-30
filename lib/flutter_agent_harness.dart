@@ -278,6 +278,7 @@ export 'src/session/attach/file_presence_store.dart';
 export 'src/session/attach/session_attachment.dart';
 export 'src/session/attach/session_presence.dart';
 export 'src/session/attach/session_lease.dart';
+export 'src/session/chat_transcript.dart';
 export 'src/session/obligations_ledger.dart';
 export 'src/session/record_quarantine.dart';
 export 'src/session_deadline.dart';

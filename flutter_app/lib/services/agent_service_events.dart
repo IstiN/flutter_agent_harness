@@ -236,10 +236,23 @@ extension AgentServiceEvents on AgentService {
       // missed appends (see _persistedCount).
     }
     // GOAL #2394 (D9): the post-run call runs under the `compacting`
-    // gate — a prompt sent meanwhile waits for it.
-    final compacted = await handOverTrigger.gate.run(
+    // gate — a prompt sent meanwhile waits for it. gh-2554 AC4: the gate
+    // flips are notified so the status row shows `Compacting history…`
+    // while the engine runs and drops it the frame the run settles
+    // (completion OR failure — the in-chat notice is the error surface).
+    // `gate.run` registers synchronously, so the notify right after the
+    // call sees the row on, and the awaited future resumes after the
+    // gate cleared, so the trailing notify sees it off.
+    final compactionRun = handOverTrigger.gate.run(
       () => _maybeAutoCompact(postRun: true),
     );
+    _notify();
+    late final bool compacted;
+    try {
+      compacted = await compactionRun;
+    } finally {
+      _notify();
+    }
     // The loop's over-window guard stopped the run: once the
     // post-run compaction freed the window, continue the interrupted
     // turn on its own (once per user text) instead of idling with an
