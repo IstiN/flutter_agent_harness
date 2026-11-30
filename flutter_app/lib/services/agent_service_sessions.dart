@@ -398,7 +398,12 @@ extension AgentServiceSessions on AgentService {
       await session.getBranch(),
     );
     if (gen != _loadGeneration) return false;
-    final rebuilt = contextMessages.map(_toChatMessage).toList();
+    // gh-2554: the transcript builds from the presentation rows — the
+    // same projection contextMessages walked, so the widget-marker
+    // indexes stay aligned.
+    final rows = await session.buildChatTranscriptRows();
+    if (gen != _loadGeneration) return false;
+    final rebuilt = chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage);
     for (final (index, marker) in widgetMarkers) {
       final at = index > rebuilt.length ? rebuilt.length : index;
       rebuilt.insert(at, marker);

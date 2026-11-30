@@ -17,6 +17,112 @@ extension AgentServiceHistory on AgentService {
     return storage is WindowedSessionStorage ? storage : null;
   }
 
+  /// The gh-2554 browsable-history resolver behind
+  /// [FaChatService.expandCompactionRange]: reads a control's hidden
+  /// records straight from the session store (ids first, seq-span
+  /// fallback on the full-open index) and projects them into chat rows.
+  /// Returns null when the range cannot be resolved — the control shows
+  /// its explicit unavailable note (E2, never a dead button).
+  Future<List<FaChatMessage>?> _expandCompactionRange(
+    FaChatExpandControl control,
+  ) async {
+    final session = _session;
+    if (session == null) return null;
+    final ids = await _resolveControlRecordIds(session, control);
+    if (ids == null || ids.isEmpty) return null;
+    List<SessionRecord> records;
+    final reader = _windowed?.reader;
+    if (reader != null) {
+      try {
+        final byId = await reader.readRecordsByIds(ids.toSet());
+        records = [
+          for (final id in ids)
+            if (byId[id] != null) byId[id]!,
+        ];
+      } on Object {
+        return null;
+      }
+      if (records.length != ids.length) return null;
+    } else {
+      final entries = await session.getEntries();
+      final byId = {for (final entry in entries) entry.id: entry};
+      records = [
+        for (final id in ids)
+          if (byId[id] != null) byId[id]!,
+      ];
+      if (records.length != ids.length) return null;
+    }
+    if (records.isEmpty) return null;
+    // The slice projects through the same presentation-aware walk, so
+    // markers INSIDE the revealed range render as their own cards and
+    // controls — repeated expands walk further back (AC3).
+    final rows = await session.projectPathForChat(records);
+    final messages = chatRowsToFaChatMessages(
+      rows,
+      ordinaryRow: _toChatMessage,
+    );
+    _revealedHistoryRows[controlKey(control)] = messages;
+    // DATA-driven revealed state (gh-2554): flip the control's payload so
+    // the label survives transcript rebuilds (the row's element shifts
+    // when rows insert above it).
+    final at = this.messages.indexWhere(
+      (m) =>
+          m.data is FaChatExpandControl &&
+          controlKey(m.data as FaChatExpandControl) == controlKey(control),
+    );
+    if (at >= 0) {
+      final row = this.messages[at];
+      final payload = row.data as FaChatExpandControl;
+      this.messages[at] = FaChatMessage(
+        role: row.role,
+        content: row.content,
+        data: payload.withRevealed(),
+      );
+    }
+    return messages;
+  }
+
+  /// The stable transcript key of an expand control: its record ids when
+  /// the control names them, else its seq span.
+  String controlKey(FaChatExpandControl control) {
+    final ids = control.recordIds;
+    if (ids != null && ids.isNotEmpty) return ids.join(',');
+    return '${control.firstRecordId ?? ''}..${control.lastRecordId ?? ''}';
+  }
+
+  /// Resolves the record ids a control names. Span controls (checkpoint
+  /// fold pointers) resolve positionally on the full-open index; a
+  /// windowed session's resident window has no absolute aliases — those
+  /// resolve through the reader only when the control carries explicit
+  /// ids, else the range is unavailable (an honest note, never wrong
+  /// rows).
+  Future<List<String>?> _resolveControlRecordIds(
+    Session session,
+    FaChatExpandControl control,
+  ) async {
+    final ids = control.recordIds;
+    if (ids != null && ids.isNotEmpty) return ids;
+    final first = control.firstRecordId;
+    final last = control.lastRecordId;
+    if (first == null || first.isEmpty || last == null) return null;
+    return _seqSpanIds(session, first, last);
+  }
+
+  /// The ids of the inclusive span [firstId]..[lastId] on the branch —
+  /// positional resolution on the loaded entries (full-open). Below a
+  /// windowed resident window the span is not addressable: null.
+  Future<List<String>?> _seqSpanIds(
+    Session session,
+    String firstId,
+    String lastId,
+  ) async {
+    final entries = await session.getEntries();
+    final first = entries.indexWhere((entry) => entry.id == firstId);
+    final last = entries.indexWhere((entry) => entry.id == lastId);
+    if (first < 0 || last < first) return null;
+    return [for (var i = first; i <= last; i++) entries[i].id];
+  }
+
   /// Re-syncs the VIEW branch to the storage's CURRENT resident branch
   /// (issue #135 round 4, end-to-end memory bound): the view never
   /// re-accumulates records the residency cap evicted — transcript and
@@ -143,14 +249,22 @@ extension AgentServiceHistory on AgentService {
   /// context). Dynamic-message markers splice at [loadSession] only —
   /// widget records deep in paged history are rare enough that
   /// re-adopting the branch per page-in costs more than it buys.
+  ///
+  /// gh-2554: the rows project through [Session.projectPathForChat], so
+  /// compaction-engine records render as their system cards/controls
+  /// here too — the windowed view matches the full-open view.
   Future<void> _applyViewBranch() async {
     final session = _session;
     final branch = _viewBranch;
     if (session == null || branch == null) return;
-    final projected = session.projectPath(branch);
+    final projected = await session.projectPathForChat(branch);
     messages
       ..clear()
-      ..addAll(projected.map(_toChatMessage));
+      ..addAll(
+        _spliceRevealedHistory(
+          chatRowsToFaChatMessages(projected, ordinaryRow: _toChatMessage),
+        ),
+      );
     await _rebuildTrajectory(records: branch);
     _notify();
   }
@@ -159,8 +273,12 @@ extension AgentServiceHistory on AgentService {
   /// from [session]'s active branch as currently loaded. Everything
   /// loaded is by definition already on disk, so the persist cursor rides
   /// to the full length (nothing re-appends on the next persist).
+  ///
+  /// gh-2554: the transcript builds from the presentation rows —
+  /// compaction cards/controls replace the raw marker user bubbles.
   Future<void> _reprojectLoadedWindow(Session session) async {
     final context = await session.buildContext();
+    final rows = await session.buildChatTranscriptRows();
     // Full-open external reload — same stale-anchor reset as [loadSession]
     // (issue #1332): disk records still carry generation-time usage.
     final projected = resetLoadedUsageAnchors(context.messages);
@@ -168,7 +286,7 @@ extension AgentServiceHistory on AgentService {
     _persistedCount = projected.length;
     messages
       ..clear()
-      ..addAll(projected.map(_toChatMessage));
+      ..addAll(chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage));
     await _rebuildTrajectory();
     _notify();
   }

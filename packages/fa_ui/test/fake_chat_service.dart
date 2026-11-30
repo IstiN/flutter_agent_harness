@@ -28,6 +28,18 @@ class FakeChatService extends ChangeNotifier implements FaChatService {
   ExecutionEnv? get sandboxEnv => null;
   @override
   bool get isStreaming => false;
+
+  /// Settable compaction flag (gh-2554 AC4) — the status-label tests
+  /// flip it to drive the `Compacting history…` row.
+  @override
+  bool get isCompacting => compacting;
+  bool compacting = false;
+
+  /// Settable reveal resolver (gh-2554 AC3) — the expand-control tests
+  /// assign this; null keeps the unavailable note path.
+  @override
+  Future<List<FaChatMessage>?> Function(FaChatExpandControl control)?
+  expandCompactionRange;
   @override
   String? get error => null;
   @override
@@ -51,6 +63,7 @@ class FakeChatService extends ChangeNotifier implements FaChatService {
     stagedCalls.add((name: name, bytes: bytes));
     return name;
   }
+
   @override
   Future<void> discardStagedAttachment(String path) async {}
   @override
