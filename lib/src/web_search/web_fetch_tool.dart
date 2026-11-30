@@ -86,15 +86,14 @@ Future<ToolExecutionResult> _executeWebFetch(
   final url = (arguments['url'] as String).trim();
   final uri = _parseFetchUri(url);
 
-  final fullMode = parseWebFullCaptureMode(arguments['full']);
-  if (fullMode != WebFullCaptureMode.none) {
-    if (env == null) {
-      throw StateError(
-        'full capture needs a sandbox file environment, which this host '
-        'does not provide — use the default cleaned fetch instead',
-      );
-    }
-  }
+  final fullResult = await _executeFullCapture(
+    config,
+    env,
+    uri,
+    arguments,
+    cancelToken,
+  );
+  if (fullResult != null) return fullResult;
 
   // The cube gate applies to the TARGET url on BOTH routes (ai-teammate
   // review, gh-2391 addendum 9): a branded profile with an active cube
@@ -103,27 +102,6 @@ Future<ToolExecutionResult> _executeWebFetch(
   final gate = config.networkGate;
   final denial = gate?.denialFor(uri);
   if (denial != null) return ToolExecutionResult.text(denial);
-
-  if (fullMode != WebFullCaptureMode.none) {
-    final base = config.httpClient ?? http.Client();
-    final client = gate == null ? base : GatedHttpClient(base, gate);
-    try {
-      return await executeWebFullCapture(
-        config,
-        env!,
-        uri,
-        fullMode,
-        client,
-        cancelToken,
-      );
-    } on TimeoutException {
-      throw StateError('Timed out fetching $uri');
-    } on http.ClientException catch (error) {
-      throw StateError('Failed to fetch $uri: ${error.message}');
-    } finally {
-      if (config.httpClient == null) base.close();
-    }
-  }
 
   // The product profile's host gateway (gh-2391 addendum 9 item 3): the
   // server fetches (SSRF-guarded), the client never touches the target —
@@ -156,6 +134,53 @@ Future<ToolExecutionResult> _executeWebFetch(
     final page = await _fetchChecked(context, uri);
     cancelToken?.throwIfCancelled();
     return ToolExecutionResult.text(_renderPage(page, config));
+  } finally {
+    if (config.httpClient == null) base.close();
+  }
+}
+
+/// The `full:`-mode dispatch (gh-2555), split out of [_executeWebFetch] so
+/// the extraction dispatcher stays under the CRAP ratchet: parses the
+/// `full` argument and returns `null` for a default cleaned-extraction
+/// call (fall through to extraction); otherwise routes to the full-page
+/// artifact path. The env-null guard and the cube-gate denial keep their
+/// pre-extraction order (env error BEFORE the gate note), and an invalid
+/// `full` value throws before any request is made — all unchanged.
+Future<ToolExecutionResult?> _executeFullCapture(
+  WebSearchConfig config,
+  ExecutionEnv? env,
+  Uri uri,
+  Map<String, dynamic> arguments,
+  CancelToken? cancelToken,
+) async {
+  final fullMode = parseWebFullCaptureMode(arguments['full']);
+  if (fullMode == WebFullCaptureMode.none) return null;
+  if (env == null) {
+    throw StateError(
+      'full capture needs a sandbox file environment, which this host '
+      'does not provide — use the default cleaned fetch instead',
+    );
+  }
+
+  final gate = config.networkGate;
+  final denial = gate?.denialFor(uri);
+  if (denial != null) return ToolExecutionResult.text(denial);
+
+  final base = config.httpClient ?? http.Client();
+  final client = gate == null ? base : GatedHttpClient(base, gate);
+  try {
+    return await executeWebFullCapture(
+      config,
+      env,
+      uri,
+      fullMode,
+      client,
+      cancelToken,
+    );
+  } on TimeoutException {
+    throw StateError('Timed out fetching $uri');
+  } on http.ClientException catch (error) {
+    throw StateError('Failed to fetch $uri: ${error.message}');
   } finally {
     if (config.httpClient == null) base.close();
   }
