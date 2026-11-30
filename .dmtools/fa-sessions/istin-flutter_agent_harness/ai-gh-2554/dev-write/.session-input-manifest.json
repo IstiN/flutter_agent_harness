@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-30T21:10:04.728Z",
+  "ticketKey": "gh-2554",
+  "headSha": "dd0f108538ba8db3250cbe9681d7145129112c55",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:40ca4e8ebad4518f",
+      "size": 553
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:01b2aebf80e634f0",
+      "size": 101077
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:8f93058a10668267",
+      "size": 719784
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:55bfc1503cb702ce",
+      "size": 1462
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:69d75ac4848913b5",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:7eaf7fb14ef4e296",
+      "size": 10963
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:687d36077fe447d4",
+      "size": 500
+    },
+    "request.md": {
+      "hash": "fnv1a64:93aa5969965bb580",
+      "size": 7547
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e1827d15c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:80da4a06f638e5f6",
+      "size": 7666
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:93aa5969965bb580",
+      "size": 7547
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:39990128",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: AC3 broken — the expand control never reveals the resolved rows in the live transcript**\n\n`_expandCompactionRange` resolves the hidden records, caches them in\n`_revealedHistoryRows`, flips the control's `revealed` flag — and then just\n`return messages;`. It never inserts the rows into `this.messages` and never\ncalls `_notify()`:\n\n```dart\n_revealedHistoryRows[controlKey(control)] = messages;\nfinal at = this.messages.indexWhere(...);\nif (at >= 0) {\n  this.messages[at] = FaChatMessage(... data: payload.withRevealed()); // label only\n}\nreturn messages; // ← rows are never spliced into the transcript\n```\n\nThe fa_ui contract assigns the insertion to the host:\n`ChatMessageTile.onExpandCompaction` docs say the resolver \"resolves the\nhidden range's records **and inserts them above the control**\", and\n`FaExpandControlTile` only manages its own label. The widget test\n(`chat_compaction_reveal_test.dart` WT-3) passes **only because its fake\nresolver performs the `insertAll` + `notifyListeners` itself** — the fake\nbakes in exactly the step the real host skips. There is no app-level test\ndriving `_expandCompactionRange` (the new app test suite covers only the row\nmapper).\n\n**Observed behavior in the app**: tap `Show earlier messages` → loading →\nlabel flips to `Earlier messages shown`, but the transcript shows nothing new\nuntil the *next* unrelated rebuild (`_rebuildTranscriptFromSession` /\n`_applyViewBranch` — persist flush, branch switch, compaction). The control\neffectively lies, which is the \"dead button\" class gh-2554 explicitly bans\n(E2: \"never a dead button\"). AC3 is not met end-to-end.\n\n**Fix** (insert above the control, then notify):\n\n```dart\nfinal at = this.messages.indexWhere(...);\nif (at >= 0) {\n  this.messages.insertAll(at, messages);            // revealed rows ABOVE the control\n  final row = this.messages[at + messages.length];  // control shifted down\n  this.messages[at + messages.length] = FaChatMessage(\n    role: row.role,\n    content: row.content,\n    data: (row.data as FaChatExpandControl).withRevealed(),\n  );\n}\n_notify();\n```\n\nAnd add an app-level WT-3 twin that drives `AgentService.expandCompactionRange`\nagainst a real session store, asserting the rows appear in `service.messages`\nimmediately after the tap."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:406c3e71",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: card title misspelled — `Sumarization` → `Summarization`**\n\n`chatCompactionTitle` (EN) reads `Compaction / Sumarization` — one `m`. The\nticket specifies the exact title `Compaction / Summarization` (ticket.md:18,\nCollapsed compaction block). The RU string (`Сжатие / Суммаризация`) is\ncorrect; only the EN label carries the typo, and\n`chat_compaction_card_test.dart` asserts the misspelled string in four places,\nso the tests would keep it green forever.\n\nFix: `'Compaction / Summarization'` in `FaChatStringsEn.chatCompactionTitle`\nand the four test assertions."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:c08c9996",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 1 — 🚨 BLOCKING: AC3 broken — the expand control never reveals the resolved rows in the live transcript\n\n**Status: fixed in code + covered by the requested app-level test.**\n\nConfirmed — the host resolver cached the rows in `_revealedHistoryRows` and flipped the control's label, but never spliced the resolved rows into `AgentService.messages` and never notified, so the transcript stayed unchanged until the next unrelated rebuild (`_rebuildTranscriptFromSession` / `_applyViewBranch`). Exactly the \"dead button\" class gh-2554 E2 bans.\n\n## What changed\n\n**`flutter_app/lib/services/agent_service_history.dart` (`_expandCompactionRange`)** — the resolver now performs the fa_ui contract's host-side insert itself: after resolving the hidden range it `insertAll`s the projected rows **above** the control, flips the shifted control's payload with `withRevealed()`, and calls `_notify()`, all before returning:\n\n```dart\nthis.messages.insertAll(at, messages);            // revealed rows ABOVE the control\nfinal row = this.messages[at + messages.length];  // control shifted down\nthis.messages[at + messages.length] = FaChatMessage(\n  role: row.role,\n  content: row.content,\n  data: (row.data as FaChatExpandControl).withRevealed(),\n);\n_notify();\n```\n\nA rebuild can no longer be the first thing that reveals the rows — and the later rebuilds stay consistent because `_spliceRevealedHistory` re-inserts the same cached rows above the control (no double-insert: rebuilds clear `messages` first).\n\n## The requested app-level WT-3 twin\n\nNew `flutter_app/test/agent_service_compaction_reveal_test.dart` drives the **real** `AgentService.expandCompactionRange` against a real session store (`JsonlSessionRepo` over `MemoryExecutionEnv`; 7-record history + tail-layout checkpoint fold pointer, then `loadSession`):\n\n- **TDD RED (verified before the fix)**: the resolver returned 5 rows but `service.messages` was unchanged — the control stayed at its pre-tap index and nothing appeared. This is the failure the fa_ui widget test masked with its self-inserting fake resolver.\n- **GREEN (after the fix)**: the rows sit immediately at `controlAt + i` in `service.messages`, the list grew by exactly `revealed.length`, and the shifted control carries `revealed == true`.\n- **E2 guard**: a control naming unresolvable records still returns null and leaves the transcript untouched (the explicit unavailable note path — no dead button, no wrong rows).\n\n## Merge-induced compile restore (same lap, required to keep the app green)\n\nMerging `main` into the branch brought `ChannelChatService`/`ShowcaseChatService`, which `implements FaChatService` without the two gh-2554 interface members (`isCompacting`, `expandCompactionRange`) — `compaction_host_wiring_test.dart` and `compaction_settings_test.dart` failed to **load** on the current head. Both services now carry the interface's own defaults (`false` / `null`) next to their existing `resolveHiddenRecords` null override. No behavior change: a channel/showcase chat has no compaction engine.\n\n## Verification\n\n- `flutter test test/agent_service_compaction_reveal_test.dart` — 2/2 pass.\n- `compaction_host_wiring_test.dart` + `compaction_settings_test.dart` — 34/34 pass (were compile-broken).\n- `agent_service_chat_rows_test.dart` + compaction IT suites — pass (no regressions in the mapper/AC4/AC5 flows).\n- `dart analyze lib` on the app: 0 errors."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:56da0f52",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 2 — 💡 SUGGESTION: card title misspelled — `Sumarization` → `Summarization`\n\n**Status: fixed.**\n\n- `packages/fa_ui/lib/src/chat/chat_strings.dart` — `FaChatStringsEn.chatCompactionTitle` now reads `'Compaction / Summarization'`, matching ticket.md's exact title.\n- `packages/fa_ui/test/chat_compaction_card_test.dart` — all six assertions/taps on the title updated to the correct spelling (the thread counted four `expect` sites; there are also two `tester.tap` sites that had to move together).\n\nTDD order held: the test assertions were updated first and the suite went **red** (4 tests: WT-1 both, WT-2 legacy fixture, E1 two-cards — `Found 0 widgets with text \"Compaction / Summarization\"`), then the one-string fix turned it **green** (6/6).\n\nThe RU string (`Сжатие / Суммаризация`) was already correct and is untouched."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-30:5ba40400",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2026-11-30T18:56:51.665Z"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:0aa1d98a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: One blocking issue: the browsable-history resolver returns the revealed rows without ever inserting them into the live transcript (AC3 broken end-to-end — the control flips to \"Earlier messages shown\" but nothing appears until the next unrelated rebuild), plus one suggestion: a misspelled card title.\n\n**Key Issues**:\n- 🚨 `agent_service_history.dart:82` — `_expandCompactionRange` caches + flags but never inserts/notifies; the fa_ui WT-3 test passes only because its *fake* resolver performs the insert itself. See comment 1.\n- 💡 `chat_strings.dart:237` — `Compaction / Sumarization` ≠ ticket.md:18 `Compaction / Summarization`.\n\n**Ranked digest** (below thread threshold):\n1. `agent_service.dart:1903` — `_revealedHistoryRows` never cleared on session switch/close.\n2. `compaction_card.dart:292` — `_activate` swallows resolver exceptions without logging.\n3. Classic-compaction sessions: legacySummary card carries no expand payload — pre-summary history stays unreachable (confirm intended).\n4. `agent_service_history.dart:33-53` — ids→records filter duplicated; load paths now run a second full projection.\n\n**Verified**: SDK UT-1…UT-8 (8/8), fa_ui WT/AC tests (14/14), app AC4/AC5 ITs (19/19) pass; `dart analyze` clean on touched SDK files; AC1/AC2/AC6 coverage is real — what's missing is the host-side reveal insert (comment 1).\n\n**Next Steps**:\n1. Insert the resolved rows above the control in `_expandCompactionRange` + `_notify()`; add an app-level WT-3 twin driving the real resolver.\n2. Fix the EN card title typo + its four test assertions."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:bb2277c3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Re-review round 2 — both round-1 findings are verifiably fixed: the host resolver now inserts the revealed rows above the control and notifies (agent_service_history.dart:79-87), backed by the requested app-level WT-3 twin driving the real `AgentService.expandCompactionRange` against a real session store, and the EN card title matches the ticket. No new findings on the rework hunks; the merge-induced `FaChatService` overrides in `ChannelChatService`/`ShowcaseChatService` are required (`implements` needs every member) and restore the previously compile-broken suites (34/34 re-run green).\n\n**Key Issues**: none. Verification this round: fa_ui 9/9 (fixed-title card tests + reveal), flutter_app 21/21 (new reveal twin 2/2 driving the real resolver, mapper + AC4/AC5 ITs), `dart format` clean on all 6 rework files, analyzer no new issues (the one `dead_code` warning at agent_service_history.dart:17 exists identically on `origin/main` — pinned-SDK artifact).\n\n**Carried-over advisory digest** (unchanged code, not threads; unchanged since round 1):\n1. `agent_service.dart:1903` — `_revealedHistoryRows` never cleared on session switch/close.\n2. `compaction_card.dart:292` — `_activate` swallows resolver exceptions without logging.\n3. Classic-compaction sessions: legacySummary card carries no expand payload — pre-summary history stays unreachable (confirm intended).\n4. `agent_service_history.dart` — ids→records filter duplicated across reader/non-reader arms.\n\n**Next Steps**:\n1. Merge — the PR satisfies AC1–AC6 end-to-end; remaining items above are optional polish."
+    }
+  ]
+}
