@@ -1767,7 +1767,11 @@ jobs:
   pty-visual:
     name: Terminal visual (PTY screenshots, PR)
     runs-on: ubuntu-24.04-arm
-    needs: [release-pending, release-dedupe, changes]
+    # gh-1300 wiring: the once-per-run AOT binary — ~1 s per harness
+    # spawn instead of the ~25-30 s JIT VM+CFE compile per cli_visual
+    # test (58 tests / ~40 spawns paid it on every validation;
+    # 13.5 min test step measured 2026-11-30, run 46331003643).
+    needs: [release-pending, release-dedupe, changes, fa-aot-build]
     # gh-1551: an empty schedule tick (no commits since the last v* tag)
     # skips this leg — the release-pending pre-check decides.
     if: needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
@@ -1828,8 +1832,28 @@ jobs:
         run: |
           dart bin/fah.dart --help > /dev/null
           dart run bin/fah.dart --help > /dev/null
+      # gh-1300: consume the once-per-run AOT build exactly like the
+      # PTY/CLI integration shards. The guard FAILS the leg loudly if the
+      # artifact is missing or dead — a silent JIT fallback would hide
+      # the optimization.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fa-aot-bin
+          path: fa-local/bundle
+      - name: Restore exec bit (artifact zips drop permissions)
+        run: chmod +x fa-local/bundle/bin/fa
+      - name: Smoke the AOT binary (fail loud, never JIT-fallback)
+        run: |
+          test -x fa-local/bundle/bin/fa
+          ./fa-local/bundle/bin/fa --version
       - name: flutter test test/cli_visual --tags integration
         env:
+          # gh-1300 FA_BIN seam (cli_visual_harness.resolveFaCommand):
+          # every harness spawn runs the AOT binary — ~1 s per spawn
+          # instead of the ~25-30 s JIT boot on loaded ARM runners.
+          # Per-test isolation is unchanged; screenshots are driven by
+          # CLI stdout, identical in AOT and JIT.
+          FA_BIN: ${{ github.workspace }}/fa-local/bundle/bin/fa
           # Issue #1391: same load-stretch as the PTY/CLI shards above —
           # this merge-blocking leg drives the real CLI through the same
           # harness waits and shares the dispatch-wave packing.
