@@ -16,7 +16,9 @@ import '../agent/agent_tool.dart';
 import '../approval/approval.dart';
 import '../cancel_token.dart';
 import '../cube/network_gate.dart';
+import '../env/execution_env.dart';
 import 'fetch_types.dart';
+import 'full_capture.dart';
 import 'html_markdown.dart';
 import 'html_text.dart';
 import 'host_gateway.dart';
@@ -26,7 +28,11 @@ import 'web_search_tool.dart';
 ///
 /// Parameters:
 /// - `url` (string, required): absolute http(s) URL of the page to fetch.
-AgentTool webFetchTool({required WebSearchConfig config}) {
+/// - `full` (boolean|string, optional, gh-2555): `true` stores the COMPLETE
+///   page HTML into the session sandbox and returns only the file
+///   reference; `"zip"` stores page.html + bounded assets + an index.json
+///   manifest. Requires [env] — without a sandbox the argument is refused.
+AgentTool webFetchTool({required WebSearchConfig config, ExecutionEnv? env}) {
   return AgentTool(
     name: 'web_fetch',
     label: 'web_fetch',
@@ -35,7 +41,12 @@ AgentTool webFetchTool({required WebSearchConfig config}) {
         'Fetch a web page and return its main content as Markdown: headings, '
         'link anchors, lists, and code blocks are preserved, navigation and '
         'boilerplate are stripped. Known sites (pub.dev) are rendered via '
-        'dedicated handlers. Use it to read pages found with web_search.',
+        'dedicated handlers. Use it to read pages found with web_search. '
+        'When the cleaned content is not enough, pass full: true to store '
+        'the COMPLETE page HTML as a session-sandbox file (the result '
+        'carries only the file reference — read it back in chunks with the '
+        'read tool) or full: "zip" for page.html plus a manifest and '
+        'bounded assets.',
     parameters: const {
       'type': 'object',
       'properties': {
@@ -43,24 +54,47 @@ AgentTool webFetchTool({required WebSearchConfig config}) {
           'type': 'string',
           'description': 'The absolute http(s) URL to fetch',
         },
+        'full': {
+          'type': ['boolean', 'string'],
+          'description':
+              'Opt-in FULL page capture (gh-2555): true stores the '
+              'complete page HTML into the session sandbox and returns '
+              'only the file reference (path, byte size); "zip" stores '
+              'page.html + index.json manifest + bounded assets. Inspect '
+              'the artifact with read using offset/limit selectors — '
+              'never print the whole file into context. Omit for the '
+              'default cleaned extraction.',
+        },
       },
       'required': ['url'],
     },
     execute: (arguments, cancelToken, onUpdate) =>
-        _executeWebFetch(config, arguments, cancelToken),
+        _executeWebFetch(config, env, arguments, cancelToken),
   );
 }
 
 /// Runs one `web_fetch` call: site handlers first, then the generic
-/// HTML→markdown converter.
+/// HTML→markdown converter. A `full` argument routes to the full-page
+/// artifact path (gh-2555) BEFORE any extraction runs.
 Future<ToolExecutionResult> _executeWebFetch(
   WebSearchConfig config,
+  ExecutionEnv? env,
   Map<String, dynamic> arguments,
   CancelToken? cancelToken,
 ) async {
   cancelToken?.throwIfCancelled();
   final url = (arguments['url'] as String).trim();
   final uri = _parseFetchUri(url);
+
+  final fullMode = parseWebFullCaptureMode(arguments['full']);
+  if (fullMode != WebFullCaptureMode.none) {
+    if (env == null) {
+      throw StateError(
+        'full capture needs a sandbox file environment, which this host '
+        'does not provide — use the default cleaned fetch instead',
+      );
+    }
+  }
 
   // The cube gate applies to the TARGET url on BOTH routes (ai-teammate
   // review, gh-2391 addendum 9): a branded profile with an active cube
@@ -69,6 +103,27 @@ Future<ToolExecutionResult> _executeWebFetch(
   final gate = config.networkGate;
   final denial = gate?.denialFor(uri);
   if (denial != null) return ToolExecutionResult.text(denial);
+
+  if (fullMode != WebFullCaptureMode.none) {
+    final base = config.httpClient ?? http.Client();
+    final client = gate == null ? base : GatedHttpClient(base, gate);
+    try {
+      return await executeWebFullCapture(
+        config,
+        env!,
+        uri,
+        fullMode,
+        client,
+        cancelToken,
+      );
+    } on TimeoutException {
+      throw StateError('Timed out fetching $uri');
+    } on http.ClientException catch (error) {
+      throw StateError('Failed to fetch $uri: ${error.message}');
+    } finally {
+      if (config.httpClient == null) base.close();
+    }
+  }
 
   // The product profile's host gateway (gh-2391 addendum 9 item 3): the
   // server fetches (SSRF-guarded), the client never touches the target —
