@@ -64,7 +64,7 @@ void main() {
         ),
       );
       // The card is there with its title and stats subtitle.
-      expect(find.text('Compaction / Sumarization'), findsOneWidget);
+      expect(find.text('Compaction / Summarization'), findsOneWidget);
       expect(find.text('records 2–141 · 139k → 864 tokens'), findsOneWidget);
       // The raw marker/summary text is NOT visible while collapsed —
       // neither as a bubble nor anywhere else.
@@ -83,10 +83,10 @@ void main() {
         ),
       );
       expect(find.textContaining('Open User Requests'), findsNothing);
-      await tester.tap(find.text('Compaction / Sumarization'));
+      await tester.tap(find.text('Compaction / Summarization'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Fixed via token check'), findsOneWidget);
-      await tester.tap(find.text('Compaction / Sumarization'));
+      await tester.tap(find.text('Compaction / Summarization'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Fixed via token check'), findsNothing);
     });
@@ -111,7 +111,7 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Compaction / Sumarization'), findsOneWidget);
+      expect(find.text('Compaction / Summarization'), findsOneWidget);
       expect(find.text('records 2–6'), findsOneWidget);
       expect(find.textContaining('arc summary'), findsNothing);
     });
@@ -169,8 +169,8 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Compaction / Sumarization'), findsNWidgets(2));
-      await tester.tap(find.text('Compaction / Sumarization').first);
+      expect(find.text('Compaction / Summarization'), findsNWidgets(2));
+      await tester.tap(find.text('Compaction / Summarization').first);
       await tester.pumpAndSettle();
       expect(find.textContaining('arc one'), findsOneWidget);
       expect(find.textContaining('arc two'), findsNothing);

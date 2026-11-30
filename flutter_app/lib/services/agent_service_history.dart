@@ -71,13 +71,20 @@ extension AgentServiceHistory on AgentService {
           controlKey(m.data as FaChatExpandControl) == controlKey(control),
     );
     if (at >= 0) {
-      final row = this.messages[at];
-      final payload = row.data as FaChatExpandControl;
-      this.messages[at] = FaChatMessage(
+      // The HOST inserts the resolved rows ABOVE the control (the fa_ui
+      // contract: the resolver "resolves the hidden range's records and
+      // inserts them above the control"). Without the splice the control
+      // flips its label but nothing appears until the next unrelated
+      // rebuild — the dead button gh-2554 E2 bans.
+      this.messages.insertAll(at, messages);
+      // The control shifted down by the insert; flip its payload now.
+      final row = this.messages[at + messages.length];
+      this.messages[at + messages.length] = FaChatMessage(
         role: row.role,
         content: row.content,
-        data: payload.withRevealed(),
+        data: (row.data as FaChatExpandControl).withRevealed(),
       );
+      _notify();
     }
     return messages;
   }

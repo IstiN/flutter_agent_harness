@@ -114,6 +114,13 @@ final class ShowcaseChatService implements FaChatService {
   get resolveHiddenRecords => null;
 
   @override
+  bool get isCompacting => false;
+
+  @override
+  Future<List<FaChatMessage>?> Function(FaChatExpandControl control)?
+  get expandCompactionRange => null;
+
+  @override
   ApprovalManager get approval => _approval;
 
   @override

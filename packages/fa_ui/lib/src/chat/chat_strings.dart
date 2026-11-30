@@ -234,7 +234,7 @@ class FaChatStringsEn extends FaChatStrings {
   @override
   String get chatStatusCompacting => 'Compacting history...';
   @override
-  String get chatCompactionTitle => 'Compaction / Sumarization';
+  String get chatCompactionTitle => 'Compaction / Summarization';
   @override
   String chatCompactionRecords(int from, int to) =>
       from == to ? 'record $from' : 'records $from–$to';
