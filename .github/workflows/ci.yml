@@ -2311,7 +2311,14 @@ jobs:
           # --coverage (issue #433): each shard emits lcov for the
           # app-crap-gate job; the covered surface matches the CRAP
           # sources [lib] exactly.
-          flutter test --exclude-tags integration --coverage $(cat shard-files.txt)
+          # --concurrency 2: flutter test defaults to ncpu/2 = 1 on the
+          # 2-core arm runner, so both shards ran fully serialized.
+          # Measured locally (slice of 54 files, serial runs, see
+          # 2026-11-30-app-shard-concurrency notes): wall 101s @ j1 ->
+          # 36s @ j4 with a hard plateau at j>=4 (serial exec critical
+          # path ~28-30s); j=2 modeled at ~-45% on the 2-core runner.
+          # This PR is the live A/B measurement.
+          flutter test --concurrency 2 --exclude-tags integration --coverage $(cat shard-files.txt)
 
       # gh-1724 review follow-up: same gh-1412 one-shot retry as the other
       # sharded evidence legs — app-crap-gate hard-fails its merge on
