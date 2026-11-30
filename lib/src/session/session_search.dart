@@ -1497,11 +1497,15 @@ Future<_SearchItem?> _walkItem(
   if (!_passesFilters(base, query)) return base;
   // A prefix match confirms the hit (the prefix is part of the capped
   // text); the preview renders exactly from the prefix only when the
-  // clip already bit (or the prefix is the whole text). Anything else
-  // is inconclusive — resolve against the record's own bytes.
+  // clip has provably bitten on BOTH sides — the flattened prefix is
+  // STRICTLY longer than the preview cap, so prefix and full text render
+  // the same `159 chars + '…'`. Exactly-at-cap is ambiguous (the prefix
+  // would render un-clipped while the longer full text clips) and falls
+  // through to the byte-offset verification. Anything else is
+  // inconclusive — resolve against the record's own bytes.
   final prefixMatch = _matches(base, pattern);
   final previewExact =
-      sessionSearchPreview(entry.textPrefix).length >=
+      entry.textPrefix.replaceAll('\n', ' ').trim().length >
       sessionSearchPreviewChars;
   if (prefixMatch && previewExact) return base;
   final record = await _decodeRecordAt(ranged, segmentPath, entry);

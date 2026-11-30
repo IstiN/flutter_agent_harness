@@ -587,6 +587,55 @@ void main() {
     });
   });
 
+  group('regression: preview boundary at the clip cap (review round 2)', () {
+    test(
+      'flattened prefix at exactly the cap verifies like the raw scan',
+      () async {
+        // A prefix that flattens (trim) to EXACTLY 160 chars with more text
+        // behind it: the raw scan renders `159 chars + '…'`; the old `>=`
+        // boundary trusted the index prefix here and served 160 un-clipped
+        // chars. Every boundary length (159 / 160 / 161) must produce
+        // identical previews on the indexed path and the raw scan.
+        for (final leadingRun in const [159, 160, 161]) {
+          final text = '${'A' * leadingRun}${' ' * 96}${'B' * 100}';
+          await session.appendMessage(UserMessage.text(text));
+          final query = SessionSearchQuery.fromArgs({'query': 'A'});
+          final indexed = await searchSessionFile(fs, sessionPath, query);
+          final raw = await searchSessionFile(
+            _NonRangedFs(fs),
+            sessionPath,
+            query,
+          );
+          // The hit for THIS boundary record (the last appended one).
+          final boundaryId = (await session.getEntries()).last.id;
+          expect(
+            indexed.hits.where((h) => h.id == boundaryId).length,
+            1,
+            reason: 'hit present on the indexed path at run $leadingRun',
+          );
+          final rawHit = raw.hits.firstWhere((h) => h.id == boundaryId);
+          final indexedHit = indexed.hits.firstWhere((h) => h.id == boundaryId);
+          expect(
+            indexedHit.preview.length,
+            rawHit.preview.length,
+            reason:
+                'preview length identical at leading run $leadingRun '
+                '(the old >= boundary served 160 un-clipped chars at 160)',
+          );
+          expect(
+            indexedHit.preview,
+            rawHit.preview,
+            reason: 'preview identical at leading run $leadingRun',
+          );
+          // The clipped shape when the full text exceeds the cap.
+          if (rawHit.preview.endsWith('…')) {
+            expect(rawHit.preview.length, sessionSearchPreviewChars);
+          }
+        }
+      },
+    );
+  });
+
   group('regression: complete-but-unterminated tail line (review round 1)', () {
     test(
       'no duplicate tail entry; warm searches read zero segment bytes',
