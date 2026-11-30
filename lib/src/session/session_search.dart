@@ -1,34 +1,38 @@
-/// Session-wide archive search (issue #1380, capability A2).
+/// Session-wide archive search (issue #1380, capability A2; the
+/// sidecar-index fast path is issue #2508).
 ///
 /// `session_search` answers archive-scale questions — "what did we decide
 /// about the WASM size three weeks ago?" — over the WHOLE session file,
 /// including regions the current context hides or has checkpointed. It is
-/// a read-only scan of the session JSONL: no new storage, no index to keep
-/// consistent (v1 per Q3). Results are pointers, never content — id, kind,
-/// timestamp and a clipped preview; the agent then `compact_expand`s what
-/// matters (budget discipline unchanged). `mode: map` is the meta layer
-/// the agent otherwise improvises with ad-hoc python: record-kind counts,
-/// hidden/compacted totals and the checkpoint tree with nesting depth —
-/// structure only, never content.
+/// a scan of the session JSONL: results are pointers, never content — id,
+/// kind, timestamp and a clipped preview; the agent then `compact_expand`s
+/// what matters (budget discipline unchanged). `mode: map` is the meta
+/// layer the agent otherwise improvises with ad-hoc python: record-kind
+/// counts, hidden/compacted totals and the checkpoint tree with nesting
+/// depth — structure only, never content.
 ///
-/// Correctness over cleverness: every line is decoded and matched on the
-/// DECODED text (a raw-line pre-filter would miss matches across JSON
-/// escapes). Cost is bounded instead (E4): the scan streams file CONTENT
-/// in fixed blocks — content memory stays flat regardless of file size —
-/// honors a result cap plus an explicit continuation token, and the
-/// accumulator retains only IDs and structure: the id→parent map the
+/// Cost (E4), two paths behind one accumulator so hit semantics cannot
+/// drift: when every segment of the chain has a valid sidecar index
+/// (`<segment>.idx`, see `session_search_index.dart`) the scan walks the
+/// index — record metadata, tree facts and text prefixes — and touches
+/// segment bytes only to verify a text match that the bounded prefix
+/// cannot settle (~1000× less IO on a multi-GiB ledger). The index
+/// itself is a cache built/tail-extended by one decode pass (issue
+/// #2508); without a complete index (or on file systems without ranged
+/// reads) the scan streams file CONTENT in fixed blocks — content memory
+/// stays flat regardless of file size — exactly the pre-#2508 behavior.
+/// The accumulator retains only IDs and structure: the id→parent map the
 /// branch resolution walks (one entry per record — this is the scan's
 /// one honest linear cost: record IDS, never record content) plus the
 /// checkpoint span table in map mode (bounded by the referenced ids).
 /// Both tree facts and spans resolve on a cheap structure-only census
 /// pass, so branch scope caps TRUE branch hits (never abandoned-fork
 /// hits) and map mode's span table stays bounded. E5 bounds the work: a
-/// query is
-/// length-capped, nested-quantifier regexes are REJECTED at parse time
-/// (the classic catastrophic-backtracking shape), per-record regex input
-/// is capped, and a wall-clock budget stops the scan between records
-/// with an honest `truncated` report instead of a hang. Preview text
-/// passes to the model as an ordinary tool result, so the redaction
+/// query is length-capped, nested-quantifier regexes are REJECTED at
+/// parse time (the classic catastrophic-backtracking shape), per-record
+/// regex input is capped, and a wall-clock budget stops the scan between
+/// records with an honest `truncated` report instead of a hang. Preview
+/// text passes to the model as an ordinary tool result, so the redaction
 /// pipeline masks it exactly like every other tool output.
 library;
 
@@ -37,7 +41,9 @@ import 'dart:typed_data';
 
 import '../compaction/structured/projection.dart' show recordPreviewSource;
 import '../env/execution_env.dart';
+import '../session/record_quarantine.dart' show parseRecordTimestamp;
 import 'session_record.dart';
+import 'session_search_index.dart';
 import 'session_storage.dart' show listSessionSegmentPaths;
 
 /// Which part of the session tree a search covers.
@@ -542,15 +548,15 @@ String sessionSearchText(SessionRecord record) {
   }
 }
 
-/// Whether [record] passes the query's kind/time filters.
-bool _passesFilters(SessionRecord record, SessionSearchQuery query) {
-  if (query.kinds.isNotEmpty && !query.kinds.contains(record.type)) {
+/// Whether [item] passes the query's kind/time filters.
+bool _passesFilters(_SearchItem item, SessionSearchQuery query) {
+  if (query.kinds.isNotEmpty && !query.kinds.contains(item.kind)) {
     return false;
   }
-  if (query.before != null && !record.timestamp.isBefore(query.before!)) {
+  if (query.before != null && !item.timestamp.isBefore(query.before!)) {
     return false;
   }
-  if (query.after != null && !record.timestamp.isAfter(query.after!)) {
+  if (query.after != null && !item.timestamp.isAfter(query.after!)) {
     return false;
   }
   return true;
@@ -558,13 +564,136 @@ bool _passesFilters(SessionRecord record, SessionSearchQuery query) {
 
 /// Whether the record's text matches the query (literal keyword or
 /// case-insensitive regex — the compiled [pattern]).
-bool _matches(SessionRecord record, RegExp pattern) {
-  final text = sessionSearchText(record);
+bool _matches(_SearchItem item, RegExp pattern) {
+  final text = item.text;
   if (text.isEmpty) return false;
   final capped = text.length > sessionSearchRegexTextCapChars
       ? text.substring(0, sessionSearchRegexTextCapChars)
       : text;
   return pattern.hasMatch(capped);
+}
+
+/// The per-record view one scan feeds [_ScanAccumulator]: the live
+/// record wrapped for the pure/line paths, or the sidecar-index view
+/// for the indexed walk (issue #2508). The surface is exactly what
+/// matching, filters, the tree bookkeeping and the map fold read —
+/// payload bytes stay behind it (the index view exposes only the stored
+/// text prefix; the indexed walker resolves the full text first whenever
+/// the prefix cannot settle a match or a preview).
+abstract interface class _SearchItem {
+  String get id;
+
+  String? get parentId;
+
+  DateTime get timestamp;
+
+  /// The record's `type`.
+  String get kind;
+
+  /// The full searchable text ([sessionSearchText] shape).
+  String get text;
+
+  /// `hidden_range`: covered record-id count; 0 otherwise.
+  int get hiddenIdCount;
+
+  /// `compact_checkpoint`: span plus coverage; null otherwise.
+  ({String firstId, String lastId, int coversCount})? get checkpointSpan;
+
+  /// `leaf`: the non-empty id the leaf pointer moves to; null otherwise.
+  String? get leafTarget;
+}
+
+/// Live-record view — what the pure core and the raw line scan feed.
+final class _RecordItem implements _SearchItem {
+  _RecordItem(this.record);
+
+  final SessionRecord record;
+
+  @override
+  String get id => record.id;
+
+  @override
+  String? get parentId => record.parentId;
+
+  @override
+  DateTime get timestamp => record.timestamp;
+
+  @override
+  String get kind => record.type;
+
+  @override
+  String get text => sessionSearchText(record);
+
+  @override
+  int get hiddenIdCount => switch (record) {
+    HiddenRangeRecord(:final recordIds) => recordIds.length,
+    _ => 0,
+  };
+
+  @override
+  ({String firstId, String lastId, int coversCount})? get checkpointSpan =>
+      switch (record) {
+        CompactCheckpointRecord(
+          :final firstRecordId,
+          :final lastRecordId,
+          :final coversRecordIds,
+        ) =>
+          (
+            firstId: firstRecordId,
+            lastId: lastRecordId,
+            coversCount: coversRecordIds.length,
+          ),
+        _ => null,
+      };
+
+  @override
+  String? get leafTarget => switch (record) {
+    LeafRecord(:final targetId?) when targetId.isNotEmpty => targetId,
+    _ => null,
+  };
+}
+
+/// Sidecar-index view ([SessionSearchIndexEntry]) — what the indexed
+/// walk feeds. [timestamp] re-parses the verbatim stored string through
+/// the same strict-first decode the record path uses, so degraded
+/// placeholders and hit timestamps are reproduced bit-for-bit.
+final class _IndexItem implements _SearchItem {
+  _IndexItem(this.entry);
+
+  final SessionSearchIndexEntry entry;
+
+  @override
+  String get id => entry.id;
+
+  @override
+  String? get parentId => entry.parentId;
+
+  @override
+  late final DateTime timestamp = parseRecordTimestamp(
+    entry.timestampIso,
+  ).value;
+
+  @override
+  String get kind => entry.kind;
+
+  @override
+  String get text => entry.textPrefix;
+
+  @override
+  int get hiddenIdCount => entry.hiddenIdCount;
+
+  @override
+  ({String firstId, String lastId, int coversCount})? get checkpointSpan =>
+      entry.checkpointFirstId == null || entry.checkpointLastId == null
+      ? null
+      : (
+          firstId: entry.checkpointFirstId!,
+          lastId: entry.checkpointLastId!,
+          coversCount: entry.checkpointCoversCount,
+        );
+
+  @override
+  String? get leafTarget => entry.leafTarget;
 }
 
 /// The accumulator one scan feeds: filters, collects, and tracks the
@@ -575,7 +704,7 @@ bool _matches(SessionRecord record, RegExp pattern) {
 /// grows with the archive's record count, not its bytes. Map mode keeps
 /// ordinals ONLY for the ids checkpoints reference (seeded by a cheap
 /// census pass), so the span table stays bounded by checkpoint coverage.
-final class _ScanAccumulator {
+final class _ScanAccumulator implements _LineSink {
   _ScanAccumulator(
     this.query, {
     DateTime? deadline,
@@ -605,7 +734,7 @@ final class _ScanAccumulator {
   final _hits = <SessionSearchHit>[];
   final _parentOf = <String, String?>{};
   final _kindCounts = <String, int>{};
-  final _checkpoints = <CompactCheckpointRecord>[];
+  final _checkpointItems = <_SearchItem>[];
   var _hiddenRangeCount = 0;
   var _hiddenRecordIdCount = 0;
 
@@ -628,6 +757,7 @@ final class _ScanAccumulator {
   String _activeLeaf = '';
 
   /// True once the scan should stop feeding records.
+  @override
   bool get stopped => _stopped;
 
   void _stop(String reason) {
@@ -635,6 +765,7 @@ final class _ScanAccumulator {
     _stopReason = reason;
   }
 
+  @override
   void checkDeadline() {
     if (_stopped) return;
     final deadline = _deadline;
@@ -644,42 +775,39 @@ final class _ScanAccumulator {
   }
 
   /// Feeds one decoded record, in file order.
-  void seeRecord(SessionRecord record) {
+  void seeItem(_SearchItem item) {
     if (_stopped) return;
     recordsTotal++;
     if (censusOnly) {
-      _seeCensusRecord(record);
+      _seeCensusItem(item);
       return;
     }
-    if (_skipForContinuation(record)) return;
-    _examineRecord(record);
-    if (query.mode != SessionSearchMode.map) _tryHit(record);
+    if (_skipForContinuation(item)) return;
+    _examineItem(item);
+    if (query.mode != SessionSearchMode.map) _tryHit(item);
   }
 
   /// The census pass: structure only — tree facts plus the checkpoint /
   /// ordinal seeding the real pass's map fold and branch cap rely on.
-  void _seeCensusRecord(SessionRecord record) {
-    _trackTree(record);
-    switch (record) {
-      case CompactCheckpointRecord checkpoint:
-        _checkpoints.add(checkpoint);
-        _ordinalWanted
-          ..add(checkpoint.firstRecordId)
-          ..add(checkpoint.lastRecordId)
-          ..addAll(checkpoint.coversRecordIds);
-      default:
-        break;
+  void _seeCensusItem(_SearchItem item) {
+    _trackTree(item);
+    final span = item.checkpointSpan;
+    if (span != null) {
+      _checkpointItems.add(item);
+      _ordinalWanted
+        ..add(span.firstId)
+        ..add(span.lastId);
     }
   }
 
   /// Continuation replay: records before the token are re-counted but
-  /// never re-examined. True when [record] was skipped.
-  bool _skipForContinuation(SessionRecord record) {
+  /// never re-examined. True when [item] was skipped.
+  bool _skipForContinuation(_SearchItem item) {
     if (_skipped < query.continuation) {
       _skipped++;
       // Continued scans still need tree facts (leaf/parents) to stay
       // correct — bookkeeping runs even for skipped records.
-      _trackTree(record);
+      _trackTree(item);
       return true;
     }
     return false;
@@ -687,28 +815,27 @@ final class _ScanAccumulator {
 
   /// Post-skip bookkeeping: census counters and per-kind tallies for
   /// every record the scan actually examines.
-  void _examineRecord(SessionRecord record) {
+  void _examineItem(_SearchItem item) {
     recordsExamined++;
-    _trackTree(record);
-    _kindCounts.update(record.type, (n) => n + 1, ifAbsent: () => 1);
-    switch (record) {
-      case HiddenRangeRecord(:final recordIds):
-        _hiddenRangeCount++;
-        _hiddenRecordIdCount += recordIds.length;
-      case CompactCheckpointRecord checkpoint:
-        _checkpoints.add(checkpoint);
-      default:
-        break;
+    _trackTree(item);
+    _kindCounts.update(item.kind, (n) => n + 1, ifAbsent: () => 1);
+    final span = item.checkpointSpan;
+    if (span != null) {
+      _checkpointItems.add(item);
+    }
+    if (item.kind == 'hidden_range') {
+      _hiddenRangeCount++;
+      _hiddenRecordIdCount += item.hiddenIdCount;
     }
   }
 
   /// Match + cap + append, search mode only.
-  void _tryHit(SessionRecord record) {
+  void _tryHit(_SearchItem item) {
     final pattern = _pattern;
     if (pattern == null) return;
-    if (!_passesFilters(record, query)) return;
-    if (!_matches(record, pattern)) return;
-    if (_isOffBranch(record)) return;
+    if (!_passesFilters(item, query)) return;
+    if (!_matches(item, pattern)) return;
+    if (_isOffBranch(item)) return;
     if (_hits.length >= query.maxHits) {
       // Cap reached BEFORE this record — stop here; the continuation
       // token re-enters AT this record (recordsTotal counts it), so a
@@ -718,10 +845,10 @@ final class _ScanAccumulator {
     }
     _hits.add(
       SessionSearchHit(
-        id: record.id,
-        kind: record.type,
-        timestamp: record.timestamp,
-        preview: sessionSearchPreview(sessionSearchText(record)),
+        id: item.id,
+        kind: item.kind,
+        timestamp: item.timestamp,
+        preview: sessionSearchPreview(item.text),
       ),
     );
   }
@@ -731,28 +858,29 @@ final class _ScanAccumulator {
   /// so it must not consume the result cap — the default scope has to
   /// deliver full branch pages, not page fork records (the
   /// under-delivery + O(n²)-paging bug).
-  bool _isOffBranch(SessionRecord record) {
+  bool _isOffBranch(_SearchItem item) {
     return query.scope == SessionSearchScope.branch &&
         _branchIds.isNotEmpty &&
-        !_branchIds.contains(record.id);
+        !_branchIds.contains(item.id);
   }
 
-  void _trackTree(SessionRecord record) {
+  void _trackTree(_SearchItem item) {
     // Leaf semantics match the storage's own (`leafIdAfterSessionRecord`):
     // every appended record becomes the active tip unless an explicit
-    // LeafRecord moves the pointer. The tip must track the WHOLE scan —
+    // LeafRecord moves the pointer (a leaf with an empty target leaves
+    // the tip unchanged). The tip must track the WHOLE scan —
     // pinning it to the first record would walk the branch set from a
     // stale root and silently drop every branch hit but the root's.
-    switch (record) {
-      case LeafRecord(:final targetId?):
-        if (targetId.isNotEmpty) _activeLeaf = targetId;
-      default:
-        _activeLeaf = record.id;
+    final leafTarget = item.leafTarget;
+    if (leafTarget != null) {
+      _activeLeaf = leafTarget;
+    } else if (item.kind != 'leaf') {
+      _activeLeaf = item.id;
     }
-    _parentOf[record.id] = record.parentId;
+    _parentOf[item.id] = item.parentId;
     if (query.mode == SessionSearchMode.map &&
-        _ordinalWanted.contains(record.id)) {
-      _ordinalOf[record.id] = recordsTotal - 1;
+        _ordinalWanted.contains(item.id)) {
+      _ordinalOf[item.id] = recordsTotal - 1;
     }
   }
 
@@ -767,8 +895,10 @@ final class _ScanAccumulator {
   }
 
   /// Decodes one JSONL line and feeds it. Malformed lines (crash-torn
-  /// tails) are skipped, never fatal.
-  void seeLine(String line) {
+  /// tails) are skipped, never fatal. The byte extents are ignored —
+  /// only the index builder tracks them.
+  @override
+  void seeLine(String line, int start, int end) {
     if (_stopped || line.isEmpty) return;
     final Object? json;
     try {
@@ -783,7 +913,7 @@ final class _ScanAccumulator {
     } on Object {
       return; // unknown/future record shape (E6) — skip.
     }
-    seeRecord(record);
+    seeItem(_RecordItem(record));
   }
 
   /// Folds the collected state into the call outcome.
@@ -820,13 +950,14 @@ final class _ScanAccumulator {
   ({List<CheckpointMapEntry> entries, int maxDepth}) _checkpointMap(
     bool inMapMode,
   ) {
-    if (!inMapMode || _checkpoints.isEmpty) {
+    if (!inMapMode || _checkpointItems.isEmpty) {
       return (entries: const <CheckpointMapEntry>[], maxDepth: 0);
     }
     var maxDepth = 0;
     final entries = <CheckpointMapEntry>[];
-    for (var i = 0; i < _checkpoints.length; i++) {
-      final checkpoint = _checkpoints[i];
+    for (var i = 0; i < _checkpointItems.length; i++) {
+      final checkpoint = _checkpointItems[i];
+      final span = checkpoint.checkpointSpan!;
       final start = _spanStartOf(checkpoint, i);
       final end = _spanEndOf(checkpoint, i);
       final depth = _nestingDepth(i, start, end);
@@ -834,9 +965,9 @@ final class _ScanAccumulator {
       entries.add(
         CheckpointMapEntry(
           id: checkpoint.id,
-          firstRecordId: checkpoint.firstRecordId,
-          lastRecordId: checkpoint.lastRecordId,
-          coversCount: checkpoint.coversRecordIds.length,
+          firstRecordId: span.firstId,
+          lastRecordId: span.lastId,
+          coversCount: span.coversCount,
           depth: depth,
         ),
       );
@@ -848,21 +979,21 @@ final class _ScanAccumulator {
   /// record; ids the scan never saw (off-chain references) degrade to
   /// the checkpoint's own position — depth stays computable, never
   /// fatal.
-  int _spanStartOf(CompactCheckpointRecord checkpoint, int fallback) =>
-      _ordinalOf[checkpoint.firstRecordId] ?? fallback;
+  int _spanStartOf(_SearchItem checkpoint, int fallback) =>
+      _ordinalOf[checkpoint.checkpointSpan!.firstId] ?? fallback;
 
-  int _spanEndOf(CompactCheckpointRecord checkpoint, int fallback) =>
-      _ordinalOf[checkpoint.lastRecordId] ?? fallback;
+  int _spanEndOf(_SearchItem checkpoint, int fallback) =>
+      _ordinalOf[checkpoint.checkpointSpan!.lastId] ?? fallback;
 
   /// How many sibling checkpoints strictly contain checkpoint [at]'s
   /// span ([start], [end]), plus one for the checkpoint itself. A
   /// checkpoint NESTS another when its span is a strict superset.
   int _nestingDepth(int at, int start, int end) {
     var depth = 1;
-    for (var j = 0; j < _checkpoints.length; j++) {
+    for (var j = 0; j < _checkpointItems.length; j++) {
       if (j == at) continue;
-      final otherStart = _spanStartOf(_checkpoints[j], j);
-      final otherEnd = _spanEndOf(_checkpoints[j], j);
+      final otherStart = _spanStartOf(_checkpointItems[j], j);
+      final otherEnd = _spanEndOf(_checkpointItems[j], j);
       final strictlyContains =
           (otherStart < start && otherEnd >= end) ||
           (otherStart <= start && otherEnd > end);
@@ -930,7 +1061,7 @@ SessionSearchOutcome searchRecords(
   if (needsCensus) {
     final census = _ScanAccumulator(query, censusOnly: true);
     for (final record in records) {
-      census.seeRecord(record);
+      census.seeItem(_RecordItem(record));
     }
     ordinalWanted = census._ordinalWanted;
     branchIds = census._walkChain(census._activeLeaf);
@@ -941,10 +1072,22 @@ SessionSearchOutcome searchRecords(
     branchIds: branchIds,
   );
   for (final record in records) {
-    accumulator.seeRecord(record);
+    accumulator.seeItem(_RecordItem(record));
     if (accumulator.stopped) break;
   }
   return accumulator.finish();
+}
+
+/// The per-line sink a streamed scan feeds: the raw scan's accumulator
+/// or the sidecar-index builder. [seeLine] carries the line's absolute
+/// byte extents (newline excluded; a final unterminated line ends at
+/// EOF) — only the index builder consumes them.
+abstract interface class _LineSink {
+  void seeLine(String line, int start, int end);
+
+  bool get stopped;
+
+  void checkDeadline();
 }
 
 /// Streams one session segment, feeding every decoded record to
@@ -983,7 +1126,7 @@ Future<void> _scanWholeFile(
   final read = await fs.readTextLines(path);
   if (read.isErr) return;
   for (final line in read.valueOrNull ?? const <String>[]) {
-    accumulator.seeLine(line);
+    accumulator.seeLine(line, 0, 0);
     if (accumulator.stopped) return;
     accumulator.checkDeadline();
   }
@@ -1005,75 +1148,487 @@ Future<void> _scanRanged(
   if (info.isErr) return;
   final meta = info.valueOrNull;
   if (meta == null || meta.kind != FileKind.file) return;
-  await _scanFileBlocks(ranged, path, accumulator, blockBytes, meta.size);
+  // The raw scan ignores the EOF flag: a failed block read leaves a
+  // partial scan (the accumulator's stop state decides the outcome),
+  // exactly the pre-#2508 behavior.
+  await _streamSegmentLines(
+    ranged,
+    path,
+    0,
+    meta.size,
+    accumulator,
+    blockBytes,
+  );
 }
 
-/// The bounded block stream: whole lines go to the accumulator as they
-/// complete; a partial tail carries into the next block (or drains once
-/// at EOF).
-Future<void> _scanFileBlocks(
+/// The bounded block stream from byte [start] to [size]: whole lines go
+/// to [sink] as they complete; a partial tail carries into the next
+/// block (or drains once at EOF). Returns true when the stream reached
+/// EOF (the sink saw every byte); false on a failed block read or a
+/// sink stop — the caller cannot claim coverage then. Shared by the raw
+/// scan and the index build (issue #2508) — one line-seam behavior, two
+/// sinks.
+Future<bool> _streamSegmentLines(
   RangedReadFileSystem fs,
   String path,
-  _ScanAccumulator accumulator,
-  int blockBytes,
+  int start,
   int size,
+  _LineSink sink,
+  int blockBytes,
 ) async {
-  var offset = 0;
+  var offset = start;
   // Partial line carried as raw BYTES (the session_chunk_reader
   // technique): a UTF-8 multibyte sequence split at a block boundary
   // stays intact because lines are decoded only once they are complete.
   var carry = <int>[];
+  var carryStart = start;
   while (offset < size) {
     final end = (offset + blockBytes).clamp(0, size);
     final read = await fs.readRange(path, offset, end);
     final Uint8List? block = read.valueOrNull;
-    if (block == null) return;
+    if (block == null) return false;
+    final result = _scanBlock(sink, block, carry, carryStart, offset);
+    carry = result.carry;
+    carryStart = result.carryStart;
     offset = end;
-    carry = _scanBlock(accumulator, block, carry);
-    accumulator.checkDeadline();
-    if (accumulator.stopped) return;
+    sink.checkDeadline();
+    if (sink.stopped) return false;
   }
   if (carry.isNotEmpty) {
-    accumulator.seeLine(json_conv.utf8.decode(carry, allowMalformed: true));
+    sink.seeLine(
+      json_conv.utf8.decode(carry, allowMalformed: true),
+      carryStart,
+      size,
+    );
   }
+  return true;
 }
 
 /// Feeds every complete line in [block] (splicing a carried partial
-/// from the previous block) and returns the bytes after the last
-/// newline — the next block's carry. An empty return means the
-/// accumulator stopped: the scan ends without draining the tail.
-List<int> _scanBlock(
-  _ScanAccumulator accumulator,
+/// from the previous block whose bytes begin at [carryStart]; [block]
+/// itself starts at [blockStart]) and returns the surviving carry plus
+/// its absolute start. An empty carry with `stopped` means the sink
+/// ended the scan: it ends without draining the tail.
+({List<int> carry, int carryStart}) _scanBlock(
+  _LineSink sink,
   List<int> block,
   List<int> carry,
+  int carryStart,
+  int blockStart,
 ) {
   var start = 0;
+  var lineStart = carry.isNotEmpty ? carryStart : blockStart;
   for (;;) {
     final nl = block.indexOf(0x0A, start);
     if (nl < 0) break;
+    final lineEnd = blockStart + nl;
     if (carry.isNotEmpty) {
       carry.addAll(block.sublist(start, nl));
-      accumulator.seeLine(json_conv.utf8.decode(carry, allowMalformed: true));
+      sink.seeLine(
+        json_conv.utf8.decode(carry, allowMalformed: true),
+        lineStart,
+        lineEnd,
+      );
       carry = <int>[];
     } else {
-      accumulator.seeLine(
+      sink.seeLine(
         json_conv.utf8.decode(block.sublist(start, nl), allowMalformed: true),
+        lineStart,
+        lineEnd,
       );
     }
-    if (accumulator.stopped) return const <int>[];
+    if (sink.stopped) return (carry: const <int>[], carryStart: lineEnd + 1);
     start = nl + 1;
+    lineStart = blockStart + start;
   }
   if (start < block.length) carry.addAll(block.sublist(start));
-  return carry;
+  return (carry: carry, carryStart: lineStart);
+}
+
+/// Builds sidecar-index entries while a segment streams by (issue
+/// #2508). Decodable TERMINATED records become [SessionSearchIndexEntry]
+/// rows; a NON-decodable line still advances [end] — settled bytes are
+/// never rescanned, and the line stays as invisible to the index as it
+/// is to the raw scan. A final unterminated line NEVER advances [end]
+/// and never enters [entries] — its bytes are not settled, so a later
+/// append that merges or completes them must re-derive the region. A
+/// decodable unterminated record is remembered as [tailEntry]: the raw
+/// scan still finds such a record (it drains the final partial line at
+/// EOF), so the walk must serve it too — from the header, never as a
+/// settled row that a warm re-derivation would duplicate. A budget stop
+/// leaves the sink partial — the covered prefix is persisted and the
+/// next search resumes the build.
+final class _IndexBuildSink implements _LineSink {
+  _IndexBuildSink({
+    this.deadline,
+    required int segmentSize,
+    required int end,
+    List<SessionSearchIndexEntry> seedEntries = const [],
+    // A private NAMED initializing formal is not part of the parameter
+    // list, so the lint is suppressed at the parameter list instead
+    // (the same shape as _ScanAccumulator's census seed).
+    // ignore: prefer_initializing_formals
+  }) : _segmentSize = segmentSize,
+       _settled = end,
+       entries = [...seedEntries];
+
+  final DateTime? deadline;
+  final int _segmentSize;
+
+  /// The entries built so far (seeded with the prefix a previous build
+  /// covered, when resuming).
+  final List<SessionSearchIndexEntry> entries;
+
+  /// The segment's decodable-but-unterminated final line, when the scan
+  /// saw one. Only the LAST line can be unterminated, so at most one.
+  SessionSearchIndexEntry? tailEntry;
+
+  /// The byte position the build has settled (a line boundary, or EOF).
+  int _settled;
+
+  int get end => _settled;
+  var _stopped = false;
+
+  @override
+  bool get stopped => _stopped;
+
+  @override
+  void checkDeadline() {
+    if (!_stopped && deadline != null && DateTime.now().isAfter(deadline!)) {
+      _stopped = true;
+    }
+  }
+
+  @override
+  void seeLine(String line, int start, int end) {
+    if (_stopped) return;
+    // Settle through the newline when the line is complete; an
+    // unterminated tail line (a crash between the content flush and the
+    // newline flush) stays UNSETTLED and OUT of [entries] — its bytes
+    // are not covered, so a later append that merges or completes them
+    // re-derives the region from the settled position (a settled entry
+    // here would duplicate on every tail extension).
+    final unterminated = end >= _segmentSize;
+    if (!unterminated) _settled = end + 1;
+    if (line.isEmpty) return;
+    final decoded = _decodeIndexedRecord(line);
+    if (decoded == null) return;
+    final entry = _indexedEntryOf(
+      decoded.record,
+      timestampIso: decoded.timestampIso,
+      start: start,
+      end: end,
+    );
+    if (unterminated) {
+      tailEntry = entry;
+    } else {
+      entries.add(entry);
+    }
+  }
+
+  /// Decodes one segment line into the record plus its RAW persisted
+  /// timestamp string (kept verbatim — the strict/degraded timestamp
+  /// decode re-runs on the walk side). Null for a torn / foreign /
+  /// unknown-shape line — invisible to the index exactly as it is to the
+  /// raw scan.
+  static ({SessionRecord record, String timestampIso})? _decodeIndexedRecord(
+    String line,
+  ) {
+    final Object? json;
+    try {
+      json = json_conv.jsonDecode(line);
+    } on Object {
+      return null;
+    }
+    if (json is! Map) return null;
+    final timestampIso = json['timestamp'];
+    final SessionRecord record;
+    try {
+      record = SessionRecord.fromJson(json.cast<String, dynamic>());
+    } on Object {
+      return null; // unknown/future record shape (E6) — skip.
+    }
+    if (timestampIso is! String || timestampIso.isEmpty) return null;
+    return (record: record, timestampIso: timestampIso);
+  }
+
+  /// Builds the index entry for one decoded record: the bounded
+  /// searchable-text prefix plus the per-kind structural bits.
+  SessionSearchIndexEntry _indexedEntryOf(
+    SessionRecord record, {
+    required String timestampIso,
+    required int start,
+    required int end,
+  }) {
+    final (textPrefix, textComplete) = _textPrefixOf(record);
+    final (
+      hiddenIdCount,
+      checkpointFirstId,
+      checkpointLastId,
+      checkpointCoversCount,
+      leafTarget,
+    ) = _structuralBitsOf(
+      record,
+    );
+    return SessionSearchIndexEntry(
+      offset: start,
+      length: end - start,
+      id: record.id,
+      parentId: record.parentId,
+      timestampIso: timestampIso,
+      kind: record.type,
+      textPrefix: textPrefix,
+      textComplete: textComplete,
+      hiddenIdCount: hiddenIdCount,
+      checkpointFirstId: checkpointFirstId,
+      checkpointLastId: checkpointLastId,
+      checkpointCoversCount: checkpointCoversCount,
+      leafTarget: leafTarget,
+    );
+  }
+
+  /// The bounded verbatim prefix of the record's searchable text plus
+  /// whether the prefix IS the whole text. Never splits a surrogate pair
+  /// at the cut — a mismatched prefix would still match correctly, but
+  /// the prefix stays whole anyway.
+  static (String, bool) _textPrefixOf(SessionRecord record) {
+    final text = sessionSearchText(record);
+    final complete = text.length <= sessionSearchIndexPrefixChars;
+    if (complete) return (text, true);
+    var prefix = text.substring(0, sessionSearchIndexPrefixChars);
+    if (prefix.isNotEmpty) {
+      final last = prefix.codeUnitAt(prefix.length - 1);
+      if (last >= 0xD800 && last <= 0xDBFF) {
+        prefix = prefix.substring(0, prefix.length - 1);
+      }
+    }
+    return (prefix, false);
+  }
+
+  /// The per-kind structural bits the map fold and the tree walk read:
+  /// `(hiddenIdCount, checkpointFirst, checkpointLast, coversCount,
+  /// leafTarget)` — all defaults for every other kind.
+  static (int, String?, String?, int, String?) _structuralBitsOf(
+    SessionRecord record,
+  ) {
+    switch (record) {
+      case HiddenRangeRecord(:final recordIds):
+        return (recordIds.length, null, null, 0, null);
+      case CompactCheckpointRecord(
+        :final firstRecordId,
+        :final lastRecordId,
+        :final coversRecordIds,
+      ):
+        return (0, firstRecordId, lastRecordId, coversRecordIds.length, null);
+      case LeafRecord(:final targetId?):
+        return (0, null, null, 0, targetId.isNotEmpty ? targetId : null);
+      default:
+        return (0, null, null, 0, null);
+    }
+  }
+}
+
+/// One segment's freshly loaded (or tail-extended) index plus its path —
+/// the indexed walk's unit. [tailEntry] rides AFTER [entries]: the
+/// segment's decodable-but-unterminated final line.
+final class _IndexedSegment {
+  _IndexedSegment(this.path, this.entries, this.tailEntry);
+
+  final String path;
+  final List<SessionSearchIndexEntry> entries;
+  final SessionSearchIndexEntry? tailEntry;
+
+  /// Every record the segment holds, in file order.
+  List<SessionSearchIndexEntry> get allEntries => [...entries, ?tailEntry];
+}
+
+/// Loads (building or tail-extending as needed) a sidecar index for
+/// EVERY segment; null when any segment cannot be fully indexed within
+/// [deadline] — the caller then falls back to the full decode scan
+/// (fail-open; a budget-stopped build persists its covered prefix and
+/// the next search resumes it).
+///
+/// Warm vs extend vs rebuild, all keyed on the segment's own stat pair
+/// (the listing index's fingerprint pattern): an index whose recorded
+/// size+mtime match the segment is served as-is — ZERO segment bytes;
+/// a grown segment (recorded size < current) extends from `end`, the
+/// stale unterminated-tail entry (whose bytes the append may have
+/// merged or completed) is re-derived, never trusted; a shrunk segment
+/// (truncate, rewrite, rotation reseed) or a same-size mtime drift
+/// rebuilds from zero.
+Future<List<_IndexedSegment>?> _loadSegmentIndexes(
+  FileSystem fs,
+  RangedReadFileSystem ranged,
+  List<String> segments,
+  DateTime deadline,
+  int blockBytes,
+) async {
+  const store = SessionSearchIndexStore();
+  final loaded = <_IndexedSegment>[];
+  for (final segment in segments) {
+    final loadedSegment = await _loadSegmentIndex(
+      fs,
+      ranged,
+      store,
+      segment,
+      deadline,
+      blockBytes,
+    );
+    if (loadedSegment == null) return null;
+    loaded.add(loadedSegment);
+  }
+  return loaded;
+}
+
+/// Whether [existing] fingerprint-matches [meta] (size+mtime equal and
+/// coverage within the segment) — the zero-read serve path.
+bool _indexWarm(SessionSearchIndexFile? existing, FileInfo meta) =>
+    existing != null &&
+    existing.end <= existing.size &&
+    existing.size == meta.size &&
+    existing.mtimeMs == meta.mtimeMs;
+
+/// Whether [existing]'s covered prefix can seed a tail extension of
+/// [meta] (a grown segment, or a matching fingerprint at equal size —
+/// the mtime-drift rebuild falls out of the false arm).
+bool _indexExtendable(SessionSearchIndexFile? existing, FileInfo meta) =>
+    existing != null &&
+    existing.end <= meta.size &&
+    existing.size <= meta.size &&
+    (existing.end < meta.size || existing.mtimeMs == meta.mtimeMs);
+
+/// Loads ONE segment's index: warm serve (zero segment bytes), tail
+/// extension from the covered prefix, or a full rebuild; persists the
+/// result so the next search pays only the new tail. Null when the
+/// segment cannot be indexed within [deadline] (budget spent mid-build
+/// or a failed block read — coverage unproven) — the caller falls back
+/// to the raw scan.
+Future<_IndexedSegment?> _loadSegmentIndex(
+  FileSystem fs,
+  RangedReadFileSystem ranged,
+  SessionSearchIndexStore store,
+  String segment,
+  DateTime deadline,
+  int blockBytes,
+) async {
+  final info = await fs.fileInfo(segment);
+  if (info.isErr) return null;
+  final meta = info.valueOrNull;
+  if (meta == null || meta.kind != FileKind.file) return null;
+  final existing = await store.read(fs, segment);
+  // The explicit null conjunct gives the flow analysis the promotion the
+  // helper call alone cannot.
+  if (existing != null && _indexWarm(existing, meta)) {
+    return _IndexedSegment(segment, existing.entries, existing.tailEntry);
+  }
+  final extendable = existing != null && _indexExtendable(existing, meta);
+  final startEnd = extendable ? existing.end : 0;
+  final sink = _IndexBuildSink(
+    deadline: deadline,
+    segmentSize: meta.size,
+    end: startEnd,
+    seedEntries: extendable ? existing.entries : const [],
+  );
+  final reachedEof = await _streamSegmentLines(
+    ranged,
+    segment,
+    startEnd,
+    meta.size,
+    sink,
+    blockBytes,
+  );
+  // Persist the covered prefix — complete or partial — so the next
+  // search pays only the new tail. A write failure is cache-only.
+  await store.write(
+    fs,
+    segment,
+    SessionSearchIndexFile(
+      end: sink.end,
+      size: meta.size,
+      mtimeMs: meta.mtimeMs,
+      entries: sink.entries,
+      tailEntry: sink.tailEntry,
+    ),
+  );
+  if (sink.stopped) return null; // budget spent mid-build — raw fallback.
+  if (!reachedEof) return null; // a failed block read — coverage unproven.
+  return _IndexedSegment(segment, sink.entries, sink.tailEntry);
+}
+
+/// Resolves the walk item for one index entry: the cheap index view
+/// whenever the stored prefix settles match AND preview exactly, else a
+/// byte-offset read of the record itself (the verification path — the
+/// index can then never change hit semantics, only skip byte reads).
+/// Returns null when the verification read fails: the caller aborts the
+/// indexed walk and the query falls back to the raw scan (fail-open —
+/// substituting the index view here would silently DROP a hit the raw
+/// scan would deliver, or confirm one the bytes contradict).
+Future<_SearchItem?> _walkItem(
+  RangedReadFileSystem ranged,
+  String segmentPath,
+  SessionSearchIndexEntry entry,
+  SessionSearchQuery query,
+  RegExp? pattern,
+) async {
+  final base = _IndexItem(entry);
+  if (pattern == null || entry.textComplete) return base;
+  if (!_passesFilters(base, query)) return base;
+  // A prefix match confirms the hit (the prefix is part of the capped
+  // text); the preview renders exactly from the prefix only when the
+  // clip has provably bitten on BOTH sides — the flattened prefix is
+  // STRICTLY longer than the preview cap, so prefix and full text render
+  // the same `159 chars + '…'`. Exactly-at-cap is ambiguous (the prefix
+  // would render un-clipped while the longer full text clips) and falls
+  // through to the byte-offset verification. Anything else is
+  // inconclusive — resolve against the record's own bytes.
+  final prefixMatch = _matches(base, pattern);
+  final previewExact =
+      entry.textPrefix.replaceAll('\n', ' ').trim().length >
+      sessionSearchPreviewChars;
+  if (prefixMatch && previewExact) return base;
+  final record = await _decodeRecordAt(ranged, segmentPath, entry);
+  return record == null ? null : _RecordItem(record);
+}
+
+/// The verification read: the record's own line by byte offset.
+Future<SessionRecord?> _decodeRecordAt(
+  RangedReadFileSystem ranged,
+  String segmentPath,
+  SessionSearchIndexEntry entry,
+) async {
+  try {
+    final read = await ranged.readRange(
+      segmentPath,
+      entry.offset,
+      entry.offset + entry.length,
+    );
+    final Uint8List? bytes = read.valueOrNull;
+    if (bytes == null) return null;
+    final json = json_conv.jsonDecode(
+      json_conv.utf8.decode(bytes, allowMalformed: true),
+    );
+    if (json is! Map) return null;
+    return SessionRecord.fromJson(json.cast<String, dynamic>());
+  } on Object {
+    return null;
+  }
 }
 
 /// Searches a whole session file chain — the production path behind the
-/// `session_search` tool. Streams every segment (rotations included, per
-/// `listSessionSegmentPaths`) under the query's continuation token and a
-/// wall-clock [timeBudget] (E4/E5); never loads the file into memory.
-/// Map mode and branch scope pay one extra read-only census pass first
-/// (structure only — see [searchRecords]): the real pass then keeps its
-/// ordinal table bounded and caps true branch hits with full knowledge.
+/// `session_search` tool. When every segment (rotations included, per
+/// `listSessionSegmentPaths`) carries a valid sidecar index the walk
+/// reads record metadata + text prefixes and touches segment bytes only
+/// for inconclusive match/preview verification (issue #2508); the index
+/// itself is built or tail-extended by one decode pass, persisted, and
+/// resumed incrementally across calls. Otherwise — no index yet, a
+/// budget-stopped build, or a file system without ranged reads — the
+/// scan streams every segment's content in blocks under the query's
+/// continuation token and a wall-clock [timeBudget] (E4/E5); never
+/// loads the file into memory. Both paths share one accumulator, so
+/// hits, ordering and continuation tokens are identical. Map mode and
+/// branch scope pay one extra cheap census pass first (structure only —
+/// see [searchRecords]): the real pass then keeps its ordinal table
+/// bounded and caps true branch hits with full knowledge.
 Future<SessionSearchOutcome> searchSessionFile(
   FileSystem fs,
   String sessionPath,
@@ -1083,6 +1638,22 @@ Future<SessionSearchOutcome> searchSessionFile(
 }) async {
   final deadline = DateTime.now().add(timeBudget);
   final segments = await listSessionSegmentPaths(fs, sessionPath);
+  if (fs case final RangedReadFileSystem ranged) {
+    final indexed = await _loadSegmentIndexes(
+      fs,
+      ranged,
+      segments,
+      deadline,
+      blockBytes,
+    );
+    if (indexed != null) {
+      final outcome = await _searchIndexed(ranged, indexed, query, deadline);
+      if (outcome != null) return outcome;
+      // A verification read failed mid-walk: fail open to the raw scan
+      // (the worst case is today's full decode scan, never a dropped
+      // hit) — the deadline carries over, matching a budget stop.
+    }
+  }
   final needsCensus =
       query.mode == SessionSearchMode.map ||
       (query.mode == SessionSearchMode.search &&
@@ -1113,4 +1684,70 @@ Future<SessionSearchOutcome> searchSessionFile(
     if (accumulator.stopped) break;
   }
   return accumulator.finish();
+}
+
+/// The indexed walk over fully-loaded segment indexes (issue #2508): the
+/// same census + accumulate shape as [searchRecords], fed index items —
+/// with the byte-offset verification resolving any match or preview the
+/// bounded text prefix cannot settle. Hits, ordering, continuation
+/// tokens and the map fold are produced by the SAME accumulator as the
+/// raw scan, so the outcomes are identical by construction. Returns
+/// null when a verification read fails mid-walk — the caller falls back
+/// to the raw scan for the whole query (fail-open).
+Future<SessionSearchOutcome?> _searchIndexed(
+  RangedReadFileSystem ranged,
+  List<_IndexedSegment> segments,
+  SessionSearchQuery query,
+  DateTime deadline,
+) async {
+  final seeds = _needsCensus(query) ? _indexedCensus(segments, query) : null;
+  final accumulator = _ScanAccumulator(
+    query,
+    deadline: deadline,
+    ordinalWanted: seeds?.ordinalWanted ?? const <String>{},
+    branchIds: seeds?.branchIds ?? const <String>{},
+  );
+  final pattern = accumulator._pattern;
+  outer:
+  for (final segment in segments) {
+    for (final entry in segment.allEntries) {
+      final item = await _walkItem(ranged, segment.path, entry, query, pattern);
+      if (item == null) return null; // verification failed — raw fallback.
+      accumulator.seeItem(item);
+      if (accumulator.stopped) break outer;
+      accumulator.checkDeadline();
+      if (accumulator.stopped) break outer;
+    }
+  }
+  return accumulator.finish();
+}
+
+/// Whether the query's mode/scope needs the cheap structure-only census
+/// before the real walk (map mode needs the ordinal seeds, branch scope
+/// the final active branch).
+bool _needsCensus(SessionSearchQuery query) =>
+    query.mode == SessionSearchMode.map ||
+    (query.mode == SessionSearchMode.search &&
+        query.scope == SessionSearchScope.branch);
+
+/// The census seeds over the indexed entries: the ids whose ordinals the
+/// checkpoint depth fold needs, and the archive's FINAL active branch
+/// (tip-to-root of the true active leaf) — identical data to the raw
+/// scan's census pass, read from the index instead of the bytes.
+({Set<String> ordinalWanted, Set<String> branchIds}) _indexedCensus(
+  List<_IndexedSegment> segments,
+  SessionSearchQuery query,
+) {
+  final census = _ScanAccumulator(query, censusOnly: true);
+  for (final segment in segments) {
+    for (final entry in segment.allEntries) {
+      census.seeItem(_IndexItem(entry));
+      if (census.stopped) break;
+    }
+    if (census.stopped) break;
+  }
+  return (
+    ordinalWanted: census._ordinalWanted,
+    branchIds: census._walkChain(census._activeLeaf),
+  );
 }
