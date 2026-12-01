@@ -1,10 +1,20 @@
-part of 'agent_cli.dart';
-
 // The `/cube` command family (fa_cube Phase 1): line-mode status and live
-// management of the session's sandbox profile over [_cubeEnv]. Output is
+// management of the session's sandbox profile over [cubeEnv]. Output is
 // plain `io.writeln` lines, styled like the other info commands — no TUI
 // picker. The settings-hub Cube sandbox flow shares the resolve/apply/
 // deactivate helpers below so the switch logic lives in one place.
+//
+// A facade library importing `agent_cli.dart`, so the extension reaches
+// the class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../cube/cube.dart';
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+
+import 'agent_cli.dart';
 
 /// Usage line printed for an unknown `/cube` subcommand.
 const String _cubeUsage =
@@ -55,7 +65,7 @@ extension CubeCommands on AgentCli {
   /// The bare `/cube` branch: the active profile's identity, backend,
   /// policy summary and cache — or the disabled note.
   void _printCubeStatus() {
-    final spec = _cubeEnv.activeSpec;
+    final spec = cubeEnv.activeSpec;
     if (spec == null) {
       io.writeln('cube: disabled (full host access)');
       io.writeln('  network gate: $_networkGateStatus');
@@ -88,16 +98,16 @@ extension CubeCommands on AgentCli {
   /// The `network gate:` status value (issue #682): `on` under an active
   /// cube, `off` in passthrough (allow-all), `n/a` when this host runs
   /// the web tools without a gate.
-  String get _networkGateStatus => _webNetworkGate == null
+  String get _networkGateStatus => webNetworkGate == null
       ? 'n/a'
-      : _cubeEnv.activeSpec == null
+      : cubeEnv.activeSpec == null
       ? 'off'
       : 'on';
 
   /// `/cube list` — the cube manifests available for this project plus the
   /// built-in security-level presets.
   Future<void> _cubeList() async {
-    final dir = '${_env.cwd}/.fah/cubes';
+    final dir = '${env.cwd}/.fah/cubes';
     final names = await _projectCubeNames();
     if (names == null) {
       io.writeln('cube: no cubes directory ($dir)');
@@ -148,7 +158,7 @@ extension CubeCommands on AgentCli {
 
   /// `/cube off` — leave sandbox mode; every operation forwards untouched.
   void _cubeOff() {
-    if (_cubeEnv.activeSpec == null) {
+    if (cubeEnv.activeSpec == null) {
       io.writeln('cube: already off (full host access)');
       return;
     }
@@ -159,7 +169,7 @@ extension CubeCommands on AgentCli {
   /// `/cube reload` — re-resolve the remembered source (boot flag/config or
   /// the last `/cube use`) and enforce it again.
   Future<void> _cubeReload() async {
-    final source = _cubeSource;
+    final source = cubeSource;
     if (source == null) {
       io.writeln('cube: no source to reload (use /cube use <name-or-path>)');
       return;
@@ -169,7 +179,7 @@ extension CubeCommands on AgentCli {
     // A remembered `/cube use --allow-degrade` re-applies loudly (it is
     // meaningless — and therefore dropped — for policy-backend specs).
     final degrade =
-        _cubeUseAllowDegrade && resolved.backend == CubeBackendMode.kernel;
+        cubeUseAllowDegrade && resolved.backend == CubeBackendMode.kernel;
     await _activateCube(
       degrade ? resolved.withAllowDegrade() : resolved,
       source,
@@ -222,8 +232,8 @@ extension CubeCommands on AgentCli {
       io.writeln(error.message);
       return;
     }
-    final path = '${_env.cwd}/.fah/cubes/${template.id}.yaml';
-    final write = await _env.writeFile(path, yaml);
+    final path = '${env.cwd}/.fah/cubes/${template.id}.yaml';
+    final write = await env.writeFile(path, yaml);
     if (write is Err) {
       io.writeln('cube: cannot write $path');
       return;
@@ -255,12 +265,12 @@ extension CubeCommands on AgentCli {
 
   /// `/cube cache status` — key, root and policy of the active cube's cache.
   void _printCubeCacheStatus() {
-    final spec = _cubeEnv.activeSpec;
+    final spec = cubeEnv.activeSpec;
     if (spec == null) {
       io.writeln('cube: no cube active');
       return;
     }
-    final manager = CubeCacheManager(_cubeEnv, spec);
+    final manager = CubeCacheManager(cubeEnv, spec);
     io.writeln('cube cache key: ${manager.cacheKey}');
     io.writeln('  root: ${manager.cacheRoot}');
     io.writeln('  ${_cubeCacheLine(spec)}');
@@ -268,12 +278,12 @@ extension CubeCommands on AgentCli {
 
   /// `/cube cache clear` — drop the active cube's cache entry.
   Future<void> _cubeCacheClear() async {
-    final spec = _cubeEnv.activeSpec;
+    final spec = cubeEnv.activeSpec;
     if (spec == null) {
       io.writeln('cube: no cube active');
       return;
     }
-    final manager = CubeCacheManager(_cubeEnv, spec);
+    final manager = CubeCacheManager(cubeEnv, spec);
     await manager.clear();
     io.writeln('cube cache cleared (${manager.cacheRoot})');
   }
@@ -281,7 +291,7 @@ extension CubeCommands on AgentCli {
   /// Best-effort cache restore: one warning line on failure, never a crash.
   Future<void> _cubeRestoreQuietly(CubeSpec spec) async {
     try {
-      await CubeCacheManager(_cubeEnv, spec).restoreIfNeeded();
+      await CubeCacheManager(cubeEnv, spec).restoreIfNeeded();
     } on Object catch (error) {
       io.writeln('cube: cache restore failed: $error');
     }
@@ -290,7 +300,7 @@ extension CubeCommands on AgentCli {
   /// One-line cache summary: content key plus enabled/restore/ttl.
   String _cubeCacheLine(CubeSpec spec) {
     final ttl = spec.cache.ttl;
-    return 'key ${CubeCacheManager(_cubeEnv, spec).cacheKey}, '
+    return 'key ${CubeCacheManager(cubeEnv, spec).cacheKey}, '
         '${spec.cache.enabled ? 'enabled' : 'disabled'}, '
         'restore ${spec.cache.restore ? 'on' : 'off'}'
         '${ttl == null ? '' : ', ttl ${ttl.inSeconds}s'}';
@@ -300,7 +310,7 @@ extension CubeCommands on AgentCli {
   /// directory is missing, empty when it holds no manifests — shared by
   /// `/cube list` and the settings-hub Cube sandbox flow.
   Future<List<String>?> _projectCubeNames() async {
-    final listing = await _env.listDir('${_env.cwd}/.fah/cubes');
+    final listing = await env.listDir('${env.cwd}/.fah/cubes');
     switch (listing) {
       case Err():
         return null;
@@ -321,7 +331,7 @@ extension CubeCommands on AgentCli {
     try {
       final isPath = target.contains('/');
       return await CubeResolver.resolve(
-        env: _env,
+        env: env,
         path: isPath ? target : null,
         name: isPath ? null : target,
         homeDir: config.homeDir,
@@ -343,16 +353,16 @@ extension CubeCommands on AgentCli {
     String source, {
     bool allowDegrade = false,
   }) async {
-    _cubeEnv.updateSpec(spec);
-    _cubeSource = source;
-    _cubeUseAllowDegrade = allowDegrade;
+    cubeEnv.updateSpec(spec);
+    cubeSource = source;
+    cubeUseAllowDegrade = allowDegrade;
     await _cubeRestoreQuietly(spec);
   }
 
   /// Leaves sandbox mode: every operation forwards untouched — shared by
   /// `/cube off` and the settings-hub Cube sandbox flow.
   void _deactivateCube() {
-    _cubeEnv.clearSpec();
+    cubeEnv.clearSpec();
   }
 
   /// The current sandbox state as a short label: the active cube name or
@@ -360,7 +370,7 @@ extension CubeCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   String cubeStatusLabel() {
-    final spec = _cubeEnv.activeSpec;
+    final spec = cubeEnv.activeSpec;
     return spec == null ? 'disabled (full host access)' : spec.name;
   }
 
@@ -388,7 +398,7 @@ extension CubeCommands on AgentCli {
   /// key is the relative path the default saves, the label the file stem),
   /// the built-in security-level presets, and the custom-path escape.
   Future<List<(String, String, String)>> _cubeSandboxOptions() async {
-    final active = _cubeEnv.activeSpec?.name;
+    final active = cubeEnv.activeSpec?.name;
     final names = await _projectCubeNames();
     return [
       (
@@ -442,7 +452,7 @@ extension CubeCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> cubeBootRestore() async {
-    final bootSpec = _cubeEnv.activeSpec;
+    final bootSpec = cubeEnv.activeSpec;
     if (bootSpec != null) await _cubeRestoreQuietly(bootSpec);
   }
 
@@ -450,10 +460,10 @@ extension CubeCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> cubeCacheSaveQuietly() async {
-    final exitSpec = _cubeEnv.activeSpec;
+    final exitSpec = cubeEnv.activeSpec;
     if (exitSpec != null) {
       try {
-        await CubeCacheManager(_cubeEnv, exitSpec).save();
+        await CubeCacheManager(cubeEnv, exitSpec).save();
       } on Object catch (error) {
         io.writeln('cube: cache save failed: $error');
       }

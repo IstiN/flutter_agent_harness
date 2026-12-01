@@ -1,5 +1,3 @@
-part of 'agent_cli.dart';
-
 /// `fa wire-serve` boot (issue #1103): heads the agent stack WITHOUT any
 /// REPL/TUI and hands a pure [WireServeServer] to the transport loop in
 /// [serve] (NDJSON-stdio or loopback WebSocket — both live in `bin/`).
@@ -12,6 +10,21 @@ part of 'agent_cli.dart';
 /// the wire protocol: the silent [CliIO] is non-interactive, so the
 /// constructor's null callbacks are REPLACED here — a host that cannot
 /// answer must never silently deny a critical-pattern call.
+///
+/// A facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+
+import 'dart:async';
+
+import '../tools/ask_tool.dart';
+import '../tools/request_secret_tool.dart';
+import '../wire/wire_serve.dart';
+
+import '../session/attach/session_lease.dart';
+
+import 'agent_cli.dart';
+import 'tui_theme.dart';
 extension WireServeBoot on AgentCli {
   /// Runs the wire-serve loop until [serve] completes (stdin EOF, SIGTERM
   /// handling, or a fatal transport error — the transport decides). An
@@ -60,19 +73,19 @@ extension WireServeBoot on AgentCli {
   /// Host-interaction over the wire (E1): the same three surfaces the
   /// TUI wires, driven by protocol frames instead of a terminal.
   void _wireHostInteraction(WireServeServer server) {
-    _approval.prompt = server.approvalPrompt;
-    _toolRegistry.unregister('ask');
-    _toolRegistry.register(askTool(callback: server.answerAsk));
-    _toolRegistry.unregister('request_secret');
-    _toolRegistry.register(requestSecretTool(callback: server.answerSecret));
-    _agent.state.tools = _toolRegistry.tools;
+    approval.prompt = server.approvalPrompt;
+    toolRegistry.unregister('ask');
+    toolRegistry.register(askTool(callback: server.answerAsk));
+    toolRegistry.unregister('request_secret');
+    toolRegistry.register(requestSecretTool(callback: server.answerSecret));
+    agent.state.tools = toolRegistry.tools;
   }
 
   /// Every agent event becomes a wire frame; unknown-to-v1 kinds ride
   /// the passthrough. The CLI's own listener stays attached but writes
   /// through the silent io — nothing TUI-shaped can reach the stream.
   void Function() _wirePump(WireServeServer server) =>
-      _agent.subscribe((event, cancelToken) => server.handleAgentEvent(event));
+      agent.subscribe((event, cancelToken) => server.handleAgentEvent(event));
 
   /// The boot sequence up to (and including) the ownership-lease gate:
   /// returns the live subscriptions the teardown needs, or null when a
@@ -80,11 +93,11 @@ extension WireServeBoot on AgentCli {
   /// second writer, it refuses with the banner, exit 3.
   Future<_WireServeRuntime?> _wireServeBoot(void Function() pumpSub) async {
     await cubeBootRestore();
-    _session = await initializeSession();
+    session = await initializeSession();
     notifyPluginSessionReady();
     // Restart honesty (issue #450) — after the session opens so the
     // gh-2413 owner filter knows which entries are this session's.
-    await _waiting.captureLostJobs();
+    await waiting.captureLostJobs();
     final claim = await claimSessionLeaseHeadless();
     switch (claim) {
       case HeadlessLeaseClaimAcquired():
@@ -110,16 +123,16 @@ extension WireServeBoot on AgentCli {
     // gh-1241: NO eager marker — a serve boot that never serves a turn
     // must leave the chain byte-untouched (same invariant as the REPL);
     // the segment opens lazily at the first wire-driven [runPrompt].
-    await _subagentManager.rehydrate();
+    await subagentManager.rehydrate();
     unawaited(AgentCliTools(this).rebuildToolAvailability());
     await acquirePowerAssertions();
     runPowerAssertionsStarted();
     await warmModelCacheQuietly();
     await maybeAutoCompact();
-    _headlessMode = true;
-    logDiagnostic('fa wire-serve boot sid=$logSid version=$_version');
+    headlessMode = true;
+    logDiagnostic('fa wire-serve boot sid=$logSid version=$version');
     final interruptSub = io.interrupts.listen((_) => _abortIfBusy());
-    final taskSub = _taskConfig.jobManager.completions.listen(
+    final taskSub = taskConfig.jobManager.completions.listen(
       onTaskJobCompleted,
     );
     hubEnsureEventSubs();
@@ -143,7 +156,7 @@ extension WireServeBoot on AgentCli {
   ) async {
     await server.shutdown();
     _abortIfBusy();
-    await _settled.timeout(const Duration(seconds: 10), onTimeout: () {});
+    await settled.timeout(const Duration(seconds: 10), onTimeout: () {});
     await afterRun();
     pumpSub();
     await teardownAfterRepl(
@@ -156,8 +169,8 @@ extension WireServeBoot on AgentCli {
   /// Aborts the in-flight run, if any (bounded settle happens outside).
   void _abortIfBusy() {
     if (isBusy) {
-      _abortRequested = true;
-      _agent.abort();
+      abortRequested = true;
+      agent.abort();
     }
   }
 }

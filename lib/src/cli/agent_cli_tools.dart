@@ -4,11 +4,42 @@
 /// Extracted from `agent_cli.dart` to keep the host under the 2800-line
 /// gate. Scope files are read through the (web-safe) [ExecutionEnv] like
 /// `/mcp reload` reads the mcp section.
-part of 'agent_cli.dart';
+///
+/// A facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../agent/agent_tool.dart';
+import '../context.dart';
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+import '../prompts/prompts.g.dart' show readSqliteSectionPrompt;
+import '../tools/availability.dart';
+import '../tools/builtin_tools.dart';
+import '../tools/decide_tool.dart';
+import '../tools/generate_image.dart';
+import '../tools/generate_video.dart';
+import '../tools/inspect_image.dart';
+import '../tools/load_modes.dart';
+import '../tools/media_slot_configs.dart';
+import '../tools/others_tool.dart';
+import '../types.dart';
+
+import 'agent_cli.dart';
+import 'pi_mode.dart';
+import 'slash_args.dart';
 
 /// Per-instance state of the tools wiring (extensions cannot add fields;
 /// [AgentCli] holds exactly this one object).
-final class _ToolsWiringState {
+/// Internal: shared across the agent_cli facade files.
+@internal
+final class ToolsWiringState {
   /// The live GLOBAL `tools:` scope: read once from
   /// `<homeDir>/.fah/config.yaml`, then owned by `/tools ... global`
   /// (the host persists it through `onToolsConfigChanged`).
@@ -110,7 +141,7 @@ extension AgentCliTools on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void onMcpChanged() {
-    _mcp.reRegister(_toolRegistry, _agent, applyPromptComposition);
+    mcp.reRegister(toolRegistry, agent, applyPromptComposition);
     // Re-apply the availability decision to the fresh MCP surface (a
     // no-op until the first rebuild produced a resolution).
     AgentCliTools(this).resyncMcpAvailability();
@@ -124,11 +155,11 @@ extension AgentCliTools on AgentCli {
 
   /// Groups the full static tool set by availability id, from the SAME
   /// instances the constructor registered. The boot hook stores this map
-  /// in `_toolGroupsById`; the sqlite variant swap replaces the `read`
+  /// in `toolGroupsById`; the sqlite variant swap replaces the `read`
   /// entry in place so the gate always re-registers the current variant.
   Map<String, List<AgentTool>> toolGroups() {
     final groups = <String, List<AgentTool>>{};
-    for (final tool in _toolRegistry.agentTools) {
+    for (final tool in toolRegistry.agentTools) {
       final id = _availabilityId(tool.name);
       if (id != null) groups.putIfAbsent(id, () => []).add(tool);
     }
@@ -169,7 +200,7 @@ extension AgentCliTools on AgentCli {
       'web_search': config.webSearchConfig != null
           ? on
           : const ToolCapability.absent('web search not wired'),
-      'mcp': _mcp.manager != null
+      'mcp': mcp.manager != null
           ? on
           : const ToolCapability.absent('no mcp: config'),
       'memory': on,
@@ -198,18 +229,18 @@ extension AgentCliTools on AgentCli {
         config.modelsConfig,
         'videoGeneration',
       ),
-      'decide': _agent.state.model.provider == 'openrouter'
+      'decide': agent.state.model.provider == 'openrouter'
           ? on
           : const ToolCapability.absent(
               'requires an OpenRouter main connection — switch with /model',
             ),
-      'inspect_image': _toolsWiring.resolvedVision != null
+      'inspect_image': toolsWiring.resolvedVision != null
           ? on
           : const ToolCapability.absent(
               'no vision model configured — set models.slots.vision '
               '(/settings → Media models → vision) or pass --vision-model',
             ),
-      'transcribe_audio': _readTranscribeAvailable()
+      'transcribe_audio': readTranscribeAvailable()
           ? on
           : const ToolCapability.absent(
               'no transcription endpoint configured — set '
@@ -221,7 +252,7 @@ extension AgentCliTools on AgentCli {
       // Disconnect hides both ids live with an actionable reason (AC5).
       'browser': browserCapability,
       'browser_eval': browserCapability,
-      'dap': (_toolGroupsById['dap']?.isNotEmpty ?? false)
+      'dap': (toolGroupsById['dap']?.isNotEmpty ?? false)
           ? on
           : const ToolCapability.absent('no hub configured'),
       // Office tools are office-host-bound (issue #327 AC5): the CLI never
@@ -235,12 +266,12 @@ extension AgentCliTools on AgentCli {
   /// The live global `tools:` scope for the host's persistence; null
   /// before the first availability rebuild.
   ToolsConfig? get globalTools =>
-      _toolsWiring.globalLoaded ? _toolsWiring.global : null;
+      toolsWiring.globalLoaded ? toolsWiring.global : null;
 
   /// Re-reads every scope, resolves availability, and re-applies it to the
   /// live registry/prompt/executor: safe to call at any time (idempotent).
   Future<void> rebuildToolAvailability() async {
-    final state = _toolsWiring;
+    final state = toolsWiring;
     await _reloadToolScopes(state);
     // gh-1984 (review thread 5): the media capabilities and registrations
     // follow the LIVE vision slot — refreshed from the read auto-route's
@@ -259,10 +290,10 @@ extension AgentCliTools on AgentCli {
     );
     _warnUnknownToolIds(resolution.unknownIds);
     _swapReadSqliteVariant(resolution);
-    _toolGate.apply(
+    toolGate.apply(
       resolution,
-      _toolRegistry,
-      _agent,
+      toolRegistry,
+      agent,
       rebuildPrompt: applyPromptComposition,
     );
     // After apply: the stub's register/unregister must land in
@@ -273,7 +304,7 @@ extension AgentCliTools on AgentCli {
 
   /// Re-reads the global (once), project, and session `tools:` scopes
   /// into the wiring state (a broken file keeps the last good scope).
-  Future<void> _reloadToolScopes(_ToolsWiringState state) async {
+  Future<void> _reloadToolScopes(ToolsWiringState state) async {
     if (!state.globalLoaded) {
       state.globalLoaded = true;
       final home = config.homeDir;
@@ -286,7 +317,7 @@ extension AgentCliTools on AgentCli {
             );
     }
     state.project = await _readScopeKeepingLastGood(
-      '${_env.cwd}/.fah/config.yaml',
+      '${env.cwd}/.fah/config.yaml',
       state.project,
       'project',
     );
@@ -300,24 +331,24 @@ extension AgentCliTools on AgentCli {
   /// id-level essential sets. Enabled MCP families demote under either
   /// form (they carry the heaviest schemas).
   Set<String>? _resolutionEssentialIds() =>
-      _liveLoadMode == AgentLoadMode.defaultMode
+      liveLoadMode == AgentLoadMode.defaultMode
       ? null
-      : essentialToolIdsByLoadMode[_liveLoadMode];
+      : essentialToolIdsByLoadMode[liveLoadMode];
 
   Set<String>? _resolutionEssentialNames() =>
-      _liveLoadMode == AgentLoadMode.defaultMode
+      liveLoadMode == AgentLoadMode.defaultMode
       ? essentialToolNamesByLoadMode[AgentLoadMode.defaultMode]
       : null;
 
   Set<String> _resolutionConditionalNames() =>
-      _liveLoadMode == AgentLoadMode.defaultMode
+      liveLoadMode == AgentLoadMode.defaultMode
       ? conditionalCapabilityToolNames
       : const {};
 
   /// The manager's connected MCP servers (they demote like everyone
   /// else; servers no scope declares are enabled by default).
   List<String> _liveMcpServerIds() => [
-    for (final server in _mcp.manager?.toolsByServer.keys ?? const <String>[])
+    for (final server in mcp.manager?.toolsByServer.keys ?? const <String>[])
       server,
   ];
 
@@ -326,7 +357,7 @@ extension AgentCliTools on AgentCli {
   /// #679: deepest scope wins per key, so the pi override turns every
   /// non-benchmark tool off and `--tools`/`FA_TOOLS`/config cannot widen
   /// a benchmark run).
-  List<(ToolScope, ToolsConfig)> _resolutionScopes(_ToolsWiringState state) => [
+  List<(ToolScope, ToolsConfig)> _resolutionScopes(ToolsWiringState state) => [
     for (final scope in toolScopeStack)
       (
         scope,
@@ -358,13 +389,13 @@ extension AgentCliTools on AgentCli {
     // The gate's tombstone pointer follows the live mode too (issue #680
     // review): only a registered discovery surface may be named in the
     // deferred tombstone.
-    _toolGate.discoveryEnabled =
-        discoveryEnabledByLoadMode[_liveLoadMode] == true;
-    if (!_toolGate.discoveryEnabled ||
-        _toolGate.discoverableToolNames.isEmpty) {
-      if (_toolRegistry.contains(othersToolName)) {
-        _toolRegistry.unregister(othersToolName);
-        _agent.state.tools = _toolRegistry.tools;
+    toolGate.discoveryEnabled =
+        discoveryEnabledByLoadMode[liveLoadMode] == true;
+    if (!toolGate.discoveryEnabled ||
+        toolGate.discoverableToolNames.isEmpty) {
+      if (toolRegistry.contains(othersToolName)) {
+        toolRegistry.unregister(othersToolName);
+        agent.state.tools = toolRegistry.tools;
         applyPromptComposition();
       }
       return;
@@ -378,16 +409,16 @@ extension AgentCliTools on AgentCli {
     // shape, grows only when the deferred set genuinely grows).
     // Unregister first: re-registering over a live name raises the
     // registry's duplicate-name warning on every rebuild (CI round 3).
-    _toolRegistry.unregister(othersToolName);
-    _toolRegistry.register(
+    toolRegistry.unregister(othersToolName);
+    toolRegistry.register(
       othersTool(
-        description: _othersDescription(_toolGate.discoverableToolNames),
-        discoverableDocs: _toolGate.discoverableDocs,
+        description: _othersDescription(toolGate.discoverableToolNames),
+        discoverableDocs: toolGate.discoverableDocs,
         onMount: _mountDeferred,
       ),
     );
     // The register landed after apply's state sync — reflect it.
-    _agent.state.tools = _toolRegistry.tools;
+    agent.state.tools = toolRegistry.tools;
     applyPromptComposition();
   }
 
@@ -410,13 +441,13 @@ extension AgentCliTools on AgentCli {
   /// live there (noted by the re-filter), and a mount of an mcp family
   /// re-registers its noted tools through the gate's apply.
   String _mountDeferred(List<String> names) {
-    final resolution = _toolGate.resolution;
+    final resolution = toolGate.resolution;
     if (resolution == null) {
       return 'tools: availability still loading — try /tools reload';
     }
     final results = <String>[];
     for (final name in names) {
-      final id = _toolGate.availabilityIdOf(name) ?? toolAvailabilityIdOf(name);
+      final id = toolGate.availabilityIdOf(name) ?? toolAvailabilityIdOf(name);
       if (id != null && !_enabledId(resolution, id)) {
         // `off` beats discovery (I3, E16): the disabled tombstone — no
         // bypass through the discovery surface.
@@ -426,18 +457,18 @@ extension AgentCliTools on AgentCli {
         );
         continue;
       }
-      final tool = _toolGate.originalTool(name);
+      final tool = toolGate.originalTool(name);
       if (tool == null) {
         results.add(
           'no such deferred tool: $name; available: '
-          '${_toolGate.discoverableToolNames.join(', ')}',
+          '${toolGate.discoverableToolNames.join(', ')}',
         );
         continue;
       }
-      final mounted = _toolGate.mount(
+      final mounted = toolGate.mount(
         [name],
-        _toolRegistry,
-        _agent,
+        toolRegistry,
+        agent,
         rebuildPrompt: applyPromptComposition,
       );
       if (mounted.isEmpty) {
@@ -459,9 +490,9 @@ extension AgentCliTools on AgentCli {
   /// plain not-found semantics for disabled, capability-absent, and
   /// unknown names (I3: `off` beats everything).
   Future<AgentTool?> resolveDeferredToolForCall(String name) async {
-    final resolution = _toolGate.resolution;
+    final resolution = toolGate.resolution;
     if (resolution == null) return null;
-    final id = _toolGate.availabilityIdOf(name) ?? toolAvailabilityIdOf(name);
+    final id = toolGate.availabilityIdOf(name) ?? toolAvailabilityIdOf(name);
     if (id != null && !_enabledId(resolution, id)) return null;
     // A tool mounted EARLIER in this run has left the discoverable set —
     // but the run's in-flight context snapshot still misses it (the
@@ -470,14 +501,14 @@ extension AgentCliTools on AgentCli {
     // enabled (issue #2416 CI round 3, second-rewind probe). The gate's
     // originalTool() is NOT enough here: it hands back unmounted tools,
     // whose calls would die on the executor's deferred tombstone.
-    final Tool? live = _toolRegistry.tools
+    final Tool? live = toolRegistry.tools
         .where((t) => t.name == name)
         .firstOrNull;
     if (live != null) return live as AgentTool;
-    if (_toolGate.discoverableToolNames.isEmpty) return null;
-    if (!_toolGate.discoverableToolNames.contains(name)) return null;
+    if (toolGate.discoverableToolNames.isEmpty) return null;
+    if (!toolGate.discoverableToolNames.contains(name)) return null;
     _mountDeferred([name]);
-    return _toolGate.originalTool(name);
+    return toolGate.originalTool(name);
   }
 
   /// The I4 doc bytes of [tool]: its `description` plus the compact
@@ -518,7 +549,7 @@ extension AgentCliTools on AgentCli {
     ToolsConfig cached,
     String scopeLabel,
   ) async {
-    final (read, error) = await readToolsScopeFile(_env, path);
+    final (read, error) = await readToolsScopeFile(env, path);
     if (error != null) {
       io.writeln(
         'tools: $error — $scopeLabel scope ignored, keeping last good',
@@ -535,31 +566,31 @@ extension AgentCliTools on AgentCli {
   /// session of the same project). Root `tools:` map. An absent session
   /// resets the scope to empty.
   String? _sessionToolsPath() {
-    final session = _session;
-    if (session == null) return null;
-    final metadata = session.cachedMetadata;
+    final activeSession = session;
+    if (activeSession == null) return null;
+    final metadata = activeSession.cachedMetadata;
     if (metadata == null) return null;
     return '${_dirname(metadata.path)}/.tools/${metadata.id}.yaml';
   }
 
   Future<ToolsConfig> _readSessionTools() async {
     final path = _sessionToolsPath();
-    if (path == null) return _toolsWiring.session = const ToolsConfig();
-    return _toolsWiring.session = await _readScopeKeepingLastGood(
+    if (path == null) return toolsWiring.session = const ToolsConfig();
+    return toolsWiring.session = await _readScopeKeepingLastGood(
       path,
-      _toolsWiring.session,
+      toolsWiring.session,
       'session',
     );
   }
 
   /// Warns once per distinct unknown id (AC5: non-fatal).
   void _warnUnknownToolIds(Set<String> ids) {
-    final fresh = ids.difference(_toolsWiring.warnedIds);
+    final fresh = ids.difference(toolsWiring.warnedIds);
     for (final id in fresh) {
       io.writeln('tools: unknown tool id "$id" in tools: config — ignored');
     }
     if (fresh.isNotEmpty) {
-      _toolsWiring.warnedIds = {..._toolsWiring.warnedIds, ...fresh};
+      toolsWiring.warnedIds = {...toolsWiring.warnedIds, ...fresh};
     }
   }
 
@@ -576,7 +607,9 @@ extension AgentCliTools on AgentCli {
 
   /// Whether `transcribe_audio` is registered — steers the audio read
   /// note. Same rule for both read-tool construction sites.
-  bool Function() get _readTranscribeAvailable =>
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool Function() get readTranscribeAvailable =>
       config.transcribeAvailable ?? (() => config.transcribeConfig != null);
 
   /// The default /cost sink for the read auto-route (gh-1984 AC2): the
@@ -585,8 +618,11 @@ extension AgentCliTools on AgentCli {
   /// sites (wireAgentCore and the sqlite swap) must ride the SAME sink —
   /// the swap site reading the raw config field dropped the default and
   /// untracked every post-swap auto-route.
-  void Function(Usage usage)? get _readOnImageUsage =>
-      config.onImageInspectUsage ?? (usage) => _usage.addSideCall(usage);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void Function(Usage usage)? get readOnImageUsage =>
+      config.onImageInspectUsage ??
+      (sideUsage) => usage.addSideCall(sideUsage);
 
   /// The live vision capability for the availability pass (gh-1984 review
   /// thread 5): the SAME resolver the read auto-route rides, resolved once
@@ -614,20 +650,20 @@ extension AgentCliTools on AgentCli {
     // per read; registration follows the same live slot. The boot path's
     // sink (host_agent_wiring.dart) rides along — a live-registered tool
     // reports its spend to /cost exactly like a boot-registered one.
-    final inspectRegistered = _toolRegistry.contains('inspect_image');
+    final inspectRegistered = toolRegistry.contains('inspect_image');
     final inspectWanted = visionConfig != null;
     if (inspectWanted != inspectRegistered) {
       if (inspectWanted) {
         final tool = inspectImageTool(
-          _coreToolEnv,
+          coreToolEnv,
           visionConfig,
-          onUsage: _readOnImageUsage,
+          onUsage: readOnImageUsage,
         );
-        _toolRegistry.register(tool);
-        _toolGroupsById['inspect_image'] = [tool];
+        toolRegistry.register(tool);
+        toolGroupsById['inspect_image'] = [tool];
       } else {
-        _toolRegistry.unregister('inspect_image');
-        _toolGroupsById.remove('inspect_image');
+        toolRegistry.unregister('inspect_image');
+        toolGroupsById.remove('inspect_image');
       }
     }
     // generate_image / generate_video (GOAL #28): the same live-sync
@@ -640,11 +676,11 @@ extension AgentCliTools on AgentCli {
         'imageGeneration',
       ).present,
       build: () => generateImageTool(
-        env: _coreToolEnv,
+        env: coreToolEnv,
         modelsConfig: config.modelsConfig,
-        mainBaseUrl: () => _agent.state.model.baseUrl,
-        mainModelId: () => _agent.state.model.id,
-        mainApiKey: () => _apiKey,
+        mainBaseUrl: () => agent.state.model.baseUrl,
+        mainModelId: () => agent.state.model.id,
+        mainApiKey: () => apiKey,
         resolveKey: resolveMediaKey,
       ),
     );
@@ -655,11 +691,11 @@ extension AgentCliTools on AgentCli {
         'videoGeneration',
       ).present,
       build: () => generateVideoTool(
-        env: _coreToolEnv,
+        env: coreToolEnv,
         modelsConfig: config.modelsConfig,
-        mainBaseUrl: () => _agent.state.model.baseUrl,
-        mainModelId: () => _agent.state.model.id,
-        mainApiKey: () => _apiKey,
+        mainBaseUrl: () => agent.state.model.baseUrl,
+        mainModelId: () => agent.state.model.id,
+        mainApiKey: () => apiKey,
         resolveKey: resolveMediaKey,
       ),
     );
@@ -668,11 +704,11 @@ extension AgentCliTools on AgentCli {
     // registration can never contradict the call-time refusal.
     _syncOneConditionalTool(
       'decide',
-      wanted: _agent.state.model.provider == 'openrouter',
+      wanted: agent.state.model.provider == 'openrouter',
       build: () => decideTool(
-        mainBaseUrl: () => _agent.state.model.baseUrl,
-        mainProviderKind: () => _agent.state.model.provider,
-        mainApiKey: () => _apiKey,
+        mainBaseUrl: () => agent.state.model.baseUrl,
+        mainProviderKind: () => agent.state.model.provider,
+        mainApiKey: () => apiKey,
       ),
     );
   }
@@ -684,15 +720,15 @@ extension AgentCliTools on AgentCli {
     required bool wanted,
     required AgentTool Function() build,
   }) {
-    final registered = _toolRegistry.contains(name);
+    final registered = toolRegistry.contains(name);
     if (wanted == registered) return;
     if (wanted) {
       final tool = build();
-      _toolRegistry.register(tool);
-      _toolGroupsById[name] = [tool];
+      toolRegistry.register(tool);
+      toolGroupsById[name] = [tool];
     } else {
-      _toolRegistry.unregister(name);
-      _toolGroupsById.remove(name);
+      toolRegistry.unregister(name);
+      toolGroupsById.remove(name);
     }
   }
 
@@ -703,21 +739,21 @@ extension AgentCliTools on AgentCli {
   /// variant keeps the auto-route and the audio/video notes.
   void _swapReadSqliteVariant(ToolAvailabilityResolution resolution) {
     final wantSqlite = resolution.byId['sqlite']?.enabled ?? false;
-    final group = _toolGroupsById['read'];
+    final group = toolGroupsById['read'];
     if (group == null || group.isEmpty) return;
     if (wantSqlite == _readToolIsSqlite(group)) return;
     final fresh = readFileTool(
-      _coreToolEnv,
-      snapshots: _snapshotStore,
-      model: () => _agent.state.model,
+      coreToolEnv,
+      snapshots: snapshotStore,
+      model: () => agent.state.model,
       sqlite: wantSqlite ? config.sqliteEngine : null,
       vision: _readVisionResolver,
-      onImageUsage: _readOnImageUsage,
+      onImageUsage: readOnImageUsage,
       mediaFileReadNotes: config.mediaFileReadNotes,
-      transcribeAvailable: _readTranscribeAvailable,
+      transcribeAvailable: readTranscribeAvailable,
     );
-    _toolRegistry.unregister('read');
-    _toolRegistry.register(fresh);
+    toolRegistry.unregister('read');
+    toolRegistry.register(fresh);
     group[0] = fresh;
   }
 
@@ -736,30 +772,30 @@ extension AgentCliTools on AgentCli {
         ? false
         : resolution.mcpServers[server] ??
               (resolution.byId['mcp']?.enabled ?? true);
-    _mcp.serverFilter = allows;
-    final manager = _mcp.manager;
+    mcp.serverFilter = allows;
+    final manager = mcp.manager;
     if (manager != null) {
       for (final entry in manager.toolsByServer.entries) {
         final tools = entry.value;
         // Note names AND instances: the gate's hiding/tombstoning, the
         // others listing/docs, and a later mount all read them.
-        _toolGate.noteFamilyTools('mcp:${entry.key}', tools);
+        toolGate.noteFamilyTools('mcp:${entry.key}', tools);
         final show =
-            allows(entry.key) && _toolGate.familyVisible('mcp:${entry.key}');
+            allows(entry.key) && toolGate.familyVisible('mcp:${entry.key}');
         if (show) {
-          _toolRegistry.registerAll([
+          toolRegistry.registerAll([
             for (final tool in tools)
-              if (!_toolRegistry.contains(tool.name)) tool,
+              if (!toolRegistry.contains(tool.name)) tool,
           ]);
         } else {
           for (final tool in tools) {
-            _toolRegistry.unregister(tool.name);
+            toolRegistry.unregister(tool.name);
           }
         }
       }
     }
     sweepPiSurface();
-    _agent.state.tools = _toolRegistry.tools;
+    agent.state.tools = toolRegistry.tools;
     applyPromptComposition();
   }
 
@@ -773,9 +809,9 @@ extension AgentCliTools on AgentCli {
   @internal
   void sweepPiSurface() {
     if (!piActive) return;
-    for (final tool in _toolRegistry.tools.toList()) {
+    for (final tool in toolRegistry.tools.toList()) {
       if (!piToolIds.contains(tool.name)) {
-        _toolRegistry.unregister(tool.name);
+        toolRegistry.unregister(tool.name);
       }
     }
   }
@@ -787,9 +823,9 @@ extension AgentCliTools on AgentCli {
   /// live server set, so the fresh family enters discoverableIds instead
   /// of leaking its schemas into every request.
   void resyncMcpAvailability() {
-    final resolution = _toolGate.resolution;
+    final resolution = toolGate.resolution;
     if (resolution == null) return;
-    if (_liveLoadMode == AgentLoadMode.defaultMode) {
+    if (liveLoadMode == AgentLoadMode.defaultMode) {
       refilterMcpTools(resolution);
     } else {
       unawaited(rebuildToolAvailability());
@@ -823,7 +859,7 @@ extension AgentCliTools on AgentCli {
   /// off with the reason), deciding scope, and the `others` row (GOAL #28
   /// AC7).
   void _toolsList() {
-    final resolution = _toolGate.resolution;
+    final resolution = toolGate.resolution;
     if (resolution == null) {
       io.writeln('tools: availability still loading — try /tools reload');
       return;
@@ -832,18 +868,18 @@ extension AgentCliTools on AgentCli {
     for (final id in knownToolIds) {
       io.writeln(_toolsListLine(id, resolution.byId[id]!));
     }
-    final stub = _toolRegistry.lookup(othersToolName);
+    final stub = toolRegistry.lookup(othersToolName);
     io.writeln(
       '${othersToolName.padRight(16)} ${(stub?.tier.name ?? '-').padRight(6)} '
-      '${(_toolGate.discoveryEnabled ? 'on' : 'off').padRight(9)} '
+      '${(toolGate.discoveryEnabled ? 'on' : 'off').padRight(9)} '
       'builtin  discovery surface (GOAL #2416)',
     );
   }
 
   String _toolsListLine(String id, ResolvedToolAvailability availability) {
-    final tools = _toolGroupsById[id] ?? const <AgentTool>[];
+    final tools = toolGroupsById[id] ?? const <AgentTool>[];
     final tier = tools.isEmpty ? '-' : tools.first.tier.name;
-    final resolution = _toolGate.resolution;
+    final resolution = toolGate.resolution;
     final deferred =
         resolution != null &&
         availability.enabled &&
@@ -896,7 +932,7 @@ extension AgentCliTools on AgentCli {
 
   Future<bool> _persistProjectTools(String id, bool enabled) {
     return _mergeToolsIntoFile(
-      '${_env.cwd}/.fah/config.yaml',
+      '${env.cwd}/.fah/config.yaml',
       'project',
       id,
       enabled,
@@ -915,7 +951,7 @@ extension AgentCliTools on AgentCli {
   /// The global scope is host-owned: the CLI updates its live view and the
   /// executable persists it through `onToolsConfigChanged`.
   Future<bool> _persistGlobalTools(String id, bool enabled) async {
-    final state = _toolsWiring;
+    final state = toolsWiring;
     state.global = ToolsConfig(tools: {...state.global.tools, id: enabled});
     state.globalLoaded = true;
     final hook = config.onToolsConfigChanged;
@@ -939,10 +975,10 @@ extension AgentCliTools on AgentCli {
     String id,
     bool enabled,
   ) async {
-    final source = (await _env.readTextFile(path)).valueOrNull;
+    final source = (await env.readTextFile(path)).valueOrNull;
     var current = const ToolsConfig();
     if (source != null && source.trim().isNotEmpty) {
-      final (read, error) = await readToolsScopeFile(_env, path);
+      final (read, error) = await readToolsScopeFile(env, path);
       if (error != null) {
         io.writeln('tools: cannot merge $scopeLabel scope — $error');
         return false;
@@ -954,7 +990,7 @@ extension AgentCliTools on AgentCli {
     final next = (source == null || source.trim().isEmpty)
         ? body
         : replaceTopLevelYamlBlock(source, 'tools', body);
-    if (await _env.writeFile(path, '$next\n') is Err) {
+    if (await env.writeFile(path, '$next\n') is Err) {
       io.writeln('tools: could not write $path');
       return false;
     }
@@ -966,7 +1002,7 @@ extension AgentCliTools on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   String toolsStatusLabel() {
-    final resolution = _toolGate.resolution;
+    final resolution = toolGate.resolution;
     if (resolution == null) return 'availability pending';
     final on = resolution.byId.values
         .where((decision) => decision.enabled)
@@ -991,7 +1027,7 @@ extension AgentCliTools on AgentCli {
       ]);
       if (action == null || action == 'done') return;
       final scope = await pickOption('tools — $action $id in', [
-        ('project', 'Project', '${_env.cwd}/.fah/config.yaml'),
+        ('project', 'Project', '${env.cwd}/.fah/config.yaml'),
         ('session', 'Session', 'this session only'),
         ('global', 'Global', '~/.fah/config.yaml'),
       ]);
@@ -1001,10 +1037,10 @@ extension AgentCliTools on AgentCli {
   }
 
   String _toolsEntryDetail(String id) {
-    final decision = _toolGate.resolution?.byId[id];
+    final decision = toolGate.resolution?.byId[id];
     if (decision == null) return '';
     if (!decision.enabled) return 'off (${decision.reason})';
-    final resolution = _toolGate.resolution!;
+    final resolution = toolGate.resolution!;
     final deferred =
         resolution.discoverableIds.contains(id) ||
         (coreToolFamilies[id]?.any(resolution.discoverableNames.contains) ??

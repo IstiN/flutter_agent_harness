@@ -1584,12 +1584,6 @@
       "file": "test/integration/provider_openrouter_test.dart",
       "line": null,
       "message": "similar to test/integration/provider_ollama_test.dart \u2014 near-duplicate content (jaccard 0.57, containment 0.73); reuse the shared source, generate one of them, or delete the stale copy"
-    },
-    {
-      "gate": "loc",
-      "file": "lib/src/cli/agent_cli.dart",
-      "line": 380,
-      "message": "6063 lines across 10 files > max 2800"
     }
   ]
 }

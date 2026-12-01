@@ -1,8 +1,17 @@
-part of 'agent_cli.dart';
-
 // Host session-record seam for plugins (issue #1825) and the composer
-// DAP-invite shortcut (AC7). Split out of `agent_cli.dart` to keep it
-// under the repo's line gate; the extension sees private members.
+// DAP-invite shortcut (AC7). Split out of `agent_cli.dart` to keep the
+// facade under the repo's line gate.
+//
+// A facade library importing `agent_cli.dart`, so the extension reaches
+// the class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../session/session_record.dart';
+
+import 'agent_cli.dart';
+
 extension AgentCliPluginRecords on AgentCli {
   /// Publishes session readiness after boot/resume or an in-process reset.
   /// Listeners are synchronous invalidation hooks; async work stays in the
@@ -10,33 +19,37 @@ extension AgentCliPluginRecords on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void notifyPluginSessionReady() {
-    for (final listener in _pluginSessionReadyListeners) {
+    for (final listener in pluginSessionReadyListeners) {
       listener();
     }
   }
 
   /// Backs [PluginContext.appendSessionRecord]: persists a plugin's
   /// session-scoped state as a custom record on the session JSONL tree.
-  /// Lazy [_session] lookup — plugins register in the constructor, the
+  /// Lazy [session] lookup — plugins register in the constructor, the
   /// session arrives later.
-  Future<void> _appendPluginSessionRecord(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> appendPluginSessionRecord(
     String customType,
     Map<String, Object?> data,
   ) async {
-    final session = _session;
-    if (session == null) return;
-    await session.appendCustomEntry(customType: customType, data: data);
+    final activeSession = session;
+    if (activeSession == null) return;
+    await activeSession.appendCustomEntry(customType: customType, data: data);
   }
 
   /// Backs [PluginContext.readSessionRecords]: the current branch's
   /// records of [customType], oldest first — so session-scoped state
   /// follows the branch it was recorded on (E5).
-  Future<List<Map<String, Object?>>> _readPluginSessionRecords(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<Map<String, Object?>>> readPluginSessionRecords(
     String customType,
   ) async {
-    final session = _session;
-    if (session == null) return const [];
-    final branch = await session.getBranch();
+    final activeSession = session;
+    if (activeSession == null) return const [];
+    final branch = await activeSession.getBranch();
     return [
       for (final record in branch)
         if (record is CustomRecord &&
@@ -66,7 +79,7 @@ extension AgentCliPluginRecords on AgentCli {
   @internal
   Future<bool> tryDapInviteIntercept(String trimmed) async {
     if (!_looksLikeDapInvite(trimmed)) return false;
-    final network = _pluginSlashCommands['/network'];
+    final network = pluginSlashCommands['/network'];
     if (network == null) return false;
     await network(['join', trimmed]);
     return true;

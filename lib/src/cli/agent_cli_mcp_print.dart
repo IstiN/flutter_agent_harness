@@ -1,16 +1,24 @@
-part of 'agent_cli.dart';
-
 // `/mcp` status printing for [AgentCli] — split out of `agent_cli.dart`
-// to keep it under the repo's 2800-line size gate (same library, a `part
-// of`, so the extension sees the class's private fields with no
-// visibility change).
+// to keep it under the repo's 2800-line size gate.
+//
+// A facade library importing `agent_cli.dart`, so the extension reaches
+// the class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../mcp/mcp_config.dart';
+import '../mcp/mcp_manager.dart';
+
+import 'agent_cli.dart';
+import 'tui_theme.dart';
 
 extension AgentCliMcpStatusPrint on AgentCli {
   /// `/mcp`: prints the configured MCP servers and their live connection
   /// status, or a guidance line when none are configured.
   @internal
   void printMcpStatus() {
-    final manager = _mcp.manager;
+    final manager = mcp.manager;
     if (manager == null || manager.config.servers.isEmpty) {
       io.writeln(
         'No MCP servers configured. Add servers to the mcp: section of '
@@ -32,13 +40,13 @@ extension AgentCliMcpStatusPrint on AgentCli {
       final name = entry.key;
       final state = states[name];
       final status = switch (state?.status) {
-        null => _style.dim('(connecting…)'),
+        null => style.dim('(connecting…)'),
         _ => switch (state!.status) {
           McpServerStatus.connected =>
             '${tuiSuccess('connected')} — ${state.tools.length} tool(s)',
           McpServerStatus.failed =>
             '${tuiError('failed')}: ${state.error ?? 'unknown'}',
-          McpServerStatus.connecting => _style.dim('(connecting…)'),
+          McpServerStatus.connecting => style.dim('(connecting…)'),
         },
       };
       final server = entry.value;
@@ -47,7 +55,7 @@ extension AgentCliMcpStatusPrint on AgentCli {
           : server is McpHttpServerConfig
           ? server.url
           : '';
-      io.writeln('  $name — $status  ${_style.dim(detail)}');
+      io.writeln('  $name — $status  ${style.dim(detail)}');
     }
   }
 }

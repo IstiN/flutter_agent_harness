@@ -1,7 +1,21 @@
 /// MCP wiring for [AgentCli]: the manager lifecycle, tool re-registration,
 /// and the prompt section composition — extracted from `agent_cli.dart` to
 /// keep it under the 2800-line gate.
-part of 'agent_cli.dart';
+///
+/// A facade library importing `agent_cli.dart`, so its functions reach the
+/// class's public/@internal surface with no other change.
+library;
+
+import 'package:yaml/yaml.dart';
+
+import '../agent/agent.dart';
+import '../agent/agent_tool.dart';
+import '../agent/tool_registry.dart';
+import '../exceptions.dart';
+import '../mcp/mcp_config.dart';
+import '../mcp/mcp_manager.dart';
+
+import 'agent_cli.dart';
 
 /// Owns the MCP connection pool (null when no `mcp:` config was provided),
 /// the names of the currently registered MCP tools, and the re-registration
@@ -68,7 +82,6 @@ final class AgentCliMcpWiring {
       if (contextSection.isNotEmpty) contextSection,
       if (skillsSection.isNotEmpty) skillsSection,
       if (memorySection.isNotEmpty) memorySection,
-      if (messagingSection.isNotEmpty) messagingSection,
       if (mcpSection.isNotEmpty) mcpSection,
       if (extSection.isNotEmpty) extSection,
     ].join('\n\n');
@@ -76,12 +89,12 @@ final class AgentCliMcpWiring {
 }
 
 /// `/mcp reload`: re-reads the `mcp:` config section and, when the servers
-/// changed, swaps in a fresh [AgentCliMcpWiring] on [cli]. Lives in this part
-/// file (rather than `agent_cli.dart`) to keep the host under the 2800-line
-/// gate. The config is read through the (pure-Dart, web-safe) [ExecutionEnv]
-/// rather than `loadCliConfig` (which is `dart:io`-bound) so this compiles
-/// for web too.
-  /// Internal: shared across the agent_cli facade files.
+/// changed, swaps in a fresh [AgentCliMcpWiring] on [cli]. Lives in this
+/// facade library (rather than `agent_cli.dart`) to keep the host under the
+/// 2800-line gate. The config is read through the (pure-Dart, web-safe)
+/// [ExecutionEnv] rather than `loadCliConfig` (which is `dart:io`-bound) so
+/// this compiles for web too.
+/// Internal: shared across the agent_cli facade files.
 Future<void> reloadMcpConfig(AgentCli cli) async {
   final home = cli.config.homeDir;
   if (home == null) {
@@ -89,7 +102,7 @@ Future<void> reloadMcpConfig(AgentCli cli) async {
     return;
   }
   final newMcp = await _readMcpConfigFromFile(cli, '$home/.fah/config.yaml');
-  final oldWiring = cli._mcp;
+  final oldWiring = cli.mcp;
   if (newMcp == null && oldWiring.manager == null) {
     cli.io.writeln('No MCP section in config — nothing to reload');
     return;
@@ -118,13 +131,17 @@ Future<void> _swapMcpWiring(
 ) async {
   await oldWiring.manager?.dispose();
   final wiring = _reloadedMcpWiring(cli, newMcp);
-  cli._mcp = wiring;
+  cli.mcp = wiring;
   // The fresh wiring starts with no registered names, so drop the previous
   // MCP tool surface before registering the (re)loaded manager's tools.
   for (final name in oldWiring.toolNames) {
-    cli._toolRegistry.unregister(name);
+    cli.toolRegistry.unregister(name);
   }
-  wiring.reRegister(cli._toolRegistry, cli._agent, cli.applyPromptComposition);
+  wiring.reRegister(
+    cli.toolRegistry,
+    cli.agent,
+    cli.applyPromptComposition,
+  );
   cli.io.writeln(
     'MCP config reloaded: ${newMcp?.servers.length ?? 0} server(s)'
     '${wiring.manager != null ? ' (connecting)' : ''}',

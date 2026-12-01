@@ -15,28 +15,21 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:meta/meta.dart';
-import 'package:yaml/yaml.dart';
 
 import '../hashline/hashline.dart';
 import '../import/foreign_session.dart';
-import '../import/harness_adapter.dart';
-import '../import/import_runner.dart';
 
 import '../agent/agent.dart';
 import '../agent/misuse_breaker.dart';
 import '../dap/dap_hub_snapshot.dart';
 import 'ansi_markdown.dart';
 import 'live_token_rate_meter.dart';
-import 'slash_args.dart';
 import '../browser/browser_tools.dart';
 import 'network_presence.dart';
 import 'hep.dart';
-import 'stream_json.dart';
 import 'resumed_context_cache.dart';
-import 'key_event.dart';
 import 'key_status.dart';
 import 'sigint_action.dart';
 import '../agent/agent_loop.dart';
@@ -61,10 +54,8 @@ import '../task/subagent_heartbeat.dart';
 import '../skills/skill_availability.dart';
 import '../skills/skills.dart';
 import '../skills/skills_freshness.dart';
-import '../prompts/prompts.g.dart' show readSqliteSectionPrompt;
 import '../prompts/project_context.dart';
 import '../approval/approval.dart';
-import '../wire/wire_serve.dart';
 import '../approval/approval_hook.dart';
 import '../cancel_token.dart';
 import '../compaction/compaction.dart';
@@ -73,7 +64,6 @@ import '../compaction/record_tag.dart'
     show RecordTagEchoStreamFilter;
 import '../compaction/soft_window.dart' show SoftWindowNotice;
 import '../compaction/token_estimation.dart';
-import '../context.dart';
 import '../cube/cube.dart';
 import '../env/cwd_override_env.dart';
 import '../env/execution_env.dart';
@@ -82,9 +72,6 @@ import '../compaction/context_window_registry.dart';
 import '../hosts/host_capability_profile.dart';
 import '../hosts/host_extension_api.dart';
 import '../hosts/host_wiring_builder.dart';
-import '../exceptions.dart';
-import '../mcp/mcp_config.dart';
-import '../mcp/mcp_manager.dart';
 import '../model_roles/model_roles.dart';
 import '../session_deadline.dart';
 import 'tool_phase_labels.dart';
@@ -95,33 +82,21 @@ import '../providers/provider_common.dart'
     show providerPayloadRedactor;
 import '../providers/transient_retry_stream.dart';
 import '../providers/quota_service.dart';
-import '../session/session_record.dart';
 import '../session/session_repo.dart';
 import '../session_io_retry.dart';
 import '../session/attach/session_presence.dart';
 import '../session/attach/session_lease.dart';
 import '../config/config_service.dart';
-import 'pi_mode.dart';
 import 'custom_providers.dart';
 import '../session/session_storage.dart';
 import '../session/ledger_caps.dart';
 import '../session/obligations_ledger.dart';
 import '../session/session_tree.dart';
 import 'session_tree.dart';
-import '../tools/availability.dart';
 import '../tools/availability_gate.dart';
-import '../tools/others_tool.dart';
 import '../tools/load_modes.dart';
-import '../tools/ask_tool.dart';
-import '../tools/request_secret_tool.dart';
 import '../tools/session_search_tool.dart';
-import '../tools/decide_tool.dart';
-import '../tools/generate_image.dart';
-import '../tools/generate_video.dart';
-import '../tools/media_slot_configs.dart';
-import '../tools/builtin_tools.dart';
 import '../tools/checkpoint_tool.dart';
-import '../tools/inspect_image.dart';
 import '../tools/shell_jobs.dart';
 import '../memory/harness_llm_provider.dart';
 import '../memory/memory_controller.dart';
@@ -143,12 +118,9 @@ import '../usage_summary.dart';
 // The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
 // of the root library get a no-op stub with the same host-facing API.
 import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
-import 'jsr_cli.dart';
 import 'prompt_templates.dart';
 // The one-provider transfer container codec (issue #2090) and its `.fahx`
 // envelope crypto — pure, shared with the headless export.
-import 'slash_menu.dart';
-import 'tui_helpers.dart';
 import 'herdr_reporter.dart';
 import 'scripted_test_stream.dart';
 import 'tui_repl.dart';
@@ -166,7 +138,6 @@ import 'agent_cli_run_orchestration.dart';
 import 'agent_cli_waiting.dart';
 import 'agent_cli_lifecycle.dart';
 import 'agent_cli_repl_boot.dart';
-import 'agent_cli_composer.dart';
 import 'agent_cli_run.dart';
 import 'agent_cli_diag_log.dart';
 export 'agent_cli_run_orchestration.dart'
@@ -265,7 +236,6 @@ export 'agent_cli_viewer.dart'
         viewerRowText,
         viewerBacklogSlice,
         viewerStaleNotice;
-import 'session_commands.dart';
 export 'session_commands.dart' show AgentCliSessionCommands;
 
 // W4-6 providers-a: the former parts below are real libraries now.
@@ -361,7 +331,6 @@ export 'agent_cli_exit_compaction.dart' show AgentCliExitCompaction;
 import 'agent_cli_working_set.dart';
 export 'agent_cli_working_set.dart' show AgentCliWorkingSet;
 export 'agent_cli_herdr.dart' show AgentCliHerdr;
-import 'agent_cli_network.dart';
 export 'agent_cli_network.dart'
     show startNetworkPresenceFor, stopNetworkPresenceFor;
 import 'agent_cli_subagent_board.dart';
@@ -377,15 +346,27 @@ export 'agent_cli_inbox.dart'
         mailboxWakeCommand,
         wakePromptText;
 
-part 'agent_cli_mcp.dart';
-part 'agent_cli_cube.dart';
-part 'agent_cli_tools.dart';
-part 'agent_cli_hep_io.dart';
-part 'agent_cli_mcp_print.dart';
-part 'agent_cli_jsr.dart';
-part 'agent_cli_wire_serve.dart';
-part 'agent_cli_plugin_records.dart';
-part 'agent_cli_pickers.dart';
+// W4-12 tools/integrations: the LAST nine former parts are real
+// libraries now — zero `part` directives remain in this family. Their
+// `export`s keep the pre-change public API on the facade; the imports
+// made the promoted (@internal) members visible to the then-still-part
+// sections during the conversion.
+export 'agent_cli_jsr.dart' show AgentCliJsr;
+export 'agent_cli_mcp_print.dart' show AgentCliMcpStatusPrint;
+export 'agent_cli_hep_io.dart'
+    show AgentCliHeadlessEvents, HepEventsIO;
+import 'agent_cli_plugin_records.dart';
+export 'agent_cli_plugin_records.dart' show AgentCliPluginRecords;
+import 'agent_cli_mcp.dart';
+export 'agent_cli_mcp.dart' show AgentCliMcpWiring, reloadMcpConfig;
+export 'agent_cli_cube.dart' show CubeCommands, cubePickCustom;
+import 'agent_cli_tools.dart';
+export 'agent_cli_tools.dart'
+    show AgentCliTools, readToolsScopeFile, replaceTopLevelYamlBlock;
+import 'agent_cli_pickers.dart';
+export 'agent_cli_pickers.dart' show AgentCliPickers;
+export 'agent_cli_wire_serve.dart' show WireServeBoot;
+
 
 /// The CLI harness: agent + built-in tools + session persistence +
 /// compaction, driven by a [CliIO].
@@ -476,8 +457,8 @@ class AgentCli {
         config: pluginConfig(plugin.name),
         pickOption: pickOption,
         askLine: askLine,
-        appendSessionRecord: _appendPluginSessionRecord,
-        readSessionRecords: _readPluginSessionRecords,
+        appendSessionRecord: appendPluginSessionRecord,
+        readSessionRecords: readPluginSessionRecords,
       );
       plugin.register(context);
       pluginTools.addAll(context.tools);
@@ -607,9 +588,9 @@ class AgentCli {
         // /cost meter (tokens + cost, no turn-count bump) unless the host
         // brought its own sink. Same getter the sqlite swap site rides —
         // both read-tool construction sites must share ONE default.
-        onImageInspectUsage: AgentCliTools(this)._readOnImageUsage,
+        onImageInspectUsage: AgentCliTools(this).readOnImageUsage,
         mediaFileReadNotes: config.mediaFileReadNotes,
-        transcribeAvailable: _readTranscribeAvailable,
+        transcribeAvailable: readTranscribeAvailable,
         transcribeSessionId: () => _session?.cachedId,
         media: MediaToolServices(
           modelsConfig: config.modelsConfig,
@@ -1359,7 +1340,7 @@ class AgentCli {
   late final ToolAvailabilityGate _toolGate;
   late final HashlineSnapshotStore _snapshotStore;
   late final ExecutionEnv _coreToolEnv;
-  final _ToolsWiringState _toolsWiring = _ToolsWiringState();
+  final ToolsWiringState _toolsWiring = ToolsWiringState();
 
   /// The LIVE tool-load preset (issue #680): [AgentCliConfig.loadMode] at
   /// boot; the settings hub's load-mode flow re-assigns it and rebuilds
@@ -1989,11 +1970,13 @@ class AgentCli {
 
   /// The items the most recent sessions picker opened with (see
   /// [openSessionsPickerForTest]).
-  @visibleForTesting
+  /// Cross-library since W4-12 (the pickers facade library consumes it);
+  /// the @visibleForTesting pin dropped with the library split.
   List<MenuItem>? sessionPickerItemsForTest;
 
   /// The items the most recent /import harness picker opened with.
-  @visibleForTesting
+  /// Cross-library since W4-12; the @visibleForTesting pin dropped with
+  /// the library split.
   List<MenuItem>? importHarnessItemsForTest;
 
   /// Picker id → the handler the typed slash command would have used.
@@ -2375,7 +2358,16 @@ class AgentCli {
 
   /// Internal: shared across the agent_cli facade files.
   @internal
+  set mcp(AgentCliMcpWiring wiring) => _mcp = wiring;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
   Map<String, SlashCommand> get pluginSlashCommands => _pluginSlashCommands;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<void Function()> get pluginSessionReadyListeners =>
+      _pluginSessionReadyListeners;
 
   /// Internal: shared across the agent_cli facade files.
   @internal
@@ -2396,6 +2388,19 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   ToolAvailabilityGate get toolGate => _toolGate;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ToolsWiringState get toolsWiring => _toolsWiring;
+
+  /// Internal: shared across the agent_cli facade files (the map is
+  /// mutated in place by the sqlite variant swap).
+  @internal
+  Map<String, List<AgentTool>> get toolGroupsById => _toolGroupsById;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  HashlineSnapshotStore get snapshotStore => _snapshotStore;
 
   /// Internal: shared across the agent_cli facade files.
   @internal
@@ -2649,6 +2654,26 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   SandboxedExecutionEnv get cubeEnv => _cubeEnv;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  CubeNetworkGate? get webNetworkGate => _webNetworkGate;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get cubeSource => _cubeSource;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set cubeSource(String? value) => _cubeSource = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get cubeUseAllowDegrade => _cubeUseAllowDegrade;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set cubeUseAllowDegrade(bool value) => _cubeUseAllowDegrade = value;
 
   /// Internal: shared across the agent_cli facade files.
   @internal
@@ -3436,6 +3461,32 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool get sessionPickerFlat => _sessionPickerFlat;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set sessionPickerFlat(bool value) => _sessionPickerFlat = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get importHarness => _importHarness;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set importHarness(String? value) => _importHarness = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<ForeignSessionSummary> get importSummaries => _importSummaries;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set importSummaries(List<ForeignSessionSummary> value) =>
+      _importSummaries = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, String> get pluginSlashDescriptions =>
+      _pluginSlashDescriptions;
 
   /// Internal: shared across the agent_cli facade files.
   @internal
