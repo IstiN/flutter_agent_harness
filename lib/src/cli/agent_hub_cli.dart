@@ -1,11 +1,34 @@
-part of 'agent_cli.dart';
-
 // The agents-hub driver (issue #277): owns the projection, pushes overlay
 // content into the TUI, subscribes to the live subagent/task events, and
 // renders the background-task blocks + deferred (btw) panels into the
 // transcript. Split out of `agent_cli.dart` to keep it under the repo's
-// 2800-line size gate. Same library (a `part of`), so the extension sees
-// the class's private fields with no visibility change.
+// 2800-line size gate. A facade library importing `agent_cli.dart`, so the
+// extension sees the class's public/@internal surface with no visibility
+// change.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:meta/meta.dart';
+
+import '../messaging/agent_message.dart';
+import '../messaging/messaging_repository.dart';
+import '../session/session_record.dart';
+import '../task/subagent.dart';
+import '../task/task.dart';
+import '../tools/shell_jobs.dart';
+import 'agent_hub_panel.dart';
+import 'agent_hub_projection.dart';
+import 'agent_hub_tui.dart';
+import 'agent_hub_view.dart';
+import 'shell_job_board.dart';
+import 'trajectory_tui.dart';
+// The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
+// of the root library get a no-op stub with the same host-facing API.
+import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
+
+import 'agent_cli.dart';
 
 /// The transcript live-follow re-push cadence while a subject is running.
 const Duration _hubFollowInterval = Duration(milliseconds: 500);
@@ -15,32 +38,32 @@ extension AgentCliHubDriver on AgentCli {
   // Tree / overlay
   // ----------------------------------------------------------------------
 
-  /// The live fleet snapshot upserted into [_hubProjection]: main first,
+  /// The live fleet snapshot upserted into [hubProjection]: main first,
   /// then every retained subagent handle.
   void _hubUpsertFleet() {
     final now = DateTime.now();
-    _hubProjection.upsert(_hubMainAgent(now));
-    for (final handle in _subagentManager.handles) {
-      _hubProjection.upsert(_hubSubagentAgent(handle, now: now));
+    hubProjection.upsert(_hubMainAgent(now));
+    for (final handle in subagentManager.handles) {
+      hubProjection.upsert(_hubSubagentAgent(handle, now: now));
     }
     // Stale-agent eviction: a terminal agent idle >1h leaves the tree.
-    _hubProjection.evictStale();
+    hubProjection.evictStale();
   }
 
   /// The always-present main agent row from the live usage counters.
   HubAgent _hubMainAgent(DateTime now) {
-    final usage = _usage.total;
+    final usageNow = usage.total;
     return HubAgent(
       id: 'main',
       name: 'main',
       agentType: 'orchestrator',
       status: isBusy ? HubStatus.running : HubStatus.waiting,
-      startedAt: _hubMainStartedAt,
+      startedAt: hubMainStartedAt,
       lastActivity: now,
       isMain: true,
-      tokens: usage.totalTokens,
-      requests: _usage.turns,
-      costUsd: usage.cost.total > 0 ? usage.cost.total : null,
+      tokens: usageNow.totalTokens,
+      requests: usage.turns,
+      costUsd: usageNow.cost.total > 0 ? usageNow.cost.total : null,
     );
   }
 
@@ -73,20 +96,20 @@ extension AgentCliHubDriver on AgentCli {
   /// closed overlay stays closed — only a user action (`/agents`, the
   /// tree's `back`) may open the hub.
   void _pushHubTree({FaTuiController? target, bool refreshOnly = false}) {
-    final controller = target ?? _tuiController;
+    final controller = target ?? tuiController;
     if (controller == null) return;
     _hubUpsertFleet();
-    final rows = _hubProjection.rows();
+    final rows = hubProjection.rows();
     controller.pushHub(
       FaHubState.tree(
         rows: [
           for (final row in rows)
             HubLine(
-              hubAgentRow(row, mailCount: _hubMailCounts[row.agent.id]),
+              hubAgentRow(row, mailCount: hubMailCounts[row.agent.id]),
               key: row.agent.id,
             ),
         ],
-        footer: hubFooterLine(_hubProjection.footer()),
+        footer: hubFooterLine(hubProjection.footer()),
       ),
       refreshOnly: refreshOnly,
     );
@@ -94,28 +117,28 @@ extension AgentCliHubDriver on AgentCli {
   }
 
   /// Per-agent pending-inbox counts backing the tree's `mail:N` markers.
-  /// State (`_hubMailCounts`) lives on [AgentCli] — this extension can't
+  /// State ([hubMailCounts]) lives on [AgentCli] — this extension can't
   /// hold instance fields; see the class field docs for the async/sync
   /// split.
   Future<void> _refreshHubMailCounts() async {
-    if (_hubMailRefreshInFlight) return;
-    _hubMailRefreshInFlight = true;
+    if (hubMailRefreshInFlight) return;
+    hubMailRefreshInFlight = true;
     try {
       final ids = [
-        _subagentManager.selfId,
-        for (final handle in _subagentManager.handles) handle.id,
+        subagentManager.selfId,
+        for (final handle in subagentManager.handles) handle.id,
       ];
       var changed = false;
       for (final id in ids) {
-        final count = await _subagentManager.pendingInboxCount(id);
-        if (_hubMailCounts[id] != count) {
-          _hubMailCounts[id] = count;
+        final count = await subagentManager.pendingInboxCount(id);
+        if (hubMailCounts[id] != count) {
+          hubMailCounts[id] = count;
           changed = true;
         }
       }
       if (changed) _pushHubTree(refreshOnly: true);
     } finally {
-      _hubMailRefreshInFlight = false;
+      hubMailRefreshInFlight = false;
     }
   }
 
@@ -131,8 +154,8 @@ extension AgentCliHubDriver on AgentCli {
   @visibleForTesting
   (List<HubRow>, HubFooter) hubTreeForTest() {
     _hubUpsertFleet();
-    final rows = _hubProjection.rows();
-    return (rows, _hubProjection.footer());
+    final rows = hubProjection.rows();
+    return (rows, hubProjection.footer());
   }
 
   /// Test seam: refreshes the pending-inbox counts (the async half of the
@@ -140,7 +163,7 @@ extension AgentCliHubDriver on AgentCli {
   @visibleForTesting
   Future<Map<String, int>> hubMailCountsForTest() async {
     await _refreshHubMailCounts();
-    return Map.of(_hubMailCounts);
+    return Map.of(hubMailCounts);
   }
 
   /// Test seam: the transcript push for [id] (the overlay's enter target).
@@ -158,7 +181,7 @@ extension AgentCliHubDriver on AgentCli {
   /// the Variant-B picker (no full-screen surface to render into).
   Future<void> openAgentsHubOverlay() async {
     hubEnsureEventSubs();
-    if (_tuiController == null) {
+    if (tuiController == null) {
       await agentsTreePanel();
       return;
     }
@@ -188,7 +211,7 @@ extension AgentCliHubDriver on AgentCli {
   /// Leaves transcript mode: the live-follow timer stops first.
   void _hubCloseTranscript() {
     _armHubFollow(null, running: false);
-    _hubTranscriptId = null;
+    hubTranscriptId = null;
   }
 
   /// Pushes [id]'s transcript (main = the session ledger, a child = its
@@ -198,12 +221,12 @@ extension AgentCliHubDriver on AgentCli {
   /// refresh), so the push is always refresh-only and can never force the
   /// hub open over the chat (issue #382).
   Future<void> _pushHubTranscript(String id) async {
-    final controller = _tuiController;
+    final controller = tuiController;
     if (controller == null) return;
     // Claim the slot BEFORE the (async) read: a user close landing
     // mid-read nulls it and the bail below drops this push instead of
     // resurrecting the follow state over a closed overlay.
-    _hubTranscriptId = id;
+    hubTranscriptId = id;
     final (lines, running) = await _hubTranscriptLines(
       id,
       controller.termWidth,
@@ -225,7 +248,7 @@ extension AgentCliHubDriver on AgentCli {
   }
 
   Future<(List<String>, bool)> _hubMainTranscriptLines(int width) async {
-    final records = await _session?.getEntries() ?? const [];
+    final records = await session?.getEntries() ?? const [];
     return (
       _renderedTranscript(records, width, empty: '(no transcript yet)'),
       isBusy,
@@ -236,9 +259,9 @@ extension AgentCliHubDriver on AgentCli {
     String id,
     int width,
   ) async {
-    final handle = _subagentManager[id];
-    final session = await openChildSession(handle?.sessionId ?? '');
-    final records = await session?.getEntries() ?? const [];
+    final handle = subagentManager[id];
+    final childSession = await openChildSession(handle?.sessionId ?? '');
+    final records = await childSession?.getEntries() ?? const [];
     return (
       _renderedTranscript(
         records,
@@ -268,10 +291,10 @@ extension AgentCliHubDriver on AgentCli {
   /// The live-follow ticker: re-reads the open transcript every
   /// [_hubFollowInterval] while its subject runs; a null [id] cancels it.
   void _armHubFollow(String? id, {required bool running}) {
-    _hubFollowTimer?.cancel();
-    _hubFollowTimer = null;
+    hubFollowTimer?.cancel();
+    hubFollowTimer = null;
     if (id == null || !running) return;
-    _hubFollowTimer = Timer.periodic(
+    hubFollowTimer = Timer.periodic(
       _hubFollowInterval,
       (_) => _hubFollowTick(),
     );
@@ -280,10 +303,10 @@ extension AgentCliHubDriver on AgentCli {
   /// One live-follow tick: re-push the open transcript, or disarm when the
   /// subject closed meanwhile.
   void _hubFollowTick() {
-    final current = _hubTranscriptId;
+    final current = hubTranscriptId;
     if (current == null) {
-      _hubFollowTimer?.cancel();
-      _hubFollowTimer = null;
+      hubFollowTimer?.cancel();
+      hubFollowTimer = null;
       return;
     }
     unawaited(_pushHubTranscript(current));
@@ -295,9 +318,9 @@ extension AgentCliHubDriver on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void hubEnsureEventSubs() {
-    _hubSubagentEventsSub ??= _subagentManager.events.listen((_) {
-      if (_tuiController == null) return;
-      final transcriptId = _hubTranscriptId;
+    hubSubagentEventsSub ??= subagentManager.events.listen((_) {
+      if (tuiController == null) return;
+      final transcriptId = hubTranscriptId;
       if (transcriptId != null) {
         unawaited(_pushHubTranscript(transcriptId));
       } else {
@@ -307,7 +330,7 @@ extension AgentCliHubDriver on AgentCli {
         _pushHubTree(refreshOnly: true);
       }
     });
-    _hubTaskStartsSub ??= _taskConfig.jobManager.starts.listen(
+    hubTaskStartsSub ??= taskConfig.jobManager.starts.listen(
       _onTaskJobStarted,
     );
   }
@@ -316,12 +339,12 @@ extension AgentCliHubDriver on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void hubTeardown() {
-    _hubFollowTimer?.cancel();
-    _hubFollowTimer = null;
-    unawaited(_hubSubagentEventsSub?.cancel());
-    _hubSubagentEventsSub = null;
-    unawaited(_hubTaskStartsSub?.cancel());
-    _hubTaskStartsSub = null;
+    hubFollowTimer?.cancel();
+    hubFollowTimer = null;
+    unawaited(hubSubagentEventsSub?.cancel());
+    hubSubagentEventsSub = null;
+    unawaited(hubTaskStartsSub?.cancel());
+    hubTaskStartsSub = null;
   }
 
   // ----------------------------------------------------------------------
@@ -336,28 +359,28 @@ extension AgentCliHubDriver on AgentCli {
   /// face wraps at [logFaceCardWrapWidth] instead of a fake pane width;
   /// line mode keeps its legacy 80-column fallback.
   int get _hubBlockWidth =>
-      _tuiController?.termWidth ?? (_logIsUi ? logFaceCardWrapWidth : 80);
+      tuiController?.termWidth ?? (logIsUi ? logFaceCardWrapWidth : 80);
 
   /// The card text mode (gh-1433 AC9): the LOG face soft-wraps — nothing
   /// silently ellipsized; the TUI pane clips at its live width; line
   /// mode keeps its legacy clip.
   CardTextFit get _cardTextFit =>
-      _logIsUi ? CardTextFit.wrap : CardTextFit.clip;
+      logIsUi ? CardTextFit.wrap : CardTextFit.clip;
 
   /// The detail-line budget (gh-1433 AC9): the log face spends the card
   /// body budget so a long `log:` path survives whole; the pane keeps
   /// issue #429's compact cap.
   int get _cardDetailMaxLength =>
-      _logIsUi ? logFaceCardMaxBodyChars : maxShellJobDetailLength;
+      logIsUi ? logFaceCardMaxBodyChars : maxShellJobDetailLength;
 
   /// `/task` background agent start: a distinct block opens in the
   /// transcript the moment the job registers.
   void _onTaskJobStarted(TaskJob job) {
     // Event-driven waiting-row enter (issue #450): the awaited child joins
     // the row the moment it registers (issue #520 AC3).
-    unawaited(_waiting.push());
+    unawaited(waiting.push());
     // The status board row appears on spawn (gh-1415 delta 7).
-    _subagentBoard.refresh();
+    subagentBoard.refresh();
     _renderTaskBlock(
       TaskBlock(
         kind: 'agent',
@@ -371,7 +394,7 @@ extension AgentCliHubDriver on AgentCli {
   /// A `/task` job settled: the block closes with its status + elapsed.
   void onTaskJobSettledBlock(TaskJob job) {
     // The status board row flashes + collapses on settle (gh-1415 delta 9).
-    _subagentBoard.refresh();
+    subagentBoard.refresh();
     final result = job.result;
     _renderTaskBlock(
       TaskBlock(
@@ -395,8 +418,10 @@ extension AgentCliHubDriver on AgentCli {
   /// registers the live card (issue #429). Line mode prints nothing here —
   /// the terminal card carries the truth at settle; TUI mode shows the
   /// live region.
-  void _onShellJobStarted(ShellJobEntry job) {
-    _jobBoard.start(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void onShellJobStarted(ShellJobEntry job) {
+    jobBoard.start(
       TaskBlock(
         kind: 'bash',
         id: job.id,
@@ -415,13 +440,11 @@ extension AgentCliHubDriver on AgentCli {
     );
     _jobBoardAfterMutation();
     // Event-driven waiting-row enter (issue #450).
-    unawaited(_waiting.jobStarted(job));
+    unawaited(waiting.jobStarted(job));
   }
 
   /// A background shell job settled: truthful terminal state in place —
   /// done/failed/timed out/stopped/lost, never "running" forever.
-  /// Internal: shared across the agent_cli facade files.
-  @internal
   /// Internal: shared across the agent_cli facade files.
   @internal
   void onShellJobSettledBlock(ShellJobEntry job) {
@@ -431,7 +454,7 @@ extension AgentCliHubDriver on AgentCli {
       stopReason: job.stopReason,
     );
     if (!taskBlockStateIsTerminal(state)) return;
-    _jobBoard.settle(
+    jobBoard.settle(
       job.id,
       state: state,
       elapsed: DateTime.now().difference(job.startedAt).inMilliseconds / 1000,
@@ -453,9 +476,9 @@ extension AgentCliHubDriver on AgentCli {
   /// transcript, refresh the TUI's live region, persist the records.
   void _jobBoardAfterMutation() {
     _printBoardLines(
-      _jobBoard.takeTranscriptLines(width: _hubBlockWidth, fit: _cardTextFit),
+      jobBoard.takeTranscriptLines(width: _hubBlockWidth, fit: _cardTextFit),
     );
-    _tuiController?.setJobBoard(_jobBoard.liveLines(width: _hubBlockWidth));
+    tuiController?.setJobBoard(jobBoard.liveLines(width: _hubBlockWidth));
     unawaited(persistJobBoard());
   }
 
@@ -483,16 +506,16 @@ extension AgentCliHubDriver on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> persistJobBoard({bool force = false}) {
-    final session = _session;
-    if (session == null) return Future.value();
-    _persistChain = _persistChain
+    final currentSession = session;
+    if (currentSession == null) return Future.value();
+    persistChain = persistChain
         .then((_) async {
           // BEFORE the gate: an empty board must neither append nor
           // stamp the window — an empty snapshot persisting would gate
           // the first real snapshot for a whole interval. The
           // toRecords() cost on refused mutations is a capped-list
           // copy, not an encode.
-          final records = _jobBoard.toRecords();
+          final records = jobBoard.toRecords();
           if (records.isEmpty) return;
           // gh-1622: the persist window may only coalesce TERMINAL churn.
           // A live-set GROWTH (a job started) must reach the file
@@ -508,29 +531,29 @@ extension AgentCliHubDriver on AgentCli {
               if (r['state'] == TaskBlockState.running.name) '${r['id']}',
           };
           final grewLive =
-              _jobBoardPersistedLiveIds != null &&
-              liveIds.any((id) => !_jobBoardPersistedLiveIds!.contains(id));
+              jobBoardPersistedLiveIds != null &&
+              liveIds.any((id) => !jobBoardPersistedLiveIds!.contains(id));
           if (!force &&
               !grewLive &&
-              !_jobBoardPersistThrottle.shouldPersistNow()) {
+              !jobBoardPersistThrottle.shouldPersistNow()) {
             return;
           }
           // Serialize ONCE — the dedupe key must be the exact payload
           // that gets appended, not a second encoding of the same board.
           final json = jsonEncode(records);
-          if (!_jobBoardPersistDeduper.shouldPersist(json)) return;
+          if (!jobBoardPersistDeduper.shouldPersist(json)) return;
           try {
-            await session.appendCustomEntry(
+            await currentSession.appendCustomEntry(
               customType: 'shell_job_registry',
               data: records,
             );
-            _jobBoardPersistDeduper.confirmPersisted();
-            _jobBoardPersistThrottle.confirmPersisted();
-            _jobBoardPersistedLiveIds = liveIds;
+            jobBoardPersistDeduper.confirmPersisted();
+            jobBoardPersistThrottle.confirmPersisted();
+            jobBoardPersistedLiveIds = liveIds;
           } on Object {
             // The chain swallows below by design; roll the deduper back
             // first so the retried identical snapshot is NOT skipped.
-            _jobBoardPersistDeduper.revertFailedPersist();
+            jobBoardPersistDeduper.revertFailedPersist();
             rethrow;
           }
         })
@@ -538,7 +561,7 @@ extension AgentCliHubDriver on AgentCli {
         // would be skipped) nor escape as an unhandled zone error — the
         // next mutation retries with a fresh snapshot.
         .catchError((_) {});
-    return _persistChain;
+    return persistChain;
   }
 
   /// Rebuilds the board from the resumed session's records. Jobs that were
@@ -547,21 +570,21 @@ extension AgentCliHubDriver on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> rehydrateJobBoard() async {
-    final session = _session;
-    if (session == null) return;
+    final currentSession = session;
+    if (currentSession == null) return;
     // gh-1590: the persist window opens with the (re)hydrated session —
     // BEFORE the empty-ledger early return, so a session switch never
     // inherits the previous session's window.
-    _jobBoardPersistThrottle.reset();
-    final latest = ShellJobBoard.latestRecords(await session.getEntries());
+    jobBoardPersistThrottle.reset();
+    final latest = ShellJobBoard.latestRecords(await currentSession.getEntries());
     if (latest.isEmpty) return;
-    _jobBoard = ShellJobBoard.rehydrated(latest);
+    jobBoard = ShellJobBoard.rehydrated(latest);
     // Fresh session file content: the next persist is a new snapshot, not
     // a repeat of whatever the previous session last wrote (gh-1073).
-    _jobBoardPersistDeduper.reset();
-    _jobBoardPersistedLiveIds = null;
+    jobBoardPersistDeduper.reset();
+    jobBoardPersistedLiveIds = null;
     _printBoardLines(
-      _jobBoard.takeTranscriptLines(width: _hubBlockWidth, fit: _cardTextFit),
+      jobBoard.takeTranscriptLines(width: _hubBlockWidth, fit: _cardTextFit),
     );
   }
 
@@ -574,7 +597,7 @@ extension AgentCliHubDriver on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> flushJobBoardPersist() {
-    _jobBoardPersistThrottle.dispose();
+    jobBoardPersistThrottle.dispose();
     return persistJobBoard(force: true);
   }
 
@@ -582,7 +605,7 @@ extension AgentCliHubDriver on AgentCli {
   /// the transcript (settle drain and rehydration alike).
   void _printBoardLines(Iterable<String> lines) {
     for (final line in lines) {
-      io.writeln(_style.dim(line));
+      io.writeln(style.dim(line));
     }
   }
 
@@ -593,7 +616,7 @@ extension AgentCliHubDriver on AgentCli {
       width: _hubBlockWidth,
       fit: _cardTextFit,
     )) {
-      io.writeln(_style.dim(line));
+      io.writeln(style.dim(line));
     }
   }
 
@@ -609,7 +632,7 @@ extension AgentCliHubDriver on AgentCli {
     String? replyAddress,
     DeferredPanelState state = DeferredPanelState.running,
   }) {
-    final panel = _hubPanels.add(
+    final panel = hubPanels.add(
       kind: kind,
       from: from,
       body: body,
@@ -618,14 +641,16 @@ extension AgentCliHubDriver on AgentCli {
       replyAddress: replyAddress,
     );
     for (final line in deferredPanelLines(panel, width: _hubBlockWidth)) {
-      io.writeln(_style.dim(line));
+      io.writeln(style.dim(line));
     }
     return panel;
   }
 
   /// One panel per drained fabric message: the mail lands as a bordered
   /// block at delivery time, then rides the run as steering like before.
-  void _hubPanelsForInbox(List<SubagentMessage> queued) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void hubPanelsForInbox(List<SubagentMessage> queued) {
     for (final message in queued) {
       hubAddPanel(
         kind: DeferredPanelKind.mail,
@@ -641,12 +666,12 @@ extension AgentCliHubDriver on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void hubCompletePanels() {
-    for (final id in _hubPanels.transitionRunning(
+    for (final id in hubPanels.transitionRunning(
       DeferredPanelState.complete,
     )) {
-      final panel = _hubPanels[id];
+      final panel = hubPanels[id];
       if (panel == null) continue;
-      io.writeln(_style.dim(deferredPanelTransitionLine(panel)));
+      io.writeln(style.dim(deferredPanelTransitionLine(panel)));
     }
   }
 
@@ -677,9 +702,9 @@ extension AgentCliHubDriver on AgentCli {
   /// The bare `/chain` status: gate state, budget spend and pending mail
   /// count; when paused, the verdict evidence and the escapes.
   Future<void> _printChainStatus() async {
-    final guard = _inboxWakePolicy.chainGuard;
-    final pending = await _subagentManager.pendingInboxCount(
-      _subagentManager.selfId,
+    final guard = inboxWakePolicy.chainGuard;
+    final pending = await subagentManager.pendingInboxCount(
+      subagentManager.selfId,
     );
     final spend = guard == null
         ? null
@@ -695,16 +720,16 @@ extension AgentCliHubDriver on AgentCli {
     );
     final pause = guard?.pause;
     if (pause != null) {
-      io.writeln(_style.dim('evidence: ${pause.evidence}'));
+      io.writeln(style.dim('evidence: ${pause.evidence}'));
       io.writeln(
-        _style.dim('/chain continue - resume · /chain stop - drop mail'),
+        style.dim('/chain continue - resume · /chain stop - drop mail'),
       );
     }
   }
 
   /// `/chain continue`: resets the budget and overrides the pause verdict.
   Future<void> _continueChain() async {
-    _inboxWakePolicy.chainGuard?.continueChain();
+    inboxWakePolicy.chainGuard?.continueChain();
     await persistChainState();
     io.writeln(
       'chain resumed — the budget re-armed and the verdict is '
@@ -716,9 +741,9 @@ extension AgentCliHubDriver on AgentCli {
   /// tombstone receipt; user-kind mail stays queued (it is the user
   /// talking, never chain chatter).
   Future<void> _stopChainAndDropMail() async {
-    final guard = _inboxWakePolicy.chainGuard;
-    final fabric = _subagentManager.messaging;
-    final mailbox = _subagentManager.mailboxOf(_subagentManager.selfId);
+    final guard = inboxWakePolicy.chainGuard;
+    final fabric = subagentManager.messaging;
+    final mailbox = subagentManager.mailboxOf(subagentManager.selfId);
     final pending = await fabric?.peek(mailbox) ?? const <AgentMessage>[];
     var drained = const <AgentMessage>[];
     if (fabric != null && pending.isNotEmpty) {
@@ -760,7 +785,7 @@ extension AgentCliHubDriver on AgentCli {
     ];
     guard?.stopChain();
     await persistChainState();
-    await _scheduledReceipts.append('chain_stopped', {
+    await scheduledReceipts.append('chain_stopped', {
       'reason': 'user',
       'dropped': dropped.length,
       'ids': [for (final message in dropped) message.id],
@@ -781,14 +806,14 @@ extension AgentCliHubDriver on AgentCli {
   Future<void> handleMailCommand(String rest) async {
     final id = rest.trim();
     if (id.isEmpty) {
-      if (_hubPanels.panels.isEmpty) {
+      if (hubPanels.panels.isEmpty) {
         io.writeln(
           'no deferred messages (mail/scheduled/steering panels appear '
           'here when they land mid-run)',
         );
         return;
       }
-      for (final panel in _hubPanels.panels) {
+      for (final panel in hubPanels.panels) {
         final preview = panel.body.replaceAll('\n', ' ');
         io.writeln(
           '${panel.id.padRight(7)} ${deferredPanelKindLabel(panel.kind)} '
@@ -797,13 +822,13 @@ extension AgentCliHubDriver on AgentCli {
         );
       }
       io.writeln(
-        _style.dim(
+        style.dim(
           '/mail <id> - full panel · /reply <id|address> <text> - answer',
         ),
       );
       return;
     }
-    final panel = _hubPanels[id];
+    final panel = hubPanels[id];
     if (panel == null) {
       io.writeln('no panel "$id" (bare /mail lists ids)');
       return;
@@ -812,7 +837,7 @@ extension AgentCliHubDriver on AgentCli {
       io.writeln(line);
     }
     final prefill = replyPrefillFor(panel);
-    if (prefill != null) io.writeln(_style.dim(prefill));
+    if (prefill != null) io.writeln(style.dim(prefill));
   }
 
   /// `/reply <id|address> <text>` - direct-send to a panel's reply mailbox
@@ -831,13 +856,13 @@ extension AgentCliHubDriver on AgentCli {
       // A panel id resolves to its reply address; a bare sibling id to its
       // mailbox; otherwise it is treated as an absolute address as-is.
       final resolved =
-          _hubPanels[target]?.replyAddress ??
-          (_subagentManager[target] != null
-              ? _subagentManager.mailboxOf(target)
+          hubPanels[target]?.replyAddress ??
+          (subagentManager[target] != null
+              ? subagentManager.mailboxOf(target)
               : target);
       address = resolved;
     }
-    final fabric = _subagentManager.messaging;
+    final fabric = subagentManager.messaging;
     if (fabric == null) {
       io.writeln('no messaging fabric - cannot deliver the reply');
       return;
@@ -845,7 +870,7 @@ extension AgentCliHubDriver on AgentCli {
     await fabric.send(
       AgentMessage(
         id: newMessageId(),
-        fromId: _subagentManager.selfId,
+        fromId: subagentManager.selfId,
         toId: address,
         text: text,
         sentAt: DateTime.now().toUtc().toIso8601String(),

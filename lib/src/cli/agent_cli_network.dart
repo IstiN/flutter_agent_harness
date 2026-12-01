@@ -1,4 +1,18 @@
-part of 'agent_cli.dart';
+// Best-effort device-network presence wiring for the CLI facade: attach
+// the session-presence lifecycle to the subagent manager, route device DMs
+// through the same mailbox the steering path drains, and keep the busy
+// flag on the presence overlay.
+//
+// A facade library importing `agent_cli.dart`, so the functions reach the
+// class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../messaging/agent_message.dart';
+import 'network_presence.dart';
+
+import 'agent_cli.dart';
 
 /// Best-effort device-network presence: an unavailable relay must never
 /// block or fail a local coding session. No exception text is printed here
@@ -6,12 +20,12 @@ part of 'agent_cli.dart';
 /// Internal: shared across the agent_cli facade files.
 Future<void> startNetworkPresenceFor(AgentCli cli) async {
   final presence = cli.config.networkPresence;
-  final session = cli._session;
+  final session = cli.session;
   final sessionId = session?.cachedId;
   if (presence == null || sessionId == null || sessionId.isEmpty) return;
-  final manager = cli._subagentManager;
+  final manager = cli.subagentManager;
   if (presence case final CliNetworkSessionWakeTarget wakeTarget) {
-    wakeTarget.wakeLauncher = cli._launchMailboxWake;
+    wakeTarget.wakeLauncher = cli.mailboxWakeLauncher;
   }
   final mailbox = manager.mailboxOf(manager.selfId);
   manager.networkDmGateway = (address, message) =>
@@ -23,12 +37,12 @@ Future<void> startNetworkPresenceFor(AgentCli cli) async {
         mailboxPrefix: manager.mailboxPrefix,
         dmSink: (dm) => _deliverNetworkDm(cli, dm, mailbox: mailbox),
         onNotice: (message) =>
-            cli.io.writeln(cli._style.dim('[network] $message')),
+            cli.io.writeln(cli.style.dim('[network] $message')),
         // Friendly title/cwd ride the live presence overlay even before
         // the persisted catalog rediscovers this session (owner: named
         // session rendered as `CLI · <uuid>` on the app's device page).
         displayName: await session?.getSessionName(),
-        cwd: cli._env.cwd,
+        cwd: cli.env.cwd,
       ),
     );
   } on Object {
@@ -45,7 +59,7 @@ Future<void> _deliverNetworkDm(
   CliNetworkDm dm, {
   required String mailbox,
 }) async {
-  final manager = cli._subagentManager;
+  final manager = cli.subagentManager;
   final messaging = manager.messaging;
   if (messaging == null) {
     throw StateError('network DM mailbox is unavailable');
@@ -96,11 +110,13 @@ Future<void> stopNetworkPresenceFor(AgentCli cli) async {
   } on Object {
     cli.logDiagnostic('network presence unavailable (stop failed)');
   } finally {
-    cli._subagentManager.networkDmGateway = null;
+    cli.subagentManager.networkDmGateway = null;
   }
 }
 
-void _updateNetworkPresenceBusyFor(AgentCli cli) {
+/// Internal: shared across the agent_cli facade files.
+@internal
+void updateNetworkPresenceBusyFor(AgentCli cli) {
   try {
     cli.config.networkPresence?.setBusy(cli.isBusy);
   } on Object {

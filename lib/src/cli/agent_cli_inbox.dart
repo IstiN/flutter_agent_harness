@@ -1,11 +1,33 @@
-part of 'agent_cli.dart';
-
 // Implementation members of [AgentCli] for the agent messaging fabric and
 // the idle inbox-wake loop — split out of `agent_cli.dart` to keep it under
-// the repo's 2800-line size gate. Same library (a `part of`), so the
-// extension sees the class's private fields (`_subagentManager`,
-// `_session`, the wake-guard fields in the main file) with no visibility
-// change.
+// the repo's 2800-line size gate. A facade library importing
+// `agent_cli.dart`, so the extension sees the class's public/@internal
+// surface with no visibility change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../context.dart';
+import '../env/execution_env.dart';
+import '../messaging/agent_message.dart';
+import '../messaging/chain_loop_guard.dart';
+import '../messaging/file_messaging_repository.dart';
+import '../messaging/inbox_wake_policy.dart';
+import '../messaging/messaging_repository.dart';
+import '../messaging/scheduled_messages.dart';
+import '../messaging/scheduled_receipts.dart';
+import '../network/connector/device_dm.dart'
+    show deviceDmReplyAddressPrefix;
+import 'agent_hub_panel.dart';
+import '../session/session_repo.dart';
+import '../task/subagent_scope.dart';
+import '../types.dart';
+
+import 'agent_cli.dart';
+import 'agent_cli_network.dart';
+
 /// Ceiling for one plugin-inbox drain: a wedged hub RPC must never hold
 /// the run's settle hostage.
 const Duration _hubDrainTimeout = Duration(seconds: 5);
@@ -35,16 +57,18 @@ extension AgentCliMessagingFlow on AgentCli {
   /// (an attached client — the Fa app's attach view — handing over user
   /// input) lands as the user's own words with a dim attribution prefix,
   /// not an agent chat line.
-  Future<List<Message>> _mainInboxMessages() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<Message>> mainInboxMessages() async {
     // gh-1556: deadline crossing notices ride the SAME steering flow, ahead
     // of the mail — one-shot per crossing per arming (the clock latches),
     // wrapped in the standard <system-notice> envelope. Unarmed = nothing.
     final messages = <Message>[
-      for (final notice in _deadline.pollNotices())
+      for (final notice in deadline.pollNotices())
         UserMessage.text('<system-notice>\n${notice.text}\n</system-notice>'),
     ];
-    final queued = await _subagentManager.drainMessages(
-      _subagentManager.selfId,
+    final queued = await subagentManager.drainMessages(
+      subagentManager.selfId,
     );
     // A delivered `user`-kind message IS real user input: it resets the
     // inbox-wake streak exactly like a typed line would. Without this, an
@@ -52,11 +76,11 @@ extension AgentCliMessagingFlow on AgentCli {
     // app) burns the 10-run agent-chat cap and the CLI goes permanently
     // silent on further app mail until restart.
     if (queued.any((message) => message.isUserInput)) {
-      _inboxWakePolicy.resetStreak();
+      inboxWakePolicy.resetStreak();
     }
     // The btw panels: each drained fabric message lands as a bordered
     // panel block at delivery time (issue #277).
-    _hubPanelsForInbox(queued);
+    hubPanelsForInbox(queued);
     final ownDapName = _ownDapDisplayName;
     messages.addAll([
       for (final message in queued)
@@ -72,7 +96,7 @@ extension AgentCliMessagingFlow on AgentCli {
     // Plugin inboxes (e.g. the hub) join the same steering flow, after
     // the fabric mail. A source that throws is skipped — the steering
     // contract is that this closure never throws.
-    for (final inbox in _pluginInboxes) {
+    for (final inbox in pluginInboxes) {
       final List<AgentMessage> drained;
       try {
         // ponytail: a timed-out drain loses any batch still in flight;
@@ -82,7 +106,7 @@ extension AgentCliMessagingFlow on AgentCli {
           _hubDrainTimeout,
           onTimeout: () {
             io.writeln(
-              _style.dim('[mail] hub drain timeout — skipping this poll'),
+              style.dim('[mail] hub drain timeout — skipping this poll'),
             );
             return <AgentMessage>[];
           },
@@ -91,7 +115,7 @@ extension AgentCliMessagingFlow on AgentCli {
         continue;
       }
       if (drained.any((message) => message.kind == AgentMessageKind.user)) {
-        _inboxWakePolicy.resetStreak();
+        inboxWakePolicy.resetStreak();
       }
       messages.addAll([
         for (final message in drained)
@@ -138,14 +162,14 @@ extension AgentCliMessagingFlow on AgentCli {
     // registers/reuses its short alias so neither the provider context nor
     // the model's next tool call needs to handle a high-entropy token.
     final networkPeer = fromId.startsWith(deviceDmReplyAddressPrefix)
-        ? _subagentManager.registerNetworkDmPeer(
+        ? subagentManager.registerNetworkDmPeer(
             name: (fromName ?? '').replaceFirst('network DM · ', ''),
             address: fromId,
           )
         : null;
     final routedFromId = networkPeer?.id ?? fromId;
     final isNetworkDm =
-        networkPeer != null || _subagentManager.isNetworkDmPeerId(fromId);
+        networkPeer != null || subagentManager.isNetworkDmPeerId(fromId);
     final where = isChannel ? ' in $channel' : '';
     final hint = isNetworkDm
         ? '\n[reply with agent_message to: "$routedFromId"]'
@@ -174,9 +198,11 @@ extension AgentCliMessagingFlow on AgentCli {
   /// The steering probe: fabric mail pending, or any plugin inbox
   /// reports unread mail. Never throws — a broken plugin probe counts
   /// as empty.
-  Future<bool> _mainInboxProbe() async {
-    final count = await _subagentManager.pendingInboxCount(
-      _subagentManager.selfId,
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> mainInboxProbe() async {
+    final count = await subagentManager.pendingInboxCount(
+      subagentManager.selfId,
     );
     if (count > 0) return true;
     return _anyPluginInboxPending();
@@ -185,7 +211,7 @@ extension AgentCliMessagingFlow on AgentCli {
   /// Non-draining check across every registered plugin inbox; a probe
   /// that throws counts as empty.
   Future<bool> _anyPluginInboxPending() async {
-    for (final inbox in _pluginInboxes) {
+    for (final inbox in pluginInboxes) {
       final hasPending = inbox.hasPending;
       if (hasPending == null) continue;
       try {
@@ -198,12 +224,12 @@ extension AgentCliMessagingFlow on AgentCli {
   }
 
   /// The scheduled-records root resolved LIVE from the current env cwd:
-  /// `_messagesRoot` pins the launch cwd (the fabric mailboxes stay there),
-  /// but session-folder adoption (`loadSession` repoints `_env.cwd`) must
+  /// [messagesRoot] pins the launch cwd (the fabric mailboxes stay there),
+  /// but session-folder adoption (`loadSession` repoints `env.cwd`) must
   /// move the pending queue with it — a pinned root lands records where the
   /// post-adoption sweeps never look (issue #59).
   String get _scheduledMessagesRoot =>
-      '${config.sessionRoot}/${encodeSessionCwd(_env.cwd)}/messages';
+      '${config.sessionRoot}/${encodeSessionCwd(env.cwd)}/messages';
 
   /// The mailbox of the subagent whose run encloses the caller, or null on
   /// the main agent (gh-970). `schedule_message` resolves "your own
@@ -216,11 +242,13 @@ extension AgentCliMessagingFlow on AgentCli {
   /// child's id. The scope is therefore trusted only while that child is
   /// genuinely in flight on the session executor; otherwise the caller is
   /// MAIN and its self-reminders must default to MAIN's mailbox.
-  String? _childSenderMailbox() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? childSenderMailbox() {
     final id = activeSubagentId();
     if (id == null) return null;
-    if (!_taskConfig.executor.isInFlight(id)) return null;
-    return _subagentManager.mailboxOf(id);
+    if (!taskConfig.executor.isInFlight(id)) return null;
+    return subagentManager.mailboxOf(id);
   }
 
   /// Test seam (gh-1947 review): the wired `scheduleSenderMailbox`
@@ -230,47 +258,48 @@ extension AgentCliMessagingFlow on AgentCli {
   /// resolve null → MAIN's mailbox; a live child keeps its own) without
   /// driving a full settle-wake e2e per branch.
   @visibleForTesting
-  String? scheduleSenderMailboxForTest() => _childSenderMailbox();
+  String? scheduleSenderMailboxForTest() => childSenderMailbox();
 
-  /// Namespaces this instance's mailboxes with the active session id: two
-  /// Fa instances sharing the messaging root never drain each other's
-  /// inboxes. Called after every session init/switch.
   /// The wake-receipt trail (gh-1180 AC4) built alongside the queue: the
   /// non-nullable log the idle-wake path writes its wake_attempted /
   /// turn_started / wake_refused events through. A `late final` so the
   /// production wake path can never silently skip the trail because a
   /// lazy initializer has not run yet (review T11).
-  ScheduledReceiptLog _newScheduledReceipts() => ScheduledReceiptLog(
-    env: _env,
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ScheduledReceiptLog newScheduledReceipts() => ScheduledReceiptLog(
+    env: env,
     path: () => '$_scheduledMessagesRoot/_scheduled/receipts.jsonl',
     onError: (text) => io.writeln('[sched] $text'),
   );
 
-  ScheduledMessageQueue _newScheduledMessages() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ScheduledMessageQueue newScheduledMessages() {
     return ScheduledMessageQueue(
-      env: _env,
-      repo: () => _fabricRepository,
+      env: env,
+      repo: () => fabricRepository,
       root: () => _scheduledMessagesRoot,
-      selfMailbox: () => _subagentManager.mailboxOf('main'),
+      selfMailbox: () => subagentManager.mailboxOf('main'),
       // Ownership tag for schedule records: a sweeper re-addresses a
       // self-addressed record only when the stored prefix matches this
       // session — another instance's record stays with its owner (#59).
-      ownerPrefix: () => _subagentManager.mailboxPrefix,
+      ownerPrefix: () => subagentManager.mailboxPrefix,
       // gh-1180 AC4: the persisted receipt trail — scheduled / delivered /
       // delivery_failed / scan_failed events keyed by record id, so a
       // post-mortem can tell "timer never fired" from "wake refused".
-      // Rides the non-nullable [_scheduledReceipts] the wake path also
+      // Rides the non-nullable [scheduledReceipts] the wake path also
       // writes through (one log, one trail — review T11).
-      receipts: _scheduledReceipts,
+      receipts: scheduledReceipts,
       // Terminal visibility: a dim line when a scheduled message is created
       // and when it fires, so self-reminders are observable without /tasks.
       // Each transition also re-pushes the TUI indicator row (issue #115).
       onScheduled: (text) {
-        io.writeln(_style.dim('[sched] $text'));
+        io.writeln(style.dim('[sched] $text'));
         unawaited(pushScheduledStatus());
       },
       onFired: (text) {
-        io.writeln(_style.dim('[sched] $text'));
+        io.writeln(style.dim('[sched] $text'));
         hubAddPanel(
           kind: DeferredPanelKind.scheduled,
           from: 'scheduler',
@@ -295,30 +324,30 @@ extension AgentCliMessagingFlow on AgentCli {
   /// without the prefix assignment drifting between the two sites.
   @internal
   void assignMailboxPrefix(String id) {
-    _subagentManager.mailboxPrefix = id;
+    subagentManager.mailboxPrefix = id;
     applyPromptComposition();
   }
 
   /// Internal: shared across the agent_cli facade files.
   @internal
   void syncMailboxPrefix() {
-    assignMailboxPrefix(_session?.cachedId ?? '');
+    assignMailboxPrefix(session?.cachedId ?? '');
     // Issue #426: child session headers carry `metadata.parent` from the
     // manager's parentSessionId — pinned empty at construction because
     // the session id does not exist yet. Assign it here (the moment the
     // id materializes) so children of THIS session link back to it
     // instead of being written with `parent: ""`.
-    _subagentManager.parentSessionId = _subagentManager.mailboxPrefix;
+    subagentManager.parentSessionId = subagentManager.mailboxPrefix;
     // Re-arm scheduled-message delivery: pending records that came due
     // while another session was active surface in the now-active mailbox
     // (start() is an idempotent re-arm + drain).
-    unawaited(_scheduledMessages.start());
+    unawaited(scheduledMessages.start());
     unawaited(pushScheduledStatus());
     // Presence: a zero-mail instance is discoverable in agent_directory.
     // The session display name rides along so peers can address this
     // mailbox by name (`--session goal_builder` → `goal_builder/main`).
-    final fabric = _subagentManager.messaging;
-    final prefix = _subagentManager.mailboxPrefix;
+    final fabric = subagentManager.messaging;
+    final prefix = subagentManager.mailboxPrefix;
     if (fabric != null && prefix.isNotEmpty) {
       unawaited(_registerFabricMailbox(fabric, prefix));
     }
@@ -333,8 +362,8 @@ extension AgentCliMessagingFlow on AgentCli {
   @internal
   Future<void> pushScheduledStatus() async {
     try {
-      final pending = await _scheduledMessages.pendingSummary();
-      _tuiController?.setScheduled(pending.count, pending.nextDueMs);
+      final pending = await scheduledMessages.pendingSummary();
+      tuiController?.setScheduled(pending.count, pending.nextDueMs);
     } on Object {
       // Indicator only — never let visibility break messaging.
     }
@@ -346,10 +375,10 @@ extension AgentCliMessagingFlow on AgentCli {
     MessagingRepository fabric,
     String prefix,
   ) async {
-    final name = await _session?.getSessionName();
+    final name = await session?.getSessionName();
     final trimmed = name?.trim();
     await fabric.register(
-      _subagentManager.mailboxOf(_subagentManager.selfId),
+      subagentManager.mailboxOf(subagentManager.selfId),
       sessionName: (trimmed == null || trimmed.isEmpty) ? null : trimmed,
       capabilities: config.agentCapabilities,
     );
@@ -360,12 +389,12 @@ extension AgentCliMessagingFlow on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void touchFabricHeartbeat() {
-    _updateNetworkPresenceBusyFor(this);
-    final fabric = _subagentManager.messaging;
+    updateNetworkPresenceBusyFor(this);
+    final fabric = subagentManager.messaging;
     if (fabric == null) return;
     unawaited(
       fabric.touch(
-        _subagentManager.mailboxOf(_subagentManager.selfId),
+        subagentManager.mailboxOf(subagentManager.selfId),
         // Mid-run the agent is busy: a directory mark distinct from the
         // idle live heartbeat (issue #27 phase 2).
         busy: isBusy,
@@ -379,30 +408,30 @@ extension AgentCliMessagingFlow on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> wakeOnInboxMail() async {
-    if (_exited || isBusy || _inboxWakeRunning) return;
+    if (exited || isBusy || inboxWakeRunning) return;
     // Issue #2226: the boot-time chain-state restore must land before the
     // first gated decision, or a restart mid-chain under-counts spend.
-    await _chainStateRestored;
+    await chainStateRestored;
     // The boot race gate (the goal_builder incident): a session load is
-    // in flight — the agent is half-loaded (`_session` may be null, the
+    // in flight — the agent is half-loaded (`session` may be null, the
     // boot cap has not run). Starting the wake run HERE made the
     // over-window guard refuse the request and the auto-continuation
     // funnel bail at the null session — "compaction did not run (disabled
     // or nothing to summarize)" — killing the scheduled task BEFORE the
     // boot cap could fix the window. Defer: mail stays pending, the next
     // 2s tick retries once the load (and its cap) settles.
-    if (_sessionLoadsInFlight > 0) return;
+    if (sessionLoadsInFlight > 0) return;
     // The lane decision (gh-1180): user-kind mail always wakes (gating it
     // on the streak would deadlock: no run → no reset → no run);
     // delivered scheduled self-mail is EXEMPT from the cap (a deliberate
     // agent-chosen cadence — the night-watch lane); foreign agent-to-agent
     // chatter stays capped (anti-storm).
-    final pending = await _subagentManager.pendingInbox(
-      _subagentManager.selfId,
+    final pending = await subagentManager.pendingInbox(
+      subagentManager.selfId,
     );
     final pluginPending = await _anyPluginInboxPending();
     if (pending.isEmpty && !pluginPending) return;
-    final decision = _inboxWakePolicy.wakeDecisionFor(
+    final decision = inboxWakePolicy.wakeDecisionFor(
       pending,
       pluginPending: pluginPending,
     );
@@ -421,28 +450,28 @@ extension AgentCliMessagingFlow on AgentCli {
   ) async {
     // The policy books cap-consuming wakes itself (its streak is the one
     // source of truth; the legacy seam proxies it).
-    _inboxWakeRunning = true;
+    inboxWakeRunning = true;
     // Issue #2226: chatter and cap-off rapid self-spins feed the chain
     // budget. A deliberate scheduled cadence remains exempt, and a positive
     // legacy cap remains a distinct bound rather than hidden budget spend.
-    _activeChainWakeBooksSpend =
+    activeChainWakeBooksSpend =
         decision.lane == InboxWakeLane.chatter ||
         (decision.lane == InboxWakeLane.scheduledSelf &&
             decision.countsAgainstCap &&
-            _inboxWakePolicy.maxStreak == 0);
+            inboxWakePolicy.maxStreak == 0);
     final count = pending.length;
     io.writeln(
-      _style.dim(
+      style.dim(
         count > 0
             ? '[mail] $count new message(s) — waking up to answer'
             : '[mail] new hub message(s) — waking up to answer',
       ),
     );
-    await _scheduledReceipts.append('wake_attempted', {
+    await scheduledReceipts.append('wake_attempted', {
       'lane': decision.lane.name,
       'ids': [for (final message in pending) message.id],
     });
-    await _scheduledReceipts.append('turn_started', {
+    await scheduledReceipts.append('turn_started', {
       'lane': decision.lane.name,
       'ids': [for (final message in pending) message.id],
     });
@@ -455,9 +484,9 @@ extension AgentCliMessagingFlow on AgentCli {
       'information.</system-notice>',
     );
     unawaited(
-      _settled.whenComplete(() {
-        _inboxWakeRunning = false;
-        _activeChainWakeBooksSpend = false;
+      settled.whenComplete(() {
+        inboxWakeRunning = false;
+        activeChainWakeBooksSpend = false;
       }),
     );
   }
@@ -476,7 +505,7 @@ extension AgentCliMessagingFlow on AgentCli {
     InboxWakeDecision decision,
     List<AgentMessage> pending,
   ) async {
-    if (!_inboxWakePolicy.announceRefusal()) return;
+    if (!inboxWakePolicy.announceRefusal()) return;
     final pauseReason = decision.pauseReason;
     if (pauseReason == 'loop' || pauseReason == 'budget') {
       for (final line in chainPauseDigestLines(
@@ -486,13 +515,13 @@ extension AgentCliMessagingFlow on AgentCli {
         evidence: decision.refusalReason ?? '',
         pendingCount: pending.length,
       )) {
-        io.writeln(_style.dim(line));
+        io.writeln(style.dim(line));
       }
-      await _scheduledReceipts.append('wake_attempted', {
+      await scheduledReceipts.append('wake_attempted', {
         'lane': decision.lane.name,
         'ids': [for (final message in pending) message.id],
       });
-      await _scheduledReceipts.append('chain_paused', {
+      await scheduledReceipts.append('chain_paused', {
         'reason': pauseReason,
         'evidence': decision.refusalReason,
         'pending': pending.length,
@@ -500,12 +529,12 @@ extension AgentCliMessagingFlow on AgentCli {
       return;
     }
     // The legacy cap keeps the gh-1180 one-liner + receipt shape.
-    io.writeln(_style.dim('[mail] wake refused — ${decision.refusalReason}'));
-    await _scheduledReceipts.append('wake_attempted', {
+    io.writeln(style.dim('[mail] wake refused — ${decision.refusalReason}'));
+    await scheduledReceipts.append('wake_attempted', {
       'lane': decision.lane.name,
       'ids': [for (final message in pending) message.id],
     });
-    await _scheduledReceipts.append('wake_refused', {
+    await scheduledReceipts.append('wake_refused', {
       'lane': decision.lane.name,
       'reason': decision.refusalReason,
     });
@@ -522,14 +551,14 @@ extension AgentCliMessagingFlow on AgentCli {
   Future<void> reclaimOrphanFabricMail() async {
     try {
       await reclaimOrphanMailboxMail(
-        env: _env,
-        root: _messagesRoot,
-        agentId: _subagentManager.mailboxOf(_subagentManager.selfId),
+        env: env,
+        root: messagesRoot,
+        agentId: subagentManager.mailboxOf(subagentManager.selfId),
       );
       // Catch-up sweep: records scheduled by a previous process (or a
       // sibling pane that exited) come due with nobody armed for them —
       // deliver here so the reminder still surfaces (issue #59).
-      await _scheduledMessages.deliverDue();
+      await scheduledMessages.deliverDue();
     } on Object {
       // Never let fabric hygiene break the watcher tick.
     }

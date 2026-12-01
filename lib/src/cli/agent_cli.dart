@@ -33,7 +33,6 @@ import 'live_token_rate_meter.dart';
 import 'slash_args.dart';
 import '../browser/browser_tools.dart';
 import 'network_presence.dart';
-import '../network/connector/device_dm.dart' show deviceDmReplyAddressPrefix;
 import 'hep.dart';
 import 'stream_json.dart';
 import 'resumed_context_cache.dart';
@@ -47,22 +46,17 @@ import '../agent/agent_tool.dart';
 import '../agent/message_cap.dart';
 import '../agent/foreground_call_budget.dart';
 import '../agent/tool_registry.dart';
-import '../utils/list_equals.dart';
 import '../a2a/a2a_manager.dart';
 import '../task/task.dart';
 import 'agent_hub_panel.dart';
 import 'shell_job_board.dart';
 import 'subagent_board.dart';
 import 'agent_hub_projection.dart';
-import 'agent_hub_tui.dart';
 import 'log_fidelity.dart';
 import '../logging/log_settings.dart';
-import 'agent_hub_view.dart';
 import '../task/agent_discovery.dart';
 import '../task/child_session_io.dart';
-import '../task/subagent.dart';
 import '../task/subagent_manager.dart';
-import '../task/subagent_scope.dart';
 import '../task/subagent_heartbeat.dart';
 import '../skills/skill_availability.dart';
 import '../skills/skills.dart';
@@ -114,7 +108,6 @@ import '../session/ledger_caps.dart';
 import '../session/obligations_ledger.dart';
 import '../session/session_tree.dart';
 import 'session_tree.dart';
-import 'trajectory_tui.dart';
 import '../tools/availability.dart';
 import '../tools/availability_gate.dart';
 import '../tools/others_tool.dart';
@@ -133,7 +126,6 @@ import '../tools/shell_jobs.dart';
 import '../memory/harness_llm_provider.dart';
 import '../memory/memory_controller.dart';
 import '../power_runner.dart';
-import '../messaging/agent_message.dart';
 import '../messaging/chain_loop_guard.dart';
 import '../messaging/chain_state_store.dart';
 import '../messaging/file_messaging_repository.dart';
@@ -157,7 +149,6 @@ import 'prompt_templates.dart';
 // envelope crypto — pure, shared with the headless export.
 import 'slash_menu.dart';
 import 'tui_helpers.dart';
-import 'tui_prompt.dart';
 import 'herdr_reporter.dart';
 import 'scripted_test_stream.dart';
 import 'tui_repl.dart';
@@ -363,21 +354,38 @@ export 'agent_cli_compaction.dart'
 export 'agent_cli_headless_exit.dart' show AgentCliHeadlessExit;
 export 'agent_cli_exit_compaction.dart' show AgentCliExitCompaction;
 
+// W4-11 hub/subagents: the former parts below are real libraries now.
+// Their `export`s keep the pre-change public API on the facade; the
+// imports make the promoted (@internal) members visible to the
+// remaining still-part sections.
+import 'agent_cli_working_set.dart';
+export 'agent_cli_working_set.dart' show AgentCliWorkingSet;
+export 'agent_cli_herdr.dart' show AgentCliHerdr;
+import 'agent_cli_network.dart';
+export 'agent_cli_network.dart'
+    show startNetworkPresenceFor, stopNetworkPresenceFor;
+import 'agent_cli_subagent_board.dart';
+export 'agent_cli_subagent_board.dart'
+    show SubagentBoardCoordinator, AgentCliSubagentBoardSeams;
+import 'agent_hub_cli.dart';
+export 'agent_hub_cli.dart' show AgentCliHubDriver;
+import 'agent_cli_inbox.dart';
+export 'agent_cli_inbox.dart'
+    show
+        AgentCliMessagingFlow,
+        launchMailboxWake,
+        mailboxWakeCommand,
+        wakePromptText;
+
 part 'agent_cli_mcp.dart';
 part 'agent_cli_cube.dart';
-part 'agent_cli_inbox.dart';
-part 'agent_hub_cli.dart';
 part 'agent_cli_tools.dart';
 part 'agent_cli_hep_io.dart';
-part 'agent_cli_subagent_board.dart';
 part 'agent_cli_mcp_print.dart';
 part 'agent_cli_jsr.dart';
 part 'agent_cli_wire_serve.dart';
 part 'agent_cli_plugin_records.dart';
 part 'agent_cli_pickers.dart';
-part 'agent_cli_herdr.dart';
-part 'agent_cli_network.dart';
-part 'agent_cli_working_set.dart';
 
 /// The CLI harness: agent + built-in tools + session persistence +
 /// compaction, driven by a [CliIO].
@@ -542,7 +550,7 @@ class AgentCli {
         shellJobsFactory: (coreEnv) => ShellJobRegistry(
           env: coreEnv,
           onSettled: AgentCliShellJobSettle(this).onShellJobSettled,
-          onStart: _onShellJobStarted,
+          onStart: onShellJobStarted,
           onStaleJobLog: onStaleJobLog,
           jobLogMaxBytes: config.jobs.maxLogBytes,
           onJobLogWarning: onJobLogWarning,
@@ -585,7 +593,7 @@ class AgentCli {
         memory: _memory,
         onMemoryChanged: () => unawaited(refreshMemorySection()),
         scheduledMessages: _scheduledMessages,
-        scheduleSenderMailbox: _childSenderMailbox,
+        scheduleSenderMailbox: childSenderMailbox,
         onAsk: io.isInteractive ? answerAskQuestions : null,
         onRequestSecret: io.isInteractive ? answerSecretRequest : null,
         // gh-1412: the request_secret decline path keys its credential-hunt
@@ -650,7 +658,7 @@ class AgentCli {
           openSession: () async => _session,
           session: () async => _session ?? (throw StateError('no session')),
           redaction: config.redactionPipeline,
-          onSaved: _onWorkingSetSaved,
+          onSaved: onWorkingSetSaved,
         ),
         hubFabric: config.hubFabric,
         // Hub mail merges into the MAIN inbox — lazily, so the manager
@@ -927,10 +935,10 @@ class AgentCli {
     // The main agent's inbox in the messaging fabric: messages from
     // children (agent_message to "main") and from other Fa instances
     // sharing the messaging root arrive at turn boundaries.
-    _agent.externalSteeringSource = _mainInboxMessages;
+    _agent.externalSteeringSource = mainInboxMessages;
     // Non-draining probe for the same inbox: mid-run mail also triggers the
     // tool phase's soft-yield so a long bash/task call does not delay it.
-    _agent.externalSteeringProbe = _mainInboxProbe;
+    _agent.externalSteeringProbe = mainInboxProbe;
     // Issue #1923 AC4: the loop's steering-interrupt notices (queued /
     // delivered) surface as visible transcript lines, same warning styling
     // as the stall lines in agent_cli_steering.dart. The loop pins the
@@ -1231,6 +1239,12 @@ class AgentCli {
     sessionName: sessionName,
   );
 
+  /// Internal: shared across the agent_cli facade files. Tear-off of the
+  /// private wrapper above (the public top-level [launchMailboxWake] owns
+  /// the plain name, so the slot-style alias avoids shadowing it).
+  @internal
+  CliNetworkSessionWakeLauncher get mailboxWakeLauncher => _launchMailboxWake;
+
   late final SubagentManager _subagentManager;
 
   /// The background-subagent heartbeat (issue #383): periodic status
@@ -1283,12 +1297,12 @@ class AgentCli {
   /// null because a lazy initializer has not run yet); the
   /// `@visibleForTesting` getter below is the seam, mirroring the app
   /// host's shape.
-  late final ScheduledReceiptLog _scheduledReceipts = _newScheduledReceipts();
+  late final ScheduledReceiptLog _scheduledReceipts = newScheduledReceipts();
 
   /// Persisted delayed messages (`schedule_message`): pending records live
   /// under `<messagesRoot>/_scheduled/` and are delivered into the
   /// agent's own inbox when due, where the idle-wake starts a turn.
-  late final ScheduledMessageQueue _scheduledMessages = _newScheduledMessages();
+  late final ScheduledMessageQueue _scheduledMessages = newScheduledMessages();
 
   /// The visible-waiting layer (issue #450): waiter aggregate, TUI waiting
   /// row push, waiting heartbeat, restart honesty, headless semantics.
@@ -2700,6 +2714,10 @@ class AgentCli {
 
   /// Internal: shared across the agent_cli facade files.
   @internal
+  HerdrReporter get herdr => _herdr;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
   set headlessMode(bool value) => _headlessMode = value;
 
   // W4-3 repl-core-b: @internal state accessors for the budget /
@@ -2810,6 +2828,99 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   ShellJobBoard get jobBoard => _jobBoard;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set jobBoard(ShellJobBoard value) => _jobBoard = value;
+
+  // W4-11 hub/subagents: @internal state accessors for the agent_hub_cli /
+  // inbox partless libraries (they cannot see private members of this
+  // library). The private fields above stay the storage; these expose them
+  // without a family-wide rename.
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  AgentHubProjection get hubProjection => _hubProjection;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DeferredPanelLog get hubPanels => _hubPanels;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  LedgerSnapshotDeduper get jobBoardPersistDeduper => _jobBoardPersistDeduper;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  LedgerSnapshotThrottle get jobBoardPersistThrottle =>
+      _jobBoardPersistThrottle;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Set<String>? get jobBoardPersistedLiveIds => _jobBoardPersistedLiveIds;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set jobBoardPersistedLiveIds(Set<String>? value) =>
+      _jobBoardPersistedLiveIds = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> get persistChain => _persistChain;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set persistChain(Future<void> value) => _persistChain = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DateTime get hubMainStartedAt => _hubMainStartedAt;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get hubTranscriptId => _hubTranscriptId;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set hubTranscriptId(String? value) => _hubTranscriptId = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Timer? get hubFollowTimer => _hubFollowTimer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set hubFollowTimer(Timer? value) => _hubFollowTimer = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  StreamSubscription<dynamic>? get hubSubagentEventsSub =>
+      _hubSubagentEventsSub;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set hubSubagentEventsSub(StreamSubscription<dynamic>? value) =>
+      _hubSubagentEventsSub = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  StreamSubscription<dynamic>? get hubTaskStartsSub => _hubTaskStartsSub;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set hubTaskStartsSub(StreamSubscription<dynamic>? value) =>
+      _hubTaskStartsSub = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, int> get hubMailCounts => _hubMailCounts;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get hubMailRefreshInFlight => _hubMailRefreshInFlight;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set hubMailRefreshInFlight(bool value) => _hubMailRefreshInFlight = value;
 
   /// Internal: shared across the agent_cli facade files.
   @internal
@@ -3063,6 +3174,27 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool get activeChainWakeBooksSpend => _activeChainWakeBooksSpend;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set activeChainWakeBooksSpend(bool value) =>
+      _activeChainWakeBooksSpend = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get inboxWakeRunning => _inboxWakeRunning;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set inboxWakeRunning(bool value) => _inboxWakeRunning = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  MessagingRepository get fabricRepository => _fabricRepository;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<ExternalInbox> get pluginInboxes => _pluginInboxes;
 
   /// Internal: shared across the agent_cli facade files.
   @internal
