@@ -1,0 +1,129 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-30T20:57:12.505Z",
+  "ticketKey": "pr-2558",
+  "headSha": "3228b034e1618a61f0cac7196056ea0cdfd2f260",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:22d7ea0445686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:3dd549eff2db83dc",
+      "size": 46181
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:82b8c2dd3f2f838b",
+      "size": 111148
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:f6425e1a60a0930d",
+      "size": 312
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:468d31aa29c72dea",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:13b824ec5497efbb",
+      "size": 11408
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:36eb99a71f2ab145",
+      "size": 5044
+    },
+    "request.md": {
+      "hash": "fnv1a64:9440c310c36b18ed",
+      "size": 4706
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e9c77cc8c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:b476a1733e9eb789",
+      "size": 4859
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:9440c310c36b18ed",
+      "size": 4706
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:2ba382ef",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: RU golden baselines not updated — `flutter-app-goldens` CI leg will go red**\n\nThe renamed label renders in the wide shell's messenger rail\n(`flutter_app/lib/ui/widgets/wide_layout_shell.dart:1350`) and in the store\nscreenshot frames, but this PR touches no golden PNG. The baselines that\ncapture the old text:\n\n- `flutter_app/test/goldens/goldens/wide_layout_shell_app_panel_ru.png`\n  (pumped by `wide_layout_shell_golden_test.dart:1895` — \"Russian desktop app\n  side panel chrome\")\n- the `flutter_app/test/goldens/store/ru/{mac,ipad}/store_*.png` frames that\n  pump the same rail\n\nwill pixel-diff on the path-triggered `flutter-app-goldens` job\n(`.github/workflows/ci.yml:2440` — self-hosted macOS, pinned\n`flutter-version: '3.50.0'`), i.e. red CI on merge.\n\nThe repo contract is explicit: `docs/agents/golden-tests.md:1` —\n\"Golden tests are MANDATORY for UI work … Changed visuals → regenerate\naffected snapshots\", gate = green `flutter test test/goldens` +\n`scripts/check_goldens.py` (same rule inlined in `AGENTS.md`). The PR's own\n\"Concerns\" section agrees the PNGs \"will pixel-diff … and need a\ncanonical-host `--update-goldens` pass\" — that acknowledged step must land\nin this PR before merge, not after.\n\nFix: on the canonical host (macOS self-hosted, Flutter 3.50.0, `TZ=UTC`),\nregenerate ONLY the rail-capturing RU frames per the documented steps\n(`wide_layout_shell_app_panel_ru.png` + the listed `store/ru/mac` + `store/ru/ipad`\nframes), keep the EN / promo / phone frames untouched, then run\n`flutter test test/goldens` + `python3 scripts/check_goldens.py` green.\nDo not regenerate on a non-canonical host (would poison ~800 unrelated PNGs\nwith the known ~1% host drift)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:3fd0ef64",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the hide-behind-flag contract leaks — Settings still renders the on-device cache sections**\n\nThe gate covers the three model-selection surfaces (quick start, preset\nrows, provider routes), but the Settings screens render the on-device cache\nsections unconditionally:\n\n- `flutter_app/lib/ui/screens/settings.dart:1205` and `:1528` —\n  `WebLlmCacheSection`\n- `flutter_app/lib/ui/screens/settings.dart:1531` and `:1846`\n  (`_onDeviceCacheSections`) — `TransformersJsCacheSection` (web)\n\nEffect in a branded profile with the flag OFF:\n\n- on web (`kWebLlmEnabled` is `true`, `webllm_types.dart:21`) these render\n  full titled \"Downloaded models\" sections —\n  `model_cache_section.dart:168` prints the title/subtitle even with an\n  empty cache;\n- on native they collapse to notes that still name the feature:\n  \"On-device models are managed by the OS/app storage on this platform.\"\n  (`app_en.arb:760`) and \"On-device (transformers.js) models are available\n  in the web build only.\" (`app_en.arb:758`);\n- `WebLlmCacheSection.initState` also instantiates the engine singleton and\n  scans CacheStorage (`webllm_cache_section.dart:43-45`), which contradicts\n  the PR's stated decision that \"a hidden build never touches the engines\".\n\nSo a branded build ships \"with on-device models hidden\" yet still surfaces\non-device UI strings and engine scans in Settings → Settings → Models.\nPlease gate these sections with the same flag (they can read\n`ProductConfigScope.of(context).onDeviceModelsEnabled` like the other\nsurfaces — the goldens for Settings are unaffected on stock Fa), or confirm\nthe ticket scopes the flag to model-selection surfaces only, in which case\nthis can be resolved as out of scope."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:b77a4893",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Thread 1 — `PRT_kwDOTXdlLc69shLH` (🚨 BLOCKING, `app_ru.arb:82`)\n\n**Acknowledged as owned — the PNG regeneration is real, mandatory, and cannot\nbe executed from this rework host.** The finding is correct: the renamed rail\nlabel diffs the committed RU baselines and the path-triggered\n`flutter-app-goldens` leg (`.github/workflows/ci.yml` — `runs-on:\n[self-hosted, macos-m5]`, pinned `flutter-version: '3.50.0'`) will go red on\nmerge until they are regenerated on the canonical host.\n\n## Why this rework lap cannot land the PNGs\n\nThis leg runs on an ubuntu GitHub-hosted runner with Flutter **3.50.1** —\nexplicitly a non-canonical host, and the finding's own fix text says\n\"**Do not regenerate on a non-canonical host** (would poison ~800 unrelated\nPNGs with the known ~1% host drift)\". I verified that constraint with my own\nprobes on the rework head rather than trusting the PR's concern note:\n\n- `flutter test test/goldens/wide_layout_shell_golden_test.dart --plain-name\n  \"desktop opened app side panel and Full overlay\"` (pure EN frames this PR\n  never touched): `wide_layout_shell_app_panel.png` **Pixel test failed,\n  2.83%, 28935px diff** — the committed baselines are not this host's pixels\n  even without the label change.\n- Same file, `\"Russian desktop app side panel chrome\"`: **Pixel test failed,\n  2.88%, 29538px diff** (label change + the same host drift).\n\nAny PNG committed from here would be ubuntu/3.50.1 renderings; the macOS\n3.50.0 leg would then diff against *those*, turning one stale RU frame set\ninto a suite-wide red. The repo contract (`docs/agents/golden-tests.md`:\neyes-on-pixels after `--update-goldens`, green `flutter test test/goldens` +\n`scripts/check_goldens.py` as the gate) can only be satisfied where the\nbaselines were captured.\n\n## The exact step that must land (canonical host only)\n\nmacOS self-hosted (`macos-m5`), Flutter 3.50.0, `TZ=UTC`:\n\n1. `flutter test test/goldens/wide_layout_shell_golden_test.dart --plain-name\n   \"Russian desktop app side panel chrome\" --update-goldens` → refreshes\n   `test/goldens/goldens/wide_layout_shell_app_panel_ru.png`.\n2. Regenerate the `store/ru` frames that pump the messenger rail\n   (`store_screenshots_test.dart --update-goldens`, then keep only the listed\n   `store/ru/mac` + `store/ru/ipad` rail frames; EN / promo / phone frames\n   untouched).\n3. `flutter test test/goldens` + `python3 scripts/check_goldens.py` green, then\n   commit the PNGs to this branch.\n\nEverything else on this PR (the label change itself, the flag gate including\nthe Settings sections from thread 2, and the full non-golden test suites) is\ngreen on this runner; the only remaining merge prerequisite is that\ncanonical-host PNG pass, which is documented here for the host that can\nexecute it."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:30b3307f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Thread 2 — `PRT_kwDOTXdlLc69shOC` (⚠️ IMPORTANT, `providers_section.dart:216`)\n\n**Fixed** — the Settings surfaces now gate the on-device cache sections with the\nsame `onDeviceModelsEnabled` flag, as suggested.\n\n## What changed\n\n`flutter_app/lib/ui/screens/settings.dart` — all four flagged sites:\n\n- `:1205` (full settings page) — `WebLlmCacheSection` now renders only when\n  `ProductConfigScope.of(context).onDeviceModelsEnabled`.\n- `:1535` (`_categorySections`, `providersModels` category) — same gate on\n  `WebLlmCacheSection`.\n- `:1536` — the inline `TransformersJsCacheSection` block is additionally gated\n  by the flag (`transformersJsProviderSupported && onDeviceModelsEnabled`).\n- `:1855` (`_onDeviceCacheSections()`) — the transformers.js section is gated by\n  the flag too. The `MobileAutomationSection` below it is **not** on-device\n  models (device automation, issue #622) and stays flag-independent, so the gate\n  covers only the two on-device engine sections, as the finding scoped them.\n\nWith the flag OFF a branded profile now shows **zero** on-device UI in\nSettings → Settings → Models: no \"Downloaded models\" title/subtitle on web, no\n\"managed by the OS\" / \"web build only\" notes on native — and since\n`WebLlmCacheSection` is never mounted, `initState` never instantiates the\nengine singleton nor scans CacheStorage (\"a hidden build never touches the\nengines\" now holds for Settings as well). Stock Fa (no scope → `_stock` → flag\non) and flag-on profiles render exactly as before — Settings goldens on stock\nFa are unaffected.\n\n## Tests (TDD)\n\n`flutter_app/test/on_device_models_product_flag_test.dart` — new group\n\"Settings on-device cache sections product flag (gh-2556)\", 5 widget tests,\nwritten RED first (both flag-off tests failed on head, asserting\n`findsNothing` on the `webllmCacheManagedByOs` note from `app_en.arb:760`):\n\n- flag OFF, full settings page → note absent (`findsNothing`)\n- flag OFF, categorized `providersModels` page → note absent (`findsNothing`)\n- flag ON, full page → note present (regression)\n- flag ON, categorized page → note present (regression)\n- stock Fa, no scope → note present (regression)\n\nGreen: `flutter test test/on_device_models_product_flag_test.dart` → 12 passed;\ntargeted neighbors (`settings_test`, `settings_screen_sections_test`,\n`settings_categories_test`, `settings_grouped_surfaces_test`,\n`webllm_cache_section_test`, `transformers_js_cache_section_test`,\n`downloaded_models_quick_start_test`) → 93 passed."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-30:10066fa2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 1a768b40f5040bacb1ded3f752245256ef699138 — run 46485288513 still queued at 2026-11-30T18:56:11.111Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:ac280a98",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: One blocking issue (RU golden baselines not updated — the\n`flutter-app-goldens` leg will go red on merge) and one important gap (the\nproduct-flag gate misses the Settings on-device cache sections). The gate\nitself is well-built: `ProductConfigScope.of` falls back to stock, the\nscan-skip is asserted via cache-query counters, and all three enumerated\nsurfaces are covered with stock/flag regression tests (18 + 56 tests\nverified green on this runner).\n\n**Key Issues**:\n1. 🚨 `app_ru.arb:82` — the rail label change diffs the committed RU golden\n   baselines (`wide_layout_shell_app_panel_ru.png`, `store/ru` frames); no\n   PNG updated → red `flutter-app-goldens` CI (mandatory per\n   `docs/agents/golden-tests.md`). Needs the canonical-host\n   `--update-goldens` pass in this PR.\n2. ⚠️ The flag hides the model pickers but `settings.dart:1205/1528/1531/1846`\n   still render `WebLlmCacheSection` / `TransformersJsCacheSection`\n   (on-device strings + engine scans) in branded builds.\n\n**Next Steps**:\n1. Land the canonical-host (macOS, Flutter 3.50.0, TZ=UTC) golden\n   regeneration for the RU rail frames only.\n2. Gate the Settings on-device cache sections with `onDeviceModelsEnabled`\n   (or confirm they are out of the ticket's scope).\n\nDigest (🪶 nit-level, no threads):\n- `flutter_app/lib/ui/widgets/downloaded_models_quick_start.dart:99-106` —\n  `initState`/`dispose` overrides are now empty (only `super.*`) after the\n  scan kickoff moved to `didChangeDependencies` — dead code, drop them.\n- `flutter_app/lib/ui/widgets/downloaded_models_quick_start.dart:121` —\n  `_scanStarted` is declared between methods; move it up to the field block."
+    }
+  ]
+}
