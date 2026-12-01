@@ -943,6 +943,226 @@ void main() {
       expect(warnings.single, contains('headerLinks'));
     });
   });
+
+  group('product left rail (gh-2567)', () {
+    test('stock has no rail and the chat logo click', () {
+      expect(FaProductConfig.stock.rail, isNull);
+      expect(FaProductConfig.stock.hasRail, isFalse);
+      expect(FaProductConfig.stock.logoClick.isChat, isTrue);
+    });
+
+    test('absent rail and brand keep stock behavior without warnings', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson(
+        _valid(),
+        onWarning: warnings.add,
+      );
+      expect(config.rail, isNull);
+      expect(config.hasRail, isFalse);
+      expect(config.logoClick.isChat, isTrue);
+      expect(warnings, isEmpty);
+    });
+
+    test('parses brand, link, and sessionFilters entries in order', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'brand': {
+          'logoClick': {'url': 'https://host.example/home'},
+        },
+        'rail': [
+          {'type': 'brand'},
+          {
+            'type': 'link',
+            'label': ' Pricing ',
+            'url': '  https://example.com/pricing  ',
+            'icon': 'payments',
+          },
+          {
+            'type': 'link',
+            'label': 'Docs',
+            'url': 'http://localhost:8080/docs',
+          },
+          {'type': 'sessionFilters'},
+        ],
+      });
+
+      expect(config.hasRail, isTrue);
+      final rail = config.rail!;
+      expect(rail, hasLength(4));
+      expect(rail[0], isA<FaProductRailBrand>());
+      final link0 = rail[1] as FaProductRailLink;
+      expect(link0.label, 'Pricing');
+      expect(link0.url, Uri.parse('https://example.com/pricing'));
+      expect(link0.icon, 'payments');
+      final link1 = rail[2] as FaProductRailLink;
+      expect(link1.label, 'Docs');
+      expect(link1.icon, isNull);
+      expect(rail[3], isA<FaProductRailSessionFilters>());
+      expect(config.railHasBrand, isTrue);
+      expect(config.railHasSessionFilters, isTrue);
+      expect(config.railLinks.map((link) => link.label), ['Pricing', 'Docs']);
+      expect(config.logoClick.url, Uri.parse('https://host.example/home'));
+      expect(config.logoClick.isChat, isFalse);
+      expect(
+        () => config.rail!.add(const FaProductRailBrand()),
+        throwsUnsupportedError,
+      );
+    });
+
+    test(
+      'rail links drop malformed entries with warnings, keeping the rest',
+      () {
+        final warnings = <String>[];
+        final config = FaProductConfig.fromJson({
+          ..._valid(),
+          'rail': [
+            {'type': 'link', 'label': 'Before', 'url': 'https://example.com/a'},
+            {'type': 'link', 'label': 'JS', 'url': 'javascript:alert(1)'},
+            {'type': 'link', 'label': '', 'url': 'https://example.com/b'},
+            {'type': 'link', 'label': 'No url'},
+            {
+              'type': 'link',
+              'label': 'Bad icon',
+              'url': 'https://example.com/c',
+              'icon': 'not_an_icon',
+            },
+            'not-an-entry',
+            {'type': 'teleport'},
+            {'label': 'No type', 'url': 'https://example.com/d'},
+            {'type': 'link', 'label': 'After', 'url': 'https://example.com/e'},
+            {'type': 'sessionFilters'},
+          ],
+        }, onWarning: warnings.add);
+
+        final rail = config.rail!;
+        expect(rail, hasLength(3));
+        expect((rail[0] as FaProductRailLink).label, 'Before');
+        expect((rail[1] as FaProductRailLink).label, 'After');
+        expect(rail[2], isA<FaProductRailSessionFilters>());
+        expect(warnings, hasLength(7));
+        expect(warnings.join('\n'), contains('rail[5]'));
+        expect(warnings.join('\n'), contains('rail[6]'));
+      },
+    );
+
+    test('a malformed rail container is ignored with a warning', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': 'not-a-list',
+      }, onWarning: warnings.add);
+      expect(config.rail, isNull);
+      expect(warnings.single, contains('rail'));
+    });
+
+    test('logoClick variants parse to chat, url, and none', () {
+      expect(
+        FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': {'logoClick': 'chat'},
+        }).logoClick.isChat,
+        isTrue,
+      );
+      final none = FaProductConfig.fromJson({
+        ..._valid(),
+        'brand': {'logoClick': 'none'},
+      }).logoClick;
+      expect(none.isChat, isFalse);
+      expect(none.url, isNull);
+
+      final url = FaProductConfig.fromJson({
+        ..._valid(),
+        'brand': {
+          'logoClick': {'url': 'https://host.example/landing'},
+        },
+      }).logoClick;
+      expect(url.url, Uri.parse('https://host.example/landing'));
+    });
+
+    test('an absent brand section defaults logoClick to chat', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {'type': 'sessionFilters'},
+        ],
+      });
+      expect(config.logoClick.isChat, isTrue);
+    });
+
+    test(
+      'a malformed brand section or logoClick warns and falls back to chat',
+      () {
+        final warnings = <String>[];
+        final config = FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': 'nope',
+          'rail': [
+            {'type': 'brand'},
+          ],
+        }, onWarning: warnings.add);
+        expect(config.logoClick.isChat, isTrue);
+
+        final badValue = FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': {'logoClick': 'teleport'},
+        }, onWarning: warnings.add);
+        expect(badValue.logoClick.isChat, isTrue);
+
+        final badUrl = FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': {
+            'logoClick': {'url': 'javascript:alert(1)'},
+          },
+        }, onWarning: warnings.add);
+        expect(badUrl.logoClick.isChat, isTrue);
+        expect(warnings, hasLength(3));
+        expect(warnings.join('\n'), contains('logoClick'));
+      },
+    );
+
+    test('rail presence deprecates headerLinks: ignored with a warning', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': [
+          {'label': 'Pricing', 'url': 'https://example.com/p'},
+        ],
+        'rail': [
+          {'type': 'link', 'label': 'Pricing', 'url': 'https://example.com/p'},
+          {'type': 'sessionFilters'},
+        ],
+      }, onWarning: warnings.add);
+      expect(config.headerLinks, isEmpty);
+      expect(config.railLinks, hasLength(1));
+      expect(warnings.join('\n'), contains('headerLinks'));
+      expect(warnings.join('\n'), contains('deprecated'));
+    });
+
+    test('headerLinks without rail keep working with no deprecation', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': [
+          {'label': 'Pricing', 'url': 'https://example.com/p'},
+        ],
+      }, onWarning: warnings.add);
+      expect(config.headerLinks, hasLength(1));
+      expect(warnings, isEmpty);
+    });
+
+    test('every declarative rail icon name is a stable snake_case id', () {
+      for (final name in faProductRailIconNames) {
+        expect(
+          RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(name),
+          isTrue,
+          reason: 'icon name "$name" must be snake_case',
+        );
+      }
+      expect(faProductRailIconNames, contains('open_in_new'));
+      expect(faProductRailIconNames, contains('payments'));
+      expect(faProductRailIconNames, isNot(contains('not_an_icon')));
+    });
+  });
 }
 
 /// The hostConnection section under test, with every field overridable.

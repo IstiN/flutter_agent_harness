@@ -608,6 +608,12 @@ final class MessengerSectionHeader extends StatelessWidget {
   }
 
   Widget _brand(BuildContext context) {
+    // gh-2567: a profile defining its own rail owns the brand — the logo
+    // tile moves to the rail and the header keeps only the session title
+    // + actions. Stock (no rail) keeps today's header brand unchanged.
+    if (ProductConfigScope.of(context).hasRail) {
+      return const SizedBox.shrink();
+    }
     const brandSize = 30.0;
     return Semantics(
       button: onBrandTap != null || onProfile != null,

@@ -48,6 +48,15 @@ A profile is external JSON, not a source-tree edit:
       "icon": "open_in_new"
     }
   ],
+  "brand": {
+    "logoClick": {"url": "https://app.host.example/home"}
+  },
+  "rail": [
+    {"type": "brand"},
+    {"type": "link", "label": "Pricing", "url": "https://host.example/pricing", "icon": "payments"},
+    {"type": "link", "label": "Docs", "url": "https://docs.host.example/", "icon": "menu_book"},
+    {"type": "sessionFilters"}
+  ],
   "featureFlags": ["cloudSync"],
   "brandAssets": {
     "icon192": "icon-192.png",
@@ -60,7 +69,37 @@ A profile is external JSON, not a source-tree edit:
 
 `headerLinks` entries require a non-empty `label` and an absolute HTTP(S) `url`.
 The optional `icon` supports `open_in_new`; malformed entries are omitted with a
-build warning instead of rejecting the profile.
+build warning instead of rejecting the profile. `headerLinks` is DEPRECATED
+(gh-2567) when `rail` is defined: the rail becomes the single source of truth
+for product navigation, the header links are ignored, and parsing emits a
+deprecation warning.
+
+`brand.logoClick` (gh-2567) overrides what tapping the product logo does:
+`"chat"` (default — reveal/open the chat interface, the stock behavior),
+`{"url": "https://..."}` (open that URL in an external browser), or `"none"`
+(the logo is inert). Malformed values warn and fall back to `"chat"`.
+
+`rail` (gh-2567) is the ordered product navigation in the left rail, below the
+profile's own entries:
+
+- `{"type": "brand"}` — the product logo tile (moved OUT of the chat header;
+  the header keeps only the session title + its actions). Its tap honours
+  `brand.logoClick`.
+- `{"type": "link", "label": ..., "url": ..., "icon": ...}` — a custom icon+label
+  row opening an external HTTP(S) URL. `icon` must be one of the declarative
+  names in `faProductRailIconNames` (snake_case Material icon ids; the stock
+  header-link icon `open_in_new` is included); unknown names drop the entry
+  with a build warning.
+- `{"type": "sessionFilters"}` — the stock session-filter group (All/Unread/
+  Local/Networks/Channels/Activity/Apps, whatever the shell offers today),
+  expanded at the entry's position. Omit it only for a product-only rail.
+
+Absent `rail` keeps stock behavior byte-identically (rail shows only the stock
+filters; the header keeps brand + headerLinks). Unknown entry types and
+malformed entries (empty label, non-HTTP(S) url, unknown icon) are omitted
+with build warnings; the rest of the rail still renders. Profiles without a
+`rail` are unaffected; stock Fa (no profile) is byte-identical on every
+surface.
 
 Build from any host checkout:
 

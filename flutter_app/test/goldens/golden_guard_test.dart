@@ -106,6 +106,7 @@ const _coverage = <String, String>{
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/widgets/messenger_section_header.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
+  'lib/ui/widgets/product_rail.dart': 'test/goldens/rail_golden_test.dart',
   'lib/ui/widgets/rename_session_dialog.dart':
       'test/goldens/dialogs_golden_test.dart',
   'lib/ui/widgets/file_browser.dart': 'test/goldens/files_golden_test.dart',
