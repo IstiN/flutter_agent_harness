@@ -4183,6 +4183,17 @@
       "requests": 8,
       "source": "reported",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-01T01:50:30Z",
+      "prompt": 76409,
+      "completion": 17860,
+      "total": 94269,
+      "cacheRead": 3654080,
+      "requests": 61,
+      "source": "reported",
+      "model": "glm-5.3-flash"
     }
   ],
   "pr-2560": [
