@@ -1,6 +1,6 @@
 /// The auto-compaction UI hooks — split out of `agent_cli.dart` to keep it
 /// under the repo's 2800-line size gate. Same library (a `part of`), so the
-/// class sees the AgentCli's private members (`_logDiagnostic`).
+/// class sees the AgentCli's private members (`logDiagnostic`).
 part of 'agent_cli.dart';
 
 /// [AutoCompactorHooks] impl that drives the CLI TUI / stderr and the
@@ -201,9 +201,9 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       // deterministic hide's own receipt follows. Rendering the skip as
       // FAILED made fa.log read as a persistent compaction failure for
       // the whole probe window while sessions progressed fine.
-      cli._logDiagnostic(
+      cli.logDiagnostic(
         'auto-compact pass ${pass.pass} judge-latch skip '
-        'sid=${cli._logSid} '
+        'sid=${cli.logSid} '
         'tokens ${pass.tokensBefore}→${pass.tokensAfter} '
         'error=${pass.error ?? '-'}',
       );
@@ -213,8 +213,8 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       // The pass failed: onBothRolesFailed already prints the user-facing
       // hint. Printing the success-looking "auto-compacted" line here
       // claimed context was summarized when nothing was.
-      cli._logDiagnostic(
-        'auto-compact pass ${pass.pass} FAILED sid=${cli._logSid} '
+      cli.logDiagnostic(
+        'auto-compact pass ${pass.pass} FAILED sid=${cli.logSid} '
         'tokens ${pass.tokensBefore}→${pass.tokensAfter} '
         '$escalationCounts'
         'error=${pass.error ?? '-'}',
@@ -229,8 +229,8 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
         'tokens (summarizer unavailable — kept the most recent messages '
         'locally; the session file keeps the full history)',
       );
-      cli._logDiagnostic(
-        'auto-compact pass ${pass.pass} local-trim sid=${cli._logSid} '
+      cli.logDiagnostic(
+        'auto-compact pass ${pass.pass} local-trim sid=${cli.logSid} '
         'tokens ${pass.tokensBefore}→${pass.tokensAfter}',
       );
       return;
@@ -243,8 +243,8 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       // Honest zeros print only when nothing happened; a pass that hid
       // or summarized records prints even on a flat token estimate
       // (issue #438 E3).
-      cli._logDiagnostic(
-        'auto-compact pass ${pass.pass} no-op sid=${cli._logSid}',
+      cli.logDiagnostic(
+        'auto-compact pass ${pass.pass} no-op sid=${cli.logSid}',
       );
       return;
     }
@@ -262,10 +262,10 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       cli._autoFoldCount++;
       cli._pushBusyPhase('Compacting context…');
     }
-    cli._logDiagnostic(
+    cli.logDiagnostic(
       'auto-compact pass ${pass.pass} '
       'fallback=${pass.fallback ?? '-'} '
-      'sid=${cli._logSid} '
+      'sid=${cli.logSid} '
       'tokens ${pass.tokensBefore}→${pass.tokensAfter} '
       '$escalationCounts'
       'ok=${pass.ok} error=${pass.error ?? '-'}',
@@ -279,8 +279,8 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       'compaction transient error (attempt $attempt/$maxAttempts); '
       'retrying in ${backoff.inSeconds}s — $error',
     );
-    cli._logDiagnostic(
-      'compact retry sid=${cli._logSid} '
+    cli.logDiagnostic(
+      'compact retry sid=${cli.logSid} '
       'attempt=$attempt/$maxAttempts backoff=${backoff.inSeconds}s '
       'error=$error',
     );
@@ -294,8 +294,8 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
   void onDone(int passes, int tokens, {String? reason}) {
     donePasses = passes;
     if (passes > 0) {
-      cli._logDiagnostic(
-        'auto-compact done sid=${cli._logSid} passes=$passes tokens=$tokens',
+      cli.logDiagnostic(
+        'auto-compact done sid=${cli.logSid} passes=$passes tokens=$tokens',
       );
     } else {
       // gh-2237: an `auto-compact start` line must never be the last
@@ -307,8 +307,8 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       // turned a gate/engine basis divergence into an unbounded silent
       // start loop.
       final why = reason ?? 'under-trigger basis (no fold ran)';
-      cli._logDiagnostic(
-        'auto-compact done sid=${cli._logSid} passes=0 (no-op: $why)',
+      cli.logDiagnostic(
+        'auto-compact done sid=${cli.logSid} passes=0 (no-op: $why)',
       );
       _closeDeltaStreamLine();
       cli.io.writeln(
@@ -632,7 +632,7 @@ extension AgentCliCompactionRun on AgentCli {
     );
     if (trigger == null) return false;
     _pushBusyPhase('Compacting context…');
-    _logDiagnostic('auto-compact start sid=$_logSid tokens=$tokens');
+    logDiagnostic('auto-compact start sid=$logSid tokens=$tokens');
     // gh-2423 C3: the hide snapshot the post-hide notice counts against.
     final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
     try {
@@ -855,8 +855,8 @@ extension AgentCliCompactionRun on AgentCli {
       final turnTokens = turn < 0
           ? 0
           : estimateTokens(_agent.state.messages[turn]);
-      _logDiagnostic(
-        'soft window sid=$_logSid window=$_effectiveContextWindow '
+      logDiagnostic(
+        'soft window sid=$logSid window=$_effectiveContextWindow '
         'overhead≈$overhead (estimate) — while the regime holds, automatic '
         'compaction runs only at the window (hide-only relief)',
       );
@@ -895,8 +895,8 @@ extension AgentCliCompactionRun on AgentCli {
     // decides); the answer anchors the session and the NEXT pre-flight
     // runs the measured pass.
     if (!_agent.state.overheadCalibration.measured) {
-      _logDiagnostic(
-        'soft window relief skipped sid=$_logSid tokens≈$tokens (estimate) '
+      logDiagnostic(
+        'soft window relief skipped sid=$logSid tokens≈$tokens (estimate) '
         '— unmeasured estimate never cuts content; the request goes out '
         'as is',
       );
@@ -904,8 +904,8 @@ extension AgentCliCompactionRun on AgentCli {
     }
     final length = _agent.state.messages.length;
     if (_softWindowReliefNoOpAt == length) {
-      _logDiagnostic(
-        'soft window relief skipped sid=$_logSid — the last pass freed '
+      logDiagnostic(
+        'soft window relief skipped sid=$logSid — the last pass freed '
         'nothing at this transcript length',
       );
       return false;
@@ -972,7 +972,7 @@ extension AgentCliCompactionRun on AgentCli {
         },
       );
     } on Object catch (error) {
-      _logDiagnostic('context trim receipt failed sid=$_logSid: $error');
+      logDiagnostic('context trim receipt failed sid=$logSid: $error');
     }
   }
 
@@ -991,8 +991,8 @@ extension AgentCliCompactionRun on AgentCli {
     if (leading == 0) return;
     _agent.state.messages = messages.sublist(leading);
     _persistedCount = _agent.state.messages.length;
-    _logDiagnostic(
-      '$site sid=$_logSid — dropped $leading leading non-user '
+    logDiagnostic(
+      '$site sid=$logSid — dropped $leading leading non-user '
       'message(s) so the request opens on a user turn',
     );
   }
@@ -1011,8 +1011,8 @@ extension AgentCliCompactionRun on AgentCli {
       // ([_maybeAutoCompact] runs before every prompt): the cap still
       // lands BEFORE any user work continues, just without blocking the
       // open. The meter idles at the honest pre-cap number (≤100%).
-      _logDiagnostic(
-        'resume boot cap deferred sid=$_logSid tokens=$tokens '
+      logDiagnostic(
+        'resume boot cap deferred sid=$logSid tokens=$tokens '
         '(inside the window — the first-turn pre-flight owns the '
         'durable compaction)',
       );
@@ -1064,8 +1064,8 @@ extension AgentCliCompactionRun on AgentCli {
 
   /// The unmeasured half: the first request goes out untrimmed.
   bool _bootCapUnmeasured(int tokens) {
-    _logDiagnostic(
-      'resume boot cap skipped sid=$_logSid tokens≈$tokens (estimate) — '
+    logDiagnostic(
+      'resume boot cap skipped sid=$logSid tokens≈$tokens (estimate) — '
       'unmeasured estimate never cuts content; the first request goes '
       'out untrimmed',
     );
@@ -1087,8 +1087,8 @@ extension AgentCliCompactionRun on AgentCli {
   Future<void> _reportBootCapRelief(int tokens, Session session) async {
     _dropLeadingNonUserMessages('resume boot cap soft-window relief');
     if (_reliefCutContent) {
-      _logDiagnostic(
-        'resume boot cap soft-window relief sid=$_logSid '
+      logDiagnostic(
+        'resume boot cap soft-window relief sid=$logSid '
         'tokens≈$tokens -> ≈${_liveRequestTokens()} (estimate; the live '
         'context was cut in memory — a receipt is in the session)',
       );
@@ -1099,8 +1099,8 @@ extension AgentCliCompactionRun on AgentCli {
       );
       return;
     }
-    _logDiagnostic(
-      'resume boot cap soft-window relief sid=$_logSid '
+    logDiagnostic(
+      'resume boot cap soft-window relief sid=$logSid '
       'tokens≈$tokens -> ≈${_liveRequestTokens()} (estimate; the '
       'figure moved with its basis — nothing was cut from the live '
       'context)',
@@ -1133,8 +1133,8 @@ extension AgentCliCompactionRun on AgentCli {
         _persistedCount = _agent.state.messages.length;
         _dropLeadingNonUserMessages('resume boot cap local-trim');
         final after = _liveRequestTokens();
-        _logDiagnostic(
-          'resume boot cap local-trim sid=$_logSid tokens≈$tokens '
+        logDiagnostic(
+          'resume boot cap local-trim sid=$logSid tokens≈$tokens '
           '-> ≈$after (estimate; dropped ${trimmed.dropped})',
         );
         await _appendTrimReceipt(
@@ -1164,13 +1164,13 @@ extension AgentCliCompactionRun on AgentCli {
   /// next turn.
   Future<void> _bootCapCompaction(int tokens, Session session) async {
     _pushBusyPhase('Compacting context…');
-    _logDiagnostic('resume boot cap start sid=$_logSid tokens=$tokens');
+    logDiagnostic('resume boot cap start sid=$logSid tokens=$tokens');
     try {
       await _runAutoCompact('[auto-compacted]', session: session);
     } on CancelledException {
       rethrow;
     } on Object catch (error) {
-      _logDiagnostic('resume boot cap failed sid=$_logSid: $error');
+      logDiagnostic('resume boot cap failed sid=$logSid: $error');
       io.writeln(
         _style.dim(
           '[resume] boot compaction failed: $error — the session stayed '
@@ -1237,8 +1237,8 @@ extension AgentCliCompactionRun on AgentCli {
   /// the capped transcript at the next turn boundary).
   Future<void> _compactRestoredCheckpointContext(int tokens) async {
     _pushBusyPhase('Compacting context…');
-    _logDiagnostic(
-      'checkpoint restore budget guard start sid=$_logSid tokens=$tokens',
+    logDiagnostic(
+      'checkpoint restore budget guard start sid=$logSid tokens=$tokens',
     );
     try {
       await _runAutoCompact('[auto-compacted]');
@@ -1268,8 +1268,8 @@ extension AgentCliCompactionRun on AgentCli {
     } on CancelledException {
       rethrow;
     } on Object catch (error) {
-      _logDiagnostic(
-        'checkpoint restore budget guard failed sid=$_logSid: $error',
+      logDiagnostic(
+        'checkpoint restore budget guard failed sid=$logSid: $error',
       );
       io.writeln(
         _style.dim(
@@ -1496,7 +1496,7 @@ extension AgentCliCompactionRun on AgentCli {
             await hook(text).timeout(AgentCli._memoryExtractionHardCap);
           }
         } on TimeoutException {
-          _logDiagnostic(
+          logDiagnostic(
             'memory extraction skipped: exceeded '
             '${AgentCli._memoryExtractionHardCap.inSeconds}s hard cap',
           );
@@ -1537,8 +1537,8 @@ extension OverWindowGuardRelief on AgentCli {
   }) async {
     final target = session ?? _session;
     if (target == null) return null;
-    _logDiagnostic(
-      'over-window relief start sid=$_logSid '
+    logDiagnostic(
+      'over-window relief start sid=$logSid '
       'messages=${_agent.state.messages.length}',
     );
     final beforeTokens = estimateRequestTokens(
@@ -1582,18 +1582,18 @@ extension OverWindowGuardRelief on AgentCli {
     final after = cutAtUserTurnBoundary(
       relievedProjection,
       reason: 'over-window relief',
-      onDropped: (leading, site) => _logDiagnostic(
-        '$site sid=$_logSid — dropped $leading leading non-user '
+      onDropped: (leading, site) => logDiagnostic(
+        '$site sid=$logSid — dropped $leading leading non-user '
         'message(s) so the request opens on a user turn',
       ),
     );
     final afterTokens = _liveRequestTokens();
     if (afterTokens >= beforeTokens) {
-      _logDiagnostic('over-window relief no-op sid=$_logSid');
+      logDiagnostic('over-window relief no-op sid=$logSid');
       return null;
     }
-    _logDiagnostic(
-      'over-window relief done sid=$_logSid tokens≈$afterTokens '
+    logDiagnostic(
+      'over-window relief done sid=$logSid tokens≈$afterTokens '
       '(estimate; was ≈$beforeTokens, ${after.length} messages, '
       'hidden=${reliefOutcome.hiddenRecords}, '
       'trim=${reliefOutcome.usedTrimValve})',
@@ -1674,8 +1674,8 @@ extension OverWindowGuardRelief on AgentCli {
 extension AgentCliMessageCapRelief on AgentCli {
   Future<List<Message>?> _relieveMessageCap(List<Message> overCap) async {
     if (_session == null) return null;
-    _logDiagnostic(
-      'message-cap relief start sid=$_logSid messages=${overCap.length}',
+    logDiagnostic(
+      'message-cap relief start sid=$logSid messages=${overCap.length}',
     );
     final beforeCount = overCap.length;
     // gh-209: the emergency tier ONLY — the trim valve owns the
@@ -1690,11 +1690,11 @@ extension AgentCliMessageCapRelief on AgentCli {
     }
     final after = _agent.state.messages.toList();
     if (after.length >= beforeCount) {
-      _logDiagnostic('message-cap relief no-op sid=$_logSid');
+      logDiagnostic('message-cap relief no-op sid=$logSid');
       return null;
     }
-    _logDiagnostic(
-      'message-cap relief done sid=$_logSid messages=${after.length} '
+    logDiagnostic(
+      'message-cap relief done sid=$logSid messages=${after.length} '
       '(was $beforeCount, hidden=${reliefOutcome.hiddenRecords}, '
       'trim=${reliefOutcome.usedTrimValve})',
     );
@@ -1851,22 +1851,22 @@ extension OverWindowContinuation on AgentCli {
     switch (outcome) {
       case ContextStopOutcome.compacting:
         _pendingContextStop = null;
-        _logDiagnostic(
-          'turn end sid=$_logSid stop=compacting (continuation pending)',
+        logDiagnostic(
+          'turn end sid=$logSid stop=compacting (continuation pending)',
         );
       case ContextStopOutcome.ended:
         _pendingContextStop = null;
-        _logDiagnostic('turn end sid=$_logSid stop=${pending.stopReason.name}');
-        _logDiagnostic('run end sid=$_logSid');
+        logDiagnostic('turn end sid=$logSid stop=${pending.stopReason.name}');
+        logDiagnostic('run end sid=$logSid');
       case ContextStopOutcome.failed:
         // `compacting` was already logged for this stop: the continuation
         // ran but did not complete the turn — the run ends here, once.
         _pendingContextStop = null;
-        _logDiagnostic(
-          'turn end sid=$_logSid stop=error (the continuation did not '
+        logDiagnostic(
+          'turn end sid=$logSid stop=error (the continuation did not '
           'complete)',
         );
-        _logDiagnostic('run end sid=$_logSid');
+        logDiagnostic('run end sid=$logSid');
     }
   }
 
@@ -1898,7 +1898,7 @@ extension OverWindowContinuation on AgentCli {
         !isContextWindowExhaustedError(lastMessage.errorMessage);
     _overWindowAutoResumed = true;
     await _ttsr?.settled;
-    await _persistMessages();
+    await persistMessages();
     final run = await _runOverWindowContinueAttempts();
     if (run.continued) return true;
     _throwIfUserAborted();
@@ -1936,9 +1936,9 @@ extension OverWindowContinuation on AgentCli {
         rethrow;
       } on Object catch (error) {
         lastFailure = '$error';
-        _logDiagnostic(
+        logDiagnostic(
           'over-window compaction attempt $attempt failed '
-          'sid=$_logSid: $error',
+          'sid=$logSid: $error',
         );
       }
     }
@@ -2041,8 +2041,8 @@ extension OverWindowContinuation on AgentCli {
         _agent.state.messages = trimmed.messages;
         _persistedCount = _agent.state.messages.length;
         final after = _liveRequestTokens();
-        _logDiagnostic(
-          'over-window continuation local-trim sid=$_logSid tokens≈$tokens '
+        logDiagnostic(
+          'over-window continuation local-trim sid=$logSid tokens≈$tokens '
           '-> ≈$after (estimate; dropped ${trimmed.dropped})',
         );
         io.writeln(
@@ -2102,7 +2102,7 @@ extension OverWindowContinuation on AgentCli {
       final prompt = await _overWindowContinuationPrompt();
       await _runPrompt(prompt, isAutoContinue: true);
     } on Object catch (error) {
-      _logDiagnostic('over-window continuation failed sid=$_logSid: $error');
+      logDiagnostic('over-window continuation failed sid=$logSid: $error');
       io.writeln(tuiError('error: compaction continuation failed: $error'));
     }
   }
@@ -2121,15 +2121,15 @@ extension OverWindowContinuation on AgentCli {
     // Same ordering as [_afterRun]: let an in-flight TTSR abort/inject/
     // retry chain finish before the panels report completion.
     await _ttsr?.settled;
-    await _persistMessages();
+    await persistMessages();
     // The turn is consumed with no inner run, so the normal finish path
     // ([_afterRun]) never runs — its hub-panel bookkeeping must not be
     // skipped (issue #1085 round-1), while its post-run compaction must
     // (the transcript is still over the window; another automatic pass
     // would fight the verdict just printed).
     _hubCompletePanels();
-    _logDiagnostic(
-      'over-window continuation exhausted sid=$_logSid '
+    logDiagnostic(
+      'over-window continuation exhausted sid=$logSid '
       'passes=$passesRan tokens=$tokens '
       'window=$_effectiveContextWindow failure=$lastFailure',
     );

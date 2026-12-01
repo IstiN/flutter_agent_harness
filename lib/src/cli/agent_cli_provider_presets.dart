@@ -3,21 +3,24 @@ part of 'agent_cli.dart';
 /// Provider-preset helpers for [AgentCli]: the "Add provider" picker and the
 /// catalog-specific setup flows it launches. Kept in a part file so the main
 /// class stays under the line-count limit.
-extension _AgentCliProviderPresets on AgentCli {
+/// Internal: shared across the agent_cli facade files.
+extension AgentCliProviderPresets on AgentCli {
   /// The preset picker for adding a new provider: catalog presets each
   /// launching their specific setup flow, plus `Custom` as the generic
   /// openai-compatible path.
   void _openAddProviderPicker() {
     _tuiController?.openPicker('addProvider', 'Add provider', [
-      ..._addProviderItems(),
+      ...addProviderItems(),
     ]);
   }
 
   /// The rows of [_openAddProviderPicker]. Every `preset:<name>` key MUST
-  /// have a matching entry in [_addProviderHandlers] — the picker used to
+  /// have a matching entry in [addProviderHandlers] — the picker used to
   /// ship without Copilot even though `/provider copilot` worked, because
   /// this list is hand-maintained (the test asserts the pairing).
-  List<MenuItem> _addProviderItems() => [
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> addProviderItems() => [
     const MenuItem(
       key: 'preset:aiin',
       label: 'AIIN',
@@ -86,16 +89,18 @@ extension _AgentCliProviderPresets on AgentCli {
   ];
 
   /// Routes a preset-picker selection to the matching setup flow.
-  Future<void> _tuiPickAddProvider(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickAddProvider(String key) async {
     if (key == _cubePickCustom) return _startProviderFlow();
     if (!key.startsWith('preset:')) return;
-    await _addProviderHandlers[key.substring('preset:'.length)]?.call();
+    await addProviderHandlers[key.substring('preset:'.length)]?.call();
   }
 
   /// The fresh-install boarding pick (issue #1705): before any other
   /// question, offer the SAME provider list the `/add-provider` picker
   /// shows — presets, `Custom` last — and route the choice like
-  /// [_tuiPickAddProvider]. Only `Custom` lands in the api-type wizard; a
+  /// [tuiPickAddProvider]. Only `Custom` lands in the api-type wizard; a
   /// preset opens its own flow (which prefills or never asks the api
   /// type). Gate convention mirrors [_handleOpenRouterAuthMethodChoice]:
   /// hold [_providerFlowActive] across the pick, release before handing
@@ -105,8 +110,8 @@ extension _AgentCliProviderPresets on AgentCli {
     _providerFlowActive = true;
     try {
       io.writeln('choose a provider to set up (Ctrl-C to skip)');
-      final choice = await _pickOption('choose provider', [
-        for (final item in _addProviderItems())
+      final choice = await pickOption('choose provider', [
+        for (final item in addProviderItems())
           (
             item.key.startsWith('preset:')
                 ? item.key.substring('preset:'.length)
@@ -122,7 +127,7 @@ extension _AgentCliProviderPresets on AgentCli {
       } else if (choice == _cubePickCustom) {
         await _startProviderFlow();
       } else {
-        await _addProviderHandlers[choice]?.call();
+        await addProviderHandlers[choice]?.call();
       }
     } finally {
       _providerFlowActive = false;
@@ -178,7 +183,7 @@ extension _AgentCliProviderPresets on AgentCli {
     ProviderSpec spec,
     String url,
   ) async {
-    final choice = await _pickOption('Kimi API key', [
+    final choice = await pickOption('Kimi API key', [
       (
         'current',
         'Use the resolved key',
@@ -230,7 +235,7 @@ extension _AgentCliProviderPresets on AgentCli {
     // endpoint decides; failure falls back to manual entry).
     final ids = await _fetchProviderModelIds(spec.name, url, key ?? '');
     if (ids.isNotEmpty) return _pickModelFromList(ids, title: 'Kimi model');
-    final manual = await _askLine('Kimi model id: ');
+    final manual = await askLine('Kimi model id: ');
     final trimmed = manual?.trim() ?? '';
     return trimmed.isEmpty ? null : trimmed;
   }
@@ -244,7 +249,7 @@ extension _AgentCliProviderPresets on AgentCli {
   ) async {
     String? typed;
     if (resolved == null) {
-      final answer = await _askLine(
+      final answer = await askLine(
         'Kimi API key (empty to skip, env ${spec.apiKeyEnvNames.first}): ',
         secret: true,
       );
@@ -310,7 +315,9 @@ extension _AgentCliProviderPresets on AgentCli {
   }
 
   /// Preset name → the setup flow it launches.
-  Map<String, Future<void> Function()> get _addProviderHandlers => {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, Future<void> Function()> get addProviderHandlers => {
     'aiin': () => _handleAiinConnectCommand(),
     'openrouter': () => _handleOpenRouterAuthMethodChoice(),
     'chatgpt': () => _handleChatGptOAuthCommand(headless: false),
@@ -342,7 +349,9 @@ extension _AgentCliProviderPresets on AgentCli {
   /// typed command, missing from the menu" gap cannot come back silently.
   /// Today every catalog provider has a preset: the map is empty ON
   /// PURPOSE; an entry looks like `'name': 'why there is no preset'`.
-  Map<String, String> get _addProviderExclusions => const {};
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, String> get addProviderExclusions => const {};
 }
 
 /// Terminal outcomes of the kimi flow branches (gate handling differs).

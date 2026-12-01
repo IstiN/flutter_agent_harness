@@ -22,7 +22,7 @@ extension SettingsContextCapFlow on AgentCli {
   /// Loops until the pick is cancelled or `done`.
   Future<void> startContextCapFlow() async {
     for (;;) {
-      final picked = await _pickOption('context cap', _contextCapMenuOptions());
+      final picked = await pickOption('context cap', _contextCapMenuOptions());
       if (picked == null || picked == 'done') return;
       await _applyContextCapPick(picked);
     }
@@ -61,7 +61,7 @@ extension SettingsContextCapFlow on AgentCli {
   /// clamps nothing — the flow warns after a successful write.
   Future<void> _askContextCapValue() async {
     final current = config.contextWindowCap;
-    final answer = await _askLine(
+    final answer = await askLine(
       'context cap in tokens (min 16384, empty keeps '
       "${current ?? 'off'}): ",
     );

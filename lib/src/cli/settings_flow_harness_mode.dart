@@ -22,7 +22,7 @@ extension HarnessModeSettings on AgentCli {
   /// flag > env > config ladder re-resolves it.
   Future<void> startHarnessModeFlow() async {
     for (;;) {
-      final picked = await _pickOption(
+      final picked = await pickOption(
         'harness mode',
         _harnessModeMenuOptions(),
       );

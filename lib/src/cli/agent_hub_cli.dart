@@ -799,7 +799,7 @@ extension AgentCliHubDriver on AgentCli {
   /// (absolute addresses go cross-instance) or to a live sibling id.
   Future<void> handleReplyCommand(String rest) async {
     final trimmed = rest.trim();
-    final parts = trimmed.split(_commandWhitespace);
+    final parts = trimmed.split(commandWhitespace);
     if (parts.length < 2 || parts.first.isEmpty) {
       io.writeln('usage: /reply <panel-id|agent-id|mailbox-address> <text>');
       return;

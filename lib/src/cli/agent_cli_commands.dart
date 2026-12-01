@@ -7,7 +7,8 @@ part of 'agent_cli.dart';
 
 /// Whitespace splitter for command lines (hoisted: `_handleCommand` runs
 /// per submitted line).
-final _commandWhitespace = RegExp(r'\s+');
+/// Internal: shared across the agent_cli facade files.
+final commandWhitespace = RegExp(r'\s+');
 
 /// A leading `/word/` or `~/` — the shape of an absolute file path typed at
 /// the prompt (hoisted: evaluated per submitted line).
@@ -26,10 +27,10 @@ final _infoCommandHandlers = <String, Future<void> Function(AgentCli, String)>{
   '/cube': (cli, rest) async => cli._handleCubeCommand(rest),
   '/memory': (cli, rest) async => cli._handleMemoryCommand(rest),
   '/redact': (cli, rest) async => cli._handleRedactCommand(rest),
-  '/theme': (cli, rest) async => cli._themeSlash(rest),
+  '/theme': (cli, rest) async => cli.themeSlash(rest),
   '/trajectory': (cli, rest) async => cli._handleTrajectoryCommand(rest),
   '/import': (cli, rest) async => cli._handleImportCommand(rest),
-  '/usage': (cli, rest) async => cli._handleUsageCommand(rest),
+  '/usage': (cli, rest) async => cli.handleUsageCommand(rest),
   '/images': (cli, rest) async => cli._printImagesSurface(),
   '/mail': (cli, rest) async => cli.handleMailCommand(rest),
   '/chain': (cli, rest) async => cli.handleChainCommand(rest),
@@ -38,12 +39,12 @@ final _infoCommandHandlers = <String, Future<void> Function(AgentCli, String)>{
   '/browser': (cli, rest) async => cli._browserSlash(rest),
   '/a2a': (cli, rest) async => cli._printA2aStatus(),
   '/terminal-setup': (cli, rest) async => cli._printTerminalSetup(),
-  '/ext': (cli, rest) async => cli._extSlash(rest),
+  '/ext': (cli, rest) async => cli.extSlash(rest),
   '/jsr': (cli, rest) async => cli._jsrSlash(rest),
   '/power': (cli, rest) async => cli._powerSlash(),
   '/quota': (cli, rest) async => cli._quotaSlash(rest),
   '/timer': (cli, rest) async => cli._handleTimerCommand(rest),
-  '/log': (cli, rest) async => cli._handleLogCommand(rest),
+  '/log': (cli, rest) async => cli.handleLogCommand(rest),
   // Hidden (issue #735): not in the slash menu — a diagnostics dump of
   // the live tty's termios state for steering-freeze triage.
   '/termios': (cli, rest) async => cli._printTermiosDump(),
@@ -56,7 +57,7 @@ extension SlashCommandDispatch on AgentCli {
     String trimmed, {
     List<TuiImageAttachment> images = const [],
   }) async {
-    final command = trimmed.split(_commandWhitespace).first;
+    final command = trimmed.split(commandWhitespace).first;
     final rest = trimmed.substring(command.length).trim();
     if (await _handleInfoCommand(command, rest)) return;
     if (await _handleModelProviderCommand(command, rest)) return;
@@ -499,7 +500,7 @@ extension SlashCommandDispatch on AgentCli {
   /// `/memory [maintain]` — Phase 2 memory surface: stats by default,
   /// `maintain` runs the consolidation pipeline now.
   Future<void> _handleMemoryCommand(String rest) async {
-    final sub = rest.split(_commandWhitespace).first.trim();
+    final sub = rest.split(commandWhitespace).first.trim();
     if (sub == 'maintain') {
       await _runMemoryMaintain();
       return;
@@ -537,7 +538,7 @@ extension SlashCommandDispatch on AgentCli {
   Future<void> _handleRedactCommand(String rest) async {
     final outcome = handleRedactCommand(
       config.redactionPipeline,
-      rest.split(_commandWhitespace).where((part) => part.isNotEmpty).toList(),
+      rest.split(commandWhitespace).where((part) => part.isNotEmpty).toList(),
     );
     _writelnAll(outcome.lines);
     final newConfig = outcome.newConfig;
@@ -1049,7 +1050,7 @@ extension ProviderQueueEditor on AgentCli {
           ? null
           : ProviderQueueRuntime.build(
               queue,
-              secrets: _queueSecrets(queue.entries),
+              secrets: queueSecrets(queue.entries),
               quotaFeed: quotaService,
               // gh-1624 (review r2): the reloaded queue's unverified
               // binding mismatches say themselves, like at boot.
@@ -1073,7 +1074,9 @@ extension ProviderQueueEditor on AgentCli {
   /// the rebuild path, silently dropping boot-built multi-key `ApiKeyRing`s
   /// to single keys (gh-1781 review r1). A null lookup keeps the old
   /// behavior — [collectQueueSecrets] sweeps the process environment itself.
-  Map<String, String> _queueSecrets(List<ProviderQueueEntry> entries) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, String> queueSecrets(List<ProviderQueueEntry> entries) {
     final lookup = config.envVarValue;
     final env = lookup == null
         ? null
@@ -1125,7 +1128,7 @@ extension ProviderQueueEditor on AgentCli {
       return;
     }
     final entry = runtime.entries[index];
-    final secrets = _queueSecrets([entry]);
+    final secrets = queueSecrets([entry]);
     try {
       // gh-1624 (review r2): the probe's chain rebuild surfaces the
       // entry's unverified binding warnings before the probe itself.

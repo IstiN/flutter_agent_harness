@@ -9,7 +9,9 @@ part of 'agent_cli.dart';
 // extension sees the class's private members with no visibility change.
 
 extension AgentCliPickers on AgentCli {
-  List<MenuItem> _buildSlashMenu(String prefix) => buildSlashMenuItems(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> buildSlashMenu(String prefix) => buildSlashMenuItems(
     prefix,
     slashCommands: builtinSlashCommands,
     pluginSlashCommands: _pluginSlashCommands,
@@ -26,11 +28,13 @@ extension AgentCliPickers on AgentCli {
   /// dart_tui's `runCmd` (which prints `Caught command exception` plus the
   /// full stack to stderr), so a throwing handler renders the clean
   /// one-line error panel instead.
-  Future<void> _tuiPickerSelected(String pickerId, String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickerSelected(String pickerId, String key) async {
     // Wizard pickers (a guided flow's multiple-choice questions) complete
     // their pending answer instead of the command handlers.
     if (_completeWizardPicker(pickerId, key)) return;
-    final handler = _tuiPickerHandlers[pickerId];
+    final handler = tuiPickerHandlers[pickerId];
     if (handler == null) return;
     await runContainedSubmit(
       () => handler(key),
@@ -68,10 +72,12 @@ extension AgentCliPickers on AgentCli {
   /// A sessions-picker selection (issue #198): `flat`/`tree` flips the
   /// view and reopens; `r<index>` resolves through the most recent
   /// picker's row list.
-  Future<void> _tuiPickSession(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickSession(String key) async {
     if (key == 'flat' || key == 'tree') {
       _sessionPickerFlat = key == 'flat';
-      return _openSessionsPicker();
+      return openSessionsPicker();
     }
     if (!key.startsWith('r')) return;
     final rows = _lastSessionRows;
@@ -94,7 +100,7 @@ extension AgentCliPickers on AgentCli {
       // Never let a broken session file kill the TUI through the picker's
       // Cmd — report inline instead.
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'failed to open session ${metadata.id}: $error',
           _agent.state.model.baseUrl,
         ),
@@ -107,7 +113,9 @@ extension AgentCliPickers on AgentCli {
   /// `ext:<name>:<id>` runs that extension's provider flow (AC5; namespaced
   /// keys can never shadow the bare core ids), anything else is a catalog
   /// provider name.
-  Future<void> _tuiPickProvider(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickProvider(String key) async {
     if (key == 'add') return _openAddProviderPicker();
     if (key.startsWith('saved:')) return _tuiPickSavedProviderEdit(key);
     await _tuiPickExtOrCatalog(key);
@@ -116,7 +124,7 @@ extension AgentCliPickers on AgentCli {
   /// An `ext:<name>:<id>` key runs that extension's provider flow (AC5;
   /// namespaced keys can never shadow the bare core ids).
   Future<void> _tuiPickExtOrCatalog(String key) async {
-    if (key.startsWith('ext:')) return _startExtProviderFlow(key);
+    if (key.startsWith('ext:')) return startExtProviderFlow(key);
     await _tuiPickCatalogOrSaved(key);
   }
 
@@ -151,7 +159,9 @@ extension AgentCliPickers on AgentCli {
     _completeWizardPicker(pickerId, null);
   }
 
-  Future<void> _openSessionsPicker() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> openSessionsPicker() async {
     final List<SessionMetadata> sessions;
     try {
       // List every session in the shared root, across all workspaces, so a
@@ -162,7 +172,7 @@ extension AgentCliPickers on AgentCli {
       // A failing store must surface as an inline error, never kill the TUI
       // (a Cmd exception in dart_tui terminates the whole program silently).
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'failed to list sessions: $error',
           _agent.state.model.baseUrl,
         ),
@@ -263,12 +273,14 @@ extension AgentCliPickers on AgentCli {
       );
       return;
     }
-    _openImportHarnessPicker();
+    openImportHarnessPicker();
   }
 
   /// Step 1 of the flow (GOAL UX contract): the harness picker — four
   /// entries, type-to-filter free, Esc cancels with zero writes.
-  void _openImportHarnessPicker() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void openImportHarnessPicker() {
     // Rows derive from the import layer's single registry (same order)
     // so the TUI surface cannot drift from the CLI validation set.
     final items = [
@@ -287,7 +299,9 @@ extension AgentCliPickers on AgentCli {
   /// session-search picker (rows carry title + first/last previews; typing
   /// keyword-searches CONTENT through the host rebuild callback, GOAL
   /// F10/F11).
-  Future<void> _tuiPickImportHarness(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickImportHarness(String key) async {
     if (!implementedHarnesses.contains(key)) {
       io.writeln(
         'import: "$key" is pending its format discovery spike — '
@@ -308,7 +322,7 @@ extension AgentCliPickers on AgentCli {
     _tuiController?.openPicker(
       'import-sessions',
       'Import from ${adapter.id}',
-      _importSessionMenuItems(''),
+      importSessionMenuItems(''),
     );
   }
 
@@ -327,14 +341,14 @@ extension AgentCliPickers on AgentCli {
       );
     } on ForeignStoreAbsent catch (error) {
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'import: no ${adapter.id} store at ${error.root}',
           _agent.state.model.baseUrl,
         ),
       );
     } on ForeignFileError catch (error) {
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'import: ${error.message}',
           _agent.state.model.baseUrl,
         ),
@@ -371,7 +385,9 @@ extension AgentCliPickers on AgentCli {
   /// The picker rows: `All (<n> sessions)` first, then one row per
   /// session — selection keys carry the source id so a filtered view's
   /// selection still resolves.
-  List<MenuItem> _importSessionMenuItems(String filter) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> importSessionMenuItems(String filter) {
     final rows = _importRowsFor(filter);
     return [
       MenuItem(
@@ -393,7 +409,7 @@ extension AgentCliPickers on AgentCli {
   /// (the models-picker mechanism, GOAL F10): keyword search over title +
   /// bounded message text, recency order when the query is empty.
   List<MenuItem> _buildImportSessionMenu(String filter) =>
-      _importSessionMenuItems(filter);
+      importSessionMenuItems(filter);
 
   List<ForeignSessionSummary> _importRowsFor(String filter) {
     final query = filter.trim().toLowerCase();
@@ -409,7 +425,9 @@ extension AgentCliPickers on AgentCli {
   /// Step 3: import the selection — one session or every discovered one —
   /// through the same runner the CLI uses; per-session progress lines in
   /// the shared summary format. Esc never reaches here (zero writes).
-  Future<void> _tuiPickImportSession(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickImportSession(String key) async {
     final harness = _importHarness;
     final adapter = harness == null ? null : adapterFor(harness);
     final repo = _repo;
@@ -440,7 +458,7 @@ extension AgentCliPickers on AgentCli {
         }
       } on Object catch (error) {
         io.writeln(
-          _keyStatusView.errorLine(
+          keyStatusView.errorLine(
             'import ${summary.sourceId} failed: $error',
             _agent.state.model.baseUrl,
           ),

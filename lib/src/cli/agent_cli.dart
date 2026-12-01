@@ -75,11 +75,8 @@ import '../agent/stuck_tool.dart';
 import '../agent/foreground_call_budget.dart';
 import '../agent/tool_pairing.dart';
 import '../providers/models_for_endpoint.dart';
-import '../providers/payload_stall.dart'
-    show payloadStallAdvice, payloadStallAdviceLine;
 import '../providers/proxy_connector.dart';
 import '../providers/proxy_connector_io.dart';
-import '../providers/stream_trace.dart';
 import '../agent/tool_registry.dart';
 import '../utils/list_equals.dart';
 import '../a2a/a2a_config.dart';
@@ -104,12 +101,10 @@ import '../task/subagent_manager.dart';
 import '../task/subagent_scope.dart';
 import '../task/subagent_heartbeat.dart';
 import '../task/subagent_tools.dart' show cancelSubagentWithoutJob;
-import '../task/delivery_slo.dart';
 import '../skills/builtin_skills.dart';
 import '../skills/skill_availability.dart';
 import '../skills/skills.dart';
 import '../skills/skills_freshness.dart';
-import '../skills/operative_pins.dart' show operativePinNotice;
 import '../skills/skill_renderer.dart';
 import '../prompts/prompts.g.dart'
     show
@@ -159,14 +154,9 @@ import '../hosts/host_extension_api.dart';
 import '../hosts/host_wiring_builder.dart';
 import '../exceptions.dart';
 import '../js_ext/ext_bootstrap_js.dart';
-import '../js_ext/ext_catalog.dart';
 import '../trajectory/formatters.dart' show formatTokens;
-import '../js_ext/ext_install.dart';
-import '../js_ext/ext_manifest.dart';
-import '../js_ext/extension_host.dart';
 import '../js_ext/extension_store.dart';
 import '../js_ext/jsr_runtime.dart';
-import '../js_ext/trust.dart';
 import '../lsp/lsp_tool.dart';
 import '../mcp/mcp_client.dart';
 import '../mcp/mcp_config.dart';
@@ -188,14 +178,8 @@ import '../providers/dial.dart';
 import '../providers/models_endpoint.dart';
 import '../providers/openrouter_oauth.dart';
 import '../providers/thinking.dart';
-import '../agent/image_recovery.dart'
-    show imageRecoveryFailedText, imageRecoveryNotice, imageRecoveryNoticeText;
 import '../agent/image_registry.dart'
-    show
-        ImageRegistryConfig,
-        imageCapLearnedNotice,
-        imageDropReportNotice,
-        imageRegistryConfig;
+    show ImageRegistryConfig, imageRegistryConfig;
 import '../agent/image_drop_ux.dart';
 import '../event_stream.dart';
 import '../providers/provider_common.dart'
@@ -210,8 +194,7 @@ import '../providers/provider_common.dart'
         providerStreamIdleTimeout,
         providerTimeoutsOverride,
         sharedProviderHttpClient,
-        stripAuthExpiredMarker,
-        textOnlyImageDropNotice;
+        stripAuthExpiredMarker;
 import '../providers/transient_retry_stream.dart';
 import '../providers/provider_tuning.dart'
     show describeRunIdleWindow, stallNoticeThreshold;
@@ -267,7 +250,6 @@ import '../tools/generate_video.dart';
 import '../tools/media_slot_configs.dart';
 import '../session/session_chunk_reader.dart'
     show heavyScanGuardIfHeavy, heavyScanGuardLines, sessionSizeIfHeavy;
-import '../session/session_search.dart';
 import '../tools/builtin_tools.dart';
 import '../tools/checkpoint_tool.dart';
 import '../tools/inspect_image.dart';
@@ -296,10 +278,6 @@ import '../redact/redaction_pipeline.dart';
 import '../spill/spill.dart';
 import '../ttsr/ttsr.dart';
 import '../types.dart';
-import '../usage/usage_chain.dart';
-import '../usage/usage_ledger.dart';
-import '../usage/usage_ledger_io.dart';
-import '../usage/usage_log_line.dart';
 import '../usage_summary.dart';
 import '../web_search/web_search.dart';
 // The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
@@ -347,8 +325,30 @@ import 'termios_guard.dart';
 export '../model_roles/provider_catalog.dart' show providerStreamFunction;
 export 'model_presets.dart' show bundledCatalogModelIds, knownModelPresets;
 
+// W4-1 shared kernel: the 10 former parts below are real libraries now.
+// Their `export`s keep the pre-change public API on the facade; the
+// imports make the promoted (@internal) kernel members visible to the
+// remaining still-part sections.
+import 'agent_cli_diag_log.dart';
+export 'agent_cli_diag_log.dart';
+import 'agent_cli_logging.dart';
+export 'agent_cli_logging.dart';
+import 'agent_cli_io.dart';
+export 'agent_cli_io.dart' show CliIO, defaultAgentCliSystemPrompt, AgentCliRunNotices;
+import 'agent_cli_usage_ledger.dart';
+export 'agent_cli_usage_ledger.dart' show AgentCliUsageLedger;
+import 'agent_cli_theme.dart';
+export 'agent_cli_theme.dart' show ThemeCommands;
+import 'agent_cli_banner.dart';
+export 'agent_cli_banner.dart' show AgentCliBanner;
+import 'agent_cli_persist.dart';
+export 'agent_cli_persist.dart' show AgentCliPersist;
+export 'agent_cli_accessors.dart' show AgentCliAccessors;
+import 'agent_cli_ext.dart';
+export 'agent_cli_ext.dart' show AgentCliExtState, AgentCliExt;
+export 'agent_cli_test_seams.dart' show AgentCliTestSeams;
+
 part 'agent_cli_run_orchestration.dart';
-part 'agent_cli_accessors.dart';
 part 'provider_flow_helpers.dart';
 part 'provider_commands.dart';
 part 'provider_commands_chatgpt.dart';
@@ -388,37 +388,29 @@ part 'agent_cli_cube.dart';
 part 'agent_cli_provider_presets.dart';
 part 'agent_cli_inbox.dart';
 part 'agent_cli_viewer.dart';
-part 'agent_cli_persist.dart';
 part 'agent_hub_cli.dart';
 part 'agent_cli_steering.dart';
 part 'agent_cli_tools.dart';
-part 'agent_cli_io.dart';
 part 'agent_cli_hep_io.dart';
 part 'agent_cli_headless_exit.dart';
 part 'agent_cli_exit_compaction.dart';
 part 'agent_cli_model_caps.dart';
-part 'agent_cli_banner.dart';
 part 'agent_cli_waiting.dart';
 part 'agent_cli_budget.dart';
 part 'agent_cli_subagent_board.dart';
 part 'agent_cli_mcp_print.dart';
 part 'agent_cli_commands.dart';
-part 'agent_cli_ext.dart';
 part 'agent_cli_jsr.dart';
-part 'agent_cli_theme.dart';
 part 'agent_cli_composer.dart';
 part 'agent_cli_spill.dart';
 part 'agent_cli_prompt.dart';
 part 'agent_cli_repl_boot.dart';
 part 'agent_cli_wire_serve.dart';
-part 'agent_cli_diag_log.dart';
-part 'agent_cli_logging.dart';
 part 'agent_cli_lifecycle.dart';
 part 'agent_cli_input.dart';
 part 'agent_cli_plugin_records.dart';
 part 'agent_cli_pickers.dart';
 part 'agent_cli_run.dart';
-part 'agent_cli_usage_ledger.dart';
 part 'agent_cli_chain_gate.dart';
 part 'agent_cli_herdr.dart';
 part 'agent_cli_handoff.dart';
@@ -426,7 +418,6 @@ part 'agent_cli_network.dart';
 part 'agent_cli_working_set.dart';
 part 'agent_cli_context_notices.dart';
 part 'agent_cli_session.dart';
-part 'agent_cli_test_seams.dart';
 
 /// The CLI harness: agent + built-in tools + session persistence +
 /// compaction, driven by a [CliIO].
@@ -455,8 +446,8 @@ class AgentCli {
     Future<void> Function(Duration)? waitingSleep,
     this.ledgerClock,
     SigintPolicy? sigintPolicy,
-  }) : io = useTui && io.supportsRawMode ? _TuiCliIO(io) : io,
-       _style = _Style(enabled: useColor),
+  }) : io = useTui && io.supportsRawMode ? TuiCliIO(io) : io,
+       _style = Style(enabled: useColor),
        _markdownSurface = markdownSurface ?? const MarkdownSurface(),
        _waitingClock = waitingClock ?? DateTime.now,
        _waitingSleep =
@@ -476,7 +467,7 @@ class AgentCli {
     // (byte-identical pipes) and routes TUI/line surfaces through the one
     // output arbiter; the bin boot default still covers the
     // pre-construction window. `this.io` — the param still shadows here,
-    // and the field may be the _TuiCliIO wrapper.
+    // and the field may be the TuiCliIO wrapper.
     JsonlSessionStorage.onRotationWarning = this.io.writeln;
     wireQuarantineNotice(this.io.writeln);
     // Sleep prevention (issue #325): null runner (tests, web) → none.
@@ -504,7 +495,7 @@ class AgentCli {
     // Boot theme: async — user themes load through the FileSystem seam
     // before the persisted name resolves (issue #279 AC4); fire-and-forget
     // keeps the constructor sync.
-    unawaited(_applyBootTheme());
+    unawaited(applyBootTheme());
     final pluginTools = <AgentTool>[];
     for (final plugin in config.plugins) {
       final context = PluginContext(
@@ -513,10 +504,10 @@ class AgentCli {
         // parameter: plugin output must route through the TUI transcript
         // (raw writes race the frame renderer and leave stray text on
         // screen).
-        io: _PluginIO(this.io),
-        config: _pluginConfig(plugin.name),
-        pickOption: _pickOption,
-        askLine: _askLine,
+        io: CliPluginIO(this.io),
+        config: pluginConfig(plugin.name),
+        pickOption: pickOption,
+        askLine: askLine,
         appendSessionRecord: _appendPluginSessionRecord,
         readSessionRecords: _readPluginSessionRecords,
       );
@@ -539,7 +530,7 @@ class AgentCli {
               resolveCliProviderSpec(config.providerKind)?.name,
         );
     // MCP servers connect lazily in the background; their tools land in
-    // the registry via _onMcpChanged (registered after the agent exists).
+    // the registry via onMcpChanged (registered after the agent exists).
     _mcp = AgentCliMcpWiring(config: config.mcpConfig, cwd: _env.cwd);
     // Long-term memory: controller owns project + user scope stores,
     // lazily initialized. Null when disabled (no LLM provider for search).
@@ -563,7 +554,7 @@ class AgentCli {
       // writes raw bytes into the CellRenderer's frame stream and desyncs
       // the screen (visibly eaten characters). Route those lines to the
       // diagnostic log instead.
-      printSink: (line) => _logDiagnostic('[memory] $line'),
+      printSink: (line) => logDiagnostic('[memory] $line'),
     );
 
     // Issue #1079 slice 2: the core stack — env chain, capability-gated
@@ -575,7 +566,7 @@ class AgentCli {
       profile: cliProfile,
       services: AgentCoreServices(
         baseEnv: _env,
-        sessionEnvVars: _sessionEnvVars,
+        sessionEnvVars: sessionEnvVars,
         sandbox: SandboxServices(
           spec: config.cubeSpec,
           homeDir: config.homeDir,
@@ -655,7 +646,7 @@ class AgentCli {
         media: MediaToolServices(
           modelsConfig: config.modelsConfig,
           mainApiKey: () => _apiKey,
-          resolveKey: _resolveMediaKey,
+          resolveKey: resolveMediaKey,
         ),
         // gh-1844 (review): `decide` rides its own facility bundle — it
         // only needs the live main-connection accessors, not the media
@@ -839,7 +830,7 @@ class AgentCli {
           // Issue #427: the task-resume reopen of a child's session file
           // rides the same transient-ENOENT retry, logged to fa.log.
           sessionIoRetry: SessionIoRetryConfig(
-            logger: _logDiagnostic,
+            logger: logDiagnostic,
             ioTimeout: config.sessionIoTimeout,
           ),
         ),
@@ -907,7 +898,7 @@ class AgentCli {
         // Post-mortem "who held the busy row": the run idle watchdog's fire
         // lands in fa.log with the session id.
         onRunIdleTimeout: (error) =>
-            _logDiagnostic('RUN IDLE WATCHDOG fired sid=$_logSid error=$error'),
+            logDiagnostic('RUN IDLE WATCHDOG fired sid=$logSid error=$error'),
         // Issue #1085 M3: the watchdog PAUSE (mid-run relief compaction) is
         // a visible dim note, not only a fa.log line — a quiet stretch the
         // user can now attribute.
@@ -1070,7 +1061,7 @@ class AgentCli {
       sink: CheckpointSessionSink(
         session: () => _session,
         persistedMessageCount: () => _persistedCount,
-        persistMessage: _persistOneMessage,
+        persistMessage: persistOneMessage,
       ),
       // The rewind prunes the transcript after persisting the detour itself;
       // realign the batch-persistence cursor with the pruned count.
@@ -1096,7 +1087,7 @@ class AgentCli {
     _toolRegistry.register(sessionSearchTool(search: searchSessionArchive));
     // Pending-wait obligations (issue #1380 AC5): a successful
     // schedule_message arms a timer — the ledger learns why it exists.
-    _attachObligationPendingWaits();
+    attachObligationPendingWaits();
     _agent.state.tools = _toolRegistry.tools;
     // Capability-gated availability (issue #19): the gate hides/restores
     // tools per the tools: scope stack and tombstones disabled calls; the
@@ -1114,7 +1105,7 @@ class AgentCli {
     // manager's change callback; servers connect in the background.
     final mcpManager = _mcp.manager;
     if (mcpManager != null) {
-      mcpManager.onChanged = _onMcpChanged;
+      mcpManager.onChanged = onMcpChanged;
       mcpManager.start();
     }
     // JS extensions (issue #32): connect in the background like MCP. The
@@ -1143,8 +1134,8 @@ class AgentCli {
           sink: TtsrSessionSink(
             session: () => _session,
             persistedMessageCount: () => _persistedCount,
-            persistMessage: _persistOneMessage,
-            persistInjection: _persistTtsrInjection,
+            persistMessage: persistOneMessage,
+            persistInjection: persistTtsrInjection,
           ),
           onRewindApplied: (messageCount) => _persistedCount = messageCount,
           onTriggered: (rules) => io.writeln(
@@ -1303,7 +1294,7 @@ class AgentCli {
   String? _heldLeasePath;
 
   /// The viewer attachment when this instance opened a leased session.
-  _ViewerAttachment? _viewer;
+  ViewerAttachment? _viewer;
 
   /// The live presence row for the session this instance is DRIVING —
   /// re-registered when [/session] switches (a viewer keeps no row).
@@ -1417,7 +1408,7 @@ class AgentCli {
   /// `/reset` clears it explicitly.
   final ImageDropUx imageDropUx = ImageDropUx();
 
-  final _Style _style;
+  final Style _style;
   final bool _useTui;
   final String _version;
 
@@ -1549,13 +1540,13 @@ class AgentCli {
   /// persist window behind the trailing flush (a classifying message
   /// used to append one full snapshot, each re-serializing every entry).
   /// Deliberate writes (`obligation_mark_done`, pending-wait records)
-  /// bypass the window. Reset in `_obligationsWriterFor` next to the
-  /// writer swap; flushed and disarmed by `_flushObligationsLedger` at
+  /// bypass the window. Reset in `obligationsWriterFor` next to the
+  /// writer swap; flushed and disarmed by `flushObligationsLedger` at
   /// run finalize / teardown.
   late final LedgerSnapshotThrottle _obligationsPersistThrottle =
       LedgerSnapshotThrottle(
         clock: ledgerClock,
-        onFlushDue: () => unawaited(_flushCoalescedObligations()),
+        onFlushDue: () => unawaited(flushCoalescedObligations()),
       );
 
   /// gh-1590: suppresses byte-identical `obligations_ledger` snapshot
@@ -1567,7 +1558,7 @@ class AgentCli {
   /// The obligations ledger writer (issue #1380 A1) and the session it was
   /// rehydrated from: cumulative in-memory state reloaded from the
   /// session's latest `obligations_ledger` snapshot, swapped lazily when
-  /// the session switches (see `_obligationsWriterFor`).
+  /// the session switches (see `obligationsWriterFor`).
   ObligationsLedgerWriter? _obligationsWriter;
   Session? _obligationsWriterSession;
 
@@ -1639,13 +1630,13 @@ class AgentCli {
     sessionsRoot: config.sessionRoot,
     // Issues #427/#2248: retry logging + the session-IO bound (AC2).
     ioRetry: SessionIoRetryConfig(
-      logger: _logDiagnostic,
+      logger: logDiagnostic,
       ioTimeout: config.sessionIoTimeout,
     ),
     // Resume diagnostics: session-open timings (read/parse/rebuild, bytes,
     // record counts) as `resume_timing` lines in fa.log — answers "why is
     // resume slow" without a profiler.
-    timingLog: _logDiagnostic,
+    timingLog: logDiagnostic,
     // Issue #522: the deletion gate reads live heartbeats — a session a
     // running process owns is undeletable from every other surface.
     presenceStore: config.presenceStore,
@@ -1663,7 +1654,7 @@ class AgentCli {
   /// gh-2476 review: the transport replay's per-attempt facts (elapsed +
   /// pooled-connection reuse), landed by the ladder's
   /// `transientRetryAttemptFacts` seam immediately before its notice —
-  /// `_recordNetRetry` consumes them when it stamps the `net_retry`
+  /// `recordNetRetry` consumes them when it stamps the `net_retry`
   /// record. Lives on [AgentCli]: extensions can't declare fields.
   TransientRetryAttemptFacts? _netRetryAttemptFacts;
 
@@ -2031,24 +2022,26 @@ class AgentCli {
   List<MenuItem>? importHarnessItemsForTest;
 
   /// Picker id → the handler the typed slash command would have used.
-  late final Map<String, Future<void> Function(String)> _tuiPickerHandlers = {
-    'sessions': _tuiPickSession,
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  late final Map<String, Future<void> Function(String)> tuiPickerHandlers = {
+    'sessions': tuiPickSession,
     'mode': _switchMode,
     'approval': (key) async => _handleApprovalMode(key),
-    'theme': (key) async => _applyThemeChoice(key, persist: true),
-    'provider': _tuiPickProvider,
-    'addProvider': _tuiPickAddProvider,
+    'theme': (key) async => applyThemeChoice(key, persist: true),
+    'provider': tuiPickProvider,
+    'addProvider': tuiPickAddProvider,
     'settings': _tuiPickSetting,
     'agents': pickAgentFromTree,
     'agentAction': pickAgentAction,
     // Step 2 of the two-step model pick: rows are keyed `provider|model`,
     // the same shape the flat model menu selects.
-    'modelProvider': _tuiSelectModel,
+    'modelProvider': tuiSelectModel,
     // The /import flow (issue #1562): harness choice, then the
     // session-search list. A missing entry here is a dead picker — the
     // exact-id dispatch test pins both ids.
-    'import-harness': _tuiPickImportHarness,
-    'import-sessions': _tuiPickImportSession,
+    'import-harness': tuiPickImportHarness,
+    'import-sessions': tuiPickImportSession,
   };
 
   /// The `/import` flow state: the chosen harness and its discovered
@@ -2192,7 +2185,7 @@ class AgentCli {
   final AgentCliIoState _ioState = AgentCliIoState();
 
   /// gh-2097: the serialized diagnostic-append chain — every
-  /// `_logDiagnostic` call links its append onto this future, so bursts
+  /// `logDiagnostic` call links its append onto this future, so bursts
   /// land in order and never race each other on the same file. Exit
   /// paths await [flushDiagnosticLog] so the process cannot die with
   /// pending lines in the chain.
@@ -2204,9 +2197,253 @@ class AgentCli {
   /// lines per memory op, so the append-only design now needs a bound —
   /// without one, an active-memory session grows fa.log far faster than
   /// the pre-existing lifecycle lines ever did.
-  @visibleForTesting
   static const diagnosticLogMaxBytes = 4 * 1024 * 1024;
 
   String? _activeCustomName;
   Completer<String?>? _wizardPickerAnswer;
+
+  // W4-1 shared kernel: @internal state accessors for the promoted part
+  // libraries (they cannot see private members of this library). The
+  // private fields above stay the storage; these expose them without a
+  // rename across the still-part sections.
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  CwdOverrideEnv get env => _env;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Session? get session => _session;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DateTime get loggingBoot => _loggingBoot;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  AgentCliIoState get ioState => _ioState;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get diagnosticLogDirEnsured => _diagnosticLogDirEnsured;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set diagnosticLogDirEnsured(bool value) => _diagnosticLogDirEnsured = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> get diagLogChain => _diagLogChain;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set diagLogChain(Future<void> value) => _diagLogChain = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Style get style => _style;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get headlessMode => _headlessMode;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  LogLevel? get liveConsoleLevel => _liveConsoleLevel;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  TransientRetryAttemptFacts? get netRetryAttemptFacts => _netRetryAttemptFacts;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set netRetryAttemptFacts(TransientRetryAttemptFacts? value) =>
+      _netRetryAttemptFacts = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ViewerAttachment? get viewer => _viewer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Session? get usageSegmentMarkedFor => _usageSegmentMarkedFor;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set usageSegmentMarkedFor(Session? value) => _usageSegmentMarkedFor = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get useTui => _useTui;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, String> get runtimeSecrets => _runtimeSecrets;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  FaTuiController? get tuiController => _tuiController;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set tuiController(FaTuiController? value) => _tuiController = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String get version => _version;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Agent get agent => _agent;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String get apiKey => _apiKey;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ApprovalManager get approval => _approval;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  CheckpointRewindController get checkpoints => _checkpoints;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  TtsrController? get ttsr => _ttsr;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  AgentMode get currentMode => _currentMode;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get activeCustomName => _activeCustomName;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SubagentManager get subagentManager => _subagentManager;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  TaskToolConfig get taskConfig => _taskConfig;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String get providerKind => _providerKind;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  int get sessionLoadsInFlight => _sessionLoadsInFlight;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set sessionLoadsInFlight(int value) => _sessionLoadsInFlight = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  InboxWakePolicy get inboxWakePolicy => _inboxWakePolicy;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  (ChainStateStore, ChainLoopGuard)? get chainState => _chainState;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  int get persistedCount => _persistedCount;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set persistedCount(int value) => _persistedCount = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<PendingSteering> get pendingSteering => _pendingSteering;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ObligationsLedgerWriter? get obligationsWriter => _obligationsWriter;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set obligationsWriter(ObligationsLedgerWriter? value) =>
+      _obligationsWriter = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Session? get obligationsWriterSession => _obligationsWriterSession;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set obligationsWriterSession(Session? value) =>
+      _obligationsWriterSession = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  LedgerSnapshotThrottle get obligationsPersistThrottle =>
+      _obligationsPersistThrottle;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  LedgerSnapshotDeduper get obligationsPersistDeduper =>
+      _obligationsPersistDeduper;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ScheduledReceiptLog get scheduledReceipts => _scheduledReceipts;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SessionRepo get repo => _repo;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  AgentCliMcpWiring get mcp => _mcp;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, SlashCommand> get pluginSlashCommands => _pluginSlashCommands;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<String> get promptLineBuffer => _promptLineBuffer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get providerFlowActive => _providerFlowActive;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set providerFlowActive(bool value) => _providerFlowActive = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ToolRegistry get toolRegistry => _toolRegistry;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ToolAvailabilityGate get toolGate => _toolGate;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  AgentCliExtState get ext => _ext;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SubagentHeartbeat get subagentHeartbeat => _subagentHeartbeat;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SessionDeadline get deadline => _deadline;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set session(Session? value) => _session = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set repo(SessionRepo value) => _repo = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set liveConsoleLevel(LogLevel? value) => _liveConsoleLevel = value;
 }

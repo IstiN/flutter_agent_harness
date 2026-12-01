@@ -7,7 +7,8 @@ part of 'agent_cli.dart';
 
 /// Model-pick helpers split out of `provider_commands.dart` (file-size
 /// gate). Same library: the private extension members below are AgentCli's.
-extension on AgentCli {
+/// Internal: shared across the agent_cli facade files.
+extension AgentCliModelPickers on AgentCli {
   // ------------------------------------------------------------- models
 
   // _allProvidersModelCache and _allProvidersCacheRefreshed are fields on
@@ -89,7 +90,9 @@ extension on AgentCli {
     }
   }
 
-  List<MenuItem> _buildModelMenu(String filter, int width) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> buildModelMenu(String filter, int width) {
     if (_modelCacheNeedsRefresh) {
       unawaited(_refreshAllProvidersModelCache());
     }
@@ -100,7 +103,7 @@ extension on AgentCli {
     if (providers.length > 1) {
       return _providerMenuItems(providers, filter);
     }
-    return _modelTableMenuItems(_crossProviderCandidates(filter), width);
+    return _modelTableMenuItems(crossProviderCandidates(filter), width);
   }
 
   /// The `/model` picker rows as a resolved table (issue #278): every
@@ -196,7 +199,7 @@ extension on AgentCli {
   List<String> _modelProviderNames() {
     final seen = <String>{};
     return [
-      for (final (provider, _) in _crossProviderCandidates(''))
+      for (final (provider, _) in crossProviderCandidates(''))
         if (seen.add(canonicalProviderName(provider))) provider,
     ];
   }
@@ -232,7 +235,7 @@ extension on AgentCli {
     if (lower.isEmpty) return true;
     if (name.toLowerCase().contains(lower)) return true;
     final id = canonicalProviderName(name);
-    return _crossProviderCandidates('').any(
+    return crossProviderCandidates('').any(
       (e) =>
           canonicalProviderName(e.$1) == id &&
           e.$2.toLowerCase().contains(lower),
@@ -244,7 +247,7 @@ extension on AgentCli {
   /// together: a folded row carries the union of its identities' models.
   int _providerModelCount(String name) {
     final id = canonicalProviderName(name);
-    return _crossProviderCandidates(
+    return crossProviderCandidates(
       '',
     ).where((e) => canonicalProviderName(e.$1) == id).length;
   }
@@ -252,12 +255,12 @@ extension on AgentCli {
   /// Step 2 of the two-step model pick: the chosen provider's model list
   /// in a generic picker (`modelProvider`), each row keyed
   /// `provider|model` — the selection routes back through
-  /// [_tuiSelectModel]'s cross-provider switch. Domain twins list as one
+  /// [tuiSelectModel]'s cross-provider switch. Domain twins list as one
   /// (#706): a folded row carries every identity of its auth domain.
   void _openProviderModelPicker(String name) {
     final id = canonicalProviderName(name);
     final models = [
-      for (final entry in _crossProviderCandidates(''))
+      for (final entry in crossProviderCandidates(''))
         if (canonicalProviderName(entry.$1) == id) entry,
     ];
     if (models.isEmpty) return;
@@ -268,7 +271,9 @@ extension on AgentCli {
     );
   }
 
-  Future<void> _tuiSelectModel(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiSelectModel(String key) async {
     // The provider step of the two-step model pick: `@<name>` rows open
     // that provider's model list.
     if (key.startsWith('@')) {
@@ -305,7 +310,7 @@ extension on AgentCli {
         // The pick's provider identity was resolved by the `|` key split
         // (and the triple already moved onto it, or the pick rides the
         // active one) — same-provider for the CURRENT triple.
-        await _switchModel(modelId, preResolvedSameProvider: true);
+        await switchModel(modelId, preResolvedSameProvider: true);
       }
     } on Object catch (e) {
       io.writeln('error: model switch to $providerName/$modelId failed: $e');
@@ -374,7 +379,7 @@ extension on AgentCli {
   /// picked model id applied by that same switch. Returns false when
   /// [providerName] is not such a provider or the pick is already served
   /// (it is the active provider or a saved entry) — the caller then runs
-  /// the plain model switch. No second [_switchModel] after a catalog
+  /// the plain model switch. No second [switchModel] after a catalog
   /// switch: it would print the switch twice and re-pin the roles chain
   /// on the new provider.
   Future<bool> _switchToEnvCatalogProvider(
@@ -602,7 +607,9 @@ extension on AgentCli {
   /// pairs, optionally filtered by a lowercase substring match on either
   /// the provider name or the model id. The active provider is always
   /// included, even when the registry has other saved providers.
-  List<(String, String)> _crossProviderCandidates([String filter = '']) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<(String, String)> crossProviderCandidates([String filter = '']) {
     final registryEntries = _collectRegistryCandidates();
     final envCatalogEntries = _envKeyedCatalogCandidates();
     final activeEntries = _activeProviderFallback();
@@ -1009,7 +1016,7 @@ extension on AgentCli {
     if (_modelCacheNeedsRefresh) {
       await _refreshAllProvidersModelCache();
     }
-    final entries = _crossProviderCandidates(filter);
+    final entries = crossProviderCandidates(filter);
     if (entries.isEmpty) return io.writeln('no models available');
     io.writeln('models (provider/model):');
     _printNumberedModels(entries);
@@ -1029,7 +1036,7 @@ extension on AgentCli {
 
   /// Returns known model ids for the ACTIVE provider only (used by
   /// `/model <id>` line-mode switches and the number picker). The TUI
-  /// picker uses [_crossProviderCandidates] instead for cross-provider.
+  /// picker uses [crossProviderCandidates] instead for cross-provider.
   List<String> _modelCandidates([String filter = '']) {
     final provider = _agent.state.model.provider;
     final activeName = _activeCustomName ?? provider;
@@ -1206,7 +1213,7 @@ extension on AgentCli {
         controller.openModelMenu();
         return;
       }
-      await _switchModel('');
+      await switchModel('');
       return;
     }
     if (await _switchModelByNumber(trimmed)) return;
@@ -1233,7 +1240,7 @@ extension on AgentCli {
         // The router resolved this id against the REAL resolver — the
         // backstop's cache-evidence re-parse is skipped (it judges only
         // unresolved shapes).
-        await _switchModel(modelId, preResolvedSameProvider: true);
+        await switchModel(modelId, preResolvedSameProvider: true);
       case CrossProviderSwitch(:final provider, :final modelId):
         await _switchCrossProviderModel('$provider|$modelId');
       case RefusedSwitch(:final refusal):
@@ -1289,7 +1296,7 @@ extension on AgentCli {
     )) {
       // The identity check already judged this pick same-provider with the
       // routing-layer predicate — skip the backstop's narrower re-parse.
-      await _switchModel(entry.$2, preResolvedSameProvider: true);
+      await switchModel(entry.$2, preResolvedSameProvider: true);
       return;
     }
     await _switchCrossProviderModel('${entry.$1}|${entry.$2}');
@@ -1432,7 +1439,9 @@ extension on AgentCli {
     );
   }
 
-  Future<void> _switchModel(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> switchModel(
     String modelId, {
     bool preResolvedSameProvider = false,
   }) async {
@@ -1528,10 +1537,10 @@ extension on AgentCli {
       );
       io.writeln('switched model to $modelId');
       _printRoleModelsNote();
-      // _recordCustomModel persists via its own onModelChanged (the
+      // recordCustomModel persists via its own onModelChanged (the
       // per-provider model memory write must survive restarts even when
       // nothing else changed).
-      await _recordCustomModel(modelId);
+      await recordCustomModel(modelId);
       unawaited(AgentCliTools(this).rebuildToolAvailability());
       return;
     }
@@ -1565,13 +1574,13 @@ extension on AgentCli {
     );
     io.writeln('switched model to $modelId');
     _printRoleModelsNote();
-    // _recordCustomModel ALWAYS notifies the host (not just with an active
+    // recordCustomModel ALWAYS notifies the host (not just with an active
     // custom entry) — the single onModelChanged fire for this switch.
-    await _recordCustomModel(modelId);
+    await recordCustomModel(modelId);
     unawaited(AgentCliTools(this).rebuildToolAvailability());
   }
 
-  /// The G1 backstop verdict (gh-178) for an id reaching [_switchModel]
+  /// The G1 backstop verdict (gh-178) for an id reaching [switchModel]
   /// UNRESOLVED — no [preResolvedSameProvider] caller vouches for it: null
   /// when the same-provider reuse shape may apply, the refusal message
   /// when the shape is a cross-provider reference. Kept as its own

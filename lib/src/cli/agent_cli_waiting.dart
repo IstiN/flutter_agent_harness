@@ -1286,7 +1286,7 @@ final class _WaitingCoordinator {
   /// must not kill the wait loop.
   Future<void> _pumpWakeTurns() async {
     await _timers.deliverDue();
-    await _cli._wakeOnInboxMail();
+    await _cli.wakeOnInboxMail();
     if (_cli.isBusy) {
       try {
         await _cli._settled;

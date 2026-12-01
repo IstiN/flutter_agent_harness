@@ -402,12 +402,12 @@ extension on AgentCli {
   /// The export double prompt: empty or mismatched pair cancels loudly.
   /// Null = cancelled, nothing written.
   Future<String?> _readExportPassphrases() async {
-    final passphrase = await _askLine('export passphrase: ', secret: true);
+    final passphrase = await askLine('export passphrase: ', secret: true);
     if (passphrase == null || passphrase.isEmpty) {
       io.writeln('export cancelled — nothing written');
       return null;
     }
-    final confirm = await _askLine('confirm passphrase: ', secret: true);
+    final confirm = await askLine('confirm passphrase: ', secret: true);
     if (confirm != passphrase) {
       io.writeln('passphrases do not match — export cancelled');
       return null;
@@ -513,7 +513,7 @@ extension on AgentCli {
     if (container == null) return;
     final envelope = _decodeTransferEnvelope(container);
     if (envelope == null) return;
-    final passphrase = await _askLine('container passphrase: ', secret: true);
+    final passphrase = await askLine('container passphrase: ', secret: true);
     if (passphrase == null || passphrase.isEmpty) {
       io.writeln('import cancelled — nothing written');
       return;
@@ -641,7 +641,7 @@ extension on AgentCli {
       final sameShape =
           existing.apiType == entry.apiType &&
           sameEndpoint(existing.baseUrl, entry.baseUrl);
-      final choice = await _pickOption(
+      final choice = await pickOption(
         'provider "${entry.name}" already exists'
         '${sameShape ? '' : ' (a DIFFERENT provider kind — taking the '
                   'bundle replaces it, never merges)'}',
@@ -739,7 +739,7 @@ extension on AgentCli {
     required String label,
     required Future<void> Function() switchFn,
   }) async {
-    final answer = await _askLine('switch to $label now? [Y/n] ');
+    final answer = await askLine('switch to $label now? [Y/n] ');
     if (answer != null) {
       final normalized = answer.trim().toLowerCase();
       if (normalized.isNotEmpty && normalized != 'y' && normalized != 'yes') {
@@ -805,7 +805,7 @@ extension on AgentCli {
     required bool yes,
   }) async {
     if (yes) return true;
-    final answer = await _askLine('export $what to $destination? [y/N] ');
+    final answer = await askLine('export $what to $destination? [y/N] ');
     if (answer == null) return false;
     final normalized = answer.trim().toLowerCase();
     return normalized == 'y' || normalized == 'yes';

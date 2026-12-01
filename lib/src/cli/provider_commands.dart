@@ -6,7 +6,8 @@
 part of 'agent_cli.dart';
 
 /// Implementation members of [AgentCli] for provider and key management.
-extension on AgentCli {
+/// Internal: shared across the agent_cli facade files.
+extension AgentCliProviderCommands on AgentCli {
   /// Starts the guided custom-provider setup (or edit, when the `initial*`
   /// prefills and [editName] are set) without awaiting it: the REPL loop
   /// must keep reading lines so the flow's prompts can be answered
@@ -29,8 +30,8 @@ extension on AgentCli {
         runCustomProviderFlow(
           io,
           CustomProviderFlowConfig(
-            askLine: _askLine,
-            pickOption: _pickOption,
+            askLine: askLine,
+            pickOption: pickOption,
             fetchModels: _fetchModelsForFlow,
             applyResult: (setup) =>
                 _applyCustomProviderSetup(setup, editName: editName),
@@ -75,7 +76,7 @@ extension on AgentCli {
   /// The Edit/Delete picker for a custom provider entry.
   Future<void> _providerEditOrDelete(CustomProviderEntry entry) async {
     io.writeln('provider ${entry.name} (${entry.baseUrl})');
-    final choice = await _pickOption('action', [
+    final choice = await pickOption('action', [
       ('edit', 'Edit provider', 'change base URL, name, key, or model'),
       ('delete', 'Delete provider', 'remove from the registry'),
     ]);
@@ -93,7 +94,7 @@ extension on AgentCli {
       await _deleteProviderWithConfirmation(entry);
       return;
     }
-    _startProviderEditWizard(entry);
+    startProviderEditWizard(entry);
   }
 
   /// The edit wizard (prefilled from the entry when editing one, else from
@@ -101,7 +102,9 @@ extension on AgentCli {
   /// over the live model — otherwise editing a non-active entry shows the
   /// wrong defaults (a kimi-active session editing the codemie entry would
   /// pre-fill Kimi's URL and model into the codemie wizard).
-  void _startProviderEditWizard(CustomProviderEntry? entry) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void startProviderEditWizard(CustomProviderEntry? entry) {
     final model = _agent.state.model;
     final spec = entry != null
         ? entry.spec
@@ -189,7 +192,7 @@ extension on AgentCli {
     io.writeln(
       'Delete provider ${entry.name} (${entry.baseUrl}, model: ${entry.modelId})?',
     );
-    final answer = await _pickOption('confirm delete', [
+    final answer = await pickOption('confirm delete', [
       ('y', 'Yes, delete', 'remove from the registry'),
       ('n', 'No, cancel', 'keep the provider'),
     ]);
@@ -441,7 +444,7 @@ extension on AgentCli {
     entry.keyNotPersisted = keyNotPersisted;
     // The wizard persists via its own switch-time fire (below); only the
     // extension flows use the persisting variant of the shared helper.
-    await _saveCustomProviderEntry(entry, persist: false);
+    await saveCustomProviderEntry(entry, persist: false);
     if (editName == null) {
       io.writeln('saved provider ${entry.name} (listed first in /provider)');
     }
@@ -454,7 +457,9 @@ extension on AgentCli {
   /// notifies [AgentCliConfig.onProviderChanged] — the callback the
   /// executable persists the `customProviders:` config section on — which
   /// only the extension flows need (the wizard fires at switch time).
-  Future<void> _saveCustomProviderEntry(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> saveCustomProviderEntry(
     CustomProviderEntry entry, {
     bool persist = true,
   }) async {
@@ -519,7 +524,9 @@ extension on AgentCli {
   /// Per-provider model memory: while a saved custom provider is active, a
   /// `/model` switch rewrites the entry's last-used model (the host persists
   /// it with the usual config save).
-  Future<void> _recordCustomModel(String modelId) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> recordCustomModel(String modelId) async {
     final active = _activeCustomName;
     if (active != null) {
       config.customProviders?.updateModel(active, modelId);
@@ -543,7 +550,7 @@ extension on AgentCli {
   void _openProviderPicker() {
     final items = <MenuItem>[
       ..._savedProviderItems(),
-      ..._extProviderItems(),
+      ...extProviderItems(),
       const MenuItem(
         key: 'add',
         label: '+ Add provider',
@@ -613,7 +620,7 @@ extension on AgentCli {
     // AFTER the saved lookup — core entries always win on bare ids (E10;
     // by construction a flow key never equals one).
     if (args.length == 1 && args.first.startsWith('ext:')) {
-      _startExtProviderFlow(args.first);
+      startExtProviderFlow(args.first);
       return;
     }
     try {
@@ -854,7 +861,7 @@ extension on AgentCli {
     String? sameBaseUrl,
     bool Function(CustomProviderEntry entry)? allowClash,
   }) async {
-    final typed = await _askLine('provider name [$fallback]: ');
+    final typed = await askLine('provider name [$fallback]: ');
     if (typed == null) return null;
     final name = typed.trim().isEmpty ? fallback : typed.trim();
     if (providerCatalog.containsKey(name.toLowerCase())) {
@@ -942,7 +949,7 @@ extension on AgentCli {
 
   /// The base-URL step: typed value or the spec default; null cancels.
   Future<String?> _dialAskBaseUrl(ProviderSpec spec) async {
-    final typed = await _askLine('base URL [${spec.defaultBaseUrl}]: ');
+    final typed = await askLine('base URL [${spec.defaultBaseUrl}]: ');
     if (typed == null) return null;
     return typed.trim().isEmpty ? spec.defaultBaseUrl : typed.trim();
   }
@@ -950,7 +957,7 @@ extension on AgentCli {
   /// The API-key step: typed value, else the env/keystore resolution (may
   /// be empty — a keyless switch); null cancels.
   Future<String?> _dialAskKey(ProviderSpec spec, String baseUrl) async {
-    final typed = await _askLine('DIAL API key: ', secret: true);
+    final typed = await askLine('DIAL API key: ', secret: true);
     if (typed == null) return null;
     final key = typed.trim();
     if (key.isNotEmpty) return key;
@@ -980,12 +987,12 @@ extension on AgentCli {
     }
     String? modelId;
     if (deployments.isNotEmpty) {
-      modelId = await _pickOption('DIAL deployment', [
+      modelId = await pickOption('DIAL deployment', [
         for (final id in deployments)
           (id, id, 'deployment ${_dialDeploymentLabel(id)}'),
       ]);
     }
-    modelId ??= await _askLine('deployment (model id): ');
+    modelId ??= await askLine('deployment (model id): ');
     final trimmed = modelId?.trim();
     return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
@@ -1477,10 +1484,10 @@ extension on AgentCli {
     final model = _agent.state.model;
     io.writeln('provider: ${model.provider} (${model.api})');
     io.writeln('  endpoint: ${model.baseUrl}');
-    final keyStatus = _keyStatusView.keyStatusLine(model);
+    final keyStatus = keyStatusView.keyStatusLine(model);
     if (keyStatus != null) io.writeln('  $keyStatus');
     _printSavedProviders();
-    _printExtProviders();
+    printExtProviders();
     io.writeln('supported providers:');
     for (final spec in enabledProviders()) {
       io.writeln('  ${spec.name} — ${spec.defaultBaseUrl}');
@@ -1592,7 +1599,7 @@ extension on AgentCli {
   /// friends) describe the default endpoint and must never hijack a custom
   /// one (the user's OpenRouter key silently serving api.aiin.by).
   String? _customEndpointKey(String baseUrl) {
-    final entryKey = _keyStatusView.activeCustomKeyName();
+    final entryKey = keyStatusView.activeCustomKeyName();
     if (entryKey != null) {
       final envStack = _envKeyStackFor(entryKey);
       if (envStack.isNotEmpty) return envStack.first.value;
@@ -1679,7 +1686,7 @@ extension on AgentCli {
 
   /// The active saved entry's key name when the store holds it, else null.
   String? _activeCustomKeyEntry(SecureKeyCache keys) {
-    final entryKey = _keyStatusView.activeCustomKeyName();
+    final entryKey = keyStatusView.activeCustomKeyName();
     if (entryKey != null && keys.read(entryKey) != null) return entryKey;
     return null;
   }

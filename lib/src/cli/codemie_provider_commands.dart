@@ -89,7 +89,7 @@ extension on AgentCli {
     if (_providerFlowActive) return;
     _providerFlowActive = true;
     try {
-      final typed = await _askLine('CodeMie URL [$defaultCodeMieBaseUrl]: ');
+      final typed = await askLine('CodeMie URL [$defaultCodeMieBaseUrl]: ');
       if (typed == null) {
         io.writeln('CodeMie setup cancelled');
         return;
@@ -106,7 +106,7 @@ extension on AgentCli {
         );
         return;
       }
-      final choice = await _pickOption('CodeMie sign-in method', [
+      final choice = await pickOption('CodeMie sign-in method', [
         (
           'sso',
           'Browser SSO',
@@ -143,7 +143,7 @@ extension on AgentCli {
     try {
       final orgUrl = codeMieUrl;
 
-      final jwtToken = token ?? await _askLine('JWT token: ', secret: true);
+      final jwtToken = token ?? await askLine('JWT token: ', secret: true);
       if (jwtToken == null || jwtToken.trim().isEmpty) {
         io.writeln('CodeMie JWT setup cancelled');
         return;
@@ -244,13 +244,13 @@ extension on AgentCli {
 
   /// Picks a model from the fetched list, falling back to manual entry.
   Future<String?> _codemiePickModelFromList(List<String> models) async {
-    final modelPick = await _pickOption('CodeMie model', [
+    final modelPick = await pickOption('CodeMie model', [
       for (final id in models) (id, id, visionMarker(id)),
       ('', '+ enter manually', ''),
     ]);
     if (modelPick == null) return null;
     if (modelPick.isNotEmpty) return modelPick;
-    final manual = await _askLine('model id: ');
+    final manual = await askLine('model id: ');
     return manual?.trim().isNotEmpty == true ? manual!.trim() : null;
   }
 
@@ -680,7 +680,7 @@ extension on AgentCli {
     String? currentProject,
     String? currentModelId,
   }) async {
-    final projectPick = await _pickOption('CodeMie project', [
+    final projectPick = await pickOption('CodeMie project', [
       if (currentModelId != null)
         (
           _codeMieKeepCurrent,

@@ -41,15 +41,15 @@ extension AgentCliRunOrchestration on AgentCli {
     // the busy row?" — parallel fa processes share this log, so name the
     // version next to the session id before any lifecycle line.
     await _logBootLine();
-    _wireTransientRetryNotice();
-    _wireCopilotProviderCard();
-    _wireDeliverySloNotice();
-    _wireDeliverableDurabilityLog();
-    _wireImageDropNotice();
-    _wirePayloadStallAdvice();
-    _wireOperativePinNotice();
+    wireTransientRetryNotice();
+    wireCopilotProviderCard();
+    wireDeliverySloNotice();
+    wireDeliverableDurabilityLog();
+    wireImageDropNotice();
+    wirePayloadStallAdvice();
+    wireOperativePinNotice();
     onUnknownFinishReason = (reason) =>
-        _logDiagnostic('unknown finish_reason sid=$_logSid reason=$reason');
+        logDiagnostic('unknown finish_reason sid=$logSid reason=$reason');
     _livePresence = await _registerLivePresence();
     // Phase 3a: rehydrate the subagent registry from the resumed session's
     // `subagent_registry` records — agents of this session are visible again
@@ -148,8 +148,8 @@ extension AgentCliRunOrchestration on AgentCli {
     // runs `fa -p`, and retries that stayed silent there made a
     // connect-stall death indistinguishable from a no-retry one in the
     // trial artifacts.
-    _wireTransientRetryNotice();
-    _wireCopilotProviderCard();
+    wireTransientRetryNotice();
+    wireCopilotProviderCard();
     // Cube cache restore, mirroring [run]'s boot (the headless run sees the
     // same cached trees a REPL session would).
     await _cubeBootRestore();
@@ -165,7 +165,7 @@ extension AgentCliRunOrchestration on AgentCli {
     // Headless has no REPL mailbox sync; project this session explicitly.
     await _startNetworkPresenceFor(this);
     // gh-1241: the owner opens a usage segment (viewer never appends).
-    await _markUsageSegmentStart();
+    await markUsageSegmentStart();
     // HEP (issue #155) + stream-json (issue #695) headers: the FIRST
     // stdout line of each structured mode, written the moment the
     // session id exists — before any event can race them.
@@ -187,8 +187,8 @@ extension AgentCliRunOrchestration on AgentCli {
     // wires it in [run]; headless - wake runs, `fa -p`, restarts - needs
     // the same `[net]` line, or a multi-second retry pause is silent
     // exactly where nobody watches a TUI.
-    _wireTransientRetryNotice();
-    _wireCopilotProviderCard();
+    wireTransientRetryNotice();
+    wireCopilotProviderCard();
     // Sleep prevention (#325/#326) — headless wraps exactly ONE run, so
     // both holds bracket it the same way: session-held acquires on the
     // session open, per-run on the run start (the prompt below).
@@ -346,14 +346,14 @@ extension AgentCliRunOrchestration on AgentCli {
       // on this headless leg) — the diag file dies with the runner, and
       // the token reporter greps the captured run log. Stdout stays the
       // pipeable prose stream (issue #774 AC3).
-      await _flushUsageLedger(mirrorTokensLineToRunLog: true);
+      await flushUsageLedger(mirrorTokensLineToRunLog: true);
       // gh-1590: land a coalesced job-board snapshot and disarm the
       // throttle's trailing leg — a headless exit must not leave a
       // pending Timer holding the isolate, nor a final board state
       // missing from the ledger. The obligations ledger and the
       // subagent registry flush the same way.
       await _flushJobBoardPersist();
-      await _flushObligationsLedger();
+      await flushObligationsLedger();
       await _subagentManager.flushPersist();
       // gh-2097: drain the diagnostic-append chain — a headless exit
       // must not leave compaction pass lines in flight.

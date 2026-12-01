@@ -117,7 +117,7 @@ extension WireServeBoot on AgentCli {
     await _warmModelCacheQuietly();
     await _maybeAutoCompact();
     _headlessMode = true;
-    _logDiagnostic('fa wire-serve boot sid=$_logSid version=$_version');
+    logDiagnostic('fa wire-serve boot sid=$logSid version=$_version');
     final interruptSub = io.interrupts.listen((_) => _abortIfBusy());
     final taskSub = _taskConfig.jobManager.completions.listen(
       _onTaskJobCompleted,

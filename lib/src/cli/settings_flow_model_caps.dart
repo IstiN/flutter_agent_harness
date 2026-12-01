@@ -236,7 +236,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
           const <
             ({String provider, String modelId, ModelCapabilityOverride caps})
           >[];
-      final picked = await _pickOption('model capabilities', [
+      final picked = await pickOption('model capabilities', [
         (
           'set',
           'Pin or edit an override',
@@ -333,7 +333,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
       final current =
           config.modelsConfig?.overrides.lookup(provider, modelId) ??
           const ModelCapabilityOverride();
-      final picked = await _pickOption(
+      final picked = await pickOption(
         'capabilities — $provider/$modelId',
         _capabilityMenuOptions(provider, modelId, current),
       );
@@ -379,7 +379,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
         : const [4096, 8192, 16384, 32768, 65536];
     final caps = _effectiveCapsFor(provider, modelId);
     final effective = isContext ? caps.contextWindow : caps.maxTokens;
-    final picked = await _pickOption('$field in tokens', [
+    final picked = await pickOption('$field in tokens', [
       for (final p in presets) ('$p', formatTokenPreset(p), '$p tokens'),
       ('custom', 'Custom…', 'Enter a number manually'),
     ], initialKey: presets.contains(effective) ? '$effective' : 'custom');
@@ -389,7 +389,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
       return;
     }
     final floor = isContext ? minOverrideContextWindow : minOverrideMaxTokens;
-    final answer = await _askLine(
+    final answer = await askLine(
       '$field in tokens (min $floor, empty cancels): ',
     );
     if (answer == null) return;
@@ -411,7 +411,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     final current =
         _pinnedCaps(provider, modelId)?.thinkingLevel ??
         _currentRoleRef(provider, modelId)?.thinkingLevel;
-    final picked = await _pickOption('thinking level', [
+    final picked = await pickOption('thinking level', [
       ('off', 'Off', 'no thinking requested'),
       if (supportsThinking)
         for (final entry in defaultThinkingBudgets.entries)

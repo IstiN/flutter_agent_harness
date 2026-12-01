@@ -14,7 +14,7 @@ extension AgentCliChainGate on AgentCli {
     final store = ChainStateStore(
       env: _env,
       path: () => '$_messagesRoot/_chain/state.json',
-      onError: _logDiagnostic,
+      onError: logDiagnostic,
     );
     final guard = ChainLoopGuard(
       similarityThreshold: messaging.loopDetection.similarityThreshold,

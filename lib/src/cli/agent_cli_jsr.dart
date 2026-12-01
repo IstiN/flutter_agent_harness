@@ -12,7 +12,7 @@ extension AgentCliJsr on AgentCli {
     final trimmed = rest.trim();
     final parts = trimmed.isEmpty
         ? const <String>[]
-        : trimmed.split(_commandWhitespace);
+        : trimmed.split(commandWhitespace);
     if (parts.isEmpty || !jsrVerbs.contains(parts.first)) {
       io.writeln(
         'usage: /jsr <widget:test|widget:screenshot> <path> [flags...] '

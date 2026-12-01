@@ -22,7 +22,7 @@ extension ImagesFlow on AgentCli {
   /// what's live is what's on disk). Loops until cancelled or `done`.
   Future<void> startImagesFlow() async {
     for (;;) {
-      final picked = await _pickOption(_imagesSectionKey, _imagesMenuOptions());
+      final picked = await pickOption(_imagesSectionKey, _imagesMenuOptions());
       if (picked == null || picked == _menuDoneKey) return;
       await _applyImagesPick(picked);
     }
@@ -79,7 +79,7 @@ extension ImagesFlow on AgentCli {
   /// is written (AC4).
   Future<void> _askImagesCap() async {
     final current = imageRegistryConfig.maxPerRequest;
-    final answer = await _askLine("per-request cap (empty keeps '$current'): ");
+    final answer = await askLine("per-request cap (empty keeps '$current'): ");
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
@@ -91,7 +91,7 @@ extension ImagesFlow on AgentCli {
   Future<void> _askImagesByteCap() async {
     final current = imageRegistryConfig.maxBytesPerRequest;
     final currentMb = (current / (1024 * 1024)).toStringAsFixed(0);
-    final answer = await _askLine(
+    final answer = await askLine(
       "per-request image budget in bytes (empty keeps '$current, ~$currentMb MB'): ",
     );
     if (answer == null) return;

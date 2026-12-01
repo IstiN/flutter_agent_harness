@@ -106,8 +106,10 @@ String _dirname(String path) {
 extension AgentCliTools on AgentCli {
   /// Re-registers the MCP tool surface and rebuilds the prompt whenever a
   /// server connects, fails, or drops.
-  void _onMcpChanged() {
-    _mcp.reRegister(_toolRegistry, _agent, _applyPromptComposition);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void onMcpChanged() {
+    _mcp.reRegister(_toolRegistry, _agent, applyPromptComposition);
     // Re-apply the availability decision to the fresh MCP surface (a
     // no-op until the first rebuild produced a resolution).
     AgentCliTools(this).resyncMcpAvailability();
@@ -260,7 +262,7 @@ extension AgentCliTools on AgentCli {
       resolution,
       _toolRegistry,
       _agent,
-      rebuildPrompt: _applyPromptComposition,
+      rebuildPrompt: applyPromptComposition,
     );
     // After apply: the stub's register/unregister must land in
     // agent.state.tools + the prompt, which apply just synced (GOAL #28).
@@ -332,7 +334,7 @@ extension AgentCliTools on AgentCli {
           ToolScope.project => state.project,
           ToolScope.session => state.session,
           ToolScope.runtime =>
-            _piActive
+            piActive
                 ? piToolsOverride()
                 : config.runtimeTools ?? const ToolsConfig(),
           // Never reached: toolScopeStack carries no builtin floor.
@@ -362,7 +364,7 @@ extension AgentCliTools on AgentCli {
       if (_toolRegistry.contains(othersToolName)) {
         _toolRegistry.unregister(othersToolName);
         _agent.state.tools = _toolRegistry.tools;
-        _applyPromptComposition();
+        applyPromptComposition();
       }
       return;
     }
@@ -385,7 +387,7 @@ extension AgentCliTools on AgentCli {
     );
     // The register landed after apply's state sync — reflect it.
     _agent.state.tools = _toolRegistry.tools;
-    _applyPromptComposition();
+    applyPromptComposition();
   }
 
   /// The `others` stub's manifest text: the live deferred names plus the
@@ -435,7 +437,7 @@ extension AgentCliTools on AgentCli {
         [name],
         _toolRegistry,
         _agent,
-        rebuildPrompt: _applyPromptComposition,
+        rebuildPrompt: applyPromptComposition,
       );
       if (mounted.isEmpty) {
         // Already mounted (E10): docs again, no rebuild, no model_change.
@@ -642,7 +644,7 @@ extension AgentCliTools on AgentCli {
         mainBaseUrl: () => _agent.state.model.baseUrl,
         mainModelId: () => _agent.state.model.id,
         mainApiKey: () => _apiKey,
-        resolveKey: _resolveMediaKey,
+        resolveKey: resolveMediaKey,
       ),
     );
     _syncOneConditionalTool(
@@ -657,7 +659,7 @@ extension AgentCliTools on AgentCli {
         mainBaseUrl: () => _agent.state.model.baseUrl,
         mainModelId: () => _agent.state.model.id,
         mainApiKey: () => _apiKey,
-        resolveKey: _resolveMediaKey,
+        resolveKey: resolveMediaKey,
       ),
     );
     // decide (GOAL #28): the call-time provider gate in decide_tool.dart
@@ -729,7 +731,7 @@ extension AgentCliTools on AgentCli {
     // every server is filtered off no matter what the availability
     // resolution says, so a late-arriving server can never widen the run
     // (its tools still tombstone via noteHiddenNames below).
-    bool allows(String server) => _piActive
+    bool allows(String server) => piActive
         ? false
         : resolution.mcpServers[server] ??
               (resolution.byId['mcp']?.enabled ?? true);
@@ -755,19 +757,21 @@ extension AgentCliTools on AgentCli {
         }
       }
     }
-    _sweepPiSurface();
+    sweepPiSurface();
     _agent.state.tools = _toolRegistry.tools;
-    _applyPromptComposition();
+    applyPromptComposition();
   }
 
   /// The pi surface sweep (issue #679): tools registered OUTSIDE the
   /// availability groups (`config`, `task_resume`, `compact_expand`) are
   /// not known ids the gate could hide — sweep the registry back to the
   /// 4-tool surface. Runs on every MCP refilter AND on JS-extension tool
-  /// deltas (`_syncExtTools` registers straight into the registry and
+  /// deltas (`syncExtTools` registers straight into the registry and
   /// would otherwise bypass the pin).
-  void _sweepPiSurface() {
-    if (!_piActive) return;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void sweepPiSurface() {
+    if (!piActive) return;
     for (final tool in _toolRegistry.tools.toList()) {
       if (!piToolIds.contains(tool.name)) {
         _toolRegistry.unregister(tool.name);
@@ -970,17 +974,17 @@ extension AgentCliTools on AgentCli {
   /// persist in (project default) — loops until cancelled or done.
   Future<void> _toolsSettingsFlow() async {
     for (;;) {
-      final id = await _pickOption('tools — pick a tool', [
+      final id = await pickOption('tools — pick a tool', [
         for (final id in knownToolIds) (id, id, _toolsEntryDetail(id)),
         ('done', 'Done', ''),
       ]);
       if (id == null || id == 'done') return;
-      final action = await _pickOption('tools — $id', [
+      final action = await pickOption('tools — $id', [
         ('enable', 'Enable', 'offer the tool to the model again'),
         ('disable', 'Disable', 'hide it and tombstone calls'),
       ]);
       if (action == null || action == 'done') return;
-      final scope = await _pickOption('tools — $action $id in', [
+      final scope = await pickOption('tools — $action $id in', [
         ('project', 'Project', '${_env.cwd}/.fah/config.yaml'),
         ('session', 'Session', 'this session only'),
         ('global', 'Global', '~/.fah/config.yaml'),

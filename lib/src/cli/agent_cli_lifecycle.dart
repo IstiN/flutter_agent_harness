@@ -38,7 +38,7 @@ extension AgentCliLifecycle on AgentCli {
         return;
       }
       unawaited(_reclaimOrphanFabricMail());
-      unawaited(_wakeOnInboxMail());
+      unawaited(wakeOnInboxMail());
       // gh-970: reminders/sibling mail that fired into a FINISHED child's
       // inbox resume that child in its own session (no-op without the
       // child-resume wiring).
@@ -111,7 +111,7 @@ extension AgentCliLifecycle on AgentCli {
     await waitForIdle();
     // Live-session presence off: the session stops being "running in
     // the CLI" for app viewers.
-    await _extSessionEndBounded();
+    await extSessionEndBounded();
     if (_livePresence != null) {
       await _livePresence!.store.unregister(_livePresence!.sessionId);
       _livePresence = null;
@@ -128,13 +128,13 @@ extension AgentCliLifecycle on AgentCli {
     // gh-1241: close the usage segment AFTER the empty-session cleanup —
     // a deleted session has no chain to fold and no artifact should
     // outlive it.
-    await _flushUsageLedger();
+    await flushUsageLedger();
     // gh-1590: the REPL close flushes the coalesced job-board snapshot
     // and disarms the throttle's trailing leg — the last thing the
     // process does must never be a pending ledger write. The obligations
     // ledger and the subagent registry flush the same way.
     await _flushJobBoardPersist();
-    await _flushObligationsLedger();
+    await flushObligationsLedger();
     await _subagentManager.flushPersist();
     // gh-2097: drain the diagnostic-append chain — a compaction post-
     // mortem must never lose its last lines to the process exit.
@@ -490,7 +490,7 @@ extension AgentCliLifecycle on AgentCli {
     // Line mode / headless: visible as-is. TUI: the alternate screen wipes
     // this line — `_runTuiRepl` re-prints the notices after the banner.
     _printProjectContextNotices();
-    _applyPromptComposition();
+    applyPromptComposition();
     // Durable facts from past sessions join the prompt asynchronously
     // (memory stores initialize lazily; recompose on arrival).
     unawaited(_refreshMemorySection());

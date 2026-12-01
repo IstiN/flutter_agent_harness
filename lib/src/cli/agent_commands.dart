@@ -243,7 +243,7 @@ extension AgentCliAgentExt on AgentCli {
   /// The send flow of the child action picker: prompt for the message and
   /// deliver it to the child.
   Future<void> _askAndSendSubagent(String id) async {
-    final message = await _askLine('message for $id: ');
+    final message = await askLine('message for $id: ');
     if (message?.trim().isNotEmpty != true) return;
     await _sendToSubagent(id, message!.trim());
   }

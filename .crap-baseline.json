@@ -1588,8 +1588,8 @@
     {
       "gate": "loc",
       "file": "lib/src/cli/agent_cli.dart",
-      "line": 350,
-      "message": "37030 lines across 81 files > max 2800"
+      "line": 351,
+      "message": "34601 lines across 71 files > max 2800"
     }
   ]
 }

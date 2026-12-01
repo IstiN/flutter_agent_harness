@@ -153,7 +153,7 @@ extension AgentCliContextNotices on AgentCli {
       _agent.queueContextNotice(message);
       return;
     }
-    await _persistOneMessage(message);
+    await persistOneMessage(message);
     _agent.state.messages = [..._agent.state.messages, message];
   }
 }

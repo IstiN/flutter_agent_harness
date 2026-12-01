@@ -211,7 +211,7 @@ extension AgentCliInput on AgentCli {
     _tuiController?.sendBusy(true, source: 'run');
     // Path-gated skills (`paths:` frontmatter) join the prompt once the
     // agent has touched a matching file; recomposing here is idempotent.
-    _applyPromptComposition();
+    applyPromptComposition();
     // A pasted file path becomes an explicit [attached file: …] reference —
     // the model is told there is a file and decides itself whether and how
     // much to read (content is never inlined: paste size is unknown).

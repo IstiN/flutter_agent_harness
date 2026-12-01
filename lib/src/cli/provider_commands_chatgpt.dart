@@ -74,7 +74,7 @@ extension ProviderChatGptAuth on AgentCli {
           if (entry.apiType == spec.name) entry,
       ];
       if (accounts.isNotEmpty) {
-        final choice = await _pickOption('ChatGPT account', [
+        final choice = await pickOption('ChatGPT account', [
           for (final entry in accounts)
             (entry.name, entry.name, '${entry.baseUrl} · ${entry.modelId}'),
           ('add', 'sign in again (re-auth)', 're-run the OAuth sign-in'),
@@ -146,7 +146,7 @@ extension ProviderChatGptAuth on AgentCli {
     );
     io.writeln(authUrl.toString());
 
-    final pasted = await _askLine('redirect URL: ');
+    final pasted = await askLine('redirect URL: ');
     if (pasted == null || pasted.trim().isEmpty) {
       io.writeln('ChatGPT OAuth cancelled');
       return null;
@@ -304,7 +304,7 @@ extension ProviderChatGptAuth on AgentCli {
       return null;
     }
     if (ids.isEmpty) return null;
-    return _pickOption('ChatGPT model', [for (final id in ids) (id, id, '')]);
+    return pickOption('ChatGPT model', [for (final id in ids) (id, id, '')]);
   }
 
   /// Persists refreshed ChatGPT OAuth credentials: the access token rotates

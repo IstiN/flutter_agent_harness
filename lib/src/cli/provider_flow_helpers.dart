@@ -4,10 +4,13 @@
 /// repo's 2800-line file-size gate.
 part of 'agent_cli.dart';
 
-extension on AgentCli {
+/// Internal: shared across the agent_cli facade files.
+extension AgentCliFlowPrompts on AgentCli {
   /// The flow's free-form questions: a TUI text prompt when the controller
   /// is up (masked input for secrets), a plain line prompt otherwise.
-  Future<String?> _askLine(String question, {bool secret = false}) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> askLine(String question, {bool secret = false}) async {
     final tui = _tuiController;
     if (_useTui && tui != null) {
       return _askLineTui(tui, question, secret);
@@ -15,7 +18,7 @@ extension on AgentCli {
     return _promptLine(question);
   }
 
-  /// The TUI branch of [_askLine].
+  /// The TUI branch of [askLine].
   Future<String?> _askLineTui(
     FaTuiController tui,
     String question,
@@ -71,9 +74,11 @@ extension on AgentCli {
   }
 
   /// The flow's multiple-choice questions: a TUI menu when the controller
-  /// is up (answer arrives via `_tuiPickerSelected` / cancel via
+  /// is up (answer arrives via `tuiPickerSelected` / cancel via
   /// `_tuiPickerCancelled`), a numbered list plus line prompt otherwise.
-  Future<String?> _pickOption(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> pickOption(
     String title,
     List<FlowOption> options, {
     String? initialKey,
@@ -86,7 +91,7 @@ extension on AgentCli {
     return _promptOptionNumber(options);
   }
 
-  /// The line-mode option list of [_pickOption]: the numbered options with
+  /// The line-mode option list of [pickOption]: the numbered options with
   /// descriptions and a `(current)` marker on [initialKey].
   void _printFlowOptions(
     String title,
@@ -102,7 +107,7 @@ extension on AgentCli {
     }
   }
 
-  /// The line-mode answer loop of [_pickOption]: re-prompts until a valid
+  /// The line-mode answer loop of [pickOption]: re-prompts until a valid
   /// 1-based number arrives; null on cancel.
   Future<String?> _promptOptionNumber(List<FlowOption> options) async {
     for (;;) {
@@ -119,7 +124,7 @@ extension on AgentCli {
     }
   }
 
-  /// The TUI variant of [_pickOption]: opens the menu on the controller
+  /// The TUI variant of [pickOption]: opens the menu on the controller
   /// and resolves with the picked key (or null on cancel). A stray pending
   /// picker answer is completed defensively as cancelled.
   Future<String?> _pickOptionTui(

@@ -89,7 +89,7 @@ extension SettingsFlow on AgentCli {
     required bool openAiCompatibleOnly,
   }) async {
     final saved = config.customProviders?.entries ?? const [];
-    final picked = await _pickOption(
+    final picked = await pickOption(
       '$title — provider',
       _providerFlowOptions(saved, openAiCompatibleOnly: openAiCompatibleOnly),
     );
@@ -179,7 +179,7 @@ extension SettingsFlow on AgentCli {
     List<String> models,
     String currentModelId,
   ) {
-    return _pickOption('$title — model', [
+    return pickOption('$title — model', [
       for (final id in models) (id, id, visionMarker(id)),
       ('', '+ enter manually', ''),
     ], initialKey: models.contains(currentModelId) ? currentModelId : null);
@@ -188,7 +188,7 @@ extension SettingsFlow on AgentCli {
   /// The manual-entry fallback of [_pickModelStep]: an empty answer keeps
   /// [currentModelId]; null = cancelled.
   Future<String?> _askModelIdManually(String currentModelId) async {
-    final manual = await _askLine("model id (empty keeps '$currentModelId'): ");
+    final manual = await askLine("model id (empty keeps '$currentModelId'): ");
     if (manual == null) return null;
     return manual.trim().isEmpty ? currentModelId : manual.trim();
   }
@@ -222,8 +222,8 @@ extension SettingsFlow on AgentCli {
             customName: entry.name,
           );
           // Keep the entry's last-used model in sync (the flow bypasses
-          // _switchModel, which normally records it).
-          await _recordCustomModel(choice.modelId);
+          // switchModel, which normally records it).
+          await recordCustomModel(choice.modelId);
         } else {
           await _switchProvider(choice.spec, choice.baseUrl, choice.modelId);
         }
@@ -238,7 +238,7 @@ extension SettingsFlow on AgentCli {
   /// cleared back to the main model (the chain is dropped, the role
   /// inherits `default`).
   Future<void> startAgentModelFlow() async {
-    final role = await _pickOption('agent models — role', [
+    final role = await pickOption('agent models — role', [
       for (final roleId in const [smolModelRole, subagentModelRole])
         (
           'role:$roleId',
@@ -249,7 +249,7 @@ extension SettingsFlow on AgentCli {
     if (role == null) return;
     final roleId = role.substring(5);
     final action =
-        await _pickOption('agent models — ${_agentRoleLabel(roleId)}', [
+        await pickOption('agent models — ${_agentRoleLabel(roleId)}', [
           ('set', 'Pick a model', 'provider → model list'),
           ('clear', 'Use the main model', 'drop the override'),
         ]);
@@ -335,7 +335,7 @@ extension SettingsFlow on AgentCli {
     await _refreshDapHubSnapshot();
     for (;;) {
       final snapshot = _dapHubSnapshot;
-      final picked = await _pickOption('dap / hub', [
+      final picked = await pickOption('dap / hub', [
         ('view', 'View current config', 'url, agent name, connection state'),
         ('url', 'Set hub URL', snapshot?.url ?? _notConfiguredLabel),
         ('name', 'Set agent name', snapshot?.name ?? 'not set'),
@@ -409,10 +409,10 @@ extension SettingsFlow on AgentCli {
   /// Step 1 of [startCompactionEngineFlow]: pick the engine (the current
   /// effective one preselected); null on cancel.
   Future<CompactionEngine?> _pickCompactionEngine() async {
-    final picked = await _pickOption(
+    final picked = await pickOption(
       'compaction engine',
       _compactionEngineOptions(),
-      initialKey: _effectiveCompactionEngine().value,
+      initialKey: effectiveCompactionEngine().value,
     );
     return picked == null
         ? null
@@ -422,7 +422,7 @@ extension SettingsFlow on AgentCli {
   /// Step 2 of [startCompactionEngineFlow]: pick the scope the engine
   /// applies in (session = live only); null on cancel.
   Future<String?> _pickCompactionScope() =>
-      _pickOption('compaction engine — scope', [
+      pickOption('compaction engine — scope', [
         ('session', 'Session', 'this session only (no file change)'),
         ('project', 'Project', '${_env.cwd}/.fah/config.yaml'),
         ('global', 'Global', _userConfigPath() ?? 'unavailable on this host'),
@@ -470,13 +470,13 @@ extension SettingsFlow on AgentCli {
 
   /// The engine the next compaction pass will use (live override wins;
   /// structured is the resolved default since #287/#295).
-  CompactionEngine _effectiveCompactionEngine() =>
+  CompactionEngine effectiveCompactionEngine() =>
       config.liveCompactionEngine ??
       config.compactionEngine ??
       CompactionEngine.structured;
 
   /// The settings-hub row and `/settings` summary label for the engine.
-  String _compactionStatusLabel() => _effectiveCompactionEngine().value;
+  String _compactionStatusLabel() => effectiveCompactionEngine().value;
 
   /// The user config path, or null on hosts without a home directory.
   String? _userConfigPath() =>
@@ -489,7 +489,7 @@ extension SettingsFlow on AgentCli {
   /// the real [MemoryConfig] parser first. Applies live — the memory
   /// controller re-reads the section before every memory operation.
   Future<void> startMemoryStoresFlow() async {
-    final picked = await _pickOption('memory stores', [
+    final picked = await pickOption('memory stores', [
       ('projectPath', 'Project memory', _memoryPathLabel(project: true)),
       ('userPath', 'User memory', _memoryPathLabel(project: false)),
     ]);
@@ -499,7 +499,7 @@ extension SettingsFlow on AgentCli {
       io.writeln('memory: no user config on this host — not saved');
       return;
     }
-    final answer = await _askLine(
+    final answer = await askLine(
       "${isProject ? 'project' : 'user'} memory path (empty keeps "
       "'${_memoryPathLabel(project: isProject)}'): ",
     );
@@ -546,7 +546,7 @@ extension SettingsFlow on AgentCli {
     for (;;) {
       final current = await _readTtsrSection(path);
       if (current == null) return; // malformed/unreadable — reported
-      final picked = await _pickOption('stream rules (ttsr) — $path', [
+      final picked = await pickOption('stream rules (ttsr) — $path', [
         for (final rule in current.rules)
           ('rule:${rule.name}', rule.name, _ttsrRuleDescription(rule)),
         ('add', 'Add a rule', 'name, pattern, body, scope'),
@@ -581,7 +581,7 @@ extension SettingsFlow on AgentCli {
     final current = await _readTtsrSection(path);
     final rule = _ttsrFindRule(current?.rules, name);
     if (rule == null) return;
-    final action = await _pickOption('rule ${rule.name}', [
+    final action = await pickOption('rule ${rule.name}', [
       (
         _ttsrRuleActionToggle,
         rule.enabled ? 'Disable' : 'Enable',
@@ -697,14 +697,14 @@ extension SettingsFlow on AgentCli {
   /// (empty answer = the default text+tool scope). Cancelling any prompt
   /// aborts the add.
   Future<TtsrRule?> _promptTtsrRule() async {
-    final name = (await _askLine('rule name: '))?.trim() ?? '';
+    final name = (await askLine('rule name: '))?.trim() ?? '';
     if (name.isEmpty) return null;
-    final pattern = (await _askLine('pattern (regex): '))?.trim() ?? '';
+    final pattern = (await askLine('pattern (regex): '))?.trim() ?? '';
     if (pattern.isEmpty) return null;
-    final body = (await _askLine('body: '))?.trim() ?? '';
+    final body = (await askLine('body: '))?.trim() ?? '';
     if (body.isEmpty) return null;
     final scopeAnswer =
-        (await _askLine('scope (empty = text + tool): '))?.trim() ?? '';
+        (await askLine('scope (empty = text + tool): '))?.trim() ?? '';
     final warnings = <String>[];
     final scope = TtsrScope.parse(
       scopeAnswer.isEmpty ? null : scopeAnswer.split(','),
@@ -930,7 +930,7 @@ extension SettingsFlow on AgentCli {
   /// is cancelled or `done`.
   Future<void> startResilienceFlow() async {
     for (;;) {
-      final picked = await _pickOption('resilience', _resilienceMenuOptions());
+      final picked = await pickOption('resilience', _resilienceMenuOptions());
       if (picked == null || picked == _menuDoneKey) return;
       await _applyResiliencePick(picked);
     }
@@ -1019,7 +1019,7 @@ extension SettingsFlow on AgentCli {
   /// answer through the validated upsert (AC4: a bad value shows the
   /// parser's verbatim message and writes nothing).
   Future<void> _askResilienceMs(String key, String label) async {
-    final answer = await _askLine(
+    final answer = await askLine(
       '$label in ms (empty keeps the current value): ',
     );
     if (answer == null) return;
@@ -1041,7 +1041,7 @@ extension SettingsFlow on AgentCli {
       'maxWaitForLastEntryMs' => '${retry.maxWaitForLastEntry.inMilliseconds}',
       _ => '${retry.keyBackoff.inMilliseconds}',
     };
-    final answer = await _askLine('$key (empty keeps $current): ');
+    final answer = await askLine('$key (empty keeps $current): ');
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
@@ -1287,7 +1287,7 @@ extension SettingsFlow on AgentCli {
     final current = isUrl ? _dapHubSnapshot?.url : _dapHubSnapshot?.name;
     final fallback =
         current ?? (isUrl ? _notConfiguredLabel : 'hostname default');
-    final answer = await _askLine(
+    final answer = await askLine(
       "${isUrl ? 'hub url' : 'agent name'} (empty keeps '$fallback'): ",
     );
     final value = answer?.trim() ?? '';
@@ -1572,7 +1572,7 @@ extension SettingsFlow on AgentCli {
   /// its boot-time mode if the pick is cancelled.
   Future<void> startLoadModeFlow() async {
     for (;;) {
-      final picked = await _pickOption(
+      final picked = await pickOption(
         'Load mode (tool schema preset)',
         _loadModeMenuOptions(),
       );

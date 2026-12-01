@@ -82,7 +82,7 @@ extension AgentCliSkillsExt on AgentCli {
     );
     await _resolveSkillAvailability();
     await _noteSkillScan();
-    _applyPromptComposition();
+    applyPromptComposition();
   }
 
   /// Bookkeeping after every discovery scan (boot, `/skills reload`,
@@ -301,7 +301,7 @@ extension AgentCliSkillsExt on AgentCli {
     if (!io.isInteractive || !_thirdPartySkillDirsPresent) return;
     String? choice;
     if (_useTui && _tuiController != null) {
-      choice = await _pickOption(_skillsAccessQuestion, _skillsAccessOptions);
+      choice = await pickOption(_skillsAccessQuestion, _skillsAccessOptions);
     } else if (lineIterator != null) {
       choice = await _promptSkillsAccessLine(lineIterator);
     } else {
@@ -644,7 +644,7 @@ extension AgentCliSkillsExt on AgentCli {
       ('granted', 'Granted', 'Read Claude/Copilot/Codex skill and agent dirs'),
       ('denied', 'Disabled', "Never read other tools' directories"),
     ];
-    final choice = await _pickOption(
+    final choice = await pickOption(
       title,
       options,
       initialKey: skillsAccessLabel(_skillsAccess),
@@ -810,7 +810,7 @@ extension AgentCliSkillsExt on AgentCli {
     }
     if (!persisted) return;
     await _resolveSkillAvailability();
-    _applyPromptComposition();
+    applyPromptComposition();
     io.writeln(
       'skills: ${enable ? 'enabled' : 'disabled'} ${skill.name} '
       '(scope: $scope)',
@@ -994,7 +994,7 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The skill pick; `Done` and a cancel both resolve to null.
   Future<String?> _pickSkillName() async {
-    final name = await _pickOption('skills — pick a skill', [
+    final name = await pickOption('skills — pick a skill', [
       for (final skill in _skills)
         (skill.name, skill.name, _skillsEntryDetail(skill)),
       ('done', 'Done', ''),
@@ -1010,7 +1010,7 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The enable/disable pick for [name]; null on cancel.
   Future<bool?> _pickSkillEnable(String name) async {
-    final action = await _pickOption('skills — $name', _skillActionOptions);
+    final action = await pickOption('skills — $name', _skillActionOptions);
     return switch (action) {
       'on' => true,
       'off' => false,
@@ -1020,7 +1020,7 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The scope pick for toggling [name], worded by the chosen action.
   Future<String?> _pickSkillScope(String name, bool enable) =>
-      _pickOption('skills — ${enable ? 'enable' : 'disable'} $name in', [
+      pickOption('skills — ${enable ? 'enable' : 'disable'} $name in', [
         ('project', 'Project', '${_env.cwd}/.fah/config.yaml'),
         ('global', 'Global', '~/.fah/config.yaml'),
       ]);

@@ -36,7 +36,7 @@ extension ProviderCopilotAuth on AgentCli {
         if (entry.apiType == copilotDispatchHint) entry,
     ];
     if (accounts.isNotEmpty) {
-      final choice = await _pickOption('Copilot account', [
+      final choice = await pickOption('Copilot account', [
         for (final entry in accounts)
           (entry.name, entry.name, '${entry.baseUrl} · ${entry.modelId}'),
         (
@@ -64,7 +64,7 @@ extension ProviderCopilotAuth on AgentCli {
   /// token (the always-available fallback — the device flow can be
   /// rejected server-side, or the host has no browser). Null = cancelled.
   Future<String?> _askCopilotGithubToken() async {
-    final mode = await _pickOption('Copilot sign-in', [
+    final mode = await pickOption('Copilot sign-in', [
       (
         'device',
         'GitHub device flow',
@@ -82,7 +82,7 @@ extension ProviderCopilotAuth on AgentCli {
     }
     if (mode == 'paste') {
       while (true) {
-        final typed = await _askLine('GitHub token: ', secret: true);
+        final typed = await askLine('GitHub token: ', secret: true);
         final token = typed?.trim();
         if (token == null || token.isEmpty) {
           io.writeln('Copilot connect cancelled');
@@ -275,7 +275,7 @@ extension ProviderCopilotAuth on AgentCli {
   /// Copilot hosts, or an explicit base URL for anything new/corporate.
   /// Null = cancelled.
   Future<String?> _copilotAskAccountType() async {
-    final plan = await _pickOption('Copilot plan', [
+    final plan = await pickOption('Copilot plan', [
       ('individual', 'individual', copilotIndividualBaseUrl),
       ('business', 'business', copilotBusinessBaseUrl),
       ('enterprise', 'enterprise', copilotEnterpriseBaseUrl),
@@ -286,7 +286,7 @@ extension ProviderCopilotAuth on AgentCli {
       'individual' => copilotIndividualBaseUrl,
       'business' => copilotBusinessBaseUrl,
       'enterprise' => copilotEnterpriseBaseUrl,
-      _ => _askLine(
+      _ => askLine(
         'Copilot API base URL: ',
       ).then((typed) => typed?.trim().isEmpty ?? true ? null : typed!.trim()),
     };

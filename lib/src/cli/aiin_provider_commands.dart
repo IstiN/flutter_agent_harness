@@ -80,7 +80,7 @@ extension _AiinProviderCommands on AgentCli {
     bool noBrowser = false,
   }) async {
     if (pasteKey != null) return (pasteKey, null);
-    final choice = await _pickOption('AIIN (aiin.by) sign-in', [
+    final choice = await pickOption('AIIN (aiin.by) sign-in', [
       (
         'browser',
         'Sign in with the browser',
@@ -103,7 +103,7 @@ extension _AiinProviderCommands on AgentCli {
 
   /// Asks for an existing key. Null = cancelled / empty answer.
   Future<(String, String?)?> _aiinAcquirePastedKey() async {
-    final answer = await _askLine('AIIN API key (sk-aiin-…): ', secret: true);
+    final answer = await askLine('AIIN API key (sk-aiin-…): ', secret: true);
     final trimmed = answer?.trim() ?? '';
     if (trimmed.isEmpty) {
       io.writeln('AIIN setup cancelled');
@@ -170,7 +170,7 @@ extension _AiinProviderCommands on AgentCli {
       aiinDefaultOAuthProvider,
       ...providers.where((p) => p != aiinDefaultOAuthProvider),
     ];
-    return _pickOption('AIIN sign-in provider', [
+    return pickOption('AIIN sign-in provider', [
       for (final p in providers) (p, p, 'account sign-in via aiin.by'),
     ]);
   }
@@ -224,7 +224,7 @@ extension _AiinProviderCommands on AgentCli {
   Future<String?> _aiinPickModel(String url, String key) async {
     final ids = await _fetchProviderModelIds('aiin', url, key);
     if (ids.isNotEmpty) return _pickModelFromList(ids, title: 'AIIN model');
-    final manual = await _askLine('AIIN model id: ');
+    final manual = await askLine('AIIN model id: ');
     final trimmed = manual?.trim() ?? '';
     return trimmed.isEmpty ? null : trimmed;
   }

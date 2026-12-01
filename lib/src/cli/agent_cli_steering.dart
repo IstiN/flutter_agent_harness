@@ -206,7 +206,7 @@ extension AgentCliSteering on AgentCli {
       recordId = null;
       persistError = error;
     }
-    await _steeringDelivered(message, recordId, panel);
+    await steeringDelivered(message, recordId, panel);
     if (persistError != null) {
       // Issue #2249 AC1: the run itself still carries the text, but the
       // steering RECORD (crash-recovery attribution) is lost — say so
@@ -287,7 +287,7 @@ extension AgentCliSteering on AgentCli {
     if (_agent.state.messages.contains(message)) {
       // Already merged (the boundary beat the write): honest delivery.
       final entry = _pendingSteering.removeAt(index);
-      await _steeringDelivered(entry.message, recordId, entry.panel);
+      await steeringDelivered(entry.message, recordId, entry.panel);
       _announceSteeringNotSaved(persistError);
       return;
     }
@@ -325,7 +325,7 @@ extension AgentCliSteering on AgentCli {
   /// resolution, which writes the marker. A FAILED re-attempt prints the
   /// same warning the accept did (review digest parity) unless the
   /// caller announces the outcome itself.
-  Future<String?> _retrySteeringPersist(
+  Future<String?> retrySteeringPersist(
     PendingSteering entry, {
     bool announceFailure = true,
   }) async {
@@ -354,7 +354,7 @@ extension AgentCliSteering on AgentCli {
 
   /// Marks one steering delivery: panel `delivered`, transition notice,
   /// consumed marker referencing the accept-time record id.
-  Future<void> _steeringDelivered(
+  Future<void> steeringDelivered(
     UserMessage message,
     String? recordId,
     DeferredPanel panel,
@@ -440,8 +440,8 @@ extension AgentCliSteering on AgentCli {
       for (final entry in entries) {
         // Bounded persist re-attempt (issue #2249 AC1): a failed accept
         // append gets exactly one fresh append per delivery attempt.
-        final recordId = await _retrySteeringPersist(entry);
-        unawaited(_steeringDelivered(entry.message, recordId, entry.panel));
+        final recordId = await retrySteeringPersist(entry);
+        unawaited(steeringDelivered(entry.message, recordId, entry.panel));
       }
       return;
     }
@@ -500,7 +500,7 @@ extension AgentCliSteering on AgentCli {
       io.writeln(_style.dim(deferredPanelTransitionLine(entry.panel)));
       // The drop's own lost-print below announces a failed retry — the
       // helper's warning would double-print the same error.
-      final recordId = await _retrySteeringPersist(
+      final recordId = await retrySteeringPersist(
         entry,
         announceFailure: false,
       );
@@ -647,7 +647,7 @@ extension AgentCliSteering on AgentCli {
       // default, shown from `--log-level info` or `/log info`; headless
       // defaults stay unfiltered). Panel/busy pushes above are unaffected.
       final level = queued > 0 ? LogLevel.warn : LogLevel.info;
-      if (_consolePasses(level, LogCategory.lifecycle)) {
+      if (consolePasses(level, LogCategory.lifecycle)) {
         io.writeln(queued > 0 ? tuiWarning(line) : _style.dim(line));
       }
     }

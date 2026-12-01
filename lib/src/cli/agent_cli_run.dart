@@ -7,7 +7,7 @@ part of 'agent_cli.dart';
 // shell-job settle notices, and [_afterRun] finalization. The mutable
 // per-run fields (_runStarting, _headlessMode, _autoFoldCount, …) stay
 // class members of `agent_cli.dart` (extensions cannot declare instance
-// fields). Also hosts [_keyStatusView], the key/error-line renderer the
+// fields). Also hosts [keyStatusView], the key/error-line renderer the
 // run-error and command paths share. Split out to keep that file under
 // the repo's line gate. Same library (a `part of`), so the extension
 // sees the class's private members with no visibility change.
@@ -16,7 +16,9 @@ extension AgentCliRun on AgentCli {
   /// Key-status and error-line rendering over the live config values; built
   /// per render so `/provider` switches and the active-entry marker stay
   /// current.
-  KeyStatusRenderer get _keyStatusView => KeyStatusRenderer(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  KeyStatusRenderer get keyStatusView => KeyStatusRenderer(
     rolesDriven: _rolesDriven,
     providerKind: _providerKind,
     explicitToken: _explicitToken,
@@ -66,7 +68,7 @@ extension AgentCliRun on AgentCli {
       // must leave the chain byte-untouched (issue #428 invariant), and
       // the marker must precede this segment's request records.
       // Per-session idempotent (auto-continuations and later turns skip).
-      await _markUsageSegmentStart();
+      await markUsageSegmentStart();
       try {
         await _beginUserPrompt(isAutoContinue: isAutoContinue);
       } on CancelledException {
@@ -277,11 +279,11 @@ extension AgentCliRun on AgentCli {
       provider: provider,
       model: model,
     );
-    _logDiagnostic('provider error raw sid=$_logSid: $rawMessage');
+    logDiagnostic('provider error raw sid=$logSid: $rawMessage');
     if (classified.key == _lastProviderErrorKey) return;
     _lastProviderErrorKey = classified.key;
     io.writeln(
-      _keyStatusView.errorLine(
+      keyStatusView.errorLine(
         rawMessage,
         baseUrl ?? _agent.state.model.baseUrl,
         provider: provider,
@@ -353,7 +355,7 @@ extension AgentCliRun on AgentCli {
         'Restart that fa instance on this binary to fix.',
       ),
     );
-    _logDiagnostic('stale old-format job log detected: $path');
+    logDiagnostic('stale old-format job log detected: $path');
   }
 
   /// Low-disk guard fired at most once per background job (issue #919):
@@ -361,7 +363,7 @@ extension AgentCliRun on AgentCli {
   /// job itself keeps running with degraded capture.
   void _onJobLogWarning(String message) {
     io.writeln(tuiWarning('warning: $message'));
-    _logDiagnostic('job log guard: $message');
+    logDiagnostic('job log guard: $message');
   }
 
   Future<void> _afterRun() async {
@@ -369,7 +371,7 @@ extension AgentCliRun on AgentCli {
     // aborted run settles; persist only once the whole chain completed.
     await _ttsr?.settled;
     _hubCompletePanels();
-    await _persistMessages();
+    await persistMessages();
     // gh-1590: a run finalize gives the job board a chance to land its
     // snapshot — UNFORCED, inside the persist window: the drain path
     // completes one run per settle notice, and a force here would append
@@ -400,7 +402,9 @@ extension AgentCliRun on AgentCli {
   /// bash children after `/timer clear` — and `resolveSessionDeadline`
   /// treats an empty value as feature-off, exactly like no export.
   /// (Relocated from agent_cli.dart for the 2800-line loc gate.)
-  Future<Map<String, String>> _sessionEnvVars() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<Map<String, String>> sessionEnvVars() async {
     final session = _session;
     final metadata = session == null ? null : await session.getMetadata();
     return {

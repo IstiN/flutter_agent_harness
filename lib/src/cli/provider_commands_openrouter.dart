@@ -70,7 +70,7 @@ extension ProviderOpenRouterAuth on AgentCli {
         ('oauth', 'Browser OAuth', 'authorize via openrouter.ai'),
         ('key', 'API key', 'paste your OpenRouter API key'),
       ];
-      final choice = await _pickOption('OpenRouter sign-in method', choices);
+      final choice = await pickOption('OpenRouter sign-in method', choices);
       if (choice == null) {
         io.writeln('OpenRouter setup cancelled');
         return;
@@ -109,7 +109,7 @@ extension ProviderOpenRouterAuth on AgentCli {
       io.writeln('OpenRouter provider not found in catalog');
       return;
     }
-    final key = await _askLine('OpenRouter API key: ', secret: true);
+    final key = await askLine('OpenRouter API key: ', secret: true);
     if (key == null || key.trim().isEmpty) {
       io.writeln('OpenRouter setup cancelled');
       return;
@@ -230,7 +230,7 @@ extension ProviderOpenRouterAuth on AgentCli {
     );
     io.writeln(authUrl.toString());
 
-    final code = await _askLine('authorization code: ');
+    final code = await askLine('authorization code: ');
     if (code == null || code.trim().isEmpty) {
       io.writeln('OpenRouter OAuth cancelled');
       return null;

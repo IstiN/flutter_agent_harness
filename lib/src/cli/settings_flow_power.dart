@@ -25,7 +25,7 @@ extension PowerFlow on AgentCli {
   /// — what's live is what's on disk). Loops until cancelled or `done`.
   Future<void> startPowerFlow() async {
     for (;;) {
-      final picked = await _pickOption(_powerSectionKey, _powerMenuOptions());
+      final picked = await pickOption(_powerSectionKey, _powerMenuOptions());
       if (picked == null || picked == _menuDoneKey) return;
       await _applyPowerPick(picked);
     }
@@ -72,7 +72,7 @@ extension PowerFlow on AgentCli {
   Future<void> _askPowerLevel() async {
     final current =
         (_powerAssertions?.level ?? config.powerSleepPrevention).value;
-    final answer = await _askLine(
+    final answer = await askLine(
       "sleepPrevention off|idle|display|system (empty keeps '$current'): ",
     );
     if (answer == null) return;

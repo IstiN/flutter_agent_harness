@@ -10,13 +10,17 @@ extension AgentCliPromptComposition on AgentCli {
   /// Whether the pi benchmark mode is active for this session (issue
   /// #679): the executable resolves flag > env > config (AC3) and passes
   /// the result via [AgentCliConfig.agentMode].
-  bool get _piActive => config.agentMode == 'pi';
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get piActive => config.agentMode == 'pi';
 
   /// Rebuilds the agent's system prompt from the active mode (or the
   /// explicit override) plus the project-context and skills sections
   /// (pi/kimi-style: appended after the base prompt).
-  void _applyPromptComposition() {
-    if (_piActive) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void applyPromptComposition() {
+    if (piActive) {
       // pi mode (issue #679): the bare benchmark profile — the generated
       // `mode_pi` template (identity, 4 tool docs, safety rules) plus the
       // project-context section (AGENTS.md — pi loads it, parity). NO
@@ -92,7 +96,7 @@ extension AgentCliPromptComposition on AgentCli {
   /// suite pins that equality; the caller applies this only to the mode
   /// prompt).
   String _withRecallContract(String base) =>
-      _effectiveCompactionEngine() != CompactionEngine.structured
+      effectiveCompactionEngine() != CompactionEngine.structured
       ? base
       : '$base\n\n$recallHygienePrompt';
 
@@ -125,6 +129,6 @@ extension AgentCliPromptComposition on AgentCli {
     final section = await _memory.formatPromptSection();
     if (section == _memorySection) return;
     _memorySection = section;
-    _applyPromptComposition();
+    applyPromptComposition();
   }
 }

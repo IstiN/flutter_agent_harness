@@ -150,7 +150,7 @@ extension ProviderCodeMieSso on AgentCli {
   }) async {
     final override = config.codeMieGuidedSetupFn;
     if (override != null) {
-      final modelId = await override(apiBase, cookie, _pickOption, _askLine);
+      final modelId = await override(apiBase, cookie, pickOption, askLine);
       return (null, modelId);
     }
     return _codemiePickProjectAndModel(
@@ -279,7 +279,7 @@ extension ProviderCodeMieSso on AgentCli {
     List<String> models, {
     String title = 'CodeMie model',
   }) async {
-    final modelPick = await _pickOption(title, [
+    final modelPick = await pickOption(title, [
       for (final id in models) (id, id, visionMarker(id)),
       ('', '+ enter manually', ''),
     ]);
@@ -290,7 +290,7 @@ extension ProviderCodeMieSso on AgentCli {
 
   /// Reads a manually entered model id from the user.
   Future<String?> _manualModelId() async {
-    final manual = await _askLine("model id: ");
+    final manual = await askLine("model id: ");
     return manual?.trim().isEmpty == false ? manual!.trim() : null;
   }
 

@@ -31,7 +31,7 @@ Future<void> _startNetworkPresenceFor(AgentCli cli) async {
       ),
     );
   } on Object {
-    cli._logDiagnostic('network presence unavailable (start failed)');
+    cli.logDiagnostic('network presence unavailable (start failed)');
   }
 }
 
@@ -92,7 +92,7 @@ Future<void> _stopNetworkPresenceFor(AgentCli cli) async {
   try {
     await cli.config.networkPresence?.stop();
   } on Object {
-    cli._logDiagnostic('network presence unavailable (stop failed)');
+    cli.logDiagnostic('network presence unavailable (stop failed)');
   } finally {
     cli._subagentManager.networkDmGateway = null;
   }

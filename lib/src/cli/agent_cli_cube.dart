@@ -366,13 +366,13 @@ extension CubeCommands on AgentCli {
   /// through the same helpers as `/cube use`/`/cube off` and persists as
   /// the startup default (`cube:` section) in the user config.
   Future<void> startCubeSandboxFlow() async {
-    final picked = await _pickOption(
+    final picked = await pickOption(
       'cube sandbox',
       await _cubeSandboxOptions(),
     );
     if (picked == null) return;
     if (picked == _cubePickCustom) {
-      final path = await _askLine('cube manifest path (empty cancels): ');
+      final path = await askLine('cube manifest path (empty cancels): ');
       final trimmed = path?.trim() ?? '';
       if (trimmed.isEmpty) return;
       await _applyCubeSelection(trimmed);

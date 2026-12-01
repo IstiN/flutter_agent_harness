@@ -50,7 +50,7 @@ extension AgentCliExitCompaction on AgentCli {
       estimatedTokens: estimateContextTokens(foldable).tokens,
     );
     if (skip != null) {
-      _logDiagnostic('exit-compaction skipped sid=$_logSid: $skip');
+      logDiagnostic('exit-compaction skipped sid=$logSid: $skip');
       return;
     }
     // Unreachable in practice (skip == null implies hasSession), kept
@@ -89,8 +89,8 @@ extension AgentCliExitCompaction on AgentCli {
         // or a failed one: no checkpoint landed, and the in-memory trim
         // (if any) dies with the process — honest dim line, raw session.
         final quiet = outcome.donePasses == 0;
-        _logDiagnostic(
-          'exit-compaction ${quiet ? 'no-op' : 'failed'} sid=$_logSid '
+        logDiagnostic(
+          'exit-compaction ${quiet ? 'no-op' : 'failed'} sid=$logSid '
           'passes=${outcome.donePasses}',
         );
         if (!quiet) {
@@ -104,8 +104,8 @@ extension AgentCliExitCompaction on AgentCli {
         return;
       }
       final after = _liveRequestTokens();
-      _logDiagnostic(
-        'exit-compaction done sid=$_logSid tokens≈$after (estimate; '
+      logDiagnostic(
+        'exit-compaction done sid=$logSid tokens≈$after (estimate; '
         'was ≈$tokensBefore)',
       );
       // The honest record: PERSISTED at the leaf (no next request exists
@@ -125,9 +125,9 @@ extension AgentCliExitCompaction on AgentCli {
     } on CancelledException {
       // The user stopped the exit window; the turn already settled and
       // reported its outcome — the session stays raw, honestly.
-      _logDiagnostic('exit-compaction cancelled sid=$_logSid');
+      logDiagnostic('exit-compaction cancelled sid=$logSid');
     } on Object catch (error) {
-      _logDiagnostic('exit-compaction failed sid=$_logSid: $error');
+      logDiagnostic('exit-compaction failed sid=$logSid: $error');
       io.writeln(
         _style.dim(
           'exit compaction failed: $error — the session stays raw; '

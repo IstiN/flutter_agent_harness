@@ -40,7 +40,7 @@ extension on AgentCli {
   /// (the dispatch loop is not running yet, so this pre-loop iterator
   /// cannot route to `_pendingPromptAnswer`).
   Future<StreamIterator<String>> _primeLineModeInput() async {
-    await _printBanner();
+    await printBanner();
     await _printViewerBannerIfAny();
     // Warm the model cache here too (the TUI path does): the endpoint-
     // reported context window lands on the active model only through this
@@ -78,7 +78,7 @@ extension on AgentCli {
   Future<void> _runTuiRepl() async {
     // Busy-row forensics: every arm/release/drop/watchdog-fire lands in
     // fa.log with its source — a wedged "Working…" names its owner.
-    faTuiBusyDiagnostics = _logDiagnostic;
+    faTuiBusyDiagnostics = logDiagnostic;
     final controller = _createTuiController();
     _tuiController = controller;
     _setTuiIo(controller);
@@ -87,7 +87,7 @@ extension on AgentCli {
 
     // The banner is part of the TUI output history so it stays visible above
     // the input line inside the alternate screen.
-    await _printBanner();
+    await printBanner();
     await _printViewerBannerIfAny();
     // The first _loadAgentContext() ran before the TUI owned the terminal —
     // its "found but disabled" hint never reached the transcript. Re-print.
@@ -151,7 +151,7 @@ extension on AgentCli {
   /// detaches after the run).
   void _setTuiIo(FaTuiController? controller) {
     final tuiIo = io;
-    if (tuiIo is _TuiCliIO) tuiIo._tui = controller;
+    if (tuiIo is TuiCliIO) tuiIo.tui = controller;
   }
 
   /// Wires the TUI controller's callbacks to the line handler, pickers, and
@@ -166,9 +166,9 @@ extension on AgentCli {
       callbacks: FaTuiCallbacks(
         onSubmit: (line, {images = const []}) =>
             _handleTuiSubmit(controller, line, images),
-        onModelSelected: _tuiSelectModel,
-        buildSlashMenu: _buildSlashMenu,
-        buildModelMenu: _buildModelMenu,
+        onModelSelected: tuiSelectModel,
+        buildSlashMenu: buildSlashMenu,
+        buildModelMenu: buildModelMenu,
         buildImportSessionsMenu: _buildImportSessionMenu,
         statusLine: _statusLine,
         // The band composer (#806): the omp status line attaches as the
@@ -205,7 +205,7 @@ extension on AgentCli {
           '/settings',
           '/import',
         }.contains(key),
-        onPickerSelected: _tuiPickerSelected,
+        onPickerSelected: tuiPickerSelected,
         onPickerCancelled: _tuiPickerCancelled,
         onSteer: _steerTuiMessages,
         onBudgetAccept: acceptOutstandingBudgetOffer,

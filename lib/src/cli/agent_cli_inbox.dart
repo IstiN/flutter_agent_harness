@@ -295,7 +295,7 @@ extension AgentCliMessagingFlow on AgentCli {
   /// without the prefix assignment drifting between the two sites.
   void _assignMailboxPrefix(String id) {
     _subagentManager.mailboxPrefix = id;
-    _applyPromptComposition();
+    applyPromptComposition();
   }
 
   void _syncMailboxPrefix() {
@@ -369,7 +369,9 @@ extension AgentCliMessagingFlow on AgentCli {
   /// The inbox watcher tick: while IDLE, new inter-agent mail starts a turn
   /// (the loop's first steering poll drains the inbox into the run). Mid-run
   /// mail needs no wake — the per-turn steering poll already delivers it.
-  Future<void> _wakeOnInboxMail() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> wakeOnInboxMail() async {
     if (_exited || isBusy || _inboxWakeRunning) return;
     // Issue #2226: the boot-time chain-state restore must land before the
     // first gated decision, or a restart mid-chain under-counts spend.
@@ -404,7 +406,7 @@ extension AgentCliMessagingFlow on AgentCli {
     await _startWakeupRun(decision, pending);
   }
 
-  /// The allowed-wake arm of [_wakeOnInboxMail] (CRAP refactor, behavior
+  /// The allowed-wake arm of [wakeOnInboxMail] (CRAP refactor, behavior
   /// identical): starts the mail run and books its budget lane.
   Future<void> _startWakeupRun(
     InboxWakeDecision decision,
@@ -453,7 +455,7 @@ extension AgentCliMessagingFlow on AgentCli {
     );
   }
 
-  /// The refusal arm of [_wakeOnInboxMail] (CRAP refactor, behavior
+  /// The refusal arm of [wakeOnInboxMail] (CRAP refactor, behavior
   /// identical): gh-1180 AC4 + issue #2226 AC5 — every refusal is
   /// receipted AND visible; the #2226 pauses additionally render the
   /// full digest card (never a silent drop, never a bare one-liner).

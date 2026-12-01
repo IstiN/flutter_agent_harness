@@ -19,14 +19,14 @@ extension MediaSlotFlow on AgentCli {
       io.writeln('models config is unavailable on this host');
       return;
     }
-    final selectedSlot = await _pickOption('media slot', [
+    final selectedSlot = await pickOption('media slot', [
       for (final id in mediaModelSlotIds)
         (id, id, _mediaSlotDescription(models, id)),
     ]);
     if (selectedSlot == null) return;
     // The action menu marks the slot's CURRENT state (issue #2085 review).
     final current = models.slots[selectedSlot];
-    final action = await _pickOption(
+    final action = await pickOption(
       'media $selectedSlot',
       [
         ('pick', 'Pick a model', 'provider → model list'),

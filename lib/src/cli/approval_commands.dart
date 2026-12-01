@@ -437,7 +437,7 @@ extension ApprovalCommands on AgentCli {
       return;
     }
     _currentMode = mode;
-    _applyPromptComposition();
+    applyPromptComposition();
     io.writeln('switched mode to ${mode.name}');
     config.onModeChanged?.call(mode.name);
   }
@@ -923,8 +923,8 @@ extension ApprovalCommands on AgentCli {
   /// (unawaited: a 77GB cold stat walk must never gate boot — RC round-1
   /// blocking finding).
   Future<void> _logBootLine() async {
-    _logDiagnostic(
-      'fa boot sid=$_logSid version=$_version '
+    logDiagnostic(
+      'fa boot sid=$logSid version=$_version '
       'fds=${fdGaugeLabel(await openFdCount(_env))} '
       'fs_fail_1m=${SessionIoHealth.failuresInLastMinute()}',
     );
@@ -942,12 +942,12 @@ extension ApprovalCommands on AgentCli {
     );
     final stats = await future;
     if (stats == null) {
-      _logDiagnostic(
+      logDiagnostic(
         'sessions_container unreadable root=${config.sessionRoot}',
       );
       return;
     }
-    _logDiagnostic(
+    logDiagnostic(
       'sessions_container bytes=${stats.bytes} files=${stats.files} '
       'dirs=${stats.dirs} ms=${stats.elapsed.inMilliseconds}'
       '${stats.truncated ? ' truncated=true' : ''}',
@@ -1131,7 +1131,7 @@ extension ApprovalCommands on AgentCli {
     // phase (provider turn vs named tool vs run) that never finished.
     _logEventForensics(event);
     await _persistEventLiveness(event);
-    await _persistIncremental(event);
+    await persistIncremental(event);
     // Reasoning-phase liveness (gh-1198 tier 2 + gh-1430): a request
     // going out arms the silent-window watch AND the stream heartbeat
     // (line mode/headless with the thinking stream off); tier 2 treats
@@ -1186,21 +1186,21 @@ extension ApprovalCommands on AgentCli {
   void _logEventForensics(AgentEvent event) {
     switch (event) {
       case AgentStartEvent():
-        _logDiagnostic('run start sid=$_logSid');
+        logDiagnostic('run start sid=$logSid');
       case TurnStartEvent():
-        _logDiagnostic('turn start sid=$_logSid');
+        logDiagnostic('turn start sid=$logSid');
       case ToolExecutionStartEvent(:final toolName):
         // Issue #2117 scope 5: tool start/finish details are `debug` —
         // off the default interactive console dial, still on fa.log
         // (its `debug` file default keeps passing them).
-        _logDiagnostic(
-          'tool start sid=$_logSid name=$toolName',
+        logDiagnostic(
+          'tool start sid=$logSid name=$toolName',
           level: LogLevel.debug,
           category: LogCategory.tool,
         );
       case ToolExecutionEndEvent(:final toolName, :final isError):
-        _logDiagnostic(
-          'tool end sid=$_logSid name=$toolName error=$isError',
+        logDiagnostic(
+          'tool end sid=$logSid name=$toolName error=$isError',
           level: LogLevel.debug,
           category: LogCategory.tool,
         );
@@ -1220,15 +1220,15 @@ extension ApprovalCommands on AgentCli {
             isProbableOverflowError(message.errorMessage)) {
           _pendingContextStop = message;
         } else {
-          _logDiagnostic(
-            'turn end sid=$_logSid stop=${message.stopReason.name}',
+          logDiagnostic(
+            'turn end sid=$logSid stop=${message.stopReason.name}',
           );
         }
       case AgentEndEvent():
         // A context stop that will continue is not the end of the run:
         // the continuation's own run logs `run end` — exactly once.
         if (_pendingContextStop == null) {
-          _logDiagnostic('run end sid=$_logSid');
+          logDiagnostic('run end sid=$logSid');
         }
       default:
       // The record-persisting cases (tool-call heartbeats, stuck calls,
@@ -1254,18 +1254,18 @@ extension ApprovalCommands on AgentCli {
         // Liveness heartbeat (gh-1054): the session record keeps the trace
         // fresh for external watchers; the terminal stays quiet (the busy
         // row already names the running tool).
-        _logDiagnostic(
-          'tool heartbeat sid=$_logSid name=$toolName '
+        logDiagnostic(
+          'tool heartbeat sid=$logSid name=$toolName '
           'elapsed=${elapsed.inSeconds}s out=${outputBytes}B '
           'attempt=$attempt',
         );
-        await _persistToolLivenessRecord(toolHeartbeatRecordType, {
+        await persistToolLivenessRecord(toolHeartbeatRecordType, {
           'tool': toolName,
           'toolCallId': toolCallId,
           'elapsedMs': elapsed.inMilliseconds,
           'outputBytes': outputBytes,
           'attempt': attempt,
-          'args': _stuckArgsSummary(args),
+          'args': stuckArgsSummary(args),
         });
       case ToolCallStuckEvent(
         :final toolCallId,
@@ -1274,11 +1274,11 @@ extension ApprovalCommands on AgentCli {
         :final action,
         :final detail,
       ):
-        _logDiagnostic(
-          'tool stuck sid=$_logSid name=$toolName action=${action.name} '
+        logDiagnostic(
+          'tool stuck sid=$logSid name=$toolName action=${action.name} '
           'elapsed=${elapsed.inSeconds}s',
         );
-        await _persistToolLivenessRecord(toolStuckRecordType, {
+        await persistToolLivenessRecord(toolStuckRecordType, {
           'tool': toolName,
           'toolCallId': toolCallId,
           'elapsedMs': elapsed.inMilliseconds,
@@ -1304,12 +1304,12 @@ extension ApprovalCommands on AgentCli {
         // Foreground budget (issue #1786): every rung lands here, so no
         // escalation is silent. An `offer` arms the one-key `b` accept;
         // any terminal action (background/abort) clears it.
-        _logDiagnostic(
-          'tool budget sid=$_logSid name=$toolName rung=${rung.label} '
+        logDiagnostic(
+          'tool budget sid=$logSid name=$toolName rung=${rung.label} '
           'action=${action.label} elapsed=${elapsed.inSeconds}s '
           'steering=$steeringCount',
         );
-        await _persistToolLivenessRecord(foregroundBudgetRecordType, {
+        await persistToolLivenessRecord(foregroundBudgetRecordType, {
           'tool': toolName,
           'toolCallId': toolCallId,
           'elapsedMs': elapsed.inMilliseconds,
@@ -1339,7 +1339,7 @@ extension ApprovalCommands on AgentCli {
         // one-shot latch from these, so the same orphan never re-reports.
         // Re-drops of already-reported orphans write nothing.
         if (report.notedOrphanKeys.isNotEmpty) {
-          await _persistToolLivenessRecord(
+          await persistToolLivenessRecord(
             orphanReportRecordType,
             orphanReportRecordData(report.notedOrphanKeys.toSet()),
           );
@@ -1347,8 +1347,8 @@ extension ApprovalCommands on AgentCli {
       case MessageCapRepairEvent(:final messageCount, :final learnedCap):
         // gh-1680: the cap repair is a loop-side (not session) event; the
         // fa.log line is its durable trace.
-        _logDiagnostic(
-          'message-cap repair sid=$_logSid messages=$messageCount '
+        logDiagnostic(
+          'message-cap repair sid=$logSid messages=$messageCount '
           'cap=$learnedCap',
         );
       default:

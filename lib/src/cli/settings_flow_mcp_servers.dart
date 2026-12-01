@@ -50,7 +50,7 @@ extension McpServersFlow on AgentCli {
   Future<bool> _mcpMenuRound(String path) async {
     final current = await _readMcpSection(path);
     if (current == null) return false;
-    final picked = await _pickOption('mcp servers — $path', [
+    final picked = await pickOption('mcp servers — $path', [
       for (final server in current.servers.values)
         ('server:${server.name}', server.name, _mcpServerDescription(server)),
       ('add', 'Add a server', 'stdio (command) or remote (url)'),
@@ -95,7 +95,7 @@ extension McpServersFlow on AgentCli {
       final manager = _mcp.manager;
       final state = manager?.states[name];
       if (server == null) return;
-      final action = await _pickOption(
+      final action = await pickOption(
         'mcp server $name',
         _mcpServerMenuOptions(name, server, manager, state),
       );
@@ -217,7 +217,7 @@ extension McpServersFlow on AgentCli {
   /// The add wizard: kind → name → fields. Returns null on cancel, an
   /// empty name, or a body the user aborted (reported).
   Future<McpServerConfig?> _mcpPromptNewServer() async {
-    final kind = await _pickOption('add server — kind', [
+    final kind = await pickOption('add server — kind', [
       (
         _mcpKindStdio,
         _mcpKindStdio,
@@ -230,7 +230,7 @@ extension McpServersFlow on AgentCli {
       ),
     ]);
     if (kind == null) return null;
-    final name = (await _askLine('server name: '))?.trim() ?? '';
+    final name = (await askLine('server name: '))?.trim() ?? '';
     if (name.isEmpty) return null;
     return _promptMcpServerBody(
       name,
@@ -290,7 +290,7 @@ extension McpServersFlow on AgentCli {
   /// The delete branch: confirm, then reload-before-write (E3). Deleting
   /// the last server leaves a valid empty `servers: {}` section.
   Future<void> _mcpDeleteAction(String path, String name) async {
-    final sure = (await _askLine("remove server '$name'? (y/N): "))?.trim();
+    final sure = (await askLine("remove server '$name'? (y/N): "))?.trim();
     if (sure?.toLowerCase() != 'y') return;
     await _mcpWriteFresh(
       path,
@@ -360,7 +360,7 @@ extension McpServersFlow on AgentCli {
     final url = await _askMcpRequired('url', current.url);
     if (url == null) return null;
     final transportAnswer =
-        (await _askLine(
+        (await askLine(
           "transport (streamable-http or sse, empty keeps "
           "'${current.transport.label}'): ",
         ))?.trim() ??
@@ -397,8 +397,8 @@ extension McpServersFlow on AgentCli {
   /// an empty answer keeps the seed; on add an empty answer cancels.
   Future<String?> _askMcpRequired(String label, String seed) async {
     final answer = seed.isEmpty
-        ? await _askLine('$label: ')
-        : await _askLine("$label (empty keeps '$seed'): ");
+        ? await askLine('$label: ')
+        : await askLine("$label (empty keeps '$seed'): ");
     final trimmed = answer?.trim() ?? '';
     if (trimmed.isEmpty) return seed.isEmpty ? null : seed;
     return trimmed;
@@ -408,8 +408,8 @@ extension McpServersFlow on AgentCli {
   /// (usually empty = none). Never cancels.
   Future<String> _askMcpOptional(String label, String seed) async =>
       (seed.isEmpty
-          ? await _askLine('$label (empty = none): ')
-          : await _askLine("$label (empty keeps '$seed'): ")) ??
+          ? await askLine('$label (empty = none): ')
+          : await askLine("$label (empty keeps '$seed'): ")) ??
       '';
 
   /// The comma-separated pieces of [answer] (trimmed, empties dropped).
@@ -430,8 +430,8 @@ extension McpServersFlow on AgentCli {
       for (final entry in seed.entries) '${entry.key}=${entry.value}',
     ].join(', ');
     final answer = rendered.isEmpty
-        ? await _askLine('$label (KEY=VALUE comma-separated, empty = none): ')
-        : await _askLine("$label (empty keeps '$rendered', '-' clears): ");
+        ? await askLine('$label (KEY=VALUE comma-separated, empty = none): ')
+        : await askLine("$label (empty keeps '$rendered', '-' clears): ");
     final trimmed = answer?.trim() ?? '';
     if (trimmed.isEmpty) return seed;
     if (trimmed == '-') return const {};

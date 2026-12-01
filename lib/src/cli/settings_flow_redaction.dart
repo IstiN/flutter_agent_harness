@@ -28,7 +28,7 @@ extension RedactionFlow on AgentCli {
   /// next boot. Loops until the pick is cancelled or `done`.
   Future<void> startRedactionFlow() async {
     for (;;) {
-      final picked = await _pickOption('redaction', _redactionMenuOptions());
+      final picked = await pickOption('redaction', _redactionMenuOptions());
       if (picked == null || picked == _menuDoneKey) return;
       await _applyRedactionPick(picked);
     }
@@ -187,7 +187,7 @@ extension RedactionFlow on AgentCli {
     final current = segments.last == _redactionKeyMinEntropy
         ? _redactionConfig.minEntropy
         : _redactionConfig.minLength;
-    final answer = await _askLine("$label (empty keeps '$current'): ");
+    final answer = await askLine("$label (empty keeps '$current'): ");
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
@@ -210,7 +210,7 @@ extension RedactionFlow on AgentCli {
       _redactionKeyToolAllow => _redactionConfig.toolAllow.length,
       _ => _redactionConfig.toolDeny.length,
     };
-    final answer = await _askLine(
+    final answer = await askLine(
       "$label, comma-separated ('-' clears; empty keeps the current "
       "$current): ",
     );
@@ -232,7 +232,7 @@ extension RedactionFlow on AgentCli {
   Future<void> _redactionLayersFlow() async {
     for (;;) {
       final cfg = _redactionConfig;
-      final picked = await _pickOption('redaction layers', [
+      final picked = await pickOption('redaction layers', [
         for (final layer in RedactionLayer.values)
           (layer.name, layer.name, cfg.isLayerEnabled(layer) ? 'on' : 'off'),
         (_menuDoneKey, _menuDoneLabel, ''),

@@ -8,8 +8,9 @@ part of 'agent_cli.dart';
 /// One viewer attachment: this process opened a session whose ownership
 /// lease is live. No takeover exists, so this instance only watches the
 /// transcript tail and hands composer input to the owner.
-final class _ViewerAttachment {
-  _ViewerAttachment({
+/// Internal: shared across the agent_cli facade files.
+final class ViewerAttachment {
+  ViewerAttachment({
     required this.sessionId,
     required this.sessionPath,
     required this.lease,
@@ -240,7 +241,7 @@ extension AgentCliLease on AgentCli {
     required SessionLease lease,
     required SessionMetadata meta,
   }) async {
-    final attachment = _ViewerAttachment(
+    final attachment = ViewerAttachment(
       sessionId: meta.id,
       sessionPath: meta.path,
       lease: lease,
@@ -270,7 +271,7 @@ extension AgentCliLease on AgentCli {
   }
 
   void _renderViewerRows(
-    _ViewerAttachment? viewer,
+    ViewerAttachment? viewer,
     List<AttachedMessage> appended,
   ) {
     if (viewer == null) return;

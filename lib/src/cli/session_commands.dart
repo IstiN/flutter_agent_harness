@@ -45,7 +45,7 @@ extension on AgentCli {
             _sessionMatchDescription(matches[i]),
           ),
       ];
-      final picked = await _pickOption(
+      final picked = await pickOption(
         "Several sessions named '$trimmed'",
         options,
       );
@@ -76,7 +76,7 @@ extension on AgentCli {
     // already gone, so a session holding only a persisted subagent_registry
     // record would wrongly count as "empty" and be trashed (#332 data
     // loss). The fresh session's marker lands lazily at its first drive.
-    await _flushUsageLedger();
+    await flushUsageLedger();
     _agent.reset();
     _checkpoints.clear();
     _ttsr?.reset();
@@ -118,15 +118,15 @@ extension on AgentCli {
   /// already matches the session's project otherwise).
   Future<void> _switchToMetadata(SessionMetadata metadata, String label) async {
     final switchSw = Stopwatch()..start();
-    void switchStage(String name) => _logDiagnostic(
+    void switchStage(String name) => logDiagnostic(
       'boot_stage $name ms=${switchSw.elapsedMilliseconds} '
       'sid=${metadata.id}',
     );
-    _logDiagnostic('boot_stage switch-begin ms=0 sid=${metadata.id}');
+    logDiagnostic('boot_stage switch-begin ms=0 sid=${metadata.id}');
     await deleteSessionIfEmpty();
     // gh-1241: close the outgoing session's usage segment before the
     // switch (after the empty-cleanup: a deleted session folds nothing).
-    await _flushUsageLedger();
+    await flushUsageLedger();
     _subagentManager.reset();
     // The status meter belongs to the session: tok/cost/turn must not carry
     // the previous session's totals into the new one.
@@ -179,7 +179,7 @@ extension on AgentCli {
     io.writeln("switched to session '$label' [${_pathBasename(metadata.cwd)}]");
     _replayRestoredHistory(_agent.state.messages, label);
     switchStage('replay');
-    _logDiagnostic(
+    logDiagnostic(
       'boot_stage switch-done ms=${switchSw.elapsedMilliseconds} '
       'sid=${metadata.id}',
     );
@@ -313,7 +313,7 @@ extension on AgentCli {
     await deleteSessionIfEmpty();
     // gh-1241: close the outgoing session's usage segment (after the
     // empty-cleanup: a deleted session folds nothing).
-    await _flushUsageLedger();
+    await flushUsageLedger();
     _subagentManager.reset();
     _agent.reset();
     _checkpoints.clear();
@@ -340,7 +340,7 @@ extension on AgentCli {
   /// the session list.
   Future<void> _sessionsSlash(String rest) async {
     if (rest.isEmpty && _useTui && _tuiController != null) {
-      await _openSessionsPicker();
+      await openSessionsPicker();
     } else {
       await _listSessions();
     }
@@ -450,7 +450,7 @@ extension on AgentCli {
     // interactive and headless).
     final windowCap = config.contextWindowCap;
     if (windowCap != null) {
-      _logDiagnostic(
+      logDiagnostic(
         'context window cap source=${config.contextWindowCapSource ?? 'user'} '
         'window=$windowCap',
       );
@@ -572,15 +572,15 @@ extension on AgentCli {
         currentSessionId: currentSessionId,
         // AC7: one log line per auto-deletion (+ the plan on a boot
         // apply) lands in fa.log with the other lifecycle lines.
-        log: (line) => _logDiagnostic('[retention] $line'),
+        log: (line) => logDiagnostic('[retention] $line'),
       ).enforceAtBoot();
       final lines = sessionSweepReportLines(report);
       for (final line in lines) {
-        _logDiagnostic('[retention] $line');
+        logDiagnostic('[retention] $line');
       }
       _retentionBootLines = List.unmodifiable(lines);
     } on Object catch (error) {
-      _logDiagnostic('[retention] boot check failed: $error');
+      logDiagnostic('[retention] boot check failed: $error');
     }
   }
 
@@ -817,7 +817,7 @@ extension on AgentCli {
     if (sessions == null || !sessions.vacuumLedgers) return;
     final presenceRows = await config.presenceStore?.list() ?? const {};
     if (presenceRows.containsKey(metadata.id)) {
-      _logDiagnostic(
+      logDiagnostic(
         '[vacuum] skipped ${metadata.id}: another instance holds the '
         'session (live presence row)',
       );
@@ -831,7 +831,7 @@ extension on AgentCli {
         dropTypes: const {},
       );
     } on Object catch (error) {
-      _logDiagnostic('[vacuum] failed for ${metadata.id}: $error');
+      logDiagnostic('[vacuum] failed for ${metadata.id}: $error');
       return;
     }
     final droppedTotal = report.droppedByType.values.fold<int>(
@@ -851,7 +851,7 @@ extension on AgentCli {
         '(${report.bytesBefore} → ${report.bytesAfter}); '
         'original at ${report.backupPath}';
     io.writeln(_style.dim(line));
-    _logDiagnostic('[vacuum] $line');
+    logDiagnostic('[vacuum] $line');
   }
 
   /// Stores a freshly built context for the warm-switch cache only when
@@ -1006,7 +1006,7 @@ extension on AgentCli {
     MessageRecord? anchor,
     OverheadCalibration calibration,
   ) {
-    _logDiagnostic(
+    logDiagnostic(
       'resume calibration source=$source anchor=${anchor?.id} '
       'ratio=x${calibration.ratio.toStringAsFixed(2)}',
     );
@@ -1079,7 +1079,7 @@ extension on AgentCli {
     final line =
         '[resume] loaded the last ${messages.length} message(s) of the '
         'session ($how; ≈$tokens tokens, $provenance)${_resumeSummaryNote(session, messages, seqs)}';
-    _logDiagnostic('resume tail sid=${session.cachedId} $line');
+    logDiagnostic('resume tail sid=${session.cachedId} $line');
     if (!_useTui) io.writeln(_style.dim(line));
     _resumeTailNotice = line;
   }
@@ -1099,7 +1099,7 @@ extension on AgentCli {
     if (_subagentManager.messaging != null && metadata.id.isNotEmpty) {
       _assignMailboxPrefix(metadata.id);
     }
-    void stage(String name) => _logDiagnostic(
+    void stage(String name) => logDiagnostic(
       'boot_stage $name ms=${bootSw.elapsedMilliseconds} sid=${metadata.id}',
     );
     // Windowed open (owner directive): the CLI resume used to parse the
@@ -1213,7 +1213,7 @@ extension on AgentCli {
     for (final line in heavyScanGuardLines(heavyScan, metadata.path)) {
       io.writeln(_style.dim(line));
     }
-    _logDiagnostic('[heavy-scan] resume over $heavyScan bytes');
+    logDiagnostic('[heavy-scan] resume over $heavyScan bytes');
   }
 
   /// gh-241 follow-up #5 (F3/R1-R2 — owner live test, round 2): the
@@ -1277,7 +1277,7 @@ extension on AgentCli {
   /// text for every caller of [_resumeWalkPlan]).
   void _logResumeWalkPlan(String sid, _ResumeWalkPlan plan) {
     final budget = plan.budget;
-    _logDiagnostic(
+    logDiagnostic(
       'resume walk sid=$sid '
       'budget=${budget ?? 'none'} '
       '${!plan.measured
@@ -1348,7 +1348,7 @@ extension on AgentCli {
     // resume at all. Proceed with the tail-anchored windowed session
     // instead: the resident tail is a valid budget-truncated resume,
     // and the boot cap below owns the over-window residue.
-    _logDiagnostic(
+    logDiagnostic(
       'boot_stage boundary-walk exhausted maxPages; proceeding with '
       'the tail window sid=$sid',
     );
@@ -1555,8 +1555,8 @@ extension on AgentCli {
     final summaries = newestBoundarySummaries(messages);
     if (summaries.isNotEmpty) {
       final ref = _resumeSummaryRef(summaries, messages, context.recordSeqs);
-      _logDiagnostic(
-        'resume summary sid=$_logSid summary=${ref.id} '
+      logDiagnostic(
+        'resume summary sid=$logSid summary=${ref.id} '
         '≈${ref.tokens} tokens',
       );
     }
@@ -1599,7 +1599,7 @@ extension on AgentCli {
           ..addAll(orphanReportKeysFromRecords(reports));
       }
     } on Object catch (error) {
-      _logDiagnostic('orphan_report seed failed sid=${metadata.id}: $error');
+      logDiagnostic('orphan_report seed failed sid=${metadata.id}: $error');
     }
   }
 
