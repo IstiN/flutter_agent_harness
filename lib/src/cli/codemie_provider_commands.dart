@@ -355,7 +355,7 @@ extension AgentCliCodeMieCommands on AgentCli {
     _providerKind = spec.kind;
     _apiKey = jwtToken;
     _explicitToken = true;
-    _streamFunction = _catalogStreamFunction(
+    _streamFunction = catalogStreamFunction(
       spec.kind,
       jwtToken,
       // The SAVED ENTRY's name keys the `providers:` gate — `spec` is the
@@ -569,7 +569,7 @@ extension AgentCliCodeMieCommands on AgentCli {
     final model = _agent.state.model;
     _apiKey = cookie;
     _explicitToken = true;
-    _streamFunction = _catalogStreamFunction(
+    _streamFunction = catalogStreamFunction(
       entry.spec.kind,
       '',
       providerName: entry.name,

@@ -69,7 +69,7 @@ extension AgentCliExitCompaction on AgentCli {
       // gh-2423 C3: the hide snapshot the post-hide notice counts
       // against.
       final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
-      _pushBusyPhase('Compacting context…');
+      pushBusyPhase('Compacting context…');
       final ({bool reportedPass, int donePasses}) outcome;
       try {
         // One bounded pass, forced past the trigger's own under-target
@@ -82,7 +82,7 @@ extension AgentCliExitCompaction on AgentCli {
           mergedHandOver: false,
         );
       } finally {
-        _pushBusyPhase('');
+        pushBusyPhase('');
       }
       if (!outcome.reportedPass) {
         // 0 passes = the engine folded nothing (the session was already

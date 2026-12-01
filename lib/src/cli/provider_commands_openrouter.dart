@@ -295,7 +295,7 @@ extension ProviderOpenRouterAuth on AgentCli {
     if (isOpenRouterActive) {
       _apiKey = key.key;
       _explicitToken = true;
-      _streamFunction = _catalogStreamFunction(
+      _streamFunction = catalogStreamFunction(
         spec.kind,
         key.key,
         // The guard above pinned this to the catalog identity.

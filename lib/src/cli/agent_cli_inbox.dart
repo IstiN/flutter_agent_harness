@@ -199,7 +199,7 @@ extension AgentCliMessagingFlow on AgentCli {
 
   /// The scheduled-records root resolved LIVE from the current env cwd:
   /// `_messagesRoot` pins the launch cwd (the fabric mailboxes stay there),
-  /// but session-folder adoption (`_loadSession` repoints `_env.cwd`) must
+  /// but session-folder adoption (`loadSession` repoints `_env.cwd`) must
   /// move the pending queue with it — a pinned root lands records where the
   /// post-adoption sweeps never look (issue #59).
   String get _scheduledMessagesRoot =>
@@ -291,9 +291,10 @@ extension AgentCliMessagingFlow on AgentCli {
   /// The prompt-affecting half of [syncMailboxPrefix]: assigns the
   /// mailbox prefix and recomposes (the messaging section rides the
   /// prompt). Split out so the resume budget can project the section
-  /// BEFORE the gh-968 parity walk (`_loadSession`, issue #1151 review)
+  /// BEFORE the gh-968 parity walk (`loadSession`, issue #1151 review)
   /// without the prefix assignment drifting between the two sites.
-  void _assignMailboxPrefix(String id) {
+  @internal
+  void assignMailboxPrefix(String id) {
     _subagentManager.mailboxPrefix = id;
     applyPromptComposition();
   }
@@ -301,7 +302,7 @@ extension AgentCliMessagingFlow on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void syncMailboxPrefix() {
-    _assignMailboxPrefix(_session?.cachedId ?? '');
+    assignMailboxPrefix(_session?.cachedId ?? '');
     // Issue #426: child session headers carry `metadata.parent` from the
     // manager's parentSessionId — pinned empty at construction because
     // the session id does not exist yet. Assign it here (the moment the

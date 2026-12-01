@@ -737,7 +737,8 @@ extension AgentCliProviderCommands on AgentCli {
   ///
   /// G2 (gh-178): the result is wrapped in the request-build gate — see
   /// [_gateCatalogStream] in `provider_model_coherence.dart`.
-  StreamFunction _catalogStreamFunction(
+  @internal
+  StreamFunction catalogStreamFunction(
     String kind,
     String key, {
     required String? providerName,
@@ -1087,7 +1088,7 @@ extension AgentCliProviderCommands on AgentCli {
         // drops the scoped key and the next turn reads the (stale) catalog
         // env name instead ("the provider key reset itself").
         final preservedName =
-            tokenKeyName ?? _rolesKeyNameFor(spec.name, baseUrl);
+            tokenKeyName ?? rolesKeyNameFor(spec.name, baseUrl);
         final pinnedKeyName = token != null
             ? (preservedName ?? CustomProviderRegistry.keyNameFor(baseUrl))
             : preservedName;
@@ -1161,7 +1162,7 @@ extension AgentCliProviderCommands on AgentCli {
       _providerKind = spec.kind;
       _apiKey = key;
       _explicitToken = token != null;
-      _streamFunction = _catalogStreamFunction(
+      _streamFunction = catalogStreamFunction(
         spec.kind,
         key,
         providerName: customName ?? spec.name,
@@ -1428,7 +1429,7 @@ extension AgentCliProviderCommands on AgentCli {
     } else if (spec != null && spec.apiKeyEnvNames.contains(name)) {
       _apiKey = value;
       _explicitToken = false;
-      _streamFunction = _catalogStreamFunction(
+      _streamFunction = catalogStreamFunction(
         spec.kind,
         value,
         // The ACTIVE identity binds the gate: the custom entry when one

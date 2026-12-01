@@ -1,7 +1,48 @@
 /// Session management commands split from [AgentCli] to keep agent_cli.dart
-/// under the repo's 2800-line size gate. Same library (a `part of`), so the
-/// extension sees the class's private members.
-part of 'agent_cli.dart';
+/// under the repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+import 'dart:async';
+import 'package:meta/meta.dart';
+import 'key_status.dart';
+import '../agent/agent_loop.dart';
+import '../session/windowed_session_storage.dart' show WindowedSessionStorage;
+import '../agent/tool_pairing.dart';
+import '../compaction/newest_user_turn.dart'
+    show
+        isBoundarySummary,leadingBoundaryCluster,newestBoundarySummaries;
+import '../compaction/overhead_calibration.dart';
+import '../compaction/record_tag.dart'
+    show TranscriptSeqMap;
+import '../compaction/token_estimation.dart';
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+import '../model.dart';
+import '../model_roles/model_roles.dart';
+import '../model_roles/provider_model_binding.dart';
+import '../session/session_record.dart';
+import '../session/session_repo.dart';
+import '../session_repair.dart' show SessionRepairReport, repairSessionLedgers;
+import '../session/attach/file_presence_store.dart';
+import '../session_retention.dart';
+import 'custom_providers.dart';
+import 'model_switch_coherence.dart';
+import 'folder_model_state.dart';
+import 'provider_flow.dart';
+import '../session/session_storage.dart';
+import '../session/session_tree.dart';
+import 'session_tree.dart';
+import '../session/session_chunk_reader.dart'
+    show heavyScanGuardLines,sessionSizeIfHeavy;
+import '../messaging/file_messaging_repository.dart';
+import '../types.dart';
+import 'prompt_templates.dart';
+import 'tui_replay.dart';
+import 'tui_theme.dart';
+
+import 'agent_cli.dart';
+
 
 /// The CLI wiring fields a restore mutates, captured before the first
 /// mutation: a FAILED roles re-pin rolls them all back so the status bar,
@@ -24,16 +65,16 @@ extension AgentCliSessionCommands on AgentCli {
   Future<void> _switchSession(String name) async {
     final trimmed = name.trim();
     await deleteSessionIfEmpty();
-    _subagentManager.reset();
+    subagentManager.reset();
     // The status meter belongs to the session (see switchToMetadata).
-    _usage.reset();
-    _meter.reset();
+    usage.reset();
+    meter.reset();
     final matches = await _sessionNameMatches(trimmed);
     SessionMetadata? metadata;
     if (matches.length > 1 &&
         [
               for (final m in matches)
-                if (m.cwd == _env.cwd) m,
+                if (m.cwd == env.cwd) m,
             ].length !=
             1) {
       // Ambiguous: several in this folder or none in it — ask which one
@@ -61,7 +102,7 @@ extension AgentCliSessionCommands on AgentCli {
       metadata = _resolveSessionNameMatch(matches);
       if (matches.length > 1 && metadata != null) {
         io.writeln(
-          _style.dim(
+          style.dim(
             "note: ${matches.length} sessions named '$trimmed' — opened "
             'this folder\'s (${metadata.id})',
           ),
@@ -74,17 +115,17 @@ extension AgentCliSessionCommands on AgentCli {
     }
     // gh-1241: close the outgoing session's usage segment before the
     // switch. NO deleteSessionIfEmpty() here: the switch's own cleanup ran
-    // at the top of _switchSession (BEFORE _subagentManager.reset()) —
+    // at the top of _switchSession (BEFORE subagentManager.reset()) —
     // this create path runs AFTER the reset, when the registry handles are
     // already gone, so a session holding only a persisted subagent_registry
     // record would wrongly count as "empty" and be trashed (#332 data
     // loss). The fresh session's marker lands lazily at its first drive.
     await flushUsageLedger();
-    _agent.reset();
-    _checkpoints.clear();
-    _ttsr?.reset();
-    final previousSession = _session;
-    _session = await createSession(name: trimmed);
+    agent.reset();
+    checkpoints.clear();
+    ttsr?.reset();
+    final previousSession = session;
+    session = await createSession(name: trimmed);
     notifyPluginSessionReady();
     syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
@@ -95,7 +136,7 @@ extension AgentCliSessionCommands on AgentCli {
     // the previous session, never an unleased drive.
     await reclaimAfterSwitch(previousSession);
     await printViewerBannerIfAny();
-    _persistedCount = 0;
+    persistedCount = 0;
     io.writeln("created session '$trimmed'");
   }
 
@@ -131,36 +172,36 @@ extension AgentCliSessionCommands on AgentCli {
     // gh-1241: close the outgoing session's usage segment before the
     // switch (after the empty-cleanup: a deleted session folds nothing).
     await flushUsageLedger();
-    _subagentManager.reset();
+    subagentManager.reset();
     // The status meter belongs to the session: tok/cost/turn must not carry
     // the previous session's totals into the new one.
-    _usage.reset();
-    _meter.reset();
-    _agent.reset();
-    _checkpoints.clear();
-    _ttsr?.reset();
-    // gh-1425 review (stale-abort boot-cap skip): _runAbortRequested is
+    usage.reset();
+    meter.reset();
+    agent.reset();
+    checkpoints.clear();
+    ttsr?.reset();
+    // gh-1425 review (stale-abort boot-cap skip): runAbortRequested is
     // CLI-lifetime state — without this clear, an abort of the PREVIOUS
-    // session's run survives the switch and `_capResumedContext` (which
+    // session's run survives the switch and `capResumedContext` (which
     // treats the flag as "a run is being aborted right now") skips the
     // boot cap, so a resumed over-window session idles above 100% until
     // the first prompt resets the flag. An abort of the previous run has
     // no meaning for the session being booted — clear it with the other
     // per-session resets (the next prompt's own reset at
     // `beginUserPrompt` is untouched).
-    _runAbortRequested = false;
-    final cwdChanged = _env.cwd != metadata.cwd;
-    _env.cwd = metadata.cwd;
-    _modes = builtInAgentModes(_env.cwd, overrides: config.promptOverrides);
-    _currentMode = _modes[_currentMode.name] ?? _modes['code']!;
+    runAbortRequested = false;
+    final cwdChanged = env.cwd != metadata.cwd;
+    env.cwd = metadata.cwd;
+    modes = builtInAgentModes(env.cwd, overrides: config.promptOverrides);
+    currentMode = modes[currentMode.name] ?? modes['code']!;
     // Reload skills/project context for the new cwd so the system prompt
     // matches the session's project. gh-1734: a same-cwd switch keeps the
     // already-live prompt — config/providers/MCP/plugins/prompt are all
     // still in place, and re-scanning skills plus re-reading the project
     // tree for the SAME project re-pays the boot for nothing.
     if (cwdChanged) await loadAgentContext();
-    final previousSession = _session;
-    _session = await _loadSession(metadata);
+    final previousSession = session;
+    session = await loadSession(metadata);
     notifyPluginSessionReady();
     syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
@@ -174,14 +215,14 @@ extension AgentCliSessionCommands on AgentCli {
     // gh-1241: NO eager marker — a switch that never drives must leave the
     // resumed chain byte-untouched; the segment opens lazily at the first
     // drive ([runPrompt]).
-    // Now that `_session` is assigned, the registry source can read the
+    // Now that `session` is assigned, the registry source can read the
     // resumed session's `subagent_registry` records. Awaited (issue #332):
     // zombie rows settle before the next prompt can spawn children, and no
     // same-id spawn can race the load.
-    await _subagentManager.rehydrate();
+    await subagentManager.rehydrate();
     switchStage('rehydrate');
-    io.writeln("switched to session '$label' [${_pathBasename(metadata.cwd)}]");
-    replayRestoredHistory(_agent.state.messages, label);
+    io.writeln("switched to session '$label' [${pathBasename(metadata.cwd)}]");
+    replayRestoredHistory(agent.state.messages, label);
     switchStage('replay');
     logDiagnostic(
       'boot_stage switch-done ms=${switchSw.elapsedMilliseconds} '
@@ -198,26 +239,26 @@ extension AgentCliSessionCommands on AgentCli {
   void replayRestoredHistory(List<Message> messages, String label) {
     // Restore the composer's ↑ history from the session's user messages so
     // recall — not viewport scrolling — answers ↑ right after a resume.
-    _tuiController?.setInputHistory(restoredInputHistory(messages));
+    tuiController?.setInputHistory(restoredInputHistory(messages));
     if (messages.isEmpty) return;
     // Below the TUI history cap (2000 lines) so the replay never trims its
     // own head in TUI mode.
     final width = io.columns > 0 ? io.columns : 80;
     final (entries, firstIndex) = buildReplayEntries(
       messages,
-      tui: _useTui,
+      tui: useTui,
       width: width,
-      dim: _style.dim,
-      cwd: _env.cwd,
+      dim: style.dim,
+      cwd: env.cwd,
       home: config.homeDir,
     );
     final count = firstIndex > 0
         ? 'last ${messages.length - firstIndex} of ${messages.length}'
         : '${messages.length}';
-    io.writeln(_style.dim('─── restored session: $label ($count messages)'));
-    if (_useTui) {
-      final notice = _resumeTailNotice;
-      if (notice != null) io.writeln(_style.dim(notice));
+    io.writeln(style.dim('─── restored session: $label ($count messages)'));
+    if (useTui) {
+      final notice = resumeTailNotice;
+      if (notice != null) io.writeln(style.dim(notice));
     }
     for (final entry in entries) {
       for (final line in entry) {
@@ -228,24 +269,24 @@ extension AgentCliSessionCommands on AgentCli {
     // glass row on resume, and the resumed window anchors at the
     // transcript region — the spare row is tail parity (issue #446
     // wave-14).
-    if (!_useTui) io.writeln(_style.dim('─' * 20));
+    if (!useTui) io.writeln(style.dim('─' * 20));
   }
 
   /// `/resume`: switches to the most recently created session across every
   /// workspace (the repo lists sessions newest-first).
   @internal
   Future<void> resumeLastSession() async {
-    final sessions = await _repo.list();
+    final sessions = await repo.list();
     if (sessions.isEmpty) {
       io.writeln('no sessions');
       return;
     }
     final latest = sessions.first;
-    final current = await _session?.getMetadata();
+    final current = await this.session?.getMetadata();
     // gh-1555 W1 (d3): only the name is read before the switch — open
     // windowed so an over-the-backstop ledger still /resumes (the full
     // open refuses); resolveSessionName pages back for a far name record.
-    final session = await _repo.open(latest, windowed: true);
+    final session = await repo.open(latest, windowed: true);
     final label = await session.resolveSessionName() ?? latest.id;
     if (current?.path == latest.path) {
       io.writeln("already on the latest session '$label'");
@@ -257,7 +298,7 @@ extension AgentCliSessionCommands on AgentCli {
   @internal
   Future<void> renameSession(String name) async {
     final trimmed = name.trim();
-    final session = _session;
+    final session = this.session;
     if (session == null) {
       io.writeln('no active session');
       return;
@@ -272,8 +313,8 @@ extension AgentCliSessionCommands on AgentCli {
     // current folder's sessions lead the list (issue #83). Children render
     // nested under their parent (issue #198).
     final sessions = sortSessionsCurrentFolderFirst(
-      await _repo.list(),
-      _env.cwd,
+      await repo.list(),
+      env.cwd,
     );
     if (sessions.isEmpty) {
       io.writeln('no sessions');
@@ -284,15 +325,15 @@ extension AgentCliSessionCommands on AgentCli {
       buildSessionListRows(
         sessions: sessions,
         flat: false,
-        names: await sessionDisplayNames(_repo, sessions),
-        currentSessionPath: (await _session?.getMetadata())?.path,
+        names: await sessionDisplayNames(repo, sessions),
+        currentSessionPath: (await session?.getMetadata())?.path,
       ),
-      dim: _style.dim,
+      dim: style.dim,
     )) {
       io.writeln(line);
     }
     io.writeln(
-      _style.dim('switch: /session <name> · rename: /rename-session <name>'),
+      style.dim('switch: /session <name> · rename: /rename-session <name>'),
     );
     // gh-1746 Visibility: the usage footer, only when the user configured
     // a retention cap (REG-1: the cap-free listing stays byte-identical).
@@ -300,11 +341,11 @@ extension AgentCliSessionCommands on AgentCli {
     if (sessionsRetention != null && sessionsRetention.hasCap) {
       try {
         final usage = await SessionRetentionSweeper(
-          fs: _env,
+          fs: env,
           sessionsRoot: config.sessionRoot,
         ).usage();
         final footer = sessionUsageFooterLine(usage, sessionsRetention);
-        if (footer != null) io.writeln(_style.dim(footer));
+        if (footer != null) io.writeln(style.dim(footer));
       } on Object {
         // Best-effort chrome: a failed walk never fails the listing.
       }
@@ -323,12 +364,12 @@ extension AgentCliSessionCommands on AgentCli {
     // gh-1241: close the outgoing session's usage segment (after the
     // empty-cleanup: a deleted session folds nothing).
     await flushUsageLedger();
-    _subagentManager.reset();
-    _agent.reset();
-    _checkpoints.clear();
-    _ttsr?.reset();
-    final previousSession = _session;
-    _session = await createSession(name: trimmed);
+    subagentManager.reset();
+    agent.reset();
+    checkpoints.clear();
+    ttsr?.reset();
+    final previousSession = session;
+    session = await createSession(name: trimmed);
     notifyPluginSessionReady();
     syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
@@ -341,7 +382,7 @@ extension AgentCliSessionCommands on AgentCli {
     await printViewerBannerIfAny();
     // gh-1241: NO eager marker — the fresh session's segment opens lazily
     // at its first drive ([runPrompt]), keeping an idle boot byte-silent.
-    _persistedCount = 0;
+    persistedCount = 0;
     io.writeln("created session '$trimmed'");
   }
 
@@ -349,7 +390,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// the session list.
   @internal
   Future<void> sessionsSlash(String rest) async {
-    if (rest.isEmpty && _useTui && _tuiController != null) {
+    if (rest.isEmpty && useTui && tuiController != null) {
       await openSessionsPicker();
     } else {
       await _listSessions();
@@ -374,7 +415,7 @@ extension AgentCliSessionCommands on AgentCli {
   Future<void> handleSessionCommand(String rest) async {
     final trimmed = rest.trim();
     if (trimmed.isEmpty) {
-      final session = _session;
+      final session = this.session;
       if (session == null) {
         io.writeln('no active session');
         return;
@@ -382,7 +423,7 @@ extension AgentCliSessionCommands on AgentCli {
       final metadata = await session.getMetadata();
       final name = await session.getSessionName();
       io.writeln('session: ${name ?? '(unnamed)'}  ${metadata.path}');
-      io.writeln(_style.dim('rename: /rename-session <name>'));
+      io.writeln(style.dim('rename: /rename-session <name>'));
       return;
     }
     // Detached (see _switchSessionGated): the ambiguity picker's answer
@@ -398,20 +439,20 @@ extension AgentCliSessionCommands on AgentCli {
   /// detached too). The gate buffers input for the switch's lifetime; a
   /// second `/session` while one runs is ignored.
   Future<void> _switchSessionGated(String trimmed) {
-    if (_providerFlowActive) return Future<void>.value();
-    _providerFlowActive = true;
+    if (providerFlowActive) return Future<void>.value();
+    providerFlowActive = true;
     return _switchSession(trimmed).whenComplete(() {
-      _providerFlowActive = false;
+      providerFlowActive = false;
       // Lines typed DURING the switch are real input, not flow junk —
       // redispatch them after the switch (in order), never drop them:
       // `/session new` + a prompt typed right after used to lose the
       // prompt to the flow-junk clear.
-      final buffered = List<String>.of(_promptLineBuffer);
-      _promptLineBuffer.clear();
+      final buffered = List<String>.of(promptLineBuffer);
+      promptLineBuffer.clear();
       // The switch runs outside the dispatch's prompt lifecycle: redraw
       // the idle prompt so the status meter (zeroed by the switch) shows
       // in the transcript like it did when the switch was awaited inline.
-      if (!_exited && !isBusy) writeIdlePrompt();
+      if (!exited && !isBusy) writeIdlePrompt();
       for (final line in buffered) {
         if (line.isNotEmpty) unawaited(dispatchInput(line, line, const []));
       }
@@ -419,17 +460,20 @@ extension AgentCliSessionCommands on AgentCli {
   }
 
   /// Whether nothing was ever said in the session and nothing owns it.
-  bool _sessionIsEmpty() =>
+  @internal
+  bool sessionIsEmpty() =>
       _sessionHasNoContent &&
-      _subagentManager.handles.isEmpty &&
-      _session != null;
+      subagentManager.handles.isEmpty &&
+      session != null;
 
   /// No live messages and no records persisted to disk.
   bool get _sessionHasNoContent =>
-      _agent.state.messages.isEmpty && _persistedCount == 0;
+      agent.state.messages.isEmpty && persistedCount == 0;
 
-  Future<void> _deleteEmptySessionFile() async {
-    final session = _session;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> deleteEmptySessionFile() async {
+    final session = this.session;
     if (session == null) return;
     try {
       final metadata = await session.getMetadata();
@@ -441,14 +485,14 @@ extension AgentCliSessionCommands on AgentCli {
       // untouched one is deleted on switch/exit, name binding released
       // with the file (pinned by the agent_cli switch/exit suites).
       // Best-effort probe: a failed read keeps the file.
-      final repo = _repo;
+      final repo = this.repo;
       if (repo is JsonlSessionRepo &&
-          !_sessionIsHomegrown &&
+          !sessionIsHomegrown &&
           await repo.sessionNameQuick(metadata) != null) {
         return;
       }
-      await _repo.delete(metadata, actor: 'cli:empty-cleanup');
-      _session = null;
+      await repo.delete(metadata, actor: 'cli:empty-cleanup');
+      this.session = null;
       // The session scope is gone — drop it from the resolution.
       unawaited(AgentCliTools(this).rebuildToolAvailability());
     } on Object {
@@ -492,8 +536,8 @@ extension AgentCliSessionCommands on AgentCli {
           // Interactive prompting is impossible this early (the input pump
           // starts after init): auto-resolve and let the TUI offer the
           // scoped picker after boot; line mode gets the printed hint.
-          _startupAmbiguousSessions = all;
-          _startupAmbiguousName = name;
+          startupAmbiguousSessions = all;
+          startupAmbiguousName = name;
         },
       );
     } else if (config.resume) {
@@ -502,7 +546,7 @@ extension AgentCliSessionCommands on AgentCli {
       // exempts the exact session this process is about to open.
       metadata = await _latestFolderSession();
     }
-    await _retentionBootCheck(currentSessionId: metadata?.id);
+    await retentionBootCheck(currentSessionId: metadata?.id);
     // gh-1660 boot hygiene: crashed/killed runs leave header-only session
     // files behind (the clean-exit `deleteSessionIfEmpty` never ran for
     // them). Fire-and-forget, best-effort — never delays the first turn.
@@ -514,21 +558,21 @@ extension AgentCliSessionCommands on AgentCli {
       if (metadata != null) {
         if (matches.length > 1) {
           io.writeln(
-            _style.dim(
+            style.dim(
               "note: ${matches.length} sessions named '$name' — opened "
               '${metadata.id} (${metadata.cwd}); pick another with '
               '/sessions or restart with fa --session <id>',
             ),
           );
         }
-        return _loadSession(metadata);
+        return loadSession(metadata);
       }
       return createSession(name: name);
     }
-    if (metadata != null) return _loadSession(metadata);
+    if (metadata != null) return loadSession(metadata);
     if (config.resume) {
       io.writeln(
-        _style.dim('no sessions to resume in this folder — starting a new one'),
+        style.dim('no sessions to resume in this folder — starting a new one'),
       );
     }
     return createSession();
@@ -538,7 +582,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// `list(cwd:)` filters to one directory and stays newest-activity
   /// first, so the first row is the last folder session.
   Future<SessionMetadata?> _latestFolderSession() async {
-    final sessions = await _repo.list(cwd: _env.cwd);
+    final sessions = await repo.list(cwd: env.cwd);
     return sessions.isEmpty ? null : sessions.first;
   }
 
@@ -551,7 +595,7 @@ extension AgentCliSessionCommands on AgentCli {
   static const _headerOnlySweepGrace = Duration(minutes: 10);
 
   Future<void> _sweepHeaderOnlySessions({String? exemptSessionId}) async {
-    final repo = _repo;
+    final repo = this.repo;
     if (repo is! JsonlSessionRepo) return;
     try {
       await repo.cleanupEmptySessions(
@@ -574,12 +618,13 @@ extension AgentCliSessionCommands on AgentCli {
   /// resume target this boot resolved BEFORE sweeping — the one session
   /// the sweep must never eat (its presence row registers only after the
   /// load).
-  Future<void> _retentionBootCheck({String? currentSessionId}) async {
+  @internal
+  Future<void> retentionBootCheck({String? currentSessionId}) async {
     final sessions = config.sessionsRetention;
     if (sessions == null) return;
     try {
       final report = await SessionRetentionSweeper(
-        fs: _env,
+        fs: env,
         sessionsRoot: config.sessionRoot,
         retention: sessions.retention,
         presenceStore: config.presenceStore,
@@ -592,7 +637,7 @@ extension AgentCliSessionCommands on AgentCli {
       for (final line in lines) {
         logDiagnostic('[retention] $line');
       }
-      _retentionBootLines = List.unmodifiable(lines);
+      retentionBootLines = List.unmodifiable(lines);
     } on Object catch (error) {
       logDiagnostic('[retention] boot check failed: $error');
     }
@@ -600,30 +645,30 @@ extension AgentCliSessionCommands on AgentCli {
 
   @internal
   Future<Session> createSession({String? name}) async {
-    // The wake gate (see [_sessionLoadsInFlight]) — same contract as
-    // [_loadSession]: creation resets agent state too.
-    _sessionLoadsInFlight++;
+    // The wake gate (see [sessionLoadsInFlight]) — same contract as
+    // [loadSession]: creation resets agent state too.
+    sessionLoadsInFlight++;
     try {
       final session = await _createSessionInner(name: name);
       // This process minted the session: the gh-1660 litter contract
       // (delete on untouched switch/exit) applies to it, named or not —
       // #2320 keeps only sessions the process FOUND.
-      _sessionIsHomegrown = true;
+      sessionIsHomegrown = true;
       return session;
     } finally {
-      _sessionLoadsInFlight--;
+      sessionLoadsInFlight--;
     }
   }
 
   Future<Session> _createSessionInner({String? name}) async {
     try {
-      final session = await _repo.create(
+      final session = await repo.create(
         JsonlSessionCreateOptions(
-          cwd: _env.cwd,
+          cwd: env.cwd,
           // `agent: cli` marks the owning process — the Fa app's live badge
           // and attach view key off presence, but the metadata tells
           // sessions apart in listings (the app writes 'fa').
-          metadata: {'agent': 'cli', 'model': _agent.state.model.id},
+          metadata: {'agent': 'cli', 'model': agent.state.model.id},
         ),
       );
       if (name != null && name.isNotEmpty) {
@@ -631,35 +676,35 @@ extension AgentCliSessionCommands on AgentCli {
       }
       return session;
     } on SessionException catch (error) {
-      final fallbackRoot = '${config.homeDir ?? _env.cwd}/.fah/sessions';
+      final fallbackRoot = '${config.homeDir ?? env.cwd}/.fah/sessions';
       if (config.sessionRoot != fallbackRoot) {
         try {
           final fallbackRepo = JsonlSessionRepo(
-            fs: _env,
+            fs: env,
             sessionsRoot: fallbackRoot,
             // Issue #522: the gate needs live heartbeats on any root the
             // process writes sessions into — the fallback root included.
             presenceStore: FileSessionPresenceStore(
-              env: _env,
+              env: env,
               root: fallbackRoot,
             ),
             processId: config.processId,
           );
           final session = await fallbackRepo.create(
             JsonlSessionCreateOptions(
-              cwd: _env.cwd,
-              metadata: {'agent': 'cli', 'model': _agent.state.model.id},
+              cwd: env.cwd,
+              metadata: {'agent': 'cli', 'model': agent.state.model.id},
             ),
           );
-          _repo = fallbackRepo;
+          repo = fallbackRepo;
           // Storage moved — the mailboxes move with it. Without this the
           // fabric keeps pointing at the failed root: presence/register
           // throws, and an attached app's messages land where this process
           // never looks (the silent-dead-attach bug).
-          _fileFabric.swap(
+          fileFabric.swap(
             FileMessagingRepository(
-              env: _env,
-              root: '$fallbackRoot/${encodeSessionCwd(_env.cwd)}/messages',
+              env: env,
+              root: '$fallbackRoot/${encodeSessionCwd(env.cwd)}/messages',
               decodeSessionCwd: decodeSessionCwd,
               homeDir: config.homeDir,
             ),
@@ -697,18 +742,18 @@ extension AgentCliSessionCommands on AgentCli {
   /// #369).
   Future<List<SessionMetadata>> _sessionNameMatches(String name) async {
     final wanted = name.trim();
-    final sessions = await _repo.list();
+    final sessions = await this.repo.list();
     for (final metadata in sessions) {
       if (metadata.id == wanted) return [metadata];
     }
-    final repo = _repo;
+    final repo = this.repo;
     if (repo is! JsonlSessionRepo) {
       // Foreign repo implementation: no batch API — bounded windowed
       // scan per session (gh-1555 d4: never a full open per session, so
       // MANY over-the-backstop sessions scan in bounded memory).
       final matches = <SessionMetadata>[];
       for (final metadata in sessions) {
-        final session = await _repo.open(metadata, windowed: true);
+        final session = await repo.open(metadata, windowed: true);
         final sessionName = await session.resolveSessionName();
         if (sessionName != null && sessionName.trim() == wanted) {
           matches.add(metadata);
@@ -744,7 +789,7 @@ extension AgentCliSessionCommands on AgentCli {
     if (matches.length == 1) return matches.single;
     final local = [
       for (final m in matches)
-        if (m.cwd == _env.cwd) m,
+        if (m.cwd == env.cwd) m,
     ];
     if (local.length == 1) return local.single;
     onAmbiguous?.call(matches);
@@ -761,32 +806,34 @@ extension AgentCliSessionCommands on AgentCli {
   /// the same-named matches. The current session stays the auto-resolved
   /// one; picking another switches, Esc keeps it.
   Future<void> offerStartupSessionChoice() async {
-    final matches = _startupAmbiguousSessions;
-    final name = _startupAmbiguousName;
-    _startupAmbiguousSessions = null;
-    _startupAmbiguousName = null;
+    final matches = startupAmbiguousSessions;
+    final name = startupAmbiguousName;
+    startupAmbiguousSessions = null;
+    startupAmbiguousName = null;
     if (matches == null || name == null) return;
-    _lastSessionRows = await _sessionPickerRows(matches);
-    _tuiController?.openPicker(
+    lastSessionRows = await sessionPickerRows(matches);
+    tuiController?.openPicker(
       'sessions',
       "Several sessions named '$name' — which one?",
       sessionPickerItems(
-        _lastSessionRows!,
-        flat: _sessionPickerFlat,
+        lastSessionRows!,
+        flat: sessionPickerFlat,
         toggle: false,
       ),
     );
   }
 
-  Future<Session> _loadSession(SessionMetadata metadata) async {
-    // The wake gate (see [_sessionLoadsInFlight]): no inbox/scheduled
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<Session> loadSession(SessionMetadata metadata) async {
+    // The wake gate (see [sessionLoadsInFlight]): no inbox/scheduled
     // wake may start a run while this load walks — the half-loaded agent
     // cannot survive an over-window guard (the goal_builder incident).
-    _sessionLoadsInFlight++;
+    sessionLoadsInFlight++;
     try {
       return await _loadSessionInner(metadata);
     } finally {
-      _sessionLoadsInFlight--;
+      sessionLoadsInFlight--;
     }
   }
 
@@ -798,7 +845,7 @@ extension AgentCliSessionCommands on AgentCli {
     SessionMetadata metadata,
   ) async {
     try {
-      final info = await _env.fileInfo(metadata.path);
+      final info = await env.fileInfo(metadata.path);
       final file = info.valueOrNull;
       if (file == null || file.kind != FileKind.file) return null;
       return (sizeBytes: file.size, mtimeMs: file.mtimeMs);
@@ -841,7 +888,7 @@ extension AgentCliSessionCommands on AgentCli {
     SessionRepairReport report;
     try {
       report = await repairSessionLedgers(
-        _env,
+        env,
         metadata.path,
         dropTypes: const {},
       );
@@ -865,7 +912,7 @@ extension AgentCliSessionCommands on AgentCli {
         '($ledgerParts), reclaimed $reclaimed bytes '
         '(${report.bytesBefore} → ${report.bytesAfter}); '
         'original at ${report.backupPath}';
-    io.writeln(_style.dim(line));
+    io.writeln(style.dim(line));
     logDiagnostic('[vacuum] $line');
   }
 
@@ -884,7 +931,7 @@ extension AgentCliSessionCommands on AgentCli {
         fpAfter != null &&
         fpBefore.sizeBytes == fpAfter.sizeBytes &&
         fpBefore.mtimeMs == fpAfter.mtimeMs) {
-      _resumedContextCache.remember(
+      resumedContextCache.remember(
         metadata.path,
         sizeBytes: fpAfter.sizeBytes,
         mtimeMs: fpAfter.mtimeMs,
@@ -1043,8 +1090,8 @@ extension AgentCliSessionCommands on AgentCli {
       ))
         if (entry is MessageRecord) entry.message,
     ],
-    systemPrompt: _agent.state.systemPrompt,
-    tools: _agent.state.tools,
+    systemPrompt: agent.state.systemPrompt,
+    tools: agent.state.tools,
   );
 
   /// The OLDEST usage-bearing assistant reply on the [branch].
@@ -1062,7 +1109,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// the transcript (fa.log) and on screen; the TUI re-prints it with the
   /// restored-session replay (the boot load runs before the alternate
   /// screen). A whole-session projection prints nothing.
-  /// Sets [_resumeTailNotice] — the R3 line of a session whose loaded
+  /// Sets [resumeTailNotice] — the R3 line of a session whose loaded
   /// projection is a tail; the TUI replay re-prints it.
   void _reportResumeTail(
     Session session,
@@ -1082,9 +1129,9 @@ extension AgentCliSessionCommands on AgentCli {
     // agent still held no messages: ≈15,732 against a real 18,228).
     final tokens = estimateRequestTokens(
       resetLoadedUsageAnchors(messages),
-      systemPrompt: _agent.state.systemPrompt,
-      tools: _agent.state.tools,
-      calibration: _agent.state.overheadCalibration,
+      systemPrompt: agent.state.systemPrompt,
+      tools: agent.state.tools,
+      calibration: agent.state.overheadCalibration,
     );
     final how = report.droppedByBudget > 0
         ? '${report.droppedByBudget} older record(s) left on disk — '
@@ -1095,24 +1142,24 @@ extension AgentCliSessionCommands on AgentCli {
         '[resume] loaded the last ${messages.length} message(s) of the '
         'session ($how; ≈$tokens tokens, $provenance)${_resumeSummaryNote(session, messages, seqs)}';
     logDiagnostic('resume tail sid=${session.cachedId} $line');
-    if (!_useTui) io.writeln(_style.dim(line));
-    _resumeTailNotice = line;
+    if (!useTui) io.writeln(style.dim(line));
+    resumeTailNotice = line;
   }
 
   Future<Session> _loadSessionInner(SessionMetadata metadata) async {
-    _resumeTailNotice = null;
+    resumeTailNotice = null;
     final bootSw = Stopwatch()..start();
     // A loaded session was minted by another run (or an earlier flow):
-    // #2320's keep-guard applies to it (see [_deleteEmptySessionFile]).
-    _sessionIsHomegrown = false;
+    // #2320's keep-guard applies to it (see [deleteEmptySessionFile]).
+    sessionIsHomegrown = false;
     // gh-968 parity: the budget must price the prompt the FIRST REQUEST
     // will carry. The messaging section joins at mailbox-prefix sync,
     // which runs after this walk in boot order — project the prefix
     // here so a resume cannot materialize one section more than the
     // live loop carried before exit (issue #1151: builtin-skills
     // metadata exhausted the record-bucket slack this race left).
-    if (_subagentManager.messaging != null && metadata.id.isNotEmpty) {
-      _assignMailboxPrefix(metadata.id);
+    if (subagentManager.messaging != null && metadata.id.isNotEmpty) {
+      assignMailboxPrefix(metadata.id);
     }
     void stage(String name) => logDiagnostic(
       'boot_stage $name ms=${bootSw.elapsedMilliseconds} sid=${metadata.id}',
@@ -1137,13 +1184,13 @@ extension AgentCliSessionCommands on AgentCli {
     // so it rides the cache key as the build variant (gh-1734).
     // gh-241 follow-up #5 (F3/R1-R2 — owner live test, round 2): the
     // budget is a MEASUREMENT or it is nothing (see [_resumeWalkPlan]).
-    final session = await _repo.open(metadata, windowed: true);
+    final session = await repo.open(metadata, windowed: true);
     stage('open');
     // `config.initialOverheadCalibration` is the test seam: a fixture
     // declares its session measured (the reset of a session switch
     // wipes the agent's copy).
-    final residentCalibration = _agent.state.overheadCalibration.measured
-        ? _agent.state.overheadCalibration
+    final residentCalibration = agent.state.overheadCalibration.measured
+        ? agent.state.overheadCalibration
         : (await _residentTailCalibration(session) ??
               config.initialOverheadCalibration);
     final plan = _resumeWalkPlan(residentCalibration);
@@ -1152,7 +1199,7 @@ extension AgentCliSessionCommands on AgentCli {
     // build variant (gh-1734): two budgets legitimately build two slices.
     final cachedContext = fpBefore == null
         ? null
-        : _resumedContextCache.match(
+        : resumedContextCache.match(
             metadata.path,
             sizeBytes: fpBefore.sizeBytes,
             mtimeMs: fpBefore.mtimeMs,
@@ -1181,8 +1228,8 @@ extension AgentCliSessionCommands on AgentCli {
       );
     }
     if (residentCalibration != null &&
-        !_agent.state.overheadCalibration.measured) {
-      _agent.state.overheadCalibration = residentCalibration;
+        !agent.state.overheadCalibration.measured) {
+      agent.state.overheadCalibration = residentCalibration;
     }
     _adoptResumedContext(session, context);
     await _seedOrphanReportLatch(metadata);
@@ -1216,17 +1263,17 @@ extension AgentCliSessionCommands on AgentCli {
     // provider/model binding, not the launch default — otherwise every
     // boot of a non-default-provider session bills (or 401s against) the
     // wrong endpoint before the restore lands.
-    await _capResumedContext(session);
+    await capResumedContext(session);
     return session;
   }
 
   /// Issue #1882 AC3: no silent GB-scale operations — a resume over a
   /// heavy session file says so (exact size + the hygiene escapes).
   Future<void> _reportHeavySessionScan(SessionMetadata metadata) async {
-    final heavyScan = await sessionSizeIfHeavy(_env, metadata.path);
+    final heavyScan = await sessionSizeIfHeavy(env, metadata.path);
     if (heavyScan == null) return;
     for (final line in heavyScanGuardLines(heavyScan, metadata.path)) {
-      io.writeln(_style.dim(line));
+      io.writeln(style.dim(line));
     }
     logDiagnostic('[heavy-scan] resume over $heavyScan bytes');
   }
@@ -1265,14 +1312,14 @@ extension AgentCliSessionCommands on AgentCli {
         : resumeParityBudget(
             effectiveContextWindow: cliEffectiveContextWindow,
             reserveTokens: effectiveCompactionSettings.reserveTokens,
-            systemPrompt: _agent.state.systemPrompt,
-            tools: _agent.state.tools,
+            systemPrompt: agent.state.systemPrompt,
+            tools: agent.state.tools,
             overheadCalibration: residentCalibration,
           );
     final calibratedOverhead = residentCalibration?.apply(
       estimateRequestOverheadTokens(
-        _agent.state.systemPrompt,
-        _agent.state.tools,
+        agent.state.systemPrompt,
+        agent.state.tools,
       ),
     );
     final parityFloored =
@@ -1511,17 +1558,17 @@ extension AgentCliSessionCommands on AgentCli {
       built = paged;
     }
     if (residentCalibration != null) {
-      if (!_agent.state.overheadCalibration.measured) {
-        _agent.state.overheadCalibration = residentCalibration;
+      if (!agent.state.overheadCalibration.measured) {
+        agent.state.overheadCalibration = residentCalibration;
       }
     } else {
       final surfaced = deriveOverheadCalibration(
         built.messages,
-        systemPrompt: _agent.state.systemPrompt,
-        tools: _agent.state.tools,
+        systemPrompt: agent.state.systemPrompt,
+        tools: agent.state.tools,
       );
       if (surfaced != null) {
-        _agent.state.overheadCalibration = surfaced;
+        agent.state.overheadCalibration = surfaced;
         built = await _trimToSurfacedBudget(session, surfaced, built);
       }
     }
@@ -1541,14 +1588,14 @@ extension AgentCliSessionCommands on AgentCli {
     final calibratedBudget = resumeParityBudget(
       effectiveContextWindow: cliEffectiveContextWindow,
       reserveTokens: effectiveCompactionSettings.reserveTokens,
-      systemPrompt: _agent.state.systemPrompt,
-      tools: _agent.state.tools,
+      systemPrompt: agent.state.systemPrompt,
+      tools: agent.state.tools,
       overheadCalibration: surfaced,
     );
     final loadedTokens = estimateRequestTokens(
       built.messages,
-      systemPrompt: _agent.state.systemPrompt,
-      tools: _agent.state.tools,
+      systemPrompt: agent.state.systemPrompt,
+      tools: agent.state.tools,
       calibration: surfaced,
     );
     if (loadedTokens <= calibratedBudget) return built;
@@ -1578,14 +1625,14 @@ extension AgentCliSessionCommands on AgentCli {
     // Loaded usage anchors are generation-time: post-compaction they
     // phantom-report the pre-compaction size (183k on a 27k branch) and
     // fire a no-op compaction on every resume. Re-anchor at chars/4.
-    _agent.state.messages = resetLoadedUsageAnchors(messages);
+    agent.state.messages = resetLoadedUsageAnchors(messages);
     // GOAL #2394: the tag epoch of the resumed transcript (tags appear on
     // the FIRST request after a pre-2.1 session resumes — no migration).
-    _agent.state.recordSeqs = context.recordSeqs;
+    agent.state.recordSeqs = context.recordSeqs;
     // GOAL #2394 (AC2): S0 described the PREVIOUS session's transcript —
     // a merged hand-over must never read it against this one.
-    _agent.invalidateRequestSnapshot('session resumed');
-    _persistedCount = messages.length;
+    agent.invalidateRequestSnapshot('session resumed');
+    persistedCount = messages.length;
   }
 
   /// gh-1449 AC6: seed the one-shot orphan-report latch from the persisted
@@ -1604,12 +1651,12 @@ extension AgentCliSessionCommands on AgentCli {
   /// so the latch must be strictly per-session.
   Future<void> _seedOrphanReportLatch(SessionMetadata metadata) async {
     try {
-      final repo = _repo;
+      final repo = this.repo;
       if (repo is JsonlSessionRepo) {
         final reports = await repo.readCustomRecordsOfType(metadata, {
           orphanReportRecordType,
         }, lastSegmentOnly: true);
-        _agent.reportedOrphanKeys
+        agent.reportedOrphanKeys
           ..clear()
           ..addAll(orphanReportKeysFromRecords(reports));
       }
@@ -1623,10 +1670,10 @@ extension AgentCliSessionCommands on AgentCli {
   /// bash/read/edit must operate in the session's directory, not the launch
   /// directory.
   Future<void> _restoreSessionFolder(SessionMetadata metadata) async {
-    if (_env.cwd == metadata.cwd) return;
-    _env.cwd = metadata.cwd;
-    _modes = builtInAgentModes(_env.cwd, overrides: config.promptOverrides);
-    _currentMode = _modes[_currentMode.name] ?? _modes['code']!;
+    if (env.cwd == metadata.cwd) return;
+    env.cwd = metadata.cwd;
+    modes = builtInAgentModes(env.cwd, overrides: config.promptOverrides);
+    currentMode = modes[currentMode.name] ?? modes['code']!;
     await loadAgentContext();
   }
 
@@ -1674,13 +1721,13 @@ extension AgentCliSessionCommands on AgentCli {
     }
     // 2. The folder state.
     final state = await loadFolderModelState(
-      _env,
+      env,
       sessionsRoot: config.sessionRoot,
-      cwd: _env.cwd,
+      cwd: env.cwd,
     );
     if (state == null) return;
     final pin = folderStateProviderEntry(state, config.customProviders);
-    if (pin.note != null) io.writeln(_style.dim('note: ${pin.note}'));
+    if (pin.note != null) io.writeln(style.dim('note: ${pin.note}'));
     await _applyRestoredModelBinding(
       session,
       providerKind: state.providerKind,
@@ -1737,18 +1784,18 @@ extension AgentCliSessionCommands on AgentCli {
       bindingResolves: _restoreBindingResolves(providerKind, modelId, baseUrl),
       persistedModelId: modelId,
       providerName: providerKind,
-      repairModelId: _agent.state.model.id,
+      repairModelId: agent.state.model.id,
     );
     if (gate.verdict != RestoreGateVerdict.restore) {
       // `repairModelId` IS the id the session repairs/keeps to (OQ3): the
       // boot-coherent model. The refuse verdict (unresolvable provider)
       // carries none — the boot model is kept there too.
-      final keptId = gate.repairModelId ?? _agent.state.model.id;
-      io.writeln(_style.dim('note: ${gate.refusal!.message}'));
+      final keptId = gate.repairModelId ?? agent.state.model.id;
+      io.writeln(style.dim('note: ${gate.refusal!.message}'));
       io.writeln(
-        _style.dim(
+        style.dim(
           '      keeping $keptId '
-          '(${_agent.state.model.provider} @ ${_agent.state.model.baseUrl})',
+          '(${agent.state.model.provider} @ ${agent.state.model.baseUrl})',
         ),
       );
       return;
@@ -1758,11 +1805,11 @@ extension AgentCliSessionCommands on AgentCli {
     // a raw name-shaped id here would throw at providerStreamFunction
     // (the crash this PR removes at boot) and persist itself back into
     // the state file via onProviderChanged (issue #772 review).
-    _activeCustomName = entry?.name;
-    _providerKind = spec.kind;
+    activeCustomName = entry?.name;
+    providerKind = spec.kind;
     final key = providerKeyFor(spec, built.baseUrl) ?? '';
-    _apiKey = key;
-    _explicitToken = false;
+    apiKey = key;
+    explicitToken = false;
     if (_restoreUsesRolesChain(entry, key)) {
       final applied = _repinRolesChain(
         resolver: config.modelRolesResolver!,
@@ -1774,17 +1821,17 @@ extension AgentCliSessionCommands on AgentCli {
       );
       if (!applied) return;
     } else {
-      _streamFunction = _catalogStreamFunction(
+      streamFunction = catalogStreamFunction(
         spec.kind,
         key,
-        // _activeCustomName was JUST assigned from entry?.name above —
+        // activeCustomName was JUST assigned from entry?.name above —
         // state it explicitly (entry bind keys the entry name).
         providerName: entry?.name ?? spec.name,
       );
-      _agent.streamFunction = _streamFunction;
+      agent.streamFunction = streamFunction;
     }
     if (key.isEmpty) {
-      io.writeln(_style.dim(_restoreKeyHint(entry, built.baseUrl)));
+      io.writeln(style.dim(_restoreKeyHint(entry, built.baseUrl)));
     } else {
       _noteKeyShadowing(entry, built.baseUrl);
     }
@@ -1799,10 +1846,10 @@ extension AgentCliSessionCommands on AgentCli {
     String? baseUrl,
     String? customProviderName,
   ) {
-    final current = _agent.state.model;
+    final current = agent.state.model;
     return current.id == modelId &&
         current.baseUrl == baseUrl &&
-        (customProviderName == null || _activeCustomName == customProviderName);
+        (customProviderName == null || activeCustomName == customProviderName);
   }
 
   /// Whether the restore re-points the stream through the roles resolver:
@@ -1811,7 +1858,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// cannot form there by design, so the restore keeps the legacy direct
   /// wiring, exactly as before gh-1000.
   bool _restoreUsesRolesChain(CustomProviderEntry? entry, String key) {
-    if (!_rolesDriven) return false;
+    if (!rolesDriven) return false;
     if (config.modelRolesResolver == null) return false;
     return !(key.isEmpty && entry?.keyName == null);
   }
@@ -1825,7 +1872,7 @@ extension AgentCliSessionCommands on AgentCli {
     final entry = config.customProviders?.find(customProviderName);
     if (entry != null) return entry;
     io.writeln(
-      _style.dim(
+      style.dim(
         'note: saved provider "$customProviderName" is no longer '
         'configured — resolved by endpoint (model kept)',
       ),
@@ -1897,9 +1944,9 @@ extension AgentCliSessionCommands on AgentCli {
       );
     } on ConfigException {
       io.writeln(
-        _style.dim(
+        style.dim(
           'note: saved model state is stale ($providerKind) — '
-          'keeping ${_agent.state.model.id}',
+          'keeping ${agent.state.model.id}',
         ),
       );
       return null;
@@ -1909,23 +1956,23 @@ extension AgentCliSessionCommands on AgentCli {
   /// Captures the CLI wiring fields the restore is about to mutate, so a
   /// FAILED roles re-pin can roll every one of them back (T3).
   _RestoreWiring _captureRestoreWiring() => (
-    customName: _activeCustomName,
-    providerKind: _providerKind,
-    apiKey: _apiKey,
-    explicitToken: _explicitToken,
-    streamFunction: _streamFunction,
+    customName: activeCustomName,
+    providerKind: providerKind,
+    apiKey: apiKey,
+    explicitToken: explicitToken,
+    streamFunction: streamFunction,
   );
 
   /// Rolls every captured wiring field back onto the CLI (and the agent's
   /// live stream) — the model that serves keeps describing itself
   /// consistently in the status bar and the transcript.
   void _rollbackRestoreWiring(_RestoreWiring previous) {
-    _activeCustomName = previous.customName;
-    _providerKind = previous.providerKind;
-    _apiKey = previous.apiKey;
-    _explicitToken = previous.explicitToken;
-    _streamFunction = previous.streamFunction;
-    _agent.streamFunction = previous.streamFunction;
+    activeCustomName = previous.customName;
+    providerKind = previous.providerKind;
+    apiKey = previous.apiKey;
+    explicitToken = previous.explicitToken;
+    streamFunction = previous.streamFunction;
+    agent.streamFunction = previous.streamFunction;
   }
 
   /// Roles mode: re-pin the default chain onto the restored provider —
@@ -1946,8 +1993,8 @@ extension AgentCliSessionCommands on AgentCli {
   }) {
     final pinnedKeyName =
         entry?.keyName ??
-        _rolesKeyNameFor(spec.name, built.baseUrl) ??
-        _scopedKeyNameForNonDefault(spec.name, built.baseUrl);
+        rolesKeyNameFor(spec.name, built.baseUrl) ??
+        scopedKeyNameForNonDefault(spec.name, built.baseUrl);
     if (pinnedKeyName != null && key.isNotEmpty) {
       resolver.addSecret(pinnedKeyName, key);
     }
@@ -1975,18 +2022,18 @@ extension AgentCliSessionCommands on AgentCli {
           project: built.codeMieProject,
         ),
       ]);
-      resolver.applyToAgent(_agent);
-      _streamFunction = _agent.streamFunction;
+      resolver.applyToAgent(agent);
+      streamFunction = agent.streamFunction;
       return true;
     } on ConfigException catch (error) {
       if (previousChain.isNotEmpty) {
         resolver.setRoleChain(defaultModelRole, previousChain);
       }
       _rollbackRestoreWiring(previous);
-      io.writeln(_style.dim('note: ${error.message}'));
+      io.writeln(style.dim('note: ${error.message}'));
       io.writeln(
-        _style.dim(
-          'keeping ${_agent.state.model.id} (${_agent.state.model.provider})'
+        style.dim(
+          'keeping ${agent.state.model.id} (${agent.state.model.provider})'
           ' — set the key, then restart this session to retry the restore',
         ),
       );
@@ -2003,13 +2050,13 @@ extension AgentCliSessionCommands on AgentCli {
     required CustomProviderEntry? entry,
   }) async {
     // The cached model list belongs to the previous provider/endpoint.
-    _modelCache = const [];
-    _modelContextWindows = const {};
-    _modelMaxTokens = const {};
-    _modelInputModalities = const {};
-    _lastModelList = null;
+    modelCache = const [];
+    modelContextWindows = const {};
+    modelMaxTokens = const {};
+    modelInputModalities = const {};
+    lastModelList = null;
     unawaited(refreshModelCache());
-    _agent.state.model = built;
+    agent.state.model = built;
     await session.appendModelChange(
       provider: built.provider,
       modelId: built.id,
@@ -2017,7 +2064,7 @@ extension AgentCliSessionCommands on AgentCli {
       customProvider: entry?.name,
     );
     io.writeln(
-      _style.dim('restored ${built.id} (${built.provider}) from this folder'),
+      style.dim('restored ${built.id} (${built.provider}) from this folder'),
     );
   }
 
@@ -2050,7 +2097,7 @@ extension AgentCliSessionCommands on AgentCli {
       config.secureKeys?.read(keyName),
     );
     if (note == null) return;
-    io.writeln(_style.dim('note: $note'));
+    io.writeln(style.dim('note: $note'));
   }
 
   /// The label for a startup-resumed session's replay header, or null when
@@ -2058,8 +2105,8 @@ extension AgentCliSessionCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<String?> resumedSessionLabel() async {
-    if (_agent.state.messages.isEmpty) return null;
-    final session = _session;
+    if (agent.state.messages.isEmpty) return null;
+    final session = this.session;
     if (session == null) return null;
     return await session.getSessionName() ?? (await session.getMetadata()).id;
   }
@@ -2069,7 +2116,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// sessions with nothing persisted yet — resuming those is pointless.
   Future<void> printSessionResumeHint() async {
     final hint = await sessionResumeHint();
-    if (hint != null) io.writeln(_style.dim(hint));
+    if (hint != null) io.writeln(style.dim(hint));
   }
 }
 

@@ -181,7 +181,7 @@ extension AgentCliPickers on AgentCli {
       );
       return;
     }
-    _lastSessionRows = await _sessionPickerRows(sessions);
+    _lastSessionRows = await sessionPickerRows(sessions);
     _tuiController?.openPicker(
       'sessions',
       'Sessions',
@@ -198,7 +198,8 @@ extension AgentCliPickers on AgentCli {
 
   /// Tree-grouped picker rows (children nested under their parent, issue
   /// #198), or the flat single-level rows while toggled.
-  Future<List<SessionListRow>> _sessionPickerRows(
+  @internal
+  Future<List<SessionListRow>> sessionPickerRows(
     List<SessionMetadata> sessions,
   ) async {
     return buildSessionListRows(
@@ -210,7 +211,8 @@ extension AgentCliPickers on AgentCli {
   }
 
   /// Last non-empty path segment, with a fallback for the filesystem root.
-  String _pathBasename(String path) {
+  @internal
+  String pathBasename(String path) {
     final parts = path.split('/').where((s) => s.isNotEmpty).toList();
     return parts.isEmpty ? path : parts.last;
   }

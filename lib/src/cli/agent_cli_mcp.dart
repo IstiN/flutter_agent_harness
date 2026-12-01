@@ -81,7 +81,7 @@ final class AgentCliMcpWiring {
 /// gate. The config is read through the (pure-Dart, web-safe) [ExecutionEnv]
 /// rather than `loadCliConfig` (which is `dart:io`-bound) so this compiles
 /// for web too.
-  @internal
+  /// Internal: shared across the agent_cli facade files.
 Future<void> reloadMcpConfig(AgentCli cli) async {
   final home = cli.config.homeDir;
   if (home == null) {

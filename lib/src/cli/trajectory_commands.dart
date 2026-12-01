@@ -1,13 +1,32 @@
 /// The `/trajectory` command family split from [AgentCli] to keep
-/// agent_cli.dart under the repo's 2800-line size gate. Same library (a
-/// `part of`), so the extension sees the class's private members.
+/// agent_cli.dart under the repo's 2800-line size gate. A facade library
+/// importing `agent_cli.dart`, so the extension reaches the class's
+/// public/@internal surface with no other change.
 ///
 /// Read-only surfaces over the active session's records: the plain-text
 /// TUI fallback (`view`), the cumulative cost table (`cost`), the live
 /// record follower (`tail`), and the full-detail record view
 /// (`inspect <n>`). Rendering lives in `trajectory_tui.dart`; this file
 /// only resolves the active session and prints.
-part of 'agent_cli.dart';
+library;
+import 'package:meta/meta.dart';
+import '../agent/agent_loop_events.dart';
+import '../agent/finalize_gate.dart';
+import '../session/session_chunk_reader.dart' show heavyScanGuardIfHeavy;
+import '../session/session_record.dart';
+import '../session/session_tree.dart';
+import '../session/windowed_session_storage.dart' show WindowedSessionStorage;
+import '../trajectory/event_projection.dart'
+    show TrajectoryHiddenRecordPreview, projectHiddenRecordPreviews;
+import '../trajectory/trajectory_blobs.dart';
+import '../trajectory/trajectory_record.dart'
+    show TrajectoryCompactedRecord, stripTrajectoryRequestDetail;
+import '../trajectory/trajectory_request_blobs.dart';
+import '../trajectory/trajectory_snapshot.dart';
+import 'trajectory_tui.dart';
+import 'tui_theme.dart';
+
+import 'agent_cli.dart';
 
 /// Implementation members of [AgentCli] for the `/trajectory` family.
 /// Internal: shared across the agent_cli facade files. (Naming only: an
@@ -69,7 +88,7 @@ extension AgentCliTrajectoryCommands on AgentCli {
   Future<List<TrajectoryHiddenRecordPreview>?> _resolveHiddenPreviews(
     TrajectoryCompactedRecord record,
   ) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return null;
     try {
       return await _resolveHiddenPreviewsIn(session, record);
@@ -100,13 +119,13 @@ extension AgentCliTrajectoryCommands on AgentCli {
   /// Follows the active session's records, one row per appended record,
   /// until interrupted (in the live REPL, Ctrl+C also exits `fa`).
   Future<void> _trajectoryTail() async {
-    final session = _session;
+    final session = this.session;
     if (session == null) {
       io.writeln('no active session');
       return;
     }
     await _warnHeavyScanOnce();
-    io.writeln(_style.dim('following session records — Ctrl+C to stop'));
+    io.writeln(style.dim('following session records — Ctrl+C to stop'));
     final tailer = TrajectoryTailer(width: _trajectoryWidth);
     final interrupted = io.interrupts.first.then((_) => true);
     var stopped = false;
@@ -138,7 +157,7 @@ extension AgentCliTrajectoryCommands on AgentCli {
 
   /// The active session's snapshot, or null after printing why not.
   Future<TrajectorySnapshot?> _trajectorySnapshot() async {
-    final session = _session;
+    final session = this.session;
     if (session == null) {
       io.writeln('no active session');
       return null;
@@ -151,12 +170,12 @@ extension AgentCliTrajectoryCommands on AgentCli {
   /// once per process (exact size + the hygiene escapes) instead of
   /// silently scanning gigabytes.
   Future<void> _warnHeavyScanOnce() async {
-    final session = _session;
-    if (session == null || _heavyScanGuardShown) return;
-    _heavyScanGuardShown = true;
+    final session = this.session;
+    if (session == null || heavyScanGuardShown) return;
+    heavyScanGuardShown = true;
     final path = (await session.getMetadata()).path;
-    for (final line in await heavyScanGuardIfHeavy(_coreToolEnv, path)) {
-      io.writeln(_style.dim(line));
+    for (final line in await heavyScanGuardIfHeavy(coreToolEnv, path)) {
+      io.writeln(style.dim(line));
     }
   }
 
@@ -168,14 +187,14 @@ extension AgentCliTrajectoryCommands on AgentCli {
   /// must land before its assistant message (the replay walk expects it as
   /// the step's predecessor), which the persister's record order guarantees.
   Future<void> onModelRequest(ModelRequestEvent event) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
-    if (_trajectoryBlobPersister == null ||
-        _trajectoryBlobPersisterSession != session) {
-      _trajectoryBlobPersister = TrajectoryBlobPersister(
+    if (trajectoryBlobPersister == null ||
+        trajectoryBlobPersisterSession != session) {
+      trajectoryBlobPersister = TrajectoryBlobPersister(
         redactText: config.redactionPipeline?.redact,
       );
-      _trajectoryBlobPersisterSession = session;
+      trajectoryBlobPersisterSession = session;
     }
     // gh-1745: the heavy half of the capture (per-message previews/block
     // texts, the raw wire dump) spills into the session's request-blob
@@ -186,9 +205,9 @@ extension AgentCliTrajectoryCommands on AgentCli {
     var rawWireDump = event.rawWireDump;
     if (config.trajectoryRequestBlobs) {
       final spill =
-          await (_requestBlobStore ??= TrajectoryRequestBlobStore(
-            env: _coreToolEnv,
-            sessionId: () => _session?.cachedId,
+          await (requestBlobStore ??= TrajectoryRequestBlobStore(
+            env: coreToolEnv,
+            sessionId: () => session.cachedId,
             // gh-1745 rework: the canonical bytes derivation threaded
             // through the config (no inline MB→bytes shift here).
             maxBytes: config.trajectoryRequestBlobMaxBytes,
@@ -207,7 +226,7 @@ extension AgentCliTrajectoryCommands on AgentCli {
         rawWireDump = null;
       }
     }
-    final records = _trajectoryBlobPersister!.recordsFor(
+    final records = trajectoryBlobPersister!.recordsFor(
       detail,
       promptBlob: event.promptBlob,
       manifestBlob: event.manifestBlob,
@@ -228,7 +247,7 @@ extension AgentCliTrajectoryCommands on AgentCli {
   /// commands and observed output — the same gh-1054 convention the
   /// sibling liveness records follow.
   Future<void> onTaskLedger(TaskLedgerEvent event) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     final pipeline = config.redactionPipeline;
     final data = pipeline == null

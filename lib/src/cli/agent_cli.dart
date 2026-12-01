@@ -50,12 +50,6 @@ import '../probable_overflow.dart' show isProbableOverflowError;
 import 'sigint_action.dart';
 import '../agent/agent_loop.dart';
 import '../agent/empty_completion.dart';
-import '../agent/finalize_gate.dart';
-import '../session/windowed_session_storage.dart' show WindowedSessionStorage;
-import '../trajectory/event_projection.dart'
-    show TrajectoryHiddenRecordPreview, projectHiddenRecordPreviews;
-import '../trajectory/trajectory_record.dart'
-    show TrajectoryCompactedRecord, stripTrajectoryRequestDetail;
 import '../trajectory/trajectory_blobs.dart';
 import '../trajectory/trajectory_request_blobs.dart';
 import '../agent/agent_tool.dart';
@@ -64,7 +58,6 @@ import '../agent/message_cap.dart';
 import '../overflow.dart' show MessageCapRefusal;
 import '../agent/stuck_tool.dart';
 import '../agent/foreground_call_budget.dart';
-import '../agent/tool_pairing.dart';
 import '../providers/models_for_endpoint.dart';
 import '../providers/proxy_connector.dart';
 import '../providers/proxy_connector_io.dart';
@@ -100,19 +93,14 @@ import '../cancel_token.dart';
 import '../compaction/bench_trigger.dart';
 import '../compaction/cache_policy.dart';
 import '../compaction/compaction.dart';
-import '../compaction/handoff_digest.dart';
 import '../compaction/emergency_relief.dart';
 import '../compaction/hand_over_trigger.dart';
 import '../compaction/host_wiring.dart';
 import '../compaction/newest_user_turn.dart'
-    show
-        isBoundarySummary,
-        leadingBoundaryCluster,
-        newestBoundarySummaries,
-        newestRealUserTurnIndex;
+    show newestRealUserTurnIndex;
 import '../compaction/overhead_calibration.dart';
 import '../compaction/record_tag.dart'
-    show RecordTagEchoStreamFilter, TranscriptSeqMap, stripRecordTags;
+    show RecordTagEchoStreamFilter;
 import '../compaction/soft_window.dart' show SoftWindowNotice, softWindowRegime;
 import '../compaction/tuning.dart';
 import '../compaction/structured/continuation_notice.dart';
@@ -170,26 +158,20 @@ import '../session/session_record.dart';
 import '../env/session_parse_executor.dart';
 import '../session/session_repo.dart';
 import '../session_io_retry.dart';
-import '../session_repair.dart' show SessionRepairReport, repairSessionLedgers;
-import '../session/attach/file_presence_store.dart';
 import '../session_retention.dart';
 import '../session/attach/session_presence.dart';
 import '../session/attach/session_lease.dart';
-import '../session/attach/session_attachment.dart';
-import '../session/attach/file_attachment.dart';
 import '../config/config_service.dart';
 import 'cli_config.dart';
 import 'pi_mode.dart';
 import 'custom_providers.dart';
 import 'model_switch_coherence.dart';
-import 'folder_model_state.dart';
 import 'provider_flow.dart';
 import '../session/session_storage.dart';
 import '../session/ledger_caps.dart';
 import '../session/obligations_ledger.dart';
 import '../session/session_tree.dart';
 import 'session_tree.dart';
-import '../trajectory/trajectory_snapshot.dart';
 import 'trajectory_tui.dart';
 import '../tools/availability.dart';
 import '../tools/availability_gate.dart';
@@ -202,8 +184,6 @@ import '../tools/decide_tool.dart';
 import '../tools/generate_image.dart';
 import '../tools/generate_video.dart';
 import '../tools/media_slot_configs.dart';
-import '../session/session_chunk_reader.dart'
-    show heavyScanGuardIfHeavy, heavyScanGuardLines, sessionSizeIfHeavy;
 import '../tools/builtin_tools.dart';
 import '../tools/checkpoint_tool.dart';
 import '../tools/inspect_image.dart';
@@ -247,7 +227,6 @@ import 'clipboard_writer_stub.dart'
     if (dart.library.io) 'clipboard_writer.dart';
 
 import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
-import 'host_shell_stub.dart' if (dart.library.io) 'host_shell_io.dart';
 import 'jsr_cli.dart';
 import 'prompt_templates.dart';
 // The one-provider transfer container codec (issue #2090) and its `.fahx`
@@ -260,7 +239,6 @@ import 'tui_helpers.dart';
 import 'tui_prompt.dart';
 import 'herdr_reporter.dart';
 import 'scripted_test_stream.dart';
-import 'tui_replay.dart';
 import 'tui_repl.dart';
 import 'tui_theme.dart';
 import 'termios_guard.dart';
@@ -302,7 +280,6 @@ export 'agent_cli_diag_log.dart';
 export 'agent_cli_logging.dart';
 import 'agent_cli_io.dart';
 export 'agent_cli_io.dart' show CliIO, defaultAgentCliSystemPrompt, AgentCliRunNotices;
-import 'agent_cli_usage_ledger.dart';
 export 'agent_cli_usage_ledger.dart' show AgentCliUsageLedger;
 import 'agent_cli_theme.dart';
 export 'agent_cli_theme.dart' show ThemeCommands;
@@ -357,6 +334,29 @@ export 'skill_commands.dart' show AgentCliSkillsExt;
 import 'approval_commands.dart';
 export 'approval_commands.dart' show ApprovalCommands;
 
+// W4-5 session/trajectory: the 5 former parts below are real libraries
+// now. Their `export`s keep the pre-change public API on the facade; the
+// imports make the promoted (@internal) members visible to the remaining
+// still-part sections.
+export 'agent_cli_session.dart' show AgentCliSessionLifecycle;
+export 'agent_cli_handoff.dart'
+    show handoffEditorCommand, HandoffSlashCommand;
+export 'trajectory_commands.dart' show AgentCliTrajectoryCommands;
+import 'agent_cli_viewer.dart';
+export 'agent_cli_viewer.dart'
+    show
+        ViewerAttachment,
+        HeadlessLeaseClaim,
+        HeadlessLeaseClaimAcquired,
+        HeadlessLeaseClaimBlocked,
+        HeadlessLeaseClaimRefused,
+        AgentCliLease,
+        viewerRowText,
+        viewerBacklogSlice,
+        viewerStaleNotice;
+import 'session_commands.dart';
+export 'session_commands.dart' show AgentCliSessionCommands;
+
 part 'provider_flow_helpers.dart';
 part 'provider_commands.dart';
 part 'provider_commands_chatgpt.dart';
@@ -387,12 +387,9 @@ part 'settings_flow_mcp_servers.dart';
 part 'settings_flow_redaction.dart';
 part 'settings_flow_images.dart';
 part 'settings_flow_power.dart';
-part 'session_commands.dart';
-part 'trajectory_commands.dart';
 part 'agent_cli_cube.dart';
 part 'agent_cli_provider_presets.dart';
 part 'agent_cli_inbox.dart';
-part 'agent_cli_viewer.dart';
 part 'agent_hub_cli.dart';
 part 'agent_cli_tools.dart';
 part 'agent_cli_hep_io.dart';
@@ -406,10 +403,8 @@ part 'agent_cli_wire_serve.dart';
 part 'agent_cli_plugin_records.dart';
 part 'agent_cli_pickers.dart';
 part 'agent_cli_herdr.dart';
-part 'agent_cli_handoff.dart';
 part 'agent_cli_network.dart';
 part 'agent_cli_working_set.dart';
-part 'agent_cli_session.dart';
 
 /// The CLI harness: agent + built-in tools + session persistence +
 /// compaction, driven by a [CliIO].
@@ -514,7 +509,7 @@ class AgentCli {
     _streamFunction =
         streamFunction ??
         scriptedTestStreamFunction() ??
-        _catalogStreamFunction(
+        catalogStreamFunction(
           config.providerKind,
           config.apiKey,
           providerName:
@@ -541,7 +536,7 @@ class AgentCli {
       configSource: () async => liveMemoryConfig(),
       onConfigChanged: () => unawaited(refreshMemorySection()),
       // Semantic search + consolidate() need an LLM: memory → smol → main.
-      llmProvider: HarnessLlmProvider(resolve: () => _resolveMemoryLlmSlot()),
+      llmProvider: HarnessLlmProvider(resolve: () => resolveMemoryLlmSlot()),
       // gh-1510: the memory package logs via print(); in TUI mode that
       // writes raw bytes into the CellRenderer's frame stream and desyncs
       // the screen (visibly eaten characters). Route those lines to the
@@ -1032,7 +1027,7 @@ class AgentCli {
     attachSpillWiring();
     // Busy-row honesty: name the executing tool ('Running bash…') instead
     // of leaving a stale 'Compacting context…' label over long tool calls.
-    attachToolPhaseLabels(_agent, (phase) => _pushBusyPhase(phase));
+    attachToolPhaseLabels(_agent, (phase) => pushBusyPhase(phase));
     // Issue #735: tool children share the session tty and can silently
     // re-enable IXON — Ctrl+S then freezes output as XOFF and never
     // reaches the agent as steering. Re-assert the raw-mode input flags
@@ -1298,7 +1293,7 @@ class AgentCli {
 
   /// Consecutive lease-heartbeat IO failures (#2257): the alarm counter —
   /// a hiccup keeps ownership and retries; persistence re-alarms every
-  /// [_leaseBeatAlarmEvery] failed beats without demoting. Zeroed on
+  /// [leaseBeatAlarmEvery] failed beats without demoting. Zeroed on
   /// every renewed or lost beat.
   int _leaseBeatFailures = 0;
 
@@ -1650,7 +1645,7 @@ class AgentCli {
   /// record. Lives on [AgentCli]: extensions can't declare fields.
   TransientRetryAttemptFacts? _netRetryAttemptFacts;
 
-  /// The gh-1746 retention boot note, filled by `_retentionBootCheck`
+  /// The gh-1746 retention boot note, filled by `retentionBootCheck`
   /// before the session opens; printed dim through the roles-drop notice
   /// channel (line mode + the TUI re-print after the banner).
   List<String> _retentionBootLines = const [];
@@ -1988,7 +1983,7 @@ class AgentCli {
   List<SessionListRow>? _lastSessionRows;
 
   /// Whether the active session was MINTED by this process (`createSession`)
-  /// rather than loaded from an existing file (`_loadSession`): the gh-1660
+  /// rather than loaded from an existing file (`loadSession`): the gh-1660
   /// litter contract deletes an untouched session on switch/exit even when
   /// it is named (the trash releases the name binding with the file), while
   /// a session this process only FOUND — the #2320 incident twin — never
@@ -2111,7 +2106,7 @@ class AgentCli {
   final ContextNoticeLatch _nearLimitNoticeLatch = ContextNoticeLatch();
 
   /// Test seam: every busy-row phase pushed, in order (issue #653 — the
-  /// fold marker must never ride the busy row; see `_pushBusyPhase` in
+  /// fold marker must never ride the busy row; see `pushBusyPhase` in
   /// agent_cli_compaction.dart, the status row carries the badge).
   @visibleForTesting
   final List<String> busyPhasesForTest = [];
@@ -2134,7 +2129,7 @@ class AgentCli {
   var _inboxWakeRunning = false;
 
   /// Session-load in-flight counter (the goal_builder boot race): a
-  /// wake run that fires while `_loadSession`/`createSession` is still
+  /// wake run that fires while `loadSession`/`createSession` is still
   /// walking a marathon file operates on a half-loaded agent — `_session`
   /// is null, the over-window guard has no relief (`maybeAutoCompact`
   /// bails at the null session), and the wake's scheduled task dies with
@@ -2508,6 +2503,11 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   CancelTokenSource? get activeCompactionAbort => _activeCompactionAbort;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set activeCompactionAbort(CancelTokenSource? value) =>
+      _activeCompactionAbort = value;
 
   /// Internal: shared across the agent_cli facade files.
   @internal
@@ -3046,6 +3046,210 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   StringBuffer? get whitespaceHold => _whitespaceHold;
+
+  // W4-5 session/trajectory: @internal state accessors for the
+  // trajectory_commands / viewer / session_commands partless libraries
+  // (promotion-without-rename; the `_field` storage stays).
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get heavyScanGuardShown => _heavyScanGuardShown;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set heavyScanGuardShown(bool value) => _heavyScanGuardShown = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  TrajectoryBlobPersister? get trajectoryBlobPersister =>
+      _trajectoryBlobPersister;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set trajectoryBlobPersister(TrajectoryBlobPersister? value) =>
+      _trajectoryBlobPersister = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Session? get trajectoryBlobPersisterSession =>
+      _trajectoryBlobPersisterSession;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set trajectoryBlobPersisterSession(Session? value) =>
+      _trajectoryBlobPersisterSession = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  TrajectoryRequestBlobStore? get requestBlobStore => _requestBlobStore;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set requestBlobStore(TrajectoryRequestBlobStore? value) =>
+      _requestBlobStore = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get heldLeasePath => _heldLeasePath;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set heldLeasePath(String? value) => _heldLeasePath = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  int get leaseBeatFailures => _leaseBeatFailures;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set leaseBeatFailures(int value) => _leaseBeatFailures = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get leaseBeatInFlight => _leaseBeatInFlight;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set leaseBeatInFlight(bool value) => _leaseBeatInFlight = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String get leaseBootId => _leaseBootId;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set viewer(ViewerAttachment? value) => _viewer = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  StreamFunction get streamFunction => _streamFunction;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set streamFunction(StreamFunction value) => _streamFunction = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SwappableMessagingRepository get fileFabric => _fileFabric;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<SessionListRow>? get lastSessionRows => _lastSessionRows;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set lastSessionRows(List<SessionListRow>? value) =>
+      _lastSessionRows = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<String> get modelCache => _modelCache;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modelCache(List<String> value) => _modelCache = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, int> get modelContextWindows => _modelContextWindows;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modelContextWindows(Map<String, int> value) =>
+      _modelContextWindows = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, int> get modelMaxTokens => _modelMaxTokens;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modelMaxTokens(Map<String, int> value) => _modelMaxTokens = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, List<String>> get modelInputModalities => _modelInputModalities;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modelInputModalities(Map<String, List<String>> value) =>
+      _modelInputModalities = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get resumeTailNotice => _resumeTailNotice;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set resumeTailNotice(String? value) => _resumeTailNotice = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get sessionIsHomegrown => _sessionIsHomegrown;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set sessionIsHomegrown(bool value) => _sessionIsHomegrown = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get sessionPickerFlat => _sessionPickerFlat;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get startupAmbiguousName => _startupAmbiguousName;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set startupAmbiguousName(String? value) => _startupAmbiguousName = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<SessionMetadata>? get startupAmbiguousSessions =>
+      _startupAmbiguousSessions;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set startupAmbiguousSessions(List<SessionMetadata>? value) =>
+      _startupAmbiguousSessions = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modes(Map<String, AgentMode> value) => _modes = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set providerKind(String value) => _providerKind = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set apiKey(String value) => _apiKey = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set activeCustomName(String? value) => _activeCustomName = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set retentionBootLines(List<String> value) =>
+      _retentionBootLines = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set explicitToken(bool value) => _explicitToken = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ResumedContextCache get resumedContextCache => _resumedContextCache;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<(String, String)>? get lastModelList => _lastModelList;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set lastModelList(List<(String, String)>? value) =>
+      _lastModelList = value;
 
   /// Internal: shared across the agent_cli facade files.
   @internal

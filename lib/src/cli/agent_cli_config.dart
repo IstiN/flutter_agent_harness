@@ -25,7 +25,7 @@ final class AgentCliConfig {
     this.activeCustomName,
     // Test-only seam (never set by bin/fah.dart): a restore re-bind or a
     // live /provider switch rebuilds the stream through
-    // [_catalogStreamFunction]; hosts that injected a scripted stream for
+    // [catalogStreamFunction]; hosts that injected a scripted stream for
     // hermetic tests set this so the rebuilt stream stays scripted and
     // records the model a restored turn would serve (gh-1226 AC1).
     this.catalogStreamOverride,

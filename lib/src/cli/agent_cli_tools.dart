@@ -65,7 +65,7 @@ Future<(ToolsConfig?, String?)> readToolsScopeFile(
 /// [replacement], or appends it when absent. A block is the key line plus
 /// every following blank/indented line; everything else survives
 /// byte-for-byte and the result stays parseable yaml.
-@internal
+/// Internal: shared across the agent_cli facade files.
 String replaceTopLevelYamlBlock(
   String source,
   String key,

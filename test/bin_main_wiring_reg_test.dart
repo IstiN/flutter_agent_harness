@@ -64,7 +64,7 @@ const _requiredReferences = <String, List<String>>{
     'resumeParityBudget',
     // gh-968: the messaging section's mailbox prefix is projected at
     // resume, before mailbox-prefix sync runs in boot order.
-    '_assignMailboxPrefix',
+    'assignMailboxPrefix',
     // Issue #964: a restored endpoint's saved authHeader survives.
     'authHeaderForBaseUrl',
   ],

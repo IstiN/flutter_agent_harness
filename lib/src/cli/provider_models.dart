@@ -1351,8 +1351,8 @@ extension AgentCliModelPickers on AgentCli {
           input: def.input,
           // Keep the endpoint's scoped key on the pin (see _switchProvider).
           apiKeyName:
-              _rolesKeyNameFor(spec.name, def.baseUrl) ??
-              _scopedKeyNameForNonDefault(spec.name, def.baseUrl),
+              rolesKeyNameFor(spec.name, def.baseUrl) ??
+              scopedKeyNameForNonDefault(spec.name, def.baseUrl),
           authHeader: def.authHeader,
         ),
       ]);
@@ -1369,7 +1369,7 @@ extension AgentCliModelPickers on AgentCli {
       _explicitToken = false;
       // The catalog identity binds the proxy gate — the PREVIOUSLY active
       // custom entry's name must not leak into this lookup.
-      _streamFunction = _catalogStreamFunction(
+      _streamFunction = catalogStreamFunction(
         spec.kind,
         key,
         providerName: spec.name,
@@ -1497,8 +1497,8 @@ extension AgentCliModelPickers on AgentCli {
       // current provider (a single-entry chain for this session). The
       // endpoint's scoped key name rides along (see _switchProvider).
       final pinnedKeyName =
-          _rolesKeyNameFor(current.provider, current.baseUrl) ??
-          _scopedKeyNameForNonDefault(current.provider, current.baseUrl);
+          rolesKeyNameFor(current.provider, current.baseUrl) ??
+          scopedKeyNameForNonDefault(current.provider, current.baseUrl);
       // Seed the resolver with the session's LIVE key material under the
       // pinned name BEFORE resolving the chain: saved-entry keys (CodeMie
       // JWT, typed custom keys) live in the secure store / session, never

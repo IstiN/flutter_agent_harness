@@ -3,7 +3,18 @@
 /// a live lease is NEVER seized — the opener becomes a viewer that watches
 /// the transcript and forwards composed input to the owner's mailbox
 /// through the messaging fabric. Graceful exit releases; staleness frees.
-part of 'agent_cli.dart';
+library;
+import 'dart:async';
+import 'package:meta/meta.dart';
+import '../compaction/record_tag.dart' show stripRecordTags;
+import '../messaging/file_messaging_repository.dart';
+import '../session/session_storage.dart';
+import '../session/session_tree.dart';
+import '../session/attach/file_attachment.dart';
+import '../session/attach/session_attachment.dart';
+import '../session/attach/session_lease.dart';
+import 'agent_cli.dart';
+import 'tui_theme.dart';
 
 /// One viewer attachment: this process opened a session whose ownership
 /// lease is live. No takeover exists, so this instance only watches the
@@ -85,23 +96,24 @@ extension AgentCliLease on AgentCli {
   /// caller must not let an unleased drive follow (boot aborts; an
   /// in-process switch restores the previous session via
   /// [reclaimAfterSwitch]).
-  Future<bool> _claimSessionLease() async {
+  @internal
+  Future<bool> claimSessionLease() async {
     final store = config.leaseStore;
-    final session = _session;
-    if (store == null || session == null || _viewer != null) return true;
+    final session = this.session;
+    if (store == null || session == null || viewer != null) return true;
     final meta = await session.getMetadata();
     final result = await store.acquire(
       sessionFilePath: meta.path,
       sessionId: meta.id,
       host: 'cli',
-      bootId: _leaseBootId,
+      bootId: leaseBootId,
       pid: config.processId ?? 0,
       sessionName: await session.getSessionName(),
     );
 
     switch (result) {
       case LeaseAcquired(:final replaced):
-        _heldLeasePath = meta.path;
+        heldLeasePath = meta.path;
         if (replaced != null) {
           io.writeln(
             tuiWarning(
@@ -137,7 +149,7 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> requireLeaseClaim() async {
-    if (!await _claimSessionLease()) {
+    if (!await claimSessionLease()) {
       throw StateError(
         'session lease refused — the lease store cannot prove the '
         'session is free; refusing to drive',
@@ -156,13 +168,13 @@ extension AgentCliLease on AgentCli {
   @internal
   Future<void> reclaimAfterSwitch(Session? previousSession) async {
     await releaseSessionLease();
-    if (await _claimSessionLease()) return;
+    if (await claimSessionLease()) return;
     if (previousSession != null) {
-      _session = previousSession;
+      session = previousSession;
       notifyPluginSessionReady();
       syncMailboxPrefix();
       herdrSessionSwitched();
-      if (await _claimSessionLease()) {
+      if (await claimSessionLease()) {
         io.writeln(
           tuiWarning(
             'lease: the new session could not be claimed — staying on the '
@@ -179,16 +191,17 @@ extension AgentCliLease on AgentCli {
         'Fix the store and reopen.',
       ),
     );
-    _exited = true;
+    exited = true;
   }
 
   /// Headless claim (E7): no viewer mode exists here. Acquired → the run
   /// drives; blocked → the owner's live lease (banner + exit 3);
   /// refused → [HeadlessLeaseClaimRefused] (loud note + exit 4, #2138) —
   /// never a throw into the crash handler, never an unleased drive.
-  Future<HeadlessLeaseClaim> _claimSessionLeaseHeadless() async {
+  @internal
+  Future<HeadlessLeaseClaim> claimSessionLeaseHeadless() async {
     final store = config.leaseStore;
-    final session = _session;
+    final session = this.session;
     if (store == null || session == null) {
       return const HeadlessLeaseClaimAcquired();
     }
@@ -197,13 +210,13 @@ extension AgentCliLease on AgentCli {
       sessionFilePath: meta.path,
       sessionId: meta.id,
       host: 'cli',
-      bootId: _leaseBootId,
+      bootId: leaseBootId,
       pid: config.processId ?? 0,
       sessionName: await session.getSessionName(),
     );
     switch (result) {
       case LeaseAcquired():
-        _heldLeasePath = meta.path;
+        heldLeasePath = meta.path;
         return const HeadlessLeaseClaimAcquired();
       case LeaseBlocked(:final lease):
         return HeadlessLeaseClaimBlocked(lease);
@@ -221,7 +234,7 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<int?> resolveHeadlessLeaseGate() async {
-    final claim = await _claimSessionLeaseHeadless();
+    final claim = await claimSessionLeaseHeadless();
     switch (claim) {
       case HeadlessLeaseClaimAcquired():
         return null;
@@ -251,15 +264,15 @@ extension AgentCliLease on AgentCli {
       sessionPath: meta.path,
       lease: lease,
       inputChannel: FileSessionInputChannel(
-        repository: FileMessagingRepository(env: _env, root: _messagesRoot),
+        repository: FileMessagingRepository(env: env, root: messagesRoot),
         fromId: 'fa CLI user',
       ),
       eventSource: FileSessionEventSource(
-        env: _env,
+        env: env,
         resolvePath: (_) async => meta.path,
       ),
     );
-    _viewer = attachment;
+    viewer = attachment;
     attachment.subscription = attachment.eventSource
         .watch(meta.id)
         .listen(_onViewerRows);
@@ -272,7 +285,7 @@ extension AgentCliLease on AgentCli {
   /// notice before the fresh rows.
   void _onViewerRows(AttachedSessionEvent event) {
     if (event.reanchored) io.writeln(tuiWarning(sessionReanchorNotice));
-    _renderViewerRows(_viewer, event.appended);
+    _renderViewerRows(viewer, event.appended);
   }
 
   void _renderViewerRows(
@@ -282,7 +295,7 @@ extension AgentCliLease on AgentCli {
     if (viewer == null) return;
     final (rows, caption) = viewerBacklogSlice(appended, viewer.sawBacklog);
     viewer.sawBacklog = true;
-    if (caption != null) io.writeln(_style.dim(caption));
+    if (caption != null) io.writeln(style.dim(caption));
     for (final row in rows) {
       _printViewerRow(row, dimmed: caption != null);
     }
@@ -291,9 +304,9 @@ extension AgentCliLease on AgentCli {
   void _printViewerRow(AttachedMessage row, {bool dimmed = false}) {
     final text = viewerRowText(row);
     if (dimmed) {
-      io.writeln(_style.dim(text));
+      io.writeln(style.dim(text));
     } else if (row.role == AttachedMessageRole.user) {
-      io.writeln(_style.bold(text));
+      io.writeln(style.bold(text));
     } else {
       io.writeln(text);
     }
@@ -305,7 +318,7 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> viewerTick() async {
-    final viewer = _viewer;
+    final viewer = this.viewer;
     if (viewer == null) return;
     final store = config.leaseStore;
     if (store == null || viewer.stale) return;
@@ -321,7 +334,7 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> printViewerBannerIfAny() async {
-    final viewer = _viewer;
+    final viewer = this.viewer;
     if (viewer == null) return;
     io.writeln(tuiWarning(viewerBannerText(viewer.lease, stale: viewer.stale)));
   }
@@ -331,12 +344,12 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> viewerSend(String text) async {
-    final viewer = _viewer;
+    final viewer = this.viewer;
     if (viewer == null) return;
     try {
       await viewer.inputChannel.send(viewer.sessionId, text);
       io.writeln(
-        _style.dim(
+        style.dim(
           '[you → ${leaseOwnerLabel(viewer.lease.host)} '
           '(pid ${viewer.lease.pid})] $text',
         ),
@@ -351,17 +364,17 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> releaseSessionLease() async {
-    final viewer = _viewer;
+    final viewer = this.viewer;
     if (viewer != null) {
-      _viewer = null;
+      this.viewer = null;
       await viewer.dispose();
       return;
     }
-    final path = _heldLeasePath;
-    _heldLeasePath = null;
+    final path = heldLeasePath;
+    heldLeasePath = null;
     final store = config.leaseStore;
     if (path != null && store != null) {
-      await store.release(path, _leaseBootId);
+      await store.release(path, leaseBootId);
     }
   }
 
@@ -371,10 +384,10 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> touchPresenceForCurrentSession() async {
-    final session = _session;
-    if (_viewer != null || session == null) return;
+    final session = this.session;
+    if (viewer != null || session == null) return;
     final meta = await session.getMetadata();
-    final current = _livePresence;
+    final current = livePresence;
     if (current != null && current.sessionId == meta.id) {
       await current.store.touch(meta.id);
       return;
@@ -382,7 +395,7 @@ extension AgentCliLease on AgentCli {
     if (current != null) {
       await current.store.unregister(current.sessionId);
     }
-    _livePresence = await registerLivePresence();
+    livePresence = await registerLivePresence();
   }
 
   /// Heartbeat for OUR lease (every other inbox tick ≈ 4s, inside the
@@ -394,13 +407,13 @@ extension AgentCliLease on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> leaseHeartbeat() async {
-    if (_leaseBeatInFlight || _viewer != null) return;
-    _leaseBeatInFlight = true;
+    if (leaseBeatInFlight || viewer != null) return;
+    leaseBeatInFlight = true;
     try {
-      final path = _heldLeasePath;
+      final path = heldLeasePath;
       final store = config.leaseStore;
       if (path == null || store == null) return;
-      final beat = await store.heartbeat(path, _leaseBootId);
+      final beat = await store.heartbeat(path, leaseBootId);
       if (beat is! LeaseBeatLost) {
         _absorbLeaseBeat(beat);
         return;
@@ -408,10 +421,10 @@ extension AgentCliLease on AgentCli {
       // A release/session switch or an already-completed demotion wins
       // over this stale beat. In particular, never overwrite a viewer:
       // its event subscription would remain live but become unreachable.
-      if (_viewer != null || _heldLeasePath != path) return;
+      if (viewer != null || heldLeasePath != path) return;
       await _demoteAfterLeaseLoss(path, store, beat);
     } finally {
-      _leaseBeatInFlight = false;
+      leaseBeatInFlight = false;
     }
   }
 
@@ -422,10 +435,10 @@ extension AgentCliLease on AgentCli {
   void _absorbLeaseBeat(LeaseBeat beat) {
     switch (beat) {
       case LeaseBeatRenewed():
-        _leaseBeatFailures = 0;
+        leaseBeatFailures = 0;
       case LeaseBeatIoFailed(:final error):
-        _leaseBeatFailures++;
-        if (_leaseBeatFailures % _leaseBeatAlarmEvery == 0) {
+        leaseBeatFailures++;
+        if (leaseBeatFailures % leaseBeatAlarmEvery == 0) {
           io.writeln(
             tuiWarning(
               'lease heartbeat failing — fs error: ${error.message} '
@@ -446,13 +459,13 @@ extension AgentCliLease on AgentCli {
     FileSessionLeaseStore store,
     LeaseBeatLost beat,
   ) async {
-    _leaseBeatFailures = 0;
-    _heldLeasePath = null;
-    final session = _session;
+    leaseBeatFailures = 0;
+    heldLeasePath = null;
+    final session = this.session;
     if (session == null) return;
     final meta = await session.getMetadata();
     final inspect = await store.inspect(path);
-    if (_viewer != null) return;
+    if (viewer != null) return;
     await _enterViewerMode(
       lease: inspect.lease ?? beat.lease ?? _orphanLease(meta),
       meta: meta,
@@ -479,7 +492,8 @@ extension AgentCliLease on AgentCli {
 /// How many consecutive lease-heartbeat IO failures between alarms
 /// (#2257): the failure is re-reported at every multiple so a sustained
 /// fs outage stays visible without spamming every ~4s tick.
-const _leaseBeatAlarmEvery = 3;
+@internal
+const leaseBeatAlarmEvery = 3;
 
 /// Plain text of one transcript row as a viewer renders it (styles are
 /// applied by the caller; dimming and bolding are presentation). The

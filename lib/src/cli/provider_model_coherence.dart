@@ -9,7 +9,7 @@
 part of 'agent_cli.dart';
 
 extension on AgentCli {
-  /// [_catalogStreamFunction] with the G2 gate wrapped around it (see its
+  /// [catalogStreamFunction] with the G2 gate wrapped around it (see its
   /// kdoc): the live model's quadruple is judged at call time, and a mixed
   /// triple surfaces the refusal as an [ErrorEvent] INSTEAD of the request
   /// (nothing leaves the process). The roles-chain and provider-queue paths

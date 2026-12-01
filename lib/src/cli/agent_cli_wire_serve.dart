@@ -85,7 +85,7 @@ extension WireServeBoot on AgentCli {
     // Restart honesty (issue #450) — after the session opens so the
     // gh-2413 owner filter knows which entries are this session's.
     await _waiting.captureLostJobs();
-    final claim = await _claimSessionLeaseHeadless();
+    final claim = await claimSessionLeaseHeadless();
     switch (claim) {
       case HeadlessLeaseClaimAcquired():
         break;

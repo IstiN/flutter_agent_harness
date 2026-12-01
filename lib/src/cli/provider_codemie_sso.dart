@@ -192,7 +192,7 @@ extension ProviderCodeMieSso on AgentCli {
     // the catalog openai spec, never the binding identity (issue #1921
     // round-4: keying 'openai' sent bound entries' cookie-bearing chat
     // traffic direct).
-    _streamFunction = _catalogStreamFunction(
+    _streamFunction = catalogStreamFunction(
       spec.kind,
       '',
       providerName: providerName,

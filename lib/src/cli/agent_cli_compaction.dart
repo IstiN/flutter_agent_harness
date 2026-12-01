@@ -84,7 +84,8 @@ extension MemoryLlmSlotResolution on AgentCli {
   /// Resolves the LLM slot for long-term-memory work PER CALL: the `memory`
   /// role, else `smol`, else the main model. The roles resolver is mutable
   /// (`/settings` pins chains mid-session), so caching would go stale.
-  HarnessLlmSlot? _resolveMemoryLlmSlot() {
+  @internal
+  HarnessLlmSlot? resolveMemoryLlmSlot() {
     final resolver = config.modelRolesResolver;
     final role =
         resolver?.resolveRole(memoryModelRole) ??
@@ -160,7 +161,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       return;
     }
     _lastDeltaPhase = now;
-    cli._pushBusyPhase('Compacting context… $_compactionTail');
+    cli.pushBusyPhase('Compacting context… $_compactionTail');
   }
 
   @override
@@ -264,7 +265,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
     // the turn settles.
     if (auto) {
       cli._autoFoldCount++;
-      cli._pushBusyPhase('Compacting context…');
+      cli.pushBusyPhase('Compacting context…');
     }
     cli.logDiagnostic(
       'auto-compact pass ${pass.pass} '
@@ -387,7 +388,8 @@ extension AgentCliCompactionDoneForTest on AgentCli {
 /// (`statusLine`, until the turn settles — issue #438 AC3).
 extension AgentCliBusyPhase on AgentCli {
   /// Pushes a phase label onto the TUI busy row.
-  void _pushBusyPhase(String phase) {
+  @internal
+  void pushBusyPhase(String phase) {
     busyPhasesForTest.add(phase);
     _tuiController?.setBusyPhase(phase);
   }
@@ -639,7 +641,7 @@ extension AgentCliCompactionRun on AgentCli {
       tokens: tokens,
     );
     if (trigger == null) return false;
-    _pushBusyPhase('Compacting context…');
+    pushBusyPhase('Compacting context…');
     logDiagnostic('auto-compact start sid=$logSid tokens=$tokens');
     // gh-2423 C3: the hide snapshot the post-hide notice counts against.
     final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
@@ -662,7 +664,7 @@ extension AgentCliCompactionRun on AgentCli {
       // Hand the busy row back to the run even when the compaction throws
       // or is cancelled (issue #1085): a stale 'Compacting context…'
       // over the streamed turn reads as a compaction hang.
-      _pushBusyPhase('');
+      pushBusyPhase('');
     }
     // [_runAutoCompact] reports '[auto-compacted]' only on success; treat
     // the transcript size as the source of truth for the caller.
@@ -1007,7 +1009,9 @@ extension AgentCliCompactionRun on AgentCli {
     );
   }
 
-  Future<void> _capResumedContext(Session session) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> capResumedContext(Session session) async {
     final tokens = _resumeCapOpeningTokens();
     if (tokens == null) return;
     if (await _bootCapSoftWindowRelief(tokens, session)) return;
@@ -1173,7 +1177,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// to trim mechanically; a failure is reported and retried before the
   /// next turn.
   Future<void> _bootCapCompaction(int tokens, Session session) async {
-    _pushBusyPhase('Compacting context…');
+    pushBusyPhase('Compacting context…');
     logDiagnostic('resume boot cap start sid=$logSid tokens=$tokens');
     try {
       await _runAutoCompact('[auto-compacted]', session: session);
@@ -1188,7 +1192,7 @@ extension AgentCliCompactionRun on AgentCli {
         ),
       );
     } finally {
-      _pushBusyPhase('');
+      pushBusyPhase('');
     }
   }
 
@@ -1246,7 +1250,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// The guard's one compaction pass and its report (the loop adopts
   /// the capped transcript at the next turn boundary).
   Future<void> _compactRestoredCheckpointContext(int tokens) async {
-    _pushBusyPhase('Compacting context…');
+    pushBusyPhase('Compacting context…');
     logDiagnostic(
       'checkpoint restore budget guard start sid=$logSid tokens=$tokens',
     );
@@ -1288,7 +1292,7 @@ extension AgentCliCompactionRun on AgentCli {
         ),
       );
     } finally {
-      _pushBusyPhase('');
+      pushBusyPhase('');
     }
   }
 
@@ -1306,7 +1310,7 @@ extension AgentCliCompactionRun on AgentCli {
     // An explicit /compact is a fresh user intent (issue #1085 round-1):
     // it overrides a stale abort marker from an earlier stopped run.
     _runAbortRequested = false;
-    _pushBusyPhase('Compacting context…');
+    pushBusyPhase('Compacting context…');
     final before = liveRequestTokens();
     // gh-2423 C3: a manual hide is a hide — the model gets the same
     // honest numbers.
@@ -1338,7 +1342,7 @@ extension AgentCliCompactionRun on AgentCli {
       // a dim receipt, no `error:` line, the REPL keeps working.
       io.writeln(_style.dim('compaction interrupted'));
     } finally {
-      _pushBusyPhase('');
+      pushBusyPhase('');
     }
   }
 
@@ -1513,7 +1517,7 @@ extension AgentCliCompactionRun on AgentCli {
           );
         } finally {
           deadline.cancel();
-          _pushBusyPhase('Compacting context…');
+          pushBusyPhase('Compacting context…');
         }
       },
       force: force || label == '[compacted]',
@@ -1574,12 +1578,12 @@ extension OverWindowGuardRelief on AgentCli {
         ),
       );
     }
-    _pushBusyPhase('Compacting context…');
+    pushBusyPhase('Compacting context…');
     final EmergencyReliefOutcome reliefOutcome;
     try {
       reliefOutcome = await _runEmergencyRelief(session: target);
     } finally {
-      _pushBusyPhase('');
+      pushBusyPhase('');
     }
     // gh-241 follow-up #5d (D6): what this relief really did — content
     // hidden or trimmed, or a figure that moved because its basis did.
@@ -1692,12 +1696,12 @@ extension AgentCliMessageCapRelief on AgentCli {
     // gh-209: the emergency tier ONLY — the trim valve owns the
     // message-count dimension (the hide passes fold groups into
     // markers, which keeps the count; the valve bounds it mechanically).
-    _pushBusyPhase('Compacting context…');
+    pushBusyPhase('Compacting context…');
     final EmergencyReliefOutcome reliefOutcome;
     try {
       reliefOutcome = await _runEmergencyRelief();
     } finally {
-      _pushBusyPhase('');
+      pushBusyPhase('');
     }
     final after = _agent.state.messages.toList();
     if (after.length >= beforeCount) {

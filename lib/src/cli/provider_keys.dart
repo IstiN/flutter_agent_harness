@@ -5,12 +5,17 @@
 part of 'agent_cli.dart';
 
 /// Implementation members of [AgentCli] for provider key names/storage.
-extension on AgentCli {
+/// Key-resolution helpers of [AgentCli] for provider/model (re)binding:
+/// the roles-chain key name and the scoped non-default key lookup used by
+/// the model-switch pins. (Naming only: an unnamed extension is
+/// library-private and cannot cross the partless boundary.)
+extension AgentCliProviderKeys on AgentCli {
   /// The secure-store key name to keep on a roles-chain pin for
   /// ([provider], [baseUrl]): the current default chain entry for the same
   /// endpoint wins, then the saved custom-provider entry's keyName. Null
   /// when neither knows a scoped key (catalog env names resolve then).
-  String? _rolesKeyNameFor(String provider, String? baseUrl) {
+  @internal
+  String? rolesKeyNameFor(String provider, String? baseUrl) {
     final resolver = config.modelRolesResolver;
     if (resolver == null) return null;
     final refs =
@@ -73,7 +78,8 @@ extension on AgentCli {
   /// unknown providers. Used ONLY by the model-switch pins: the roles
   /// resolver must bind the endpoint's OWN key, never the catalog env name
   /// (the "no usable chain entry: set OPENAI_API_KEY" bug).
-  String? _scopedKeyNameForNonDefault(String provider, String? baseUrl) {
+  @internal
+  String? scopedKeyNameForNonDefault(String provider, String? baseUrl) {
     if (baseUrl == null) return null;
     final spec = catalogProvider(provider);
     if (spec != null && baseUrl == spec.defaultBaseUrl) return null;
