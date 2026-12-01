@@ -1596,12 +1596,6 @@
       "file": "lib/src/cli/fa_tui.dart",
       "line": 58,
       "message": "3112 lines across 13 files > max 2800"
-    },
-    {
-      "gate": "loc",
-      "file": "lib/src/tools/builtin_tools.dart",
-      "line": 99,
-      "message": "4239 lines across 9 files > max 2800"
     }
   ]
 }
