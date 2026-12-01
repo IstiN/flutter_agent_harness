@@ -765,7 +765,7 @@ extension SettingsFlow on AgentCli {
     );
     final source = await _readTtsrSource(path);
     if (source == null) return false;
-    final edited = _replaceTopLevelYamlBlock(source, 'ttsr', section.toYaml());
+    final edited = replaceTopLevelYamlBlock(source, 'ttsr', section.toYaml());
     // Never persist a file the next boot would reject.
     if (!_validateTtsrEdit(path, edited)) return false;
     if (await _env.writeFile(path, edited) is Err) {
@@ -1337,7 +1337,8 @@ extension SettingsFlow on AgentCli {
 
   /// `/settings`: a bare command opens the TUI settings hub; anything else
   /// (and line mode) prints the current settings summary.
-  Future<void> _settingsSlash(String rest) async {
+  @internal
+  Future<void> settingsSlash(String rest) async {
     await _refreshDapHubSnapshot();
     if (rest.isEmpty && _useTui && _tuiController != null) {
       _openSettingsPicker();
@@ -1399,7 +1400,7 @@ extension SettingsFlow on AgentCli {
       MenuItem(
         key: 'skills',
         label: 'Skills',
-        description: _skillsStatusLabel(),
+        description: skillsStatusLabel(),
       ),
       MenuItem(
         key: 'compaction',
@@ -1429,7 +1430,7 @@ extension SettingsFlow on AgentCli {
       MenuItem(
         key: 'providers-queue',
         label: 'Provider queue',
-        description: _providersQueueStatusLabel(),
+        description: providersQueueStatusLabel(),
       ),
       MenuItem(
         key: 'context-cap',
@@ -1505,22 +1506,22 @@ extension SettingsFlow on AgentCli {
 
   /// Settings-hub key → the flow its dedicated slash command would open.
   Map<String, Future<void> Function()> get _settingsPickerHandlers => {
-    'provider': () async => _openProviderPicker(),
+    'provider': () async => openProviderPicker(),
     'model': startChatModelFlow,
-    'approval': () async => _openApprovalPicker(),
-    'mode': () async => _openModePicker(),
+    'approval': () async => openApprovalPicker(),
+    'mode': () async => openModePicker(),
     'model-caps': startModelCapsFlow,
     'media': startMediaSlotFlow,
     'agent-models': startAgentModelFlow,
     'tools': _toolsSettingsFlow,
-    'skills': _skillsSettingsFlow,
+    'skills': skillsSettingsFlow,
     'compaction': startCompactionEngineFlow,
     'ttsr': startTtsrRulesFlow,
-    'keys': () => _handleKeyCommand(''),
+    'keys': () => handleKeyCommand(''),
     'dap': startDapHubFlow,
     'cube': startCubeSandboxFlow,
     'resilience': startResilienceFlow,
-    'providers-queue': () async => _providersSlash(''),
+    'providers-queue': () async => providersSlash(''),
     'redact': startRedactionFlow,
     'context-cap': startContextCapFlow,
     'harness-mode': startHarnessModeFlow,
@@ -1543,14 +1544,14 @@ extension SettingsFlow on AgentCli {
     io.writeln('resilience: ${_resilienceStatusLabel()}');
     io.writeln('dap: ${_dapHubStatusLabel()}');
     io.writeln('tools: ${_toolsStatusLabel()}');
-    io.writeln('skills: ${_skillsStatusLabel()}');
+    io.writeln('skills: ${skillsStatusLabel()}');
     io.writeln('compaction: ${_compactionStatusLabel()}');
     io.writeln('ttsr: ${_ttsrStatusLabel()}');
     io.writeln('redact: ${_redactionStatusLabel()}');
     io.writeln('ctx cap: ${_contextCapStatusLabel()}');
     io.writeln('harness: ${_harnessModeStatusLabel()}');
     io.writeln('load mode: ${_loadModeStatusLabel()}');
-    io.writeln('queue: ${_providersQueueStatusLabel()}');
+    io.writeln('queue: ${providersQueueStatusLabel()}');
     io.writeln('images: ${_imagesStatusLabel()}');
     io.writeln('power: ${_powerStatusLabel()}');
     io.writeln('mcp: ${_mcpStatusLabel()}');
@@ -1620,4 +1621,4 @@ extension SettingsFlow on AgentCli {
 /// else survives byte-for-byte and the result stays parseable yaml (the
 /// plugin loader reads the same shape it always did).
 String _withHubOptOut(String source) =>
-    _replaceTopLevelYamlBlock(source, 'hub', 'hub: false');
+    replaceTopLevelYamlBlock(source, 'hub', 'hub: false');

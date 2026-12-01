@@ -33,7 +33,8 @@ String handoffEditorCommand(String editor, String path, {bool? isWindows}) {
 
 /// `/handoff` (gh-2102) — the edit-then-start flow.
 extension HandoffSlashCommand on AgentCli {
-  Future<void> _handoffSlash(String rest) async {
+  @internal
+  Future<void> handoffSlash(String rest) async {
     final session = _session;
     if (session == null) return;
     // Never switch sessions under a streaming turn (the /update settle
@@ -228,7 +229,7 @@ extension HandoffSlashCommand on AgentCli {
     // brand-new session re-latches from its first request.
     imageDropUx.reset();
     final previousSession = _session;
-    final fresh = await _createSession();
+    final fresh = await createSession();
     await seedHandoffRecord(
       fresh,
       digest: digest,
@@ -240,10 +241,10 @@ extension HandoffSlashCommand on AgentCli {
     notifyPluginSessionReady();
     // herdr must re-report the switch (#1483 review) and the fabric
     // mailboxes follow the new session.
-    _herdrSessionSwitched();
+    herdrSessionSwitched();
     syncMailboxPrefix();
     // Re-claim ownership for the new session (#428).
-    await _reclaimAfterSwitch(previousSession);
+    await reclaimAfterSwitch(previousSession);
     await printViewerBannerIfAny();
     _persistedCount = 1;
     io.writeln('handed off to a fresh session');

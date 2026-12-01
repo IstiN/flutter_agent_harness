@@ -283,7 +283,7 @@ extension AgentCliModelPickers on AgentCli {
       return;
     }
     final pipe = key.indexOf('|');
-    if (pipe < 0) return _handleModelCommand(key);
+    if (pipe < 0) return handleModelCommand(key);
     await _switchCrossProviderModel(key);
   }
 
@@ -363,7 +363,7 @@ extension AgentCliModelPickers on AgentCli {
                   ? config.secureKeys?.read(keySlot)
                   : null);
       }
-      key ??= _providerKeyFor(targetSpec, endpoint);
+      key ??= providerKeyFor(targetSpec, endpoint);
       keyResolved = key != null && key.isNotEmpty;
     }
     return crossProviderSwitchRefusal(
@@ -1071,7 +1071,8 @@ extension AgentCliModelPickers on AgentCli {
   /// models; the `config`/`set`/`remove` subcommands show and manage the
   /// media slot overrides of the `models:` config section (persisted by the
   /// host).
-  Future<void> _handleModelsCommand(String rest) async {
+  @internal
+  Future<void> handleModelsCommand(String rest) async {
     final trimmed = rest.trim();
     final split = trimmed.indexOf(RegExp(r'\s'));
     final head = split < 0 ? trimmed : trimmed.substring(0, split);
@@ -1203,7 +1204,8 @@ extension AgentCliModelPickers on AgentCli {
     unawaited(AgentCliTools(this).rebuildToolAvailability());
   }
 
-  Future<void> _handleModelCommand(String rest) async {
+  @internal
+  Future<void> handleModelCommand(String rest) async {
     final trimmed = rest.trim();
     if (trimmed == '?') {
       await _listModels('');
@@ -1252,7 +1254,7 @@ extension AgentCliModelPickers on AgentCli {
     }
   }
 
-  /// The `/model N` branch of [_handleModelCommand]: resolves a 1-based
+  /// The `/model N` branch of [handleModelCommand]: resolves a 1-based
   /// number against the last listed models. Returns true when [trimmed] was
   /// a number (handled — valid pick or invalid-selection message).
   Future<bool> _switchModelByNumber(String trimmed) async {
@@ -1359,9 +1361,9 @@ extension AgentCliModelPickers on AgentCli {
       // Same invariant as _switchProvider: the session key field must name
       // THIS endpoint's key, or a later /model switch re-seeds the pinned
       // chain with the stale startup key.
-      _apiKey = _providerKeyFor(spec, def.baseUrl) ?? '';
+      _apiKey = providerKeyFor(spec, def.baseUrl) ?? '';
     } else {
-      final key = _providerKeyFor(spec, def.baseUrl) ?? '';
+      final key = providerKeyFor(spec, def.baseUrl) ?? '';
       _providerKind = spec.kind;
       _apiKey = key;
       _explicitToken = false;
@@ -1638,7 +1640,8 @@ extension AgentCliModelPickers on AgentCli {
   /// ALIAS into the Model capabilities flow, pre-focused on the current
   /// model (issue #1515 — the standalone Model parameters surface is
   /// retired); line mode keeps the limits print.
-  Future<void> _handleModelEdit(String rest) async {
+  @internal
+  Future<void> handleModelEdit(String rest) async {
     final args = _splitCommandArgs(rest);
     if (args.isNotEmpty) return _applyModelEditArg(args);
     final current = _agent.state.model;

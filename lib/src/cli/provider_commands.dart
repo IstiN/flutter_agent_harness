@@ -217,7 +217,7 @@ extension AgentCliProviderCommands on AgentCli {
     String? token,
     String? mediaSlot,
   }) async {
-    final key = token ?? _providerKeyFor(spec, baseUrl) ?? '';
+    final key = token ?? providerKeyFor(spec, baseUrl) ?? '';
     try {
       final ids = await _fetchProviderModelIds(spec.name, baseUrl, key);
       if (mediaSlot == null) return ids;
@@ -549,7 +549,8 @@ extension AgentCliProviderCommands on AgentCli {
   /// opens its Edit/Delete sub-picker; selecting add opens the preset
   /// picker. No catalog presets shown — they are only reachable from the
   /// add flow.
-  void _openProviderPicker() {
+  @internal
+  void openProviderPicker() {
     final items = <MenuItem>[
       ..._savedProviderItems(),
       ...extProviderItems(),
@@ -588,7 +589,8 @@ extension AgentCliProviderCommands on AgentCli {
   /// key resolves from the provider's catalog env names; a custom endpoint
   /// may run keyless (local servers). The executable persists
   /// provider/model/baseUrl but never the key itself.
-  Future<void> _handleProviderCommand(String rest) async {
+  @internal
+  Future<void> handleProviderCommand(String rest) async {
     final args = rest
         .split(RegExp(r'\s+'))
         .where((part) => part.isNotEmpty)
@@ -680,7 +682,7 @@ extension AgentCliProviderCommands on AgentCli {
     return true;
   }
 
-  /// The `/provider custom` branch of [_handleProviderCommand]: starts the
+  /// The `/provider custom` branch of [handleProviderCommand]: starts the
   /// guided setup. Returns true when the command targeted the custom flow
   /// (handled — setup started or the usage error printed).
   bool _startCustomProviderArg(List<String> args) {
@@ -781,7 +783,7 @@ extension AgentCliProviderCommands on AgentCli {
         '${kinds.isEmpty ? '' : ' — kinds accepted too: ${kinds.join(', ')}'}';
   }
 
-  /// The catalog-switch branch of [_handleProviderCommand]: resolves the
+  /// The catalog-switch branch of [handleProviderCommand]: resolves the
   /// provider name against the catalog and switches with the optional
   /// endpoint/token args.
   Future<void> _switchToCatalogProvider(List<String> args) async {
@@ -963,7 +965,7 @@ extension AgentCliProviderCommands on AgentCli {
     if (typed == null) return null;
     final key = typed.trim();
     if (key.isNotEmpty) return key;
-    final envKey = _providerKeyFor(spec, baseUrl) ?? '';
+    final envKey = providerKeyFor(spec, baseUrl) ?? '';
     if (envKey.isEmpty) {
       io.writeln('no key given and DIAL_API_KEY is not set — keyless switch');
     }
@@ -1109,7 +1111,7 @@ extension AgentCliProviderCommands on AgentCli {
         // live key material", so the stale startup key (resolved for a
         // different profile's endpoint) would otherwise clobber this
         // switch's key on the next model pick.
-        _apiKey = token ?? _providerKeyFor(spec, baseUrl) ?? '';
+        _apiKey = token ?? providerKeyFor(spec, baseUrl) ?? '';
         try {
           rolesResolver.setDefaultChain([
             ModelRef(
@@ -1155,7 +1157,7 @@ extension AgentCliProviderCommands on AgentCli {
         await config.onModelChanged?.call(_agent.state.model);
         return;
       }
-      final key = token ?? _providerKeyFor(spec, baseUrl) ?? '';
+      final key = token ?? providerKeyFor(spec, baseUrl) ?? '';
       _providerKind = spec.kind;
       _apiKey = key;
       _explicitToken = token != null;
@@ -1247,7 +1249,8 @@ extension AgentCliProviderCommands on AgentCli {
   /// platform secure store (macOS Keychain, Secret Service, Windows
   /// Credential Locker). Bare `/key` lists, per known key name, where the
   /// active value comes from (env, keychain, or not set) — never values.
-  Future<void> _handleKeyCommand(String rest) async {
+  @internal
+  Future<void> handleKeyCommand(String rest) async {
     final args = rest
         .split(RegExp(r'\s+'))
         .where((part) => part.isNotEmpty)
@@ -1407,7 +1410,7 @@ extension AgentCliProviderCommands on AgentCli {
       name: name,
       keys: keys,
       onSecretStored: config.onSecretStored,
-      prompt: (spec) => _openHerdrPrompt(tui, spec),
+      prompt: (spec) => openHerdrPrompt(tui, spec),
       onResult: io.writeln,
       onSaved: _applySavedKeyToActiveProvider,
     );
@@ -1523,7 +1526,8 @@ extension AgentCliProviderCommands on AgentCli {
   /// the host-scoped one) — the spec's env names (`OPENROUTER_API_KEY` &
   /// friends) describe the default endpoint and must never hijack a custom
   /// one (the user's OpenRouter key silently serving api.aiin.by).
-  String? _providerKeyFor(ProviderSpec spec, String baseUrl) {
+  @internal
+  String? providerKeyFor(ProviderSpec spec, String baseUrl) {
     if (baseUrl == spec.defaultBaseUrl) {
       return _defaultEndpointKey(spec, baseUrl);
     }
@@ -1675,7 +1679,7 @@ extension AgentCliProviderCommands on AgentCli {
   }
 
   /// The custom-endpoint branch of [_providerKeyLine]: a custom endpoint
-  /// never shows the spec's env names as its key (see [_providerKeyFor]) —
+  /// never shows the spec's env names as its key (see [providerKeyFor]) —
   /// only the endpoint-scoped store keys count; a keyless note otherwise
   /// (local servers may legitimately run without a key).
   String _customEndpointKeyLine(String baseUrl) {

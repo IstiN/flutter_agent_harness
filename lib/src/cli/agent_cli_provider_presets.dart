@@ -159,7 +159,7 @@ extension AgentCliProviderPresets on AgentCli {
     try {
       final spec = providerCatalog['kimi']!;
       final url = baseUrl ?? spec.defaultBaseUrl;
-      final resolved = _providerKeyFor(spec, url);
+      final resolved = providerKeyFor(spec, url);
       final outcome = resolved != null && baseUrl == null
           ? await _kimiResolvedKeyChoice(spec, url)
           : await _kimiFreshKeyPath(spec, url, resolved);

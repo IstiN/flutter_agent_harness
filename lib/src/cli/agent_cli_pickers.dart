@@ -95,7 +95,7 @@ extension AgentCliPickers on AgentCli {
       // tail, matching what the old full open could see.
       final session = await _repo.open(metadata, windowed: true);
       final label = await session.resolveSessionName() ?? metadata.id;
-      await _switchToMetadata(metadata, label);
+      await switchToMetadata(metadata, label);
     } on Object catch (error) {
       // Never let a broken session file kill the TUI through the picker's
       // Cmd — report inline instead.
@@ -143,7 +143,7 @@ extension AgentCliPickers on AgentCli {
       await _tuiPickSavedProvider(key.substring('saved:'.length));
       return;
     }
-    await _handleProviderCommand(key);
+    await handleProviderCommand(key);
   }
 
   /// A `saved:<name>` provider-picker selection restores the saved custom
@@ -215,7 +215,8 @@ extension AgentCliPickers on AgentCli {
     return parts.isEmpty ? path : parts.last;
   }
 
-  void _openModePicker() {
+  @internal
+  void openModePicker() {
     final items = [
       for (final name in _modes.keys.toList()..sort())
         MenuItem(
@@ -227,7 +228,8 @@ extension AgentCliPickers on AgentCli {
     _tuiController?.openPicker('mode', 'Select mode', items);
   }
 
-  void _openApprovalPicker() {
+  @internal
+  void openApprovalPicker() {
     _tuiController?.openPicker(
       'approval',
       'Approval mode',
@@ -267,7 +269,8 @@ extension AgentCliPickers on AgentCli {
 
   /// `/import`: the TUI import flow — harness picker, then the
   /// session-search picker. Line mode points at the headless CLI form.
-  Future<void> _handleImportCommand(String rest) async {
+  @internal
+  Future<void> handleImportCommand(String rest) async {
     if (_tuiController == null) {
       io.writeln(
         '/import opens the interactive import picker. Headless equivalent: '

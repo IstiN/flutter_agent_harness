@@ -10,9 +10,13 @@
 part of 'agent_cli.dart';
 
 /// Implementation members of [AgentCli] for the `/trajectory` family.
-extension on AgentCli {
+/// Internal: shared across the agent_cli facade files. (Naming only: an
+/// unnamed extension is library-private and cannot cross the partless
+/// boundary.)
+extension AgentCliTrajectoryCommands on AgentCli {
   /// `/trajectory [view|cost|tail|inspect <n>]` — bare defaults to view.
-  Future<void> _handleTrajectoryCommand(String rest) async {
+  @internal
+  Future<void> handleTrajectoryCommand(String rest) async {
     final parts = rest.isEmpty ? const <String>[] : rest.split(_spaces);
     switch (parts.isEmpty ? 'view' : parts.first) {
       case 'view':
@@ -163,7 +167,7 @@ extension on AgentCli {
   /// CustomRecord is context-omitted; the ordering matters — the summary
   /// must land before its assistant message (the replay walk expects it as
   /// the step's predecessor), which the persister's record order guarantees.
-  Future<void> _onModelRequest(ModelRequestEvent event) async {
+  Future<void> onModelRequest(ModelRequestEvent event) async {
     final session = _session;
     if (session == null) return;
     if (_trajectoryBlobPersister == null ||
@@ -223,7 +227,7 @@ extension on AgentCli {
   /// frame, bench sync) whose fields quote agent-authored verification
   /// commands and observed output — the same gh-1054 convention the
   /// sibling liveness records follow.
-  Future<void> _onTaskLedger(TaskLedgerEvent event) async {
+  Future<void> onTaskLedger(TaskLedgerEvent event) async {
     final session = _session;
     if (session == null) return;
     final pipeline = config.redactionPipeline;

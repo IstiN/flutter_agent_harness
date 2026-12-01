@@ -59,7 +59,7 @@ extension ProviderOpenRouterAuth on AgentCli {
       final spec = providerCatalog['openrouter'];
       final storedKey = spec == null
           ? null
-          : _providerKeyFor(spec, spec.defaultBaseUrl);
+          : providerKeyFor(spec, spec.defaultBaseUrl);
       final choices = [
         if (storedKey != null)
           (

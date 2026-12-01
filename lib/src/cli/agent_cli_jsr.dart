@@ -8,7 +8,8 @@ part of 'agent_cli.dart';
 
 extension AgentCliJsr on AgentCli {
   /// `/jsr widget:test|widget:screenshot <path> [flags...]`.
-  Future<void> _jsrSlash(String rest) async {
+  @internal
+  Future<void> jsrSlash(String rest) async {
     final trimmed = rest.trim();
     final parts = trimmed.isEmpty
         ? const <String>[]

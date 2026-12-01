@@ -159,7 +159,7 @@ extension AgentCliHubDriver on AgentCli {
   Future<void> openAgentsHubOverlay() async {
     hubEnsureEventSubs();
     if (_tuiController == null) {
-      await _agentsTreePanel();
+      await agentsTreePanel();
       return;
     }
     _pushHubTree();
@@ -237,7 +237,7 @@ extension AgentCliHubDriver on AgentCli {
     int width,
   ) async {
     final handle = _subagentManager[id];
-    final session = await _openChildSession(handle?.sessionId ?? '');
+    final session = await openChildSession(handle?.sessionId ?? '');
     final records = await session?.getEntries() ?? const [];
     return (
       _renderedTranscript(
@@ -369,7 +369,7 @@ extension AgentCliHubDriver on AgentCli {
   }
 
   /// A `/task` job settled: the block closes with its status + elapsed.
-  void _onTaskJobSettledBlock(TaskJob job) {
+  void onTaskJobSettledBlock(TaskJob job) {
     // The status board row flashes + collapses on settle (gh-1415 delta 9).
     _subagentBoard.refresh();
     final result = job.result;

@@ -182,7 +182,7 @@ extension on AgentCli {
   }
 
   /// The credential of the CURRENT provider through the EXISTING key
-  /// resolution (`_providerKeyFor` — env → endpoint-scoped store → entry
+  /// resolution (`providerKeyFor` — env → endpoint-scoped store → entry
   /// slot → legacy), plus the slot name a fresh machine can resolve it
   /// under (an env-readable store key name). Null when no credential is
   /// stored — the exports refuse rather than emit an empty placeholder.
@@ -191,7 +191,7 @@ extension on AgentCli {
     CustomProviderEntry? entry,
     String baseUrl,
   ) {
-    final value = _providerKeyFor(spec, baseUrl);
+    final value = providerKeyFor(spec, baseUrl);
     if (value == null || value.isEmpty) return null;
     final slot =
         entry?.keyName ??

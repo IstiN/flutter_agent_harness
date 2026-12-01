@@ -297,7 +297,7 @@ extension AgentCliRun on AgentCli {
   /// different key) always render.
   ///
   /// The two renderers that could print one failure twice —
-  /// `_onAssistantMessageEnd` (the message-record error line) and
+  /// `onAssistantMessageEnd` (the message-record error line) and
   /// `handleRunError` (the thrown run-error line, plus the headless
   /// catch) — all route HERE, so the episode key covers their overlap.
   /// Internal: shared across the agent_cli facade files.

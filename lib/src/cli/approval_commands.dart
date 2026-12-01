@@ -1,6 +1,54 @@
 /// Approval prompt and TUI rendering split from [AgentCli] to keep
 /// agent_cli.dart under the repo's 2800-line size gate.
-part of 'agent_cli.dart';
+library;
+import 'dart:async';
+import 'package:meta/meta.dart';
+import 'agent_event_handler.dart';
+import 'ansi_markdown.dart';
+import 'live_token_rate_meter.dart';
+import 'status_line_git_probe.dart';
+import 'tui_status_line.dart'
+    show StatusLineSnapshot,formatTokenRate;
+import '../probable_overflow.dart' show isProbableOverflowError;
+import '../agent/agent_loop.dart';
+import '../agent/stuck_tool.dart';
+import '../agent/foreground_call_budget.dart';
+import '../agent/tool_pairing.dart';
+import '../task/task.dart';
+import 'agent_tree.dart';
+import '../logging/log_settings.dart';
+import '../task/subagent_tools.dart' show cancelSubagentWithoutJob;
+import '../approval/approval.dart';
+import '../cancel_token.dart';
+import '../compaction/token_estimation.dart';
+import '../context.dart';
+import '../env/execution_env.dart';
+import '../model.dart';
+import '../model_roles/model_roles.dart';
+import 'tool_row_content.dart';
+import 'tool_rows.dart';
+import '../providers/provider_common.dart'
+    show authExpiredProvider;
+import '../providers/quota.dart';
+import 'agent_cli_io_gauges.dart';
+import 'custom_providers.dart';
+import '../tools/ask_tool.dart';
+import '../tools/request_secret_tool.dart';
+import '../tools/shell_jobs.dart';
+import '../types.dart';
+import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
+import 'ask_menu.dart';
+import 'slash_menu.dart';
+import 'task_list.dart';
+import 'tui_key_hints.dart';
+import 'text_format.dart';
+import 'tui_prompt.dart';
+import 'tui_theme.dart';
+import 'tui_chrome.dart';
+import 'agent_cli_run.dart';
+
+import 'agent_cli.dart';
+
 
 /// Implementation members of [AgentCli] for approval prompts.
 extension ApprovalCommands on AgentCli {
@@ -9,27 +57,28 @@ extension ApprovalCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void cancelPendingAnswers() {
-    _pendingApprovalAnswer?.complete('n');
-    _pendingApprovalAnswer = null;
-    _pendingAskAnswer?.complete(null);
-    _pendingAskAnswer = null;
+    pendingApprovalAnswer?.complete('n');
+    pendingApprovalAnswer = null;
+    pendingAskAnswer?.complete(null);
+    pendingAskAnswer = null;
   }
 
-  Future<ApprovalDecision> _promptForApproval(ApprovalRequest request) async {
+  @internal
+  Future<ApprovalDecision> promptForApproval(ApprovalRequest request) async {
     // TUI mode: prompt through the on-screen approval zone (y/a/n keys).
-    final tui = _tuiController;
-    if (_useTui && tui != null) return _promptForApprovalTui(tui, request);
+    final tui = tuiController;
+    if (useTui && tui != null) return _promptForApprovalTui(tui, request);
     return _promptForApprovalLine(request);
   }
 
-  /// The TUI branch of [_promptForApproval]: the on-screen approval zone;
+  /// The TUI branch of [promptForApproval]: the on-screen approval zone;
   /// a cancel (Esc) or an unexpected answer type denies. A typed note rides
   /// along as steering feedback so the model sees it at the next step.
   Future<ApprovalDecision> _promptForApprovalTui(
     FaTuiController tui,
     ApprovalRequest request,
   ) async {
-    final result = await _openHerdrPrompt(
+    final result = await openHerdrPrompt(
       tui,
       ApprovalPromptSpec(request: request),
     );
@@ -44,7 +93,7 @@ extension ApprovalCommands on AgentCli {
   /// [_promptForApprovalTui] to keep it under the CRAP ratchet).
   void _steerApprovalNote(String note, ApprovalRequest request) {
     if (note.isNotEmpty) {
-      _agent.steer(
+      agent.steer(
         UserMessage.text(
           'Note from the user while approving "${request.toolName}": $note',
         ),
@@ -60,7 +109,7 @@ extension ApprovalCommands on AgentCli {
     }
   }
 
-  /// The line-mode branch of [_promptForApproval]: prints the prompt lines
+  /// The line-mode branch of [promptForApproval]: prints the prompt lines
   /// and waits for [handleLine] to route the answer line (or an interrupt
   /// to answer "no").
   Future<ApprovalDecision> _promptForApprovalLine(
@@ -68,17 +117,17 @@ extension ApprovalCommands on AgentCli {
   ) async {
     // Tool calls prepare sequentially (even in parallel batches), so at most
     // one prompt is pending; complete a stray one defensively.
-    _pendingApprovalAnswer?.complete('n');
+    pendingApprovalAnswer?.complete('n');
     final pending = Completer<String>();
-    _pendingApprovalAnswer = pending;
+    pendingApprovalAnswer = pending;
     _writeApprovalPromptLines(request);
     final interruptSub = io.interrupts.listen((_) {
       if (!pending.isCompleted) pending.complete('n');
     });
     final answer = await pending.future;
     await interruptSub.cancel();
-    if (identical(_pendingApprovalAnswer, pending)) {
-      _pendingApprovalAnswer = null;
+    if (identical(pendingApprovalAnswer, pending)) {
+      pendingApprovalAnswer = null;
     }
     final decision = _approvalDecisionFor(answer);
     _noteApproveAlwaysAnswer(decision);
@@ -113,17 +162,17 @@ extension ApprovalCommands on AgentCli {
   Future<String?> _nextAskLine() async {
     // Ask forces its tool batch to sequential execution, so at most one
     // prompt is pending; complete a stray one defensively as cancelled.
-    final stray = _pendingAskAnswer;
+    final stray = pendingAskAnswer;
     if (stray != null && !stray.isCompleted) stray.complete(null);
     final pending = Completer<String?>();
-    _pendingAskAnswer = pending;
+    pendingAskAnswer = pending;
     final interruptSub = io.interrupts.listen((_) {
       if (!pending.isCompleted) pending.complete(null);
     });
     final line = await pending.future;
     await interruptSub.cancel();
-    if (identical(_pendingAskAnswer, pending)) {
-      _pendingAskAnswer = null;
+    if (identical(pendingAskAnswer, pending)) {
+      pendingAskAnswer = null;
     }
     return line;
   }
@@ -134,18 +183,19 @@ extension ApprovalCommands on AgentCli {
   /// outruns the flow); consumed by the next `promptLine` call.
 
   /// Answers an `ask` question set by walking [questions] one at a time.
-  Future<List<AskAnswer>?> _answerAskQuestions(
+  @internal
+  Future<List<AskAnswer>?> answerAskQuestions(
     List<AskQuestion> questions,
   ) async {
     // TUI mode: each question runs through the on-screen prompt zone.
-    final tui = _tuiController;
-    if (_useTui && tui != null) return _answerAskQuestionsTui(tui, questions);
+    final tui = tuiController;
+    if (useTui && tui != null) return _answerAskQuestionsTui(tui, questions);
     return _walkAskAnswers(_askOneQuestion, questions);
   }
 
   /// Walks [questions] one at a time through [answerOne]; the first
   /// cancel (`null`) aborts the whole batch. Shared by the line-mode and
-  /// TUI branches of [_answerAskQuestions] (extracted so the TUI branch
+  /// TUI branches of [answerAskQuestions] (extracted so the TUI branch
   /// stays under the CRAP ratchet).
   Future<List<AskAnswer>?> _walkAskAnswers(
     Future<AskAnswer?> Function(AskQuestion question, int index, int total)
@@ -161,7 +211,7 @@ extension ApprovalCommands on AgentCli {
     return answers;
   }
 
-  /// The TUI branch of [_answerAskQuestions]: walks [questions] through the
+  /// The TUI branch of [answerAskQuestions]: walks [questions] through the
   /// on-screen prompt zone; any cancel (Esc on the zone) or unexpected
   /// answer type aborts the whole batch, matching line mode.
   Future<List<AskAnswer>?> _answerAskQuestionsTui(
@@ -181,7 +231,7 @@ extension ApprovalCommands on AgentCli {
     int index,
     int total,
   ) async {
-    final result = await _openHerdrPrompt(
+    final result = await openHerdrPrompt(
       tui,
       AskPromptSpec(
         header: 'Ask',
@@ -201,22 +251,23 @@ extension ApprovalCommands on AgentCli {
   /// (the agent sees "user declined"). The value is injected into the live
   /// shell env via the session-correlation env decorator so `$NAME` works
   /// in subsequent bash commands, and registered with the secret redactor.
-  Future<RequestSecretResult?> _answerSecretRequest(
+  @internal
+  Future<RequestSecretResult?> answerSecretRequest(
     String name,
     String reason,
   ) async {
-    final tui = _tuiController;
-    if (_useTui && tui != null) return _answerSecretTui(tui, name, reason);
+    final tui = tuiController;
+    if (useTui && tui != null) return _answerSecretTui(tui, name, reason);
     return _answerSecretLineMode(name, reason);
   }
 
-  /// The TUI branch of [_answerSecretRequest].
+  /// The TUI branch of [answerSecretRequest].
   Future<RequestSecretResult?> _answerSecretTui(
     FaTuiController tui,
     String name,
     String reason,
   ) async {
-    final result = await _openHerdrPrompt(
+    final result = await openHerdrPrompt(
       tui,
       SecretPromptSpec(name: name, reason: reason),
     );
@@ -224,12 +275,12 @@ extension ApprovalCommands on AgentCli {
     // The sheet lets the user edit the suggested name — store and register
     // under the name the grant actually carries.
     final grantedName = result.value.name;
-    _runtimeSecrets[grantedName] = result.value.value;
+    runtimeSecrets[grantedName] = result.value.value;
     config.onSecretGranted?.call(grantedName, result.value.value);
     return result.value;
   }
 
-  /// The line-mode branch of [_answerSecretRequest].
+  /// The line-mode branch of [answerSecretRequest].
   Future<RequestSecretResult?> _answerSecretLineMode(
     String name,
     String reason,
@@ -239,7 +290,7 @@ extension ApprovalCommands on AgentCli {
     final line = await _nextAskLine();
     if (line == null || line.trim().isEmpty) return null;
     final value = line.trim();
-    _runtimeSecrets[name] = value;
+    runtimeSecrets[name] = value;
     config.onSecretGranted?.call(name, value);
     return RequestSecretResult(name: name, value: value, persisted: false);
   }
@@ -249,10 +300,11 @@ extension ApprovalCommands on AgentCli {
   /// (`TextPromptSpec.secret`), line mode mirrors the secret line flow.
   /// `null` = declined; the bash tool then fails the command with the ask
   /// surfaced, never hanging and never echoing the value.
-  Future<String?> _answerPasswordPrompt(String promptLine) async {
-    final tui = _tuiController;
-    if (_useTui && tui != null) {
-      final result = await _openHerdrPrompt(
+  @internal
+  Future<String?> answerPasswordPrompt(String promptLine) async {
+    final tui = tuiController;
+    if (useTui && tui != null) {
+      final result = await openHerdrPrompt(
         tui,
         TextPromptSpec(header: 'Password', question: promptLine, secret: true),
       );
@@ -390,11 +442,12 @@ extension ApprovalCommands on AgentCli {
     return AskAnswer.text(text);
   }
 
-  void _handleApprovalMode(String rest) {
+  @internal
+  void handleApprovalMode(String rest) {
     if (rest.isEmpty) {
-      io.writeln('approval mode: ${_approval.mode.label}');
+      io.writeln('approval mode: ${approval.mode.label}');
       io.writeln('approval modes: always-ask, write, yolo, $kAutopilotLabel');
-      final allowed = _approval.alwaysAllowedTools;
+      final allowed = approval.alwaysAllowedTools;
       io.writeln(
         'always-allowed tools: ${allowed.isEmpty ? '(none)' : allowed.join(', ')}',
       );
@@ -408,37 +461,39 @@ extension ApprovalCommands on AgentCli {
       );
       return;
     }
-    _approval.mode = mode;
+    approval.mode = mode;
     io.writeln('approval mode set to ${mode.label}');
     config.onApprovalChanged?.call();
   }
 
-  void _handleAllow(String rest) {
+  @internal
+  void handleAllow(String rest) {
     if (rest.isEmpty) {
-      final allowed = _approval.alwaysAllowedTools;
+      final allowed = approval.alwaysAllowedTools;
       io.writeln(
         'always-allowed tools: ${allowed.isEmpty ? '(none)' : allowed.join(', ')}',
       );
       return;
     }
     final name = rest.split(RegExp(r'\s+')).first;
-    final known = _agent.state.tools.any((tool) => tool.name == name);
+    final known = agent.state.tools.any((tool) => tool.name == name);
     if (!known) {
       io.writeln('unknown tool: $name');
       return;
     }
-    _approval.allowAlways(name);
+    approval.allowAlways(name);
     io.writeln('"$name" always allowed (persisted)');
     config.onApprovalChanged?.call();
   }
 
-  Future<void> _switchMode(String name) async {
-    final mode = _modes[name];
+  @internal
+  Future<void> switchMode(String name) async {
+    final mode = modes[name];
     if (mode == null) {
       io.writeln('unknown mode: $name');
       return;
     }
-    _currentMode = mode;
+    currentMode = mode;
     applyPromptComposition();
     io.writeln('switched mode to ${mode.name}');
     config.onModeChanged?.call(mode.name);
@@ -447,10 +502,11 @@ extension ApprovalCommands on AgentCli {
   /// Renders the model-roles no-silent-degrade note: every retry, key
   /// rotation, and chain failover is announced inline, and the display
   /// model tracks the active chain entry.
-  void _onRolesNotice(FallbackNotice notice) {
+  @internal
+  void onRolesNotice(FallbackNotice notice) {
     io.writeln('[roles] ${notice.describe()}');
     final resolved = config.modelRolesResolver?.resolveRole(defaultModelRole);
-    if (resolved != null) _agent.state.model = resolved.model;
+    if (resolved != null) agent.state.model = resolved.model;
   }
 
   /// Runs a raw shell command prefixed with `!` through [config.env] and
@@ -483,7 +539,7 @@ extension ApprovalCommands on AgentCli {
         exitCode = -1;
         output.write(error.message);
     }
-    _agent.steer(
+    agent.steer(
       UserMessage.text(_shellRunNotice(command, exitCode, output.toString())),
     );
   }
@@ -520,21 +576,21 @@ extension ApprovalCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   String statusLine() {
-    final model = _agent.state.model;
-    final total = _usage.total;
+    final model = agent.state.model;
+    final total = usage.total;
     // Hide the price when the model carries no cost data — a permanent
     // "$0.0000" reads as a bug (and we genuinely don't know the price).
     final cost = total.cost.total;
     final costPart = cost > 0 ? ' · \$${cost.toStringAsFixed(4)}' : '';
-    final cwd = _env.cwd;
+    final cwd = env.cwd;
     // Live context pressure: provider-reported usage up to the last reported
     // turn plus an estimate of the trailing messages (what the NEXT request
     // carries) — moves mid-run as tool results and the stream land, instead
     // of freezing at the last turn's prompt size.
-    final contextTokens = _liveContextTokens();
+    final contextTokens = liveContextTokens();
     // Live token counter: settled turns plus the in-flight stream estimate.
     var totalTokens = total.totalTokens;
-    final streaming = _agent.state.streamingMessage;
+    final streaming = agent.state.streamingMessage;
     if (streaming != null) totalTokens += estimateTokens(streaming);
     final window = cliEffectiveContextWindow;
     final pct = window > 0 ? (contextTokens / window * 100).round() : 0;
@@ -553,15 +609,15 @@ extension ApprovalCommands on AgentCli {
     // the turn settles. Multiple folds in one run count (E2). It LEADS the
     // row: narrow terminals truncate the tail, and the transient service
     // state matters more than the static cwd.
-    final foldBadge = _autoFoldCount == 0
+    final foldBadge = autoFoldCount == 0
         ? ''
-        : '[auto-compacted${_autoFoldCount > 1 ? ' ×$_autoFoldCount' : ''}'
+        : '[auto-compacted${autoFoldCount > 1 ? ' ×$autoFoldCount' : ''}'
               ' · continuing] · ';
     var line =
         '$foldBadge$cwd · ctx $pct% '
         '(${_formatTokenCount(contextTokens)}/${_formatTokenCount(window)}) · '
         '${_formatTokenCount(totalTokens)}tok'
-        '$costPart · turn ${_usage.turns}$ratePart$badge · '
+        '$costPart · turn ${usage.turns}$ratePart$badge · '
         '${_statusProviderLabel(model)}/${model.id}'
         '${_quotaBadgeSuffix(model.provider)}';
     return line;
@@ -579,7 +635,7 @@ extension ApprovalCommands on AgentCli {
   /// v0 (AC2: never a `0 t/s`, and the average appears with the first
   /// completed turn).
   String _statusRatePart() {
-    final avg = _meter.settledAverageTokensPerSecond(_usage.total.output);
+    final avg = meter.settledAverageTokensPerSecond(usage.total.output);
     return avg != null && avg > 0 ? ' · avg ${formatTokenRate(avg)}' : '';
   }
 
@@ -625,20 +681,20 @@ extension ApprovalCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   StatusLineSnapshot statusLineSnapshot() {
-    final total = _usage.total;
+    final total = usage.total;
     final cost = total.cost.total;
-    final model = _agent.state.model;
+    final model = agent.state.model;
     return StatusLineSnapshot(
-      cwd: _env.cwd,
+      cwd: env.cwd,
       homeDir: config.homeDir,
       modelName: model.id,
       // `provider / model` in the band (issue #920) — the same label the
       // legacy footer renders.
       providerName: _statusProviderLabel(model),
-      approvalMode: _approval.mode.label,
+      approvalMode: approval.mode.label,
       agentLoadMode: config.agentLoadMode,
-      git: _statusGitProbe.current(_env.cwd),
-      contextTokens: _liveContextTokens(),
+      git: _statusGitProbe.current(env.cwd),
+      contextTokens: liveContextTokens(),
       contextWindow: cliEffectiveContextWindow,
       tokensIn: total.input,
       tokensOut: total.output,
@@ -651,20 +707,20 @@ extension ApprovalCommands on AgentCli {
       // the run settles (the architecture contract: null when idle, never
       // a stale `0 t/s`). During tool-execution gaps inside a run the
       // window keeps decaying toward hidden on its own (AC7).
-      tokensPerSecond: isBusy ? _meter.tokensPerSecond : null,
+      tokensPerSecond: isBusy ? meter.tokensPerSecond : null,
       // The session average is a persistent stat (like token_out): shown
       // whenever the ledger + active-stream time exist.
-      tokensPerSecondAvg: _meter.tokensPerSecondAvg(total.output),
-      sessionId: _session?.cachedId,
+      tokensPerSecondAvg: meter.tokensPerSecondAvg(total.output),
+      sessionId: session?.cachedId,
       idle: !isBusy,
       // gh-1446 AC5: the brand zone's ring frame, resolved from the
       // compile-time activity ring off the controller's live tick frame —
       // blank while idle (the `>_ Fa` final state) and never model text.
-      brandFrame: isBusy ? _tuiController?.brandFrameGlyph : null,
+      brandFrame: isBusy ? tuiController?.brandFrameGlyph : null,
       // gh-1556: the deadline countdown chip's LIVE remaining budget (the
       // band re-renders per frame tick; -1 hides the segment when unarmed
       // — byte-identical legacy chrome).
-      deadlineRemainingMs: _deadline.isArmed ? _deadline.remainingMs : -1,
+      deadlineRemainingMs: deadline.isArmed ? deadline.remainingMs : -1,
     );
   }
 
@@ -680,7 +736,7 @@ extension ApprovalCommands on AgentCli {
     // two entries can share one baseUrl (two accounts on the same
     // host — kimi-ira1 + kimi_me), and the first-match scan would
     // label the model with the OTHER account's name.
-    final active = _activeCustomName;
+    final active = activeCustomName;
     if (active != null) {
       for (final entry in entries) {
         if (entry.name == active &&
@@ -693,7 +749,7 @@ extension ApprovalCommands on AgentCli {
   }
 
   /// The saved entry name for [model]'s endpoint. A restored session
-  /// has no [_activeCustomName], but the persisted roles chain pins
+  /// has no [activeCustomName], but the persisted roles chain pins
   /// the endpoint's apiKeyName — it identifies WHICH of several
   /// same-endpoint accounts was picked. Without a pin the first
   /// endpoint match labels the model (legacy behavior).
@@ -736,7 +792,7 @@ extension ApprovalCommands on AgentCli {
   /// Test hook for [_statusProviderLabel] on the current model.
   @visibleForTesting
   String statusProviderLabelForTest() =>
-      _statusProviderLabel(_agent.state.model);
+      _statusProviderLabel(agent.state.model);
 
   /// Test hook for the status row as the TUI renders it (issue #653 —
   /// the fold badge must clear at settle, error settles included).
@@ -769,13 +825,13 @@ extension ApprovalCommands on AgentCli {
   /// delta — a full O(context) re-scan dozens of times per second (the
   /// "typing lag").
   ///
-  /// The memoized request overhead for [_liveContextTokens] (fields live
+  /// The memoized request overhead for [liveContextTokens] (fields live
   /// on [AgentCli] — extensions can't declare them): recomputed only when
   /// the system prompt instance or the tool set changes.
   int _requestOverheadTokens(String systemPrompt, List<Tool> tools) {
     final key = [for (final tool in tools) identityHashCode(tool)];
-    final cached = _overheadToolKey;
-    if (identical(_overheadPromptKey, systemPrompt) &&
+    final cached = overheadToolKey;
+    if (identical(overheadPromptKey, systemPrompt) &&
         cached != null &&
         cached.length == key.length) {
       var same = true;
@@ -785,26 +841,27 @@ extension ApprovalCommands on AgentCli {
           break;
         }
       }
-      if (same) return _overheadTokens;
+      if (same) return overheadTokens;
     }
-    _overheadTokens = estimateRequestOverheadTokens(systemPrompt, tools);
-    _overheadPromptKey = systemPrompt;
-    _overheadToolKey = key;
-    return _overheadTokens;
+    overheadTokens = estimateRequestOverheadTokens(systemPrompt, tools);
+    overheadPromptKey = systemPrompt;
+    overheadToolKey = key;
+    return overheadTokens;
   }
 
-  int _liveContextTokens() {
-    final state = _agent.state;
+  @internal
+  int liveContextTokens() {
+    final state = agent.state;
     final messages = state.messages;
     final streaming = state.streamingMessage;
-    final estimate = _ctxEstimate.settledEstimate(messages);
+    final estimate = ctxEstimate.settledEstimate(messages);
     var tokens = estimate.tokens;
     if (estimate.lastUsageIndex == null) {
       // gh-2411: the unanchored basis carries the session's overhead
       // calibration — the same multiplier [liveRequestTokens], the loop
       // guard and the compaction trigger apply, so the meter reads what
       // the next request really costs before the provider's first reply.
-      tokens = _agent.state.overheadCalibration.apply(
+      tokens = agent.state.overheadCalibration.apply(
         tokens + _requestOverheadTokens(state.systemPrompt, state.tools),
       );
     }
@@ -815,9 +872,9 @@ extension ApprovalCommands on AgentCli {
   /// Live agents badge for the status line: active subagent handles with
   /// their type and elapsed time (e.g. `bg:explore:A1(12s),+2`), or empty.
   String _agentsBadge() {
-    final badge = formatActiveAgentsBadge(_subagentManager.handles);
+    final badge = formatActiveAgentsBadge(subagentManager.handles);
     if (badge.isNotEmpty) return ' · $badge';
-    final queuedJobs = _taskConfig.jobManager.jobs
+    final queuedJobs = taskConfig.jobManager.jobs
         .where((job) => job.status == TaskJobStatus.queued)
         .length;
     return queuedJobs > 0 ? ' · bg:$queuedJobs' : '';
@@ -842,11 +899,11 @@ extension ApprovalCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void writeIdlePrompt() {
-    if (_useTui) return;
-    if (!_exited) {
-      io.writeln(_style.dim('─' * 60));
-      io.writeln(_style.dim(statusLine()));
-      io.write(_style.bold(_style.cyan(prompt)));
+    if (useTui) return;
+    if (!exited) {
+      io.writeln(style.dim('─' * 60));
+      io.writeln(style.dim(statusLine()));
+      io.write(style.bold(style.cyan(prompt)));
     }
   }
 
@@ -858,7 +915,7 @@ extension ApprovalCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<String?> showLineModeMenu(StreamIterator<String> lineIterator) async {
-    for (final line in lineModeMenuLines(_style, skills: _enabledSkills)) {
+    for (final line in lineModeMenuLines(style, skills: cliEnabledSkills)) {
       io.writeln(line);
     }
     io.write('Pick a command (number or name), or press Enter to cancel: ');
@@ -871,10 +928,11 @@ extension ApprovalCommands on AgentCli {
   }
 
   String? _resolveMenuChoice(String trimmed) =>
-      resolveLineModeMenuChoice(trimmed, _enabledSkills);
+      resolveLineModeMenuChoice(trimmed, cliEnabledSkills);
 
   /// The numbered command list of the line-mode menu.
-  void _printHelp({String filter = ''}) {
+  @internal
+  void printHelp({String filter = ''}) {
     // `/help hotkeys` (issue #809): the keybinding reference generated from
     // the keyHint registry. New surface — the TUI prints the markdown shape
     // (the transcript renderer box-grids it with theme colors), line mode
@@ -882,7 +940,7 @@ extension ApprovalCommands on AgentCli {
     final lower = filter.trim().toLowerCase();
     if (lower == 'hotkeys' || lower == 'keys' || lower == 'keybindings') {
       for (final line in tuiHotkeyTableLines(
-        markdown: _useTui,
+        markdown: useTui,
         darwin: tuiKeyHintDarwin,
       )) {
         io.writeln(line);
@@ -891,18 +949,19 @@ extension ApprovalCommands on AgentCli {
     }
     for (final line in helpLines(
       filter: filter,
-      pluginSlashCommands: _pluginSlashCommands,
-      templates: _templates,
-      style: _style,
-      skills: _enabledSkills,
+      pluginSlashCommands: pluginSlashCommands,
+      templates: templates,
+      style: style,
+      skills: cliEnabledSkills,
     )) {
       io.writeln(line);
     }
   }
 
-  Future<void> _printStats() async {
-    final total = _usage.total;
-    io.writeln('turns: ${_usage.turns}');
+  @internal
+  Future<void> printStats() async {
+    final total = usage.total;
+    io.writeln('turns: ${usage.turns}');
     io.writeln('input tokens: ${total.input}');
     io.writeln('output tokens: ${total.output}');
     io.writeln('cache read tokens: ${total.cacheRead}');
@@ -913,13 +972,13 @@ extension ApprovalCommands on AgentCli {
     // suspicion (fd pressure, wholesale fs failures, a 77GB container)
     // was invisible to the operator. The container walk was started at
     // boot (memoized); /stats serves that snapshot.
-    io.writeln('open fds: ${fdGaugeLabel(await openFdCount(_env))}');
+    io.writeln('open fds: ${fdGaugeLabel(await openFdCount(env))}');
     io.writeln(
       'fs-op failures (1m): ${SessionIoHealth.failuresInLastMinute()}',
     );
-    final container = _ioState.containerSizeFuture == null
+    final container = ioState.containerSizeFuture == null
         ? null
-        : await _ioState.containerSizeFuture;
+        : await ioState.containerSizeFuture;
     io.writeln(
       container == null
           ? 'sessions container: not computed yet'
@@ -938,8 +997,8 @@ extension ApprovalCommands on AgentCli {
   @internal
   Future<void> logBootLine() async {
     logDiagnostic(
-      'fa boot sid=$logSid version=$_version '
-      'fds=${fdGaugeLabel(await openFdCount(_env))} '
+      'fa boot sid=$logSid version=$version '
+      'fds=${fdGaugeLabel(await openFdCount(env))} '
       'fs_fail_1m=${SessionIoHealth.failuresInLastMinute()}',
     );
     unawaited(_startSessionsContainerGauge());
@@ -950,8 +1009,8 @@ extension ApprovalCommands on AgentCli {
   /// `sessions_container` line into fa.log when it lands. /stats serves
   /// the same memoized snapshot.
   Future<void> _startSessionsContainerGauge() async {
-    final future = _ioState.containerSizeFuture ??= sessionsContainerSize(
-      _env,
+    final future = ioState.containerSizeFuture ??= sessionsContainerSize(
+      env,
       config.sessionRoot,
     );
     final stats = await future;
@@ -977,26 +1036,26 @@ extension ApprovalCommands on AgentCli {
   void onTaskJobCompleted(TaskJob job) {
     // Event-driven waiting-row leave (issue #450): the settled child no
     // longer counts as awaited (issue #520 AC3).
-    unawaited(_waiting.push());
-    _onTaskJobSettledBlock(job);
+    unawaited(waiting.push());
+    onTaskJobSettledBlock(job);
     final result = job.result;
     final seconds = result == null
         ? ''
         : ' in ${(result.duration.inMilliseconds / 1000).toStringAsFixed(1)}s';
     io.writeln(
-      _style.dim(
+      style.dim(
         '[task] ${job.id} (${job.agent}) ${job.status.name}$seconds — '
         'agent://${job.id}',
       ),
     );
     // gh-1589: same settle→reaction fence as the shell-job settle — after
     // the run's exit wrap-up, a task completion is bookkeeping only.
-    if (_exited || _reactionRunsSealed) return;
+    if (exited || reactionRunsSealed) return;
     final message = taskAsyncResultNotice(job);
     if (isBusy) {
       // Mid-run: the steering queue delivers it at the next step boundary
       // (omp's non-interrupting aside between requests).
-      _agent.steer(UserMessage.text(message));
+      agent.steer(UserMessage.text(message));
     } else {
       startRun(message);
     }
@@ -1006,7 +1065,8 @@ extension ApprovalCommands on AgentCli {
   /// background shell jobs with their states (kimi's TaskList surface;
   /// cancelling a running job aborts its child run / stops the process,
   /// which then settles as aborted).
-  void _listTaskJobs(String rest) {
+  @internal
+  void listTaskJobs(String rest) {
     final parts = rest
         .trim()
         .split(RegExp(r'\s+'))
@@ -1017,8 +1077,8 @@ extension ApprovalCommands on AgentCli {
       _cancelTaskJob(parts);
       return;
     }
-    final jobs = _taskConfig.jobManager.jobs;
-    final shellJobs = _shellJobs.jobs;
+    final jobs = taskConfig.jobManager.jobs;
+    final shellJobs = this.shellJobs.jobs;
     if (jobs.isEmpty && shellJobs.isEmpty) {
       io.writeln('no background jobs this session');
       return;
@@ -1026,7 +1086,7 @@ extension ApprovalCommands on AgentCli {
     if (jobs.isNotEmpty) {
       // Issue #222 AC5: the supersedes chain from the retained-subagent
       // registry folds respawn generations into ONE logical /tasks entry.
-      final handles = _taskConfig.subagentManager?.handles ?? const [];
+      final handles = taskConfig.subagentManager?.handles ?? const [];
       final supersedesOf = <String, String>{
         for (final handle in handles)
           if (handle.supersedes != null) handle.id: handle.supersedes!,
@@ -1039,7 +1099,7 @@ extension ApprovalCommands on AgentCli {
       };
       for (final line in taskJobLines(
         jobs,
-        dim: _style.dim,
+        dim: style.dim,
         supersedesOf: supersedesOf,
         pressureNotes: pressureNotes,
       )) {
@@ -1062,7 +1122,7 @@ extension ApprovalCommands on AgentCli {
     final trailer = entry.isRunning
         ? entry.id
         : '${entry.id} exited(${entry.exitCode ?? '?'})';
-    final log = briefPath(entry.logPath, cwd: _env.cwd, home: config.homeDir);
+    final log = briefPath(entry.logPath, cwd: env.cwd, home: config.homeDir);
     final row = layoutToolRow(
       ToolRowSegments(
         glyph: _shellJobGlyph(entry),
@@ -1097,16 +1157,16 @@ extension ApprovalCommands on AgentCli {
   /// Cancels the task job or stops the shell job named [id], or reports it
   /// as unknown.
   void _cancelTaskJobById(String id) {
-    final job = _taskConfig.jobManager.job(id);
+    final job = taskConfig.jobManager.job(id);
     if (job != null) {
       job.cancel();
       // Same as the tool-side twin: a yield-converted job's live runner
       // sits inline on the executor (its token never reached the child).
-      _taskConfig.executor.cancelInFlight(id);
+      taskConfig.executor.cancelInFlight(id);
       io.writeln('cancelled ${job.id}');
       return;
     }
-    final shellOutput = _cancelShellJobById(id, _shellJobs);
+    final shellOutput = _cancelShellJobById(id, shellJobs);
     if (shellOutput != null) {
       io.writeln(shellOutput);
       return;
@@ -1121,8 +1181,8 @@ extension ApprovalCommands on AgentCli {
     unawaited(
       cancelSubagentWithoutJob(
         id: id,
-        manager: _taskConfig.subagentManager,
-        executor: _taskConfig.executor,
+        manager: taskConfig.subagentManager,
+        executor: taskConfig.executor,
         source: '/tasks cancel',
       ).then(io.writeln),
     );
@@ -1140,12 +1200,13 @@ extension ApprovalCommands on AgentCli {
     return 'stopped ${shellJob.id}';
   }
 
-  Future<void> _onAgentEvent(AgentEvent event, CancelToken cancelToken) async {
-    _lastAgentEventAt = DateTime.now(); // #437 steering heartbeat
+  @internal
+  Future<void> onAgentEvent(AgentEvent event, CancelToken cancelToken) async {
+    lastAgentEventAt = DateTime.now(); // #437 steering heartbeat
     // Run-lifecycle forensics to fa.log: one line per phase transition, so
     // a wedged "Working…"/"Compacting…" row can be attributed to the exact
     // phase (provider turn vs named tool vs run) that never finished.
-    _logEventForensics(event);
+    logEventForensics(event);
     await _persistEventLiveness(event);
     await persistIncremental(event);
     // Reasoning-phase liveness (gh-1198 tier 2 + gh-1430): a request
@@ -1156,15 +1217,15 @@ extension ApprovalCommands on AgentCli {
     // aliveness (the headless thinking-delta window the bench round-4
     // kills lived in).
     if (event is ModelRequestEvent) {
-      _waiting.reasoningRequestStarted();
+      waiting.reasoningRequestStarted();
     } else {
-      _waiting.reasoningProgress(event);
+      waiting.reasoningProgress(event);
     }
     // gh-1680 cap notice: a repair fired by the provider's message cap
     // names the cap and the refused count — never a silent surgery.
     if (event is MessageCapRepairEvent) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '[message cap] provider refused the request at '
           '${event.messageCount} messages'
           '${event.learnedCap == null ? '' : ' (cap ${event.learnedCap})'}'
@@ -1179,27 +1240,28 @@ extension ApprovalCommands on AgentCli {
       onToolExecutionStart: _onToolExecutionStart,
       onToolExecutionEnd: _onToolExecutionEnd,
       onTurnEnd: (message) {
-        _usage.add(message.usage);
+        usage.add(message.usage);
         // gh-1762: the provider's real output tokens recalibrate the
         // char→token factor for the next message's live estimate (AC4).
-        _meter.calibrate(message.usage.output);
+        meter.calibrate(message.usage.output);
         // Issue #2226: chatter and cap-off rapid-self wake runs book their
         // usage against the autonomous-chain budget (AC7).
-        if (_activeChainWakeBooksSpend) {
-          _chainState?.$2.recordSpend(message.usage.totalTokens);
+        if (activeChainWakeBooksSpend) {
+          chainState?.$2.recordSpend(message.usage.totalTokens);
           unawaited(persistChainState());
         }
       },
-      onModelRequest: _onModelRequest,
-      onTaskLedger: _onTaskLedger,
+      onModelRequest: onModelRequest,
+      onTaskLedger: onTaskLedger,
     );
   }
 
   /// fa.log forensics for the phase-transition events (the plain
-  /// diagnostic cases of [_onAgentEvent]; the record-persisting cases
+  /// diagnostic cases of [onAgentEvent]; the record-persisting cases
   /// live in [_persistEventLiveness] — split to keep both sides under
   /// the crap4dart CRAP ceiling, gh-1449 rework round 3).
-  void _logEventForensics(AgentEvent event) {
+  @internal
+  void logEventForensics(AgentEvent event) {
     switch (event) {
       case AgentStartEvent():
         logDiagnostic('run start sid=$logSid');
@@ -1234,7 +1296,7 @@ extension ApprovalCommands on AgentCli {
         // continued).
         if (isContextWindowExhaustedError(message.errorMessage) ||
             isProbableOverflowError(message.errorMessage)) {
-          _pendingContextStop = message;
+          pendingContextStop = message;
         } else {
           logDiagnostic(
             'turn end sid=$logSid stop=${message.stopReason.name}',
@@ -1243,7 +1305,7 @@ extension ApprovalCommands on AgentCli {
       case AgentEndEvent():
         // A context stop that will continue is not the end of the run:
         // the continuation's own run logs `run end` — exactly once.
-        if (_pendingContextStop == null) {
+        if (pendingContextStop == null) {
           logDiagnostic('run end sid=$logSid');
         }
       default:
@@ -1378,10 +1440,10 @@ extension ApprovalCommands on AgentCli {
   void _onMessageLifecycle(Message message, {required bool start}) {
     if (message is! AssistantMessage) return;
     if (start) {
-      _assistantPrefixPrinted = false;
+      assistantPrefixPrinted = false;
       // gh-1762: fresh per-message estimate baseline for the meter's
       // end-of-message top-up.
-      _meter.startMessage();
+      meter.startMessage();
       // AC3 orphan safety: post-tool narration held by a message whose
       // tool result never rendered flushes here — nothing swallowed, and
       // it lands BEFORE the new message's content (positional).
@@ -1392,12 +1454,12 @@ extension ApprovalCommands on AgentCli {
     // OpenAI-compat paths) still yield a live rate: the unobserved
     // remainder lands as one arrival burst (AC6). Streamed messages
     // top up ~0 (the deltas already counted the chars).
-    _meter.endMessage(estimateTokens(message));
-    _onAssistantMessageEnd(message);
+    meter.endMessage(estimateTokens(message));
+    onAssistantMessageEnd(message);
   }
 
   /// Tool-call start bookkeeping (issue #366 grammar): records file-path
-  /// args into [_touchedPaths] so path-gated skills (`paths:` frontmatter)
+  /// args into [touchedPaths] so path-gated skills (`paths:` frontmatter)
   /// join the prompt on the next turn, stamps [_toolStarts] for the end
   /// row's detail + elapsed zone, arms the liveness watch, and — TUI only —
   /// paints the running card. Line mode and headless print NOTHING here
@@ -1409,27 +1471,27 @@ extension ApprovalCommands on AgentCli {
   ) {
     for (final key in const ['path', 'file', 'filePath', 'target']) {
       final value = args[key];
-      if (value is String && value.isNotEmpty) _touchedPaths.add(value);
+      if (value is String && value.isNotEmpty) touchedPaths.add(value);
     }
     final detail = toolRowDetail(
       toolName,
       args,
-      cwd: _env.cwd,
+      cwd: env.cwd,
       home: config.homeDir,
     );
-    _toolStarts[toolCallId] = (DateTime.now(), detail, args);
+    toolStarts[toolCallId] = (DateTime.now(), detail, args);
     // gh-1933 AC4: thinking streamed right before this call collapses
     // its row first — the running card starts on a fresh line.
-    if (_useTui) _closeThinkingWindow();
+    if (useTui) _closeThinkingWindow();
     // Per-call liveness (gh-1055): headless/line mode watch the foreground
     // call and speak up when it runs long. TUI mode is skipped inside —
     // its waiting row already covers it.
-    _waiting.toolCallStarted(toolCallId, toolName, detail);
+    waiting.toolCallStarted(toolCallId, toolName, detail);
     // TUI chrome (issue #807): the phase-tinted card replaces the compact
     // row — omp's card grammar keeps fa's detail extraction. The TUI
     // transcript grammar is a non-goal for gh-1931 (AC2): the running card
     // still paints here.
-    if (_useTui && tuiChromeEnabled) {
+    if (useTui && tuiChromeEnabled) {
       io.writeln(
         tuiToolCard(
           ToolCardSegments(title: toolName, description: detail),
@@ -1450,7 +1512,7 @@ extension ApprovalCommands on AgentCli {
   /// The row budget: the live TUI width, or UNBOUNDED for
   /// line-mode/headless — the log line carries the FULL command (issue
   /// #638 AC3); only the real viewport clips.
-  int get _rowWidth => _tuiController?.termWidth ?? 0;
+  int get _rowWidth => tuiController?.termWidth ?? 0;
 
   /// Streaming deltas: answer text and — when the surface streams it —
   /// dimmed thinking as the progress signal. Where the answer goes
@@ -1464,8 +1526,8 @@ extension ApprovalCommands on AgentCli {
   /// buffers: a headless run's log is its UI, and a log that reveals the
   /// answer only at message end is not a narrative.
   bool get _buffersAnswer =>
-      !_logFidelity.liveText &&
-      _markdownSurface.mode != MarkdownSurfaceMode.raw;
+      !logFidelity.liveText &&
+      markdownSurface.mode != MarkdownSurfaceMode.raw;
 
   /// Whether this surface streams thinking deltas live: the TUI always
   /// has; the LOG face does by default since gh-1433 (the log is the
@@ -1476,7 +1538,7 @@ extension ApprovalCommands on AgentCli {
   @internal
   /// Internal: shared across the agent_cli facade files.
   @internal
-  bool get streamsThinking => _logFidelity.streamThinking;
+  bool get streamsThinking => logFidelity.streamThinking;
 
   /// Rendered deltas pass through the SAME redaction pipeline as tool
   /// results (gh-1433 AC5): thinking may echo secrets from tool output,
@@ -1484,7 +1546,8 @@ extension ApprovalCommands on AgentCli {
   /// session JSONL to every log consumer. The pipeline is live-mutable,
   /// so the check happens at RENDER time (E6) — a secret registered
   /// mid-run is masked in every delta rendered after it.
-  String _redactRendered(String text) =>
+  @internal
+  String redactRendered(String text) =>
       config.redactionPipeline?.redact(text) ?? text;
 
   void _onMessageUpdate(AssistantMessageEvent assistantMessageEvent) {
@@ -1498,7 +1561,7 @@ extension ApprovalCommands on AgentCli {
       ToolCallDeltaEvent(:final delta) => delta.length,
       _ => 0,
     };
-    if (deltaChars > 0) _meter.observeDelta(deltaChars);
+    if (deltaChars > 0) meter.observeDelta(deltaChars);
     if (assistantMessageEvent is ToolCallStartEvent ||
         assistantMessageEvent is ToolCallEndEvent) {
       // gh-1933 AC4: the stream moved past the thinking block — collapse
@@ -1508,7 +1571,7 @@ extension ApprovalCommands on AgentCli {
       return;
     }
     if (assistantMessageEvent is TextDeltaEvent) {
-      _onTextDelta(assistantMessageEvent);
+      onTextDelta(assistantMessageEvent);
       return;
     }
     if (assistantMessageEvent is ThinkingDeltaEvent && streamsThinking) {
@@ -1525,13 +1588,13 @@ extension ApprovalCommands on AgentCli {
   /// dispatcher stays under the CRAP ratchet (gh-1433 rework: the AC3
   /// hold branches tipped it over).
   void _onToolCallGate(AssistantMessageEvent assistantMessageEvent) {
-    if (_useTui) return;
+    if (useTui) return;
     if (assistantMessageEvent is ToolCallStartEvent) {
-      _postToolHolds.add(PostToolNarrationHold());
+      postToolHolds.add(PostToolNarrationHold());
       return;
     }
     if (assistantMessageEvent is ToolCallEndEvent) {
-      for (final hold in _postToolHolds.reversed) {
+      for (final hold in postToolHolds.reversed) {
         if (hold.toolCallId == null) {
           hold.toolCallId = assistantMessageEvent.toolCall.id;
           return;
@@ -1539,7 +1602,7 @@ extension ApprovalCommands on AgentCli {
       }
       // Degenerate stream (End without Start): the narration after it
       // still holds — open a pre-stamped segment.
-      _postToolHolds.add(
+      postToolHolds.add(
         PostToolNarrationHold()
           ..toolCallId = assistantMessageEvent.toolCall.id,
       );
@@ -1550,13 +1613,14 @@ extension ApprovalCommands on AgentCli {
   /// a tool-call block is open), the styled surfaces buffer for their
   /// end-of-message markdown render. Split out of [_onMessageUpdate] so
   /// the dispatcher stays under the CRAP ratchet.
-  void _onTextDelta(TextDeltaEvent assistantMessageEvent) {
+  @internal
+  void onTextDelta(TextDeltaEvent assistantMessageEvent) {
     // gh-2472: the delta routes through the echo-hygiene filter FIRST — a
     // model-facing `m<N> ` record tag at a line start (its bytes split
     // across deltas included) never reaches a user surface. The tail the
     // filter releases at message end rejoins the SAME path, unrefiltered
     // (it is already classified).
-    _emitTextDelta(_recordTagEcho.push(assistantMessageEvent.delta));
+    _emitTextDelta(recordTagEcho.push(assistantMessageEvent.delta));
   }
 
   /// Emits one answer delta (gh-1433 surface grammar: live surfaces
@@ -1564,26 +1628,26 @@ extension ApprovalCommands on AgentCli {
   /// [delta] arrives already echo-sanitized.
   void _emitTextDelta(String delta) {
     if (delta.isEmpty) return;
-    if (_useTui || !_buffersAnswer) {
+    if (useTui || !_buffersAnswer) {
       // Live surfaces.
-      if (!_useTui && _postToolHolds.isNotEmpty) {
-        _postToolHolds.last.text.write(delta);
+      if (!useTui && postToolHolds.isNotEmpty) {
+        postToolHolds.last.text.write(delta);
         return;
       }
       if (_flushWhitespaceHold(delta)) return;
       // gh-1933 AC4: the collapsed thinking row lands before the answer.
-      if (_useTui) _closeThinkingWindow();
-      if (_streamedThinking && !_streamedText) io.write('\n');
+      if (useTui) _closeThinkingWindow();
+      if (streamedThinking && !streamedText) io.write('\n');
       _writeAssistantPrefix();
-      io.write(_redactRendered(delta));
+      io.write(redactRendered(delta));
     } else {
       // The buffered surfaces keep the same separation rule (E1): a
       // `\n` lands the moment the first answer delta follows streamed
       // thinking, so the end-of-message render starts on a fresh line.
-      if (_streamedThinking && !_streamedText) io.write('\n');
-      _assistantText.write(delta);
+      if (streamedThinking && !streamedText) io.write('\n');
+      assistantText.write(delta);
     }
-    _streamedText = true;
+    streamedText = true;
   }
 
   /// The thinking-delta path (gh-1433): reasoning models stream long
@@ -1605,16 +1669,16 @@ extension ApprovalCommands on AgentCli {
   /// delta or message end) with the streamed window's duration. The
   /// other faces keep today's byte shape.
   void _onThinkingDelta(ThinkingDeltaEvent assistantMessageEvent) {
-    if (_useTui && tuiChromeEnabled) {
-      final window = _thinkingWindow ??= (
+    if (useTui && tuiChromeEnabled) {
+      final window = thinkingWindow ??= (
         startedAt: DateTime.now(),
         buffer: StringBuffer(),
       );
-      window.buffer.write(_redactRendered(assistantMessageEvent.delta));
+      window.buffer.write(redactRendered(assistantMessageEvent.delta));
       return;
     }
-    io.write(_style.dim(_redactRendered(assistantMessageEvent.delta)));
-    _streamedThinking = true;
+    io.write(style.dim(redactRendered(assistantMessageEvent.delta)));
+    streamedThinking = true;
   }
 
   /// Closes the open thinking window, emitting the collapsed
@@ -1622,9 +1686,9 @@ extension ApprovalCommands on AgentCli {
   /// [transcriptExpandDetails] is on — the `/transcript expand all`
   /// state). A closed window paints nothing.
   void _closeThinkingWindow() {
-    final window = _thinkingWindow;
+    final window = thinkingWindow;
     if (window == null) return;
-    _thinkingWindow = null;
+    thinkingWindow = null;
     final seconds = DateTime.now().difference(window.startedAt).inSeconds;
     final rows = thinkingCollapsedRows(
       text: window.buffer.toString(),
@@ -1632,7 +1696,7 @@ extension ApprovalCommands on AgentCli {
       expanded: transcriptExpandDetails,
     );
     for (final row in rows) {
-      io.writeln(_style.dim(_redactRendered(row)));
+      io.writeln(style.dim(redactRendered(row)));
     }
   }
 
@@ -1642,8 +1706,8 @@ extension ApprovalCommands on AgentCli {
   /// whitespace-only narration block paints nothing). Returns true when
   /// [delta] was absorbed by the hold.
   bool _flushWhitespaceHold(String delta) {
-    if (_useTui) return false;
-    final hold = _whitespaceHold;
+    if (useTui) return false;
+    final hold = whitespaceHold;
     if (hold != null) {
       if (delta.trim().isEmpty) {
         hold.write(delta);
@@ -1651,11 +1715,11 @@ extension ApprovalCommands on AgentCli {
       }
       // First real text: the held whitespace belongs in front of it.
       io.write(hold.toString());
-      _whitespaceHold = null;
+      whitespaceHold = null;
       return false;
     }
-    if (delta.trim().isEmpty && !_streamedText) {
-      _whitespaceHold = StringBuffer(delta);
+    if (delta.trim().isEmpty && !streamedText) {
+      whitespaceHold = StringBuffer(delta);
       return true;
     }
     return false;
@@ -1665,14 +1729,14 @@ extension ApprovalCommands on AgentCli {
   /// was streamed, so the separators of a real text stream must not
   /// fire either.
   void _discardWhitespaceHoldAtEnd() {
-    final hold = _whitespaceHold;
+    final hold = whitespaceHold;
     if (hold == null) return;
-    _whitespaceHold = null;
+    whitespaceHold = null;
     if (hold.toString().trim().isEmpty) return;
     // A real delta slipped in without a flush (defensive — the hold
     // flushes at the first real delta): it is content, stream it.
     io.write(hold.toString());
-    _streamedText = true;
+    streamedText = true;
   }
 
   /// Flushes EVERY held narration segment (gh-1433 AC3), in stream
@@ -1680,9 +1744,9 @@ extension ApprovalCommands on AgentCli {
   /// result never renders (non-toolUse end) and the next message's
   /// start. Per-result flushes go through [_flushPostToolTextFor].
   void _flushPostToolText() {
-    if (_postToolHolds.isEmpty) return;
-    final holds = List.of(_postToolHolds);
-    _postToolHolds.clear();
+    if (postToolHolds.isEmpty) return;
+    final holds = List.of(postToolHolds);
+    postToolHolds.clear();
     for (final hold in holds) {
       _emitHeldNarration(hold.text.toString());
     }
@@ -1694,9 +1758,9 @@ extension ApprovalCommands on AgentCli {
   /// never drifts its narration across results. No matching segment
   /// (a call with no trailing narration) paints nothing.
   void _flushPostToolTextFor(String toolCallId) {
-    for (var i = 0; i < _postToolHolds.length; i++) {
-      if (_postToolHolds[i].toolCallId != toolCallId) continue;
-      final hold = _postToolHolds.removeAt(i);
+    for (var i = 0; i < postToolHolds.length; i++) {
+      if (postToolHolds[i].toolCallId != toolCallId) continue;
+      final hold = postToolHolds.removeAt(i);
       _emitHeldNarration(hold.text.toString());
       return;
     }
@@ -1711,21 +1775,22 @@ extension ApprovalCommands on AgentCli {
   void _emitHeldNarration(String held) {
     if (held.isEmpty) return;
     if (held.trim().isEmpty) {
-      if (_streamedText) {
+      if (streamedText) {
         io.write(held);
       } else {
-        _whitespaceHold ??= StringBuffer(held);
+        whitespaceHold ??= StringBuffer(held);
       }
       return;
     }
-    if (_streamedThinking && !_streamedText) io.write('\n');
-    _streamedText = true;
-    io.write(_redactRendered(held));
+    if (streamedThinking && !streamedText) io.write('\n');
+    streamedText = true;
+    io.write(redactRendered(held));
   }
 
   /// End of an assistant message: flush the stream newline, then report the
   /// stop reason (errors, aborts, silent truncations, empty responses).
-  void _onAssistantMessageEnd(AssistantMessage message) {
+  @internal
+  void onAssistantMessageEnd(AssistantMessage message) {
     // AC3 orphan safety: a message that ends WITHOUT a tool execution
     // following (any non-toolUse stop) can never render the result row its
     // held narration waits for — flush it HERE, in the message's own
@@ -1768,7 +1833,7 @@ extension ApprovalCommands on AgentCli {
         // A TTSR abort is a rule trigger, not a failure — the
         // controller already announced it (omp renders a
         // notification instead of the aborted stop reason).
-        if (!(_ttsr?.isAbortPending ?? false)) {
+        if (!(ttsr?.isAbortPending ?? false)) {
           io.writeln('aborted: ${message.errorMessage ?? 'aborted'}');
         }
       default:
@@ -1781,7 +1846,7 @@ extension ApprovalCommands on AgentCli {
   /// styled surfaces render the buffered answer once (#774), then reset —
   /// and a pure-thinking message (no answer deltas, e.g. a tool-call
   /// turn) just closes the dimmed stream line. Split out of
-  /// [_onAssistantMessageEnd] so the stop-reason dispatch stays under the
+  /// [onAssistantMessageEnd] so the stop-reason dispatch stays under the
   /// CRAP ratchet (gh-1198: the thinking-reset branches tipped it over).
   void _flushAssistantStreamAtEnd() {
     // gh-2472: release a still-undecided MID-message line-start tail
@@ -1789,46 +1854,46 @@ extension ApprovalCommands on AgentCli {
     // the SAME emission path; a message-initial tail is the gh-2412
     // leading alias and strips instead. Flush resets the filter for the
     // next message.
-    final echoTail = _recordTagEcho.flush();
+    final echoTail = recordTagEcho.flush();
     if (echoTail.isNotEmpty) _emitTextDelta(echoTail);
-    if (_useTui || !_buffersAnswer) {
+    if (useTui || !_buffersAnswer) {
       // gh-1933 AC4: the collapsed thinking row emits before any trailing
       // newline — a pure-thinking message still renders its one row.
-      if (_useTui) _closeThinkingWindow();
+      if (useTui) _closeThinkingWindow();
       // E1: a whitespace-only narration hold decides at message end —
       // still whitespace-only, it paints nothing (and the separators of
       // a real text stream must not fire for it).
       _discardWhitespaceHoldAtEnd();
-      if (_streamedText || _streamedThinking) {
+      if (streamedText || streamedThinking) {
         // The trailing newline of the streamed text belongs to the
         // primary channel (write), not to diagnostics (writeln) — a
         // headless host routes only writeln to stderr.
         io.write('\n');
-        _streamedText = false;
-        _streamedThinking = false;
+        streamedText = false;
+        streamedThinking = false;
       }
       return;
     }
     // The buffered faces keep the E1 hold decision too (nothing painted).
     _discardWhitespaceHoldAtEnd();
-    if (_streamedText) {
+    if (streamedText) {
       // The rendered message lands on the primary channel (write), not
       // diagnostics (writeln) — a headless host routes only writeln to
       // stderr, keeping write the only stdout content. Raw mode streams
       // deltas live above, so this branch only runs for ansi/plain.
-      io.write(_markdownSurface.render(_assistantText.toString()));
+      io.write(markdownSurface.render(assistantText.toString()));
       io.write('\n');
-      _assistantText.clear();
-      _streamedText = false;
+      assistantText.clear();
+      streamedText = false;
       // The thinking deltas streamed dimmed while the answer buffered
       // (gh-1198): the stream line closed above the render — reset here,
       // exactly like the streaming surfaces do.
-      _streamedThinking = false;
-    } else if (_streamedThinking) {
+      streamedThinking = false;
+    } else if (streamedThinking) {
       // A pure-thinking message (e.g. a tool-call turn) on a buffered
       // surface: close the dimmed stream line and reset.
       io.write('\n');
-      _streamedThinking = false;
+      streamedThinking = false;
     }
   }
 
@@ -1838,7 +1903,7 @@ extension ApprovalCommands on AgentCli {
     // A tolerated silent truncation (no finish_reason) is flagged
     // on the message — tell the user the reply may be cut off.
     if (message.errorMessage != null) {
-      io.writeln(_style.dim('(${message.errorMessage})'));
+      io.writeln(style.dim('(${message.errorMessage})'));
       return;
     }
     // A turn that ends with neither text nor tool calls leaves the
@@ -1850,7 +1915,7 @@ extension ApprovalCommands on AgentCli {
     final hasToolCalls = message.content.any((c) => c is ToolCall);
     if (!hasText && !hasToolCalls) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '(empty response: the model returned no text — '
           'it may be rate-limited or reasoning-only)',
         ),
@@ -1871,8 +1936,8 @@ extension ApprovalCommands on AgentCli {
     required bool isError,
   }) {
     final (started, startDetail, startArgs) =
-        _toolStarts.remove(toolCallId) ?? (null, '', const <String, dynamic>{});
-    _waiting.toolCallEnded(toolCallId);
+        toolStarts.remove(toolCallId) ?? (null, '', const <String, dynamic>{});
+    waiting.toolCallEnded(toolCallId);
     // No offer may outlive its call (issue #1786): the call ending is the
     // last chance to clear a stale outstanding `b` affordance — but only
     // the OFFERED call's end clears it (issue #2272: a parallel sibling
@@ -1889,7 +1954,7 @@ extension ApprovalCommands on AgentCli {
     // ([settledCallCardRows], parity by construction). Line mode,
     // headless, and the chrome kill switch keep the legacy row
     // byte-identically (AC5).
-    if (_useTui && tuiChromeEnabled) {
+    if (useTui && tuiChromeEnabled) {
       io.writeln(
         settledCallCardRows(
           toolName: toolName,
@@ -1898,7 +1963,7 @@ extension ApprovalCommands on AgentCli {
           isError: isError,
           width: _rowWidth,
           elapsed: elapsed.isEmpty ? null : elapsed,
-          cwd: _env.cwd,
+          cwd: env.cwd,
           home: config.homeDir,
         ).join('\n'),
       );
@@ -1933,9 +1998,9 @@ extension ApprovalCommands on AgentCli {
   /// text delta. TUI-only: headless and line-mode output stay plain (a piped
   /// headless response must remain the bare assistant text).
   void _writeAssistantPrefix() {
-    if (!_useTui || _assistantPrefixPrinted) return;
+    if (!useTui || assistantPrefixPrinted) return;
     io.write(tuiFaMark());
-    _assistantPrefixPrinted = true;
+    assistantPrefixPrinted = true;
   }
 }
 

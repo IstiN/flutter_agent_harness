@@ -65,7 +65,8 @@ Future<(ToolsConfig?, String?)> readToolsScopeFile(
 /// [replacement], or appends it when absent. A block is the key line plus
 /// every following blank/indented line; everything else survives
 /// byte-for-byte and the result stays parseable yaml.
-String _replaceTopLevelYamlBlock(
+@internal
+String replaceTopLevelYamlBlock(
   String source,
   String key,
   String replacement,
@@ -799,7 +800,8 @@ extension AgentCliTools on AgentCli {
   ///
   /// Dispatch only — each branch body lives in its own CC≤2 helper (the
   /// `/skills` pattern).
-  Future<void> _toolsSlash(String rest) async {
+  @internal
+  Future<void> toolsSlash(String rest) async {
     final (:sub, :args) = splitSlashArgs(rest);
     switch (sub) {
       case '':
@@ -951,7 +953,7 @@ extension AgentCliTools on AgentCli {
     final body = updated.toYaml();
     final next = (source == null || source.trim().isEmpty)
         ? body
-        : _replaceTopLevelYamlBlock(source, 'tools', body);
+        : replaceTopLevelYamlBlock(source, 'tools', body);
     if (await _env.writeFile(path, '$next\n') is Err) {
       io.writeln('tools: could not write $path');
       return false;

@@ -1,4 +1,58 @@
-part of 'agent_cli.dart';
+// Slash-command dispatch: routes a `/command [args]` line to the family
+// that owns it (info/basic, model+provider, session switching, mode and
+// approval) or to the unknown-command fallback (plugin commands, prompt
+// templates, skill aliases, filesystem paths). A facade library importing
+// `agent_cli.dart`, so the extensions reach the class's public/@internal
+// surface with no other change.
+library;
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import 'browser_bridge_commands.dart';
+import 'headless_prompt.dart';
+import '../a2a/a2a_manager.dart';
+import '../context.dart';
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+import '../model_roles/model_roles.dart';
+import 'tool_row_content.dart';
+import '../agent/image_registry.dart'
+    show imageRegistryConfig;
+import '../agent/image_drop_ux.dart';
+import '../providers/provider_common.dart'
+    show sharedProviderHttpClient;
+import '../providers/quota.dart';
+import '../providers/quota_codemie.dart';
+import '../providers/quota_openrouter.dart';
+import '../providers/quota_service.dart';
+import '../secrets/secure_key_store.dart';
+import '../session/session_repo.dart';
+import '../config/config_service.dart';
+import 'startup.dart';
+import 'custom_providers.dart';
+import '../memory/memory_controller.dart';
+import '../power_runner.dart';
+import '../redact/redaction_cli.dart';
+import '../types.dart';
+// The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
+// of the root library get a no-op stub with the same host-facing API.
+import 'paste_image.dart';
+// Pasteboard reads are VM-only (fa-clip/xclip/PowerShell); web builds get
+// a stub that always reports unavailable.
+// Pasteboard writes (`/provider export`, gh-1606) are VM-only
+// (pbcopy/xclip/wl-copy/clip); web builds get a stub that always reports
+// unavailable.
+
+import 'prompt_templates.dart';
+// The one-provider transfer container codec (issue #2090) and its `.fahx`
+// envelope crypto — pure, shared with the headless export.
+import 'terminal_setup.dart';
+import 'tui_chrome.dart';
+
+import 'agent_cli.dart';
 
 // Slash-command dispatch: routes a `/command [args]` line to the family
 // that owns it (info/basic, model+provider, session switching, mode and
@@ -21,15 +75,15 @@ final _leadingPathLike = RegExp(r'^/[^/\s]*\/');
 final _infoCommandHandlers = <String, Future<void> Function(AgentCli, String)>{
   '/mcp': (cli, rest) async => cli._mcpSlash(rest),
   '/queue': (cli, rest) async => cli._queueSlash(rest),
-  '/providers': (cli, rest) async => cli._providersSlash(rest),
-  '/skills': (cli, rest) async => cli._skillsSlash(rest),
-  '/tools': (cli, rest) async => cli._toolsSlash(rest),
-  '/cube': (cli, rest) async => cli._handleCubeCommand(rest),
+  '/providers': (cli, rest) async => cli.providersSlash(rest),
+  '/skills': (cli, rest) async => cli.skillsSlash(rest),
+  '/tools': (cli, rest) async => cli.toolsSlash(rest),
+  '/cube': (cli, rest) async => cli.handleCubeCommand(rest),
   '/memory': (cli, rest) async => cli._handleMemoryCommand(rest),
   '/redact': (cli, rest) async => cli._handleRedactCommand(rest),
   '/theme': (cli, rest) async => cli.themeSlash(rest),
-  '/trajectory': (cli, rest) async => cli._handleTrajectoryCommand(rest),
-  '/import': (cli, rest) async => cli._handleImportCommand(rest),
+  '/trajectory': (cli, rest) async => cli.handleTrajectoryCommand(rest),
+  '/import': (cli, rest) async => cli.handleImportCommand(rest),
   '/usage': (cli, rest) async => cli.handleUsageCommand(rest),
   '/images': (cli, rest) async => cli._printImagesSurface(),
   '/mail': (cli, rest) async => cli.handleMailCommand(rest),
@@ -40,9 +94,9 @@ final _infoCommandHandlers = <String, Future<void> Function(AgentCli, String)>{
   '/a2a': (cli, rest) async => cli._printA2aStatus(),
   '/terminal-setup': (cli, rest) async => cli._printTerminalSetup(),
   '/ext': (cli, rest) async => cli.extSlash(rest),
-  '/jsr': (cli, rest) async => cli._jsrSlash(rest),
+  '/jsr': (cli, rest) async => cli.jsrSlash(rest),
   '/power': (cli, rest) async => cli._powerSlash(),
-  '/quota': (cli, rest) async => cli._quotaSlash(rest),
+  '/quota': (cli, rest) async => cli.quotaSlash(rest),
   '/timer': (cli, rest) async => cli._handleTimerCommand(rest),
   '/log': (cli, rest) async => cli.handleLogCommand(rest),
   // Hidden (issue #735): not in the slash menu — a diagnostics dump of
@@ -84,9 +138,9 @@ extension SlashCommandDispatch on AgentCli {
   /// prints the status.
   Future<void> _mcpSlash(String rest) async {
     if (rest == 'reload') {
-      await _reloadMcpConfig(this);
+      await reloadMcpConfig(this);
     } else {
-      _printMcpStatus();
+      printMcpStatus();
     }
   }
 
@@ -102,7 +156,7 @@ extension SlashCommandDispatch on AgentCli {
       );
       return;
     }
-    final controller = _tuiController;
+    final controller = tuiController;
     if (controller == null) {
       io.writeln('No interactive TUI session — nothing is queued.');
       return;
@@ -134,7 +188,7 @@ extension SlashCommandDispatch on AgentCli {
   /// when no runner was injected. Exposed so wiring tests can assert the
   /// acquire/release lifecycle without spawning a real helper.
   @visibleForTesting
-  PowerAssertionController? get powerAssertionsForTesting => _powerAssertions;
+  PowerAssertionController? get powerAssertionsForTesting => powerAssertions;
 
   /// Session-open hook for the sleep-prevention assertion (#326):
   /// acquires only in the explicit `power.hold: session` mode — the
@@ -142,24 +196,24 @@ extension SlashCommandDispatch on AgentCli {
   /// agent never pins the machine awake. No-op without an injected
   /// runner (tests, web).
   Future<void> acquirePowerAssertions() async =>
-      await _powerAssertions?.onSessionOpened();
+      await powerAssertions?.onSessionOpened();
 
   /// Releases the sleep-prevention assertion (idempotent,
   /// warn-not-crash) — both modes: the per-run mode's safety net for an
   /// exit mid-run, the session mode's regular release.
   Future<void> releasePowerAssertions() async =>
-      await _powerAssertions?.onSessionClosed();
+      await powerAssertions?.onSessionClosed();
 
   /// Run-start hook (#326): the per-run hold acquires here, fire-and-
   /// forget — sleep prevention must never delay the first streamed byte.
-  void runPowerAssertionsStarted() => _powerAssertions?.onRunStarted();
+  void runPowerAssertionsStarted() => powerAssertions?.onRunStarted();
 
   /// Run-settle hook (#326): the per-run hold releases once the run has
   /// fully settled (post-run compaction included). Cross-library used since
   /// agent_cli_input became a facade library (W4-3; the @visibleForTesting
   /// would be a permanent invalid_use_of_visible_for_testing_member there).
   Future<void> runPowerAssertionsSettled() async =>
-      await _powerAssertions?.onRunSettled();
+      await powerAssertions?.onRunSettled();
 
   /// Dispatches one input line through the normal pipeline. Editor-flow
   /// unit tests drive slash commands through this instead of spawning a
@@ -171,7 +225,7 @@ extension SlashCommandDispatch on AgentCli {
   /// `power.hold` lifecycle, and whether the assertion is held right
   /// now.
   Future<void> _powerSlash() async {
-    final controller = _powerAssertions;
+    final controller = powerAssertions;
     if (controller == null) {
       io.writeln(
         'sleepPrevention=${config.powerSleepPrevention.value} '
@@ -194,7 +248,8 @@ extension SlashCommandDispatch on AgentCli {
   /// `refresh` awaits one coalesced fetch per configured provider (E6)
   /// before re-rendering. Capability-less providers (no adapter) render
   /// `unknown (reason)`, never an error.
-  Future<void> _quotaSlash(String rest) async {
+  @internal
+  Future<void> quotaSlash(String rest) async {
     final arg = rest.trim();
     if (arg.isNotEmpty && arg != 'refresh') {
       io.writeln('usage: /quota [refresh]');
@@ -234,7 +289,7 @@ extension SlashCommandDispatch on AgentCli {
         return true;
       }
     }
-    return _providerKeyFor(spec, spec.defaultBaseUrl) != null;
+    return providerKeyFor(spec, spec.defaultBaseUrl) != null;
   }
 
   /// Rebinds a boot-built queue runtime with the live quota feed
@@ -257,7 +312,7 @@ extension SlashCommandDispatch on AgentCli {
   /// [AgentCliConfig.quotaHttpClient]; production shares the keep-alive
   /// provider client.
   ProviderQuotaService get quotaService =>
-      _quotaService ??= ProviderQuotaService(
+      quotaServiceSlot ??= ProviderQuotaService(
         adapters: {
           'openrouter': OpenRouterQuotaAdapter(
             // OQ2 (issue #1921): a bound provider's quota requests honor
@@ -268,7 +323,7 @@ extension SlashCommandDispatch on AgentCli {
                 sharedProviderHttpClient(),
             resolveApiKey: () async {
               final spec = providerCatalog['openrouter']!;
-              return _providerKeyFor(spec, spec.defaultBaseUrl);
+              return providerKeyFor(spec, spec.defaultBaseUrl);
             },
           ),
           'codemie': CodeMieQuotaAdapter(
@@ -297,7 +352,9 @@ extension SlashCommandDispatch on AgentCli {
     final entry = registry?.entries
         .where((e) => e.baseUrl.contains('/code-assistant-api/'))
         .firstOrNull;
-    return entry == null ? null : _resolveCodeMieCookie(entry.keyName);
+    return entry == null
+        // Cross-extension member: the bare name does not resolve implicitly.
+        ? null : this.resolveCodeMieCookie(entry.keyName); // ignore: unnecessary_this
   }
 
   /// The CodeMie project of the saved entry serving the LIVE model's
@@ -307,7 +364,7 @@ extension SlashCommandDispatch on AgentCli {
   /// that can name a different account's pick.
   String? _resolveCodeMieProject() => projectHeaderForBaseUrl(
     config.customProviders?.entries ?? const [],
-    _agent.state.model.baseUrl,
+    agent.state.model.baseUrl,
   );
 
   /// The `/quota` table (AC4): one row per configured provider, rendered
@@ -371,15 +428,15 @@ extension SlashCommandDispatch on AgentCli {
         // settle lands before the teardown's bounded drain; `bye` stays the
         // observable farewell and the abort marker drops queued messages
         // (kimi semantics: an abort discards the queue).
-        _exited = true;
-        _abortRequested = true;
+        exited = true;
+        abortRequested = true;
         abortRunOrCompaction();
       case '/help':
-        _printHelp(filter: rest);
+        printHelp(filter: rest);
       case '/stats':
-        unawaited(_printStats());
+        unawaited(printStats());
       case '/tasks':
-        _listTaskJobs(rest);
+        listTaskJobs(rest);
       case '/transcript':
         _handleTranscriptCommand(rest);
       default:
@@ -402,7 +459,7 @@ extension SlashCommandDispatch on AgentCli {
     final arg = rest.trim().toLowerCase();
     switch (arg) {
       case 'expand all' || 'expand none' || 'collapse':
-        if (!_useTui || !tuiChromeEnabled) {
+        if (!useTui || !tuiChromeEnabled) {
           io.writeln(
             'transcript expand only affects the TUI chrome transcript',
           );
@@ -438,7 +495,7 @@ extension SlashCommandDispatch on AgentCli {
   Future<void> _handleTimerCommand(String rest) async {
     final arg = rest.trim();
     if (arg.isEmpty) {
-      final line = _deadline.budgetLine();
+      final line = deadline.budgetLine();
       io.writeln(
         line == null
             ? 'no deadline set (/timer 25m arms one)'
@@ -447,22 +504,22 @@ extension SlashCommandDispatch on AgentCli {
       return;
     }
     if (arg == 'clear') {
-      _deadline.clear();
+      deadline.clear();
       io.writeln('deadline cleared');
       return;
     }
     try {
-      _deadline.setFromSpec(arg);
+      deadline.setFromSpec(arg);
     } on FormatException catch (error) {
       io.writeln('invalid /timer value: ${error.message}');
       return;
     }
-    io.writeln('deadline set — ${_deadline.budgetLine()}');
+    io.writeln('deadline set — ${deadline.budgetLine()}');
   }
 
   /// `/a2a` — Phase 5a status: per-server connecting/connected/failed.
   void _printA2aStatus() {
-    for (final line in formatA2aStatusLines(_a2aManager)) {
+    for (final line in formatA2aStatusLines(a2aManager)) {
       io.writeln(line);
     }
   }
@@ -481,7 +538,7 @@ extension SlashCommandDispatch on AgentCli {
   /// after a Ctrl+S freeze this shows in one keystroke whether a child
   /// left `ixon`/`ixany` on. Null dump = no tty to inspect.
   Future<void> _printTermiosDump() async {
-    final dump = await _termiosGuard.dumpSettings();
+    final dump = await termiosGuard.dumpSettings();
     io.writeln(dump ?? 'no tty available (stty missing or no /dev/tty)');
   }
 
@@ -512,7 +569,7 @@ extension SlashCommandDispatch on AgentCli {
   /// feedback.
   Future<void> _runMemoryMaintain() async {
     io.writeln('maintaining memory (levels + consolidation)…');
-    final started = await _memory.maintain();
+    final started = await memory.maintain();
     if (!started) {
       io.writeln('maintenance already running — skipped');
       return;
@@ -523,9 +580,9 @@ extension SlashCommandDispatch on AgentCli {
   /// The bare `/memory` branch: entry counts per type + last maintenance.
   Future<void> _printMemoryStats() async {
     for (final line in formatMemoryStatsLines(
-      await _memory.list(limit: 500),
-      await _memory.lastMaintenanceAt(),
-      await _memory.maintenanceDue(),
+      await memory.list(limit: 500),
+      await memory.lastMaintenanceAt(),
+      await memory.maintenanceDue(),
     )) {
       io.writeln(line);
     }
@@ -551,33 +608,33 @@ extension SlashCommandDispatch on AgentCli {
   Future<bool> _handleInfoCommandSession(String command, String rest) async {
     switch (command) {
       case '/allow':
-        _handleAllow(rest);
+        handleAllow(rest);
       case '/reset':
-        _agent.reset();
-        _checkpoints.clear();
-        _ttsr?.reset();
+        agent.reset();
+        checkpoints.clear();
+        ttsr?.reset();
         // The image-drop latch is run-lifetime state (issue #1889 R4): a
         // brand-new session re-latches from its first request.
         imageDropUx.reset();
-        final previousSession = _session;
-        _session = await _createSession();
+        final previousSession = session;
+        session = await createSession();
         notifyPluginSessionReady();
         // /reset is an in-process switch to a brand-new session — herdr
         // must re-report it, or every later report (release included)
         // carries the stale pre-reset id (#1483 review).
-        _herdrSessionSwitched();
+        herdrSessionSwitched();
         syncMailboxPrefix();
         // Re-claim ownership for the new session (#428); a refused claim
         // (#2138) restores the previous session — no unleased drive.
-        await _reclaimAfterSwitch(previousSession);
+        await reclaimAfterSwitch(previousSession);
         await printViewerBannerIfAny();
-        _persistedCount = 0;
+        persistedCount = 0;
         io.writeln('new session started');
       case '/compact':
         // `/compact` is a manual override — always run the compactor even
         // when the auto-trigger threshold isn't crossed. The user is
         // asking for it explicitly, so we honour the request.
-        await _runManualCompact();
+        await runManualCompact();
       default:
         return false;
     }
@@ -588,15 +645,15 @@ extension SlashCommandDispatch on AgentCli {
   Future<bool> _handleModelProviderCommand(String command, String rest) async {
     switch (command) {
       case '/model':
-        await _handleModelCommand(rest);
+        await handleModelCommand(rest);
       case '/models':
-        await _handleModelsCommand(rest);
+        await handleModelsCommand(rest);
       case '/model-edit':
-        await _handleModelEdit(rest);
+        await handleModelEdit(rest);
       case '/provider':
         await _providerSlash(rest);
       case '/key':
-        await _handleKeyCommand(rest);
+        await handleKeyCommand(rest);
       default:
         return false;
     }
@@ -606,10 +663,10 @@ extension SlashCommandDispatch on AgentCli {
   /// `/provider`: a bare command opens the TUI picker; anything else goes to
   /// the provider command handler.
   Future<void> _providerSlash(String rest) async {
-    if (rest.isEmpty && _useTui && _tuiController != null) {
-      _openProviderPicker();
+    if (rest.isEmpty && useTui && tuiController != null) {
+      openProviderPicker();
     } else {
-      await _handleProviderCommand(rest);
+      await handleProviderCommand(rest);
     }
   }
 
@@ -620,17 +677,17 @@ extension SlashCommandDispatch on AgentCli {
       case '/sessions':
         // In the TUI a bare /sessions opens the picker (same as /models);
         // with an argument or in line mode it prints the list.
-        await _sessionsSlash(rest);
+        await sessionsSlash(rest);
       case '/session':
-        await _handleSessionCommand(rest);
+        await handleSessionCommand(rest);
       case '/session-new':
-        await _namedSessionSlash(rest, 'session-new', _createNamedSession);
+        await namedSessionSlash(rest, 'session-new', createNamedSession);
       case '/rename-session':
-        await _namedSessionSlash(rest, 'rename-session', _renameSession);
+        await namedSessionSlash(rest, 'rename-session', renameSession);
       case '/resume':
-        await _resumeLastSession();
+        await resumeLastSession();
       case '/handoff':
-        await _handoffSlash(rest);
+        await handoffSlash(rest);
       default:
         return false;
     }
@@ -645,11 +702,11 @@ extension SlashCommandDispatch on AgentCli {
       case '/approval':
         _approvalSlash(rest);
       case '/settings':
-        await _settingsSlash(rest);
+        await settingsSlash(rest);
       case '/update':
         await _updateSlash();
       case '/code' || '/architect' || '/review':
-        await _switchMode(command.substring(1));
+        await switchMode(command.substring(1));
       default:
         return false;
     }
@@ -659,8 +716,8 @@ extension SlashCommandDispatch on AgentCli {
   /// `/mode`: a bare command opens the TUI picker; anything else goes to the
   /// mode handler.
   Future<void> _modeSlash(String rest) async {
-    if (rest.isEmpty && _useTui && _tuiController != null) {
-      _openModePicker();
+    if (rest.isEmpty && useTui && tuiController != null) {
+      openModePicker();
     } else {
       await _handleMode(rest);
     }
@@ -672,11 +729,11 @@ extension SlashCommandDispatch on AgentCli {
   /// lib stays dart:io-free, so the applied path exits inside the closure
   /// after the successor spawn.
   Future<void> _updateSlash() async {
-    await _settled;
+    await settled;
     // Queued drafts survive the restart: they run to completion now (the
     // same post-submit drain the composer uses), so the successor resumes
     // a fully-recorded session.
-    final controller = _tuiController;
+    final controller = tuiController;
     if (controller != null) await drainTuiQueue(controller);
     final update = config.updateCommand;
     if (update == null) {
@@ -691,12 +748,12 @@ extension SlashCommandDispatch on AgentCli {
   /// resolution the exit hint uses, minus the persisted-count gate (an
   /// untouched session still restarts as itself).
   Future<String?> _updateSessionId() async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return null;
     var name = await session.getSessionName();
     final metadata = await session.getMetadata();
     if (name == null) {
-      final repo = _repo;
+      final repo = this.repo;
       if (repo is JsonlSessionRepo) {
         try {
           name = await repo.sessionNameQuick(metadata);
@@ -711,10 +768,10 @@ extension SlashCommandDispatch on AgentCli {
   /// `/approval`: a bare command opens the TUI picker; anything else sets
   /// the approval mode.
   void _approvalSlash(String rest) {
-    if (rest.isEmpty && _useTui && _tuiController != null) {
-      _openApprovalPicker();
+    if (rest.isEmpty && useTui && tuiController != null) {
+      openApprovalPicker();
     } else {
-      _handleApprovalMode(rest);
+      handleApprovalMode(rest);
     }
   }
 
@@ -727,19 +784,19 @@ extension SlashCommandDispatch on AgentCli {
     List<TuiImageAttachment> images = const [],
   }) async {
     final handler =
-        _pluginSlashCommands[command] ?? _ext.slashCommands[command];
+        pluginSlashCommands[command] ?? ext.slashCommands[command];
     if (handler != null) {
       await handler(rest.split(RegExp(r'\s+')));
       return;
     }
-    final expanded = expandPromptTemplate(trimmed, _templates);
+    final expanded = expandPromptTemplate(trimmed, templates);
     if (expanded != trimmed) {
       startRun(expanded);
       return;
     }
     // Claude/Copilot-style slash alias: `/<skill-name> [args]` invokes the
     // skill directly (user-invocable skills only).
-    final alias = _skills
+    final alias = skills
         .where(
           (s) =>
               s.userInvocable &&
@@ -778,7 +835,7 @@ extension SlashCommandDispatch on AgentCli {
       return;
     }
     if (!_leadingPathLike.hasMatch(trimmed) && !trimmed.startsWith('~/')) {
-      _printHelp(filter: trimmed.substring(1));
+      printHelp(filter: trimmed.substring(1));
       return;
     }
     io.writeln(
@@ -790,11 +847,11 @@ extension SlashCommandDispatch on AgentCli {
 
   Future<void> _handleMode(String rest) async {
     if (rest.isEmpty) {
-      io.writeln('mode: ${_currentMode.name}');
-      io.writeln('modes: ${(_modes.keys.toList()..sort()).join(', ')}');
+      io.writeln('mode: ${currentMode.name}');
+      io.writeln('modes: ${(modes.keys.toList()..sort()).join(', ')}');
       return;
     }
-    await _switchMode(rest);
+    await switchMode(rest);
   }
 }
 
@@ -828,7 +885,8 @@ extension ProviderQueueEditor on AgentCli {
   /// A winning FA_PROVIDERS_QUEUE env scope cannot be rewritten — the
   /// command says so instead of pretending. Edits go live at the next turn
   /// boundary: the runtime is rebuilt from the boot scopes after a write.
-  Future<void> _providersSlash(String rest) async {
+  @internal
+  Future<void> providersSlash(String rest) async {
     final parts = rest.trim().split(RegExp(r'\s+'))
       ..removeWhere((p) => p.isEmpty);
     final sub = parts.isEmpty || parts.first != 'queue'
@@ -1170,7 +1228,8 @@ extension ProviderQueueEditor on AgentCli {
 
   /// The settings-hub row description for the provider queue: a compact
   /// summary of what the next turn resolves through.
-  String _providersQueueStatusLabel() {
+  @internal
+  String providersQueueStatusLabel() {
     final runtime = config.providersQueueRuntime;
     final entries = runtime?.entries;
     if (entries == null || entries.isEmpty) return 'not set';

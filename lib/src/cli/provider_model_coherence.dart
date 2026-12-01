@@ -91,7 +91,7 @@ extension on AgentCli {
         !_explicitToken &&
         _apiKey.isNotEmpty &&
         bindingError == null) {
-      final activeKey = _providerKeyFor(spec, model.baseUrl);
+      final activeKey = providerKeyFor(spec, model.baseUrl);
       activeFamilyResolvesSameKey = activeKey != null && activeKey == _apiKey;
       if (!activeFamilyResolvesSameKey) {
         foreignFamilyResolvesSameKey = _foreignFamilyHoldsKey(
@@ -125,7 +125,7 @@ extension on AgentCli {
   bool _foreignFamilyHoldsKey(String key, String activeProviderName) {
     for (final candidate in enabledProviders()) {
       if (candidate.name == activeProviderName) continue;
-      if (_providerKeyFor(candidate, candidate.defaultBaseUrl) == key) {
+      if (providerKeyFor(candidate, candidate.defaultBaseUrl) == key) {
         return true;
       }
     }

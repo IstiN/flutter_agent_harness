@@ -145,7 +145,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
     // `tui.showCompactionDetails` restores the gh-1433 E4 live stream.
     if (cli._logIsUi) {
       if (!cli.config.showCompactionDetails) return;
-      cli.io.write(cli._style.dim(cli._redactRendered(delta)));
+      cli.io.write(cli._style.dim(cli.redactRendered(delta)));
       _deltaStreamed = true;
       return;
     }
@@ -1295,7 +1295,8 @@ extension AgentCliCompactionRun on AgentCli {
   /// `/compact` manual override: same AutoCompactor pipeline as the
   /// auto-trigger, but unconditional — honours the user's explicit ask
   /// even when the threshold isn't crossed.
-  Future<void> _runManualCompact() async {
+  @internal
+  Future<void> runManualCompact() async {
     final session = _session;
     if (session == null) return;
     if (_agent.state.messages.isEmpty) {
@@ -1343,7 +1344,7 @@ extension AgentCliCompactionRun on AgentCli {
 
   /// Builds the per-host smol/main summarizers and runs the shared
   /// [AutoCompactor]. Used by both [maybeAutoCompact] (gated by
-  /// [shouldCompact]) and [_runManualCompact] (unconditional), plus the
+  /// [shouldCompact]) and [runManualCompact] (unconditional), plus the
   /// resume boot cap (which passes the session explicitly — at boot
   /// `_session` is not assigned yet). Returns whether a pass reported
   /// success (a rendered report block).

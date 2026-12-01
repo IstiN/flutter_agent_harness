@@ -25,7 +25,7 @@ extension AgentCliSessionCommands on AgentCli {
     final trimmed = name.trim();
     await deleteSessionIfEmpty();
     _subagentManager.reset();
-    // The status meter belongs to the session (see _switchToMetadata).
+    // The status meter belongs to the session (see switchToMetadata).
     _usage.reset();
     _meter.reset();
     final matches = await _sessionNameMatches(trimmed);
@@ -69,7 +69,7 @@ extension AgentCliSessionCommands on AgentCli {
       }
     }
     if (metadata != null) {
-      await _switchToMetadata(metadata, trimmed);
+      await switchToMetadata(metadata, trimmed);
       return;
     }
     // gh-1241: close the outgoing session's usage segment before the
@@ -84,16 +84,16 @@ extension AgentCliSessionCommands on AgentCli {
     _checkpoints.clear();
     _ttsr?.reset();
     final previousSession = _session;
-    _session = await _createSession(name: trimmed);
+    _session = await createSession(name: trimmed);
     notifyPluginSessionReady();
     syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
     // the new session, never a release.
-    _herdrSessionSwitched();
+    herdrSessionSwitched();
     // Re-claim ownership for the new session (#428): free → drive,
     // live lease → viewer (no takeover ever); refused (#2138) → restore
     // the previous session, never an unleased drive.
-    await _reclaimAfterSwitch(previousSession);
+    await reclaimAfterSwitch(previousSession);
     await printViewerBannerIfAny();
     _persistedCount = 0;
     io.writeln("created session '$trimmed'");
@@ -119,7 +119,8 @@ extension AgentCliSessionCommands on AgentCli {
   /// the transcript replay rebuild, and the skills/project-context reload
   /// runs only when the session's cwd actually differs (the live prompt
   /// already matches the session's project otherwise).
-  Future<void> _switchToMetadata(SessionMetadata metadata, String label) async {
+  @internal
+  Future<void> switchToMetadata(SessionMetadata metadata, String label) async {
     final switchSw = Stopwatch()..start();
     void switchStage(String name) => logDiagnostic(
       'boot_stage $name ms=${switchSw.elapsedMilliseconds} '
@@ -164,11 +165,11 @@ extension AgentCliSessionCommands on AgentCli {
     syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
     // the new session, never a release.
-    _herdrSessionSwitched();
+    herdrSessionSwitched();
     // Re-claim ownership for the new session (#428): free → drive,
     // live lease → viewer (no takeover ever); refused (#2138) → restore
     // the previous session, never an unleased drive.
-    await _reclaimAfterSwitch(previousSession);
+    await reclaimAfterSwitch(previousSession);
     await printViewerBannerIfAny();
     // gh-1241: NO eager marker — a switch that never drives must leave the
     // resumed chain byte-untouched; the segment opens lazily at the first
@@ -232,7 +233,8 @@ extension AgentCliSessionCommands on AgentCli {
 
   /// `/resume`: switches to the most recently created session across every
   /// workspace (the repo lists sessions newest-first).
-  Future<void> _resumeLastSession() async {
+  @internal
+  Future<void> resumeLastSession() async {
     final sessions = await _repo.list();
     if (sessions.isEmpty) {
       io.writeln('no sessions');
@@ -249,10 +251,11 @@ extension AgentCliSessionCommands on AgentCli {
       io.writeln("already on the latest session '$label'");
       return;
     }
-    await _switchToMetadata(latest, label);
+    await switchToMetadata(latest, label);
   }
 
-  Future<void> _renameSession(String name) async {
+  @internal
+  Future<void> renameSession(String name) async {
     final trimmed = name.trim();
     final session = _session;
     if (session == null) {
@@ -308,7 +311,8 @@ extension AgentCliSessionCommands on AgentCli {
     }
   }
 
-  Future<void> _createNamedSession(String name) async {
+  @internal
+  Future<void> createNamedSession(String name) async {
     final trimmed = name.trim();
     final existing = await _findSessionByName(trimmed);
     if (existing != null) {
@@ -324,16 +328,16 @@ extension AgentCliSessionCommands on AgentCli {
     _checkpoints.clear();
     _ttsr?.reset();
     final previousSession = _session;
-    _session = await _createSession(name: trimmed);
+    _session = await createSession(name: trimmed);
     notifyPluginSessionReady();
     syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
     // the new session, never a release.
-    _herdrSessionSwitched();
+    herdrSessionSwitched();
     // Re-claim ownership for the new session (#428): free → drive,
     // live lease → viewer (no takeover ever); refused (#2138) → restore
     // the previous session, never an unleased drive.
-    await _reclaimAfterSwitch(previousSession);
+    await reclaimAfterSwitch(previousSession);
     await printViewerBannerIfAny();
     // gh-1241: NO eager marker — the fresh session's segment opens lazily
     // at its first drive ([runPrompt]), keeping an idle boot byte-silent.
@@ -343,7 +347,8 @@ extension AgentCliSessionCommands on AgentCli {
 
   /// `/sessions`: a bare command opens the TUI picker; anything else prints
   /// the session list.
-  Future<void> _sessionsSlash(String rest) async {
+  @internal
+  Future<void> sessionsSlash(String rest) async {
     if (rest.isEmpty && _useTui && _tuiController != null) {
       await openSessionsPicker();
     } else {
@@ -352,7 +357,8 @@ extension AgentCliSessionCommands on AgentCli {
   }
 
   /// A `/session-new`-style command requiring a name argument.
-  Future<void> _namedSessionSlash(
+  @internal
+  Future<void> namedSessionSlash(
     String rest,
     String command,
     Future<void> Function(String) action,
@@ -364,7 +370,8 @@ extension AgentCliSessionCommands on AgentCli {
     }
   }
 
-  Future<void> _handleSessionCommand(String rest) async {
+  @internal
+  Future<void> handleSessionCommand(String rest) async {
     final trimmed = rest.trim();
     if (trimmed.isEmpty) {
       final session = _session;
@@ -516,7 +523,7 @@ extension AgentCliSessionCommands on AgentCli {
         }
         return _loadSession(metadata);
       }
-      return _createSession(name: name);
+      return createSession(name: name);
     }
     if (metadata != null) return _loadSession(metadata);
     if (config.resume) {
@@ -524,7 +531,7 @@ extension AgentCliSessionCommands on AgentCli {
         _style.dim('no sessions to resume in this folder — starting a new one'),
       );
     }
-    return _createSession();
+    return createSession();
   }
 
   /// The newest session of the launch folder (`fa --resume`, issue #2083):
@@ -591,7 +598,8 @@ extension AgentCliSessionCommands on AgentCli {
     }
   }
 
-  Future<Session> _createSession({String? name}) async {
+  @internal
+  Future<Session> createSession({String? name}) async {
     // The wake gate (see [_sessionLoadsInFlight]) — same contract as
     // [_loadSession]: creation resets agent state too.
     _sessionLoadsInFlight++;
@@ -1752,7 +1760,7 @@ extension AgentCliSessionCommands on AgentCli {
     // the state file via onProviderChanged (issue #772 review).
     _activeCustomName = entry?.name;
     _providerKind = spec.kind;
-    final key = _providerKeyFor(spec, built.baseUrl) ?? '';
+    final key = providerKeyFor(spec, built.baseUrl) ?? '';
     _apiKey = key;
     _explicitToken = false;
     if (_restoreUsesRolesChain(entry, key)) {

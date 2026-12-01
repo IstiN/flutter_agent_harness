@@ -81,7 +81,8 @@ final class AgentCliMcpWiring {
 /// gate. The config is read through the (pure-Dart, web-safe) [ExecutionEnv]
 /// rather than `loadCliConfig` (which is `dart:io`-bound) so this compiles
 /// for web too.
-Future<void> _reloadMcpConfig(AgentCli cli) async {
+  @internal
+Future<void> reloadMcpConfig(AgentCli cli) async {
   final home = cli.config.homeDir;
   if (home == null) {
     cli.io.writeln('Cannot reload MCP config: homeDir not set');
@@ -108,7 +109,7 @@ bool _mcpConfigUnchanged(McpConfig? newMcp, McpManager? oldManager) =>
     newMcp != null &&
     newMcp.toYaml() == oldManager.config.toYaml();
 
-/// The change branch of [_reloadMcpConfig]: disposes the old manager, swaps
+/// The change branch of [reloadMcpConfig]: disposes the old manager, swaps
 /// in a fresh wiring for [newMcp], and re-registers the tool surface.
 Future<void> _swapMcpWiring(
   AgentCli cli,

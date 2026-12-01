@@ -522,7 +522,7 @@ extension McpServersFlow on AgentCli {
   }) async {
     final source = await _readMcpSourceForWrite(path);
     if (source == null) return false;
-    final edited = _replaceTopLevelYamlBlock(source, 'mcp', next.toYaml());
+    final edited = replaceTopLevelYamlBlock(source, 'mcp', next.toYaml());
     // Never persist a file the next boot would reject.
     final doc = loadYaml(edited);
     final node = doc is YamlMap ? doc['mcp'] : null;

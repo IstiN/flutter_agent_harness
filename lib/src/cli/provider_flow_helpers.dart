@@ -29,7 +29,7 @@ extension AgentCliFlowPrompts on AgentCli {
       defaultValue: _extractDefault(question),
       secret: secret,
     );
-    final result = await _openHerdrPrompt(tui, spec);
+    final result = await openHerdrPrompt(tui, spec);
     return result is TextPromptAnswer ? result.value : null;
   }
 
@@ -89,13 +89,14 @@ extension AgentCliFlowPrompts on AgentCli {
     if (_useTui && controller != null) {
       return _pickOptionTui(controller, title, options, initialKey: initialKey);
     }
-    _printFlowOptions(title, options, initialKey);
+    printFlowOptions(title, options, initialKey);
     return _promptOptionNumber(options);
   }
 
   /// The line-mode option list of [pickOption]: the numbered options with
   /// descriptions and a `(current)` marker on [initialKey].
-  void _printFlowOptions(
+  @internal
+  void printFlowOptions(
     String title,
     List<FlowOption> options,
     String? initialKey,

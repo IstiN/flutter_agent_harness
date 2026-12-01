@@ -16,7 +16,10 @@ const _codeMieKeepCurrent = ' keep current';
 /// CodeMie provider command handlers. Lives in the same library as
 /// [AgentCli], so the extension body has access to the agent's private
 /// fields and the helpers in `provider_commands.dart`.
-extension on AgentCli {
+/// Internal: shared across the agent_cli facade files. (Naming only: an
+/// unnamed extension is library-private and cannot cross the partless
+/// boundary.)
+extension AgentCliCodeMieCommands on AgentCli {
   /// The `/provider codemie ...` dispatcher. Supports:
   ///
   /// - `/provider codemie` (no args) — asks whether to use SSO or JWT Bearer.
@@ -485,7 +488,7 @@ extension on AgentCli {
     final model = _agent.state.model;
     final entry = _findCodeMieSsoEntry(registry, model.baseUrl);
     if (entry == null) return;
-    final cookie = _resolveCodeMieCookie(entry.keyName);
+    final cookie = resolveCodeMieCookie(entry.keyName);
     if (cookie == null || cookie.isEmpty) return;
 
     // A legacy entry's raw non-cookie token is NOT valid cookie auth —
@@ -528,7 +531,7 @@ extension on AgentCli {
     bool isSsoEntry(CustomProviderEntry e) {
       if (!isCodeMieBaseUrl(e.baseUrl)) return false;
       if (e.authMethod == CustomProviderAuthMethod.jwt) return false;
-      final token = _resolveCodeMieCookie(e.keyName);
+      final token = resolveCodeMieCookie(e.keyName);
       if (token != null && isCodeMieJwtToken(token)) return false;
       return true;
     }
@@ -539,13 +542,14 @@ extension on AgentCli {
   }
 
   /// True when [value] carries cookie-header shape (`k=v[;...]`) — the
-  /// one heuristic `_resolveCodeMieCookie`'s legacy apiKey fallback and
+  /// one heuristic `resolveCodeMieCookie`'s legacy apiKey fallback and
   /// the gh-2424 raw-token guards share. A value without `=`/`;` is a raw
   /// API key, never a cookie jar.
   bool _looksLikeCookieHeader(String value) =>
       value.contains('=') || value.contains(';');
 
-  String? _resolveCodeMieCookie(String? keyName) {
+  @internal
+  String? resolveCodeMieCookie(String? keyName) {
     // The cookie lives in the secure store under the saved entry's keyName.
     // Do NOT trust config.apiKey here: if the user has OPENAI_API_KEY (or
     // another catalog env var) set, config.apiKey would be that key, and

@@ -8,7 +8,8 @@ part of 'agent_cli.dart';
 extension AgentCliMcpStatusPrint on AgentCli {
   /// `/mcp`: prints the configured MCP servers and their live connection
   /// status, or a guidance line when none are configured.
-  void _printMcpStatus() {
+  @internal
+  void printMcpStatus() {
     final manager = _mcp.manager;
     if (manager == null || manager.config.servers.isEmpty) {
       io.writeln(

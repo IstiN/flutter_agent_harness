@@ -84,7 +84,7 @@ extension AgentCliLease on AgentCli {
   /// enforceable backend → LOUD refusal, returns false (#2138) — the
   /// caller must not let an unleased drive follow (boot aborts; an
   /// in-process switch restores the previous session via
-  /// [_reclaimAfterSwitch]).
+  /// [reclaimAfterSwitch]).
   Future<bool> _claimSessionLease() async {
     final store = config.leaseStore;
     final session = _session;
@@ -153,14 +153,15 @@ extension AgentCliLease on AgentCli {
   /// CLEANLY (the contained-submit boundary swallows throws by design —
   /// a thrown StateError would silently resume driving a session the
   /// store cannot lease; stopping cannot).
-  Future<void> _reclaimAfterSwitch(Session? previousSession) async {
+  @internal
+  Future<void> reclaimAfterSwitch(Session? previousSession) async {
     await releaseSessionLease();
     if (await _claimSessionLease()) return;
     if (previousSession != null) {
       _session = previousSession;
       notifyPluginSessionReady();
       syncMailboxPrefix();
-      _herdrSessionSwitched();
+      herdrSessionSwitched();
       if (await _claimSessionLease()) {
         io.writeln(
           tuiWarning(

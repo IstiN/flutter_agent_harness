@@ -38,7 +38,8 @@ extension AgentCliHerdr on AgentCli {
   /// An in-process session switch (`/session <name>`, `/new`, the picker):
   /// re-report the NEW session. Never a release — release is real quit
   /// only (pinned release semantics, issue #1481 E5).
-  void _herdrSessionSwitched() {
+  @internal
+  void herdrSessionSwitched() {
     final id = _session?.cachedId;
     if (id == null) return;
     _herdr.sessionSwitch(id);
@@ -54,7 +55,7 @@ extension AgentCliHerdr on AgentCli {
   /// Every TUI prompt sheet reports `blocked` with its static label while
   /// it waits on the user and re-reports working/idle when it resolves —
   /// the sheet's answer path itself is untouched.
-  Future<TuiPromptAnswer?> _openHerdrPrompt(
+  Future<TuiPromptAnswer?> openHerdrPrompt(
     FaTuiController tui,
     TuiPromptSpec spec,
   ) => _herdr.reportSheet(spec, open: tui.openPrompt, busyAfter: () => isBusy);

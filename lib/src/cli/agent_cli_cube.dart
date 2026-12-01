@@ -13,7 +13,7 @@ const String _cubeUsage =
 
 /// The `/cube` invocation: the subcommand (`null` for a bare `/cube`) and
 /// its whitespace-split operand tokens. Split out of
-/// [CubeCommands._handleCubeCommand] to keep it under the CRAP ratchet.
+/// [CubeCommands.handleCubeCommand] to keep it under the CRAP ratchet.
 (String?, List<String>) _parseCubeInvocation(String rest) {
   final parts = rest.isEmpty ? const <String>[] : rest.split(RegExp(r'\s+'));
   return (parts.isEmpty ? null : parts.first, parts);
@@ -22,7 +22,8 @@ const String _cubeUsage =
 /// The `/cube` command family on [AgentCli].
 extension CubeCommands on AgentCli {
   /// Dispatches `/cube` and its subcommands.
-  Future<void> _handleCubeCommand(String rest) async {
+  @internal
+  Future<void> handleCubeCommand(String rest) async {
     final (sub, parts) = _parseCubeInvocation(rest);
     if (sub == null) return _printCubeStatus();
     if (sub == 'cache') return _handleCubeCacheCommand(parts);
