@@ -621,6 +621,85 @@ void main() {
       expect(Directory(output).existsSync(), isFalse);
     },
   );
+
+  test(
+    'validate-only build warns on stderr for rejected headerLinks',
+    () async {
+      final json = _profile()
+        ..['headerLinks'] = [
+          {'label': 'Unsafe', 'url': 'javascript:alert(1)'},
+        ];
+      profile.writeAsStringSync(jsonEncode(json));
+
+      final result = await Process.run(Platform.resolvedExecutable, [
+        'run',
+        'scripts/build_product_web.dart',
+        '--profile',
+        profile.path,
+        '--assets',
+        assets.path,
+        '--validate-only',
+      ]);
+
+      expect(result.exitCode, 0, reason: result.stderr as String);
+      expect(result.stdout, contains('valid product profile: host-product'));
+      expect(
+        result.stderr,
+        contains('warning: product headerLinks[0] dropped:'),
+      );
+    },
+  );
+
+  test(
+    'IT-1: staged runtime emits safe headerLinks in declaration order',
+    () async {
+      final json = _profile()
+        ..['headerLinks'] = [
+          {
+            'label': 'Pricing',
+            'url': ' https://www.example.com/models ',
+            'icon': 'open_in_new',
+          },
+          {'label': 'Unsafe', 'url': 'javascript:alert(1)'},
+          {'label': 'Docs', 'url': 'http://localhost:8080/docs'},
+        ];
+      profile.writeAsStringSync(jsonEncode(json));
+      final output = '${temp.path}/header-links-web';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+
+      final script = File('$output/product_config.js').readAsStringSync();
+      expect(script, isNot(contains('javascript:')));
+      final encoded = RegExp(
+        r'window.__faProductProfile = (.*);',
+      ).firstMatch(script)!.group(1)!;
+      final runtime = jsonDecode(encoded) as Map<String, Object?>;
+      expect(runtime['headerLinks'], [
+        {
+          'label': 'Pricing',
+          'url': 'https://www.example.com/models',
+          'icon': 'open_in_new',
+        },
+        {'label': 'Docs', 'url': 'http://localhost:8080/docs', 'icon': null},
+      ]);
+      final stagedProfileText = File(
+        '$output/product_config.json',
+      ).readAsStringSync();
+      expect(stagedProfileText, isNot(contains('javascript:')));
+      final staged = jsonDecode(stagedProfileText) as Map<String, Object?>;
+      expect(staged['headerLinks'], runtime['headerLinks']);
+
+      final runtimeConfig = FaProductConfig.fromJson(runtime);
+      expect(runtimeConfig.headerLinks.map((link) => link.label), [
+        'Pricing',
+        'Docs',
+      ]);
+    },
+  );
 }
 
 Map<String, Object?> _profile({

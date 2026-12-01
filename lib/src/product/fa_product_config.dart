@@ -1,9 +1,25 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:crypto/crypto.dart';
 
 import '../model_roles/media_model_slots.dart' show mediaModelSlotIds;
 import '../model_roles/roles_config.dart' show modelRoleIds;
+
+/// One validated, build-time action rendered after the product brand.
+final class FaProductHeaderLink {
+  const FaProductHeaderLink({
+    required this.label,
+    required this.url,
+    this.icon,
+  });
+
+  final String label;
+  final Uri url;
+
+  /// The only declarative icon currently supported is `open_in_new`.
+  final String? icon;
+}
 
 /// Immutable, host-supplied product identity for a branded Fa workspace.
 ///
@@ -29,6 +45,7 @@ final class FaProductConfig {
     this.defaultProviderKey,
     this.localeStorageKey,
     this.legalLinks = const {},
+    this.headerLinks = const <FaProductHeaderLink>[],
     this.featureFlags = const {},
     this.driveAliases = const {},
     this.storageSchemaVersion = 1,
@@ -56,6 +73,7 @@ final class FaProductConfig {
       defaultProviderKey = null,
       localeStorageKey = null,
       legalLinks = const {},
+      headerLinks = const <FaProductHeaderLink>[],
       featureFlags = const {},
       driveAliases = const {},
       storageSchemaVersion = 1,
@@ -102,6 +120,9 @@ final class FaProductConfig {
   /// Optional same-origin localStorage key carrying the host's RU/EN choice.
   final String? localeStorageKey;
   final Map<String, Uri> legalLinks;
+
+  /// Static actions emitted by `product.json`, preserved in declaration order.
+  final List<FaProductHeaderLink> headerLinks;
   final Set<String> featureFlags;
   final Set<String> driveAliases;
   final int storageSchemaVersion;
@@ -203,8 +224,15 @@ final class FaProductConfig {
   /// Parses and validates an external JSON profile. Unknown fields are
   /// tolerated for forward compatibility, but credential-shaped fields are
   /// rejected recursively so secrets cannot hide in extension metadata.
-  factory FaProductConfig.fromJson(Map<String, Object?> json) {
+  factory FaProductConfig.fromJson(
+    Map<String, Object?> json, {
+    void Function(String message)? onWarning,
+  }) {
     _rejectSecretFields(json);
+    final headerLinks = _parseHeaderLinks(
+      json['headerLinks'],
+      onWarning: onWarning,
+    );
     final productId = _id(json['productId'], 'productId');
     final displayName = _text(json['displayName'], 'displayName');
     final description = json['description'] == null
@@ -374,6 +402,7 @@ final class FaProductConfig {
           ? null
           : _id(json['localeStorageKey'], 'localeStorageKey'),
       legalLinks: Map.unmodifiable(legal),
+      headerLinks: headerLinks,
       featureFlags: Set.unmodifiable(flags),
       driveAliases: Set.unmodifiable(aliases),
       storageSchemaVersion: schema,
@@ -387,6 +416,70 @@ final class FaProductConfig {
       throw const FormatException('oauthCallback requires authEndpoint');
     }
     return config;
+  }
+
+  static List<FaProductHeaderLink> _parseHeaderLinks(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return const <FaProductHeaderLink>[];
+    if (raw is! List) {
+      warn('product headerLinks must be a list; ignoring it');
+      return const <FaProductHeaderLink>[];
+    }
+    final links = <FaProductHeaderLink>[];
+    for (var index = 0; index < raw.length; index++) {
+      final entry = raw[index];
+      if (entry is! Map) {
+        warn('product headerLinks[$index] dropped: expected an object');
+        continue;
+      }
+      final link = _parseHeaderLink(entry, index: index, warn: warn);
+      if (link != null) links.add(link);
+    }
+    return List<FaProductHeaderLink>.unmodifiable(links);
+  }
+
+  static FaProductHeaderLink? _parseHeaderLink(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawLabel = entry['label'];
+    final rawUrl = entry['url'];
+    final icon = entry['icon'];
+    final label = rawLabel is String ? rawLabel.trim() : '';
+    final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
+    final validIcon = icon == null || icon == 'open_in_new';
+    if (label.isEmpty || uri == null || !validIcon) {
+      warn(
+        'product headerLinks[$index] dropped: expected a non-empty label, '
+        'an absolute http(s) URL, and optional open_in_new icon',
+      );
+      return null;
+    }
+    return FaProductHeaderLink(label: label, url: uri, icon: icon as String?);
+  }
+
+  static Uri? _headerLinkUri(String text) {
+    if (text.isEmpty) return null;
+    final uri = Uri.tryParse(text);
+    final scheme = uri?.scheme.toLowerCase();
+    final valid =
+        uri != null &&
+        uri.isAbsolute &&
+        uri.host.isNotEmpty &&
+        !RegExp(r'\s').hasMatch(text) &&
+        (scheme == 'http' || scheme == 'https');
+    return valid ? uri : null;
   }
 
   /// Shared single-value catalog-policy validator (gh-2391 addendum 5):

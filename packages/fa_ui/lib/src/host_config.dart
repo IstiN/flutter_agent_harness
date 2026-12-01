@@ -18,6 +18,10 @@ typedef FaUiKeyResolver = String Function(String keyName);
 typedef FaBrandAvatarBuilder =
     Widget Function({required double size, bool? dark});
 
+/// Builds static host actions placed after the product logo in the leading
+/// header row. Install once at startup; null or an empty list renders nothing.
+typedef FaHeaderActionsBuilder = List<Widget> Function(BuildContext context);
+
 /// Process-wide host hooks for fa_ui.
 ///
 /// Everything here is optional: without a resolver the widgets fall back to
@@ -39,6 +43,10 @@ abstract final class FaUiHost {
   /// The host's brand avatar tile, consulted by fa_ui's assistant avatar
   /// (and any session tile riding it) before the stock logo. Null = stock.
   static FaBrandAvatarBuilder? brandAvatarBuilder;
+
+  /// Arbitrary Flutter actions appended after declarative product header
+  /// links. This is static product branding, not per-session/remote state.
+  static FaHeaderActionsBuilder? headerActionsBuilder;
 
   /// The display identity with the stock fallback applied.
   static String get agentNameOrStock => agentName ?? 'Fa';
