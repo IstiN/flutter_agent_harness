@@ -1,10 +1,29 @@
-part of 'wide_layout_shell.dart';
+import 'dart:async';
 
-extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData;
+
+import 'package:path/path.dart' as p;
+
+import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/session_names_store.dart';
+
+import 'package:fa/ui/widgets/quick_model_chip.dart';
+import 'package:fa/ui/screens/models_settings_page.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
+
+/// Internal: shared across the wide_layout_shell facade files.
+extension WideLayoutShellSessionInfo on WideLayoutShellState {
   /// Session info dialog: the active session's name (renameable — same
   /// model flow the settings "Default chat model" row uses) — see
   /// [openQuickModelPicker].
-  Future<void> _openModelPicker(FlutterManagedSession session) async {
+  Future<void> openModelPicker(FlutterManagedSession session) async {
     final registry = widget.registry;
     if (registry == null) return;
     await openQuickModelPicker(
@@ -19,14 +38,14 @@ extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
   /// store the CLI's rename writes), its folder (read-only display: the
   /// folder is chosen at session creation, not switchable here), the
   /// restrict-access toggle, and the cross-instance mailbox address.
-  Future<void> _openSessionInfoDialog() async {
+  Future<void> openSessionInfoDialog() async {
     final service = widget.manager.active?.service;
     if (service == null) return;
     final sessionId = service.currentSessionId;
-    final names = widget.sessionNamesStore ?? _namesStore;
+    final names = widget.sessionNamesStore ?? namesStore;
     await showDialog<void>(
       context: context,
-      builder: (_) => _SessionInfoDialogControllerScope(
+      builder: (_) => SessionInfoDialogControllerScope(
         initialText: sessionId == null ? '' : names?.titleFor(sessionId) ?? '',
         builder: (dialogContext, nameController) => _sessionInfoDialog(
           dialogContext,
@@ -96,7 +115,7 @@ extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
         ),
         const SizedBox(height: 4),
         Text(
-          _mailboxAddress(service),
+          mailboxAddress(service),
           style: Theme.of(dialogContext).textTheme.bodyMedium,
         ),
         const SizedBox(height: 4),
@@ -125,7 +144,7 @@ extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
         hintText: l10n.sidebarRenameHint,
         isDense: true,
       ),
-      onSubmitted: (value) => _saveSessionName(names, sessionId, value),
+      onSubmitted: (value) => saveSessionName(names, sessionId, value),
     ),
     const SizedBox(height: 12),
   ];
@@ -145,12 +164,12 @@ extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
       ),
       const SizedBox(height: 4),
       Text(
-        _sessionHasFolder && sessionFolder != null
+        sessionHasFolder && sessionFolder != null
             ? p.basename(sessionFolder)
             : l10n.workspaceDialogPersonal,
         style: Theme.of(dialogContext).textTheme.bodyMedium,
       ),
-      if (_sessionHasFolder && sessionFolder != null)
+      if (sessionHasFolder && sessionFolder != null)
         ..._sessionInfoFolderDetails(
           dialogContext,
           service,
@@ -176,7 +195,7 @@ extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
     const SizedBox(height: 8),
     // 'Restrict tools to this folder' — gates read/write/bash
     // outside the session's folder root.
-    _sessionInfoRestrictTile(dialogContext, service, l10n),
+    sessionInfoRestrictTile(dialogContext, service, l10n),
   ];
   List<Widget> _sessionInfoActions(
     BuildContext dialogContext,
@@ -190,12 +209,12 @@ extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
       if (sessionId != null && names != null)
         TextButton(
           onPressed: () =>
-              _saveSessionName(names, sessionId, nameController.text),
+              saveSessionName(names, sessionId, nameController.text),
           child: Text(l10n.settingsSaveButton),
         ),
       TextButton(
         onPressed: () async {
-          final address = _mailboxAddress(service);
+          final address = mailboxAddress(service);
           await Clipboard.setData(ClipboardData(text: address));
           if (!dialogContext.mounted) return;
           showFahSnack(dialogContext, l10n.workspaceDialogMailboxCopied);
@@ -209,7 +228,8 @@ extension _WideLayoutShellSessionInfo on _WideLayoutShellState {
     ];
   }
 
-  Future<void> _openModelSettings(AgentService service) async {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openModelSettings(AgentService service) async {
     await pushFaPage<void>(
       context,
       ModelsSettingsPage(

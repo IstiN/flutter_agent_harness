@@ -1,9 +1,35 @@
-part of 'wide_layout_shell.dart';
+import 'dart:async';
 
-extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
+import 'package:flutter/services.dart'
+    show HapticFeedback;
+
+import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/app_log.dart';
+import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/project_mount_flow.dart';
+import 'package:fa/services/attached_session_controller.dart';
+import 'package:fa/services/cli_session_presence.dart';
+
+import 'package:fa/ui/screens/attached_session_screen.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show
+        SessionMetadata,
+        isSubagentSession,
+        subagentParentId;
+
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_session_actions.dart';
+
+
+/// Internal: shared across the wide_layout_shell facade files.
+extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
   /// Runs the relay's new-session action when the surface has one;
   /// true = handled (the local clone path must not run).
-  Future<bool> _resetViaRelay(AgentService service) async {
+  Future<bool> resetViaRelay(AgentService service) async {
     final relayReset = service.newSessionAction;
     if (relayReset == null) return false;
     await relayReset();
@@ -13,23 +39,23 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
   /// New session: asks which folder it belongs to first — the current
   /// folder (the active mount), a freshly picked Files folder, or a named
   /// folder inside the Personal sandbox. Null = aborted, no session.
-  Future<({String? sandboxName, String? sessionName})?> _pickNewSessionFolder(
+  Future<({String? sandboxName, String? sessionName})?> pickNewSessionFolder(
     AgentService service,
   ) async {
-    final selection = await showDialog<_NewSessionFolderSelection>(
+    final selection = await showDialog<NewSessionFolderSelection>(
       context: context,
-      builder: (_) => _NewSessionFolderDialog(mountedPath: _mountedPath),
+      builder: (_) => NewSessionFolderDialog(mountedPath: mountedPath),
     );
     if (selection == null || !mounted) return null;
     final sessionName = selection.sessionName;
     switch (selection.action) {
-      case _NewSessionFolderAction.current:
+      case NewSessionFolderAction.current:
         return (sandboxName: null, sessionName: sessionName);
-      case _NewSessionFolderAction.choose:
+      case NewSessionFolderAction.choose:
         return await _applyPickedMount(service)
             ? (sandboxName: null, sessionName: sessionName)
             : null;
-      case _NewSessionFolderAction.sandbox:
+      case NewSessionFolderAction.sandbox:
         final name = await _askNewSandboxFolderName();
         return name == null
             ? null
@@ -39,7 +65,7 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
 
   Future<String?> _askNewSandboxFolderName() => showDialog<String>(
     context: context,
-    builder: (_) => const _NewSandboxFolderDialog(),
+    builder: (_) => const NewSandboxFolderDialog(),
   );
 
   /// The native Files/macOS folder picker: applies the picked mount to the
@@ -72,16 +98,17 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
     }
   }
 
-  Future<void> _mintSessionFromBrand() async {
-    if (_mintingFromBrand) return;
-    _mintingFromBrand = true;
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> mintSessionFromBrand() async {
+    if (mintingFromBrand) return;
+    mintingFromBrand = true;
     try {
-      final target = _newSessionTarget;
+      final target = newSessionTarget;
       if (target == null) return;
-      if (await _resetViaRelay(target.service)) return;
+      if (await resetViaRelay(target.service)) return;
       // Fire-and-forget: the ack is flow control for nobody.
       unawaited(HapticFeedback.mediumImpact());
-      await _createSessionInChosenFolder(target.service, target.config);
+      await createSessionInChosenFolder(target.service, target.config);
     } on Object catch (error) {
       // The long-press fires through unawaited(...) — a raw clone or
       // initialize failure would surface as an unhandled zone error with
@@ -92,21 +119,23 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
         showFahErrorSnack(context, context.l10n.sessionMintFailed);
       }
     } finally {
-      _mintingFromBrand = false;
+      mintingFromBrand = false;
     }
   }
 
-  Future<void> _openNarrowLiveSession(String sessionId) async {
-    await _openLiveSession(sessionId);
-    if (mounted) await _pushNarrowChat();
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openNarrowLiveSession(String sessionId) async {
+    await openLiveSession(sessionId);
+    if (mounted) await pushNarrowChat();
   }
 
-  Future<void> _openNarrowPersistedSession(SessionMetadata metadata) async {
-    await _openPersistedSession(metadata);
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openNarrowPersistedSession(SessionMetadata metadata) async {
+    await openPersistedSession(metadata);
     if (!mounted) return;
     if (widget.manager.active?.id == metadata.id ||
-        _pendingOpenId == metadata.id) {
-      await _pushNarrowChat();
+        pendingOpenId == metadata.id) {
+      await pushNarrowChat();
     }
   }
 
@@ -117,7 +146,7 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
   String? get _activeSubagentParentId {
     final activeId = widget.manager.active?.id;
     if (activeId == null) return null;
-    final metadata = _persistedSessions
+    final metadata = persistedSessions
         .where((session) => session.id == activeId)
         .firstOrNull;
     if (metadata == null || !isSubagentSession(metadata)) return null;
@@ -136,27 +165,28 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
         .where((session) => session.id == parentId)
         .firstOrNull;
     if (live != null) {
-      await _openLiveSession(parentId);
+      await openLiveSession(parentId);
       return;
     }
-    final persisted = _persistedSessions
+    final persisted = persistedSessions
         .where((session) => session.id == parentId)
         .firstOrNull;
     if (persisted != null) {
-      await _openPersistedSession(persisted);
+      await openPersistedSession(persisted);
     }
   }
 
-  Future<void> _pushNarrowChat() async {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> pushNarrowChat() async {
     final service = widget.manager.active?.service;
-    if ((service == null && _activeNetworkEntry == null) ||
-        _narrowChatRouteVisible) {
+    if ((service == null && activeNetworkEntry == null) ||
+        narrowChatRouteVisible) {
       return;
     }
-    _narrowChatRouteVisible = true;
+    narrowChatRouteVisible = true;
     final route = MaterialPageRoute<void>(
       builder: (routeContext) => service == null
-          ? _buildChatArea(
+          ? buildChatArea(
               FahColors.of(routeContext),
               narrowRoute: true,
               // The chat's MediaQuery override resolves from the ROUTE's
@@ -182,7 +212,7 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
                     if (didPop) return;
                     unawaited(_revealSubagentParent());
                   },
-                  child: _buildChatArea(
+                  child: buildChatArea(
                     FahColors.of(routeContext),
                     narrowRoute: true,
                     // The chat's MediaQuery override resolves from the
@@ -194,23 +224,24 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
               },
             ),
     );
-    _narrowChatRoute = route;
+    narrowChatRoute = route;
     try {
       await Navigator.of(context).push(route);
     } finally {
-      _narrowChatRouteVisible = false;
-      if (identical(_narrowChatRoute, route)) _narrowChatRoute = null;
+      narrowChatRouteVisible = false;
+      if (identical(narrowChatRoute, route)) narrowChatRoute = null;
     }
   }
 
   /// The open fallback when the service holds no clonable config.
-  AgentConfig _fallbackCloneConfig(AgentService service) => AgentConfig(
+  AgentConfig fallbackCloneConfig(AgentService service) => AgentConfig(
     providerKind: service.providerKind,
     modelId: service.modelId,
     baseUrl: '',
     apiKey: '',
   );
-  void _showSessionTooLarge(SessionMetadata metadata) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  void showSessionTooLarge(SessionMetadata metadata) {
     if (!mounted) return;
     final sizeMb = (metadata.sizeBytes ?? 0) / (1024 * 1024);
     showFahErrorSnack(
@@ -224,7 +255,7 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
   /// the JSONL 1:1 and the composer hands the message to the owner's
   /// mailbox — and a banner names the owner (host + pid). Zero bytes are
   /// ever written to the session file.
-  Future<void> _openAttachedSession(
+  Future<void> openAttachedSession(
     SessionMetadata metadata,
     SessionDrivenElsewhereException error,
   ) async {
@@ -267,7 +298,8 @@ extension _WideLayoutShellSessionLifecycle on _WideLayoutShellState {
     }
   }
 
-  void _showLeaseRefused(SessionMetadata metadata, LeaseRefusedException e) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  void showLeaseRefused(SessionMetadata metadata, LeaseRefusedException e) {
     debugPrint('[fah][shell] ${metadata.id} lease refused: $e');
     if (!mounted) return;
     showFahErrorSnack(context, context.l10n.leaseUnverified);

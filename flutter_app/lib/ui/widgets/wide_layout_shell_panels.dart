@@ -1,19 +1,36 @@
-part of 'wide_layout_shell.dart';
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/dap_binding_store.dart';
+
+import 'package:fa/ui/activity/activity_surface.dart';
+import 'package:fa/ui/apps/apps_directory_panel.dart';
+import 'package:fa/ui/chats/chat_list_entry.dart';
+import 'package:fa/ui/chats/chat_list_panel.dart';
+import 'package:fa/ui/chats/local_sessions_panel.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_presentation.dart';
+import 'wide_layout_shell_session_lifecycle.dart';
+
 
 /// Shell-owned sidebar panels kept separate from navigation and chrome.
-extension _WideLayoutShellPanels on _WideLayoutShellState {
+extension WideLayoutShellPanels on WideLayoutShellState {
   void _resizePresentation(double dx) {
     final maxWidth = math.min(720.0, MediaQuery.sizeOf(context).width * .65);
-    _updateShell(() {
+    updateShell(() {
       // The divider is on the panel's leading edge: dragging left grows it.
-      _presentationWidth = (_presentationWidth - dx)
+      presentationWidth = (presentationWidth - dx)
           .clamp(300.0, maxWidth)
           .toDouble();
     });
   }
 
   Widget? _presentationResizeHandle(double reveal) {
-    if (_appPresentation == null || reveal < 1) return null;
+    if (appPresentation == null || reveal < 1) return null;
     return Positioned(
       left: 0,
       top: 0,
@@ -27,8 +44,8 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
 
   /// The docked right-pane slot animates its width while the inner canvas
   /// keeps one size per frame, so the JS app does not reflow during reveal.
-  Widget _buildDockedPresentationSlot(double reveal) {
-    final width = _presentationWidth;
+  Widget buildDockedPresentationSlot(double reveal) {
+    final width = presentationWidth;
     return SizedBox(
       key: const ValueKey('wideShellPresentationSlot'),
       width: width * reveal,
@@ -47,7 +64,7 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
                     opacity: reveal,
                     child: Transform.translate(
                       offset: Offset(32 * (1 - reveal), 0),
-                      child: _buildPresentedSurface(),
+                      child: buildPresentedSurface(),
                     ),
                   ),
                 ),
@@ -62,8 +79,8 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
 
   /// The tighter-width overlay slides from the right and resizes from its
   /// leading edge without changing the window's other panels.
-  Widget _buildFloatingPresentationSlot(double reveal) {
-    final width = _presentationWidth;
+  Widget buildFloatingPresentationSlot(double reveal) {
+    final width = presentationWidth;
     return Positioned(
       top: 0,
       right: 0,
@@ -77,7 +94,7 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
             offset: Offset(width * (1 - reveal), 0),
             child: Stack(
               children: [
-                Positioned.fill(child: _buildPresentedSurface()),
+                Positioned.fill(child: buildPresentedSurface()),
                 ?_presentationResizeHandle(reveal),
               ],
             ),
@@ -87,10 +104,11 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
     );
   }
 
-  Widget _buildChatPanel({bool compact = false, bool collapsed = false}) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildChatPanel({bool compact = false, bool collapsed = false}) {
     final dapStore = DapBindingStore.instance;
     return ListenableBuilder(
-      listenable: _chatController,
+      listenable: chatController,
       builder: (context, _) => ListenableBuilder(
         listenable: dapStore,
         builder: (context, _) => _chatPanel(
@@ -109,29 +127,29 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
   }) {
     // Section-specific chrome is data, not a chain of switches in the panel
     // assembly. Missing entries deliberately retain ChatListPanel's defaults.
-    final titles = <_WideShellSection, String>{
-      _WideShellSection.activity: context.l10n.wideNavActivity,
-      _WideShellSection.apps: context.l10n.appsGridTitle,
+    final titles = <WideShellSection, String>{
+      WideShellSection.activity: context.l10n.wideNavActivity,
+      WideShellSection.apps: context.l10n.appsGridTitle,
     };
     // Apps has NO sidebar search (owner call: the launcher's header-reveal
     // search is the single apps search surface; a second field here was
     // redundant and confusing).
-    final searchControllers = <_WideShellSection, TextEditingController>{
-      _WideShellSection.activity: _activitySearchController,
+    final searchControllers = <WideShellSection, TextEditingController>{
+      WideShellSection.activity: activitySearchController,
     };
-    final searchHints = <_WideShellSection, String>{
-      _WideShellSection.activity: context.l10n.activitySearchHint,
+    final searchHints = <WideShellSection, String>{
+      WideShellSection.activity: context.l10n.activitySearchHint,
     };
-    final searchCallbacks = <_WideShellSection, ValueChanged<String>>{
-      _WideShellSection.activity: _activityController.setSearch,
+    final searchCallbacks = <WideShellSection, ValueChanged<String>>{
+      WideShellSection.activity: activityController.setSearch,
     };
-    final bodyBuilders = <_WideShellSection, Widget Function(double)>{
-      _WideShellSection.activity: _buildActivitySidebarBody,
-      _WideShellSection.apps: _buildAppsSidebarBody,
+    final bodyBuilders = <WideShellSection, Widget Function(double)>{
+      WideShellSection.activity: _buildActivitySidebarBody,
+      WideShellSection.apps: _buildAppsSidebarBody,
     };
     return ChatListPanel(
-      controller: _chatController,
-      title: titles[_section],
+      controller: chatController,
+      title: titles[section],
       compact: compact,
       selectedEntryId: _selectedChatPanelEntryId(),
       didOpen: (entry) =>
@@ -141,89 +159,90 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
           ? DapBindingStore.instance.boundSessionId
           : null,
       networkManager: widget.networkSessions,
-      iconResolver: _folderIcons,
+      iconResolver: folderIcons,
       networkMode: widget.networkMode,
-      onOpen: _openChatEntry,
+      onOpen: openChatEntry,
       onNew: FaDuoControlRail.isActive(context)
           ? null
-          : () => unawaited(_newSession()),
-      onProfile: _openNarrowProfile,
-      onBrandTap: () async => _revealActiveChat(),
-      onBrandLongPress: () => unawaited(_mintSessionFromBrand()),
-      onCollapse: () => _updateShell(() {
-        _sidebarCollapsed = true;
-        _sidebarStateBeforePresentation = null;
+          : () => unawaited(newSession()),
+      onProfile: openNarrowProfile,
+      onBrandTap: () async => revealActiveChat(),
+      onBrandLongPress: () => unawaited(mintSessionFromBrand()),
+      onCollapse: () => updateShell(() {
+        sidebarCollapsed = true;
+        sidebarStateBeforePresentation = null;
       }),
-      onLocalMenu: _showChatEntryMenu,
+      onLocalMenu: showChatEntryMenu,
       headerBottom: null,
       // The rail and narrow dock own the section/filter destinations. Only
       // the rail-independent collapsed desktop sidebar retains its toolbar.
       showFilterToolbar: collapsed,
-      searchController: searchControllers[_section],
-      showSearch: _section != _WideShellSection.apps,
-      searchFocusNode: _section == _WideShellSection.apps
-          ? _appLauncherController.searchFocusNode
+      searchController: searchControllers[section],
+      showSearch: section != WideShellSection.apps,
+      searchFocusNode: section == WideShellSection.apps
+          ? appLauncherController.searchFocusNode
           : null,
-      searchHint: searchHints[_section],
-      onSearch: searchCallbacks[_section],
-      bodyKey: _section == _WideShellSection.chats
+      searchHint: searchHints[section],
+      onSearch: searchCallbacks[section],
+      bodyKey: section == WideShellSection.chats
           ? null
-          : ValueKey('wide-sidebar-${_section.name}'),
-      bodyBuilder: bodyBuilders[_section],
+          : ValueKey('wide-sidebar-${section.name}'),
+      bodyBuilder: bodyBuilders[section],
     );
   }
 
   ChatEntryId? _selectedChatPanelEntryId() {
-    final networkId = _activeNetworkEntry?.id;
+    final networkId = activeNetworkEntry?.id;
     if (networkId != null) return networkId;
-    final sessionId = _selectedSessionId;
+    final sessionId = selectedSessionId;
     if (sessionId == null) return null;
     return ChatEntryId.local(sessionId);
   }
 
   Widget _buildActivitySidebarBody(double topPadding) {
     return ActivityListPanel(
-      controller: _activityController,
-      compact: _isNarrow,
+      controller: activityController,
+      compact: isNarrow,
       topPadding: topPadding,
-      onSelect: _isNarrow
-          ? (_) => _updateShell(() => _narrowActivityDetailVisible = true)
+      onSelect: isNarrow
+          ? (_) => updateShell(() => narrowActivityDetailVisible = true)
           : null,
     );
   }
 
   Widget _buildAppsSidebarBody(double topPadding) {
     return ListenableBuilder(
-      listenable: _appLauncherController,
+      listenable: appLauncherController,
       builder: (context, _) => AppsDirectoryPanel(
-        controller: _appLauncherController,
-        appsStore: _appsStore,
+        controller: appLauncherController,
+        appsStore: appsStore,
         runningApps: [
-          for (final presentation in _runningApps) presentation.app,
+          for (final presentation in runningApps) presentation.app,
         ],
-        activeAppId: _appPresentation?.app.id,
+        activeAppId: appPresentation?.app.id,
         env: widget.manager.env,
         showSearch: false,
         topPadding: topPadding,
-        onOpenRunning: (app) => unawaited(_activateRunningApp(app.id)),
+        onOpenRunning: (app) => unawaited(activateRunningApp(app.id)),
       ),
     );
   }
 
-  Widget _buildCollapsedSidebarBody() {
-    if (_section == _WideShellSection.settings) {
-      return _buildSettingsPanel(collapsed: true);
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildCollapsedSidebarBody() {
+    if (section == WideShellSection.settings) {
+      return buildSettingsPanel(collapsed: true);
     }
-    if (_section == _WideShellSection.activity) {
+    if (section == WideShellSection.activity) {
       // The avatar rail is the useful collapsed destination even when the
       // Running/Recent filter is momentarily empty. Expanded Activity keeps
       // its strict filter; collapsed Activity keeps local agents reachable.
       return ListenableBuilder(
-        listenable: _activityController,
+        listenable: activityController,
         builder: (context, _) => _collapsedAvatarRail(),
       );
     }
-    if (_section == _WideShellSection.apps) {
+    if (section == WideShellSection.apps) {
       return _buildCollapsedAppsBody();
     }
     return _collapsedAvatarRail();
@@ -231,11 +250,11 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
 
   Widget _buildCollapsedAppsBody() {
     return CollapsedAppsDirectory(
-      controller: _appLauncherController,
-      runningApps: [for (final presentation in _runningApps) presentation.app],
-      activeAppId: _appPresentation?.app.id,
+      controller: appLauncherController,
+      runningApps: [for (final presentation in runningApps) presentation.app],
+      activeAppId: appPresentation?.app.id,
       env: widget.manager.env,
-      onOpenRunning: (app) => unawaited(_activateRunningApp(app.id)),
+      onOpenRunning: (app) => unawaited(activateRunningApp(app.id)),
     );
   }
 
@@ -244,44 +263,44 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
       key: const ValueKey('collapsedChatAvatarRail'),
       width: double.infinity,
       child: CollapsedChatAvatarList(
-        controller: _chatController,
+        controller: chatController,
         selectedEntryId:
-            _activeNetworkEntry?.id ??
-            (_selectedSessionId == null
+            activeNetworkEntry?.id ??
+            (selectedSessionId == null
                 ? null
-                : ChatEntryId.local(_selectedSessionId!)),
+                : ChatEntryId.local(selectedSessionId!)),
         networkManager: widget.networkSessions,
-        iconResolver: _folderIcons,
-        localOnly: _section == _WideShellSection.local,
+        iconResolver: folderIcons,
+        localOnly: section == WideShellSection.local,
         networkOnly:
-            _section == _WideShellSection.chats && _networksSurfaceOpen,
+            section == WideShellSection.chats && networksSurfaceOpen,
         localSessionIds: localSessionIds,
-        onOpen: _openCollapsedChatEntry,
+        onOpen: openCollapsedChatEntry,
       ),
     );
   }
 
   /// The Local section's sidebar: folder-first navigation (folders, then a
   /// folder's Telegram-style session list), shell-owned drill-down state.
-  Widget _buildLocalPanel({bool compact = false}) {
+  Widget buildLocalPanel({bool compact = false}) {
     return LocalSessionsPanel(
-      controller: _chatController,
+      controller: chatController,
       compact: compact,
-      selectedFolderId: _localFolderId,
+      selectedFolderId: localFolderId,
       onSelectFolder: (folderId) =>
-          _updateShell(() => _localFolderId = folderId),
-      selectedSessionId: _selectedSessionId,
-      onOpenSession: (entry) => unawaited(_openLocalEntry(entry)),
+          updateShell(() => localFolderId = folderId),
+      selectedSessionId: selectedSessionId,
+      onOpenSession: (entry) => unawaited(openLocalEntry(entry)),
       onNew: FaDuoControlRail.isActive(context)
           ? null
-          : () => unawaited(_newSession()),
+          : () => unawaited(newSession()),
       onCollapse: compact
           ? null
-          : () => _updateShell(() {
-              _sidebarCollapsed = true;
-              _sidebarStateBeforePresentation = null;
+          : () => updateShell(() {
+              sidebarCollapsed = true;
+              sidebarStateBeforePresentation = null;
             }),
-      iconResolver: _folderIcons,
+      iconResolver: folderIcons,
     );
   }
 }

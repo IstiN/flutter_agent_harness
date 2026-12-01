@@ -2,17 +2,38 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of wide_layout_shell.dart: the sidebar's NETWORKS surface and its
-// membership/channel flows (join sheet, resume, channel entry) live here
-// so the main file stays under the 2800-line guard. Same library, so
-// private members resolve.
+// Library split out of wide_layout_shell.dart (partless transition,
+// gh #2546): the sidebar's NETWORKS surface and its membership/channel
+// flows (join sheet, resume, channel entry) live here so the main file
+// stays under the 2800-line guard. Members crossing the facade boundary
+// are promoted; the rest stay library-private.
 
-part of 'wide_layout_shell.dart';
+import 'dart:async';
+
+import 'package:fa/network/network_mode.dart';
+import 'package:fa/network/network_session.dart';
+import 'package:fa/network/network_session_manager.dart';
+
+import 'package:fa/ui/network/device_conversation_entry.dart';
+import 'package:fa/ui/network/devices_page.dart';
+import 'package:fa/ui/chats/chat_list_controller.dart';
+import 'package:fa/ui/chats/chat_list_entry.dart';
+import 'package:fa/ui/chats/chat_list_panel.dart';
+import 'package:fa/ui/chats/networks_list_panel.dart';
+import 'package:fa/network/models.dart' show Channel;
+import 'package:fa/ui/network/join_sheet.dart';
+import 'package:fa/ui/network/network_chat_page.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_session_lifecycle.dart';
+
 
 /// The networks sidebar family: the identity-globe NETWORKS surface, the
 /// channel open/resume/join flows it drives, and the network chat column
 /// swapped into the center surface.
-extension _WideLayoutShellNetworks on _WideLayoutShellState {
+extension WideLayoutShellNetworks on WideLayoutShellState {
   /// The chats sidebar's NETWORKS surface (Telegram pattern, owner pass):
   /// the identity globe swaps the SIDEBAR content to the networks strip
   /// with the in-place channel drill-down — the same slot the Local
@@ -21,17 +42,17 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
   /// management dialog reachable. Opening a channel keeps the surface open:
   /// only the message column swaps to the channel's messages and the tapped
   /// row highlights.
-  Widget _buildNetworksSidebar() {
+  Widget buildNetworksSidebar() {
     return ChatNetworksPanel(
       manager: widget.networkSessions,
       mode: widget.networkMode,
-      chatList: _chatController,
-      compact: _isNarrow,
-      onCollapse: _isNarrow
+      chatList: chatController,
+      compact: isNarrow,
+      onCollapse: isNarrow
           ? null
-          : () => _updateShell(() {
-              _sidebarCollapsed = true;
-              _sidebarStateBeforePresentation = null;
+          : () => updateShell(() {
+              sidebarCollapsed = true;
+              sidebarStateBeforePresentation = null;
             }),
       onManageNetworks: () => unawaited(
         showChatNetworksDialog(
@@ -54,18 +75,18 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
   /// This-device pane enumerates the app's LOCAL chat sessions (the same
   /// [ChatListController] the Local panel projects — no connector
   /// involvement) and opens them through the shell's canonical open flow
-  /// (`_openLocalEntry`): live sessions switch in place, persisted ones
+  /// (`openLocalEntry`): live sessions switch in place, persisted ones
   /// clone/relay. Remote devices' cards stay read-only.
-  Widget _buildDevicesPanel({bool compact = false}) {
+  Widget buildDevicesPanel({bool compact = false}) {
     final sessions = widget.networkSessions;
     if (sessions == null || !sessions.hasAccount) {
       return const SizedBox.shrink();
     }
     return DevicesPage(
-      service: _devicesConnector,
+      service: devicesConnector,
       compact: compact,
-      sessions: _chatController,
-      onOpenSession: (entry) => unawaited(_openLocalEntry(entry)),
+      sessions: chatController,
+      onOpenSession: (entry) => unawaited(openLocalEntry(entry)),
       onOpenRemoteConversation:
           ({
             required String deviceId,
@@ -85,7 +106,7 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
       // The open session's card carries the accent-fill selected state
       // (the same ONE selected id the Local panel's rows compare
       // against — pending wins, then live, then persisted).
-      selectedSessionId: _selectedSessionId,
+      selectedSessionId: selectedSessionId,
     );
   }
 
@@ -104,7 +125,7 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
     final entry = await prepareDeviceConversation(
       manager: widget.networkSessions,
       mode: widget.networkMode,
-      connector: _devicesConnector,
+      connector: devicesConnector,
       deviceId: deviceId,
       deviceLabel: deviceLabel,
       agentAddress: agentAddress,
@@ -135,7 +156,7 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
     final manager = widget.networkSessions;
     final mode = widget.networkMode;
     if (manager == null || mode == null) {
-      _updateShell(() => _networksSurfaceOpen = false);
+      updateShell(() => networksSurfaceOpen = false);
       return;
     }
     await _ensureSidebarNetworkMembership(manager, mode, networkId);
@@ -224,7 +245,7 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
     // selection once the back chevrons close the surface.
     // Session-snapshot fallback rows have no projection row; a
     // minimal stand-in entry keeps the content-pane contract there.
-    final entry = _chatController.networkChannelEntries
+    final entry = chatController.networkChannelEntries
         .where(
           (candidate) =>
               candidate.networkId == networkId &&
@@ -232,13 +253,13 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
         )
         .firstOrNull;
     if (!mounted) return;
-    _updateShell(() {
-      _activeNetworkEntry =
+    updateShell(() {
+      activeNetworkEntry =
           entry ?? _standInNetworkChannelEntry(manager, networkId, channel);
     });
     // The row-open parity: the tap marks the projection row read.
-    if (entry != null) await _chatController.markOpened(entry);
-    if (mounted && _isNarrow) await _pushNarrowChat();
+    if (entry != null) await chatController.markOpened(entry);
+    if (mounted && isNarrow) await pushNarrowChat();
   }
 
   /// The fallback entry for session-snapshot rows with no projection row.
@@ -261,7 +282,8 @@ extension _WideLayoutShellNetworks on _WideLayoutShellState {
     );
   }
 
-  Widget _buildNetworkChatArea(ChatListEntry entry) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildNetworkChatArea(ChatListEntry entry) {
     final manager = widget.networkSessions!;
     return NetworkChatPage(
       controller: widget.networkMode!,
