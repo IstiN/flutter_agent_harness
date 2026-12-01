@@ -434,7 +434,7 @@ final class AgentCliConfig {
   /// whole-file save: the surgical validated-yaml upserts (user-scope
   /// wins), the drop-key / clear-key edits, the ttsr block replace and
   /// the mcp block replace (the roster lives on
-  /// `SettingsConfigSyncFlow._notifyUserConfigFileChanged`). Hosts
+  /// `SettingsConfigSyncFlow.notifyUserConfigFileChanged`). Hosts
   /// holding a boot-time snapshot of the user config re-read it here so
   /// their next whole-file save renders the freshest on-disk truth
   /// instead of re-rendering the stale boot values OVER the flow's write

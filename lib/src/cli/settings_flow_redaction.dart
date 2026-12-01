@@ -4,7 +4,9 @@ extension RedactionFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for redaction
   /// (issue #391): the live pipeline state, or plain `off` when the boot
   /// config disabled redaction (no pipeline exists).
-  String _redactionStatusLabel() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String redactionStatusLabel() {
     final pipeline = config.redactionPipeline;
     if (pipeline == null) return 'off';
     final cfg = pipeline.config;
@@ -29,7 +31,7 @@ extension RedactionFlow on AgentCli {
   Future<void> startRedactionFlow() async {
     for (;;) {
       final picked = await pickOption('redaction', _redactionMenuOptions());
-      if (picked == null || picked == _menuDoneKey) return;
+      if (picked == null || picked == menuDoneKey) return;
       await _applyRedactionPick(picked);
     }
   }
@@ -41,37 +43,37 @@ extension RedactionFlow on AgentCli {
     switch (picked) {
       case 'enabled':
         await _writeRedactionKey(const [
-          _redactSectionKey,
+          redactSectionKey,
           'enabled',
         ], '${!_redactionConfig.enabled}');
       case 'blockMode':
         await _writeRedactionKey(const [
-          _redactSectionKey,
+          redactSectionKey,
           'blockMode',
         ], '${!_redactionConfig.blockMode}');
       case 'minEntropy':
         await _askRedactionScalar(const [
-          _redactSectionKey,
+          redactSectionKey,
           _redactionKeyMinEntropy,
         ], 'min entropy in bits/char');
       case 'minLength':
         await _askRedactionScalar(const [
-          _redactSectionKey,
+          redactSectionKey,
           _redactionKeyMinLength,
         ], 'min token length');
       case 'allowlist':
         await _askRedactionList(const [
-          _redactSectionKey,
+          redactSectionKey,
           _redactionKeyAllowlist,
         ], 'allowlist regex(es)');
       case 'toolAllow':
         await _askRedactionList(const [
-          _redactSectionKey,
+          redactSectionKey,
           _redactionKeyToolAllow,
         ], 'tool allow (only these)');
       case 'toolDeny':
         await _askRedactionList(const [
-          _redactSectionKey,
+          redactSectionKey,
           'toolDeny',
         ], 'tool deny (never redacted)');
       case 'layers':
@@ -128,7 +130,7 @@ extension RedactionFlow on AgentCli {
         'Reset stats',
         '${config.redactionPipeline?.stats.total ?? 0} match(es)',
       ),
-      (_menuDoneKey, _menuDoneLabel, ''),
+      (menuDoneKey, menuDoneLabel, ''),
     ];
   }
 
@@ -138,11 +140,11 @@ extension RedactionFlow on AgentCli {
   /// reload-after-write that installs the saved section on the live
   /// pipeline (AC3/E3).
   Future<void> _writeRedactionKey(List<String> segments, String value) async {
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('redaction: no user config on this host — not saved');
       return;
     }
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       segments,
       value,
       projectScope: false,
@@ -156,7 +158,7 @@ extension RedactionFlow on AgentCli {
   /// into the running pipeline whenever one exists; only the pipeline-less
   /// boot (`redact.enabled: false`) must wait for the next start.
   String _redactionNote() => config.redactionPipeline == null
-      ? applicationNote(_redactSectionKey)
+      ? applicationNote(redactSectionKey)
       : 'applies live — the running pipeline reloads the saved section';
 
   /// Reload-after-write (E3): what's live is what's on disk — the saved
@@ -164,7 +166,7 @@ extension RedactionFlow on AgentCli {
   /// editor's values survive and the menu re-renders the fresh state.
   Future<void> _reloadRedactionPipeline() async {
     final pipeline = config.redactionPipeline;
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (pipeline == null || path == null) return;
     switch (await _env.readTextFile(path)) {
       case Ok(:final value):
@@ -235,11 +237,11 @@ extension RedactionFlow on AgentCli {
       final picked = await pickOption('redaction layers', [
         for (final layer in RedactionLayer.values)
           (layer.name, layer.name, cfg.isLayerEnabled(layer) ? 'on' : 'off'),
-        (_menuDoneKey, _menuDoneLabel, ''),
+        (menuDoneKey, menuDoneLabel, ''),
       ]);
-      if (picked == null || picked == _menuDoneKey) return;
+      if (picked == null || picked == menuDoneKey) return;
       await _writeRedactionKey([
-        _redactSectionKey,
+        redactSectionKey,
         'layers',
         picked,
       ], '${!cfg.isLayerEnabled(RedactionLayer.values.byName(picked))}');

@@ -17,13 +17,15 @@ extension SettingsConfigSyncFlow on AgentCli {
   ///
   /// The complete writer roster (every direct USER-config write in the
   /// settings hub fires this next to its success line):
-  /// `_upsertConfigYaml` (user-scope wins), `_clearContextCap`,
-  /// `_dropAutoUpdateKey`, `_removeCapabilityYaml`, `_writeTtsrSection`,
-  /// `_writeMcpSection`. Project-scope writes touch the project file the
+  /// `upsertConfigYaml` (user-scope wins), `_clearContextCap`,
+  /// `_dropAutoUpdateKey`, `_removeCapabilityYaml`, `writeTtsrSection`,
+  /// `writeMcpSection`. Project-scope writes touch the project file the
   /// snapshot does not track — they do not fire it. A NEW settings flow
   /// that writes the user config directly MUST fire this next to its
   /// write, or the next persist resurrects the pre-write values.
-  Future<void> _notifyUserConfigFileChanged() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> notifyUserConfigFileChanged() async {
     final hook = config.onUserConfigFileChanged;
     if (hook != null) await hook();
   }

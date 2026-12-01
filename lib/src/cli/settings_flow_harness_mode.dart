@@ -11,7 +11,9 @@ extension HarnessModeSettings on AgentCli {
   /// The `/settings` summary label and hub-row description for the
   /// harness benchmark mode (issue #679): the resolved boot mode
   /// (flag > env > config, AC3).
-  String _harnessModeStatusLabel() => config.agentMode ?? 'default';
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String harnessModeStatusLabel() => config.agentMode ?? 'default';
 
   /// Settings → Harness mode: the `agent.mode` preset (issue #679,
   /// AC3's settings surface) — `default` or the pi benchmark shape (the
@@ -54,11 +56,11 @@ extension HarnessModeSettings on AgentCli {
   /// parser boot uses) rejects a bad section BEFORE the write.
   Future<void> _applyHarnessModePick(String picked) async {
     if (picked != 'default' && picked != 'pi') return;
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('harness mode: no user config on this host — not saved');
       return;
     }
-    await _upsertConfigYaml(
+    await upsertConfigYaml(
       const ['agent', 'mode'],
       picked,
       projectScope: false,

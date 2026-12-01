@@ -117,27 +117,23 @@ import '../trajectory/formatters.dart' show formatTokens;
 import '../js_ext/extension_store.dart';
 import '../js_ext/jsr_runtime.dart';
 import '../lsp/lsp_tool.dart';
-import '../mcp/mcp_client.dart';
 import '../mcp/mcp_config.dart';
 import '../mcp/mcp_manager.dart';
 import '../model.dart';
 import '../model_roles/model_roles.dart';
 import '../session_deadline.dart';
 import 'tool_phase_labels.dart';
-import '../model_roles/vision_models.dart';
 import '../providers/codemie_sso.dart';
 import '../providers/chatgpt_oauth.dart';
 import '../providers/copilot_oauth.dart';
 import '../providers/dial.dart';
 import '../providers/models_endpoint.dart';
 import '../providers/openrouter_oauth.dart';
-import '../providers/thinking.dart';
 import '../agent/image_registry.dart'
     show ImageRegistryConfig, imageRegistryConfig;
 import '../agent/image_drop_ux.dart';
 import '../providers/provider_common.dart'
-    show
-        effectiveProviderConnectTimeout,effectiveProviderStreamIdleTimeout,providerConnectTimeout,providerPayloadRedactor,providerStreamIdleTimeout,providerTimeoutsOverride;
+    show providerPayloadRedactor;
 import '../providers/transient_retry_stream.dart';
 import '../prompts/prompt_overrides.dart';
 import '../providers/aiin_auth.dart';
@@ -378,18 +374,24 @@ import 'codemie_provider_commands.dart';
 export 'codemie_provider_commands.dart' show AgentCliCodeMieCommands;
 export 'provider_export_command.dart' show AgentCliProviderExport;
 
+// W4-8 settings-a: the former parts below are real libraries now.
+// Their `export`s keep the pre-change public API on the facade; the
+// imports make the promoted (@internal) members visible to the remaining
+// still-part sections.
+export 'settings_flow_mcp_servers.dart' show McpServersFlow;
+export 'settings_flow_model_caps.dart' show ModelCapabilityCapsSettings;
+import 'settings_flow.dart';
+export 'settings_flow.dart' show ProviderModelChoice, SettingsFlow;
+
 part 'agent_cli_compaction.dart';
 part 'agent_cli_mcp.dart';
 part 'agent_cli_config.dart';
-part 'settings_flow.dart';
 part 'settings_flow_media_slots.dart';
 part 'settings_flow_consts.dart';
 part 'settings_flow_auto_update.dart';
 part 'settings_flow_harness_mode.dart';
-part 'settings_flow_model_caps.dart';
 part 'settings_flow_context_cap.dart';
 part 'settings_flow_config_sync.dart';
-part 'settings_flow_mcp_servers.dart';
 part 'settings_flow_redaction.dart';
 part 'settings_flow_images.dart';
 part 'settings_flow_power.dart';
@@ -2023,7 +2025,7 @@ class AgentCli {
     'theme': (key) async => applyThemeChoice(key, persist: true),
     'provider': tuiPickProvider,
     'addProvider': tuiPickAddProvider,
-    'settings': _tuiPickSetting,
+    'settings': tuiPickSetting,
     'agents': pickAgentFromTree,
     'agentAction': pickAgentAction,
     // Step 2 of the two-step model pick: rows are keyed `provider|model`,
@@ -3322,4 +3324,20 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   set whitespaceHold(StringBuffer? value) => _whitespaceHold = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DapHubSnapshot? get dapHubSnapshot => _dapHubSnapshot;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set dapHubSnapshot(DapHubSnapshot? value) => _dapHubSnapshot = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  AgentLoadMode get liveLoadMode => _liveLoadMode;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set liveLoadMode(AgentLoadMode value) => _liveLoadMode = value;
 }

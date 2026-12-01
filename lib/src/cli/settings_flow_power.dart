@@ -6,7 +6,9 @@ extension PowerFlow on AgentCli {
   /// lifecycle, plus whether an assertion is held right now. Without a
   /// runner (tests, web) the boot config fields still say what a capable
   /// host would apply.
-  String _powerStatusLabel() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String powerStatusLabel() {
     final status = _powerAssertions?.status();
     if (status == null) {
       return '${config.powerSleepPrevention.value} · '
@@ -25,8 +27,8 @@ extension PowerFlow on AgentCli {
   /// — what's live is what's on disk). Loops until cancelled or `done`.
   Future<void> startPowerFlow() async {
     for (;;) {
-      final picked = await pickOption(_powerSectionKey, _powerMenuOptions());
-      if (picked == null || picked == _menuDoneKey) return;
+      final picked = await pickOption(powerSectionKey, _powerMenuOptions());
+      if (picked == null || picked == menuDoneKey) return;
       await _applyPowerPick(picked);
     }
   }
@@ -60,7 +62,7 @@ extension PowerFlow on AgentCli {
         '${hold.value} → '
             '${hold == PowerAssertionHold.perRun ? 'session' : 'per-run'}',
       ),
-      (_menuDoneKey, _menuDoneLabel, ''),
+      (menuDoneKey, menuDoneLabel, ''),
     ];
   }
 
@@ -78,7 +80,7 @@ extension PowerFlow on AgentCli {
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
-    await _writePowerKey(const [_powerSectionKey, 'sleepPrevention'], value);
+    await _writePowerKey(const [powerSectionKey, 'sleepPrevention'], value);
   }
 
   /// The hold toggle: per-run ↔ session, one keypress. The current value
@@ -89,18 +91,18 @@ extension PowerFlow on AgentCli {
     final next = current == PowerAssertionHold.perRun
         ? PowerAssertionHold.session
         : PowerAssertionHold.perRun;
-    await _writePowerKey(const [_powerSectionKey, 'hold'], next.value);
+    await _writePowerKey(const [powerSectionKey, 'hold'], next.value);
   }
 
   /// The shared write path: a USER-file upsert of [segments] → [value]
   /// validated with the real boot parser first, then reload-after-write
   /// re-arms the session's assertion from the saved file.
   Future<void> _writePowerKey(List<String> segments, String value) async {
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('power: no user config on this host — not saved');
       return;
     }
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       segments,
       value,
       projectScope: false,
@@ -118,7 +120,7 @@ extension PowerFlow on AgentCli {
   /// exists); a read race after the successful write keeps the current
   /// live controller — the next write re-syncs.
   Future<void> _reloadPowerAssertions() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) return;
     switch (await _env.readTextFile(path)) {
       case Ok(:final value):

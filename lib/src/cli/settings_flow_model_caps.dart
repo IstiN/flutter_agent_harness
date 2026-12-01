@@ -3,9 +3,23 @@
 /// tokens, thinking level, the omit-max-output compat flag — pinned into
 /// `models.overrides` and resolved by the layered capability resolver.
 /// Split out of `settings_flow.dart` for the repo's 2800-line size gate.
-/// Same library (a `part of`), so the extension sees the class's private
-/// members and the shared config helpers.
-part of 'agent_cli.dart';
+/// A facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../compaction/context_window_registry.dart';
+import '../config/config_service.dart';
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+import '../model.dart';
+import '../model_roles/model_roles.dart';
+import '../providers/thinking.dart';
+
+import 'agent_cli.dart';
+import 'provider_flow.dart';
 
 /// Model-capabilities settings members of [AgentCli] (gh-1426).
 extension ModelCapabilityCapsSettings on AgentCli {
@@ -13,8 +27,10 @@ extension ModelCapabilityCapsSettings on AgentCli {
   /// the ACTIVE model's effective summary — window, output cap, thinking —
   /// instead of the pin count. The user sees what applies now, not what is
   /// stored; the numbers are the live model's, already resolver-resolved.
-  String _modelCapsStatusLabel() {
-    final model = _agent.state.model;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String modelCapsStatusLabel() {
+    final model = agent.state.model;
     return '${formatTokenPreset(model.contextWindow)} ctx · '
         '${formatTokenPreset(model.maxTokens)} out · '
         'thinking ${model.thinkingLevel ?? 'off'}';
@@ -63,8 +79,8 @@ extension ModelCapabilityCapsSettings on AgentCli {
     final spec = catalogProvider(provider);
     final role = _currentRoleRef(provider, modelId);
     final pinned = _pinnedCaps(provider, modelId);
-    final endpointWindow = _modelContextWindows[modelId];
-    final endpointMaxTokens = _modelMaxTokens[modelId];
+    final endpointWindow = modelContextWindows[modelId];
+    final endpointMaxTokens = modelMaxTokens[modelId];
     final caps = resolveModelCapabilities(
       provider: provider,
       modelId: modelId,
@@ -110,7 +126,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     ModelCapabilityOverride? before,
   }) {
     final chain = _resolveChain(provider, modelId);
-    final current = _agent.state.model;
+    final current = agent.state.model;
     final isLive = current.provider == provider && current.id == modelId;
     final windowInherit = !chain.windowNamed && before?.contextWindow == null;
     final maxTokensInherit = !chain.maxTokensNamed && before?.maxTokens == null;
@@ -145,7 +161,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     return _carriedOrCatalog(
       provider,
       modelId,
-      live: _agent.state.model.contextWindow,
+      live: agent.state.model.contextWindow,
       chainResolved: _resolveChain(provider, modelId).caps.contextWindow,
     );
   }
@@ -158,7 +174,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     return _carriedOrCatalog(
       provider,
       modelId,
-      live: _agent.state.model.maxTokens,
+      live: agent.state.model.maxTokens,
       chainResolved: _resolveChain(provider, modelId).caps.maxTokens,
     );
   }
@@ -170,7 +186,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     if (_currentRoleRef(provider, modelId)?.contextWindow != null) {
       return 'role override';
     }
-    if (_modelContextWindows[modelId] != null) {
+    if (modelContextWindows[modelId] != null) {
       return 'endpoint';
     }
     return null;
@@ -183,7 +199,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     if (_currentRoleRef(provider, modelId)?.maxTokens != null) {
       return 'role override';
     }
-    if (_modelMaxTokens[modelId] != null) {
+    if (modelMaxTokens[modelId] != null) {
       return 'endpoint';
     }
     return null;
@@ -198,7 +214,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     required int live,
     required int chainResolved,
   }) {
-    final current = _agent.state.model;
+    final current = agent.state.model;
     if (current.provider == provider &&
         current.id == modelId &&
         live != chainResolved) {
@@ -447,12 +463,12 @@ extension ModelCapabilityCapsSettings on AgentCli {
     String field,
     String value,
   ) async {
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('model capabilities: no user config on this host — not saved');
       return;
     }
     final before = _pinnedCaps(provider, modelId);
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       ['models', 'overrides', provider, modelId, field],
       value,
       projectScope: false,
@@ -495,12 +511,12 @@ extension ModelCapabilityCapsSettings on AgentCli {
     List<String> segments,
     String message,
   ) async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) {
       io.writeln('model capabilities: no user config on this host — not saved');
       return;
     }
-    final read = await _env.readTextFile(path);
+    final read = await env.readTextFile(path);
     final String source;
     switch (read) {
       case Ok(:final value):
@@ -518,11 +534,11 @@ extension ModelCapabilityCapsSettings on AgentCli {
       io.writeln('not saved: $error');
       return;
     }
-    if (await _env.writeFile(path, edited) is Err) {
+    if (await env.writeFile(path, edited) is Err) {
       io.writeln('could not write $path');
       return;
     }
-    await _notifyUserConfigFileChanged();
+    await notifyUserConfigFileChanged();
     io.writeln('$message → $path (${applicationNote('models')})');
     await _applyCapabilityEdit(
       segments[2],
@@ -557,7 +573,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     // rebuild must never swap values the user did not edit.
     final after = _pinnedCaps(provider, modelId);
     final caps = _effectiveCapsFor(provider, modelId, before: before);
-    final current = _agent.state.model;
+    final current = agent.state.model;
     if (current.provider == provider && current.id == modelId) {
       _rebuildActiveModel(current, before, after, caps, modelId);
       _reconcileWindowRegistry(provider, modelId, after);
@@ -565,10 +581,10 @@ extension ModelCapabilityCapsSettings on AgentCli {
       // throw can only ever hit the zone (an uncaught async error, a raw
       // stack in the transcript); awaited, it propagates up the flow and
       // the submit boundary's containment renders the clean error panel.
-      await config.onModelChanged?.call(_agent.state.model);
+      await config.onModelChanged?.call(agent.state.model);
     }
     for (final note in caps.notes) {
-      io.writeln(_style.dim('note: $note'));
+      io.writeln(style.dim('note: $note'));
     }
   }
 
@@ -576,9 +592,9 @@ extension ModelCapabilityCapsSettings on AgentCli {
   /// saved file with the boot parser and reinstall the process-wide
   /// override layer plus the host's live [ModelsConfig].
   Future<void> _reloadOverrideLayer() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) return;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         final doc = loadYaml(value);
         // The `models:` section is optional at boot: removing the last
@@ -620,7 +636,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
     final omitUntouched =
         after?.omitMaxOutputTokens == null &&
         before?.omitMaxOutputTokens == null;
-    _agent.state.model = Model(
+    agent.state.model = Model(
       id: current.id,
       name: current.name,
       api: current.api,
@@ -663,22 +679,22 @@ extension ModelCapabilityCapsSettings on AgentCli {
     ModelCapabilityOverride? after,
   ) {
     final role = _currentRoleRef(provider, modelId);
-    final detectedWindow = _modelContextWindows[modelId];
+    final detectedWindow = modelContextWindows[modelId];
     if (after?.contextWindow != null || role?.contextWindow != null) {
       contextWindowRegistry.publish(
-        model: _agent.state.model,
-        window: _agent.state.model.contextWindow,
+        model: agent.state.model,
+        window: agent.state.model.contextWindow,
         source: ContextWindowSource.userPin,
       );
     } else if (detectedWindow != null &&
-        detectedWindow == _agent.state.model.contextWindow) {
+        detectedWindow == agent.state.model.contextWindow) {
       contextWindowRegistry.publish(
-        model: _agent.state.model,
-        window: _agent.state.model.contextWindow,
+        model: agent.state.model,
+        window: agent.state.model.contextWindow,
         source: ContextWindowSource.endpointReport,
       );
     } else {
-      contextWindowRegistry.remove(_agent.state.model);
+      contextWindowRegistry.remove(agent.state.model);
     }
   }
 }

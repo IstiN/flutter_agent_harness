@@ -963,7 +963,9 @@ extension AgentCliTools on AgentCli {
 
   /// The settings-hub row and `/settings` summary label: the live on/off
   /// balance.
-  String _toolsStatusLabel() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String toolsStatusLabel() {
     final resolution = _toolGate.resolution;
     if (resolution == null) return 'availability pending';
     final on = resolution.byId.values
@@ -974,7 +976,9 @@ extension AgentCliTools on AgentCli {
 
   /// The settings-hub Tools flow: pick a tool, flip it, pick the scope to
   /// persist in (project default) — loops until cancelled or done.
-  Future<void> _toolsSettingsFlow() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> toolsSettingsFlow() async {
     for (;;) {
       final id = await pickOption('tools — pick a tool', [
         for (final id in knownToolIds) (id, id, _toolsEntryDetail(id)),

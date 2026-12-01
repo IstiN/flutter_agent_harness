@@ -1,14 +1,34 @@
-part of 'agent_cli.dart';
+/// The settings-hub MCP-servers flow of [AgentCli] (issue #396): the
+/// live `mcp:` section editor — status labels, the add/edit/delete
+/// wizard, and the surgical validated write shared with the config-sync
+/// re-sync hook. Split out of `settings_flow.dart` for the repo's
+/// 2800-line size gate. A facade library importing `agent_cli.dart`, so
+/// the extension reaches the class's public/@internal surface with no
+/// other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+import '../mcp/mcp_client.dart';
+import '../mcp/mcp_config.dart';
+import '../mcp/mcp_manager.dart';
+
+import 'agent_cli.dart';
 
 extension McpServersFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for MCP: the
   /// live per-server connection counts when a manager runs this session,
   /// otherwise an honest inactive/not-configured state.
-  String _mcpStatusLabel() {
-    final manager = _mcp.manager;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String mcpStatusLabel() {
+    final manager = mcp.manager;
     final section = manager?.config ?? config.mcpConfig?.config;
     if (section == null || section.servers.isEmpty) {
-      return manager == null ? _notConfiguredLabel : '0 servers · live';
+      return manager == null ? notConfiguredLabel : '0 servers · live';
     }
     var connected = 0;
     for (final state in manager?.states.values ?? const <McpServerState>[]) {
@@ -34,7 +54,7 @@ extension McpServersFlow on AgentCli {
   /// touched servers reconnect; without one the note defers to the next
   /// boot (AC3). Loops until cancelled or done.
   Future<void> startMcpServersFlow() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) {
       io.writeln('mcp: no user config on this host — not saved');
       return;
@@ -54,9 +74,9 @@ extension McpServersFlow on AgentCli {
       for (final server in current.servers.values)
         ('server:${server.name}', server.name, _mcpServerDescription(server)),
       ('add', 'Add a server', 'stdio (command) or remote (url)'),
-      (_menuDoneKey, _menuDoneLabel, ''),
+      (menuDoneKey, menuDoneLabel, ''),
     ]);
-    if (picked == null || picked == _menuDoneKey) return false;
+    if (picked == null || picked == menuDoneKey) return false;
     if (picked == 'add') {
       await _mcpAddAction(path);
       return true;
@@ -69,7 +89,7 @@ extension McpServersFlow on AgentCli {
   /// status (connecting/connected/failed) when a manager runs this
   /// session, or the honest inactive marker when it does not.
   String _mcpServerDescription(McpServerConfig server) {
-    final manager = _mcp.manager;
+    final manager = mcp.manager;
     final detail = switch (server) {
       McpStdioServerConfig(:final command, :final args) =>
         'stdio · $command${args.isEmpty ? '' : ' ${args.join(' ')}'}',
@@ -92,7 +112,7 @@ extension McpServersFlow on AgentCli {
     for (;;) {
       final current = await _readMcpSection(path);
       final server = current?.servers[name];
-      final manager = _mcp.manager;
+      final manager = mcp.manager;
       final state = manager?.states[name];
       if (server == null) return;
       final action = await pickOption(
@@ -123,9 +143,9 @@ extension McpServersFlow on AgentCli {
     (
       'edit',
       'Edit',
-      '${server is McpStdioServerConfig ? _mcpKindStdio : _mcpKindRemote} fields',
+      '${server is McpStdioServerConfig ? mcpKindStdio : mcpKindRemote} fields',
     ),
-    (_mcpServerActionDelete, 'Delete', 'remove from the section (confirm)'),
+    (mcpServerActionDelete, 'Delete', 'remove from the section (confirm)'),
     ('back', 'Back', ''),
   ];
 
@@ -172,7 +192,7 @@ extension McpServersFlow on AgentCli {
   /// Reconnect stops just this server's loop and starts a fresh one;
   /// the other servers keep their connections.
   Future<void> _mcpReconnectAction(String name) async {
-    await _mcp.manager!.restartServer(name);
+    await mcp.manager!.restartServer(name);
     io.writeln('mcp: "$name" reconnecting');
   }
 
@@ -202,7 +222,7 @@ extension McpServersFlow on AgentCli {
       server.name,
       expectPresent: false,
       write: (fresh) async {
-        await _writeMcpSection(
+        await writeMcpSection(
           path,
           McpConfig(
             servers: {...fresh.servers, server.name: server},
@@ -219,13 +239,13 @@ extension McpServersFlow on AgentCli {
   Future<McpServerConfig?> _mcpPromptNewServer() async {
     final kind = await pickOption('add server — kind', [
       (
-        _mcpKindStdio,
-        _mcpKindStdio,
+        mcpKindStdio,
+        mcpKindStdio,
         'spawns a local command (process-capable hosts)',
       ),
       (
-        _mcpKindRemote,
-        _mcpKindRemote,
+        mcpKindRemote,
+        mcpKindRemote,
         'HTTP endpoint (streamable-http or sse)',
       ),
     ]);
@@ -234,7 +254,7 @@ extension McpServersFlow on AgentCli {
     if (name.isEmpty) return null;
     return _promptMcpServerBody(
       name,
-      kind == _mcpKindStdio
+      kind == mcpKindStdio
           ? const McpStdioServerConfig(name: '', command: '')
           : const McpHttpServerConfig(name: '', url: ''),
     );
@@ -275,7 +295,7 @@ extension McpServersFlow on AgentCli {
       server.name,
       expectPresent: true,
       write: (fresh) async {
-        await _writeMcpSection(
+        await writeMcpSection(
           path,
           McpConfig(
             servers: {...fresh.servers, server.name: next},
@@ -297,7 +317,7 @@ extension McpServersFlow on AgentCli {
       name,
       expectPresent: true,
       write: (fresh) async {
-        await _writeMcpSection(
+        await writeMcpSection(
           path,
           McpConfig(
             servers: {
@@ -476,7 +496,7 @@ extension McpServersFlow on AgentCli {
   /// edits from a half-parsed section and never writes over one (AC4).
   Future<McpConfig?> _readMcpSection(String path) async {
     final String source;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         source = value;
       case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -499,7 +519,7 @@ extension McpServersFlow on AgentCli {
   /// Reads [path] for the surgical `mcp:` write: the file's text, `''`
   /// when absent, or null (reason printed) when unreadable.
   Future<String?> _readMcpSourceForWrite(String path) async {
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         return value;
       case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -515,7 +535,9 @@ extension McpServersFlow on AgentCli {
   /// the write (AC4), then the same section diff applied to the live
   /// manager — only touched servers reconnect (AC3). Returns true when
   /// written.
-  Future<bool> _writeMcpSection(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> writeMcpSection(
     String path,
     McpConfig next, {
     required McpConfig before,
@@ -532,7 +554,7 @@ extension McpServersFlow on AgentCli {
       io.writeln('mcp: not saved: $error');
       return false;
     }
-    if (await _env.writeFile(path, edited) is Err) {
+    if (await env.writeFile(path, edited) is Err) {
       io.writeln('mcp: could not write $path');
       return false;
     }
@@ -542,8 +564,8 @@ extension McpServersFlow on AgentCli {
     // is never assigned by the CLI host, so the persist overlay resolves
     // to the boot snapshot's section and without the re-sync a server
     // add/edit/delete was re-rendered over at the next persist).
-    if (path == _userConfigPath()) await _notifyUserConfigFileChanged();
-    final manager = _mcp.manager;
+    if (path == userConfigPath()) await notifyUserConfigFileChanged();
+    final manager = mcp.manager;
     if (manager == null) {
       io.writeln(
         'mcp saved → $path (applies at next boot — no live MCP manager '

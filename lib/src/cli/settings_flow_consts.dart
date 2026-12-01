@@ -7,17 +7,21 @@ part of 'agent_cli.dart';
 
 /// The pick key that ends a settings menu — its status value, not the
 /// row's display label.
-const String _menuDoneKey = 'done';
+/// Internal: shared across the agent_cli facade files.
+const String menuDoneKey = 'done';
 
-/// The display label of the [_menuDoneKey] menu row.
-const String _menuDoneLabel = 'Done';
+/// The display label of the [menuDoneKey] menu row.
+/// Internal: shared across the agent_cli facade files.
+const String menuDoneLabel = 'Done';
 
 /// The status/placeholder label for a setting with nothing configured.
-const String _notConfiguredLabel = 'not configured';
+/// Internal: shared across the agent_cli facade files.
+const String notConfiguredLabel = 'not configured';
 
 /// The redaction settings section: the hub menu key, the YAML path root,
 /// and the [applicationNote] section name.
-const String _redactSectionKey = 'redact';
+/// Internal: shared across the agent_cli facade files.
+const String redactSectionKey = 'redact';
 
 /// The per-field YAML keys of the redaction section (menu pick keys too).
 const String _redactionKeyMinEntropy = 'minEntropy';
@@ -27,23 +31,28 @@ const String _redactionKeyToolAllow = 'toolAllow';
 
 /// The images settings section: the flow key, the YAML path root, and the
 /// hub menu key.
-const String _imagesSectionKey = 'images';
+/// Internal: shared across the agent_cli facade files.
+const String imagesSectionKey = 'images';
 
 /// The power settings section: the flow key, the YAML path root, and the
 /// hub menu key.
-const String _powerSectionKey = 'power';
+/// Internal: shared across the agent_cli facade files.
+const String powerSectionKey = 'power';
 
 /// The MCP server kinds: the add-server pick key, the edit-menu field
 /// label, and the config kind comparison.
-const String _mcpKindStdio = 'stdio';
-const String _mcpKindRemote = 'remote';
+/// Internal: shared across the agent_cli facade files.
+const String mcpKindStdio = 'stdio';
+const String mcpKindRemote = 'remote';
 
 /// The TTSR rule actions: enable/disable and delete.
-const String _ttsrRuleActionToggle = 'toggle';
-const String _ttsrRuleActionDelete = 'delete';
+/// Internal: shared across the agent_cli facade files.
+const String ttsrRuleActionToggle = 'toggle';
+const String ttsrRuleActionDelete = 'delete';
 
 /// The MCP server edit-menu delete action key.
-const String _mcpServerActionDelete = 'delete';
+/// Internal: shared across the agent_cli facade files.
+const String mcpServerActionDelete = 'delete';
 
 /// The toggle direction hint shown when the setting is currently off
 /// (picking it turns it on).

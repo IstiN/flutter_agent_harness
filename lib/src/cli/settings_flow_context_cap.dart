@@ -7,7 +7,9 @@ part of 'agent_cli.dart';
 extension SettingsContextCapFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for the owner cap
   /// (issue #394): the model's raw window vs the effective cap.
-  String _contextCapStatusLabel() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String contextCapStatusLabel() {
     final cap = config.contextWindowCap;
     final window = _agent.state.model.contextWindow;
     return cap == null ? 'off (window $window)' : '$window → $cap';
@@ -68,7 +70,7 @@ extension SettingsContextCapFlow on AgentCli {
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       const ['agent', 'contextWindowCap'],
       value,
       projectScope: false,
@@ -97,7 +99,7 @@ extension SettingsContextCapFlow on AgentCli {
       io.writeln('context cap: already off — nothing to clear');
       return;
     }
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) {
       io.writeln('context cap: no user config on this host — not saved');
       return;
@@ -123,7 +125,7 @@ extension SettingsContextCapFlow on AgentCli {
       io.writeln('could not write $path');
       return;
     }
-    await _notifyUserConfigFileChanged();
+    await notifyUserConfigFileChanged();
     io.writeln(
       'agent.contextWindowCap removed → $path (${applicationNote('agent')})',
     );

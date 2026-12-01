@@ -24,11 +24,13 @@ extension SettingsAutoUpdateFlow on AgentCli {
   }
 
   /// The settings-hub row and `/settings` summary label for the policy.
-  String _autoUpdateStatusLabel() => config.autoUpdate.name;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String autoUpdateStatusLabel() => config.autoUpdate.name;
 
   /// The confirm/write step: the surgical `auto_update` upsert, validated
   /// with the real parser before the file is written.
-  Future<bool> _writeAutoUpdateYaml(AutoUpdateMode mode) => _upsertConfigYaml(
+  Future<bool> _writeAutoUpdateYaml(AutoUpdateMode mode) => upsertConfigYaml(
     const ['auto_update'],
     mode.yamlValue,
     projectScope: false,
@@ -38,7 +40,7 @@ extension SettingsAutoUpdateFlow on AgentCli {
   /// The notify-default step: the key line is removed (defaults are never
   /// written), everything else survives byte-for-byte.
   Future<bool> _dropAutoUpdateKey() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) {
       io.writeln('auto update: no user config on this host — not saved');
       return false;
@@ -52,7 +54,7 @@ extension SettingsAutoUpdateFlow on AgentCli {
         io.writeln('cannot read $path: $error — not saved');
         return false;
     }
-    final edited = _dropTopLevelBlock(source, 'auto_update');
+    final edited = dropTopLevelBlock(source, 'auto_update');
     // Never persist a file the next boot would reject.
     try {
       loadYaml(edited);
@@ -64,7 +66,7 @@ extension SettingsAutoUpdateFlow on AgentCli {
       io.writeln('could not write $path');
       return false;
     }
-    await _notifyUserConfigFileChanged();
+    await notifyUserConfigFileChanged();
     io.writeln('auto_update removed → $path (notify is the default)');
     return true;
   }

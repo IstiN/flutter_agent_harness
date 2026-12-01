@@ -357,7 +357,9 @@ extension CubeCommands on AgentCli {
 
   /// The current sandbox state as a short label: the active cube name or
   /// the disabled note (settings-hub row and the line-mode summary).
-  String _cubeStatusLabel() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String cubeStatusLabel() {
     final spec = _cubeEnv.activeSpec;
     return spec == null ? 'disabled (full host access)' : spec.name;
   }
