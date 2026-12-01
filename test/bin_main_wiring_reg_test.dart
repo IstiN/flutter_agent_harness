@@ -70,19 +70,30 @@ const _requiredReferences = <String, List<String>>{
   ],
 };
 
-/// gh-1232: `bin/fah.dart` was split into `part`/`part of` files under
-/// `bin/` (the executable library is the primary file PLUS its part
-/// files). The guard pins symbols to the whole executable library: the
-/// primary source and every `part '...';` it declares, concatenated.
+/// gh-1232 + W2-2 (#2546): the executable library was first split into
+/// bin/ `part` files, then converted partless (W2-2) — those files are
+/// real libraries now, imported (not declared) by the entry. The guard
+/// pins symbols to the whole executable library: the primary source and
+/// the transitive closure of its `part`/`import`/`export` references to
+/// `fah_*.dart` bin libraries, concatenated. `bin/fah_hub_plugin.dart`
+/// stays out: the network-presence guard pins it as its own surface, and
+/// double-counting it here would break the exact construction counts.
 String _executableSource() {
-  final primary = File('bin/fah.dart').readAsStringSync();
-  final buffer = StringBuffer(primary);
-  for (final match in RegExp(
-    "^part '(fah_[^']+\\.dart)';",
-    multiLine: true,
-  ).allMatches(primary)) {
-    buffer.write('\n${File('bin/${match[1]}').readAsStringSync()}');
+  final buffer = StringBuffer();
+  final seen = <String>{};
+  void visit(String name) {
+    if (!seen.add(name)) return;
+    final source = File('bin/$name').readAsStringSync();
+    buffer.write('\n$source');
+    for (final match in RegExp(
+      "^(?:part|import|export) '(fah_[^']+\\.dart)';",
+      multiLine: true,
+    ).allMatches(source)) {
+      final next = match[1]!;
+      if (next != 'fah_hub_plugin.dart') visit(next);
+    }
   }
+  visit('fah.dart');
   return buffer.toString();
 }
 
@@ -133,10 +144,10 @@ without a replacement wiring.
     final util = File('bin/fah_util.dart').readAsStringSync();
     final model = File('bin/fah_model.dart').readAsStringSync();
     // A2A, bridge, interactive Ctrl+C, wire-serve, headless, REPL, and
-    // the post-resolution _fail wrapper.
+    // the post-resolution fail wrapper (W2-2 promoted `_fail` → `fail`).
     expect(RegExp(r'await teardownPlugins\(\);').allMatches(runapp).length, 7);
-    expect(runapp, contains('_fahPluginTeardown = teardownPlugins'));
-    expect(util, contains('await _fahPluginTeardown?.call()'));
+    expect(runapp, contains('fahPluginTeardown = teardownPlugins'));
+    expect(util, contains('await fahPluginTeardown?.call()'));
     expect(model, contains('hubHost = plugin'));
   });
 
@@ -144,11 +155,14 @@ without a replacement wiring.
       '(gh-1895 review)', () {
     final runapp = File('bin/fah_runapp.dart').readAsStringSync();
     expect(runapp, contains('Future<Never> failAfterPlugins'));
-    final postSeam = runapp.split('_fahPluginTeardown = teardownPlugins;').last;
-    // Every _fail after the teardown seam must route through the wrapper
-    // (usage/config failures remove the plaintext overlay before exit);
-    // the only direct _fail left is the wrapper's own inner call.
-    expect(RegExp(r'\b_fail\(').allMatches(postSeam).length, 1);
+    final postSeam = runapp.split('fahPluginTeardown = teardownPlugins;').last;
+    // Every bare fail after the teardown seam must route through the
+    // wrapper (usage/config failures remove the plaintext overlay before
+    // exit); the only direct fail left is the wrapper's own inner call.
+    // Boundary regexp: the W2-2 promotion renamed `_fail` → `fail`, so the
+    // old private name must never count, and `failAfterPlugins(` must not
+    // inflate the count either (`fail(` requires the paren right after).
+    expect(RegExp(r'\bfail\(').allMatches(postSeam).length, 1);
     expect(postSeam, contains('await failAfterPlugins('));
   });
 

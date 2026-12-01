@@ -20,15 +20,30 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+/// gh-1232 + W2-2 (#2546): the executable library was first split into
+/// bin/ `part` files, then converted partless (W2-2) — those files are
+/// real libraries now, imported (not declared) by the entry. The guard
+/// still sweeps the whole executable library: the primary source and the
+/// transitive closure of its `part`/`import`/`export` references to
+/// `fah_*.dart` bin libraries, concatenated. `bin/fah_hub_plugin.dart`
+/// stays out — it is pinned below as its own surface (`hubSource`), and
+/// double-counting it would break the exact construction counts.
 String _executableSource() {
-  final primary = File('bin/fah.dart').readAsStringSync();
-  final buffer = StringBuffer(primary);
-  for (final match in RegExp(
-    "^part '(fah_[^']+\\.dart)';",
-    multiLine: true,
-  ).allMatches(primary)) {
-    buffer.write('\n${File('bin/${match[1]}').readAsStringSync()}');
+  final buffer = StringBuffer();
+  final seen = <String>{};
+  void visit(String name) {
+    if (!seen.add(name)) return;
+    final source = File('bin/$name').readAsStringSync();
+    buffer.write('\n$source');
+    for (final match in RegExp(
+      "^(?:part|import|export) '(fah_[^']+\\.dart)';",
+      multiLine: true,
+    ).allMatches(source)) {
+      final next = match[1]!;
+      if (next != 'fah_hub_plugin.dart') visit(next);
+    }
   }
+  visit('fah.dart');
   return buffer.toString();
 }
 
