@@ -1281,7 +1281,7 @@ class _WideLayoutShellState extends State<WideLayoutShell>
       onNew: FaDuoControlRail.isActive(context)
           ? null
           : () => unawaited(_newSession()),
-      onBrandTap: () => unawaited(_revealActiveChat()),
+      onBrandTap: _headerBrandTap(ProductConfigScope.of(context)),
       onBrandLongPress: () => unawaited(_mintSessionFromBrand()),
       collapsed: true,
       onExpand: () => setState(() {
@@ -1501,6 +1501,20 @@ class _WideLayoutShellState extends State<WideLayoutShell>
           _launchExternal(product.logoClick.url!, 'logo click'),
         ),
         FaProductLogoClickKind.none => null,
+      };
+
+  /// The HEADER brand taps honour `brand.logoClick` too (review gh-2567:
+  /// the field is an independent capability — no `rail` required). Unlike
+  /// [_logoTap], `none` returns a no-op closure instead of null: the
+  /// header falls back `onBrandTap ?? onProfile`, and null would hand the
+  /// tap to the profile handler, breaking the `none`-is-inert contract.
+  VoidCallback _headerBrandTap(FaProductConfig product) =>
+      switch (product.logoClick.kind) {
+        FaProductLogoClickKind.chat => () => unawaited(_revealActiveChat()),
+        FaProductLogoClickKind.url => () => unawaited(
+          _launchExternal(product.logoClick.url!, 'logo click'),
+        ),
+        FaProductLogoClickKind.none => () {},
       };
 
   /// External launch shared by the rail links and the logo URL click.

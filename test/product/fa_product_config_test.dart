@@ -1120,7 +1120,8 @@ void main() {
       },
     );
 
-    test('rail presence deprecates headerLinks: ignored with a warning', () {
+    test('rail presence deprecates headerLinks: wide rail owns navigation, '
+        'narrow keeps the links', () {
       final warnings = <String>[];
       final config = FaProductConfig.fromJson({
         ..._valid(),
@@ -1132,10 +1133,14 @@ void main() {
           {'type': 'sessionFilters'},
         ],
       }, onWarning: warnings.add);
-      expect(config.headerLinks, isEmpty);
+      // The rail is a wide-only surface (ticket E3): parsing keeps the
+      // declared links as the narrow-form-factor header fallback while
+      // warning that the wide navigation moved into the rail.
+      expect(config.headerLinks, hasLength(1));
       expect(config.railLinks, hasLength(1));
       expect(warnings.join('\n'), contains('headerLinks'));
       expect(warnings.join('\n'), contains('deprecated'));
+      expect(warnings.join('\n'), contains('narrow'));
     });
 
     test('headerLinks without rail keep working with no deprecation', () {

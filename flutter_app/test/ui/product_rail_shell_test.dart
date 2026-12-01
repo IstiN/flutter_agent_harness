@@ -61,8 +61,9 @@ AgentService _fakeService(ExecutionEnv env) {
 Future<void> _pumpShell(
   WidgetTester tester, {
   required FaProductConfig productConfig,
+  Size size = const Size(1280, 800),
 }) async {
-  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   final env = MemoryExecutionEnv();
@@ -91,32 +92,42 @@ Future<void> _pumpShell(
 }
 
 /// The AIIN-shaped rail profile: brand, two custom links, stock filters.
-FaProductConfig _railProfile({
+FaProductConfig _railProfile({Object? logoClick, List<Object?>? rail}) =>
+    FaProductConfig.fromJson({
+      'productId': 'ain',
+      'displayName': 'AIN',
+      'featureFlags': <Object?>[],
+      if (logoClick != null) 'brand': {'logoClick': logoClick},
+      'rail':
+          rail ??
+          [
+            {'type': 'brand'},
+            {
+              'type': 'link',
+              'label': 'Pricing',
+              'url': 'https://ain.example/pricing',
+              'icon': 'payments',
+            },
+            {
+              'type': 'link',
+              'label': 'Docs',
+              'url': 'https://ain.example/docs',
+            },
+            {'type': 'sessionFilters'},
+          ],
+    });
+
+/// A no-rail profile: the header keeps today's brand + headerLinks on
+/// every form factor, and `brand.logoClick` must be honored there too.
+FaProductConfig _noRailProfile({
   Object? logoClick,
-  List<Object?>? rail,
+  List<Object?>? headerLinks,
 }) => FaProductConfig.fromJson({
   'productId': 'ain',
   'displayName': 'AIN',
   'featureFlags': <Object?>[],
-  if (logoClick != null)
-    'brand': {'logoClick': logoClick},
-  'rail':
-      rail ??
-      [
-        {'type': 'brand'},
-        {
-          'type': 'link',
-          'label': 'Pricing',
-          'url': 'https://ain.example/pricing',
-          'icon': 'payments',
-        },
-        {
-          'type': 'link',
-          'label': 'Docs',
-          'url': 'https://ain.example/docs',
-        },
-        {'type': 'sessionFilters'},
-      ],
+  if (logoClick != null) 'brand': {'logoClick': logoClick},
+  'headerLinks': ?headerLinks,
 });
 
 void main() {
@@ -239,4 +250,150 @@ void main() {
     expect(find.byKey(const ValueKey('productRailBrandRow')), findsNothing);
     expect(find.byKey(const ValueKey('chatFilter-all')), findsWidgets);
   });
+
+  testWidgets(
+    'E3: narrow keeps the header brand + headerLinks for a rail profile — '
+    'the rail stays a wide-only surface',
+    (tester) async {
+      await _pumpShell(
+        tester,
+        productConfig: FaProductConfig.fromJson({
+          'productId': 'ain',
+          'displayName': 'AIN',
+          'featureFlags': <Object?>[],
+          'headerLinks': [
+            {
+              'label': 'Pricing',
+              'url': 'https://ain.example/pricing',
+              'icon': 'open_in_new',
+            },
+          ],
+          'rail': [
+            {'type': 'brand'},
+            {
+              'type': 'link',
+              'label': 'Docs',
+              'url': 'https://ain.example/docs',
+            },
+            {'type': 'sessionFilters'},
+          ],
+        }),
+        size: const Size(390, 844),
+      );
+
+      // The dock replaces the rail on narrow; no product rail rows render.
+      expect(
+        find.byKey(const ValueKey('narrowShellNavigation')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('messengerNavRail')), findsNothing);
+      expect(find.byKey(const ValueKey('productRailBrandRow')), findsNothing);
+
+      // The branded entries survive the collapse: today's header contract
+      // (brand tile + headerLinks) is the narrow fallback (ticket E3). The
+      // compact narrow header demotes links into its overflow menu.
+      expect(find.byKey(const ValueKey('wideShellFaBrand')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('productHeaderActionsOverflow')),
+        findsOneWidget,
+        reason: 'the declared headerLinks stay reachable on narrow',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('productHeaderActionsOverflow')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Pricing'), findsOneWidget);
+    },
+  );
+
+  testWidgets('E3: the narrow header link keeps launching its URL', (
+    tester,
+  ) async {
+    await _pumpShell(
+      tester,
+      productConfig: FaProductConfig.fromJson({
+        'productId': 'ain',
+        'displayName': 'AIN',
+        'featureFlags': <Object?>[],
+        'headerLinks': [
+          {
+            'label': 'Pricing',
+            'url': 'https://ain.example/pricing',
+            'icon': 'open_in_new',
+          },
+        ],
+        'rail': [
+          {'type': 'brand'},
+          {'type': 'sessionFilters'},
+        ],
+      }),
+      size: const Size(390, 844),
+    );
+
+    // The compact narrow header keeps links in its overflow menu.
+    await tester.tap(
+      find.byKey(const ValueKey('productHeaderActionsOverflow')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pricing'));
+    await tester.pump();
+    expect(launcher.launches.single.$1, 'https://ain.example/pricing');
+  });
+
+  testWidgets(
+    'AC2 on a no-rail profile: header brand tap honours logoClick {url}',
+    (tester) async {
+      await _pumpShell(
+        tester,
+        productConfig: _noRailProfile(
+          logoClick: {'url': 'https://ain.example/home'},
+        ),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('wideShellFaBrand')));
+      await tester.pump();
+      expect(launcher.launches, hasLength(1));
+      final (url, options) = launcher.launches.single;
+      expect(url, 'https://ain.example/home');
+      expect(options.mode, PreferredLaunchMode.externalApplication);
+    },
+  );
+
+  testWidgets(
+    'AC2 on a no-rail profile: header brand tap is inert for logoClick none '
+    '(no launch, no chat reveal, no profile fallback)',
+    (tester) async {
+      await _pumpShell(
+        tester,
+        productConfig: _noRailProfile(logoClick: 'none'),
+      );
+
+      await tester.tap(find.byKey(const ValueKey('wideShellFaBrand')));
+      await tester.pumpAndSettle();
+      expect(launcher.launches, isEmpty);
+      expect(
+        find.byKey(const ValueKey('narrowShellProfileRoute')),
+        findsNothing,
+        reason: 'none must not fall through to the onProfile handler',
+      );
+      expect(find.byKey(const ValueKey('wideShellFaBrand')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'AC2 on a no-rail profile: the default logoClick chat stays the header '
+    'reveal (no launch, no profile route)',
+    (tester) async {
+      await _pumpShell(tester, productConfig: _noRailProfile());
+
+      await tester.tap(find.byKey(const ValueKey('wideShellFaBrand')));
+      await tester.pumpAndSettle();
+      expect(launcher.launches, isEmpty);
+      expect(
+        find.byKey(const ValueKey('narrowShellProfileRoute')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('wideShellFaBrand')), findsOneWidget);
+    },
+  );
 }

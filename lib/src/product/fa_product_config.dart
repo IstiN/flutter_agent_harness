@@ -218,9 +218,12 @@ final class FaProductConfig {
 
   /// Static actions emitted by `product.json`, preserved in declaration order.
   ///
-  /// Deprecated when [rail] is defined (gh-2567): the rail becomes the one
-  /// source of truth for product navigation, so these links are ignored —
-  /// parsing empties the list and emits a deprecation warning.
+  /// Deprecated when [rail] is defined (gh-2567): the rail is the one source
+  /// of truth for the WIDE-layout product navigation, so the wide header
+  /// ignores these links and parsing emits a deprecation warning. The rail
+  /// is a wide-only surface (ticket E3 — the narrow dock has no product
+  /// slots), so NARROW form factors keep today's header contract and render
+  /// these links.
   final List<FaProductHeaderLink> headerLinks;
 
   /// What tapping the product logo does; `chat` (the default) keeps
@@ -233,8 +236,9 @@ final class FaProductConfig {
   /// filters and the header keeps its brand + links.
   final List<FaProductRailEntry>? rail;
 
-  /// Whether the profile defines its own rail (the header then drops the
-  /// brand tile and the header links).
+  /// Whether the profile defines its own rail (the WIDE-layout header then
+  /// drops the brand tile and the header links — the rail renders them;
+  /// narrow form factors keep the header brand + headerLinks, ticket E3).
   bool get hasRail => rail != null;
 
   /// Whether the rail renders the product logo tile.
@@ -370,12 +374,17 @@ final class FaProductConfig {
       json['headerLinks'],
       onWarning: onWarning,
     );
-    // gh-2567 AC6: a profile defining its own rail owns product navigation
-    // — headerLinks are the deprecated second source of truth.
+    // gh-2567 AC6 (+ review fix): a profile defining its own rail owns the
+    // WIDE-layout navigation — headerLinks are the deprecated second source
+    // of truth there. The rail is a wide-only surface (the narrow dock has
+    // no product slots, ticket E3), so narrow form factors keep today's
+    // header contract: the header brand tile + these links.
     if (rail != null && headerLinks.isNotEmpty) {
       warn(
-        'product headerLinks is deprecated when rail is defined; ignoring '
-        'headerLinks — move the links into rail link entries',
+        'product headerLinks is deprecated when rail is defined; the rail '
+        'owns the wide-layout navigation — move the links into rail link '
+        'entries. headerLinks still render in the narrow-form-factor header '
+        'until a narrow product surface ships',
       );
     }
     final logoClick = _parseBrand(json['brand'], onWarning: onWarning);
@@ -548,7 +557,7 @@ final class FaProductConfig {
           ? null
           : _id(json['localeStorageKey'], 'localeStorageKey'),
       legalLinks: Map.unmodifiable(legal),
-      headerLinks: rail == null ? headerLinks : const <FaProductHeaderLink>[],
+      headerLinks: headerLinks,
       logoClick: logoClick,
       rail: rail,
       featureFlags: Set.unmodifiable(flags),
