@@ -6,46 +6,52 @@ import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:flutter/material.dart';
 
 /// Maps a declarative rail icon name (one of `faProductRailIconNames`,
-/// validated in the product profile) to its Material icon. Unknown names
-/// return null — the shell drops the pictogram rather than crashing.
-IconData? productRailIcon(String? name) => switch (name) {
-  'article' => Icons.article_outlined,
-  'bolt' => Icons.bolt,
-  'book' => Icons.book_outlined,
-  'build' => Icons.build_outlined,
-  'calendar_month' => Icons.calendar_month_outlined,
-  'chat' => Icons.chat_bubble_outline_rounded,
-  'code' => Icons.code,
-  'description' => Icons.description_outlined,
-  'extension' => Icons.extension_outlined,
-  'favorite' => Icons.favorite_border_rounded,
-  'folder' => Icons.folder_outlined,
-  'forum' => Icons.forum_outlined,
-  'group' => Icons.group_outlined,
-  'help' => Icons.help_outline_rounded,
-  'home' => Icons.home_outlined,
-  'info' => Icons.info_outline_rounded,
-  'language' => Icons.language,
-  'link' => Icons.link,
-  'mail' => Icons.mail_outline_rounded,
-  'menu_book' => Icons.menu_book_outlined,
-  'open_in_new' => Icons.open_in_new,
-  'payments' => Icons.payments_outlined,
-  'person' => Icons.person_outline_rounded,
-  'public' => Icons.public_outlined,
-  'rocket_launch' => Icons.rocket_launch_outlined,
-  'school' => Icons.school_outlined,
-  'science' => Icons.science_outlined,
-  'sell' => Icons.sell_outlined,
-  'settings' => Icons.settings_outlined,
-  'shopping_cart' => Icons.shopping_cart_outlined,
-  'star' => Icons.star_border_rounded,
-  'storefront' => Icons.storefront_outlined,
-  'support_agent' => Icons.support_agent_outlined,
-  'terminal' => Icons.terminal,
-  'work' => Icons.work_outline_rounded,
-  _ => null,
+/// validated in the product profile) to its Material icon. A data table, not
+/// a switch: the lookup keeps the function trivial (the CRAP ratchet reads
+/// complexity, and 35 cases in one expression red-lined it). Unknown names
+/// return null — parsing drops unknown names before rendering, so this is a
+/// defensive guard; the shell renders a link pictogram as the fallback
+/// rather than crashing.
+const Map<String, IconData> _productRailIcons = {
+  'article': Icons.article_outlined,
+  'bolt': Icons.bolt,
+  'book': Icons.book_outlined,
+  'build': Icons.build_outlined,
+  'calendar_month': Icons.calendar_month_outlined,
+  'chat': Icons.chat_bubble_outline_rounded,
+  'code': Icons.code,
+  'description': Icons.description_outlined,
+  'extension': Icons.extension_outlined,
+  'favorite': Icons.favorite_border_rounded,
+  'folder': Icons.folder_outlined,
+  'forum': Icons.forum_outlined,
+  'group': Icons.group_outlined,
+  'help': Icons.help_outline_rounded,
+  'home': Icons.home_outlined,
+  'info': Icons.info_outline_rounded,
+  'language': Icons.language,
+  'link': Icons.link,
+  'mail': Icons.mail_outline_rounded,
+  'menu_book': Icons.menu_book_outlined,
+  'open_in_new': Icons.open_in_new,
+  'payments': Icons.payments_outlined,
+  'person': Icons.person_outline_rounded,
+  'public': Icons.public_outlined,
+  'rocket_launch': Icons.rocket_launch_outlined,
+  'school': Icons.school_outlined,
+  'science': Icons.science_outlined,
+  'sell': Icons.sell_outlined,
+  'settings': Icons.settings_outlined,
+  'shopping_cart': Icons.shopping_cart_outlined,
+  'star': Icons.star_border_rounded,
+  'storefront': Icons.storefront_outlined,
+  'support_agent': Icons.support_agent_outlined,
+  'terminal': Icons.terminal,
+  'work': Icons.work_outline_rounded,
 };
+
+IconData? productRailIcon(String? name) =>
+    name == null ? null : _productRailIcons[name];
 
 /// The product logo tile in the left rail (gh-2567): the brand block moved
 /// out of the chat header. The row reuses the rail's row geometry (78pt
