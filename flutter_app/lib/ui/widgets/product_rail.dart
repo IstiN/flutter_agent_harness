@@ -10,8 +10,8 @@ import 'package:flutter/material.dart';
 /// a switch: the lookup keeps the function trivial (the CRAP ratchet reads
 /// complexity, and 35 cases in one expression red-lined it). Unknown names
 /// return null — parsing drops unknown names before rendering, so this is a
-/// defensive guard; the shell falls back to `Icons.link` rather than
-/// crashing.
+/// defensive guard; the shell renders a link pictogram as the fallback
+/// rather than crashing.
 const Map<String, IconData> _productRailIcons = {
   'article': Icons.article_outlined,
   'bolt': Icons.bolt,
