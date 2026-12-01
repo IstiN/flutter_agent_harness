@@ -1,4 +1,22 @@
-part of 'agent_cli.dart';
+/// The settings-hub Redaction flow of [AgentCli] (issue #391): quick
+/// toggles, the entropy knobs, the allowlist and per-tool policy lists,
+/// per-layer toggles and a stats reset for the `redact:` yaml section.
+/// Split out of `settings_flow.dart` for the repo's 2800-line size gate.
+/// A facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+
+import 'dart:convert';
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../config/config_service.dart';
+import '../env/execution_env.dart';
+import '../redact/redaction_types.dart';
+
+import 'agent_cli.dart';
+import 'provider_flow.dart';
 
 extension RedactionFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for redaction
@@ -54,22 +72,22 @@ extension RedactionFlow on AgentCli {
       case 'minEntropy':
         await _askRedactionScalar(const [
           redactSectionKey,
-          _redactionKeyMinEntropy,
+          redactionKeyMinEntropy,
         ], 'min entropy in bits/char');
       case 'minLength':
         await _askRedactionScalar(const [
           redactSectionKey,
-          _redactionKeyMinLength,
+          redactionKeyMinLength,
         ], 'min token length');
       case 'allowlist':
         await _askRedactionList(const [
           redactSectionKey,
-          _redactionKeyAllowlist,
+          redactionKeyAllowlist,
         ], 'allowlist regex(es)');
       case 'toolAllow':
         await _askRedactionList(const [
           redactSectionKey,
-          _redactionKeyToolAllow,
+          redactionKeyToolAllow,
         ], 'tool allow (only these)');
       case 'toolDeny':
         await _askRedactionList(const [
@@ -92,26 +110,26 @@ extension RedactionFlow on AgentCli {
       (
         'enabled',
         'Toggle redaction',
-        cfg.enabled ? 'on → off' : _toggleDirectionOn,
+        cfg.enabled ? 'on → off' : toggleDirectionOn,
       ),
       (
         'blockMode',
         'Toggle block mode',
-        cfg.blockMode ? 'on → off' : _toggleDirectionOn,
+        cfg.blockMode ? 'on → off' : toggleDirectionOn,
       ),
       (
-        _redactionKeyMinEntropy,
+        redactionKeyMinEntropy,
         'Entropy threshold',
         '${cfg.minEntropy} bits/char',
       ),
-      (_redactionKeyMinLength, 'Entropy min length', '${cfg.minLength} chars'),
+      (redactionKeyMinLength, 'Entropy min length', '${cfg.minLength} chars'),
       (
-        _redactionKeyAllowlist,
+        redactionKeyAllowlist,
         'Allowlist regexes',
         '${cfg.allowlistRegexes.length} pattern(s)',
       ),
       (
-        _redactionKeyToolAllow,
+        redactionKeyToolAllow,
         'Tool allow list',
         cfg.toolAllow.isEmpty ? '(all tools)' : cfg.toolAllow.join(', '),
       ),
@@ -168,7 +186,7 @@ extension RedactionFlow on AgentCli {
     final pipeline = config.redactionPipeline;
     final path = userConfigPath();
     if (pipeline == null || path == null) return;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         final doc = loadYaml(value);
         pipeline.config = RedactionConfig.fromYaml(
@@ -186,14 +204,14 @@ extension RedactionFlow on AgentCli {
   /// parser would silently fall back to the default, breaking the
   /// round-trip AC).
   Future<void> _askRedactionScalar(List<String> segments, String label) async {
-    final current = segments.last == _redactionKeyMinEntropy
+    final current = segments.last == redactionKeyMinEntropy
         ? _redactionConfig.minEntropy
         : _redactionConfig.minLength;
     final answer = await askLine("$label (empty keeps '$current'): ");
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
-    final parsed = segments.last == _redactionKeyMinLength
+    final parsed = segments.last == redactionKeyMinLength
         ? int.tryParse(value)
         : double.tryParse(value);
     if (parsed == null) {
@@ -208,8 +226,8 @@ extension RedactionFlow on AgentCli {
   /// empty answer keeps the current value.
   Future<void> _askRedactionList(List<String> segments, String label) async {
     final current = switch (segments.last) {
-      _redactionKeyAllowlist => _redactionConfig.allowlistRegexes.length,
-      _redactionKeyToolAllow => _redactionConfig.toolAllow.length,
+      redactionKeyAllowlist => _redactionConfig.allowlistRegexes.length,
+      redactionKeyToolAllow => _redactionConfig.toolAllow.length,
       _ => _redactionConfig.toolDeny.length,
     };
     final answer = await askLine(

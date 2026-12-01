@@ -1,8 +1,17 @@
 /// The settings-hub Context cap flow of [AgentCli] (issue #394). Split
-/// out of `settings_flow.dart` for the repo's 2800-line size gate — same
-/// library (a `part of`), so the extension sees the class's private
-/// members and the shared config helpers.
-part of 'agent_cli.dart';
+/// out of `settings_flow.dart` for the repo's 2800-line size gate. A
+/// facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../config/config_service.dart';
+import '../env/execution_env.dart';
+
+import 'agent_cli.dart';
+import 'provider_flow.dart';
 
 extension SettingsContextCapFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for the owner cap
@@ -11,7 +20,7 @@ extension SettingsContextCapFlow on AgentCli {
   @internal
   String contextCapStatusLabel() {
     final cap = config.contextWindowCap;
-    final window = _agent.state.model.contextWindow;
+    final window = agent.state.model.contextWindow;
     return cap == null ? 'off (window $window)' : '$window → $cap';
   }
 
@@ -83,7 +92,7 @@ extension SettingsContextCapFlow on AgentCli {
   /// at or above it the setting is a legal no-op.
   void _warnCapNoOp(String value) {
     final cap = int.tryParse(value);
-    final window = _agent.state.model.contextWindow;
+    final window = agent.state.model.contextWindow;
     if (cap != null && window > 0 && cap >= window) {
       io.writeln('note: $cap ≥ model window $window — the cap clamps nothing');
     }
@@ -104,7 +113,7 @@ extension SettingsContextCapFlow on AgentCli {
       io.writeln('context cap: no user config on this host — not saved');
       return;
     }
-    final read = await _env.readTextFile(path);
+    final read = await env.readTextFile(path);
     final String source;
     switch (read) {
       case Ok(:final value):
@@ -121,7 +130,7 @@ extension SettingsContextCapFlow on AgentCli {
       io.writeln('not saved: $error');
       return;
     }
-    if (await _env.writeFile(path, edited) is Err) {
+    if (await env.writeFile(path, edited) is Err) {
       io.writeln('could not write $path');
       return;
     }

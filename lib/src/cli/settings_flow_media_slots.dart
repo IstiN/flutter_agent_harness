@@ -2,9 +2,17 @@
 /// how it is served (a dedicated provider/model, the explicit
 /// main-connection opt-in, or marked unsupported). Split out of
 /// `settings_flow.dart` for the repo's 2800-line size gate (issue #2085
-/// added the action step). Same library (a `part of`), so the extension
-/// sees the class's private members.
-part of 'agent_cli.dart';
+/// added the action step). A facade library importing `agent_cli.dart`,
+/// so the extension reaches the class's public/@internal surface with no
+/// other change.
+library;
+
+import 'dart:async';
+
+import '../model_roles/model_roles.dart';
+
+import 'agent_cli.dart';
+import 'custom_providers.dart';
 
 extension MediaSlotFlow on AgentCli {
   /// Settings → Media models: pick the slot, then how the slot is served —

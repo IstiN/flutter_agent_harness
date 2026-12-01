@@ -1,4 +1,20 @@
-part of 'agent_cli.dart';
+/// The settings-hub Images flow of [AgentCli] (issue #395): the image
+/// registry kill switch and the per-request caps. Split out of
+/// `settings_flow.dart` for the repo's 2800-line size gate. A facade
+/// library importing `agent_cli.dart`, so the extension reaches the
+/// class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../agent/image_registry.dart'
+    show ImageRegistryConfig, imageRegistryConfig;
+import '../env/execution_env.dart';
+
+import 'agent_cli.dart';
+import 'cli_config.dart';
+import 'provider_flow.dart';
 
 extension ImagesFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for the image
@@ -57,7 +73,7 @@ extension ImagesFlow on AgentCli {
         'Toggle registry (kill switch)',
         cfg.enabled
             ? 'on → off (byte-identical legacy requests)'
-            : _toggleDirectionOn,
+            : toggleDirectionOn,
       ),
       (
         'maxPerRequest',
@@ -128,7 +144,7 @@ extension ImagesFlow on AgentCli {
   Future<void> _reloadImageRegistry() async {
     final path = userConfigPath();
     if (path == null) return;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         final doc = loadYaml(value);
         imageRegistryConfig =

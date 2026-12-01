@@ -2,9 +2,17 @@
 /// `agent.mode` preset picker (`default` | pi benchmark) writing the user
 /// config through the validated surgical upsert; the pick lands at the
 /// next boot. Split out of `settings_flow.dart` to keep that file under
-/// the repo's 2800-line size gate. Same library (a `part of`), so the
-/// extension sees the class's private members.
-part of 'agent_cli.dart';
+/// the repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../config/config_service.dart';
+
+import 'agent_cli.dart';
+import 'provider_flow.dart';
 
 /// Harness-mode settings members of [AgentCli] (issue #679).
 extension HarnessModeSettings on AgentCli {

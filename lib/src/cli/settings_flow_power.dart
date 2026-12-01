@@ -1,4 +1,19 @@
-part of 'agent_cli.dart';
+/// The settings-hub Power flow of [AgentCli] (issues #325/#326): the
+/// sleep-prevention level and hold lifecycle. Split out of
+/// `settings_flow.dart` for the repo's 2800-line size gate. A facade
+/// library importing `agent_cli.dart`, so the extension reaches the
+/// class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../env/execution_env.dart';
+import '../power_config.dart';
+import '../power_runner.dart';
+
+import 'agent_cli.dart';
+import 'provider_flow.dart';
 
 extension PowerFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for the power
@@ -9,7 +24,7 @@ extension PowerFlow on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   String powerStatusLabel() {
-    final status = _powerAssertions?.status();
+    final status = powerAssertions?.status();
     if (status == null) {
       return '${config.powerSleepPrevention.value} · '
           '${config.powerSleepPreventionHold.value} · '
@@ -48,8 +63,8 @@ extension PowerFlow on AgentCli {
   /// The main menu of [startPowerFlow]: one row per editable field of
   /// the section. Pure builder.
   List<FlowOption> _powerMenuOptions() {
-    final level = _powerAssertions?.level ?? config.powerSleepPrevention;
-    final hold = _powerAssertions?.hold ?? config.powerSleepPreventionHold;
+    final level = powerAssertions?.level ?? config.powerSleepPrevention;
+    final hold = powerAssertions?.hold ?? config.powerSleepPreventionHold;
     return [
       (
         'sleepPrevention',
@@ -73,7 +88,7 @@ extension PowerFlow on AgentCli {
   /// is written (AC4).
   Future<void> _askPowerLevel() async {
     final current =
-        (_powerAssertions?.level ?? config.powerSleepPrevention).value;
+        (powerAssertions?.level ?? config.powerSleepPrevention).value;
     final answer = await askLine(
       "sleepPrevention off|idle|display|system (empty keeps '$current'): ",
     );
@@ -87,7 +102,7 @@ extension PowerFlow on AgentCli {
   /// is the live controller's (it tracks the writes), so the toggle
   /// always offers the other lifecycle.
   Future<void> _togglePowerHold() async {
-    final current = _powerAssertions?.hold ?? config.powerSleepPreventionHold;
+    final current = powerAssertions?.hold ?? config.powerSleepPreventionHold;
     final next = current == PowerAssertionHold.perRun
         ? PowerAssertionHold.session
         : PowerAssertionHold.perRun;
@@ -122,7 +137,7 @@ extension PowerFlow on AgentCli {
   Future<void> _reloadPowerAssertions() async {
     final path = userConfigPath();
     if (path == null) return;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         final doc = loadYaml(value);
         await _rearmPowerAssertions(
@@ -140,14 +155,14 @@ extension PowerFlow on AgentCli {
   Future<void> _rearmPowerAssertions(PowerSection section) async {
     final runner = config.powerRunner;
     if (runner == null) return;
-    await _powerAssertions?.onSessionClosed();
+    await powerAssertions?.onSessionClosed();
     final controller = PowerAssertionController(
       runner: runner,
       level: section.sleepPrevention ?? PowerAssertionLevel.idle,
       hold: section.hold ?? PowerAssertionHold.perRun,
       onWarn: io.writeln,
     );
-    _powerAssertions = controller;
+    powerAssertions = controller;
     await controller.onSessionOpened();
   }
 }

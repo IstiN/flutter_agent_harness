@@ -1,8 +1,13 @@
 /// The settings-hub user-config re-sync hook of [AgentCli] (gh-1572
 /// rework). Split out of `settings_flow.dart` for the repo's 2800-line
-/// size gate — same library (a `part of`), so the extension sees the
-/// class's private members.
-part of 'agent_cli.dart';
+/// size gate. A facade library importing `agent_cli.dart`, so the
+/// extension reaches the class's public/@internal surface with no other
+/// change.
+library;
+
+import 'package:meta/meta.dart';
+
+import 'agent_cli.dart';
 
 extension SettingsConfigSyncFlow on AgentCli {
   /// Fires [AgentCliConfig.onUserConfigFileChanged] — a sanctioned direct

@@ -129,8 +129,6 @@ import '../providers/copilot_oauth.dart';
 import '../providers/dial.dart';
 import '../providers/models_endpoint.dart';
 import '../providers/openrouter_oauth.dart';
-import '../agent/image_registry.dart'
-    show ImageRegistryConfig, imageRegistryConfig;
 import '../agent/image_drop_ux.dart';
 import '../providers/provider_common.dart'
     show providerPayloadRedactor;
@@ -151,7 +149,6 @@ import '../config/config_service.dart';
 import 'cli_config.dart';
 import 'pi_mode.dart';
 import 'custom_providers.dart';
-import 'provider_flow.dart';
 import '../session/session_storage.dart';
 import '../session/ledger_caps.dart';
 import '../session/obligations_ledger.dart';
@@ -383,18 +380,24 @@ export 'settings_flow_model_caps.dart' show ModelCapabilityCapsSettings;
 import 'settings_flow.dart';
 export 'settings_flow.dart' show ProviderModelChoice, SettingsFlow;
 
+// W4-9 settings-b: the former parts below are real libraries now.
+// These `export`s keep the pre-change public API on the facade; the
+// converted consumers import the files they consume directly (every
+// W4-9 import on this facade became unused as its still-part consumers
+// converted, and was pruned).
+export 'settings_flow_consts.dart';
+export 'settings_flow_config_sync.dart' show SettingsConfigSyncFlow;
+export 'settings_flow_harness_mode.dart' show HarnessModeSettings;
+export 'settings_flow_auto_update.dart' show SettingsAutoUpdateFlow;
+export 'settings_flow_media_slots.dart' show MediaSlotFlow;
+export 'settings_flow_context_cap.dart' show SettingsContextCapFlow;
+export 'settings_flow_images.dart' show ImagesFlow;
+export 'settings_flow_power.dart' show PowerFlow;
+export 'settings_flow_redaction.dart' show RedactionFlow;
+
 part 'agent_cli_compaction.dart';
 part 'agent_cli_mcp.dart';
 part 'agent_cli_config.dart';
-part 'settings_flow_media_slots.dart';
-part 'settings_flow_consts.dart';
-part 'settings_flow_auto_update.dart';
-part 'settings_flow_harness_mode.dart';
-part 'settings_flow_context_cap.dart';
-part 'settings_flow_config_sync.dart';
-part 'settings_flow_redaction.dart';
-part 'settings_flow_images.dart';
-part 'settings_flow_power.dart';
 part 'agent_cli_cube.dart';
 part 'agent_cli_inbox.dart';
 part 'agent_hub_cli.dart';
