@@ -30,17 +30,22 @@ Future<String?> processTableSnapshot() =>
 Future<String?> processGroupTableSnapshot() =>
     _psOutput(['-ax', '-o', 'pid=,pgid=']);
 
-/// The raw `ps -o lstart= -p <pid>` stdout, or null when ps fails or
-/// prints nothing. TRIMMED (issue #2260 review): ps right-aligns the
-/// single-pid column, so the raw value carries leading whitespace —
-/// every consumer compares/parses start tags against trimmed values
-/// (`tryParseLstart`, the reconcile, the liveness table), and an
-/// untrimmed tag made every recorded entry read as recycled.
-Future<String?> pidStartSnapshot(int pid) async {
-  final out = (await _psOutput(['-o', 'lstart=', '-p', '$pid']))?.trim();
-  if (out == null || out.isEmpty) return null;
-  return out;
-}
+/// The `ps -o lstart= -p <pid>` line, or null when ps fails or prints
+/// nothing. NORMALIZED (issue #2260 review): ps right-aligns the
+/// single-pid column AND pads the day-of-month field, so the raw value
+/// carries leading whitespace and — on days 1-9 — an inner double space
+/// between month and day (`Tue Dec  1 ...`). Every consumer
+/// compares/parses start tags against the whitespace-collapsed table
+/// form (`processDetailTableSnapshot` splits on `\s+` and joins the
+/// lstart words with single spaces), so the producer must collapse
+/// whitespace the same way or every entry recorded on a single-digit
+/// day byte-mismatches its table row and reads as recycled at boot /
+/// fails the stop-path identity check.
+Future<String?> pidStartSnapshot(int pid) =>
+    _psOutput(['-o', 'lstart=', '-p', '$pid']).then((raw) {
+      final out = raw == null ? null : canonicalStartTag(raw);
+      return out == null || out.isEmpty ? null : out;
+    });
 
 // ---------------------------------------------------------------------------
 // Survivor detection (issue #2201). Row type + parser + the one
