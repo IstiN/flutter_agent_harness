@@ -19,41 +19,11 @@ import 'web_shell_http.dart';
 part 'sandbox_builtins_filetype.dart';
 part 'sandbox_builtins_args.dart';
 part 'sandbox_builtins_patch.dart';
-
-/// Reads a text file from the shell's filesystem. Returns `null` when the
-/// file does not exist. The path is the verbatim command argument; the
-/// closure resolves it against the shell's current directory.
-typedef SandboxTextReader = Future<String?> Function(String path);
-
-/// Writes bytes to a file in the shell's filesystem, creating parent
-/// directories as needed. The path is the verbatim command argument; the
-/// closure resolves it against the shell's current directory.
-typedef SandboxBytesWriter =
-    Future<void> Function(String path, List<int> bytes);
-
-/// Reads a binary file from the shell's filesystem. Returns `null` when the
-/// file does not exist. The path is the verbatim command argument; the
-/// closure resolves it against the shell's current directory.
-typedef SandboxBytesReader = Future<List<int>?> Function(String path);
-
-/// Removes a file from the shell's filesystem; a missing file is ignored.
-/// The path is the verbatim command argument; the closure resolves it
-/// against the shell's current directory.
-typedef SandboxFileRemover = Future<void> Function(String path);
-
-/// One immediate child of a directory, listed by [SandboxDirLister].
-typedef SandboxDirEntry = ({String name, bool isDirectory});
-
-/// Lists the immediate children of the directory at [path], or returns
-/// `null` when [path] is not a directory (or does not exist). The path is
-/// the verbatim command argument; the closure resolves it against the
-/// shell's current directory.
-typedef SandboxDirLister = Future<List<SandboxDirEntry>?> Function(String path);
-
-/// Creates a directory (with parents) in the shell's filesystem. The path
-/// is the verbatim command argument; the closure resolves it against the
-/// shell's current directory.
-typedef SandboxDirMaker = Future<void> Function(String path);
+part 'sandbox_builtins_fs.dart';
+part 'sandbox_builtins_net.dart';
+part 'sandbox_builtins_curl.dart';
+part 'sandbox_builtins_jq.dart';
+part 'sandbox_builtins_patchapply.dart';
 
 /// Parsed `curl`/`wget` command line; see [SandboxBuiltins.parseCurlArgs].
 final class CurlArgs {
@@ -116,60 +86,6 @@ final class SandboxBuiltinResult {
   /// Process exit code.
   final int exitCode;
 }
-
-/// One DNS answer record, in the shape `dig` prints it.
-final class SandboxDnsRecord {
-  /// Creates a record with an owner [name], numeric [type] (1 = A,
-  /// 28 = AAAA, ...), [ttl] in seconds, and the record [data].
-  const SandboxDnsRecord({
-    required this.name,
-    required this.type,
-    required this.ttl,
-    required this.data,
-  });
-
-  /// Owner name of the record.
-  final String name;
-
-  /// Numeric record type (1 = A, 5 = CNAME, 12 = PTR, 28 = AAAA, ...).
-  final int type;
-
-  /// Time to live in seconds (0 when the resolver does not report one).
-  final int ttl;
-
-  /// Record payload (an address, host name, or type-specific text).
-  final String data;
-}
-
-/// Result of a DNS query: the response status and the answer section.
-final class SandboxDnsResult {
-  /// Creates a result with an rcode [status], the [answers] section, and a
-  /// human-readable [resolver] label for the status line.
-  const SandboxDnsResult({
-    required this.status,
-    required this.answers,
-    required this.resolver,
-  });
-
-  /// Response code: 0 = NOERROR, 2 = SERVFAIL, 3 = NXDOMAIN, ...
-  final int status;
-
-  /// The answer section records (empty on NXDOMAIN).
-  final List<SandboxDnsRecord> answers;
-
-  /// Resolver label shown in the output, e.g. `cloudflare-dns.com`.
-  final String resolver;
-}
-
-/// Performs a DNS query for [name] and [type] (`A`, `AAAA`, `MX`, ...).
-/// Throws on transport failure; an empty answer section is not an error.
-typedef SandboxDnsQuery =
-    Future<SandboxDnsResult> Function(String name, String type);
-
-/// Exchanges a raw whois [query] with [server] over TCP port 43 and returns
-/// the response text. Only implementable where raw TCP exists (`dart:io`).
-typedef SandboxWhoisConnector =
-    Future<String> Function(String query, String server);
 
 /// Dart-native implementations of `curl`, `wget`, `jq`, `yq`, `diff`,
 /// `patch`, `nslookup`, `dig`, `whois`, `tree`, `file`, `xz`/`bzip2`
@@ -629,16 +545,6 @@ final class SandboxBuiltins {
     return 'c$t${n.toRadixString(36)}';
   }
 
-  /// Routes a failure line to the injected sink (never throws — logging
-  /// must not break the command).
-  void _logFailure(String line) {
-    try {
-      logFailure?.call(line);
-    } on Object {
-      // Best-effort diagnostics.
-    }
-  }
-
   /// Renders a curl `-w` template: `%{variable}` for the supported set
   /// (unknown → empty, like real curl), `%%` → `%`, and the `\n`/`\r`/`\t`
   /// escapes. [url] is the effective request URL (`%{url_effective}`).
@@ -809,38 +715,6 @@ final class SandboxBuiltins {
     return c;
   }
 
-  /// Resolves the POST body from the `-d/--data/--data-binary` arguments:
-  /// `@file` reads the file's bytes, `-` reads stdin, plain values are sent
-  /// verbatim, and multiple flags join with `&` (curl semantics). Returns
-  /// `(null, error)` when a referenced file is missing or the body exceeds
-  /// the sandbox size cap.
-  Future<(List<int>?, String?)> _curlBody(
-    List<(String, bool)> dataArgs, {
-    List<int>? stdinBytes,
-  }) async {
-    if (dataArgs.isEmpty) return (null, null);
-    final segments = BytesBuilder(copy: false);
-    var first = true;
-    for (final (value, expand) in dataArgs) {
-      if (!first) segments.add(utf8.encode('&'));
-      first = false;
-      // Real curl reads the request body from stdin for `-d -` and `-d @-`.
-      if (expand && (value == '-' || value == '@-') && stdinBytes != null) {
-        segments.add(stdinBytes);
-      } else if (expand && value.startsWith('@')) {
-        final error = await _curlBodyFileSegment(
-          segments,
-          value.substring(1),
-          readBinaryFile,
-        );
-        if (error != null) return (null, error);
-      } else {
-        segments.add(utf8.encode(value));
-      }
-    }
-    return _curlBodyCapped(segments.toBytes());
-  }
-
   // ---------------------------------------------------------------------------
   // jq / yq
   // ---------------------------------------------------------------------------
@@ -861,22 +735,6 @@ final class SandboxBuiltins {
           return (value: jsonDecode(content), error: null);
         } on FormatException catch (e) {
           return (value: null, error: 'jq: parse error: $e\n');
-        }
-      },
-    );
-  }
-
-  /// Runs the `yq` builtin: like [jq] but parses YAML input into JSON first.
-  Future<SandboxBuiltinResult> yq(List<String> args, {String? stdin}) {
-    return _jsonFilter(
-      'yq',
-      args,
-      stdin: stdin,
-      parse: (content) {
-        try {
-          return (value: _yamlToJson(yaml.loadYaml(content)), error: null);
-        } on yaml.YamlException catch (e) {
-          return (value: null, error: 'yq: parse error: $e\n');
         }
       },
     );
@@ -1152,33 +1010,6 @@ final class SandboxBuiltins {
     return null;
   }
 
-  /// Applies every file section of the patch in order, accumulating
-  /// `patching file` lines ([stdout]) and hunk-failure diagnostics
-  /// ([stderr]). Recoverable failures ("already exists", failed hunks)
-  /// mark the run [failed] and continue; unrecoverable ones come back as
-  /// [fatal] and abort.
-  Future<(SandboxBuiltinResult?, String, String, bool)> _patchApplyAll(
-    List<_PatchFile> files,
-    String? target,
-    int strip,
-  ) async {
-    final out = StringBuffer();
-    final err = StringBuffer();
-    var failed = false;
-    for (final file in files) {
-      final (fatal, fileFailed) = await _patchApplyFile(
-        file,
-        target,
-        strip,
-        out,
-        err,
-      );
-      if (fatal != null) return (fatal, '', '', false);
-      failed = failed || fileFailed;
-    }
-    return (null, out.toString(), err.toString(), failed);
-  }
-
   /// Applies one patch file section: resolves the target name, loads the
   /// document, applies the hunks, and on success writes the patched
   /// content. Returns the terminal error (unsupported delete marker,
@@ -1252,19 +1083,6 @@ final class SandboxBuiltins {
       );
     }
     return (null, null, _LineDoc(content));
-  }
-
-  /// Writes the patched content and logs `patching file <name>` on stdout.
-  Future<void> _patchWriteResult(
-    String name,
-    StringBuffer out,
-    ({List<String> lines, bool trailingNewline, List<int> failures}) applied,
-  ) async {
-    out.write('patching file $name\n');
-    await writeBinaryFile(
-      name,
-      utf8.encode(_joinLines(applied.lines, applied.trailingNewline)),
-    );
   }
 
   /// Resolves a `--long=value` / `--long value` / `-s value` / `-svalue`
@@ -1945,19 +1763,6 @@ final class SandboxBuiltins {
     return names[status] ?? 'STATUS$status';
   }
 
-  dynamic _yamlToJson(dynamic value) {
-    if (value is yaml.YamlMap) {
-      return {
-        for (final entry in value.entries)
-          entry.key.toString(): _yamlToJson(entry.value),
-      };
-    }
-    if (value is yaml.YamlList) {
-      return value.map(_yamlToJson).toList();
-    }
-    return value;
-  }
-
   /// Applies one terminal jq filter word: `length` of a list/string/map or
   /// the `keys` of a map; anything else (including scalars without a
   /// length) produces no output, like jq's `empty`.
@@ -2235,51 +2040,6 @@ final class SandboxBuiltins {
   // ---------------------------------------------------------------------------
   // xz / bzip2 (decompress only)
   // ---------------------------------------------------------------------------
-
-  /// Runs the `xz` builtin: decompression only (`xz -d`, or `unxz` with
-  /// [decompress] preset). Each `.xz` operand is replaced by its decoded
-  /// sibling file (the original is removed unless `-k`); `-c` writes the
-  /// decoded bytes to stdout instead and skips the suffix check, mirroring
-  /// the codebase's `gzip -d`/`gunzip` behavior. Decoding goes through
-  /// `package:archive`'s XZ decoder behind a magic-bytes check (the
-  /// package's own error reporting is disabled, so corrupt payloads with a
-  /// valid header decode silently — a known limitation). The compress
-  /// direction is not supported. Exit codes: 0 success, 1 on
-  /// missing/corrupt input, 2 usage error.
-  Future<SandboxBuiltinResult> xz(
-    List<String> args, {
-    bool decompress = false,
-  }) {
-    return _decompress(
-      'xz',
-      args,
-      decompress: decompress,
-      suffix: '.xz',
-      decode: (bytes) {
-        _requireMagic(bytes, const [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
-        return XZDecoder().decodeBytes(bytes);
-      },
-    );
-  }
-
-  /// Runs the `bzip2` builtin: decompression only (`bzip2 -d`, or `bunzip2`
-  /// with [decompress] preset); behaves exactly like [xz] but for `.bz2`
-  /// files via `package:archive`'s bzip2 decoder (same magic-bytes caveat).
-  Future<SandboxBuiltinResult> bzip2(
-    List<String> args, {
-    bool decompress = false,
-  }) {
-    return _decompress(
-      'bzip2',
-      args,
-      decompress: decompress,
-      suffix: '.bz2',
-      decode: (bytes) {
-        _requireMagic(bytes, 'BZh'.codeUnits);
-        return BZip2Decoder().decodeBytes(bytes);
-      },
-    );
-  }
 
   /// Parses one bundled short-flag cluster (`-dc`, `-dk`, ...) for the
   /// decompress family. Returns which letters it sets plus the usage
