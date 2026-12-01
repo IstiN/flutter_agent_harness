@@ -2,11 +2,7 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of sandbox_builtins.dart: unified-diff computation and patch (unified
-// diff) parsing helpers backing the diff/patch builtins. Same library, private
-// members resolve.
-
-part of 'sandbox_builtins.dart';
+import 'package:diffutil_dart/diffutil.dart' as diffutil;
 
 // ---------------------------------------------------------------------------
 // diff/patch helpers
@@ -15,8 +11,8 @@ part of 'sandbox_builtins.dart';
 /// A text file viewed as lines: the line contents (without terminators),
 /// whether the file ends with a newline, and the comparison tokens that make
 /// a missing trailing newline visible to the diff.
-final class _LineDoc {
-  _LineDoc(String content)
+final class LineDoc {
+  LineDoc(String content)
     : trailingNewline = content.isEmpty || content.endsWith('\n'),
       lines = _splitLines(content) {
     tokens = trailingNewline || lines.isEmpty
@@ -45,11 +41,11 @@ final class _LineDoc {
 /// One line operation in a computed diff: [context] lines are present in
 /// both files, [delete] lines only in the old file, [insert] lines only in
 /// the new file.
-enum _DiffOpKind { context, delete, insert }
+enum DiffOpKind { context, delete, insert }
 
 /// A single line operation with its position in both files.
-final class _DiffOp {
-  const _DiffOp({
+final class DiffOp {
+  const DiffOp({
     required this.kind,
     required this.oldIndex,
     required this.newIndex,
@@ -57,7 +53,7 @@ final class _DiffOp {
     required this.newBefore,
   });
 
-  final _DiffOpKind kind;
+  final DiffOpKind kind;
 
   /// Index into the old/new token list ([oldIndex] is -1 for inserts,
   /// [newIndex] is -1 for deletes).
@@ -73,7 +69,7 @@ final class _DiffOp {
 /// with the Myers algorithm from `package:diffutil_dart`. The package emits
 /// RecyclerView-style updates; replaying them over a list of old line
 /// indices yields the old→new line mapping.
-List<_DiffOp> _diffOps(List<String> oldTokens, List<String> newTokens) {
+List<DiffOp> diffOps(List<String> oldTokens, List<String> newTokens) {
   final oldToNew = List.filled(oldTokens.length, -1);
   final newToOld = List.filled(newTokens.length, -1);
   _diffApplyReplay(oldToNew, newToOld, _diffutilReplay(oldTokens, newTokens));
@@ -140,20 +136,20 @@ bool _isDiffInsertStep(List<String> newTokens, List<int> newToOld, int j) =>
 
 /// Walks both token lists in lockstep, emitting the delete/insert/context
 /// op sequence the unified renderer consumes.
-List<_DiffOp> _diffWalkOps(
+List<DiffOp> _diffWalkOps(
   List<String> oldTokens,
   List<String> newTokens,
   List<int> oldToNew,
   List<int> newToOld,
 ) {
-  final ops = <_DiffOp>[];
+  final ops = <DiffOp>[];
   var i = 0;
   var j = 0;
   while (i < oldTokens.length || j < newTokens.length) {
     if (_isDiffDeleteStep(oldTokens, oldToNew, i)) {
       ops.add(
-        _DiffOp(
-          kind: _DiffOpKind.delete,
+        DiffOp(
+          kind: DiffOpKind.delete,
           oldIndex: i,
           newIndex: -1,
           oldBefore: i,
@@ -163,8 +159,8 @@ List<_DiffOp> _diffWalkOps(
       i++;
     } else if (_isDiffInsertStep(newTokens, newToOld, j)) {
       ops.add(
-        _DiffOp(
-          kind: _DiffOpKind.insert,
+        DiffOp(
+          kind: DiffOpKind.insert,
           oldIndex: -1,
           newIndex: j,
           oldBefore: i,
@@ -174,8 +170,8 @@ List<_DiffOp> _diffWalkOps(
       j++;
     } else {
       ops.add(
-        _DiffOp(
-          kind: _DiffOpKind.context,
+        DiffOp(
+          kind: DiffOpKind.context,
           oldIndex: i,
           newIndex: j,
           oldBefore: i,
@@ -194,9 +190,9 @@ List<_DiffOp> _diffWalkOps(
 /// separated by at most 2*context context lines (a larger gap starts a
 /// new hunk). Returns (hunkStart, hunkEnd) with hunkEnd exclusive, or
 /// null when no changes remain.
-(int, int)? _nextHunkExtent(List<_DiffOp> ops, int start, int context) {
+(int, int)? _nextHunkExtent(List<DiffOp> ops, int start, int context) {
   var change = start;
-  while (change < ops.length && ops[change].kind == _DiffOpKind.context) {
+  while (change < ops.length && ops[change].kind == DiffOpKind.context) {
     change++;
   }
   if (change == ops.length) return null;
@@ -204,7 +200,7 @@ List<_DiffOp> _diffWalkOps(
   var lastChange = change;
   var j = change + 1;
   while (j < ops.length) {
-    if (ops[j].kind != _DiffOpKind.context) {
+    if (ops[j].kind != DiffOpKind.context) {
       lastChange = j;
       j++;
     } else if (j - lastChange > 2 * context) {
@@ -221,8 +217,8 @@ List<_DiffOp> _diffWalkOps(
 /// Renders [ops] as a unified diff with `---`/`+++` file headers and
 /// `@@ -a,b +c,d @@` hunks with [context] lines of context, mirroring
 /// `diff -u` (including `\ No newline at end of file` markers).
-String _formatUnified(
-  List<_DiffOp> ops,
+String formatUnified(
+  List<DiffOp> ops,
   List<String> oldTokens,
   List<String> newTokens, {
   required String oldLabel,
@@ -246,12 +242,12 @@ String _formatUnified(
 
 /// Counts a hunk's old/new line totals (inserts add only new lines,
 /// deletes only old lines).
-(int, int) _hunkLineCounts(List<_DiffOp> ops, int hunkStart, int hunkEnd) {
+(int, int) _hunkLineCounts(List<DiffOp> ops, int hunkStart, int hunkEnd) {
   var oldCount = 0;
   var newCount = 0;
   for (var k = hunkStart; k < hunkEnd; k++) {
-    if (ops[k].kind != _DiffOpKind.insert) oldCount++;
-    if (ops[k].kind != _DiffOpKind.delete) newCount++;
+    if (ops[k].kind != DiffOpKind.insert) oldCount++;
+    if (ops[k].kind != DiffOpKind.delete) newCount++;
   }
   return (oldCount, newCount);
 }
@@ -259,7 +255,7 @@ String _formatUnified(
 /// Writes one hunk's `@@ -a,b +c,d @@` header.
 void _writeHunkHeader(
   StringBuffer out,
-  List<_DiffOp> ops,
+  List<DiffOp> ops,
   int hunkStart,
   int hunkEnd,
 ) {
@@ -276,19 +272,19 @@ void _writeHunkHeader(
 /// Renders one hunk body line: the GNU diff prefix plus the token text
 /// (any NUL no-newline sentinel stripped); the bool reports the sentinel.
 (String, bool) _hunkBodyLine(
-  _DiffOp op,
+  DiffOp op,
   List<String> oldTokens,
   List<String> newTokens,
 ) {
-  final token = op.kind == _DiffOpKind.insert
+  final token = op.kind == DiffOpKind.insert
       ? newTokens[op.newIndex]
       : oldTokens[op.oldIndex];
   final noNewline = token.endsWith('\x00');
   final text = noNewline ? token.substring(0, token.length - 1) : token;
   final prefix = switch (op.kind) {
-    _DiffOpKind.context => ' ',
-    _DiffOpKind.delete => '-',
-    _DiffOpKind.insert => '+',
+    DiffOpKind.context => ' ',
+    DiffOpKind.delete => '-',
+    DiffOpKind.insert => '+',
   };
   return ('$prefix$text', noNewline);
 }
@@ -297,7 +293,7 @@ void _writeHunkHeader(
 /// `\ No newline at end of file` markers.
 void _writeHunkBody(
   StringBuffer out,
-  List<_DiffOp> ops,
+  List<DiffOp> ops,
   List<String> oldTokens,
   List<String> newTokens,
   int hunkStart,
@@ -316,8 +312,8 @@ String _hunkRange(int start, int count) {
 }
 
 /// One file section of a parsed unified diff.
-final class _PatchFile {
-  const _PatchFile({
+final class PatchFile {
+  const PatchFile({
     required this.oldName,
     required this.newName,
     required this.hunks,
@@ -325,7 +321,7 @@ final class _PatchFile {
 
   final String oldName;
   final String newName;
-  final List<_PatchHunk> hunks;
+  final List<PatchHunk> hunks;
 
   /// The file to patch: the new name, unless the patch deletes the file.
   String get targetName => newName == '/dev/null' ? oldName : newName;
@@ -339,8 +335,8 @@ final class _PatchFile {
 
 /// One parsed `@@` hunk: header coordinates plus the raw body lines
 /// (including `\ No newline at end of file` markers).
-final class _PatchHunk {
-  const _PatchHunk({
+final class PatchHunk {
+  const PatchHunk({
     required this.oldStart,
     required this.oldCount,
     required this.newStart,
@@ -433,9 +429,9 @@ final _hunkHeaderPattern = RegExp(
 /// as `diff --git` or `index` lines from git) are skipped; hunk bodies are
 /// read by line count, so surrounding garbage cannot corrupt a hunk.
 /// Returns null when the input is structurally malformed.
-List<_PatchFile>? _parsePatch(String text) {
+List<PatchFile>? parsePatch(String text) {
   final lines = text.split('\n');
-  final files = <_PatchFile>[];
+  final files = <PatchFile>[];
   var i = 0;
   while (i < lines.length) {
     if (!lines[i].startsWith('--- ')) {
@@ -447,7 +443,7 @@ List<_PatchFile>? _parsePatch(String text) {
     if (i >= lines.length || !lines[i].startsWith('+++ ')) return null;
     final newName = _patchFileName(lines[i].substring(4));
     i++;
-    final hunks = <_PatchHunk>[];
+    final hunks = <PatchHunk>[];
     while (i < lines.length && lines[i].startsWith('@@ ')) {
       final match = _hunkHeaderPattern.firstMatch(lines[i]);
       if (match == null) return null;
@@ -460,7 +456,7 @@ List<_PatchFile>? _parsePatch(String text) {
       final (body, next) = parsed;
       i = next;
       hunks.add(
-        _PatchHunk(
+        PatchHunk(
           oldStart: oldStart,
           oldCount: oldCount,
           newStart: newStart,
@@ -469,7 +465,7 @@ List<_PatchFile>? _parsePatch(String text) {
         ),
       );
     }
-    files.add(_PatchFile(oldName: oldName, newName: newName, hunks: hunks));
+    files.add(PatchFile(oldName: oldName, newName: newName, hunks: hunks));
   }
   return files;
 }
@@ -483,7 +479,7 @@ String _patchFileName(String header) {
 
 /// Applies the `-p` strip level to [name]: removes [strip] leading path
 /// components while preserving an absolute-path leading slash.
-String _stripPath(String name, int strip) {
+String stripPath(String name, int strip) {
   final absolute = name.startsWith('/');
   final segments = name
       .split('/')
@@ -535,9 +531,9 @@ _hunkParts(List<String> body) {
 /// growing offset from the header position (no fuzz). Failed hunks are
 /// skipped and reported by 1-based number; the file content is left
 /// partially patched in that case, and the caller decides not to write it.
-({List<String> lines, bool trailingNewline, List<int> failures}) _applyHunks(
-  _LineDoc doc,
-  List<_PatchHunk> hunks,
+({List<String> lines, bool trailingNewline, List<int> failures}) applyHunks(
+  LineDoc doc,
+  List<PatchHunk> hunks,
 ) {
   final lines = [...doc.lines];
   var trailingNewline = doc.trailingNewline;
@@ -587,7 +583,7 @@ int? _findHunkPosition(List<String> lines, List<String> oldPart, int expected) {
 }
 
 /// Joins [lines] back into file content, honoring [trailingNewline].
-String _joinLines(List<String> lines, bool trailingNewline) {
+String joinLines(List<String> lines, bool trailingNewline) {
   if (lines.isEmpty) return '';
   final joined = lines.map((line) => '$line\n').join();
   return trailingNewline ? joined : joined.substring(0, joined.length - 1);

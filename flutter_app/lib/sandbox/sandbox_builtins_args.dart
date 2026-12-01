@@ -2,15 +2,17 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of sandbox_builtins.dart: per-flag/per-argument helpers backing the
-// builtin arg parsers. Same library, so private members resolve; top-level
-// private functions here are library-private to their callers.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
-part of 'sandbox_builtins.dart';
+import 'package:http/http.dart' as http;
+
+import 'sandbox_builtins.dart';
 
 /// Mutable parse state threaded through [SandboxBuiltins.parsePatchArgs]'s
 /// per-argument helpers.
-final class _PatchParseState {
+final class PatchParseState {
   var strip = 0;
   String? patchFile;
   final positional = <String>[];
@@ -20,7 +22,7 @@ final class _PatchParseState {
 
 /// Applies one `patch` argument at [args[i]], mutating [p]; returns the
 /// number of extra operands consumed beyond the argument itself.
-int _patchApplyArg(_PatchParseState p, List<String> args, int i) {
+int patchApplyArg(PatchParseState p, List<String> args, int i) {
   final arg = args[i];
   if (p.noMoreFlags) return _patchPositionalArg(p, arg);
   if (arg == '--') {
@@ -36,7 +38,7 @@ int _patchApplyArg(_PatchParseState p, List<String> args, int i) {
 /// Dispatches a `-`-prefixed `patch` argument to its flag handler, or
 /// records the usage error for an unrecognized option.
 int _patchDashFlagArg(
-  _PatchParseState p,
+  PatchParseState p,
   List<String> args,
   int i,
   String arg,
@@ -47,13 +49,13 @@ int _patchDashFlagArg(
   if (arg.startsWith('-i') || arg.startsWith('--input')) {
     return _patchInputArg(p, args, i);
   }
-  p.error = SandboxBuiltins._error("patch: unrecognized option '$arg'\n", 2);
+  p.error = SandboxBuiltins.error("patch: unrecognized option '$arg'\n", 2);
   return 0;
 }
 
 /// Applies a `-p`/`--strip` flag, recording the error result on failure.
-int _patchStripArg(_PatchParseState p, List<String> args, int i) {
-  final (value, error, extra) = SandboxBuiltins._patchStripFlag(args, i);
+int _patchStripArg(PatchParseState p, List<String> args, int i) {
+  final (value, error, extra) = SandboxBuiltins.patchStripFlag(args, i);
   if (error != null) {
     p.error = error;
     return 0;
@@ -63,8 +65,8 @@ int _patchStripArg(_PatchParseState p, List<String> args, int i) {
 }
 
 /// Applies an `-i`/`--input` flag, recording the error result on failure.
-int _patchInputArg(_PatchParseState p, List<String> args, int i) {
-  final (value, error, extra) = SandboxBuiltins._patchInputFlag(args, i);
+int _patchInputArg(PatchParseState p, List<String> args, int i) {
+  final (value, error, extra) = SandboxBuiltins.patchInputFlag(args, i);
   if (error != null) {
     p.error = error;
     return 0;
@@ -75,7 +77,7 @@ int _patchInputArg(_PatchParseState p, List<String> args, int i) {
 
 /// Records a `patch` positional operand (`[target] [patchfile]`); the
 /// too-many-operands error is raised by the caller after the scan.
-int _patchPositionalArg(_PatchParseState p, String arg) {
+int _patchPositionalArg(PatchParseState p, String arg) {
   p.positional.add(arg);
   return 0;
 }
@@ -83,7 +85,7 @@ int _patchPositionalArg(_PatchParseState p, String arg) {
 /// Applies one wget argument at [args[i]] to [curlArgs]; returns the
 /// number of extra operands consumed (0 or 1). The checks run in the same
 /// order as the original if-chain; the conditions are disjoint.
-int _wgetApplyArg(List<String> curlArgs, List<String> args, int i) {
+int wgetApplyArg(List<String> curlArgs, List<String> args, int i) {
   final arg = args[i];
   final extra =
       _wgetOutputFlag(curlArgs, args, i, arg) ??
@@ -161,7 +163,7 @@ int _wgetPassthroughArg(List<String> curlArgs, String arg) {
 }
 
 /// Builds curl's `-w` variable table (the supported `%{...}` set).
-Map<String, String> _curlWriteOutVariables({
+Map<String, String> curlWriteOutVariables({
   required int statusCode,
   required Map<String, String> headers,
   required Uri url,
@@ -180,7 +182,7 @@ Map<String, String> _curlWriteOutVariables({
 /// Consumes one `%`/`\` token at [i] of [template] into [out]; returns the
 /// loop increment (characters consumed minus the loop's own `i++`), 0 and
 /// the literal character when no escape applies.
-int _curlWriteOutToken(
+int curlWriteOutToken(
   StringBuffer out,
   String template,
   int i,
@@ -249,7 +251,7 @@ void _writeCurlWriteOutEscape(StringBuffer out, String n) {
 
 /// Appends one `@file` body segment's bytes to [segments]; returns the
 /// error message when the read fails or the file is missing.
-Future<String?> _curlBodyFileSegment(
+Future<String?> curlBodyFileSegment(
   BytesBuilder segments,
   String path,
   SandboxBytesReader? readBinaryFile,
@@ -269,7 +271,7 @@ Future<String?> _curlBodyFileSegment(
 
 /// Caps the request body at [SandboxBuiltins.maxCurlBodyBytes]; returns
 /// `(bytes, null)` or `(null, error)`.
-(List<int>?, String?) _curlBodyCapped(List<int> bytes) {
+(List<int>?, String?) curlBodyCapped(List<int> bytes) {
   if (bytes.length > SandboxBuiltins.maxCurlBodyBytes) {
     return (
       null,
@@ -282,7 +284,7 @@ Future<String?> _curlBodyFileSegment(
 
 /// Resolves the jq/yq input document: the named file's text, else the
 /// piped [stdin]; the error result is non-null when the input is missing.
-Future<(String?, SandboxBuiltinResult?)> _jsonFilterInput(
+Future<(String?, SandboxBuiltinResult?)> jsonFilterInput(
   String name,
   String? inputFile,
   String? stdin,
@@ -294,7 +296,7 @@ Future<(String?, SandboxBuiltinResult?)> _jsonFilterInput(
     if (content == null) {
       return (
         null,
-        SandboxBuiltins._error(
+        SandboxBuiltins.error(
           '$name: $inputFile: No such file or directory\n',
           2,
         ),
@@ -303,7 +305,7 @@ Future<(String?, SandboxBuiltinResult?)> _jsonFilterInput(
   } else {
     content = stdin;
     if (content == null) {
-      return (null, SandboxBuiltins._error('$name: missing input\n', 2));
+      return (null, SandboxBuiltins.error('$name: missing input\n', 2));
     }
   }
   return (content, null);
@@ -311,7 +313,7 @@ Future<(String?, SandboxBuiltinResult?)> _jsonFilterInput(
 
 /// Renders jq/yq results: raw strings verbatim under `-r`, else
 /// JSON-encoded (indented unless `-c`), joined with newlines.
-String _renderJsonFilterOutput(List<dynamic> results, JqArgs parsed) {
+String renderJsonFilterOutput(List<dynamic> results, JqArgs parsed) {
   final encoder = parsed.compact
       ? JsonEncoder()
       : const JsonEncoder.withIndent('  ');
@@ -326,7 +328,7 @@ String _renderJsonFilterOutput(List<dynamic> results, JqArgs parsed) {
 
 /// Performs the DoH GET against [uri], converting a timeout into the
 /// documented [FormatException].
-Future<http.Response> _dohFetch(
+Future<http.Response> dohFetch(
   http.Client client,
   Uri uri,
   Duration? timeout,
@@ -344,7 +346,7 @@ Future<http.Response> _dohFetch(
 
 /// Parses the `Answer` section into records, skipping malformed entries
 /// (order preserved).
-List<SandboxDnsRecord> _dohAnswers(Object? answerSection) {
+List<SandboxDnsRecord> dohAnswers(Object? answerSection) {
   final answers = <SandboxDnsRecord>[];
   if (answerSection is List) {
     for (final record in answerSection) {
@@ -379,7 +381,7 @@ int _dohTtl(Object? ttl) => ttl is int ? ttl : 0;
 
 /// Extracts the display name (`fn`) from an RDAP entity vCard, falling
 /// back to the entity handle.
-String? _rdapVcardName(Map<String, dynamic> entity) {
+String? rdapVcardName(Map<String, dynamic> entity) {
   final properties = _rdapVcardProperties(entity);
   if (properties == null) return null;
   for (final property in properties) {
@@ -415,28 +417,28 @@ bool _isRdapVcardFnProperty(Object? property) =>
     property is List && property.length > 3 && property[0] == 'fn';
 
 /// An RDAP entity's `handle`, or null when absent or empty.
-String? _rdapEntityHandle(Map<String, dynamic> entity) {
+String? rdapEntityHandle(Map<String, dynamic> entity) {
   final handle = entity['handle'];
   return handle is String && handle.isNotEmpty ? handle : null;
 }
 
 /// Whether [arg] is a decompress-family unpack flag (`-d`/`--decompress`/
 /// `--uncompress`).
-bool _isDecompressUnpackFlag(String arg) =>
+bool isDecompressUnpackFlag(String arg) =>
     arg == '-d' || arg == '--decompress' || arg == '--uncompress';
 
 /// Whether [arg] is a decompress-family keep flag (`-k`/`--keep`).
-bool _isDecompressKeepFlag(String arg) => arg == '-k' || arg == '--keep';
+bool isDecompressKeepFlag(String arg) => arg == '-k' || arg == '--keep';
 
 /// Whether [arg] is a decompress-family stdout flag (`-c`/`--stdout`/
 /// `--to-stdout`).
-bool _isDecompressStdoutFlag(String arg) =>
+bool isDecompressStdoutFlag(String arg) =>
     arg == '-c' || arg == '--stdout' || arg == '--to-stdout';
 
 /// Decodes one decompressed payload and routes it to [stdout] (stdout
 /// mode) or to the stripped-name output file (removing the source unless
 /// keeping it); returns an error result, or null on success.
-Future<SandboxBuiltinResult?> _decompressEmit(
+Future<SandboxBuiltinResult?> decompressEmit(
   String name,
   List<int> read,
   String arg, {
@@ -452,7 +454,7 @@ Future<SandboxBuiltinResult?> _decompressEmit(
   try {
     decoded = decode(read);
   } on Object {
-    return SandboxBuiltins._error('$name: $arg: not in $name format\n', 1);
+    return SandboxBuiltins.error('$name: $arg: not in $name format\n', 1);
   }
   if (toStdout) {
     stdout.addAll(decoded);
@@ -467,13 +469,13 @@ Future<SandboxBuiltinResult?> _decompressEmit(
 /// Applies one `base64` argument at [args[i]] to [b]; returns the number
 /// of extra operands consumed (0 or 1). The caller stops on
 /// [Base64Args.error].
-int _base64ApplyArg(Base64Args b, List<String> args, int i) {
+int base64ApplyArg(Base64Args b, List<String> args, int i) {
   final arg = args[i];
   if (arg == '-d' || arg == '--decode') {
     b.decode = true;
     return 0;
   }
-  final wrap = SandboxBuiltins._base64WrapFlag(arg);
+  final wrap = SandboxBuiltins.base64WrapFlag(arg);
   if (wrap != null) {
     return _base64ApplyWrap(b, args, i, wrap);
   }
@@ -491,16 +493,16 @@ int _base64ApplyWrap(
   final (columns, _) = wrap;
   if (columns == null) {
     if (i + 1 >= args.length) {
-      b.error = SandboxBuiltins._error(
+      b.error = SandboxBuiltins.error(
         "base64: option requires an argument -- 'w'\n",
         2,
       );
       return 0;
     }
-    b.wrap = SandboxBuiltins._base64WrapValue(args[i + 1], b);
+    b.wrap = SandboxBuiltins.base64WrapValue(args[i + 1], b);
     return 1;
   }
-  b.wrap = SandboxBuiltins._base64WrapValue(columns, b);
+  b.wrap = SandboxBuiltins.base64WrapValue(columns, b);
   return 0;
 }
 
@@ -508,7 +510,7 @@ int _base64ApplyWrap(
 /// extra-operand error.
 int _base64OperandArg(Base64Args b, String arg) {
   if (arg.startsWith('-') && arg != '-') {
-    b.error = SandboxBuiltins._error(
+    b.error = SandboxBuiltins.error(
       "base64: invalid option -- '${arg.substring(1)}'\n",
       2,
     );
@@ -518,6 +520,6 @@ int _base64OperandArg(Base64Args b, String arg) {
     b.inputFile = arg;
     return 0;
   }
-  b.error = SandboxBuiltins._error("base64: extra operand '$arg'\n", 2);
+  b.error = SandboxBuiltins.error("base64: extra operand '$arg'\n", 2);
   return 0;
 }
