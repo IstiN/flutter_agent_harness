@@ -29,7 +29,7 @@ extension AgentServiceHostBuilder on AgentService {
     baseEnv: env,
     // Session-correlation vars: the builder appends the layer (base →
     // session vars); disjoint FAH_ names can't shadow the secrets store.
-    sessionEnvVars: () => _sessionEnvVars(),
+    sessionEnvVars: () => sessionEnvVars(),
     // Per-connection gating, exactly as pre-conversion: on-device
     // backends keep only the core tools (small tool-instruction block).
     webSearch: isOnDevice ? null : webSearchConfig,
@@ -57,7 +57,7 @@ extension AgentServiceHostBuilder on AgentService {
       // run) must never re-address MAIN's self-reminders into the
       // finished child's mailbox.
       final id = activeSubagentId();
-      final manager = _subagentManager;
+      final manager = subagentManagerValue;
       if (id == null || manager == null) return null;
       final executor = _taskConfig?.executor;
       if (executor != null && !executor.isInFlight(id)) return null;
@@ -70,9 +70,9 @@ extension AgentServiceHostBuilder on AgentService {
     // Every app platform (macOS, iOS, Android, web) shares this builder;
     // task children bind their own session through the executor.
     workingSet: SessionWorkingSetStore(
-      openSession: () async => _session,
-      session: () async => _session ?? (throw StateError('no session')),
-      redaction: _redactionPipeline,
+      openSession: () async => session,
+      session: () async => session ?? (throw StateError('no session')),
+      redaction: redactionPipeline,
     ),
     // Presence markers (the builder registers no tool for these cells —
     // the extension below carries the surface): the dynamic-messages

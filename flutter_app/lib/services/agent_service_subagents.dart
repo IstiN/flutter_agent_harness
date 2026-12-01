@@ -13,13 +13,13 @@ part of 'agent_service.dart';
 extension AgentServiceSubagents on AgentService {
   /// The session's retained-subagent registry (null before the agent is
   /// built). The settings Agents section renders the live tree from it.
-  SubagentManager? get subagentManager => _subagentManager;
+  SubagentManager? get subagentManager => subagentManagerValue;
 
   /// Test-only injection: the lightweight constructor (pre-built agent)
   /// never builds the messaging fabric, so widget tests that exercise
   /// subagent surfaces (badge, task list) install a bare manager here.
   @visibleForTesting
-  set subagentManager(SubagentManager? manager) => _subagentManager = manager;
+  set subagentManager(SubagentManager? manager) => subagentManagerValue = manager;
 
   /// Reads the last [tail] messages of subagent [id]'s session as
   /// `(role, text)` pairs (settings Agents section → observe). Empty when
@@ -28,7 +28,7 @@ extension AgentServiceSubagents on AgentService {
     String id, {
     int tail = 20,
   }) async {
-    final handle = _subagentManager?[id];
+    final handle = subagentManagerValue?[id];
     if (handle == null) return const [];
     try {
       return await _observeSubagentSessionTail(handle, tail);
@@ -46,7 +46,7 @@ extension AgentServiceSubagents on AgentService {
   ) async {
     final exists = await env.fileInfo(handle.sessionId);
     if (exists.valueOrNull == null) return const [];
-    final session = await _repo.open(_subagentSessionMetadata(handle));
+    final session = await repo.open(_subagentSessionMetadata(handle));
     return AgentService.tailMessagePairs(
       await session.buildContextMessages(),
       tail,
@@ -57,17 +57,17 @@ extension AgentServiceSubagents on AgentService {
   /// send): appends to the child session and marks it resumed. Falls back to
   /// the sibling pending-queue when the session is unavailable.
   Future<void> sendToSubagent(String id, String message) async {
-    final handle = _subagentManager?[id];
+    final handle = subagentManagerValue?[id];
     if (handle == null) {
       throw StateError('no subagent "$id"');
     }
     AgentService.ensureSendableSubagent(handle, id);
     try {
-      final session = await _repo.open(_subagentSessionMetadata(handle));
+      final session = await repo.open(_subagentSessionMetadata(handle));
       await session.appendMessage(UserMessage.text(message));
     } on Object {
       // Fall back to the sibling pending queue when the session is gone.
-      await _subagentManager!.enqueueMessage(
+      await subagentManagerValue!.enqueueMessage(
         id,
         SubagentMessage(
           fromId: 'parent',
@@ -77,7 +77,7 @@ extension AgentServiceSubagents on AgentService {
       );
       return;
     }
-    await _subagentManager!.update(id, status: SubagentStatus.running);
+    await subagentManagerValue!.update(id, status: SubagentStatus.running);
   }
 
   /// The child-transcript metadata both observe and send open the session
@@ -94,8 +94,8 @@ extension AgentServiceSubagents on AgentService {
   DynamicMessagesService _buildDynamicMessages() => DynamicMessagesService(
     env: env,
     sendText: sendText,
-    sessionIdOf: () => _sessionId,
-    sessionFileOf: () => _sessionFile,
+    sessionIdOf: () => sessionId,
+    sessionFileOf: () => sessionFile,
     mediaGatewayOf: () => _mediaGateway,
     videoReaderOf: () => _videoReader,
     hostSecretsOf: hostSecrets,

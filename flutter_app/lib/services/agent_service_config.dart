@@ -13,23 +13,23 @@ extension AgentServiceAppConfig on AgentService {
   /// The layered redaction pipeline ([_attachRedactor]); null when the
   /// yaml section disabled redaction (issue #1078 AC4 tests).
   @visibleForTesting
-  RedactionPipeline? get redactionPipelineForTest => _redactionPipeline;
+  RedactionPipeline? get redactionPipelineForTest => redactionPipeline;
 
   /// The model-roles resolver ([create] wiring); null when neither the
   /// TaskModelsStore nor yaml `roles:` provided anything (AC1 tests).
   @visibleForTesting
-  ModelRolesResolver? get taskRolesResolverForTest => _taskRolesResolver;
+  ModelRolesResolver? get taskRolesResolverForTest => taskRolesResolver;
 
   /// The live agent (AC3 tests): the transcript is where a ttsr
   /// injection lands ([UserMessage] with the rule body).
   @visibleForTesting
-  Agent get agentForTest => _agent;
+  Agent get agentForTest => agent;
 
   /// Whether redaction is currently active on this service: the live
   /// pipeline's switch, else the yaml intent, else the core default (on).
   /// The settings Redaction section reads this.
   bool get redactionEnabled =>
-      _redactionPipeline?.config.enabled ??
+      redactionPipeline?.config.enabled ??
       (_yamlRedactConfig?.enabled ?? true);
 
   /// Attaches the ttsr controller when the yaml section ships rules
@@ -54,19 +54,19 @@ extension AgentServiceAppConfig on AgentService {
     // The controller self-subscribes (it owns its unsubscribe); no other
     // lifecycle is needed — session switches ride the live sink closure.
     TtsrController(
-      agent: _agent,
+      agent: agent,
       manager: manager,
       sink: TtsrSessionSink(
-        session: () => _session,
-        persistedMessageCount: () => _persistedCount,
+        session: () => session,
+        persistedMessageCount: () => persistedCount,
         persistMessage: (message) async {
-          final session = _session;
+          final session = this.session;
           if (session == null) return;
           await session.appendMessage(message);
-          _persistedCount++;
+          persistedCount++;
         },
         persistInjection: (content, ruleNames) async {
-          final session = _session;
+          final session = this.session;
           if (session == null) return;
           await session.appendCustomMessageEntry(
             customType: ttsrInjectionCustomType,
@@ -78,7 +78,7 @@ extension AgentServiceAppConfig on AgentService {
             customType: ttsrInjectionRecordType,
             data: {'rules': ruleNames},
           );
-          _persistedCount++;
+          persistedCount++;
         },
       ),
       onTriggered: (rules) => AppLog.i(
@@ -95,14 +95,14 @@ extension AgentServiceAppConfig on AgentService {
   /// attaching it on demand when redaction was yaml-disabled or never
   /// configured. Pure engine state — the section widget owns its repaint.
   void setRedactionEnabled(bool enabled) {
-    final pipeline = _redactionPipeline;
+    final pipeline = redactionPipeline;
     if (pipeline == null) {
       if (!enabled) return;
       // Rebuild from the boot secrets snapshot: the yaml-disabled path
       // early-returned before any pipeline existed, so without this the
       // freshly enabled pipeline would mask nothing until a new
       // request_secret grant lands.
-      _redactionPipeline = RedactionPipeline(
+      redactionPipeline = RedactionPipeline(
         registeredSecrets: [
           for (final value in _bootSecrets.values)
             if (value.length >= SecretRedactor.minValueLength) value,
@@ -111,7 +111,7 @@ extension AgentServiceAppConfig on AgentService {
           enabled: true,
         ),
       );
-      attachRedactionPipeline(_agent, _redactionPipeline!);
+      attachRedactionPipeline(agent, redactionPipeline!);
       return;
     }
     pipeline.config = pipeline.config.copyWith(enabled: enabled);

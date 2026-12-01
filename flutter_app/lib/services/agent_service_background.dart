@@ -59,7 +59,7 @@ extension AgentServiceBackground on AgentService {
 
   /// Pushes the current status line to the Live Activity; cheap no-op when
   /// no activity is live (and always off iOS).
-  void _pushLiveActivityStatus() {
+  void pushLiveActivityStatus() {
     if (!_isStreaming) return;
     unawaited(LiveActivity.update(statusText: _liveActivityStatusText()));
   }

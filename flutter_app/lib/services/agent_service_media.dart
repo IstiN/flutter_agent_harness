@@ -8,14 +8,14 @@ part of 'agent_service.dart';
 /// behind the `jsr.fa.media.*` bridges, the ASR transcriber
 /// resolution, and the plain-image send path. The [FaChatService]
 /// attachment overrides and the private gateway fields stay on the
-/// class; notifications route through `_notify()` (`notifyListeners`
+/// class; notifications route through `notify()` (`notifyListeners`
 /// is @protected, callable only inside the class).
 extension AgentServiceMedia on AgentService {
   /// Whether the active provider accepts inline image content: hosted
   /// providers do; the on-device text-only backends (WebLLM,
   /// transformers.js) get file paths only, never [ImageContent].
   bool get inlinesImageAttachments =>
-      !AgentService._isOnDeviceKind(providerKind);
+      !AgentService.isOnDeviceKind(providerKind);
 
   /// Media generation gateway shared by the `generate_image` / `speak` /
   /// `generate_music` / `generate_video` tools and exposed for the
@@ -37,9 +37,9 @@ extension AgentServiceMedia on AgentService {
   Future<AsrTranscriber?> resolveAsrTranscriber() async {
     final gateway = _mediaGateway;
     if (gateway != null) return whisperTranscriberForGateway(gateway);
-    final config = _config;
+    final config = this.config;
     return whisperTranscriberFor(
-      providerKind: _providerKind,
+      providerKind: providerKindValue,
       baseUrl: config?.baseUrl ?? '',
       apiKey: config?.apiKey ?? '',
     );
@@ -52,21 +52,21 @@ extension AgentServiceMedia on AgentService {
     String text = '',
   }) async {
     _clearError();
-    final rowProblem = _liveConnectionRowProblem();
+    final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;
-      _notify();
+      notify();
       return;
     }
     final message = UserMessage(
       content: _imageMessageContent(text, bytes, mimeType),
       timestamp: DateTime.now(),
     );
-    if (_agent.state.isStreaming) {
+    if (agent.state.isStreaming) {
       _steerImageMessage(message, text);
       return;
     }
-    _runWithTimeout(() => _agent.promptMessage(message));
+    runWithTimeout(() => agent.promptMessage(message));
   }
 
   /// The message blocks: the optional caption then the image.
@@ -82,8 +82,8 @@ extension AgentServiceMedia on AgentService {
   /// The streaming-time path: steer the running prompt with the image
   /// message and record a placeholder steering label.
   void _steerImageMessage(UserMessage message, String text) {
-    _agent.steer(message);
+    agent.steer(message);
     pendingSteerTexts.add(text.isEmpty ? '[image]' : text);
-    _notify();
+    notify();
   }
 }

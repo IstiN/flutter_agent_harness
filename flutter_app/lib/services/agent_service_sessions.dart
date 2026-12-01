@@ -5,56 +5,68 @@
 // Part of agent_service.dart: the session persistence + lifecycle members
 // of [AgentService] live here so the main file stays under the 2800-line
 // guard. Same library, so private members resolve; notifications go
-// through `_notify()` (`notifyListeners` is @protected, callable only
+// through `notify()` (`notifyListeners` is @protected, callable only
 // inside the class).
 
-part of 'agent_service.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'app_log.dart';
+import 'chat_compaction_rows.dart';
+
+import 'package:fa/services/project_mount_env.dart';
+
+import 'agent_service.dart';
+
 
 extension AgentServiceSessions on AgentService {
   /// Session-correlation env vars injected into bash tool executions (see
   /// [SessionVarsExecutionEnv]). Read live per exec, so a session (re)load
   /// or a provider/model switch is picked up by later commands. Never
   /// secret values — ids, paths, provider kinds, model ids.
-  Map<String, String> _sessionEnvVars() => {
-    sessionIdEnvVar: ?_sessionId,
-    sessionFileEnvVar: ?_sessionFile,
-    providerEnvVar: _providerKind,
-    modelEnvVar: _agent.state.model.id,
+  Map<String, String> sessionEnvVars() => {
+    sessionIdEnvVar: ?sessionId,
+    sessionFileEnvVar: ?sessionFile,
+    providerEnvVar: providerKindValue,
+    modelEnvVar: agent.state.model.id,
   };
 
   /// Initializes session persistence — WITHOUT creating an empty JSONL file.
   ///
   /// The session file (and the agent's mailbox address in the messaging
-  /// fabric) are materialised lazily on the first [_persist] run; a service
+  /// fabric) are materialised lazily on the first [persist] run; a service
   /// that is initialised but never receives a user message leaves no file
-  /// behind. [loadSession] still creates an OS-backed [_session] for the
+  /// behind. [loadSession] still creates an OS-backed [session] for the
   /// restored session.
   Future<void> initialize() async {
     // A fresh/cleared session invalidates in-flight loaders (issue #199).
-    _loadGeneration++;
+    loadGeneration++;
     // The session FILE materialises lazily on the first persist (an
     // untouched session never hits the disk), but the id is allocated
     // eagerly: hosts (FlutterSessionManager) key sessions by id from the
     // moment the service exists, and the prompt's messaging section needs
     // the real mailbox address before the first message.
-    if (_session == null && _sessionId == null) {
+    if (session == null && sessionId == null) {
       final id = createSessionId();
-      _sessionId = id;
-      _setMailboxPrefix(id);
+      sessionId = id;
+      setMailboxPrefix(id);
     }
     // Compose the system prompt eagerly — messaging address defaults to the
     // host's local id (`main`) until the session materialises (so a brand
     // new, no-message service doesn't crash on prompt render).
-    final config = _config;
+    final config = this.config;
     if (config != null) {
-      _agent.state.systemPrompt = _composeSystemPrompt(config);
+      agent.state.systemPrompt = composeSystemPrompt(config);
     }
     // Best-effort cleanup of legacy empty sessions (no transcript — only the
     // JSONL header). Runs in the background so it never slows startup.
     unawaited(_cleanupLegacyEmptySessions());
     // The watcher only exists with a messaging fabric (production ctor);
     // lightweight test services never start a timer.
-    if (_subagentManager != null) _startInboxWatcher();
+    if (subagentManagerValue != null) startInboxWatcher();
     // Sleep prevention (issues #325/#326): only the EXPLICIT session
     // hold acquires here — the default per-run hold acquires when a run
     // goes in flight (the isStreaming bracket), so an idle app never
@@ -67,7 +79,7 @@ extension AgentServiceSessions on AgentService {
   /// best-effort.
   Future<void> _cleanupLegacyEmptySessions() async {
     try {
-      await _repo.cleanupEmptySessions();
+      await repo.cleanupEmptySessions();
     } on Object {
       // Never propagate — cleanup is best-effort, the next launch will
       // retry.
@@ -76,83 +88,83 @@ extension AgentServiceSessions on AgentService {
 
   /// Materialises the JSONL session file the first time persistence is
   /// required — no-op when the session is already open (e.g. loadSession).
-  /// All callers that may produce a transcript ([_persist], subagent
+  /// All callers that may produce a transcript ([persist], subagent
   /// follow-up messages) must go through here.
-  Future<void> _materialiseSessionIfNeeded() async {
-    if (_session != null) return;
-    final session = await _repo.create(
+  Future<void> materialiseSessionIfNeeded() async {
+    if (this.session != null) return;
+    final session = await repo.create(
       JsonlSessionCreateOptions(
         cwd: env.sessionCwd,
         // Allocated eagerly in [initialize] — the file adopts it so the
         // id the host already keyed this session by stays stable.
-        id: _sessionId,
-        metadata: {'agent': 'fa', 'model': _agent.state.model.id},
+        id: sessionId,
+        metadata: {'agent': 'fa', 'model': agent.state.model.id},
       ),
     );
-    _session = session;
+    this.session = session;
     final sessionMetadata = await session.getMetadata();
-    _sessionId = sessionMetadata.id;
-    _sessionFile = sessionMetadata.path;
-    _sessionCwd = sessionMetadata.cwd;
-    _setMailboxPrefix(sessionMetadata.id);
+    sessionId = sessionMetadata.id;
+    sessionFile = sessionMetadata.path;
+    sessionCwd = sessionMetadata.cwd;
+    setMailboxPrefix(sessionMetadata.id);
     // Follow external appends (a running fa CLI on the same session).
     _startSessionWatch();
     // The messaging section now carries the real mailbox address.
-    final config = _config;
+    final config = this.config;
     if (config != null) {
-      _agent.state.systemPrompt = _composeSystemPrompt(config);
+      agent.state.systemPrompt = composeSystemPrompt(config);
     }
     // Presence in the messaging fabric once an id is available.
     unawaited(
-      _subagentManager?.messaging?.register(
-        _subagentManager!.mailboxOf(_subagentManager!.selfId),
+      subagentManagerValue?.messaging?.register(
+        subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
       ),
     );
   }
 
   /// Waits until the agent becomes idle.
-  Future<void> waitForIdle() => _agent.waitForIdle();
+  Future<void> waitForIdle() => agent.waitForIdle();
 
   /// Clears the in-memory transcript and starts a new session.
   Future<void> reset() async {
     // Any in-flight load/page/fold for the outgoing session goes stale.
-    _loadGeneration++;
+    loadGeneration++;
     await deleteSessionIfEmpty();
     // Detach the old session so [initialize] allocates a fresh id — the
     // old file (when it has content) stays on disk for the session list.
-    _session = null;
-    _sessionId = null;
-    _sessionFile = null;
-    _agent.reset();
+    session = null;
+    sessionId = null;
+    sessionFile = null;
+    agent.reset();
     messages.clear();
     await dynamicMessages.forgetAll();
     error = null;
-    _persistedCount = 0;
-    _historyAboveCount = null;
-    _viewBranch = null;
-    _historyLoadError = null;
-    _loadingHistory = false;
-    _trajectory.reset();
-    _currentAssistantMessage = null;
+    persistedCount = 0;
+    historyAboveCountValue = null;
+    viewBranch = null;
+    historyLoadErrorValue = null;
+    loadingHistory = false;
+    trajectoryFeed.reset();
+    currentAssistantMessage = null;
     await initialize();
-    _notify();
+    notify();
   }
 
   /// Deletes the session file when nothing was ever said in it: a session
   /// the user never typed into must not litter the session list. Called on
   /// close/reset; best-effort — never throws.
   Future<void> deleteSessionIfEmpty() async {
-    if (_agent.state.messages.isNotEmpty) return;
-    final session = _session;
+    if (agent.state.messages.isNotEmpty) return;
+    final session = this.session;
     if (session == null) return;
     try {
-      await _repo.delete(
+      await repo.delete(
         await session.getMetadata(),
         actor: 'app:empty-cleanup',
       );
-      _session = null;
-      _sessionId = null;
-      _sessionFile = null;
+      this.session = null;
+      sessionId = null;
+      sessionFile = null;
     } on Object {
       // Best-effort cleanup.
     }
@@ -163,7 +175,7 @@ extension AgentServiceSessions on AgentService {
   /// and persistence. [envOverride] gives mobile/macOS a per-session working
   /// directory without changing the environment of other open sessions.
   AgentService clone({ExecutionEnv? envOverride}) {
-    final config = _config;
+    final config = this.config;
     if (config == null) {
       throw StateError(
         'Cannot clone an AgentService built from a pre-constructed Agent',
@@ -171,35 +183,35 @@ extension AgentServiceSessions on AgentService {
     }
     // Reuse the current stream function so test doubles keep working; a real
     // service would recreate it from the provider kind.
-    return AgentService._withEnv(
+    return AgentService.withEnv(
       env: envOverride ?? env,
       config: config,
       sessionsRoot: sessionsRoot,
-      redactor: _redactor,
-      streamFunction: _agent.streamFunction,
+      redactor: redactor,
+      streamFunction: agent.streamFunction,
       // Clones inherit the external-watch setting (tests disable it).
-      watchExternalSessions: _watchExternalSessions,
-      includeSharedSessionRoots: _includeSharedSessionRoots,
-      resolveSecretName: _resolveSecretName,
+      watchExternalSessions: watchExternalSessions,
+      includeSharedSessionRoots: includeSharedSessionRoots,
+      resolveSecretName: resolveSecretName,
       // Clones share the live secrets env and the Keys store, so a
       // `request_secret` grant in one session is live and persisted for all.
-      secretsEnv: _secretsEnv,
-      sessionKeys: _sessionKeys,
-      taskModelsStore: _taskModelsStore,
+      secretsEnv: secretsEnv,
+      sessionKeys: sessionKeys,
+      taskModelsStore: taskModelsStore,
       // Clones inherit the CURRENT approval mode (not a fresh disk read) and
       // share the store so their mode changes persist too.
       initialApprovalMode: approval.mode,
-      approvalModeStore: _approvalModeStore,
+      approvalModeStore: approvalModeStore,
       // Same for the skills-access consent: the live choice + shared store.
-      initialSkillsAccess: _skillsAccess,
-      skillsAccessStore: _skillsAccessStore,
+      initialSkillsAccess: skillsAccessValue,
+      skillsAccessStore: skillsAccessStore,
       // Same for the per-skill toggles (issue #1151): the live wishes +
       // shared store.
-      initialSkillToggles: Map.of(_skillToggles),
-      skillTogglesStore: _skillTogglesStore,
+      initialSkillToggles: Map.of(skillToggles),
+      skillTogglesStore: skillTogglesStore,
       // Same for the per-tool availability: the live config + shared store.
-      initialToolsConfig: _toolsAvailability.config,
-      toolsAvailabilityStore: _toolsAvailabilityStore,
+      initialToolsConfig: toolsAvailability.config,
+      toolsAvailabilityStore: toolsAvailabilityStore,
     );
   }
 
@@ -221,7 +233,7 @@ extension AgentServiceSessions on AgentService {
   }) async {
     // Generation guard (issue #199 AC5/E3): every stage re-checks — a
     // newer load owns the state and a stale loader abandons silently.
-    final gen = ++_loadGeneration;
+    final gen = ++loadGeneration;
     abort();
     await waitForIdle();
     final opened = await _openSessionSkeleton(
@@ -256,7 +268,7 @@ extension AgentServiceSessions on AgentService {
       '${metadata.id}: storage=${storageMs}ms branch=${branchMs}ms '
           'context=${contextMs}ms ledger=${ledgerMs}ms total='
           '${openSw.elapsedMilliseconds}ms '
-          '(${_viewBranch?.length ?? 0} records in view)',
+          '(${viewBranch?.length ?? 0} records in view)',
     );
     // Record counts are decorative and may require a whole-file newline
     // scan. They load only with an explicit history action, never as an
@@ -274,19 +286,19 @@ extension AgentServiceSessions on AgentService {
     required bool allowFullOpenFallback,
     required int gen,
   }) async {
-    if (gen != _loadGeneration) return null;
+    if (gen != loadGeneration) return null;
     final openSw = Stopwatch()..start();
-    _sessionId = metadata.id;
-    _sessionFile = metadata.path;
-    _sessionCwd = metadata.cwd;
-    _historyAboveCount = null;
+    sessionId = metadata.id;
+    sessionFile = metadata.path;
+    sessionCwd = metadata.cwd;
+    historyAboveCountValue = null;
     messages.clear();
-    _notify();
+    notify();
     final session = await _openSessionWindowed(
       metadata,
       allowFullOpenFallback: allowFullOpenFallback,
     );
-    if (gen != _loadGeneration) return null;
+    if (gen != loadGeneration) return null;
     return (session, openSw);
   }
 
@@ -307,21 +319,21 @@ extension AgentServiceSessions on AgentService {
     // rows. Backfill bounded older blocks to the nearest conversation record
     // instead of presenting a false empty session while a peer is active.
     await session.ensureConversationResident();
-    if (gen != _loadGeneration) return null;
+    if (gen != loadGeneration) return null;
     // The count belongs to the session being opened; the background
     // refresh at the end of the load fills it in.
-    _historyAboveCount = null;
-    _viewBranch = await session.getBranch();
-    if (gen != _loadGeneration) return null;
+    historyAboveCountValue = null;
+    viewBranch = await session.getBranch();
+    if (gen != loadGeneration) return null;
     final branchMs = openSw.elapsedMilliseconds - storageMs;
     final context = await session.buildContext();
-    if (gen != _loadGeneration) return null;
+    if (gen != loadGeneration) return null;
     final contextMs = openSw.elapsedMilliseconds - storageMs - branchMs;
-    if (gen != _loadGeneration) return null;
+    if (gen != loadGeneration) return null;
     final contextMessages = resetLoadedUsageAnchors(context.messages);
-    _agent.reset();
-    _agent.state.messages = contextMessages;
-    _agent.state.recordSeqs = context.recordSeqs;
+    agent.reset();
+    agent.state.messages = contextMessages;
+    agent.state.recordSeqs = context.recordSeqs;
     return (context, contextMessages, branchMs, contextMs);
   }
 
@@ -345,38 +357,38 @@ extension AgentServiceSessions on AgentService {
     // clear() first: the same Agent serves every subsequently opened
     // session, so the latch must be strictly per-session.
     final residentReports = <CustomRecord>[
-      for (final record in _viewBranch ?? const <SessionRecord>[])
+      for (final record in viewBranch ?? const <SessionRecord>[])
         if (record case CustomRecord(customType: orphanReportRecordType))
           record,
     ];
-    _agent.reportedOrphanKeys
+    agent.reportedOrphanKeys
       ..clear()
       ..addAll(orphanReportKeysFromRecords(residentReports));
-    _session = session;
-    _setMailboxPrefix(metadata.id);
+    this.session = session;
+    setMailboxPrefix(metadata.id);
     // Follow external appends (a running fa CLI on the same session).
     _startSessionWatch();
     // The ledger re-projects the active branch (records carry richer
     // structure than the rebuilt message list).
     final ledgerSw = Stopwatch()..start();
-    await _rebuildTrajectory(records: _viewBranch);
-    if (gen != _loadGeneration) return null;
+    await rebuildTrajectory(records: viewBranch);
+    if (gen != loadGeneration) return null;
     final ledgerMs = ledgerSw.elapsedMilliseconds;
     // Restore the session's own model: same wire kind → modelId
     // override, never a hard failure (see [_restoreSessionModel]).
     _restoreSessionModel(context.model);
     // The prompt's messaging section carries the live mailbox address.
-    final activeConfig = _config;
+    final activeConfig = config;
     if (activeConfig != null) {
-      _agent.state.systemPrompt = _composeSystemPrompt(activeConfig);
+      agent.state.systemPrompt = composeSystemPrompt(activeConfig);
     }
     unawaited(
-      _subagentManager?.messaging?.register(
-        _subagentManager!.mailboxOf(_subagentManager!.selfId),
+      subagentManagerValue?.messaging?.register(
+        subagentManagerValue!.mailboxOf(subagentManagerValue!.selfId),
       ),
     );
-    _persistedCount = contextMessages.length;
-    _currentAssistantMessage = null;
+    persistedCount = contextMessages.length;
+    currentAssistantMessage = null;
     error = null;
     return ledgerMs;
   }
@@ -393,22 +405,22 @@ extension AgentServiceSessions on AgentService {
     int gen,
   ) async {
     await dynamicMessages.forgetAll();
-    if (gen != _loadGeneration) return false;
+    if (gen != loadGeneration) return false;
     final widgetMarkers = await dynamicMessages.adoptBranch(
       await session.getBranch(),
     );
-    if (gen != _loadGeneration) return false;
+    if (gen != loadGeneration) return false;
     // gh-2554: the transcript builds from the presentation rows — the
     // same projection contextMessages walked, so the widget-marker
     // indexes stay aligned.
     final rows = await session.buildChatTranscriptRows();
-    if (gen != _loadGeneration) return false;
+    if (gen != loadGeneration) return false;
     // gh-2554 AC3: the reveal cache rides the rebuild — paging (a second
     // load), a persist flush or a session switch-back must not silently
     // un-reveal what the user opened (the compaction-path rebuild in
     // agent_service_transcript.dart applies the same splice).
-    final rebuilt = _spliceRevealedHistory(
-      chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage),
+    final rebuilt = spliceRevealedHistory(
+      chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
     );
     for (final (index, marker) in widgetMarkers) {
       final at = index > rebuilt.length ? rebuilt.length : index;
@@ -418,7 +430,7 @@ extension AgentServiceSessions on AgentService {
     messages
       ..clear()
       ..addAll(rebuilt);
-    _notify();
+    notify();
     return true;
   }
 
@@ -441,10 +453,10 @@ extension AgentServiceSessions on AgentService {
     required bool allowFullOpenFallback,
   }) async {
     try {
-      return await _repo.open(metadata, windowed: true);
+      return await repo.open(metadata, windowed: true);
     } on Object {
       if (!allowFullOpenFallback) rethrow;
-      return _repo.open(metadata, wholeFileOnly: true);
+      return repo.open(metadata, wholeFileOnly: true);
     }
   }
 
@@ -461,7 +473,7 @@ extension AgentServiceSessions on AgentService {
   /// the conservative kind-checked modelId override (the CLI honors the
   /// entry-name pin; the app keeps the configured Keychain connection).
   void _restoreSessionModel(SessionModelPin? sessionModel) {
-    final config = _config;
+    final config = this.config;
     if (sessionModel == null ||
         sessionModel.modelId.isEmpty ||
         !_sessionModelApplies(config, sessionModel)) {
@@ -470,8 +482,8 @@ extension AgentServiceSessions on AgentService {
     if (config != null) {
       reconfigure(config.withModelId(sessionModel.modelId));
     } else {
-      final model = _agent.state.model;
-      _agent.state.model = Model(
+      final model = agent.state.model;
+      agent.state.model = Model(
         id: sessionModel.modelId,
         name: sessionModel.modelId,
         api: model.api,
@@ -496,8 +508,8 @@ extension AgentServiceSessions on AgentService {
   /// (compared against the configured provider kind, falling back to the
   /// agent's live wire kind when no config owns the service).
   bool _sessionModelApplies(AgentConfig? config, SessionModelPin sessionModel) {
-    if (sessionModel.modelId == _agent.state.model.id) return false;
-    final activeApi = _agent.state.model.api;
+    if (sessionModel.modelId == agent.state.model.id) return false;
+    final activeApi = agent.state.model.api;
     return config == null
         ? sessionModel.provider == activeApi
         : (sessionModel.provider == config.providerKind ||
@@ -507,50 +519,50 @@ extension AgentServiceSessions on AgentService {
   /// Deletes a persisted session. Deleting the ACTIVE session starts a new
   /// empty one, so the chat never points at a removed file.
   Future<void> deleteSession(SessionMetadata metadata) async {
-    final isActive = metadata.id == _sessionId;
+    final isActive = metadata.id == sessionId;
     if (isActive) {
       // In-flight loaders/pager work must not land on a deleted session.
-      _loadGeneration++;
+      loadGeneration++;
       // Stop any in-flight run and let its persistence settle before the
       // session file disappears underneath it.
       abort();
       await waitForIdle();
     }
-    await _repo.delete(metadata);
+    await repo.delete(metadata);
     if (isActive) await reset();
   }
 
   void _startSessionWatch() {
     _stopSessionWatch();
-    if (!_watchExternalSessions) return;
-    final file = _sessionFile;
+    if (!watchExternalSessions) return;
+    final file = sessionFile;
     if (file == null) return;
-    _sessionWatchBytes = -1;
-    _sessionWatchTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+    sessionWatchBytes = -1;
+    sessionWatchTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       unawaited(_checkSessionFileGrew());
     });
   }
 
   Future<void> _checkSessionFileGrew() async {
-    final file = _sessionFile;
-    if (file == null || _disposed) return;
+    final file = sessionFile;
+    if (file == null || disposed) return;
     final info = (await env.fileInfo(file)).valueOrNull;
     // The stat await spans an async gap: the service can be disposed
     // while it is in flight (gh-2391 CI — a tick resumed post-dispose
     // and bumped externalSessionRevision on the dead notifier). Nothing
     // after dispose may write.
-    if (_disposed || info == null) return;
-    if (_sessionWatchBytes < 0) {
-      _sessionWatchBytes = info.size;
+    if (disposed || info == null) return;
+    if (sessionWatchBytes < 0) {
+      sessionWatchBytes = info.size;
       return;
     }
-    if (info.size > _sessionWatchBytes) {
-      _sessionWatchBytes = info.size;
+    if (info.size > sessionWatchBytes) {
+      sessionWatchBytes = info.size;
       await _reloadExternalMessages();
       // The reload await is another async gap (gh-2391 follow-up): the
       // service can be disposed mid-reload — nothing after dispose may
       // write to the dead notifier.
-      if (_disposed) return;
+      if (disposed) return;
       externalSessionRevision.value++;
     }
   }
@@ -562,9 +574,9 @@ extension AgentServiceSessions on AgentService {
   /// in stays put); a full-open session is re-opened fresh (cheap:
   /// header + tree index).
   Future<void> _reloadExternalMessages() async {
-    final session = _session;
+    final session = this.session;
     if (session == null || isStreaming) return;
-    await _reloadExternalTail(session, _loadGeneration);
+    await _reloadExternalTail(session, loadGeneration);
   }
 
   /// The guarded tail reload ([_reloadExternalMessages] minus the idle
@@ -593,7 +605,7 @@ extension AgentServiceSessions on AgentService {
     int gen,
   ) async {
     final ingest = await windowed.ingestAppended();
-    if (gen != _loadGeneration) return;
+    if (gen != loadGeneration) return;
     final ingested = ingest.reanchored
         ? await _reanchorExternalWindow(session, ingest.delta, gen)
         : ingest.delta.isEmpty ||
@@ -608,17 +620,17 @@ extension AgentServiceSessions on AgentService {
     List<SessionRecord> delta,
     int gen,
   ) async {
-    _viewBranch = delta;
-    await _applyViewBranch();
-    if (gen != _loadGeneration) return false;
+    viewBranch = delta;
+    await applyViewBranch();
+    if (gen != loadGeneration) return false;
     final context = await session.buildContext();
-    if (gen != _loadGeneration) return false;
+    if (gen != loadGeneration) return false;
     // Same resume parity as [loadSession] (issue #1332): records
     // reloaded off disk carry generation-time anchors that
     // phantom-report a pre-compaction request size.
-    _agent.state.messages = resetLoadedUsageAnchors(context.messages);
-    _agent.state.recordSeqs = context.recordSeqs;
-    _persistedCount = context.messages.length;
+    agent.state.messages = resetLoadedUsageAnchors(context.messages);
+    agent.state.recordSeqs = context.recordSeqs;
+    persistedCount = context.messages.length;
     return true;
   }
 
@@ -629,22 +641,22 @@ extension AgentServiceSessions on AgentService {
     List<SessionRecord> delta,
     int gen,
   ) async {
-    _viewBranch?.addAll(delta);
-    await _applyViewBranch();
-    if (gen != _loadGeneration) return false;
+    viewBranch?.addAll(delta);
+    await applyViewBranch();
+    if (gen != loadGeneration) return false;
     await _growProviderContext(session, delta);
-    return gen == _loadGeneration;
+    return gen == loadGeneration;
   }
 
   /// Full-open external reload: a fresh open (cheap: header + tree
   /// index) and a full reprojection.
   Future<void> _reopenExternalSession(Session session, int gen) async {
     final metadata = await session.getMetadata();
-    if (gen != _loadGeneration) return;
-    final fresh = await _repo.open(metadata);
-    if (gen != _loadGeneration) return;
-    _session = fresh;
-    await _reprojectLoadedWindow(fresh);
+    if (gen != loadGeneration) return;
+    final fresh = await repo.open(metadata);
+    if (gen != loadGeneration) return;
+    session = fresh;
+    await reprojectLoadedWindow(fresh);
   }
 
   /// Grows the provider context append-only by the ingested delta
@@ -657,22 +669,22 @@ extension AgentServiceSessions on AgentService {
     List<SessionRecord> delta,
   ) async {
     final hasCompaction = delta.any((r) => r is CompactionRecord);
-    final branch = _viewBranch;
+    final branch = viewBranch;
     // Disk-reloaded records re-anchor (issue #1332): generation-time
     // usage describes the WRITER's context — pre-compaction for a
     // compaction delta — never this host's projection.
     if (hasCompaction || branch == null) {
       final full = await session.projectPathWithSeqs(branch ?? delta);
-      _agent.state.messages = resetLoadedUsageAnchors(full.messages);
-      _agent.state.recordSeqs = full.seqMap;
-      _persistedCount = full.messages.length;
+      agent.state.messages = resetLoadedUsageAnchors(full.messages);
+      agent.state.recordSeqs = full.seqMap;
+      persistedCount = full.messages.length;
       return;
     }
     final deltaProjection = await session.projectPathWithSeqs(delta);
     final projected = resetLoadedUsageAnchors(deltaProjection.messages);
-    _agent.state.recordSeqs = TranscriptSeqMap(
+    agent.state.recordSeqs = TranscriptSeqMap(
       headSeqs: [
-        ...?_agent.state.recordSeqs?.headSeqs,
+        ...?agent.state.recordSeqs?.headSeqs,
         ...deltaProjection.seqMap.headSeqs,
       ],
       index: deltaProjection.seqMap.index,
@@ -681,26 +693,26 @@ extension AgentServiceSessions on AgentService {
     // setter (the old addAll on the getter threw UnsupportedError,
     // silently swallowed by the watcher's catch, and external appends
     // never reached the provider context).
-    _agent.state.messages = [..._agent.state.messages, ...projected];
-    _persistedCount += projected.length;
+    agent.state.messages = [...agent.state.messages, ...projected];
+    persistedCount += projected.length;
   }
 
   void _stopSessionWatch() {
-    _sessionWatchTimer?.cancel();
-    _sessionWatchTimer = null;
+    sessionWatchTimer?.cancel();
+    sessionWatchTimer = null;
   }
 
   /// Id of the session new messages persist to (`null` until [initialize]).
-  String? get currentSessionId => _sessionId;
+  String? get currentSessionId => sessionId;
 
   /// The cwd of the OPEN session (from its on-disk metadata): the folder
   /// that conversation belongs to, regardless of the app's current mount
   /// (the env is shared across sessions; the session's own folder is not).
   /// Null until a session materializes.
-  String? get currentSessionCwd => _sessionCwd;
+  String? get currentSessionCwd => sessionCwd;
 
   /// The config this service was created with, kept so a new session can be
   /// cloned from it (see [clone]). `null` when the service was built from a
   /// pre-constructed [Agent] (tests).
-  AgentConfig? get configForClone => _config;
+  AgentConfig? get configForClone => config;
 }

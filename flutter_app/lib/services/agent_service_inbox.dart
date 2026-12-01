@@ -6,7 +6,7 @@
 // [AgentService] — mailbox re-addressing, the fabric inbox watcher, the
 // wake-on-mail re-entry and the background-shell settle notice — lives
 // here so the main file stays under the 2800-line guard. Same library,
-// so private members resolve; notifications go through `_notify()`.
+// so private members resolve; notifications go through `notify()`.
 
 part of 'agent_service.dart';
 
@@ -15,20 +15,21 @@ extension AgentServiceInbox on AgentService {
   /// delivery: records that came due under a previous session's mailbox
   /// surface in the now-active one (start() is an idempotent re-arm +
   /// drain) instead of stranding in a mailbox nobody drains.
-  void _setMailboxPrefix(String id) {
-    _subagentManager?.mailboxPrefix = id;
+  void setMailboxPrefix(String id) {
+    subagentManagerValue?.mailboxPrefix = id;
     // Issue #426: child session headers carry `metadata.parent` from the
     // manager's parentSessionId — pinned empty at construction because
     // the session id does not exist yet. Assign it here (the moment the
     // id materializes) so children of THIS session link back to it
     // instead of being written with `parent: ""`.
-    _subagentManager?.parentSessionId = id;
+    subagentManagerValue?.parentSessionId = id;
     // Lightweight test services (pre-constructed agent) have no fabric.
-    if (_subagentManager == null) return;
+    if (subagentManagerValue == null) return;
     unawaited(_scheduledMessages.start());
   }
 
-  void _startInboxWatcher() {
+  /// Internal: shared across the agent_service facade files.
+  void startInboxWatcher() {
     // Statics need the class qualifier from an extension (bare names
     // don't resolve to the extended type's statics).
     if (!AgentService.enableInboxWatcher) return;
@@ -47,7 +48,7 @@ extension AgentServiceInbox on AgentService {
   /// Best-effort fabric heartbeat; a broken fabric never breaks the watch
   /// loop.
   void _touchFabricHeartbeat() {
-    final manager = _subagentManager;
+    final manager = subagentManagerValue;
     final fabric = manager?.messaging;
     if (fabric == null) return;
     unawaited(fabric.touch(manager!.mailboxOf(manager.selfId)));
@@ -59,7 +60,7 @@ extension AgentServiceInbox on AgentService {
   /// foreground consumer that took the result inline skips the notice —
   /// the registry settle bookkeeping itself always runs (issue #562).
   void _onShellJobSettled(ShellJobEntry job) {
-    if (_disposed || !job.notifyOnSettle) return;
+    if (disposed || !job.notifyOnSettle) return;
     unawaited(
       sendText(
         '<system-notice>\n'
@@ -80,7 +81,7 @@ extension AgentServiceInbox on AgentService {
   /// while idle, so an idle orchestrator wakes on its subagents' completion
   /// instead of sitting silent until the user pings.
   void _onTaskJobCompleted(TaskJob job) {
-    if (_disposed) return;
+    if (disposed) return;
     unawaited(sendText(taskAsyncResultNotice(job)));
   }
 
@@ -101,7 +102,7 @@ extension AgentServiceInbox on AgentService {
   /// With no (readable, well-formed) binding the notice falls back to
   /// delivery here — never a silent drop.
   void _onJsAppError(JsAppErrorNotice notice) {
-    if (_disposed) return;
+    if (disposed) return;
     unawaited(_deliverJsAppErrorNotice(notice));
   }
 
@@ -110,7 +111,7 @@ extension AgentServiceInbox on AgentService {
     if (boundId != null && boundId != currentSessionId) {
       return; // another session owns the app — its service delivers
     }
-    if (_disposed) return;
+    if (disposed) return;
     await sendText(
       '<system-notice>\n'
       '${notice.notice}\n'
@@ -142,9 +143,9 @@ extension AgentServiceInbox on AgentService {
   }
 
   Future<void> _wakeOnInboxMail() async {
-    final manager = _subagentManager;
-    if (manager == null || _inboxWakeRunning || _disposed) return;
-    if (isStreaming || _agent.state.isStreaming) return;
+    final manager = subagentManagerValue;
+    if (manager == null || _inboxWakeRunning || disposed) return;
+    if (isStreaming || agent.state.isStreaming) return;
     // The lane decision (gh-1180): user-kind mail always wakes; delivered
     // scheduled self-mail is EXEMPT from the cap (deliberate agent-chosen
     // cadence — the night-watch lane); foreign agent-to-agent chatter
@@ -234,7 +235,7 @@ extension AgentServiceInbox on AgentService {
   /// message becomes a user message attributed to its sender, so the
   /// transcript reads like a chat between agents.
   Future<List<Message>> _mainInboxMessages() async {
-    final manager = _subagentManager;
+    final manager = subagentManagerValue;
     if (manager == null) return const [];
     final queued = await manager.drainMessages(manager.selfId);
     // gh-1180 review T8 (CLI parity): a drained `user`-kind message IS

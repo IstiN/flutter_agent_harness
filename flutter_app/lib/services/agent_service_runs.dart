@@ -5,7 +5,7 @@
 // Part of agent_service.dart: the host-completion + run-lifecycle members
 // of [AgentService] live here so the main file stays under the 2800-line
 // guard. Same library, so private members resolve; notifications go
-// through `_notify()` (`notifyListeners` is @protected, callable only
+// through `notify()` (`notifyListeners` is @protected, callable only
 // inside the class).
 
 part of 'agent_service.dart';
@@ -21,11 +21,11 @@ extension AgentServiceRuns on AgentService {
     List<FaLlmMessage> messages, {
     void Function(String delta)? onDelta,
   }) async {
-    final model = _agent.state.model;
+    final model = this.agent.state.model;
     final agent = Agent(
       model: model,
       systemPrompt: completeOnceSystemPrompt(messages),
-      streamFunction: _agent.streamFunction,
+      streamFunction: this.agent.streamFunction,
       toolRegistry: ToolRegistry(const []),
     );
     if (onDelta != null) {
@@ -53,32 +53,32 @@ extension AgentServiceRuns on AgentService {
   /// unhandled async error in the console (the "Uncaught Error" storm after
   /// a provider failure) instead of the error banner. Timeouts and async
   /// failures land in `catchError`, which always re-enables the UI.
-  void _runWithTimeout(Future<void> Function() startRun) {
+  void runWithTimeout(Future<void> Function() startRun) {
     final Future<void> run;
     try {
       // Multi-day sessions: re-compose the prompt so the model sees
       // TODAY's date, not the session creation date.
-      final config = _config;
+      final config = this.config;
       if (config != null) {
-        _agent.state.systemPrompt = _composeSystemPrompt(config);
+        agent.state.systemPrompt = composeSystemPrompt(config);
       }
-      _armIdleWatchdog();
+      armIdleWatchdog();
       run = startRun();
     } on Object catch (e) {
-      _idleWatchdog?.cancel();
+      idleWatchdog?.cancel();
       isStreaming = false;
       error = e is StateError ? e.message : e.toString();
-      _notify();
+      notify();
       return;
     }
     run.catchError((Object e) {
-      _idleWatchdog?.cancel();
+      idleWatchdog?.cancel();
       isStreaming = false;
       error = e.toString();
       // dispose() aborts an in-flight run — its error lands here after the
       // service is gone; notifying a disposed ChangeNotifier throws.
-      if (_disposed) return;
-      _notify();
+      if (disposed) return;
+      notify();
     });
   }
 }

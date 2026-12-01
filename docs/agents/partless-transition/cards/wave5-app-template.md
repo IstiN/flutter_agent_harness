@@ -24,9 +24,17 @@ targeted test paths (`flutter_app/test/...` — mirror the lib path).
 
 ## Steps (same recipe as core)
 
+Promotion note (W5-1a finding, binding for all app cards): `@internal`
+(package:meta) is INVALID in flutter_app — `invalid_internal_annotation`
+fires on every site (the app package's public API is not gated by a
+lib/src namespace). App cards therefore promote PUBLIC + one-line `///`
+doc directly, without meta imports. Collision discipline: a promoted
+backing field must never silently re-route a facade read through a
+subclass (e.g. `_providerRegistry` became `bootProviderRegistry`);
+disambiguate shadowed locals with `this.`.
+
 1. Per part, analyzer-driven: drop `part of`, build imports, promote
-   cross-boundary privates (`@internal` first; public accessors on the
-   parent class are the accepted fallback).
+   cross-boundary privates.
 2. Parent last: drop `part`s, import + `export` public names.
 3. `cd flutter_app && flutter analyze` → fix → repeat.
 

@@ -15,11 +15,12 @@ extension AgentServiceLifecycle on AgentService {
   void _clearError() {
     if (error != null) {
       error = null;
-      _notify();
+      notify();
     }
   }
 
-  String _shortArgs(Map<String, dynamic> args) {
+  /// Internal: shared across the agent_service facade files.
+  String shortArgs(Map<String, dynamic> args) {
     final encoded = jsonEncode(args);
     if (encoded.length <= 80) return encoded;
     return '${encoded.substring(0, 80)}...';
@@ -43,18 +44,18 @@ extension AgentServiceLifecycle on AgentService {
   /// position, so a throttled multi-request burst can coalesce onto one
   /// step; per-request keys if that matters.
   Future<void> _flushRequestSummaries(Session session) async {
-    if (_pendingRequestRecords.isEmpty) return;
-    final pending = List.of(_pendingRequestRecords);
-    _pendingRequestRecords.clear();
+    if (pendingRequestRecords.isEmpty) return;
+    final pending = List.of(pendingRequestRecords);
+    pendingRequestRecords.clear();
     for (final (:customType, :data) in pending) {
-      if (customType == _pendingModelChangeMarker) {
+      if (customType == pendingModelChangeMarker) {
         // Issue #440: the System row for this request-context version —
         // a real ModelChangeRecord through the same session API the
         // model-switch flow uses, so replay projects the row the
         // following summary stamps (F7a). Never a custom record.
         await session.appendModelChange(
-          provider: _agent.state.model.provider,
-          modelId: _agent.state.model.id,
+          provider: agent.state.model.provider,
+          modelId: agent.state.model.id,
         );
         continue;
       }
@@ -66,31 +67,32 @@ extension AgentServiceLifecycle on AgentService {
   /// (session open/switch/external reload); windowed callers pass the
   /// VIEW branch so paged-in history feeds the ledger without a storage
   /// walk.
-  Future<void> _rebuildTrajectory({List<SessionRecord>? records}) async {
-    final session = _session;
+  Future<void> rebuildTrajectory({List<SessionRecord>? records}) async {
+    final session = this.session;
     if (session == null) return;
-    final gen = _loadGeneration;
-    _trajectory.reset();
+    final gen = loadGeneration;
+    trajectoryFeed.reset();
     final sw = Stopwatch()..start();
     final branch = records ?? await session.getBranch();
-    if (gen != _loadGeneration || !identical(session, _session)) return;
+    if (gen != loadGeneration || !identical(session, session)) return;
     // One bulk snapshot (issue #262): the whole backfill is synchronous
     // O(n) work — no intermediate snapshots exist to render, and the old
     // per-append materialization was the O(n²) open stall. With no awaits
     // inside, the fold is atomic for the event loop: a generation bump or
     // session swap lands either fully before or fully after it (the #199
     // E1 guard, now checked around the single synchronous block).
-    _trajectory.appendAll(branch);
+    trajectoryFeed.appendAll(branch);
     AppLog.i(
       'trajectory',
       'backfill: ${branch.length} records, '
-          '${_trajectory.latest.records.length} rows in '
+          '${trajectoryFeed.latest.records.length} rows in '
           '${sw.elapsedMilliseconds}ms',
     );
   }
 
-  TrajectoryBlobPersister _trajectoryBlobPersisterFor() {
-    final session = _session;
+  /// Internal: shared across the agent_service facade files.
+  TrajectoryBlobPersister trajectoryBlobPersisterFor() {
+    final session = this.session;
     final existing = _trajectoryBlobPersister;
     // Same session (or the session materialised after the first capture
     // — the null→real transition must ADOPT, not reset: the seen-hash
@@ -104,7 +106,7 @@ extension AgentServiceLifecycle on AgentService {
       return existing;
     }
     final persister = TrajectoryBlobPersister(
-      redactText: _redactionPipeline?.redact,
+      redactText: redactionPipeline?.redact,
     );
     _trajectoryBlobPersister = persister;
     _trajectoryBlobPersisterSession = session;
@@ -115,11 +117,11 @@ extension AgentServiceLifecycle on AgentService {
   /// (the session files live on the same filesystem, so the blob dir
   /// resolves next to the project's `.fah`). Null when spilling is
   /// disabled — the legacy inline persistence applies.
-  TrajectoryRequestBlobStore? _requestBlobStoreFor() {
+  TrajectoryRequestBlobStore? requestBlobStoreFor() {
     if (!trajectoryRequestBlobs) return null;
     return _requestBlobStore ??= TrajectoryRequestBlobStore(
       env: env,
-      sessionId: () => _session?.cachedId,
+      sessionId: () => session?.cachedId,
       maxBytes: trajectoryRequestBlobMaxBytes,
       ttlDays: trajectoryRequestBlobTtlDays,
     );
@@ -151,30 +153,30 @@ extension AgentServiceLifecycle on AgentService {
   void _disposeService() {
     if (identical(AgentService.maybeCurrent, this))
       AgentService.maybeCurrent = null;
-    _disposed = true;
+    disposed = true;
     // Drop the sleep-prevention assertion (issue #325): best-effort and
     // fire-and-forget — dispose stays synchronous.
     unawaited(powerAssertion?.release());
     // Disposing the service cancels an in-flight run: the agent's idle
     // watchdog would otherwise outlive the host by minutes (and wedge
     // widget tests' fake_async invariants on a pending timer).
-    _agent.abort();
+    agent.abort();
     _agentNetwork?.dispose();
     _compactExpand?.dispose();
-    if (_subagentManager != null) _scheduledMessages.dispose();
+    if (subagentManagerValue != null) _scheduledMessages.dispose();
     _inboxWatchTimer?.cancel();
     unawaited(_taskCompletionsSub?.cancel());
     // gh-1164 Part B: the JS-app error channel subscription dies with
     // the service — a disposed session must never turn a notice.
     unawaited(_jsAppErrorSub?.cancel());
-    _idleWatchdog?.cancel();
+    idleWatchdog?.cancel();
     _liveActivityEndTimer?.cancel();
-    _sessionWatchTimer?.cancel();
-    _sessionKeys?.removeListener(_reconcileSessionKeySecrets);
-    _providerRegistry?.removeListener(_applyLinkedProvider);
+    sessionWatchTimer?.cancel();
+    sessionKeys?.removeListener(_reconcileSessionKeySecrets);
+    bootProviderRegistry?.removeListener(applyLinkedProvider);
     fsRevision.dispose();
     externalSessionRevision.dispose();
-    _trajectory.dispose();
+    trajectoryFeed.dispose();
     dynamicMessages.dispose();
     // Issue #1889 lifecycle: a disposed service must not keep feeding a
     // dead notifier from the process-wide seam — disarm OUR closure only

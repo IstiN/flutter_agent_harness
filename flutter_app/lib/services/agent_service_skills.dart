@@ -193,7 +193,7 @@ Future<(String, List<Skill>)> _discoverPromptSuffix(
 extension AgentServiceSkills on AgentService {
   /// Whether the skill [name] is enabled — the per-skill toggles
   /// ([SkillsTogglesStore]) default every unmentioned skill ON.
-  bool isSkillEnabled(String name) => _skillToggles[name] ?? true;
+  bool isSkillEnabled(String name) => skillToggles[name] ?? true;
 
   /// Switches one skill's availability (the settings "Built-in skills"
   /// rows): persists the choice when a store is wired (fire-and-forget),
@@ -203,25 +203,25 @@ extension AgentServiceSkills on AgentService {
   /// they record the choice but skip the re-discovery.
   Future<void> setSkillToggle(String name, bool enabled) async {
     if (isSkillEnabled(name) == enabled) return;
-    _skillToggles = {..._skillToggles, name: enabled};
+    skillToggles = {...skillToggles, name: enabled};
     _skillTogglesGeneration++;
-    _notify();
-    final store = _skillTogglesStore;
-    if (store != null) unawaited(store.save(_skillToggles));
-    final config = _config;
+    notify();
+    final store = skillTogglesStore;
+    if (store != null) unawaited(store.save(skillToggles));
+    final config = this.config;
     if (config == null) return;
     final generation = _skillTogglesGeneration;
     final (suffix, pinSkills) = await _discoverPromptSuffix(
       env,
-      _skillsAccess,
+      skillsAccessValue,
       homeDir: _skillsHomeDir ?? desktopHomeDir(),
-      skillToggles: _skillToggles,
+      skillToggles: skillToggles,
     );
     // A newer toggle change made while discovery ran wins — don't clobber.
     if (generation != _skillTogglesGeneration) return;
     _promptSuffix = suffix;
     // gh-1409: republish the operative-pin source set (derived state, P2).
-    _agent.operativeSkills = pinSkills;
-    _agent.state.systemPrompt = _composeSystemPrompt(config);
+    agent.operativeSkills = pinSkills;
+    agent.state.systemPrompt = composeSystemPrompt(config);
   }
 }

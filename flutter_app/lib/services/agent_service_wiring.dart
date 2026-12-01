@@ -28,8 +28,8 @@ extension AgentServiceWiring on AgentService {
     // Issue #327: provider auth failures surface the owning row's name —
     // a bare `401: No cookie auth credentials found` gives the user no
     // idea WHICH provider row to fix. On-device bridges keep raw errors.
-    String? Function() rowLabel = () => _connectionDisplayName(
-      _providerRegistry,
+    String? Function() rowLabel = () => connectionDisplayName(
+      bootProviderRegistry,
       config.baseUrl,
     ); // null = pass-through, no registry row to name.
     // The bare provider stream — the host decorator must see the RAW
@@ -39,7 +39,7 @@ extension AgentServiceWiring on AgentService {
     StreamFunction providerFor(String key) => providerStreamFunction(
       config.providerKind,
       key,
-      sessionId: () => _session?.cachedId,
+      sessionId: () => session?.cachedId,
     );
     // The host-session seam (gh-2391): requests riding the host entry get
     // the quota notice + one silent bridge re-resolution. Non-host (and
@@ -69,27 +69,27 @@ extension AgentServiceWiring on AgentService {
     // Seed for the live re-enable ([AgentServiceAppConfig]).
     if (bootSecrets.isNotEmpty) _bootSecrets = bootSecrets;
     if (redactor == null) return;
-    attachSecretRedactor(_agent, redactor);
+    attachSecretRedactor(agent, redactor);
     // The layered pipeline (issue #24), now config-driven (AC4); a
     // yaml-disabled one stays null, exactly like the CLI.
     if (_yamlRedactConfig is RedactionConfig && !_yamlRedactConfig!.enabled) {
       return;
     }
-    _redactionPipeline ??= RedactionPipeline(
+    redactionPipeline ??= RedactionPipeline(
       registeredSecrets: [
         for (final value in bootSecrets.values)
           if (value.length >= SecretRedactor.minValueLength) value,
       ],
       config: _yamlRedactConfig ?? const RedactionConfig(),
     );
-    attachRedactionPipeline(_agent, _redactionPipeline!);
+    attachRedactionPipeline(agent, redactionPipeline!);
   }
 
   /// Registers a secret into both masking systems (legacy exact redactor
   /// + the layered pipeline's registered layer).
   void _registerRedactionSecret(String name, String value) {
-    _redactor?.register(name, value);
-    _redactionPipeline?.registerSecret(value);
+    redactor?.register(name, value);
+    redactionPipeline?.registerSecret(value);
   }
 
   /// Attaches the approval gate. The prompt surface is [approvalPromptHandler]
@@ -102,7 +102,7 @@ extension AgentServiceWiring on AgentService {
       if (handler == null) return ApprovalDecision.deny;
       return handler(request);
     };
-    attachApproval(_agent, approval);
+    attachApproval(agent, approval);
   }
 
   /// The composed registry's tool names, in registration order (issue
@@ -112,28 +112,28 @@ extension AgentServiceWiring on AgentService {
   /// call time.
   @visibleForTesting
   List<String> get registeredToolNamesForTest => [
-    for (final tool in _agent.state.tools) tool.name,
+    for (final tool in agent.state.tools) tool.name,
   ];
 
   /// Exposes the agent's registered tools to tests (ask-tool wiring checks).
   @visibleForTesting
-  List<Tool> get toolsForTest => _agent.state.tools;
+  List<Tool> get toolsForTest => agent.state.tools;
 
   /// Exposes the live system prompt to tests (memory-section checks).
   @visibleForTesting
-  String get systemPromptForTest => _agent.state.systemPrompt;
+  String get systemPromptForTest => agent.state.systemPrompt;
 
   /// Exposes the live secrets env to tests (`request_secret` grant checks).
   @visibleForTesting
-  SecretsExecutionEnv? get secretsEnvForTest => _secretsEnv;
+  SecretsExecutionEnv? get secretsEnvForTest => secretsEnv;
 
   /// Exposes the redactor to tests (runtime secret registration checks).
   @visibleForTesting
-  SecretRedactor? get redactorForTest => _redactor;
+  SecretRedactor? get redactorForTest => redactor;
 
   /// The current consent for third-party skill discovery (`.claude`,
   /// `.github/skills`, `.codex`). Default: [SkillsAccess.granted].
-  SkillsAccess get skillsAccess => _skillsAccess;
+  SkillsAccess get skillsAccess => skillsAccessValue;
 
   // gh-1848: the extension `setSkillsAccess` twin was DELETED as dead code —
   // class members always shadow extension members, and `AgentService` declares
@@ -144,8 +144,8 @@ extension AgentServiceWiring on AgentService {
 
   /// The base system prompt plus the skills/context suffix (kept as one
   /// place so model/provider switches preserve the sections).
-  String _composeSystemPrompt(AgentConfig config) {
-    final base = _effectiveAgentSystemPrompt(config, _redactor);
+  String composeSystemPrompt(AgentConfig config) {
+    final base = _effectiveAgentSystemPrompt(config, redactor);
     final parts = [
       base,
       ?_projectMountNote(),
@@ -160,7 +160,7 @@ extension AgentServiceWiring on AgentService {
   /// the fabric + how discovery/addressing work. Empty until the session
   /// (and thus the mailbox prefix) exists.
   String _messagingSection() {
-    final manager = _subagentManager;
+    final manager = subagentManagerValue;
     if (manager == null ||
         manager.messaging == null ||
         manager.mailboxPrefix.isEmpty) {
@@ -176,12 +176,12 @@ extension AgentServiceWiring on AgentService {
   /// the prompt when it changed.
   Future<void> _refreshMemorySection() async {
     final controller = _memoryController;
-    final config = _config;
+    final config = this.config;
     if (controller == null || config == null) return;
     final section = await controller.formatPromptSection();
     if (section == _memorySection) return;
     _memorySection = section;
-    _agent.state.systemPrompt = _composeSystemPrompt(config);
+    agent.state.systemPrompt = composeSystemPrompt(config);
   }
 
   /// The project-folder mount note for the system prompt (macOS): tells the
@@ -201,18 +201,18 @@ extension AgentServiceWiring on AgentService {
   /// Recomposes the system prompt after the project-folder mount changes
   /// (the file browser's open/unmount flow).
   void refreshProjectMountPrompt() {
-    final config = _config;
+    final config = this.config;
     if (config != null) {
-      _agent.state.systemPrompt = _composeSystemPrompt(config);
+      agent.state.systemPrompt = composeSystemPrompt(config);
     }
   }
 
   /// The memory LLM slot, resolved per call: the `smol` task-model override
   /// when one is set (settings change mid-session), else the main model.
   HarnessLlmSlot? _resolveMemoryLlmSlot() {
-    final role = _taskRolesResolver?.resolveRole(smolModelRole);
+    final role = taskRolesResolver?.resolveRole(smolModelRole);
     if (role != null) return role;
-    return (model: _agent.state.model, stream: _agent.streamFunction);
+    return (model: agent.state.model, stream: agent.streamFunction);
   }
 
   /// Routes the ask tool's questions to the installed [askHandler].
@@ -245,7 +245,7 @@ extension AgentServiceWiring on AgentService {
   /// `jsr.fa.keys.list/get` bridge. Empty for services built around a
   /// pre-constructed [Agent].
   Map<String, String> hostSecrets() =>
-      _secretsEnv?.secretsSnapshot() ?? const {};
+      secretsEnv?.secretsSnapshot() ?? const {};
 
   /// The Keys settings section is the production revocation path
   /// (gh-1444 E3): the store's ChangeNotifier fires on every save/delete
@@ -255,8 +255,8 @@ extension AgentServiceWiring on AgentService {
   /// is (re-)injected. Names the store never carried (dotenv entries,
   /// `request_secret` grants) are never revoked by a store edit.
   void _reconcileSessionKeySecrets() {
-    final env = _secretsEnv;
-    final store = _sessionKeys;
+    final env = secretsEnv;
+    final store = sessionKeys;
     if (env == null || store == null) return;
     final savedNames = store.names.toSet();
     for (final name in _storeSecretNames.difference(savedNames).toList()) {
@@ -285,23 +285,23 @@ extension AgentServiceWiring on AgentService {
     // Services built around a pre-constructed Agent (tests) may have none of
     // these; the grant still applies for the caller, it just is not
     // persisted or injected — [RequestSecretResult.persisted] reflects that.
-    await _sessionKeys?.set(result.name, result.value);
-    _secretsEnv?.addSecrets({result.name: result.value});
+    await sessionKeys?.set(result.name, result.value);
+    secretsEnv?.addSecrets({result.name: result.value});
     _registerRedactionSecret(result.name, result.value);
     return RequestSecretResult(
       name: result.name,
       value: result.value,
-      persisted: _sessionKeys != null,
+      persisted: sessionKeys != null,
     );
   }
 
   /// The user's per-tool availability choices (the app twin of the CLI
   /// `tools:` section; persisted via [ToolsAvailabilityStore]).
-  ToolsConfig get toolsConfig => _toolsAvailability.config;
+  ToolsConfig get toolsConfig => toolsAvailability.config;
 
   /// Model id of the active backend, read live from the agent's model state;
   /// the settings Task models section uses it as the editor's placeholder.
-  String get agentModelId => _agent.state.model.id;
+  String get agentModelId => agent.state.model.id;
 
   /// The agent's opt-in hub membership (issue #402) — surfaces read the
   /// live state and toggle the join from here.

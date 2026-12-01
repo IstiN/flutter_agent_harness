@@ -15,15 +15,9 @@ import 'package:fa_ui/fa_ui.dart'
         FaChatExpandControl,
         FaChatMessage,
         FaChatService,
-        FaChatCompactionCard,
         FaUiHost,
-        ProviderPreset,
         TrajectoryServiceFeed,
-        hostedProviderKeyName,
-        hostedProviderPresets,
-        isFaSystemNoticeContent,
-        providerForBaseUrl,
-        providerKindForEntry;
+        isFaSystemNoticeContent;
 import 'package:fa_ui/fa_ui.dart' as fa_ui show emptyResponsePlaceholder;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
@@ -33,9 +27,13 @@ import 'app_log.dart';
 import 'app_config_loader.dart';
 import 'image_registry_loader.dart';
 import 'memory_config_loader.dart';
-import 'compaction_engine_loader.dart';
 import 'context_window_config.dart';
 import 'agent_tool_availability.dart';
+import 'agent_service_compaction.dart';
+import 'agent_service_events.dart';
+import 'agent_service_sessions.dart';
+import 'agent_service_connection_guard.dart';
+import 'agent_service_history.dart';
 import 'relay/ext_runtime.dart';
 import 'chat_compaction_rows.dart';
 import 'session_names_store.dart';
@@ -101,19 +99,37 @@ import 'package:fa_office_agent/fa_office_agent.dart'
     show OfficeApi, officeToolApprovalOverrides, outlookTools;
 import 'package:fa/webllm/webllm_types.dart';
 
-part 'agent_service_compaction.dart';
+export 'agent_service_compaction.dart'
+    show
+        AgentConfig,
+        FahChatMessage,
+        appCompactionFailureNoticeLead,
+        appCompactionFailureNotice,
+        StoreBackedRolesMap,
+        CompactionWindowSizing;
+export 'agent_service_events.dart' show AgentServiceEvents;
+export 'agent_service_sessions.dart' show AgentServiceSessions;
+export 'agent_service_connection_guard.dart'
+    show
+        isCodeMieProvider,
+        ProviderConnectionException,
+        providerConnectionProblem,
+        modelRowMismatch,
+        decorateAuthErrors,
+        hostQuotaMarkerPrefix,
+        hostQuotaMarkerNoLink,
+        hostQuotaMarker,
+        decorateHostSession;
+export 'agent_service_history.dart' show AgentServiceHistory;
+
 part 'agent_service_config.dart';
 part 'agent_service_prompt.dart';
 part 'agent_service_assistant.dart';
-part 'agent_service_events.dart';
-part 'agent_service_sessions.dart';
 part 'agent_service_skills.dart';
 part 'agent_service_runs.dart';
-part 'agent_service_connection_guard.dart';
 part 'agent_service_persistence.dart';
 part 'agent_service_transcript.dart';
 part 'agent_service_inbox.dart';
-part 'agent_service_history.dart';
 part 'agent_service_wiring.dart';
 part 'agent_service_host_builder.dart';
 part 'agent_service_media.dart';
@@ -170,12 +186,12 @@ class AgentService extends ChangeNotifier
   final PowerAssertionController? powerAssertion;
 
   AgentService({
-    required this._agent,
+    required this.agent,
     required this.env,
     required this.sessionsRoot,
     JsonlSessionRepo? repo,
     SecretRedactor? redactor,
-    this._config,
+    this.config,
     this._promptSuffix = '',
     Duration? responseTimeout,
     ApprovalMode? initialApprovalMode,
@@ -184,7 +200,7 @@ class AgentService extends ChangeNotifier
     this.powerAssertion,
 
     /// Per-task-role model overrides for tests (gh-1077): when given, the
-    /// store-backed roles resolver is built exactly like [_withEnv]'s, so
+    /// store-backed roles resolver is built exactly like [withEnv]'s, so
     /// the IT suite can exercise the smol summarizer chain end to end.
     @visibleForTesting TaskModelsStore? taskModelsStore,
 
@@ -199,7 +215,7 @@ class AgentService extends ChangeNotifier
     /// Test seam for the per-model capability override layer
     /// (`models.overrides`, gh-2479): injected INSTEAD of the config-file
     /// read so widget tests stay home-free. Null = the boot read (the
-    /// production `_withEnv` path) or the installed layer.
+    /// production `withEnv` path) or the installed layer.
     @visibleForTesting ModelCapabilityOverrides? capabilityOverrides,
 
     /// Test seam for the roles resolver's stream factory (gh-1077 IT-1):
@@ -210,7 +226,7 @@ class AgentService extends ChangeNotifier
 
     /// Saved custom providers for the roles resolver's registry leg
     /// (issue #1552): chain entries may name these by name
-    /// (`provider: aiai`). The [_withEnv] boot maps the live
+    /// (`provider: aiai`). The [withEnv] boot maps the live
     /// [ProviderRegistry] instead.
     @visibleForTesting List<CustomProviderEntry> customProviders = const [],
 
@@ -228,27 +244,27 @@ class AgentService extends ChangeNotifier
 
     /// The `messaging:` section override (issue #2226): the wake-gating
     /// knobs. Defaults apply when absent; the production boot reads the
-    /// config file inside [_withEnv].
+    /// config file inside [withEnv].
     @visibleForTesting
     MessagingConfig messagingConfig = const MessagingConfig(),
-  }) : _resolveSecretName = null,
-       _providerRegistry = null,
+  }) : resolveSecretName = null,
+       bootProviderRegistry = null,
        // ignore: prefer_initializing_formals
-       _watchExternalSessions = watchExternalSessions,
+       watchExternalSessions = watchExternalSessions,
        // ignore: prefer_initializing_formals
-       _includeSharedSessionRoots = includeSharedSessionRoots,
-       _secretsEnv = null,
-       _sessionKeys = null,
+       includeSharedSessionRoots = includeSharedSessionRoots,
+       secretsEnv = null,
+       sessionKeys = null,
        // ignore: prefer_initializing_formals
-       _taskModelsStore = taskModelsStore,
-       _approvalModeStore = null,
-       _skillsAccessStore = null,
+       taskModelsStore = taskModelsStore,
+       approvalModeStore = null,
+       skillsAccessStore = null,
        _skillsHomeDir = null,
-       _skillsAccess = SkillsAccess.granted,
-       _skillTogglesStore = null,
-       _toolsAvailabilityStore = null,
+       skillsAccessValue = SkillsAccess.granted,
+       skillTogglesStore = null,
+       toolsAvailabilityStore = null,
        // ignore: prefer_initializing_formals
-       _contextWindowCap = contextWindowCap,
+       contextWindowCap = contextWindowCap,
        // ignore: prefer_initializing_formals
        _capabilityOverrides = capabilityOverrides,
        approval = ApprovalManager(
@@ -256,16 +272,16 @@ class AgentService extends ChangeNotifier
        ) {
     maybeCurrent = this;
     // Issue #2226: the wake-gating knobs (test seam — production boots
-    // read the section inside [_withEnv]).
+    // read the section inside [withEnv]).
     _inboxWakePolicy = _policyFor(messagingConfig);
     // gh-2479: an injected override layer installs immediately (test
-    // constructors boot no [_withEnv] body); null keeps the installed
+    // constructors boot no [withEnv] body); null keeps the installed
     // layer untouched (REG-1).
     final overrides = capabilityOverrides;
     if (overrides != null) modelCapabilityOverrides = overrides;
     // Issue #522: the deletion gate reads the shared live-session
     // heartbeats — the app must not delete a session a CLI owns.
-    _repo =
+    repo =
         repo ??
         JsonlSessionRepo(
           fs: env,
@@ -277,21 +293,21 @@ class AgentService extends ChangeNotifier
           persistTransform: _persistTransform,
         );
     _responseTimeout = responseTimeout ?? const Duration(seconds: 90);
-    _providerKind = _agent.state.model.provider;
+    providerKindValue = agent.state.model.provider;
     // Seed the active endpoint from the model (reconfigure overwrites it) so
     // endpoint-aware UI never reads an uninitialized late field.
-    _activeBaseUrl = _agent.state.model.baseUrl;
-    _activeApiKey = '';
+    activeBaseUrlValue = agent.state.model.baseUrl;
+    activeApiKey = '';
     _wireImageDropNotice();
     _wireTextOnlyImageDropNotice();
     _wireOperativePinNotice();
     _wireDeliverySloNotice();
-    _redactor = redactor;
+    redactor = redactor;
     _attachRedactor(redactor, bootSecrets);
     // gh-1077: the store-backed roles resolver — identical construction
-    // to [_withEnv]'s, so tests drive the real smol resolution path.
+    // to [withEnv]'s, so tests drive the real smol resolution path.
     if (taskModelsStore != null) {
-      _taskRolesResolver = ModelRolesResolver(
+      taskRolesResolver = ModelRolesResolver(
         config: ModelRolesConfig(roles: StoreBackedRolesMap(taskModelsStore)),
         secrets: bootSecrets,
         customProviders: customProviders,
@@ -301,19 +317,19 @@ class AgentService extends ChangeNotifier
     // gh-1077 AC4: the loop's over-window guard relief — one synchronous
     // compaction before the guard refuses (mutable knob: the agent
     // arrives pre-built here).
-    _agent.overWindowRelief = (overWindow) => _relieveOverWindow(overWindow);
+    agent.overWindowRelief = (overWindow) => relieveOverWindow(overWindow);
     _attachApproval();
-    _agent.subscribe(_onAgentEvent);
+    agent.subscribe(onAgentEvent);
     // Chat surfaces (the ✦ dynamic-messages list, inline widget tiles)
     // must never hit an uninitialized field on this path either.
     dynamicMessages = _buildDynamicMessages();
     // Pre-constructed-Agent path (tests): the caller owns the registry, so
     // availability still resolves (capabilities from the agent's own tools)
     // but the registry is not re-synced on toggle.
-    _toolsAvailability = AgentToolAvailability(
-      agent: _agent,
-      tools: _agent.state.tools,
-      onDevice: _isOnDeviceKind(_agent.state.model.provider),
+    toolsAvailability = AgentToolAvailability(
+      agent: agent,
+      tools: agent.state.tools,
+      onDevice: isOnDeviceKind(agent.state.model.provider),
       registry: null,
       rebuildPrompt: () {},
     );
@@ -324,7 +340,7 @@ class AgentService extends ChangeNotifier
   /// while the CHAT surface gets one latched, aggregated notice per
   /// meaningful drop-situation change ([chatImageNotice]; the chip + the
   /// details panel render it). Armed from every constructor (public,
-  /// `_withEnv`, relay base delegates here).
+  /// `withEnv`, relay base delegates here).
   void _wireImageDropNotice() {
     // The global seam is process-wide; the closure self-identifies so
     // dispose can disarm it ONLY when it is still ours — a later
@@ -368,7 +384,7 @@ class AgentService extends ChangeNotifier
 
   /// Delivery SLO stages must never be silent (issue #647 AC6): the app
   /// surface is AppLog (`logs/app.log`), same rule as the drop notices
-  /// above. Armed from every constructor (public, `_withEnv`, relay base
+  /// above. Armed from every constructor (public, `withEnv`, relay base
   /// delegates here).
   static void _wireDeliverySloNotice() {
     deliverySloSink = (line) => AppLog.i('slo', line);
@@ -468,12 +484,12 @@ class AgentService extends ChangeNotifier
     String? configHomeDir,
 
     /// Overrides the `messaging:` section (issue #2226) — the wake-gating
-    /// knobs. Null = the config file read inside [_withEnv] (absent
+    /// knobs. Null = the config file read inside [withEnv] (absent
     /// section = the defaults).
     @visibleForTesting MessagingConfig? messagingConfig,
 
     /// Overrides the `models.overrides` layer (gh-2479) — the per-model
-    /// capability pins. Null = the config file read inside [_withEnv].
+    /// capability pins. Null = the config file read inside [withEnv].
     @visibleForTesting ModelCapabilityOverrides? capabilityOverrides,
   }) async {
     final resolvedEnv =
@@ -520,7 +536,7 @@ class AgentService extends ChangeNotifier
       ..registerSecretNames({...secrets.keys, ...knownKeyNames});
     final resolvedSessionsRoot =
         sessionsRoot ?? defaultSessionsRootForEnv(resolvedEnv);
-    return AgentService._withEnv(
+    return AgentService.withEnv(
       env: secretsEnv,
       secretsEnv: secretsEnv,
       sessionKeys: sessionKeys,
@@ -592,7 +608,8 @@ class AgentService extends ChangeNotifier
     return merged;
   }
 
-  AgentService._withEnv({
+  /// Internal: shared across the agent_service facade files.
+  AgentService.withEnv({
     Map<String, String> bootSecrets = const {},
     required this.env,
     required AgentConfig config,
@@ -618,19 +635,19 @@ class AgentService extends ChangeNotifier
     // parsing through it (background isolates in production); null keeps
     // inline parsing (tests stay deterministic).
     SessionParseExecutor? parseExecutor,
-    this._secretsEnv,
-    this._sessionKeys,
-    this._taskModelsStore,
+    this.secretsEnv,
+    this.sessionKeys,
+    this.taskModelsStore,
     ProviderRegistry? providerRegistry,
     this._promptSuffix = '',
     ApprovalMode? initialApprovalMode,
-    this._approvalModeStore,
+    this.approvalModeStore,
     SkillsAccess? initialSkillsAccess,
-    this._skillsAccessStore,
+    this.skillsAccessStore,
     Map<String, bool> initialSkillToggles = const {},
-    this._skillTogglesStore,
+    this.skillTogglesStore,
     ToolsConfig? initialToolsConfig,
-    this._toolsAvailabilityStore,
+    this.toolsAvailabilityStore,
     String? skillsHomeDir,
     this.powerAssertion,
     List<Skill> operativeSkills = const [],
@@ -638,7 +655,7 @@ class AgentService extends ChangeNotifier
     /// The `~/.fah` home the yaml loader reads (issue #1078).
     String? configHomeDir,
 
-    /// gh-1745 spill policy — `_withEnv` boots with the defaults (the
+    /// gh-1745 spill policy — `withEnv` boots with the defaults (the
     /// app's yaml surface carries no trajectory section yet).
     bool trajectoryRequestBlobs = true,
     int trajectoryRequestBlobMaxMb = 50,
@@ -649,22 +666,22 @@ class AgentService extends ChangeNotifier
        // ignore: prefer_initializing_formals
        _capabilityOverrides = capabilityOverridesOverride,
        // ignore: prefer_initializing_formals
-       _watchExternalSessions = watchExternalSessions,
+       watchExternalSessions = watchExternalSessions,
        // ignore: prefer_initializing_formals
-       _includeSharedSessionRoots = includeSharedSessionRoots,
+       includeSharedSessionRoots = includeSharedSessionRoots,
        // ignore: prefer_initializing_formals
        trajectoryRequestBlobs = trajectoryRequestBlobs,
        // ignore: prefer_initializing_formals
        trajectoryRequestBlobMaxMb = trajectoryRequestBlobMaxMb,
        // ignore: prefer_initializing_formals
        trajectoryRequestBlobTtlDays = trajectoryRequestBlobTtlDays,
-       _config = config,
-       _skillsAccess = initialSkillsAccess ?? SkillsAccess.granted,
-       _skillToggles = initialSkillToggles,
+       config = config,
+       skillsAccessValue = initialSkillsAccess ?? SkillsAccess.granted,
+       skillToggles = initialSkillToggles,
        _bootOperativeSkills = operativeSkills,
-       _resolveSecretName = resolveSecretName,
+       resolveSecretName = resolveSecretName,
        // ignore: prefer_initializing_formals
-       _providerRegistry = providerRegistry,
+       bootProviderRegistry = providerRegistry,
        approval = ApprovalManager(
          mode: initialApprovalMode ?? ApprovalMode.write,
          // Outlook taskpane (issue #182): read_attachment streams
@@ -684,7 +701,7 @@ class AgentService extends ChangeNotifier
        sessionsRoot = sessionsRoot {
     maybeCurrent = this;
     // Issue #522: deletions refuse sessions with a live CLI heartbeat.
-    _repo = JsonlSessionRepo(
+    repo = JsonlSessionRepo(
       fs: env,
       sessionsRoot: sessionsRoot,
       parseExecutor: parseExecutor,
@@ -695,31 +712,31 @@ class AgentService extends ChangeNotifier
     _wireTextOnlyImageDropNotice();
     _wireOperativePinNotice();
     _wireDeliverySloNotice();
-    _providerKind = config.providerKind;
-    _activeBaseUrl = config.baseUrl;
-    _activeApiKey = config.apiKey;
-    _redactor = redactor;
+    providerKindValue = config.providerKind;
+    activeBaseUrlValue = config.baseUrl;
+    activeApiKey = config.apiKey;
+    redactor = redactor;
     // CodeMie can be slow to start (long first-token latency); give it
     // more room than the standard 90s. On-device gets 10 min for shader
     // compilation / weight loading.
-    _responseTimeout = _isOnDeviceKind(config.providerKind)
+    _responseTimeout = isOnDeviceKind(config.providerKind)
         ? const Duration(minutes: 10)
         : isCodeMieProvider(config.baseUrl)
         ? const Duration(minutes: 5)
         : const Duration(seconds: 90);
     // On-device backends have small context windows; keep only the core
     // coding tools so the tool-instruction block stays small.
-    final isOnDevice = _isOnDeviceKind(config.providerKind);
+    final isOnDevice = isOnDeviceKind(config.providerKind);
     // Media generation gateway: resolves per-modality endpoints from
     // media_models.json with the ACTIVE connection as fallback (the closure
     // reads the mutable provider fields, so `reconfigure` is picked up).
     _mediaGateway = MediaGateway(
       env: env,
       fallback: () => MediaFallback(
-        providerKind: _providerKind,
-        baseUrl: _activeBaseUrl,
-        modelId: _agent.state.model.id,
-        apiKey: _activeApiKey,
+        providerKind: providerKindValue,
+        baseUrl: activeBaseUrlValue,
+        modelId: agent.state.model.id,
+        apiKey: activeApiKey,
       ),
       resolveKey: resolveSecretName,
     );
@@ -731,8 +748,8 @@ class AgentService extends ChangeNotifier
       video: createVideoService(),
       gateway: _mediaGateway!,
       mainSupportsImages: () =>
-          _config?.supportsImages ??
-          modelIdSuggestsVision(_agent.state.model.id),
+          this.config?.supportsImages ??
+          modelIdSuggestsVision(agent.state.model.id),
     );
     // Session-correlation env vars (FAH_SESSION_ID/FILE/PROVIDER/MODEL) for
     // the bash tool, resolved live per exec; sits OUTSIDE the secrets
@@ -768,11 +785,11 @@ class AgentService extends ChangeNotifier
       // literal 'self' leaked them into a phantom mailbox (the fired mail
       // itself is already visible in chat as a user message, so no extra
       // UI notice channel here; the CLI prints [sched] lines).
-      selfMailbox: () => _subagentManager?.mailboxOf('main') ?? 'main',
+      selfMailbox: () => subagentManagerValue?.mailboxOf('main') ?? 'main',
       // Ownership tag for schedule records: a sweeper re-addresses a
       // self-addressed record only when the stored prefix matches this
       // session — another instance's record stays with its owner (#59).
-      ownerPrefix: () => _subagentManager?.mailboxPrefix ?? '',
+      ownerPrefix: () => subagentManagerValue?.mailboxPrefix ?? '',
       // Failure isolation (issue #270): a failed delivery lands in the
       // app log, never kills the delivery heartbeat — the record stays
       // for the next sweep.
@@ -785,7 +802,7 @@ class AgentService extends ChangeNotifier
     // Real JSONL child sessions at completion (fast register keeps the
     // steering race away; transcript lands when the child finishes).
     Future<Session> childSessionFactory(String parentId, String childId) async {
-      return _repo.create(
+      return repo.create(
         JsonlSessionCreateOptions(
           cwd: env.sessionCwd,
           metadata: {
@@ -837,7 +854,7 @@ class AgentService extends ChangeNotifier
     // GOAL #2394 (review round 1, host parity): the `compaction:` tuning
     // keys — the app honors them exactly like the CLI (merged scopes);
     // a bad section already warned above and reads as the defaults.
-    _appCompactionTuning = appConfig?.compactionTuning;
+    appCompactionTuning = appConfig?.compactionTuning;
     // Session image registry (`images:` section, issue #171): process-wide
     // like in the CLI; core default is on, user config honored where the
     // config is readable.
@@ -874,10 +891,10 @@ class AgentService extends ChangeNotifier
     // spawn without rebuilding the agent. yaml `roles:` fills the gaps
     // (AC1, E1: store wins per role); the MAIN model is never re-pointed
     // from config — unlike the CLI, it stays the explicit UI choice.
-    final taskModelsStore = _taskModelsStore;
+    final taskModelsStore = this.taskModelsStore;
     final yamlRoles = appConfig?.roles;
     if (taskModelsStore != null || yamlRoles != null) {
-      _taskRolesResolver = ModelRolesResolver(
+      taskRolesResolver = ModelRolesResolver(
         config: ModelRolesConfig(
           // gh-1077 AC5: StoreBackedRolesMap is the public, parity-tested
           // app-stores → roles mapping; #1078 layers the yaml fallback.
@@ -888,7 +905,7 @@ class AgentService extends ChangeNotifier
           pathOverrides: yamlRoles?.pathOverrides ?? const [],
           retry: yamlRoles?.retry ?? const ModelRolesRetryPolicy(),
         ),
-        secrets: _secretsEnv?.secretsSnapshot() ?? const {},
+        secrets: secretsEnv?.secretsSnapshot() ?? const {},
         // Issue #1552: yaml `roles:` chains may name saved providers by
         // name (`provider: aiai`) — the registry leg resolves them through
         // the live provider registry exactly like the kind+baseUrl form.
@@ -906,9 +923,9 @@ class AgentService extends ChangeNotifier
         ],
       );
       // 429 rotation notices surface in the log (CLI parity).
-      _taskRolesResolver!.onNotice = (notice) =>
+      taskRolesResolver!.onNotice = (notice) =>
           AppLog.i('roles', notice.describe());
-      _taskRolesResolver!.sessionId = () => _session?.cachedId;
+      taskRolesResolver!.sessionId = () => session?.cachedId;
     }
     // gh-1164 Part B: JS app render/runtime/load errors ride the shared
     // error channel — a gated notice re-enters the conversation the same
@@ -930,7 +947,7 @@ class AgentService extends ChangeNotifier
         webSearchConfig: webSearchConfig,
         isOnDevice: isOnDevice,
         childSessionFactory: childSessionFactory,
-        rolesResolver: _taskRolesResolver,
+        rolesResolver: taskRolesResolver,
         officeApi: officeApi,
         // gh-1956 review: the app host honors `subagents.replyAutoSpill`
         // (the kill switch) through the same parsed-section handoff.
@@ -961,7 +978,7 @@ class AgentService extends ChangeNotifier
     wiredFileFabric = wired.fileFabric;
     // Builder-owned complex (issue #1079 slice 3): the shell keeps only
     // handles + callbacks.
-    _subagentManager = wired.subagentManager!;
+    subagentManagerValue = wired.subagentManager!;
     _taskConfig = wired.taskConfig;
     // The app agent's opt-in hub membership (issue #402 AC3): the
     // controller owns the settings store and swaps the hub-primary
@@ -983,7 +1000,7 @@ class AgentService extends ChangeNotifier
 
     // Owner context-window cap (gh-1077): `agent.contextWindowCap`, the
     // same project < user config chain the CLI honors. Null = uncapped.
-    _contextWindowCap = loadAppContextWindowCap(env.sessionCwd);
+    contextWindowCap = loadAppContextWindowCap(env.sessionCwd);
     // Per-model capability overrides (`models.overrides`, gh-2479): the
     // SAME process-wide layer the CLI installs at boot — roles chains and
     // the active model resolve the pins. A test seam wins (home-free
@@ -999,20 +1016,20 @@ class AgentService extends ChangeNotifier
       streamFunction: streamFunction ?? _streamFunctionFor(config),
       spec: AgentWiringSpec(
         model: _resolveWindowModel(config),
-        systemPrompt: _composeSystemPrompt(config),
+        systemPrompt: composeSystemPrompt(config),
         // The loop's over-window guard measures against the effective
         // (capped) window, and issue #387 relief gives a hard overflow ONE
         // synchronous compaction before the turn dies — CLI parity.
-        contextWindowCap: _contextWindowCap,
-        overWindowRelief: (overWindow) => _relieveOverWindow(overWindow),
+        contextWindowCap: contextWindowCap,
+        overWindowRelief: (overWindow) => relieveOverWindow(overWindow),
       ),
     );
     _toolRegistry = stack.registry;
-    _agent = stack.agent;
+    agent = stack.agent;
     // GOAL #2394 (D6/E37): record tags on the wire only under the
     // structured engine; re-synced at every auto-compaction run.
-    _agent.recordTagsEnabled =
-        _appCompactionEngine == CompactionEngine.structured;
+    agent.recordTagsEnabled =
+        appCompactionEngine == CompactionEngine.structured;
     // Boot beacon for the office pane e2e (issue #182): proves the app
     // booted WITH the mail surface when running as the Outlook taskpane.
     if (officeApi != null) {
@@ -1023,14 +1040,14 @@ class AgentService extends ChangeNotifier
     // registry's source set. Derived state (P2): re-published on consent
     // and toggle changes; without this the app host's pin mechanism is a
     // silent no-op until a settings change.
-    _agent.operativeSkills = List.of(_bootOperativeSkills);
+    agent.operativeSkills = List.of(_bootOperativeSkills);
     // The main agent's inbox: messages from children (agent_message to
     // "main") and from other Fa instances arrive at turn boundaries.
-    _agent.externalSteeringSource = _mainInboxMessages;
+    agent.externalSteeringSource = _mainInboxMessages;
     // Non-draining probe for the same inbox: mid-run mail also triggers the
     // tool phase's soft-yield so a long bash/task call does not delay it.
-    _agent.externalSteeringProbe = () async {
-      final manager = _subagentManager;
+    agent.externalSteeringProbe = () async {
+      final manager = subagentManagerValue;
       if (manager == null) return false;
       return await manager.pendingInboxCount(manager.selfId) > 0;
     };
@@ -1044,25 +1061,25 @@ class AgentService extends ChangeNotifier
     // subscription. Registered after agent construction (the controller
     // needs the agent), mirroring the CLI host.
     final compactExpand = CompactExpandController(
-      agent: _agent,
-      session: () => _session,
+      agent: agent,
+      session: () => session,
     );
     _compactExpand = compactExpand;
     stack.registry.register(compactExpand.tool);
-    _agent.state.tools = stack.registry.tools;
-    _agent.subscribe(_onAgentEvent);
+    agent.state.tools = stack.registry.tools;
+    agent.subscribe(onAgentEvent);
     // Capability-gated tool availability (issue #19): capabilities follow
     // the actual wiring above, the gate hides/restores per config, and the
     // seeded store choices apply before the first run.
     // GOAL #28 (issue #2416 review round 2): a direct call to a deferred
     // tool routes to the deferred-mount path — mount live, call proceeds.
-    _agent.missingToolResolver = (name) async {
-      final availability = _toolsAvailability;
+    agent.missingToolResolver = (name) async {
+      final availability = toolsAvailability;
       final tool = await availability.resolveDeferredToolForCall(name);
       return tool;
     };
-    _toolsAvailability = AgentToolAvailability(
-      agent: _agent,
+    toolsAvailability = AgentToolAvailability(
+      agent: agent,
       tools: stack.registry.tools,
       onDevice: isOnDevice,
       registry: stack.registry,
@@ -1074,7 +1091,7 @@ class AgentService extends ChangeNotifier
       ],
       loadMode: appConfig?.loadMode ?? AgentLoadMode.defaultMode,
       rebuildPrompt: () {
-        _agent.state.systemPrompt = _composeSystemPrompt(config);
+        agent.state.systemPrompt = composeSystemPrompt(config);
       },
     );
     // Durable facts from past sessions join the prompt asynchronously
@@ -1083,12 +1100,13 @@ class AgentService extends ChangeNotifier
     // gh-1444 E3: the Keys settings section is the production revocation
     // path — a delete there revokes the live value (the roster keeps the
     // name visible as ABSENT) and a re-save re-injects it.
-    if (_sessionKeys != null) {
-      for (final name in _sessionKeys.names) {
-        final value = _sessionKeys.valueOf(name);
+    final sessionKeysStore = sessionKeys;
+    if (sessionKeysStore != null) {
+      for (final name in sessionKeysStore.names) {
+        final value = sessionKeysStore.valueOf(name);
         if (value != null && value.isNotEmpty) _storeSecretNames.add(name);
       }
-      _sessionKeys.addListener(_reconcileSessionKeySecrets);
+      sessionKeysStore.addListener(_reconcileSessionKeySecrets);
     }
     // Issue #2156 P1: provider→live-model linkage. The office add-in
     // (and every post-onboarding home) boots a placeholder session; a
@@ -1096,15 +1114,16 @@ class AgentService extends ChangeNotifier
     // sign-in) never reached the live chat. Listen for the registry
     // change — and check once at boot, so a restart with a keyed registry
     // lands on the provider without a picker visit.
-    if (providerRegistry != null) {
-      providerRegistry.addListener(_applyLinkedProvider);
-      unawaited(_applyLinkedProvider());
+    final registry = bootProviderRegistry;
+    if (registry != null) {
+      registry.addListener(applyLinkedProvider);
+      unawaited(applyLinkedProvider());
     }
   }
 
   /// Whether [providerKind] is an on-device backend (WebLLM or
   /// transformers.js), which needs the relaxed response timeout.
-  static bool _isOnDeviceKind(String providerKind) =>
+  static bool isOnDeviceKind(String providerKind) =>
       providerKind == webLlmProviderKind ||
       providerKind == transformersJsProviderKind;
 
@@ -1129,7 +1148,7 @@ class AgentService extends ChangeNotifier
   /// call time.
   @visibleForTesting
   List<String> get registeredToolNamesForTest => [
-    for (final tool in _agent.state.tools) tool.name,
+    for (final tool in agent.state.tools) tool.name,
   ];
 
   /// The approval gate attached to the agent. Default mode is
@@ -1143,20 +1162,20 @@ class AgentService extends ChangeNotifier
 
   /// The persisted approval-mode store ([AgentService.create] path only);
   /// [setApprovalMode] writes through fire-and-forget.
-  final ApprovalModeStore? _approvalModeStore;
+  final ApprovalModeStore? approvalModeStore;
 
   /// The current third-party skills consent ([AgentService.create] seeds it
   /// from [SkillsAccessStore], default [SkillsAccess.granted]).
-  SkillsAccess _skillsAccess;
+  SkillsAccess skillsAccessValue;
 
   /// The persisted skills-access store ([AgentService.create] path only);
   /// [setSkillsAccess] writes through fire-and-forget.
-  final SkillsAccessStore? _skillsAccessStore;
+  final SkillsAccessStore? skillsAccessStore;
 
   /// The user's per-skill on/off wishes (issue #1151 — the app twin of the
   /// CLI `skills:` entries; persisted via [SkillsTogglesStore]). Names
   /// absent from the map are default-on.
-  Map<String, bool> _skillToggles = const {};
+  Map<String, bool> skillToggles = const {};
 
   /// Generation guard for [setSkillToggle]'s async re-discovery: a newer
   /// toggle change wins over a stale suffix.
@@ -1164,22 +1183,22 @@ class AgentService extends ChangeNotifier
 
   /// The persisted per-skill toggles store ([AgentService.create] path
   /// only); [setSkillToggle] writes through fire-and-forget.
-  final SkillsTogglesStore? _skillTogglesStore;
+  final SkillsTogglesStore? skillTogglesStore;
 
   /// The tool-availability wiring (issue #19): capability floor + gate +
   /// live config, extracted to [AgentToolAvailability]. Built in both
   /// constructors, right after the agent exists.
-  late final AgentToolAvailability _toolsAvailability;
+  late final AgentToolAvailability toolsAvailability;
 
   /// The persisted tools store ([AgentService.create] path only);
   /// [setToolEnabled] writes through fire-and-forget.
-  final ToolsAvailabilityStore? _toolsAvailabilityStore;
+  final ToolsAvailabilityStore? toolsAvailabilityStore;
 
   /// Home directory for user-level skill roots (desktop only; null on
   /// mobile/web). Null in tests keeps discovery deterministic.
   final String? _skillsHomeDir;
 
-  /// The enabled skills discovered at boot (`create` → `_withEnv`), the
+  /// The enabled skills discovered at boot (`create` → `withEnv`), the
   /// pin registry's source set (gh-1409). Republished onto the agent once
   /// it is constructed; consent/toggle changes re-publish over it.
   late final List<Skill> _bootOperativeSkills;
@@ -1214,15 +1233,15 @@ class AgentService extends ChangeNotifier
   /// `null` for services built around a pre-constructed [Agent] (tests) or
   /// when [env] was not wrapped — the tool still works, the value just is
   /// not injected into the shell environment.
-  final SecretsExecutionEnv? _secretsEnv;
+  final SecretsExecutionEnv? secretsEnv;
 
   /// The user-saved keys store ([AgentService.create] path); `request_secret`
   /// grants persist here. `null` for the pre-constructed-[Agent] path — the
   /// tool still works, the value just is not persisted (the result text
   /// reflects that via [RequestSecretResult.persisted]).
-  final SessionKeysStore? _sessionKeys;
+  final SessionKeysStore? sessionKeys;
 
-  /// The secret names this service injected from [_sessionKeys] (the diff
+  /// The secret names this service injected from [sessionKeys] (the diff
   /// base for the revocation reconcile): a name REMOVED from the store is
   /// revoked from the live env, a dotenv-only or `request_secret`-granted
   /// name is never touched by a store edit.
@@ -1233,20 +1252,20 @@ class AgentService extends ChangeNotifier
   /// model id and endpoint/auth resolve from different registry rows, and
   /// auth-error messages name the owning entry. `null` for services built
   /// around a pre-constructed [Agent] (tests) — guards stay silent.
-  final ProviderRegistry? _providerRegistry;
+  final ProviderRegistry? bootProviderRegistry;
 
   /// Per-task-role model overrides (`task_models.json`); `null` for services
   /// built around a pre-constructed [Agent] (tests). When the `smol` role
   /// carries an override, compaction uses that model instead of the main
   /// connection.
-  final TaskModelsStore? _taskModelsStore;
+  final TaskModelsStore? taskModelsStore;
 
   /// The owner context-window cap (`agent.contextWindowCap`, gh-1077):
-  /// resolved from the app config chain in [_withEnv] (project < user),
+  /// resolved from the app config chain in [withEnv] (project < user),
   /// injected on the test constructor. Feeds the compaction wiring AND the
   /// loop's over-window guard (via the [Agent] constructor). Null =
   /// uncapped.
-  int? _contextWindowCap;
+  int? contextWindowCap;
 
   /// The config-carried window of the ACTIVE connection
   /// (endpoint-reported / picker-stored / catalog, resolved by
@@ -1260,21 +1279,20 @@ class AgentService extends ChangeNotifier
 
   /// How many times the loop's over-window relief fired (gh-1077 AC4) —
   /// observability seam for the IT suite ("exactly ONE relief attempt").
-  @visibleForTesting
   int overWindowReliefCountForTest = 0;
 
-  /// The registry built in [_withEnv]; `null` for services constructed
+  /// The registry built in [withEnv]; `null` for services constructed
   /// around a pre-constructed [Agent] (tests), where the registry is owned
   /// by the caller.
   ToolRegistry? _toolRegistry;
 
   /// The `compact_expand` controller (issue #148): per-turn expand budget
-  /// + the tool bound to the live session. Built in [_withEnv] after the
+  /// + the tool bound to the live session. Built in [withEnv] after the
   /// agent exists; null on the pre-constructed-agent (test) path.
   CompactExpandController? _compactExpand;
 
   /// Subagent manager (Phase 3a): tracks spawned children for the task tool.
-  SubagentManager? _subagentManager;
+  SubagentManager? subagentManagerValue;
 
   /// The app agent's opt-in hub membership (issue #402); owns its own
   /// settings store and lifecycle, disposed with the service. Null until
@@ -1284,20 +1302,20 @@ class AgentService extends ChangeNotifier
 
   /// The session's retained-subagent registry (null before the agent is
   /// built). The settings Agents section renders the live tree from it.
-  SubagentManager? get subagentManager => _subagentManager;
+  SubagentManager? get subagentManager => subagentManagerValue;
 
   /// Test-only injection: the lightweight constructor (pre-built agent)
   /// never builds the messaging fabric, so widget tests that exercise
   /// subagent surfaces (badge, task list) install a bare manager here.
   @visibleForTesting
-  set subagentManager(SubagentManager? manager) => _subagentManager = manager;
+  set subagentManager(SubagentManager? manager) => subagentManagerValue = manager;
 
   /// Task tool config (child surface set after registry is built).
   TaskToolConfig? _taskConfig;
 
   /// Model-roles resolver over the [TaskModelsStore] (`smol` + `subagent`
   /// overrides), lazily reflecting settings edits (Phase 3d).
-  ModelRolesResolver? _taskRolesResolver;
+  ModelRolesResolver? taskRolesResolver;
 
   /// Memory controller (Phase 1): durable cross-session memory.
   MemoryController? _memoryController;
@@ -1323,17 +1341,17 @@ class AgentService extends ChangeNotifier
           openAppTool(env, launcher: launcher, preflight: gate),
         );
       }
-      _agent.state.tools = registry.tools;
+      agent.state.tools = registry.tools;
     } else {
       // Pre-constructed agent (tests): mirror the registration on the
       // advertised tool list — the tool's execute callback is self-contained.
-      final tools = _agent.state.tools
+      final tools = agent.state.tools
           .where((tool) => tool.name != openAppToolName)
           .toList();
       if (launcher != null) {
         tools.add(openAppTool(env, launcher: launcher, preflight: gate));
       }
-      _agent.state.tools = tools;
+      agent.state.tools = tools;
     }
   }
 
@@ -1342,7 +1360,7 @@ class AgentService extends ChangeNotifier
   /// `jsr.fa.keys.list/get` bridge. Empty for services built around a
   /// pre-constructed [Agent].
   Map<String, String> hostSecrets() =>
-      _secretsEnv?.secretsSnapshot() ?? const {};
+      secretsEnv?.secretsSnapshot() ?? const {};
 
   /// Persists and activates a credential the user granted through a
   /// host-rendered prompt: saved into the Keys store, injected into the
@@ -1356,31 +1374,31 @@ class AgentService extends ChangeNotifier
     // Services built around a pre-constructed Agent (tests) may have none of
     // these; the grant still applies for the caller, it just is not
     // persisted or injected — [RequestSecretResult.persisted] reflects that.
-    await _sessionKeys?.set(result.name, result.value);
-    _secretsEnv?.addSecrets({result.name: result.value});
+    await sessionKeys?.set(result.name, result.value);
+    secretsEnv?.addSecrets({result.name: result.value});
     _registerRedactionSecret(result.name, result.value);
     return RequestSecretResult(
       name: result.name,
       value: result.value,
-      persisted: _sessionKeys != null,
+      persisted: sessionKeys != null,
     );
   }
 
   /// Exposes the agent's registered tools to tests (ask-tool wiring checks).
   @visibleForTesting
-  List<Tool> get toolsForTest => _agent.state.tools;
+  List<Tool> get toolsForTest => agent.state.tools;
 
   /// Exposes the live system prompt to tests (memory-section checks).
   @visibleForTesting
-  String get systemPromptForTest => _agent.state.systemPrompt;
+  String get systemPromptForTest => agent.state.systemPrompt;
 
   /// Exposes the live secrets env to tests (`request_secret` grant checks).
   @visibleForTesting
-  SecretsExecutionEnv? get secretsEnvForTest => _secretsEnv;
+  SecretsExecutionEnv? get secretsEnvForTest => secretsEnv;
 
   /// Exposes the redactor to tests (runtime secret registration checks).
   @visibleForTesting
-  SecretRedactor? get redactorForTest => _redactor;
+  SecretRedactor? get redactorForTest => redactor;
 
   /// Switches the approval mode (settings dialog's mode selector) and
   /// persists the choice when a store is wired (fire-and-forget — the UI
@@ -1390,13 +1408,13 @@ class AgentService extends ChangeNotifier
     if (approval.mode == mode) return;
     approval.mode = mode;
     notifyListeners();
-    final store = _approvalModeStore;
+    final store = approvalModeStore;
     if (store != null) unawaited(store.save(mode));
   }
 
   /// The current consent for third-party skill discovery (`.claude`,
   /// `.github/skills`, `.codex`). Default: [SkillsAccess.granted].
-  SkillsAccess get skillsAccess => _skillsAccess;
+  SkillsAccess get skillsAccess => skillsAccessValue;
 
   /// Switches the third-party skills consent (the settings "Skills access"
   /// section, the boot dialog), persists it when a
@@ -1406,12 +1424,12 @@ class AgentService extends ChangeNotifier
   /// a pre-constructed [Agent] (tests) have no config: they record the
   /// choice but skip the re-discovery.
   Future<void> setSkillsAccess(SkillsAccess access) async {
-    if (access == _skillsAccess) return;
-    _skillsAccess = access;
+    if (access == skillsAccessValue) return;
+    skillsAccessValue = access;
     notifyListeners();
-    final store = _skillsAccessStore;
+    final store = skillsAccessStore;
     if (store != null) unawaited(store.save(access));
-    final config = _config;
+    final config = this.config;
     if (config == null) return;
     final (suffix, enabled) = await _discoverPromptSuffix(
       env,
@@ -1419,33 +1437,34 @@ class AgentService extends ChangeNotifier
       homeDir: _skillsHomeDir ?? desktopHomeDir(),
     );
     // A newer choice made while discovery ran wins — don't clobber it.
-    if (access != _skillsAccess) return;
+    if (access != skillsAccessValue) return;
     _promptSuffix = suffix;
     // gh-1409: republish the operative-pin source set (derived state, P2).
-    _agent.operativeSkills = enabled;
-    _agent.state.systemPrompt = _composeSystemPrompt(config);
+    agent.operativeSkills = enabled;
+    agent.state.systemPrompt = composeSystemPrompt(config);
   }
 
   /// The user's per-tool availability choices (the app twin of the CLI
   /// `tools:` section; persisted via [ToolsAvailabilityStore]).
-  ToolsConfig get toolsConfig => _toolsAvailability.config;
+  ToolsConfig get toolsConfig => toolsAvailability.config;
 
   /// The availability decision per known tool id (capabilities + config).
   Map<String, ResolvedToolAvailability> get toolAvailability =>
-      _toolsAvailability.availability;
+      toolsAvailability.availability;
 
   /// Switches one tool's availability (the settings Tools section): the
   /// helper re-applies the resolution to the live registry (tool list and
   /// prompt update without a restart; an absent capability stays off),
   /// then this persists the choice when a store is wired (fire-and-forget).
   Future<void> setToolEnabled(String id, bool enabled) async {
-    if (!_toolsAvailability.setEnabled(id, enabled)) return;
+    if (!toolsAvailability.setEnabled(id, enabled)) return;
     notifyListeners();
-    final store = _toolsAvailabilityStore;
-    if (store != null) unawaited(store.save(_toolsAvailability.config));
+    final store = toolsAvailabilityStore;
+    if (store != null) unawaited(store.save(toolsAvailability.config));
   }
 
-  late final Agent _agent;
+  /// Internal: shared across the agent_service facade files.
+  late final Agent agent;
 
   /// Persisted scheduled messages (`schedule_message` tool): delivered as
   /// idle mail by a timer; survives restarts (JSON under the messages
@@ -1476,41 +1495,42 @@ class AgentService extends ChangeNotifier
   /// (`_reloadRedactionPipeline`), so sessions created before the
   /// pipeline exists still mask once it appears.
   Message Function(Message message) get _persistTransform => (message) {
-    final pipeline = _redactionPipeline;
+    final pipeline = redactionPipeline;
     return pipeline == null ? message : persistRedactMessage(pipeline, message);
   };
 
   /// Assigned in the constructor bodies (the persist-transform closure
   /// needs `this`), see [_persistTransform].
-  late final JsonlSessionRepo _repo;
+  late final JsonlSessionRepo repo;
   final String sessionsRoot;
 
   /// Provider adapter kind of the active backend (`openai-completions`,
   /// `webllm`, ...). Updated by [reconfigure].
   @override
-  String get providerKind => _providerKind;
-  late String _providerKind;
+  String get providerKind => providerKindValue;
+  /// Internal: shared across the agent_service facade files.
+  late String providerKindValue;
 
-  /// Base URL of the active backend, tracked alongside [_providerKind] and
+  /// Base URL of the active backend, tracked alongside [providerKindValue] and
   /// updated by [reconfigure]; empty for the on-device providers. The
   /// settings Media models section uses it as the editor's
   /// placeholder/default.
   @override
-  String get activeBaseUrl => _activeBaseUrl;
+  String get activeBaseUrl => activeBaseUrlValue;
 
   /// API key resolved into the active backend by [reconfigure] (test-only:
   /// no production reader — the key never surfaces in the UI). Exposes the
   /// preset-apply seam so widget tests can pin the bridged-key wiring.
-  String get activeApiKeyForTest => _activeApiKey;
+  String get activeApiKeyForTest => activeApiKey;
 
   /// Model id of the active backend, read live from the agent's model state;
   /// the settings Task models section uses it as the editor's placeholder.
-  String get agentModelId => _agent.state.model.id;
+  String get agentModelId => agent.state.model.id;
 
   /// The ACTIVE model — its resolved window and caps ride on it (gh-2479
   /// provenance source); the context-window settings section summarizes
   /// against it.
-  Model get agentModel => _agent.state.model;
+  Model get agentModel => agent.state.model;
 
   /// The ACTIVE model's context window resolved through the chain
   /// (gh-2479): a `models.overrides` pin wins over the config-carried
@@ -1525,7 +1545,7 @@ class AgentService extends ChangeNotifier
         ?.contextWindow;
     if (pinned == null) return model;
     return model.copyWith(
-      contextWindow: effectiveContextWindow(pinned, _contextWindowCap),
+      contextWindow: effectiveContextWindow(pinned, contextWindowCap),
     );
   }
 
@@ -1539,7 +1559,7 @@ class AgentService extends ChangeNotifier
   get modelContextWindow {
     final base = _activeConfigWindow;
     if (base == null) return null;
-    final model = _agent.state.model;
+    final model = agent.state.model;
     final spec = catalogProvider(model.provider);
     // The endpoint layer contributes only when the carried value carries
     // NEW information: equal to the spec default (or the documented
@@ -1565,13 +1585,13 @@ class AgentService extends ChangeNotifier
       spec: spec,
       api: spec?.api,
       reasoning: spec?.reasoning ?? true,
-      contextWindowCap: _contextWindowCap,
+      contextWindowCap: contextWindowCap,
     );
     return (
       window: caps.contextWindow,
       source: caps.contextWindowSource,
       uncapped: caps.contextWindowUncapped ?? base,
-      cap: _contextWindowCap,
+      cap: contextWindowCap,
     );
   }
 
@@ -1581,9 +1601,9 @@ class AgentService extends ChangeNotifier
   /// late-wirable knob). The caller persists the value through
   /// [writeAppContextWindowCap] first — this seam is the in-memory apply.
   void applyContextWindowCap(int? cap) {
-    _contextWindowCap = cap;
-    _agent.contextWindowCap = cap;
-    _notify();
+    contextWindowCap = cap;
+    agent.contextWindowCap = cap;
+    notify();
   }
 
   /// Re-applies the per-model override layer after a config write
@@ -1600,18 +1620,18 @@ class AgentService extends ChangeNotifier
   }) {
     modelCapabilityOverrides =
         layer ?? _capabilityOverrides ?? loadAppCapabilityOverrides();
-    final model = _agent.state.model;
+    final model = agent.state.model;
     final pinned = modelCapabilityOverrides
         ?.lookup(provider, modelId)
         ?.contextWindow;
     if (model.provider == provider && model.id == modelId) {
       final base = pinned ?? _activeConfigWindow ?? model.contextWindow;
-      final window = effectiveContextWindow(base, _contextWindowCap);
+      final window = effectiveContextWindow(base, contextWindowCap);
       if (window != model.contextWindow) {
-        _agent.state.model = model.copyWith(contextWindow: window);
+        agent.state.model = model.copyWith(contextWindow: window);
       }
     }
-    _notify();
+    notify();
   }
 
   /// Reads the last [tail] messages of subagent [id]'s session as
@@ -1621,7 +1641,7 @@ class AgentService extends ChangeNotifier
     String id, {
     int tail = 20,
   }) async {
-    final handle = _subagentManager?[id];
+    final handle = subagentManagerValue?[id];
     if (handle == null) return const [];
     try {
       return await _observeSubagentSessionTail(handle, tail);
@@ -1639,7 +1659,7 @@ class AgentService extends ChangeNotifier
   ) async {
     final exists = await env.fileInfo(handle.sessionId);
     if (exists.valueOrNull == null) return const [];
-    final session = await _repo.open(_subagentSessionMetadata(handle));
+    final session = await repo.open(_subagentSessionMetadata(handle));
     return tailMessagePairs(await session.buildContextMessages(), tail);
   }
 
@@ -1647,17 +1667,17 @@ class AgentService extends ChangeNotifier
   /// send): appends to the child session and marks it resumed. Falls back to
   /// the sibling pending-queue when the session is unavailable.
   Future<void> sendToSubagent(String id, String message) async {
-    final handle = _subagentManager?[id];
+    final handle = subagentManagerValue?[id];
     if (handle == null) {
       throw StateError('no subagent "$id"');
     }
     ensureSendableSubagent(handle, id);
     try {
-      final session = await _repo.open(_subagentSessionMetadata(handle));
+      final session = await repo.open(_subagentSessionMetadata(handle));
       await session.appendMessage(UserMessage.text(message));
     } on Object {
       // Fall back to the sibling pending queue when the session is gone.
-      await _subagentManager!.enqueueMessage(
+      await subagentManagerValue!.enqueueMessage(
         id,
         SubagentMessage(
           fromId: 'parent',
@@ -1667,7 +1687,7 @@ class AgentService extends ChangeNotifier
       );
       return;
     }
-    await _subagentManager!.update(id, status: SubagentStatus.running);
+    await subagentManagerValue!.update(id, status: SubagentStatus.running);
   }
 
   /// A follow-up message needs a live-or-idle child; failed/aborted
@@ -1709,14 +1729,15 @@ class AgentService extends ChangeNotifier
   String? get activeProviderId => null;
 
   /// Base URL and API key of the active backend, tracked alongside
-  /// [_providerKind] so the media gateway's fallback follows [reconfigure].
-  late String _activeBaseUrl;
-  late String _activeApiKey;
+  /// [providerKindValue] so the media gateway's fallback follows [reconfigure].
+  late String activeBaseUrlValue;
+  /// Internal: shared across the agent_service facade files.
+  late String activeApiKey;
 
   /// Resolver for named secrets (media slot `apiKeyName` references);
   /// `AgentService.create` wires it to the `.env` secrets store, the
   /// saved-keys store, and the provider registry's session keys.
-  final MediaKeyResolver? _resolveSecretName;
+  final MediaKeyResolver? resolveSecretName;
 
   /// Media generation gateway shared by the `generate_image` / `speak` /
   /// `generate_music` / `generate_video` tools and exposed for the
@@ -1740,9 +1761,9 @@ class AgentService extends ChangeNotifier
   Future<AsrTranscriber?> resolveAsrTranscriber() async {
     final gateway = _mediaGateway;
     if (gateway != null) return whisperTranscriberForGateway(gateway);
-    final config = _config;
+    final config = this.config;
     return whisperTranscriberFor(
-      providerKind: _providerKind,
+      providerKind: providerKindValue,
       baseUrl: config?.baseUrl ?? '',
       apiKey: config?.apiKey ?? '',
     );
@@ -1751,26 +1772,25 @@ class AgentService extends ChangeNotifier
   /// Model id of the active backend (shorthand for the agent's current
   /// model; updated by [reconfigure]).
   @override
-  String get modelId => _agent.state.model.id;
+  String get modelId => agent.state.model.id;
 
   /// Redactor captured at construction so [reconfigure] can rebuild the
   /// system prompt's secret-name hint.
-  SecretRedactor? _redactor;
+  SecretRedactor? redactor;
 
   /// The layered redaction pipeline (issue #24), default config; built
   /// lazily on first attach from the redactor's registered values.
-  RedactionPipeline? _redactionPipeline;
+  RedactionPipeline? redactionPipeline;
 
   /// The yaml `redact:` section (AC4); null = the mask-mode default.
   RedactionConfig? _yamlRedactConfig;
 
   /// The `compaction:` tuning keys of the booted config (GOAL #2394);
   /// [compactionTuningOverride] wins (tests).
-  CompactionTuning? _appCompactionTuning;
+  CompactionTuning? appCompactionTuning;
 
   /// Test seam for the `compaction:` tuning keys (GOAL #2394): set
   /// before [initialize]; null in production.
-  @visibleForTesting
   CompactionTuning? compactionTuningOverride;
 
   /// Boot secrets snapshot ([_attachRedactor]): the live re-enable seed.
@@ -1789,16 +1809,16 @@ class AgentService extends ChangeNotifier
   /// Recomposes the system prompt after the project-folder mount changes
   /// (the file browser's open/unmount flow).
   void refreshProjectMountPrompt() {
-    final config = _config;
+    final config = this.config;
     if (config != null) {
-      _agent.state.systemPrompt = _composeSystemPrompt(config);
+      agent.state.systemPrompt = composeSystemPrompt(config);
     }
   }
 
   /// The config this service was created with, kept so a new session can be
   /// cloned from it (see [clone]). `null` when the service was built from a
   /// pre-constructed [Agent] (tests).
-  AgentConfig? get configForClone => _config;
+  AgentConfig? get configForClone => config;
 
   /// New-session support for services whose session does NOT live in this
   /// process (the relay's session is owned by the extension SW; cloning a
@@ -1813,7 +1833,8 @@ class AgentService extends ChangeNotifier
   /// The relayed session id currently attached to (the manager's entry
   /// key can lag it). `null` on local services.
   String? get liveSessionId => null;
-  final AgentConfig? _config;
+  /// Internal: shared across the agent_service facade files.
+  final AgentConfig? config;
 
   /// The execution environment the agent's tools (and session storage) run
   /// against. Exposed so UI affordances — the file browser — show the exact
@@ -1836,7 +1857,7 @@ class AgentService extends ChangeNotifier
 
   /// Tracks [TurnStartEvent]s within the current run so pending steering
   /// messages can be cleared right when a continuation turn begins.
-  int _turnStartCount = 0;
+  int turnStartCount = 0;
 
   /// True while a run is streaming. Flipping it also manages the iOS
   /// extended-background-execution task (see [BackgroundExecution]) and the
@@ -1891,16 +1912,16 @@ class AgentService extends ChangeNotifier
   bool get isCompacting => handOverTrigger.gate.isCompacting;
 
   /// The browsable-history resolver (gh-2554 AC3): see
-  /// [_expandCompactionRange] in the history part.
+  /// [expandCompactionRangeResolver] in the history part.
   @override
   Future<List<FaChatMessage>?> Function(FaChatExpandControl control)?
-  get expandCompactionRange => _expandCompactionRange;
+  get expandCompactionRange => expandCompactionRangeResolver;
 
   /// The revealed history rows per expand control (gh-2554 AC3), keyed
   /// by the control's stable payload. Re-spliced on every transcript
   /// rebuild so paging or a compaction never silently un-reveals what
   /// the user opened — the underlying records live in the session file.
-  final Map<String, List<FaChatMessage>> _revealedHistoryRows = {};
+  final Map<String, List<FaChatMessage>> revealedHistoryRows = {};
 
   /// True under `flutter test` (binding class name; web-safe). False when
   /// no binding exists (plain dart tests — there the real event loop just
@@ -1923,17 +1944,17 @@ class AgentService extends ChangeNotifier
   /// changes — visible so the boot-publication regression test can assert
   /// the app host is not silently inert (review round 2, BLOCKING).
   @visibleForTesting
-  List<Skill> get operativeSkills => _agent.operativeSkills;
+  List<Skill> get operativeSkills => agent.operativeSkills;
 
   /// Builtin tools whose completion may mean the sandbox filesystem changed
   /// (the actual tool names in `builtinTools`: `write`, `edit`, `bash`).
   /// `bash` is included because a shell command can touch arbitrary files;
   /// failed results still bump — a partially-run command may have mutated
   /// files before failing.
-  static const _kMutatingToolNames = {'write', 'edit', 'bash'};
+  static const kMutatingToolNames = {'write', 'edit', 'bash'};
 
   /// Filesystem revision: bumped whenever a mutating tool
-  /// ([_kMutatingToolNames]) finishes, so UI watching the sandbox (the file
+  /// ([kMutatingToolNames]) finishes, so UI watching the sandbox (the file
   /// browser) can auto-refresh instead of polling. Listeners must tolerate
   /// false positives — a bump does not prove a specific file changed.
   final ValueNotifier<int> fsRevision = ValueNotifier<int>(0);
@@ -1947,19 +1968,21 @@ class AgentService extends ChangeNotifier
   /// The external-append watcher (poll: the env abstraction has no file
   /// events). Null while idle or on platforms without file info. Disabled
   /// in widget tests (a pending periodic timer fails the test binding).
-  Timer? _sessionWatchTimer;
-  int _sessionWatchBytes = -1;
-  final bool _watchExternalSessions;
+  Timer? sessionWatchTimer;
+  /// Internal: shared across the agent_service facade files.
+  int sessionWatchBytes = -1;
+  /// Internal: shared across the agent_service facade files.
+  final bool watchExternalSessions;
 
   /// Test-only escape hatch: on macOS dev machines [listSessions] merges the
   /// shared App Group / `~/.fah/sessions` roots (host sessions leak into
   /// hermetic tests); tests pass `includeSharedSessionRoots: false`.
-  final bool _includeSharedSessionRoots;
+  final bool includeSharedSessionRoots;
 
   /// The windowed storage when the open session was opened windowed
   /// (issue #135); null for full-open sessions — no paging surface.
   WindowedSessionStorage? get _windowed {
-    final storage = _session?.getStorage();
+    final storage = session?.getStorage();
     return storage is WindowedSessionStorage ? storage : null;
   }
 
@@ -1973,8 +1996,9 @@ class AgentService extends ChangeNotifier
   /// paging deliberately leaves an unknown count unknown until the edge;
   /// [loadHistoryCount] is the explicit whole-file scan.
   @override
-  int? get historyAboveCount => _windowed == null ? 0 : _historyAboveCount;
-  int? _historyAboveCount;
+  int? get historyAboveCount => _windowed == null ? 0 : historyAboveCountValue;
+  /// Internal: shared across the agent_service facade files.
+  int? historyAboveCountValue;
 
   /// Hidden-range drill-in (issue #385 F4): resolves a compacted row's
   /// covered records straight from the session file via the windowed
@@ -1988,15 +2012,16 @@ class AgentService extends ChangeNotifier
   get resolveHiddenRecords {
     final reader = _windowed?.reader;
     if (reader == null) return null;
-    return (record) => _hiddenRecordsResolver(reader, record);
+    return (record) => hiddenRecordsResolver(reader, record);
   }
 
-  bool _loadingHistory = false;
+  /// Internal: shared across the agent_service facade files.
+  bool loadingHistory = false;
 
   /// Whether a history page ([FaChatService.loadOlderHistory] or
   /// [loadNewerHistory]) is in flight — the banners' spinner state.
   @override
-  bool get historyLoading => _loadingHistory;
+  bool get historyLoading => loadingHistory;
 
   /// The exact total record count once the on-demand count landed —
   /// the N of the terminal "Beginning of session (1 of N)" banner
@@ -2020,47 +2045,48 @@ class AgentService extends ChangeNotifier
   /// Kept separate from [error] so a failed history page never touches
   /// the live transcript's error line.
   @override
-  String? get historyLoadError => _historyLoadError;
-  String? _historyLoadError;
+  String? get historyLoadError => historyLoadErrorValue;
+  /// Internal: shared across the agent_service facade files.
+  String? historyLoadErrorValue;
 
   /// The VIEW branch (issue #135 round 2): every loaded branch record,
   /// root-first — what the transcript renders. Paging in either
   /// direction only grows/sets this list; the provider context
-  /// ([_agent.state.messages]) is NEVER touched by paging (windowing
+  /// ([agent.state.messages]) is NEVER touched by paging (windowing
   /// is a view concern, not a context concern). `null` for full-open
   /// sessions (rows come straight from the loaded context).
-  List<SessionRecord>? _viewBranch;
+  List<SessionRecord>? viewBranch;
 
   /// Pages one chunk of records above the window into the transcript
   /// ([FaChatService.loadOlderHistory]). Re-entrant requests are ignored,
   /// as is any request mid-run. No exact whole-file count is required.
   @override
   Future<void> loadOlderHistory() async {
-    if (_loadingHistory || isStreaming) return;
+    if (loadingHistory || isStreaming) return;
     final windowed = _windowed;
     if (windowed == null) return;
-    final gen = _loadGeneration;
-    _loadingHistory = true;
-    _notify();
+    final gen = loadGeneration;
+    loadingHistory = true;
+    notify();
     try {
       final joined = await windowed.loadOlder();
-      if (gen != _loadGeneration) return;
+      if (gen != loadGeneration) return;
       if (joined.isNotEmpty) {
-        await _syncViewToWindow(windowed);
-        await _applyViewBranch();
+        await syncViewToWindow(windowed);
+        await applyViewBranch();
       }
-      await _refreshHistoryAboveAfterWindowMove(windowed, gen);
-      if (gen != _loadGeneration) return;
-      if (_historyLoadError != null) {
-        _historyLoadError = null;
-        _notify();
+      await refreshHistoryAboveAfterWindowMove(windowed, gen);
+      if (gen != loadGeneration) return;
+      if (historyLoadErrorValue != null) {
+        historyLoadErrorValue = null;
+        notify();
       }
     } on Object catch (e) {
-      _historyLoadError = e is StateError ? e.message : e.toString();
-      _notify();
+      historyLoadErrorValue = e is StateError ? e.message : e.toString();
+      notify();
     } finally {
-      _loadingHistory = false;
-      _notify();
+      loadingHistory = false;
+      notify();
     }
   }
 
@@ -2075,15 +2101,15 @@ class AgentService extends ChangeNotifier
   @override
   Future<void> loadNewerHistory() async {
     final windowed = _windowed;
-    if (_loadingHistory || windowed == null || !windowed.hasNewer) return;
-    final gen = _loadGeneration;
-    _loadingHistory = true;
-    _notify();
+    if (loadingHistory || windowed == null || !windowed.hasNewer) return;
+    final gen = loadGeneration;
+    loadingHistory = true;
+    notify();
     try {
-      await _jumpNewerHistory(windowed, gen);
+      await jumpNewerHistory(windowed, gen);
     } finally {
-      _loadingHistory = false;
-      _notify();
+      loadingHistory = false;
+      notify();
     }
   }
 
@@ -2099,17 +2125,21 @@ class AgentService extends ChangeNotifier
   @override
   Future<bool> jumpToMessage(String messageId) async {
     final windowed = _windowed;
-    if (windowed == null) return _jumpLoadedTranscript(messageId);
+    if (windowed == null) return jumpLoadedTranscript(messageId);
     if (!messageId.startsWith('msg-')) {
-      return _jumpToRecord(windowed, messageId);
+      return jumpToRecord(windowed, messageId);
     }
-    return _jumpPositional(windowed, messageId);
+    return jumpPositional(windowed, messageId);
   }
 
-  Session? _session;
-  String? _sessionId;
-  String? _sessionFile;
-  int _persistedCount = 0;
+  /// Internal: shared across the agent_service facade files.
+  Session? session;
+  /// Internal: shared across the agent_service facade files.
+  String? sessionId;
+  /// Internal: shared across the agent_service facade files.
+  String? sessionFile;
+  /// Internal: shared across the agent_service facade files.
+  int persistedCount = 0;
 
   /// GOAL #2394 (D8/D9): the post-run soft trigger's hysteresis and
   /// the `compacting` gate — the per-run compaction wiring sets the turn
@@ -2121,13 +2151,14 @@ class AgentService extends ChangeNotifier
   /// [initialize], [deleteSession]); page loads, external refreshes, and
   /// ledger folds capture it and bail when it moved — stale work must
   /// never land in the new session's state.
-  int _loadGeneration = 0;
+  int loadGeneration = 0;
 
   /// Outbound-request capture records (issue #385: unseen prompt/manifest
   /// blobs, wire dumps, then the request summary) buffered by
   /// [AgentServiceEvents._persistModelRequest] until the next persist pass.
+  /// Internal: shared across the agent_service facade files.
   final List<({String customType, Map<String, dynamic> data})>
-  _pendingRequestRecords = [];
+  pendingRequestRecords = [];
 
   /// Per-session blob persister (dedup sets); recreated when the session
   /// changes. Redaction uses the service's active pipeline — each wire
@@ -2155,32 +2186,36 @@ class AgentService extends ChangeNotifier
   /// The producer behind [trajectory]: rebuilt from the active branch on
   /// session open/switch, mirrored live from agent events, and fed the
   /// finalized records on every persist.
-  final TrajectoryServiceFeed _trajectory = TrajectoryServiceFeed();
-  FahChatMessage? _currentAssistantMessage;
-  FahChatMessage? _currentThinkingMessage;
+  final TrajectoryServiceFeed trajectoryFeed = TrajectoryServiceFeed();
+  /// Internal: shared across the agent_service facade files.
+  FahChatMessage? currentAssistantMessage;
+  /// Internal: shared across the agent_service facade files.
+  FahChatMessage? currentThinkingMessage;
 
   /// gh-2472: the streaming echo-hygiene filter — the model-facing `m<N>`
   /// record tags a reply echoes are classified at LINE boundaries and
   /// never accumulate into the live chat bubble, even when the tag's
   /// bytes split across deltas. Flushed at message finalize.
-  final RecordTagEchoStreamFilter _recordTagEcho = RecordTagEchoStreamFilter();
+  final RecordTagEchoStreamFilter recordTagEcho = RecordTagEchoStreamFilter();
 
   /// Id of the session new messages persist to (`null` until [initialize]).
-  String? get currentSessionId => _sessionId;
+  String? get currentSessionId => sessionId;
 
   /// The cwd of the OPEN session (from its on-disk metadata): the folder
   /// that conversation belongs to, regardless of the app's current mount
   /// (the env is shared across sessions; the session's own folder is not).
   /// Null until a session materializes.
-  String? get currentSessionCwd => _sessionCwd;
-  String? _sessionCwd;
+  String? get currentSessionCwd => sessionCwd;
+  /// Internal: shared across the agent_service facade files.
+  String? sessionCwd;
 
   /// The inbox watcher: incoming inter-agent mail while IDLE wakes the
   /// agent into a turn (mid-run mail is already delivered by the steering
   /// poll). This is what makes two Fa instances chat live.
   Timer? _inboxWatchTimer;
   var _inboxWakeRunning = false;
-  var _disposed = false;
+  /// Internal: shared across the agent_service facade files.
+  var disposed = false;
 
   /// Background `task` job settlements (issue #958): each one re-enters the
   /// conversation as an async-result notice (see `_onTaskJobCompleted`).
@@ -2236,7 +2271,7 @@ class AgentService extends ChangeNotifier
 
   /// Whether the over-window guard's one-shot auto-continuation was used
   /// for the current user text (reset on every real [sendText] entry).
-  var _overWindowAutoResumed = false;
+  var overWindowAutoResumed = false;
 
   /// The gh-2391-addendum first-turn latch: `agent_chat_message_sent
   /// {model}` fires ONCE per session (this service instance), on the run
@@ -2246,7 +2281,7 @@ class AgentService extends ChangeNotifier
   /// Delivered to the model when the over-window guard stopped a run and
   /// the post-run compaction freed the window: names what happened and
   /// how to avoid re-filling the context.
-  static const String _overWindowContinuationNotice =
+  static const String overWindowContinuationNotice =
       '<system-notice>\n'
       'The previous run was stopped by the context-window guard: the '
       'outgoing request exceeded the model window and was NOT sent. The '
@@ -2285,7 +2320,7 @@ class AgentService extends ChangeNotifier
     if (_productFirstTurnTracked) return;
     _productFirstTurnTracked = true;
     ProductAnalyticsBridge.instance.track('agent_chat_message_sent', {
-      'model': _agent.state.model.id,
+      'model': agent.state.model.id,
     });
   }
 
@@ -2311,21 +2346,21 @@ class AgentService extends ChangeNotifier
     handOverTrigger.onTurn();
     if (handOverTrigger.gate.isCompacting) {
       await handOverTrigger.gate.wait();
-      if (_agent.state.isStreaming) await _agent.waitForIdle();
+      if (agent.state.isStreaming) await agent.waitForIdle();
     }
     // Real user input resets the inbox wake streak (the ping-pong guard);
     // the watcher itself calls sendText with the flag set.
     if (!_inboxWakeRunning) _inboxWakePolicy.resetStreak();
     // A fresh user text gets a fresh over-window auto-continuation budget.
-    _overWindowAutoResumed = false;
+    overWindowAutoResumed = false;
     _clearError();
-    if (_agent.state.isStreaming) {
-      _agent.steer(UserMessage.text(trimmed));
+    if (agent.state.isStreaming) {
+      agent.steer(UserMessage.text(trimmed));
       pendingSteerTexts.add(trimmed);
       notifyListeners();
       return;
     }
-    final rowProblem = _liveConnectionRowProblem();
+    final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;
       notifyListeners();
@@ -2335,7 +2370,7 @@ class AgentService extends ChangeNotifier
     // host slept are swept at turn start, not at the next timer tick, so
     // the fresh turn's steering poll already sees the fired reminder.
     // Lightweight test services (pre-constructed agent) have no fabric.
-    if (_subagentManager != null) {
+    if (subagentManagerValue != null) {
       try {
         // Awaited so the fresh turn really does see the fired reminder
         // (issue #270); the queue isolates per-record send failures.
@@ -2345,7 +2380,7 @@ class AgentService extends ChangeNotifier
       }
     }
     _trackProductFirstTurn();
-    _runWithTimeout(() => _agent.prompt(trimmed));
+    runWithTimeout(() => agent.prompt(trimmed));
   }
 
   /// Directory (relative to [env]'s working directory) where chat
@@ -2355,7 +2390,7 @@ class AgentService extends ChangeNotifier
   /// Whether the active provider accepts inline image content: hosted
   /// providers do; the on-device text-only backends (WebLLM,
   /// transformers.js) get file paths only, never [ImageContent].
-  bool get inlinesImageAttachments => !_isOnDeviceKind(providerKind);
+  bool get inlinesImageAttachments => !isOnDeviceKind(providerKind);
 
   /// Stages a chat attachment into [uploadsDir] inside the sandbox,
   /// creating the directory and de-duplicating the file name on collision
@@ -2408,7 +2443,7 @@ class AgentService extends ChangeNotifier
     ];
     final inline = images.isNotEmpty && inlinesImageAttachments;
     _clearError();
-    final rowProblem = _liveConnectionRowProblem();
+    final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;
       notifyListeners();
@@ -2440,14 +2475,14 @@ class AgentService extends ChangeNotifier
             timestamp: DateTime.now(),
           )
         : UserMessage.text(fullText);
-    if (_agent.state.isStreaming) {
-      _agent.steer(message);
+    if (agent.state.isStreaming) {
+      agent.steer(message);
       pendingSteerTexts.add(fullText);
       notifyListeners();
       return;
     }
     _trackProductFirstTurn();
-    _runWithTimeout(() => _agent.promptMessage(message));
+    runWithTimeout(() => agent.promptMessage(message));
   }
 
   /// Sends a user message with an attached image.
@@ -2457,7 +2492,7 @@ class AgentService extends ChangeNotifier
     String text = '',
   }) async {
     _clearError();
-    final rowProblem = _liveConnectionRowProblem();
+    final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;
       notifyListeners();
@@ -2468,42 +2503,43 @@ class AgentService extends ChangeNotifier
       ImageContent(data: base64Encode(bytes), mimeType: mimeType),
     ];
     final message = UserMessage(content: content, timestamp: DateTime.now());
-    if (_agent.state.isStreaming) {
-      _agent.steer(message);
+    if (agent.state.isStreaming) {
+      agent.steer(message);
       pendingSteerTexts.add(text.isEmpty ? '[image]' : text);
       notifyListeners();
       return;
     }
     _trackProductFirstTurn();
-    _runWithTimeout(() => _agent.promptMessage(message));
+    runWithTimeout(() => agent.promptMessage(message));
   }
 
   /// Idle watchdog: the run aborts only when NOTHING comes back for
   /// [_responseTimeout] — any event (tokens, tool calls) proves the model is
   /// alive and rearms it. Replaces the previous whole-run timeout, which
   /// killed long coding tasks ("Request was aborted" after 90 s of healthy
-  /// streaming). Long tool calls suppress it via [_activeToolCalls].
-  Timer? _idleWatchdog;
-  int _activeToolCalls = 0;
+  /// streaming). Long tool calls suppress it via [activeToolCalls].
+  Timer? idleWatchdog;
+  /// Internal: shared across the agent_service facade files.
+  int activeToolCalls = 0;
 
   /// In-flight tool activity tiles (unpersisted live rows): start adds,
   /// end untracks, agent start clears. A mid-run view rebuild re-appends
   /// them so the jump-to-tail never drops a running tool from the
   /// transcript (issue #1159 review -Fl1).
-  final List<({String toolName, FahChatMessage row})> _inFlightToolRows = [];
+  final List<({String toolName, FahChatMessage row})> inFlightToolRows = [];
 
   /// Aborts the current run, if any.
   @override
-  void abort() => _agent.abort();
+  void abort() => agent.abort();
 
-  /// The in-flight `_persist` drain, or `null` when idle. While one pass
+  /// The in-flight `persist` drain, or `null` when idle. While one pass
   /// sweeps the transcript, late triggers mark `_persistDirty` and await
   /// this drain instead of dropping their payload (issue #1102) — and a
   /// stored future from another zone can't stall a stored-null guard, so
   /// no cross-zone future capture is possible here.
-  Future<void>? _persistPass;
+  Future<void>? persistPass;
 
-  /// Set when a `_persist` trigger landed while a pass was in flight; the
+  /// Set when a `persist` trigger landed while a pass was in flight; the
   /// running drain re-runs the full-state sweep once more before it ends.
   bool _persistDirty = false;
 
@@ -2546,7 +2582,7 @@ class AgentService extends ChangeNotifier
     // credential on this surface — before any state changes (fail fast,
     // no side effects; pickers surface the message verbatim).
     final problem = providerConnectionProblem(
-      _providerRegistry,
+      bootProviderRegistry,
       config,
       extensionHost: isExtensionHost(),
     );
@@ -2564,13 +2600,13 @@ class AgentService extends ChangeNotifier
       'model.headers=${newModel.headers?.keys.toList()}, '
       'streamApiKey.len=${isCodeMieProvider(config.baseUrl) ? 0 : config.apiKey.length}',
     );
-    _agent.state.model = newModel;
-    _agent.state.systemPrompt = _composeSystemPrompt(config);
-    _agent.streamFunction = _streamFunctionFor(config);
-    _providerKind = config.providerKind;
-    _activeBaseUrl = config.baseUrl;
-    _activeApiKey = config.apiKey;
-    _responseTimeout = _isOnDeviceKind(config.providerKind)
+    agent.state.model = newModel;
+    agent.state.systemPrompt = composeSystemPrompt(config);
+    agent.streamFunction = _streamFunctionFor(config);
+    providerKindValue = config.providerKind;
+    activeBaseUrlValue = config.baseUrl;
+    activeApiKey = config.apiKey;
+    _responseTimeout = isOnDeviceKind(config.providerKind)
         ? const Duration(minutes: 10)
         : isCodeMieProvider(config.baseUrl)
         ? const Duration(minutes: 5)
@@ -2579,10 +2615,10 @@ class AgentService extends ChangeNotifier
     // Post-await notify: a dispose landing inside the waitForIdle() drain
     // (the abort of the in-flight run) otherwise fires on the dead
     // notifier — the #1319 race class, same bridge as the paging methods.
-    _notify();
+    notify();
     // Best effort: a failed marker write must not break the switch.
     try {
-      await _session?.appendModelChange(
+      await session?.appendModelChange(
         provider: config.providerKind,
         modelId: config.modelId,
       );
@@ -2595,20 +2631,20 @@ class AgentService extends ChangeNotifier
   /// under [sessionsRoot]). Cheap: reads only the JSONL headers.
   Future<List<SessionMetadata>> listSessions() async {
     try {
-      final roots = _includeSharedSessionRoots
+      final roots = includeSharedSessionRoots
           ? allSessionRootsForEnv(env, sessionsRoot)
           : <String>[sessionsRoot];
       if (roots.length <= 1) {
-        return await _repo.list();
+        return await repo.list();
       }
       return await mergeSessionsAcrossRoots(
         roots: roots,
         listRoot: (root) async => root == sessionsRoot
-            ? _repo.list()
+            ? repo.list()
             : JsonlSessionRepo(fs: env, sessionsRoot: root).list(),
       );
     } on Object {
-      return _repo.list();
+      return repo.list();
     }
   }
 
@@ -2621,7 +2657,7 @@ class AgentService extends ChangeNotifier
   /// Guards the provider→live-model linkage (issue #2156) against
   /// re-entrant runs: a registry notify landing inside the in-flight
   /// reconfigure's await window returns instead of stacking switches.
-  bool _providerLinkageBusy = false;
+  bool providerLinkageBusy = false;
 
   /// Whether a provider add/connect flow is latched (gh-1044 I1/AC6).
   bool get providerAddFlowInProgress => _providerAddFlowDepth > 0;
@@ -2648,8 +2684,8 @@ class AgentService extends ChangeNotifier
   /// dispose (issue #1319: openSession's background history count lands
   /// after the test/app tore the service down) and ChangeNotifier throws
   /// on a dead notifier — a notification nobody can receive is dropped.
-  void _notify() {
-    if (_disposed) return;
+  void notify() {
+    if (disposed) return;
     notifyListeners();
   }
 
@@ -2681,7 +2717,7 @@ class AgentService extends ChangeNotifier
   }
 
   @override
-  Stream<TrajectorySnapshot> get trajectory => _trajectory.stream;
+  Stream<TrajectorySnapshot> get trajectory => trajectoryFeed.stream;
 }
 
 /// Resolves the user-scope memory root for the app (gh-1276).
