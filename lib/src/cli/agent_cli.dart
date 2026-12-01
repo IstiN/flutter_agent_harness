@@ -57,7 +57,6 @@ import '../agent/message_cap.dart';
 import '../overflow.dart' show MessageCapRefusal;
 import '../agent/stuck_tool.dart';
 import '../agent/foreground_call_budget.dart';
-import '../providers/models_for_endpoint.dart';
 import '../providers/proxy_connector.dart';
 import '../agent/tool_registry.dart';
 import '../utils/list_equals.dart';
@@ -126,10 +125,8 @@ import '../model_roles/model_roles.dart';
 import '../session_deadline.dart';
 import 'tool_phase_labels.dart';
 import '../model_roles/vision_models.dart';
-import '../providers/chatgpt_codex_models.dart';
-import '../providers/chatgpt_oauth.dart';
 import '../providers/codemie_sso.dart';
-import '../providers/copilot_device_flow.dart';
+import '../providers/chatgpt_oauth.dart';
 import '../providers/copilot_oauth.dart';
 import '../providers/dial.dart';
 import '../providers/models_endpoint.dart';
@@ -146,9 +143,6 @@ import '../prompts/prompt_overrides.dart';
 import '../providers/aiin_auth.dart';
 import '../providers/quota_service.dart';
 import 'aiin_connect_server.dart';
-import 'chatgpt_oauth_server.dart';
-import 'codemie_sso_server.dart';
-import 'openrouter_oauth_server.dart';
 import '../secrets/secure_key_store.dart';
 import '../session/session_record.dart';
 import '../env/session_parse_executor.dart';
@@ -226,8 +220,6 @@ import 'jsr_cli.dart';
 import 'prompt_templates.dart';
 // The one-provider transfer container codec (issue #2090) and its `.fahx`
 // envelope crypto — pure, shared with the headless export.
-import 'provider_transfer_payload.dart';
-import '../providers/fahx_codec.dart';
 import 'slash_menu.dart';
 import 'tui_helpers.dart';
 import 'tui_prompt.dart';
@@ -355,9 +347,7 @@ export 'session_commands.dart' show AgentCliSessionCommands;
 // Their `export`s keep the pre-change public API on the facade; the
 // imports make the promoted (@internal) members visible to the remaining
 // still-part sections.
-import 'provider_proxy_gate.dart';
 export 'provider_proxy_gate.dart' show ProviderProxyGate;
-import 'provider_keys.dart';
 export 'provider_keys.dart' show AgentCliProviderKeys;
 export 'provider_key_persist.dart'
     show AgentCliKeyPersist, SetupKeyResult;
@@ -376,15 +366,19 @@ export 'provider_models.dart'
 import 'provider_commands.dart';
 export 'provider_commands.dart' show AgentCliProviderCommands;
 
-part 'provider_commands_chatgpt.dart';
-part 'provider_commands_copilot.dart';
-part 'provider_commands_openrouter.dart';
-part 'provider_codemie_sso.dart';
-part 'provider_export_command.dart';
-part 'chatgpt_import_command.dart';
+export 'aiin_provider_commands.dart' show AgentCliAinCommands;
+export 'chatgpt_import_command.dart' show ChatGptImportCommand;
+export 'provider_commands_copilot.dart' show ProviderCopilotAuth;
+export 'provider_codemie_sso.dart' show ProviderCodeMieSso;
+export 'provider_commands_openrouter.dart' show ProviderOpenRouterAuth;
+export 'provider_commands_chatgpt.dart' show ProviderChatGptAuth;
+import 'agent_cli_provider_presets.dart';
+export 'agent_cli_provider_presets.dart' show AgentCliProviderPresets;
+import 'codemie_provider_commands.dart';
+export 'codemie_provider_commands.dart' show AgentCliCodeMieCommands;
+export 'provider_export_command.dart' show AgentCliProviderExport;
+
 part 'agent_cli_compaction.dart';
-part 'codemie_provider_commands.dart';
-part 'aiin_provider_commands.dart';
 part 'agent_cli_mcp.dart';
 part 'agent_cli_config.dart';
 part 'settings_flow.dart';
@@ -400,7 +394,6 @@ part 'settings_flow_redaction.dart';
 part 'settings_flow_images.dart';
 part 'settings_flow_power.dart';
 part 'agent_cli_cube.dart';
-part 'agent_cli_provider_presets.dart';
 part 'agent_cli_inbox.dart';
 part 'agent_hub_cli.dart';
 part 'agent_cli_tools.dart';
@@ -1148,7 +1141,7 @@ class AgentCli {
     // If the startup provider/model/baseUrl triple points to a saved CodeMie
     // SSO custom provider, wire cookie-header auth instead of sending the
     // stored cookie as an Authorization: Bearer token.
-    _restoreCodeMieCookieAuthIfNeeded();
+    restoreCodeMieCookieAuthIfNeeded();
   }
 
   /// The static configuration.

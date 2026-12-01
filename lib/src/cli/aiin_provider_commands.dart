@@ -3,13 +3,28 @@
 /// `sk-aiin-…` key path.
 ///
 /// Split out of `provider_commands.dart` to keep that file under the repo's
-/// 2800-line size gate. Same library (a `part of`), so the extension sees
-/// the class's private members and the helpers in `provider_commands.dart`.
+/// 2800-line size gate. A facade library importing `agent_cli.dart`, so the
+/// extension reaches the class's public/@internal surface with no other
+/// change.
 ///
 /// Deliberately decomposed into small helpers (CC ≤ 3) — the repo's CRAP
 /// ratchet rejects methods whose untested cyclomatic complexity exceeds the
 /// pinned threshold.
-part of 'agent_cli.dart';
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../model_roles/provider_catalog.dart';
+import '../providers/aiin_auth.dart';
+
+import 'aiin_connect_server.dart';
+import 'custom_providers.dart';
+import 'openrouter_oauth_server.dart';
+import 'provider_flow.dart';
+
+import 'agent_cli.dart';
 
 /// The aiin provider CLI commands (naming only: a private extension is
 /// library-private and cannot cross the partless boundary).
@@ -28,11 +43,11 @@ extension AgentCliAinCommands on AgentCli {
   bool startAiinArg(List<String> args) {
     if (args.first != 'aiin') return false;
     if (args.length == 1) {
-      unawaited(_handleAiinConnectCommand());
+      unawaited(handleAiinConnectCommand());
       return true;
     }
     if (args.length == 2 && args[1] == '--no-browser') {
-      unawaited(_handleAiinConnectCommand(noBrowser: true));
+      unawaited(handleAiinConnectCommand(noBrowser: true));
       return true;
     }
     return args[1] == 'key' ? _startAiinKeyArg(args) : _aiinUsage();
@@ -42,7 +57,7 @@ extension AgentCliAinCommands on AgentCli {
   bool _startAiinKeyArg(List<String> args) {
     if (args.length > 3) return _aiinUsage();
     unawaited(
-      _handleAiinConnectCommand(pasteKey: args.length > 2 ? args[2] : null),
+      handleAiinConnectCommand(pasteKey: args.length > 2 ? args[2] : null),
     );
     return true;
   }
@@ -57,12 +72,12 @@ extension AgentCliAinCommands on AgentCli {
   /// the connect itself, then the shared model-pick + named-entry apply.
   /// [noBrowser] skips the connect flow's automatic browser launch — the
   /// URL prints prominently instead (gh-1450).
-  Future<void> _handleAiinConnectCommand({
+  Future<void> handleAiinConnectCommand({
     String? pasteKey,
     bool noBrowser = false,
   }) async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       final credential = await _aiinAcquireCredential(
         pasteKey: pasteKey,
@@ -72,8 +87,8 @@ extension AgentCliAinCommands on AgentCli {
         await _applyAiinCredentials(credential.$1, email: credential.$2);
       }
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -227,7 +242,7 @@ extension AgentCliAinCommands on AgentCli {
   /// manual-entry fallback. Null = cancelled.
   Future<String?> _aiinPickModel(String url, String key) async {
     final ids = await fetchProviderModelIds('aiin', url, key);
-    if (ids.isNotEmpty) return _pickModelFromList(ids, title: 'AIIN model');
+    if (ids.isNotEmpty) return pickModelFromList(ids, title: 'AIIN model');
     final manual = await askLine('AIIN model id: ');
     final trimmed = manual?.trim() ?? '';
     return trimmed.isEmpty ? null : trimmed;

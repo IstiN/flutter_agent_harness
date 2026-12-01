@@ -1,4 +1,23 @@
-part of 'agent_cli.dart';
+/// The OpenRouter provider branch of `/provider`: the browser OAuth flow
+/// (loopback callback + code exchange), the headless OAuth variant, the
+/// API-key flow, and the auth-method choice. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../exceptions.dart';
+import '../model_roles/provider_catalog.dart';
+import '../providers/openrouter_oauth.dart';
+
+import 'custom_providers.dart';
+import 'openrouter_oauth_server.dart';
+import 'provider_flow.dart';
+
+import 'agent_cli.dart';
 
 extension ProviderOpenRouterAuth on AgentCli {
   /// Internal: shared across the agent_cli facade files.
@@ -40,7 +59,7 @@ extension ProviderOpenRouterAuth on AgentCli {
 
     // No args: show the OAuth vs API-key picker.
     if (args.length == 1) {
-      unawaited(_handleOpenRouterAuthMethodChoice());
+      unawaited(handleOpenRouterAuthMethodChoice());
       return true;
     }
 
@@ -54,11 +73,13 @@ extension ProviderOpenRouterAuth on AgentCli {
   /// store entry — the same chain startup uses) is offered first: opening a
   /// fresh session and running `/provider openrouter` must not force a
   /// re-auth when a stored key works. The sub-flows manage
-  /// [_providerFlowActive] themselves, so this picker releases the gate
+  /// [providerFlowActive] themselves, so this picker releases the gate
   /// before handing off.
-  Future<void> _handleOpenRouterAuthMethodChoice() async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleOpenRouterAuthMethodChoice() async {
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       final spec = providerCatalog['openrouter'];
       final storedKey = spec == null
@@ -80,16 +101,16 @@ extension ProviderOpenRouterAuth on AgentCli {
         return;
       }
       // Release the flow gate so the sub-flow can take its own lock.
-      _providerFlowActive = false;
+      providerFlowActive = false;
       switch (choice) {
         case 'stored':
           // A catalog switch: the previously-active custom entry must stop
           // receiving `/model` memory updates.
-          _activeCustomName = null;
+          activeCustomName = null;
           await switchProvider(
             spec!,
             spec.defaultBaseUrl,
-            _agent.state.model.id,
+            agent.state.model.id,
           );
         case 'oauth':
           await _handleOpenRouterOAuthCommand(headless: false);
@@ -97,8 +118,8 @@ extension ProviderOpenRouterAuth on AgentCli {
           await _runOpenRouterApiKeyFlow();
       }
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -128,11 +149,11 @@ extension ProviderOpenRouterAuth on AgentCli {
       // catalog switch stores the key under the endpoint-scoped slot.
       // `/model` memory continues on that entry when it exists; without
       // one this is a plain catalog switch (no entry to record into).
-      _activeCustomName = existing?.name;
+      activeCustomName = existing?.name;
       await switchProvider(
         spec,
         spec.defaultBaseUrl,
-        _agent.state.model.id,
+        agent.state.model.id,
         token: key.trim(),
       );
       return;
@@ -150,7 +171,7 @@ extension ProviderOpenRouterAuth on AgentCli {
         spec: spec,
         baseUrl: spec.defaultBaseUrl,
         name: name,
-        modelId: _agent.state.model.id,
+        modelId: agent.state.model.id,
         token: key.trim(),
       ),
     );
@@ -169,16 +190,16 @@ extension ProviderOpenRouterAuth on AgentCli {
     required bool headless,
     bool noBrowser = false,
   }) async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await _runOpenRouterOAuthCommand(
         headless: headless,
         noBrowser: noBrowser,
       );
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -209,7 +230,7 @@ extension ProviderOpenRouterAuth on AgentCli {
 
     if (key == null) return;
 
-    await _applyOpenRouterOAuthKey(spec, key);
+    await applyOpenRouterOAuthKey(spec, key);
   }
 
   /// Headless OAuth: show the URL, ask the user to paste the code, exchange it.
@@ -266,7 +287,9 @@ extension ProviderOpenRouterAuth on AgentCli {
   /// stale scoped entry from an older manual paste SHADOWING the fresh
   /// OAuth key in every new session — the new window resolved the old,
   /// often revoked, key and looked "logged out".
-  Future<void> _applyOpenRouterOAuthKey(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> applyOpenRouterOAuthKey(
     ProviderSpec spec,
     OpenRouterOAuthKey key,
   ) async {
@@ -293,26 +316,26 @@ extension ProviderOpenRouterAuth on AgentCli {
     saveCatalogConnectEntry(spec, name: name);
     // already active (not just any openai-completions endpoint).
     final isOpenRouterActive =
-        _activeCustomName == null &&
-        _agent.state.model.provider == spec.name &&
-        _agent.state.model.baseUrl == spec.defaultBaseUrl;
+        activeCustomName == null &&
+        agent.state.model.provider == spec.name &&
+        agent.state.model.baseUrl == spec.defaultBaseUrl;
     if (isOpenRouterActive) {
-      _apiKey = key.key;
-      _explicitToken = true;
-      _streamFunction = catalogStreamFunction(
+      apiKey = key.key;
+      explicitToken = true;
+      streamFunction = catalogStreamFunction(
         spec.kind,
         key.key,
         // The guard above pinned this to the catalog identity.
         providerName: spec.name,
       );
-      _agent.streamFunction = _streamFunction;
+      agent.streamFunction = streamFunction;
       io.writeln('OpenRouter key updated for current session');
     } else {
       // Switch to OpenRouter so the key is immediately usable.
       await switchProvider(
         spec,
         spec.defaultBaseUrl,
-        _agent.state.model.id,
+        agent.state.model.id,
         token: key.key,
         tokenKeyName: keyName,
       );

@@ -372,7 +372,7 @@ extension CubeCommands on AgentCli {
       await _cubeSandboxOptions(),
     );
     if (picked == null) return;
-    if (picked == _cubePickCustom) {
+    if (picked == cubePickCustom) {
       final path = await askLine('cube manifest path (empty cancels): ');
       final trimmed = path?.trim() ?? '';
       if (trimmed.isEmpty) return;
@@ -399,7 +399,7 @@ extension CubeCommands on AgentCli {
           ('.fah/cubes/$name.yaml', name, 'project cube manifest'),
       for (final preset in CubePresets.all)
         (preset.id, preset.title, preset.description),
-      (_cubePickCustom, 'custom path...', 'enter a manifest path'),
+      (cubePickCustom, 'custom path...', 'enter a manifest path'),
     ];
   }
 
@@ -463,4 +463,6 @@ extension CubeCommands on AgentCli {
 /// by their relative manifest path, so no key can collide).
 const String _cubePickOff = 'off';
 
-const String _cubePickCustom = 'custom';
+/// Internal: shared across the agent_cli facade files (doc-only promotion:
+/// @internal trips the facade barrel's invalid_export_of_internal_element).
+const String cubePickCustom = 'custom';

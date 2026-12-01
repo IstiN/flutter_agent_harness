@@ -868,7 +868,6 @@ final class AgentCliConfig {
   /// count FROM the envelope, so low-iteration containers exercise the
   /// exact same encrypt/decrypt/AEAD/failure paths (the golden-vector
   /// compat suite already pins low-iteration vectors).
-  @visibleForTesting
   final int? providerExportIterationsOverride;
 
   /// Live-session presence heartbeats: the running CLI registers its

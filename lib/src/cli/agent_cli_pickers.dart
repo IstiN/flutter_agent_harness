@@ -116,7 +116,7 @@ extension AgentCliPickers on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> tuiPickProvider(String key) async {
-    if (key == 'add') return _openAddProviderPicker();
+    if (key == 'add') return openAddProviderPicker();
     if (key.startsWith('saved:')) return _tuiPickSavedProviderEdit(key);
     await _tuiPickExtOrCatalog(key);
   }

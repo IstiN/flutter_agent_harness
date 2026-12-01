@@ -179,7 +179,7 @@ extension AgentCliProviderCommands on AgentCli {
 
   /// Runs the browser OpenRouter OAuth flow and returns only the minted
   /// key: the edit wizard's own apply path persists it under the entry's
-  /// key slot and switches, so the connect-time [_applyOpenRouterOAuthKey]
+  /// key slot and switches, so the connect-time [applyOpenRouterOAuthKey]
   /// (which stores + switches immediately) does not fit here.
   Future<String?> _mintOpenRouterOAuthKey() async {
     final exchangeFn =
@@ -194,7 +194,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// Runs the CodeMie SSO login and returns only the freshly minted cookie
   /// string. Mirrors [_mintOpenRouterOAuthKey]: the edit wizard's own apply
   /// path persists it under the entry's key slot and switches, so the
-  /// connect-time [_applyCodeMieSsoCredentials] (which also saves a
+  /// connect-time [applyCodeMieSsoCredentials] (which also saves a
   /// registry entry and asks for a name) does not fit here.
   Future<String?> _mintCodeMieSsoCookie() async {
     // No argv surface on the editor path: the default policy

@@ -14,9 +14,31 @@
 ///   path carries any provider type, current provider only).
 ///
 /// Split from `provider_commands.dart` to keep that file under the
-/// 2800-line gate. Same library (a `part of`), so the extension sees the
-/// class's private members.
-part of 'agent_cli.dart';
+/// 2800-line gate. A facade library importing `agent_cli.dart`, so the
+/// extension reaches the class's public/@internal surface with no other
+/// change.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:meta/meta.dart';
+
+import '../env/execution_env.dart';
+import '../exceptions.dart' show ConfigException;
+import '../model.dart';
+import '../model_roles/provider_catalog.dart';
+import '../providers/chatgpt_oauth.dart';
+import '../providers/codemie_sso.dart';
+import '../providers/fahx_codec.dart';
+
+import 'clipboard_reader.dart';
+import 'clipboard_writer.dart';
+import 'custom_providers.dart';
+import 'paste_image.dart';
+import 'provider_transfer_payload.dart';
+
+import 'agent_cli.dart';
 
 /// The current-provider identity the transfer commands export.
 typedef _TransferSubject = ({
@@ -95,17 +117,17 @@ extension AgentCliProviderExport on AgentCli {
 
   /// The shared provider-flow gate: export/import need the REPL answering
   /// lines (passphrase prompts, gates), and must never interleave with a
-  /// connect wizard (the established `_providerFlowActive` refusal).
+  /// connect wizard (the established `providerFlowActive` refusal).
   Future<void> _handleProviderTransferCommand(
     Future<void> Function() run,
   ) async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await run();
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -126,14 +148,14 @@ extension AgentCliProviderExport on AgentCli {
   }
 
   /// The CURRENT provider (AC8): the entry pinned by the live model when
-  /// one is active, else the catalog spec behind `_agent.state.model`'s
+  /// one is active, else the catalog spec behind `agent.state.model`'s
   /// provider. Null when neither resolves (`fake:` and other non-exportable
   /// providers) — both export commands refuse.
   ({ProviderSpec spec, CustomProviderEntry? entry, String baseUrl})?
   _transferSubject() {
-    final active = _activeCustomName;
+    final active = activeCustomName;
     final entry = active == null ? null : config.customProviders?.find(active);
-    final model = _agent.state.model;
+    final model = agent.state.model;
     final spec = entry?.spec ?? catalogProvider(model.provider);
     if (spec == null) return null;
     return (
@@ -163,7 +185,7 @@ extension AgentCliProviderExport on AgentCli {
   /// an explicit `jwt` keeps the plain-secret kind. A JWT-shaped resolved
   /// credential ([resolvedValue]) is the RULE-P shape tie-breaker: it
   /// rides the Bearer path exactly like an explicit `jwt` entry — the
-  /// same rule `switchToSavedCodeMieProvider` and `_findCodeMieSsoEntry`
+  /// same rule `switchToSavedCodeMieProvider` and `findCodeMieSsoEntry`
   /// apply. ChatGPT/Copilot are OAuth blobs, everything else is a plain
   /// api-key/JWT secret.
   ProviderTransferKeyKind _transferKeyKind(
@@ -226,7 +248,7 @@ extension AgentCliProviderExport on AgentCli {
   void _printNonExportableRefusal() {
     io.writeln(
       'nothing to export: the current provider '
-      '("${_agent.state.model.provider}") is not an exportable provider',
+      '("${agent.state.model.provider}") is not an exportable provider',
     );
   }
 
@@ -243,7 +265,7 @@ extension AgentCliProviderExport on AgentCli {
     final (subject, key) = resolved;
     final (what, content, slotComment) = authOnly
         ? _cicdSecretPresentation(key)
-        : _cicdJsonContent(subject, key, _agent.state.model);
+        : _cicdJsonContent(subject, key, agent.state.model);
     if (!await _confirmTransferGate(
       '${subject.spec.name}: $what',
       parsed.destination,
@@ -434,7 +456,7 @@ extension AgentCliProviderExport on AgentCli {
       entry: subject.entry,
       catalog: subject.entry == null ? subject.spec.name : null,
       baseUrl: subject.entry == null ? subject.baseUrl : null,
-      modelId: _agent.state.model.id,
+      modelId: agent.state.model.id,
       key: ProviderTransferKey(
         name: key.slot,
         kind: key.kind,
@@ -552,7 +574,7 @@ extension AgentCliProviderExport on AgentCli {
   Future<String?> _readTransferContainer({required String? path}) async {
     if (path != null) {
       final home = config.homeDir ?? config.env.cwd;
-      switch (await config.env.readTextFile(_expandHomePath(path, home))) {
+      switch (await config.env.readTextFile(expandHomePath(path, home))) {
         case Ok(:final value):
           return value;
         case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -684,7 +706,7 @@ extension AgentCliProviderExport on AgentCli {
     // customProviders: config section on this callback): a declined
     // switch must not LOSE the import on quit while its keychain slot
     // survives. The pin/active state is NOT touched here.
-    await config.onProviderChanged?.call(_providerKind, _apiKey);
+    await config.onProviderChanged?.call(providerKind, apiKey);
     if (key != null) {
       await storeProviderToken(
         spec,

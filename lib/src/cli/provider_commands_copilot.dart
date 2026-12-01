@@ -1,4 +1,22 @@
-part of 'agent_cli.dart';
+/// The GitHub Copilot provider branch of `/provider`: connects an account
+/// (device flow or a pasted GitHub token), saves it as a named registry
+/// entry, and refreshes its OAuth token. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../model_roles/provider_catalog.dart';
+import '../providers/copilot_device_flow.dart';
+import '../providers/copilot_oauth.dart';
+import '../providers/models_for_endpoint.dart';
+
+import 'custom_providers.dart';
+
+import 'agent_cli.dart';
 
 extension ProviderCopilotAuth on AgentCli {
   /// The `/provider copilot` branch: connects a GitHub Copilot account
@@ -12,20 +30,22 @@ extension ProviderCopilotAuth on AgentCli {
       io.writeln('usage: /provider copilot');
       return true;
     }
-    unawaited(_handleCopilotConnectCommand());
+    unawaited(handleCopilotConnectCommand());
     return true;
   }
 
   /// Runs the Copilot connect flow with the shared flow gate (the REPL
   /// keeps reading lines so the flow's prompts get answered).
-  Future<void> _handleCopilotConnectCommand() async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleCopilotConnectCommand() async {
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await _runCopilotConnectCommand();
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -247,8 +267,8 @@ extension ProviderCopilotAuth on AgentCli {
       }
     }
     final picked = ids.isNotEmpty
-        ? await _pickModelFromList(ids, title: 'Copilot model')
-        : await _manualModelId();
+        ? await pickModelFromList(ids, title: 'Copilot model')
+        : await manualModelId();
     if (picked == null) {
       io.writeln('Copilot connect cancelled');
       return;
@@ -262,7 +282,7 @@ extension ProviderCopilotAuth on AgentCli {
         keyName: keyName,
       ),
     );
-    _activeCustomName = name;
+    activeCustomName = name;
     io.writeln('saved provider $name (listed in /provider)');
     await switchProvider(
       spec,
@@ -281,7 +301,7 @@ extension ProviderCopilotAuth on AgentCli {
       ('individual', 'individual', copilotIndividualBaseUrl),
       ('business', 'business', copilotBusinessBaseUrl),
       ('enterprise', 'enterprise', copilotEnterpriseBaseUrl),
-      (_cubePickCustom, 'custom base URL', 'a corporate/new Copilot endpoint'),
+      (cubePickCustom, 'custom base URL', 'a corporate/new Copilot endpoint'),
     ]);
     return switch (plan) {
       null => null,

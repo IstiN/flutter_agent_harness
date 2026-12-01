@@ -1,20 +1,37 @@
-part of 'agent_cli.dart';
-
 /// Provider-preset helpers for [AgentCli]: the "Add provider" picker and the
-/// catalog-specific setup flows it launches. Kept in a part file so the main
-/// class stays under the line-count limit.
+/// catalog-specific setup flows it launches. Split into its own library so
+/// the main class stays under the line-count limit — a facade library
+/// importing `agent_cli.dart`, so the extension reaches the class's
+/// public/@internal surface with no other change.
 /// Internal: shared across the agent_cli facade files.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../model_roles/provider_catalog.dart';
+
+import 'provider_flow.dart';
+import 'tui_repl.dart';
+
+import 'agent_cli.dart';
+
+/// Provider-preset helpers for [AgentCli]: the "Add provider" picker and
+/// the catalog-specific setup flows it launches.
 extension AgentCliProviderPresets on AgentCli {
   /// The preset picker for adding a new provider: catalog presets each
   /// launching their specific setup flow, plus `Custom` as the generic
   /// openai-compatible path.
-  void _openAddProviderPicker() {
-    _tuiController?.openPicker('addProvider', 'Add provider', [
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void openAddProviderPicker() {
+    tuiController?.openPicker('addProvider', 'Add provider', [
       ...addProviderItems(),
     ]);
   }
 
-  /// The rows of [_openAddProviderPicker]. Every `preset:<name>` key MUST
+  /// The rows of [openAddProviderPicker]. Every `preset:<name>` key MUST
   /// have a matching entry in [addProviderHandlers] — the picker used to
   /// ship without Copilot even though `/provider copilot` worked, because
   /// this list is hand-maintained (the test asserts the pairing).
@@ -82,7 +99,7 @@ extension AgentCliProviderPresets on AgentCli {
       description: 'Gemini models — API key',
     ),
     const MenuItem(
-      key: _cubePickCustom,
+      key: cubePickCustom,
       label: 'Custom',
       description: 'any OpenAI-compatible endpoint',
     ),
@@ -92,7 +109,7 @@ extension AgentCliProviderPresets on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> tuiPickAddProvider(String key) async {
-    if (key == _cubePickCustom) return startProviderFlow();
+    if (key == cubePickCustom) return startProviderFlow();
     if (!key.startsWith('preset:')) return;
     await addProviderHandlers[key.substring('preset:'.length)]?.call();
   }
@@ -102,14 +119,14 @@ extension AgentCliProviderPresets on AgentCli {
   /// shows — presets, `Custom` last — and route the choice like
   /// [tuiPickAddProvider]. Only `Custom` lands in the api-type wizard; a
   /// preset opens its own flow (which prefills or never asks the api
-  /// type). Gate convention mirrors [_handleOpenRouterAuthMethodChoice]:
-  /// hold [_providerFlowActive] across the pick, release before handing
+  /// type). Gate convention mirrors [handleOpenRouterAuthMethodChoice]:
+  /// hold [providerFlowActive] across the pick, release before handing
   /// off — every sub-flow takes the gate itself.
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> handleFreshInstallProviderChoice() async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       io.writeln('choose a provider to set up (Ctrl-C to skip)');
       final choice = await pickOption('choose provider', [
@@ -123,17 +140,17 @@ extension AgentCliProviderPresets on AgentCli {
           ),
       ]);
       // Release the flow gate so the sub-flow can take its own lock.
-      _providerFlowActive = false;
+      providerFlowActive = false;
       if (choice == null) {
         io.writeln('provider setup cancelled');
-      } else if (choice == _cubePickCustom) {
+      } else if (choice == cubePickCustom) {
         await startProviderFlow();
       } else {
         await addProviderHandlers[choice]?.call();
       }
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -156,8 +173,8 @@ extension AgentCliProviderPresets on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> handleKimiCommand({String? baseUrl}) async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     // True when the generic wizard took over (it manages the gate itself).
     var handedOff = false;
     try {
@@ -175,8 +192,8 @@ extension AgentCliProviderPresets on AgentCli {
       }
     } finally {
       if (!handedOff) {
-        _providerFlowActive = false;
-        _promptLineBuffer.clear();
+        providerFlowActive = false;
+        promptLineBuffer.clear();
       }
     }
   }
@@ -205,7 +222,7 @@ extension AgentCliProviderPresets on AgentCli {
     }
     if (choice == 'another') {
       // Hand off to the wizard: release the gate first, it takes its own.
-      _providerFlowActive = false;
+      providerFlowActive = false;
       startProviderFlow(
         initialType: 'openai',
         initialBaseUrl: url,
@@ -215,7 +232,7 @@ extension AgentCliProviderPresets on AgentCli {
     }
     // A catalog switch (resolved key): the previously-active custom entry
     // must stop receiving `/model` memory updates.
-    _activeCustomName = null;
+    activeCustomName = null;
     final picked = await _kimiPickModel(spec, url, null);
     if (picked == null) {
       io.writeln('kimi setup cancelled');
@@ -238,7 +255,7 @@ extension AgentCliProviderPresets on AgentCli {
     // saved entry's own key resolution inside the fetch (empty = the
     // endpoint decides; failure falls back to manual entry).
     final ids = await fetchProviderModelIds(spec.name, url, key ?? '');
-    if (ids.isNotEmpty) return _pickModelFromList(ids, title: 'Kimi model');
+    if (ids.isNotEmpty) return pickModelFromList(ids, title: 'Kimi model');
     final manual = await askLine('Kimi model id: ');
     final trimmed = manual?.trim() ?? '';
     return trimmed.isEmpty ? null : trimmed;
@@ -308,7 +325,7 @@ extension AgentCliProviderPresets on AgentCli {
     required String? typed,
     required String? resolved,
   }) async {
-    _activeCustomName = null;
+    activeCustomName = null;
     final picked = await _kimiPickModel(spec, url, typed ?? resolved);
     if (picked == null) {
       io.writeln('kimi setup cancelled');
@@ -322,11 +339,11 @@ extension AgentCliProviderPresets on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Map<String, Future<void> Function()> get addProviderHandlers => {
-    'aiin': () => _handleAiinConnectCommand(),
-    'openrouter': () => _handleOpenRouterAuthMethodChoice(),
-    'chatgpt': () => _handleChatGptOAuthCommand(headless: false),
-    'copilot': () => _handleCopilotConnectCommand(),
-    'codemie': () => _handleCodeMieAuthMethodChoice(),
+    'aiin': () => handleAiinConnectCommand(),
+    'openrouter': () => handleOpenRouterAuthMethodChoice(),
+    'chatgpt': () => handleChatGptOAuthCommand(headless: false),
+    'copilot': () => handleCopilotConnectCommand(),
+    'codemie': () => handleCodeMieAuthMethodChoice(),
     'dial': () => startDialProviderSetup(),
     'openai': () async => startProviderFlow(initialType: 'openai'),
     'anthropic': () async => startProviderFlow(initialType: 'anthropic'),
