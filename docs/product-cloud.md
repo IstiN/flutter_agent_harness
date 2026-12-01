@@ -48,6 +48,15 @@ A profile is external JSON, not a source-tree edit:
       "icon": "open_in_new"
     }
   ],
+  "brand": {
+    "logoClick": {"url": "https://app.host.example/home"}
+  },
+  "rail": [
+    {"type": "brand"},
+    {"type": "link", "label": "Pricing", "url": "https://host.example/pricing", "icon": "payments"},
+    {"type": "link", "label": "Docs", "url": "https://docs.host.example/", "icon": "menu_book"},
+    {"type": "sessionFilters"}
+  ],
   "featureFlags": ["cloudSync"],
   "brandAssets": {
     "icon192": "icon-192.png",
@@ -60,7 +69,44 @@ A profile is external JSON, not a source-tree edit:
 
 `headerLinks` entries require a non-empty `label` and an absolute HTTP(S) `url`.
 The optional `icon` supports `open_in_new`; malformed entries are omitted with a
-build warning instead of rejecting the profile.
+build warning instead of rejecting the profile. `headerLinks` is DEPRECATED
+(gh-2567) when `rail` is defined: the rail is the single source of truth for
+the WIDE-layout product navigation, and parsing emits a deprecation warning.
+The rail is a wide-only surface (narrow/phone windows render the bottom dock,
+which has no product slots), so narrow form factors keep today's header
+contract — the brand tile and these `headerLinks` — until a narrow product
+surface ships.
+
+`brand.logoClick` (gh-2567) overrides what tapping the product logo does —
+in the rail tile AND in the header brand, with or without a `rail`:
+`"chat"` (default — reveal/open the chat interface, the stock behavior),
+`{"url": "https://..."}` (open that URL in an external browser), or `"none"`
+(the logo is inert, on every surface). Malformed values warn and fall back to
+`"chat"`.
+
+`rail` (gh-2567) is the ordered product navigation in the left rail, below the
+profile's own entries. It renders on wide layouts (medium/large windows);
+narrow windows collapse to the bottom dock and keep the header brand +
+`headerLinks` (ticket E3):
+
+- `{"type": "brand"}` — the product logo tile (moved OUT of the WIDE-layout
+  chat header; that header keeps only the session title + its actions). Its
+  tap honours `brand.logoClick`.
+- `{"type": "link", "label": ..., "url": ..., "icon": ...}` — a custom icon+label
+  row opening an external HTTP(S) URL. `icon` must be one of the declarative
+  names in `faProductRailIconNames` (snake_case Material icon ids; the stock
+  header-link icon `open_in_new` is included); unknown names drop the entry
+  with a build warning.
+- `{"type": "sessionFilters"}` — the stock session-filter group (All/Unread/
+  Local/Networks/Channels/Activity/Apps, whatever the shell offers today),
+  expanded at the entry's position. Omit it only for a product-only rail.
+
+Absent `rail` keeps stock behavior byte-identically (rail shows only the stock
+filters; the header keeps brand + headerLinks). Unknown entry types and
+malformed entries (empty label, non-HTTP(S) url, unknown icon) are omitted
+with build warnings; the rest of the rail still renders. Profiles without a
+`rail` are unaffected; stock Fa (no profile) is byte-identical on every
+surface.
 
 Build from any host checkout:
 

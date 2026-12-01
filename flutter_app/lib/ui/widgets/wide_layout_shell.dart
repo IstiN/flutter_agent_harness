@@ -51,6 +51,7 @@ import 'package:fa/ui/network/devices_page.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
 import 'package:fa/ui/widgets/messenger_navigation_controls.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
+import 'package:fa/ui/widgets/product_rail.dart';
 import 'package:fa/ui/chats/chat_list_controller.dart';
 import 'package:fa/ui/chats/chat_list_entry.dart';
 import 'package:fa/ui/chats/chat_list_panel.dart';
@@ -73,12 +74,18 @@ import 'package:fa/ui/screens/settings_navigation.dart';
 import 'package:fa/ui/widgets/boot_oversize_notice.dart';
 import 'package:fa/ui/widgets/sidebar_sessions_list.dart';
 import 'package:fa_ui/fa_ui.dart';
+import 'package:url_launcher/url_launcher.dart' as url_launcher;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show
         CwdOverrideEnv,
         ExecutionEnv,
+        FaProductConfig,
+        FaProductLogoClickKind,
+        FaProductRailBrand,
+        FaProductRailLink,
+        FaProductRailSessionFilters,
         SessionMetadata,
         createSessionId,
         isSubagentSession,
@@ -1277,7 +1284,7 @@ class _WideLayoutShellState extends State<WideLayoutShell>
       onNew: FaDuoControlRail.isActive(context)
           ? null
           : () => unawaited(_newSession()),
-      onBrandTap: () => unawaited(_revealActiveChat()),
+      onBrandTap: _headerBrandTap(ProductConfigScope.of(context)),
       onBrandLongPress: () => unawaited(_mintSessionFromBrand()),
       collapsed: true,
       onExpand: () => setState(() {
@@ -1419,22 +1426,112 @@ class _WideLayoutShellState extends State<WideLayoutShell>
   /// The wide shell's left rail surface + the 8pt seam before the content
   /// column (Telegram pattern). Badges: unread chats on the Unread row,
   /// running sessions (muted) on the Local row.
+  ///
+  /// gh-2567: a profile defining its own `rail` replaces the stock-only
+  /// content with the configured entries — the brand tile (moved out of the
+  /// chat header) and custom link rows render ABOVE the stock session
+  /// filters, wherever the `sessionFilters` marker sits in the config.
   Widget _buildNavRail() {
     return ListenableBuilder(
       listenable: _chatController,
-      builder: (context, _) => MessengerNavRail(
-        key: const ValueKey('messengerNavRail'),
-        destinations: [
+      builder: (context, _) {
+        final product = ProductConfigScope.of(context);
+        final stock = [
           for (final destination in _railDestinations())
             if (destination.rowKey !=
                 const ValueKey('messengerPrimaryNav-settings'))
               destination,
-        ],
-        settingsLabel: context.l10n.settingsTitle,
-        settingsSelected: _section == _WideShellSection.settings,
-        onSettingsTap: () => unawaited(_openSettings()),
-      ),
+        ];
+        return MessengerNavRail(
+          key: const ValueKey('messengerNavRail'),
+          leadingRows: product.hasRail
+              ? _productRailRows(context, product, stock)
+              : const <Widget>[],
+          destinations: product.hasRail ? const [] : stock,
+          settingsLabel: context.l10n.settingsTitle,
+          settingsSelected: _section == _WideShellSection.settings,
+          onSettingsTap: () => unawaited(_openSettings()),
+        );
+      },
     );
+  }
+
+  /// The product rail rows in config order: brand tiles honour
+  /// `brand.logoClick` (chat reveal / external URL / inert), link rows
+  /// open external URLs, and the `sessionFilters` marker expands to the
+  /// stock destinations at its position.
+  List<Widget> _productRailRows(
+    BuildContext context,
+    FaProductConfig product,
+    List<MessengerRailDestination> stock,
+  ) {
+    final rows = <Widget>[];
+    var linkIndex = 0;
+    for (final entry in product.rail!) {
+      switch (entry) {
+        case FaProductRailBrand():
+          rows.add(ProductRailBrandRow(onTap: _logoTap(product)));
+        case FaProductRailLink link:
+          rows.add(
+            MessengerNavRailItem(
+              destination: MessengerRailDestination(
+                rowKey: ValueKey('productRailLink-${linkIndex++}'),
+                icon: productRailIcon(link.icon) ?? Icons.link,
+                label: link.label,
+                selected: false,
+                onTap: (_) => unawaited(_launchExternal(link.url, 'rail link')),
+              ),
+            ),
+          );
+        case FaProductRailSessionFilters():
+          rows.addAll([
+            for (final destination in stock)
+              MessengerNavRailItem(destination: destination),
+          ]);
+      }
+    }
+    return rows;
+  }
+
+  /// The rail brand tile's tap for the profile's `brand.logoClick`: the
+  /// default `chat` reveals the active chat (today's header-brand
+  /// behavior — no duplicate chat is created), a configured URL opens
+  /// externally, and `none` leaves the tile inert.
+  VoidCallback? _logoTap(FaProductConfig product) =>
+      switch (product.logoClick.kind) {
+        FaProductLogoClickKind.chat => () => unawaited(_revealActiveChat()),
+        FaProductLogoClickKind.url => () => unawaited(
+          _launchExternal(product.logoClick.url!, 'logo click'),
+        ),
+        FaProductLogoClickKind.none => null,
+      };
+
+  /// The HEADER brand taps honour `brand.logoClick` too (review gh-2567:
+  /// the field is an independent capability — no `rail` required). Unlike
+  /// [_logoTap], `none` returns a no-op closure instead of null: the
+  /// header falls back `onBrandTap ?? onProfile`, and null would hand the
+  /// tap to the profile handler, breaking the `none`-is-inert contract.
+  VoidCallback _headerBrandTap(FaProductConfig product) =>
+      switch (product.logoClick.kind) {
+        FaProductLogoClickKind.chat => () => unawaited(_revealActiveChat()),
+        FaProductLogoClickKind.url => () => unawaited(
+          _launchExternal(product.logoClick.url!, 'logo click'),
+        ),
+        FaProductLogoClickKind.none => () {},
+      };
+
+  /// External launch shared by the rail links and the logo URL click.
+  /// A missing platform handler is non-fatal chrome, not a chat error.
+  Future<void> _launchExternal(Uri url, String what) async {
+    try {
+      await url_launcher.launchUrl(
+        url,
+        mode: url_launcher.LaunchMode.externalApplication,
+        webOnlyWindowName: '_blank',
+      );
+    } on Object {
+      AppLog.i('shell', 'product rail $what launch failed: $url');
+    }
   }
 
   // ---------------------------------------------------------------------------
