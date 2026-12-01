@@ -6,7 +6,17 @@
 // [AgentService] lives here so the main file stays under the 2800-line
 // guard. Same library, so private members resolve.
 
-part of 'agent_service.dart';
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+
+import 'package:fa/l10n/l10n_ext.dart';
+import 'agent_service.dart';
+
 
 extension AgentServiceAssistant on AgentService {
   /// Internal: shared across the agent_service facade files.

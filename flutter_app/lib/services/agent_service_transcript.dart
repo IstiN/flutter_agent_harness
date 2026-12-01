@@ -2,7 +2,23 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:fa_ui/fa_ui.dart'
+    show
+        FaChatAttachment,
+        FaChatExpandControl,
+        FaChatMessage,
+        isFaSystemNoticeContent;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'chat_compaction_rows.dart';
+
+import 'package:fa/services/upload.dart';
+import 'agent_service.dart';
+
 
 /// Matches the agent-facing `[attached file: `<path>` — read it with your
 /// tools]` reference every send path prepends per attachment.

@@ -24,6 +24,7 @@ import 'app_log.dart';
 import 'package:fa/apps/dynamic_messages.dart';
 
 import 'agent_service.dart';
+import 'agent_service_transcript.dart';
 
 
 /// Internal marker in `pendingRequestRecords`: the flush turns it into

@@ -20,6 +20,7 @@ import 'chat_compaction_rows.dart';
 import 'package:fa/services/project_mount_env.dart';
 
 import 'agent_service.dart';
+import 'agent_service_transcript.dart';
 
 
 extension AgentServiceSessions on AgentService {

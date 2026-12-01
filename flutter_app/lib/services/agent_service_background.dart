@@ -33,8 +33,8 @@ extension AgentServiceBackground on AgentService {
       await LiveActivity.end();
       return;
     }
-    _liveActivityEndTimer?.cancel();
-    _liveActivityEndTimer = Timer(const Duration(seconds: 4), () {
+    liveActivityEndTimer?.cancel();
+    liveActivityEndTimer = Timer(const Duration(seconds: 4), () {
       unawaited(LiveActivity.end());
     });
   }

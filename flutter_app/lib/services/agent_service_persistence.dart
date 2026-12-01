@@ -100,7 +100,7 @@ extension AgentServicePersistence on AgentService {
       // message its request produced — the replay walk derives the step
       // from exactly that neighborhood.
       if (message is AssistantMessage) {
-        await _flushRequestSummaries(session);
+        await flushRequestSummaries(session);
       }
       final id = await session.appendMessage(message);
       // The finalized record replaces the streamed synthetic rows in the
@@ -117,11 +117,11 @@ extension AgentServicePersistence on AgentService {
     // Leftovers (a run aborted before its assistant reply) flush at the
     // tail; the next assistant step re-attaches them or they stay an
     // inert orphan.
-    await _flushRequestSummaries(session);
+    await flushRequestSummaries(session);
     // Presented dynamic messages persist right after the messages that
     // carried them (the replay walk inserts each marker by counting the
     // message records ahead of it on the chain).
-    await _flushDynamicWidgets(session);
+    await flushDynamicWidgets(session);
     persistedCount = all.length;
   }
 }

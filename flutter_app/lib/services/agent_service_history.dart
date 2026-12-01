@@ -16,6 +16,7 @@ import 'chat_compaction_rows.dart';
 
 
 import 'agent_service.dart';
+import 'agent_service_transcript.dart';
 
 
 /// Windowed-history internals of [AgentService] (issue #135): the

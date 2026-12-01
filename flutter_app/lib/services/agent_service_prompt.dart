@@ -30,7 +30,8 @@ SandboxPlatform _sandboxPlatformOf() => isWebPlatform
 /// ([formatSandboxHostProfile], issue #692 B) pinning the runtime reality
 /// (platform, WASI, no sockets, tool classes, WASI failure first aid);
 /// the desktop prompt stays byte-identical (issue #692 AC2).
-String _effectiveAgentSystemPrompt(
+/// Internal: shared across the agent_service facade files.
+String effectiveAgentSystemPrompt(
   AgentConfig config,
   SecretRedactor? redactor, [
   SandboxPlatform? platformOverride,

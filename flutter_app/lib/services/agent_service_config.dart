@@ -10,7 +10,7 @@
 part of 'agent_service.dart';
 
 extension AgentServiceAppConfig on AgentService {
-  /// The layered redaction pipeline ([_attachRedactor]); null when the
+  /// The layered redaction pipeline ([attachRedactor]); null when the
   /// yaml section disabled redaction (issue #1078 AC4 tests).
   @visibleForTesting
   RedactionPipeline? get redactionPipelineForTest => redactionPipeline;
@@ -30,7 +30,7 @@ extension AgentServiceAppConfig on AgentService {
   /// The settings Redaction section reads this.
   bool get redactionEnabled =>
       redactionPipeline?.config.enabled ??
-      (_yamlRedactConfig?.enabled ?? true);
+      (yamlRedactConfig?.enabled ?? true);
 
   /// Attaches the ttsr controller when the yaml section ships rules
   /// (issue #1078 AC3) — the CLI's exact pair ([TtsrManager] over
@@ -104,10 +104,10 @@ extension AgentServiceAppConfig on AgentService {
       // request_secret grant lands.
       redactionPipeline = RedactionPipeline(
         registeredSecrets: [
-          for (final value in _bootSecrets.values)
+          for (final value in bootSecrets.values)
             if (value.length >= SecretRedactor.minValueLength) value,
         ],
-        config: (_yamlRedactConfig ?? const RedactionConfig()).copyWith(
+        config: (yamlRedactConfig ?? const RedactionConfig()).copyWith(
           enabled: true,
         ),
       );

@@ -2,7 +2,19 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'app_log.dart';
+import 'agent_service_connection_guard.dart';
+
+import 'package:fa/apps/dynamic_messages.dart';
+import 'agent_service.dart';
+import 'agent_service_events.dart';
+
 
 /// Session-lifecycle internals of [AgentService]: the error clearing,
 /// the service teardown behind [AgentService.dispose] (everything but
@@ -12,7 +24,8 @@ part of 'agent_service.dart';
 /// persist pass. The state fields they drive stay on the class (same
 /// library).
 extension AgentServiceLifecycle on AgentService {
-  void _clearError() {
+  /// Internal: shared across the agent_service facade files.
+  void clearError() {
     if (error != null) {
       error = null;
       notify();
@@ -28,7 +41,8 @@ extension AgentServiceLifecycle on AgentService {
 
   /// Persists presented dynamic messages as `dynamic_widget` custom
   /// records (the replay source; see [DynamicMessagesService.adoptBranch]).
-  Future<void> _flushDynamicWidgets(Session session) async {
+  /// Internal: shared across the agent_service facade files.
+  Future<void> flushDynamicWidgets(Session session) async {
     for (final data in dynamicMessages.drainRecordPayloads()) {
       await session.appendCustomEntry(
         customType: DynamicMessagesService.recordType,
@@ -43,7 +57,8 @@ extension AgentServiceLifecycle on AgentService {
   /// buffered requests flush as one batch — the replay walk keys by chain
   /// position, so a throttled multi-request burst can coalesce onto one
   /// step; per-request keys if that matters.
-  Future<void> _flushRequestSummaries(Session session) async {
+  /// Internal: shared across the agent_service facade files.
+  Future<void> flushRequestSummaries(Session session) async {
     if (pendingRequestRecords.isEmpty) return;
     final pending = List.of(pendingRequestRecords);
     pendingRequestRecords.clear();
@@ -93,23 +108,23 @@ extension AgentServiceLifecycle on AgentService {
   /// Internal: shared across the agent_service facade files.
   TrajectoryBlobPersister trajectoryBlobPersisterFor() {
     final session = this.session;
-    final existing = _trajectoryBlobPersister;
+    final existing = trajectoryBlobPersister;
     // Same session (or the session materialised after the first capture
     // — the null→real transition must ADOPT, not reset: the seen-hash
     // state implements the #385 blob dedup and the #440 model-change
     // dedup, and wiping it once per session re-persisted known blobs and
     // appended a second model_change for an unchanged version).
     if (existing != null &&
-        (_trajectoryBlobPersisterSession == null ||
-            identical(_trajectoryBlobPersisterSession, session))) {
-      _trajectoryBlobPersisterSession = session;
+        (trajectoryBlobPersisterSession == null ||
+            identical(trajectoryBlobPersisterSession, session))) {
+      trajectoryBlobPersisterSession = session;
       return existing;
     }
     final persister = TrajectoryBlobPersister(
       redactText: redactionPipeline?.redact,
     );
-    _trajectoryBlobPersister = persister;
-    _trajectoryBlobPersisterSession = session;
+    trajectoryBlobPersister = persister;
+    trajectoryBlobPersisterSession = session;
     return persister;
   }
 
@@ -119,7 +134,7 @@ extension AgentServiceLifecycle on AgentService {
   /// disabled — the legacy inline persistence applies.
   TrajectoryRequestBlobStore? requestBlobStoreFor() {
     if (!trajectoryRequestBlobs) return null;
-    return _requestBlobStore ??= TrajectoryRequestBlobStore(
+    return requestBlobStore ??= TrajectoryRequestBlobStore(
       env: env,
       sessionId: () => session?.cachedId,
       maxBytes: trajectoryRequestBlobMaxBytes,
@@ -128,29 +143,30 @@ extension AgentServiceLifecycle on AgentService {
   }
 
   /// Whether a provider add/connect flow is latched (gh-1044 I1/AC6).
-  bool get providerAddFlowInProgress => _providerAddFlowDepth > 0;
+  bool get providerAddFlowInProgress => providerAddFlowDepth > 0;
 
   /// Whether a `reconfigure` from outside an add-provider flow is
   /// currently refused (the gh-1044 I1 latch): shared by the base
   /// [reconfigure] and subclass overrides (the extension relay) so the
   /// refusal rule exists in exactly one shape.
   bool reconfigureRefusedByAddFlow(bool fromProviderAddFlow) =>
-      _providerAddFlowDepth > 0 && !fromProviderAddFlow;
+      providerAddFlowDepth > 0 && !fromProviderAddFlow;
 
   /// Marks a provider add/connect flow start (see [reconfigure]'s
   /// `fromProviderAddFlow`).
-  void beginProviderAddFlow() => _providerAddFlowDepth++;
+  void beginProviderAddFlow() => providerAddFlowDepth++;
 
   /// Marks a provider add/connect flow end.
   void endProviderAddFlow() {
-    if (_providerAddFlowDepth > 0) _providerAddFlowDepth--;
+    if (providerAddFlowDepth > 0) providerAddFlowDepth--;
   }
 
   /// The service teardown behind [AgentService.dispose]: everything
   /// except the `super.dispose()` call, which must stay on the class
   /// (an extension has no super). Extracted with the rest of the
   /// lifecycle internals so the main file stays under the line cap.
-  void _disposeService() {
+  /// Internal: shared across the agent_service facade files.
+  void disposeService() {
     if (identical(AgentService.maybeCurrent, this))
       AgentService.maybeCurrent = null;
     disposed = true;
@@ -161,18 +177,18 @@ extension AgentServiceLifecycle on AgentService {
     // watchdog would otherwise outlive the host by minutes (and wedge
     // widget tests' fake_async invariants on a pending timer).
     agent.abort();
-    _agentNetwork?.dispose();
-    _compactExpand?.dispose();
-    if (subagentManagerValue != null) _scheduledMessages.dispose();
-    _inboxWatchTimer?.cancel();
-    unawaited(_taskCompletionsSub?.cancel());
+    agentNetworkValue?.dispose();
+    compactExpand?.dispose();
+    if (subagentManagerValue != null) scheduledMessages.dispose();
+    inboxWatchTimer?.cancel();
+    unawaited(taskCompletionsSub?.cancel());
     // gh-1164 Part B: the JS-app error channel subscription dies with
     // the service — a disposed session must never turn a notice.
-    unawaited(_jsAppErrorSub?.cancel());
+    unawaited(jsAppErrorSub?.cancel());
     idleWatchdog?.cancel();
-    _liveActivityEndTimer?.cancel();
+    liveActivityEndTimer?.cancel();
     sessionWatchTimer?.cancel();
-    sessionKeys?.removeListener(_reconcileSessionKeySecrets);
+    sessionKeys?.removeListener(reconcileSessionKeySecrets);
     bootProviderRegistry?.removeListener(applyLinkedProvider);
     fsRevision.dispose();
     externalSessionRevision.dispose();
@@ -181,10 +197,10 @@ extension AgentServiceLifecycle on AgentService {
     // Issue #1889 lifecycle: a disposed service must not keep feeding a
     // dead notifier from the process-wide seam — disarm OUR closure only
     // (a newer service's arming stays armed), then drop the notifier.
-    if (identical(imageDropReportNotice, _armedImageDropReporter)) {
+    if (identical(imageDropReportNotice, armedImageDropReporter)) {
       imageDropReportNotice = null;
     }
-    _armedImageDropReporter = null;
+    armedImageDropReporter = null;
     chatImageNotice.dispose();
   }
 }

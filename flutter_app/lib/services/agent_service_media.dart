@@ -22,12 +22,12 @@ extension AgentServiceMedia on AgentService {
   /// `jsr.fa.media.*` bridge.
   /// `null` for services constructed around a pre-constructed [Agent]
   /// (tests).
-  MediaGateway? get mediaGateway => _mediaGateway;
+  MediaGateway? get mediaGateway => mediaGatewayValue;
 
   /// Video reader behind the `read_video` tool, exposed for the
   /// `jsr.fa.media.readVideo` bridge. `null` for services constructed
   /// around a pre-constructed [Agent] (tests).
-  VideoReader? get videoReader => _videoReader;
+  VideoReader? get videoReader => videoReaderValue;
 
   /// Derives the ASR transcriber for jsr bridges (the media_models.json
   /// `transcription` slot, falling back to the active provider); null when
@@ -35,7 +35,7 @@ extension AgentServiceMedia on AgentService {
   /// then answers with an actionable error. Shared by the app view and the
   /// dynamic-message widgets (issue #102 AC6).
   Future<AsrTranscriber?> resolveAsrTranscriber() async {
-    final gateway = _mediaGateway;
+    final gateway = mediaGatewayValue;
     if (gateway != null) return whisperTranscriberForGateway(gateway);
     final config = this.config;
     return whisperTranscriberFor(
@@ -51,7 +51,7 @@ extension AgentServiceMedia on AgentService {
     required String mimeType,
     String text = '',
   }) async {
-    _clearError();
+    clearError();
     final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;

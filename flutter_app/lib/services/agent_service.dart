@@ -3,21 +3,17 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:fa/analytics/product_analytics_bridge.dart';
-import 'package:fa/boot/host_connection_resolver.dart';
 import 'package:fa_ui/fa_ui.dart'
     show
         FaApprovalModeController,
-        FaChatAttachment,
         FaChatConnection,
         FaChatExpandControl,
         FaChatMessage,
         FaChatService,
         FaUiHost,
-        TrajectoryServiceFeed,
-        isFaSystemNoticeContent;
+        TrajectoryServiceFeed;
 import 'package:fa_ui/fa_ui.dart' as fa_ui show emptyResponsePlaceholder;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
@@ -34,17 +30,20 @@ import 'agent_service_events.dart';
 import 'agent_service_sessions.dart';
 import 'agent_service_connection_guard.dart';
 import 'agent_service_history.dart';
+import 'agent_service_wiring.dart';
+import 'agent_service_inbox.dart';
+import 'agent_service_host_builder.dart';
+import 'agent_service_skills.dart';
+import 'agent_service_lifecycle.dart';
+import 'agent_service_assistant.dart';
 import 'relay/ext_runtime.dart';
-import 'chat_compaction_rows.dart';
 import 'session_names_store.dart';
 
-import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/app_preflight.dart';
 import 'package:fa/apps/js_app_engine.dart';
 import 'package:fa/apps/js_app_error_channel.dart';
 import 'package:fa/apps/dynamic_messages.dart';
 import 'package:fa/apps/open_app_tool.dart';
-import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/sandbox/host_web_shell_http.dart';
 import 'package:fa/sandbox/memory_shell.dart';
@@ -52,25 +51,10 @@ import 'package:fa/sandbox/web_shell_http.dart';
 import 'package:fa/services/approval_mode_store.dart';
 import 'package:fa/services/platform_http_client.dart';
 import 'package:fa/services/asr_service.dart';
-import 'package:fa/services/asr_tool.dart';
 import 'package:fa/services/background_execution.dart';
-import 'package:fa/services/calendar_service.dart';
-import 'package:fa/services/calendar_tool.dart';
-import 'package:fa/services/contact_service.dart';
-import 'package:fa/services/contact_tool.dart';
-import 'package:fa/services/apps_catalog_tool.dart';
-import 'package:fa/services/health_service.dart';
-import 'package:fa/services/health_tool.dart';
-import 'package:fa/services/home_service.dart';
-import 'package:fa/services/home_tool.dart';
-import 'package:fa/services/icloud_sync_service.dart';
-import 'package:fa/services/icloud_sync_tool.dart';
 import 'package:fa/services/live_activity.dart';
 import 'package:fa/services/media_models_store.dart';
 import 'package:fa/services/media_tools.dart';
-import 'package:fa/services/mobile/mobile_services.dart';
-import 'package:fa/services/notify_service.dart';
-import 'package:fa/services/notify_tool.dart';
 import 'package:fa/services/office/office_boot.dart';
 import 'package:fa/services/agent_network_controller.dart';
 import 'package:fa/services/task_models_store.dart';
@@ -86,17 +70,12 @@ import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/session_keys_store.dart';
 import 'package:fa/services/skills_access_store.dart';
 import 'package:fa/services/skills_toggles_store.dart';
-import 'package:fa/prompts.g.dart';
 import 'package:fa/sandbox/sandbox_registry.dart';
 import 'package:fa/services/secrets_store.dart';
-import 'package:fa/transformers_js/transformers_js_service.dart';
-import 'package:fa/transformers_js/transformers_js_stream_function.dart';
 import 'package:fa/transformers_js/transformers_js_types.dart';
 import 'package:fa/services/upload.dart';
-import 'package:fa/webllm/webllm_service.dart';
-import 'package:fa/webllm/webllm_stream_function.dart';
 import 'package:fa_office_agent/fa_office_agent.dart'
-    show OfficeApi, officeToolApprovalOverrides, outlookTools;
+    show OfficeApi, officeToolApprovalOverrides;
 import 'package:fa/webllm/webllm_types.dart';
 
 export 'agent_service_compaction.dart'
@@ -121,21 +100,21 @@ export 'agent_service_connection_guard.dart'
         hostQuotaMarker,
         decorateHostSession;
 export 'agent_service_history.dart' show AgentServiceHistory;
+export 'agent_service_wiring.dart' show AgentServiceWiring;
+export 'agent_service_inbox.dart' show AgentServiceInbox;
+export 'agent_service_host_builder.dart' show AgentServiceHostBuilder;
+export 'agent_service_skills.dart' show AgentServiceSkills, seedBuiltinSkillPointers;
+export 'agent_service_lifecycle.dart' show AgentServiceLifecycle;
+export 'agent_service_transcript.dart' show AgentServiceTranscript;
+export 'agent_service_assistant.dart' show AgentServiceAssistant;
 
 part 'agent_service_config.dart';
 part 'agent_service_prompt.dart';
-part 'agent_service_assistant.dart';
-part 'agent_service_skills.dart';
 part 'agent_service_runs.dart';
 part 'agent_service_persistence.dart';
-part 'agent_service_transcript.dart';
-part 'agent_service_inbox.dart';
-part 'agent_service_wiring.dart';
-part 'agent_service_host_builder.dart';
 part 'agent_service_media.dart';
 part 'agent_service_background.dart';
 part 'agent_service_subagents.dart';
-part 'agent_service_lifecycle.dart';
 
 /// A UI-facing chat message.
 
@@ -156,7 +135,8 @@ typedef StagedAttachment = ({String path, Uint8List bytes, String mimeType});
 /// Platforms whose agent runs without host-process spawning: MCP stdio
 /// servers are "not applicable" there (the `config` tool refuses them —
 /// issue #29 AC11); remote (`url`) MCP servers stay configurable.
-const _noProcessPlatforms = {'web', 'android', 'ios'};
+/// Internal: shared across the agent_service facade files.
+const noProcessPlatforms = {'web', 'android', 'ios'};
 
 /// Wraps an [Agent] for the Flutter chat UI.
 ///
@@ -178,7 +158,7 @@ class AgentService extends ChangeNotifier
   /// The agent's opt-in hub membership (issue #402) — surfaces read the
   /// live state and toggle the join from here.
   AgentNetworkController get agentNetwork =>
-      _agentNetwork ?? (throw StateError('agentNetwork before initialize()'));
+      agentNetworkValue ?? (throw StateError('agentNetwork before initialize()'));
 
   /// The sleep-prevention guard (issue #325): acquired on `initialize`,
   /// released on `dispose`. Null (tests, web, `off` config) runs the
@@ -192,7 +172,7 @@ class AgentService extends ChangeNotifier
     JsonlSessionRepo? repo,
     SecretRedactor? redactor,
     this.config,
-    this._promptSuffix = '',
+    this.promptSuffix = '',
     Duration? responseTimeout,
     ApprovalMode? initialApprovalMode,
     @visibleForTesting bool watchExternalSessions = true,
@@ -259,7 +239,7 @@ class AgentService extends ChangeNotifier
        taskModelsStore = taskModelsStore,
        approvalModeStore = null,
        skillsAccessStore = null,
-       _skillsHomeDir = null,
+       skillsHomeDir = null,
        skillsAccessValue = SkillsAccess.granted,
        skillTogglesStore = null,
        toolsAvailabilityStore = null,
@@ -273,7 +253,7 @@ class AgentService extends ChangeNotifier
     maybeCurrent = this;
     // Issue #2226: the wake-gating knobs (test seam — production boots
     // read the section inside [withEnv]).
-    _inboxWakePolicy = _policyFor(messagingConfig);
+    inboxWakePolicy = _policyFor(messagingConfig);
     // gh-2479: an injected override layer installs immediately (test
     // constructors boot no [withEnv] body); null keeps the installed
     // layer untouched (REG-1).
@@ -303,7 +283,7 @@ class AgentService extends ChangeNotifier
     _wireOperativePinNotice();
     _wireDeliverySloNotice();
     redactor = redactor;
-    _attachRedactor(redactor, bootSecrets);
+    attachRedactor(redactor, bootSecrets);
     // gh-1077: the store-backed roles resolver — identical construction
     // to [withEnv]'s, so tests drive the real smol resolution path.
     if (taskModelsStore != null) {
@@ -318,7 +298,7 @@ class AgentService extends ChangeNotifier
     // compaction before the guard refuses (mutable knob: the agent
     // arrives pre-built here).
     agent.overWindowRelief = (overWindow) => relieveOverWindow(overWindow);
-    _attachApproval();
+    attachApprovalPrompt();
     agent.subscribe(onAgentEvent);
     // Chat surfaces (the ✦ dynamic-messages list, inline widget tiles)
     // must never hit an uninitialized field on this path either.
@@ -347,7 +327,7 @@ class AgentService extends ChangeNotifier
     // service's arming never gets clobbered by an earlier dispose, and
     // a disposed service never keeps reporting into a dead notifier
     // (review round 1, PR #1891).
-    _armedImageDropReporter = (report) {
+    armedImageDropReporter = (report) {
       for (final drop in report.drops) {
         AppLog.i(
           'images',
@@ -361,7 +341,7 @@ class AgentService extends ChangeNotifier
       // null never clears the chip — only the user's dismiss does.
       if (view != null) chatImageNotice.value = view;
     };
-    imageDropReportNotice = _armedImageDropReporter;
+    imageDropReportNotice = armedImageDropReporter;
   }
 
   /// gh-1409 P4/P5/P6: pin notices (budget drops, lifecycle
@@ -513,11 +493,11 @@ class AgentService extends ChangeNotifier
     // real-IO completion never reaches the fake zone), and the contract
     // above says seeding must NEVER block session creation.
     try {
-      await _seedBundledSkills(resolvedEnv).timeout(const Duration(seconds: 5));
+      await seedBundledSkills(resolvedEnv).timeout(const Duration(seconds: 5));
     } on Object {
       // Best-effort seeding — continue without it.
     }
-    final promptSuffixResult = await _discoverPromptSuffix(
+    final promptSuffixResult = await discoverPromptSuffix(
       resolvedEnv,
       savedSkillsAccess ?? SkillsAccess.granted,
       homeDir: desktopHomeDir(),
@@ -525,7 +505,7 @@ class AgentService extends ChangeNotifier
     );
     final (promptSuffix, enabledSkills) = promptSuffixResult;
     // Always wrap: the `request_secret` tool injects user-granted keys into
-    // the LIVE env at runtime (see [_handleSecretRequest]), so the wrapper
+    // the LIVE env at runtime (see [handleSecretRequest]), so the wrapper
     // must be in place even when the boot-time secret set is empty.
     final secretsEnv = SecretsExecutionEnv(resolvedEnv, secrets)
       // gh-1444 AC4: the presence roster is the ADVERTISED name list — the
@@ -639,7 +619,7 @@ class AgentService extends ChangeNotifier
     this.sessionKeys,
     this.taskModelsStore,
     ProviderRegistry? providerRegistry,
-    this._promptSuffix = '',
+    this.promptSuffix = '',
     ApprovalMode? initialApprovalMode,
     this.approvalModeStore,
     SkillsAccess? initialSkillsAccess,
@@ -662,7 +642,7 @@ class AgentService extends ChangeNotifier
     int trajectoryRequestBlobTtlDays = 30,
   }) // ignore: prefer_initializing_formals — private fields, public params
     // ignore: prefer_initializing_formals
-    : _skillsHomeDir = skillsHomeDir,
+    : skillsHomeDir = skillsHomeDir,
        // ignore: prefer_initializing_formals
        _capabilityOverrides = capabilityOverridesOverride,
        // ignore: prefer_initializing_formals
@@ -730,7 +710,7 @@ class AgentService extends ChangeNotifier
     // Media generation gateway: resolves per-modality endpoints from
     // media_models.json with the ACTIVE connection as fallback (the closure
     // reads the mutable provider fields, so `reconfigure` is picked up).
-    _mediaGateway = MediaGateway(
+    mediaGatewayValue = MediaGateway(
       env: env,
       fallback: () => MediaFallback(
         providerKind: providerKindValue,
@@ -744,9 +724,9 @@ class AgentService extends ChangeNotifier
     // media_models.json `vision` slot (falling back to the main connection
     // when its model accepts images — the settings checkbox wins over the
     // id heuristic).
-    _videoReader = VideoReader(
+    videoReaderValue = VideoReader(
       video: createVideoService(),
-      gateway: _mediaGateway!,
+      gateway: mediaGatewayValue!,
       mainSupportsImages: () =>
           this.config?.supportsImages ??
           modelIdSuggestsVision(agent.state.model.id),
@@ -770,14 +750,14 @@ class AgentService extends ChangeNotifier
     // scheduled / delivered / delivery_failed / scan_failed — so a
     // post-mortem can tell "timer never fired" from "wake refused"
     // without reading source. Best-effort: a failing trail logs only.
-    // Held on the service (see [_scheduledReceipts]): the app host's
+    // Held on the service (see [scheduledReceipts]): the app host's
     // wake path appends its events to the same trail.
-    _scheduledReceipts = ScheduledReceiptLog(
+    scheduledReceipts = ScheduledReceiptLog(
       env: env,
       path: () => '$messagesRoot/_scheduled/receipts.jsonl',
       onError: (text) => AppLog.i('sched', text),
     );
-    _scheduledMessages = ScheduledMessageQueue(
+    scheduledMessages = ScheduledMessageQueue(
       env: env,
       repo: () => wiredFileFabric!,
       root: () => messagesRoot,
@@ -794,11 +774,11 @@ class AgentService extends ChangeNotifier
       // app log, never kills the delivery heartbeat — the record stays
       // for the next sweep.
       onError: (text) => AppLog.i('sched', text),
-      receipts: _scheduledReceipts,
+      receipts: scheduledReceipts,
     );
     // Arm the delivery timer; best-effort (an unwritable root keeps the
     // app booting, the tools just report unavailable).
-    unawaited(_scheduledMessages.start());
+    unawaited(scheduledMessages.start());
     // Real JSONL child sessions at completion (fast register keeps the
     // steering race away; transcript lands when the child finishes).
     Future<Session> childSessionFactory(String parentId, String childId) async {
@@ -829,7 +809,7 @@ class AgentService extends ChangeNotifier
     // the CLI boots with (both hosts resolve identical sections; a bad
     // section already warned above and reads as the defaults). The test
     // override wins over the file.
-    _inboxWakePolicy = _policyFor(
+    inboxWakePolicy = _policyFor(
       messagingConfigOverride ??
           appConfig?.messaging ??
           const MessagingConfig(),
@@ -850,7 +830,7 @@ class AgentService extends ChangeNotifier
       AppLog.i('config', error.message);
       providerTimeoutsOverride = appConfig?.providerTimeouts;
     }
-    _yamlRedactConfig = appConfig?.redact;
+    yamlRedactConfig = appConfig?.redact;
     // GOAL #2394 (review round 1, host parity): the `compaction:` tuning
     // keys — the app honors them exactly like the CLI (merged scopes);
     // a bad section already warned above and reads as the defaults.
@@ -860,7 +840,7 @@ class AgentService extends ChangeNotifier
     // config is readable.
     imageRegistryConfig =
         loadAppImageRegistryConfig() ?? const ImageRegistryConfig();
-    _memoryController = MemoryController(
+    memoryController = MemoryController(
       env: env,
       // User-scope memory root (gh-1276): without it every user-scope
       // add is a silent no-op that still reports "saved". Desktop → the
@@ -879,7 +859,7 @@ class AgentService extends ChangeNotifier
       // Semantic search + consolidate() need an LLM: per call the smol
       // task-model override (resolver is built below — the closure reads it
       // lazily), else the main model.
-      llmProvider: HarnessLlmProvider(resolve: () => _resolveMemoryLlmSlot()),
+      llmProvider: HarnessLlmProvider(resolve: () => resolveMemoryLlmSlot()),
       // gh-1393: the degrade swallows (LLM search → keywords, plain-store
       // add fallback) leave a breadcrumb in the app log — the iOS
       // "Invalid core" family becomes diagnosable in the field.
@@ -930,7 +910,7 @@ class AgentService extends ChangeNotifier
     // gh-1164 Part B: JS app render/runtime/load errors ride the shared
     // error channel — a gated notice re-enters the conversation the same
     // way (steered mid-run, a fresh system-notice turn while idle).
-    _jsAppErrorSub = JsAppErrorChannel.instance.onDeliver.listen(_onJsAppError);
+    jsAppErrorSub = JsAppErrorChannel.instance.onDeliver.listen(onJsAppError);
     // Interactive dynamic messages (issue #102): the host machinery behind
     // the `dynamic_message` tool — session-scoped JS widgets rendered
     // inline in the transcript with the full installed-app engine surface.
@@ -943,7 +923,7 @@ class AgentService extends ChangeNotifier
     // post-construction attachments.
     final wired = wireAgentCore(
       profile: flutterAppHostProfile,
-      services: _appHostServices(
+      services: appHostServices(
         webSearchConfig: webSearchConfig,
         isOnDevice: isOnDevice,
         childSessionFactory: childSessionFactory,
@@ -979,7 +959,7 @@ class AgentService extends ChangeNotifier
     // Builder-owned complex (issue #1079 slice 3): the shell keeps only
     // handles + callbacks.
     subagentManagerValue = wired.subagentManager!;
-    _taskConfig = wired.taskConfig;
+    taskConfig = wired.taskConfig;
     // The app agent's opt-in hub membership (issue #402 AC3): the
     // controller owns the settings store and swaps the hub-primary
     // composite over the builder's file fabric when enabled.
@@ -988,14 +968,14 @@ class AgentService extends ChangeNotifier
       fileLayer: wired.fileLayer!,
       fileFabric: wired.fileFabric!,
     );
-    _agentNetwork = network;
+    agentNetworkValue = network;
     unawaited(network.start());
     // Background `task` jobs settle the same way (issue #958): the settled
     // child's async-result re-enters the conversation — steered mid-run,
     // a fresh turn while idle. Without this the orchestrator sits idle
     // until the user pings.
-    _taskCompletionsSub = wired.taskConfig!.jobManager.completions.listen(
-      _onTaskJobCompleted,
+    taskCompletionsSub = wired.taskConfig!.jobManager.completions.listen(
+      onTaskJobCompleted,
     );
 
     // Owner context-window cap (gh-1077): `agent.contextWindowCap`, the
@@ -1013,7 +993,7 @@ class AgentService extends ChangeNotifier
     // composed prompt and the live stream-function picker; the builder
     // owns every gating decision.
     final stack = wired.buildAgentStack(
-      streamFunction: streamFunction ?? _streamFunctionFor(config),
+      streamFunction: streamFunction ?? streamFunctionFor(config),
       spec: AgentWiringSpec(
         model: _resolveWindowModel(config),
         systemPrompt: composeSystemPrompt(config),
@@ -1043,7 +1023,7 @@ class AgentService extends ChangeNotifier
     agent.operativeSkills = List.of(_bootOperativeSkills);
     // The main agent's inbox: messages from children (agent_message to
     // "main") and from other Fa instances arrive at turn boundaries.
-    agent.externalSteeringSource = _mainInboxMessages;
+    agent.externalSteeringSource = mainInboxMessages;
     // Non-draining probe for the same inbox: mid-run mail also triggers the
     // tool phase's soft-yield so a long bash/task call does not delay it.
     agent.externalSteeringProbe = () async {
@@ -1051,8 +1031,8 @@ class AgentService extends ChangeNotifier
       if (manager == null) return false;
       return await manager.pendingInboxCount(manager.selfId) > 0;
     };
-    _attachRedactor(redactor, bootSecrets);
-    _attachApproval();
+    attachRedactor(redactor, bootSecrets);
+    attachApprovalPrompt();
     // ttsr: rules (AC3) — the CLI's controller/manager pair.
     attachAppConfigTtsr(appConfig);
     // Structured compaction recall (issue #148 D3): `compact_expand`
@@ -1064,7 +1044,7 @@ class AgentService extends ChangeNotifier
       agent: agent,
       session: () => session,
     );
-    _compactExpand = compactExpand;
+    this.compactExpand = compactExpand;
     stack.registry.register(compactExpand.tool);
     agent.state.tools = stack.registry.tools;
     agent.subscribe(onAgentEvent);
@@ -1096,7 +1076,7 @@ class AgentService extends ChangeNotifier
     );
     // Durable facts from past sessions join the prompt asynchronously
     // (memory stores initialize lazily; recompose on arrival).
-    unawaited(_refreshMemorySection());
+    unawaited(refreshMemorySection());
     // gh-1444 E3: the Keys settings section is the production revocation
     // path — a delete there revokes the live value (the roster keeps the
     // name visible as ABSENT) and a re-save re-injects it.
@@ -1104,9 +1084,9 @@ class AgentService extends ChangeNotifier
     if (sessionKeysStore != null) {
       for (final name in sessionKeysStore.names) {
         final value = sessionKeysStore.valueOf(name);
-        if (value != null && value.isNotEmpty) _storeSecretNames.add(name);
+        if (value != null && value.isNotEmpty) storeSecretNames.add(name);
       }
-      sessionKeysStore.addListener(_reconcileSessionKeySecrets);
+      sessionKeysStore.addListener(reconcileSessionKeySecrets);
     }
     // Issue #2156 P1: provider→live-model linkage. The office add-in
     // (and every post-onboarding home) boots a placeholder session; a
@@ -1139,7 +1119,7 @@ class AgentService extends ChangeNotifier
     AgentConfig config,
     SecretRedactor? redactor, [
     SandboxPlatform? platformOverride,
-  ]) => _effectiveAgentSystemPrompt(config, redactor, platformOverride);
+  ]) => effectiveAgentSystemPrompt(config, redactor, platformOverride);
 
   /// The composed registry's tool names, in registration order (issue
   /// #692 AC1 tests): pins the per-host availability floor — surfaces the
@@ -1179,7 +1159,8 @@ class AgentService extends ChangeNotifier
 
   /// Generation guard for [setSkillToggle]'s async re-discovery: a newer
   /// toggle change wins over a stale suffix.
-  int _skillTogglesGeneration = 0;
+  /// Internal: shared across the agent_service facade files.
+  int skillTogglesGeneration = 0;
 
   /// The persisted per-skill toggles store ([AgentService.create] path
   /// only); [setSkillToggle] writes through fire-and-forget.
@@ -1196,7 +1177,8 @@ class AgentService extends ChangeNotifier
 
   /// Home directory for user-level skill roots (desktop only; null on
   /// mobile/web). Null in tests keeps discovery deterministic.
-  final String? _skillsHomeDir;
+  /// Internal: shared across the agent_service facade files.
+  final String? skillsHomeDir;
 
   /// The enabled skills discovered at boot (`create` → `withEnv`), the
   /// pin registry's source set (gh-1409). Republished onto the agent once
@@ -1245,7 +1227,8 @@ class AgentService extends ChangeNotifier
   /// base for the revocation reconcile): a name REMOVED from the store is
   /// revoked from the live env, a dotenv-only or `request_secret`-granted
   /// name is never touched by a store edit.
-  final Set<String> _storeSecretNames = {};
+  /// Internal: shared across the agent_service facade files.
+  final Set<String> storeSecretNames = {};
 
   /// The custom-provider registry ([AgentService.create] path). Backs the
   /// issue #327 connection guards: reconfigure refuses a config whose
@@ -1289,7 +1272,8 @@ class AgentService extends ChangeNotifier
   /// The `compact_expand` controller (issue #148): per-turn expand budget
   /// + the tool bound to the live session. Built in [withEnv] after the
   /// agent exists; null on the pre-constructed-agent (test) path.
-  CompactExpandController? _compactExpand;
+  /// Internal: shared across the agent_service facade files.
+  CompactExpandController? compactExpand;
 
   /// Subagent manager (Phase 3a): tracks spawned children for the task tool.
   SubagentManager? subagentManagerValue;
@@ -1298,7 +1282,8 @@ class AgentService extends ChangeNotifier
   /// settings store and lifecycle, disposed with the service. Null until
   /// [initialize] builds it — a service disposed without initializing
   /// (tests) has nothing to tear down.
-  AgentNetworkController? _agentNetwork;
+  /// Internal: shared across the agent_service facade files.
+  AgentNetworkController? agentNetworkValue;
 
   /// The session's retained-subagent registry (null before the agent is
   /// built). The settings Agents section renders the live tree from it.
@@ -1311,14 +1296,16 @@ class AgentService extends ChangeNotifier
   set subagentManager(SubagentManager? manager) => subagentManagerValue = manager;
 
   /// Task tool config (child surface set after registry is built).
-  TaskToolConfig? _taskConfig;
+  /// Internal: shared across the agent_service facade files.
+  TaskToolConfig? taskConfig;
 
   /// Model-roles resolver over the [TaskModelsStore] (`smol` + `subagent`
   /// overrides), lazily reflecting settings edits (Phase 3d).
   ModelRolesResolver? taskRolesResolver;
 
   /// Memory controller (Phase 1): durable cross-session memory.
-  MemoryController? _memoryController;
+  /// Internal: shared across the agent_service facade files.
+  MemoryController? memoryController;
 
   /// UI hook that opens a JS app for the user — the chat screen installs it
   /// and pushes the app's `JsAppView`. Setting a non-null launcher registers
@@ -1376,7 +1363,7 @@ class AgentService extends ChangeNotifier
     // persisted or injected — [RequestSecretResult.persisted] reflects that.
     await sessionKeys?.set(result.name, result.value);
     secretsEnv?.addSecrets({result.name: result.value});
-    _registerRedactionSecret(result.name, result.value);
+    registerRedactionSecret(result.name, result.value);
     return RequestSecretResult(
       name: result.name,
       value: result.value,
@@ -1420,7 +1407,7 @@ class AgentService extends ChangeNotifier
   /// section, the boot dialog), persists it when a
   /// store is wired (fire-and-forget), then re-discovers skills under the
   /// new consent and recomposes the system prompt — like
-  /// [_refreshMemorySection], no [reconfigure] needed. Services built from
+  /// [refreshMemorySection], no [reconfigure] needed. Services built from
   /// a pre-constructed [Agent] (tests) have no config: they record the
   /// choice but skip the re-discovery.
   Future<void> setSkillsAccess(SkillsAccess access) async {
@@ -1431,14 +1418,14 @@ class AgentService extends ChangeNotifier
     if (store != null) unawaited(store.save(access));
     final config = this.config;
     if (config == null) return;
-    final (suffix, enabled) = await _discoverPromptSuffix(
+    final (suffix, enabled) = await discoverPromptSuffix(
       env,
       access,
-      homeDir: _skillsHomeDir ?? desktopHomeDir(),
+      homeDir: skillsHomeDir ?? desktopHomeDir(),
     );
     // A newer choice made while discovery ran wins — don't clobber it.
     if (access != skillsAccessValue) return;
-    _promptSuffix = suffix;
+    promptSuffix = suffix;
     // gh-1409: republish the operative-pin source set (derived state, P2).
     agent.operativeSkills = enabled;
     agent.state.systemPrompt = composeSystemPrompt(config);
@@ -1469,9 +1456,10 @@ class AgentService extends ChangeNotifier
   /// Persisted scheduled messages (`schedule_message` tool): delivered as
   /// idle mail by a timer; survives restarts (JSON under the messages
   /// root). Started best-effort after the service wires up.
-  late final ScheduledMessageQueue _scheduledMessages;
+  /// Internal: shared across the agent_service facade files.
+  late final ScheduledMessageQueue scheduledMessages;
 
-  /// The receipt trail behind [_scheduledMessages] — and, since the
+  /// The receipt trail behind [scheduledMessages] — and, since the
   /// review round, the app host's wake path (gh-1180 AC4): refused wake
   /// attempts are receipted here too, so a post-mortem on the app host
   /// can tell "timer never fired" from "wake refused" (a silent,
@@ -1480,7 +1468,8 @@ class AgentService extends ChangeNotifier
   /// user-visible channels (the [error] banner, the Live Activity
   /// failure state) would misreport a healthy-but-held gate as a failed
   /// run. Test seam below.
-  late final ScheduledReceiptLog _scheduledReceipts;
+  /// Internal: shared across the agent_service facade files.
+  late final ScheduledReceiptLog scheduledReceipts;
 
   /// Response deadline for one agent run; 10 minutes for the on-device
   /// providers (their first run compiles WebGPU shaders and streams
@@ -1744,14 +1733,16 @@ class AgentService extends ChangeNotifier
   /// `jsr.fa.media.*` bridge.
   /// `null` for services constructed around a pre-constructed [Agent]
   /// (tests).
-  MediaGateway? get mediaGateway => _mediaGateway;
-  MediaGateway? _mediaGateway;
+  MediaGateway? get mediaGateway => mediaGatewayValue;
+  /// Internal: shared across the agent_service facade files.
+  MediaGateway? mediaGatewayValue;
 
   /// Video reader behind the `read_video` tool, exposed for the
   /// `jsr.fa.media.readVideo` bridge. `null` for services constructed
   /// around a pre-constructed [Agent] (tests).
-  VideoReader? get videoReader => _videoReader;
-  VideoReader? _videoReader;
+  VideoReader? get videoReader => videoReaderValue;
+  /// Internal: shared across the agent_service facade files.
+  VideoReader? videoReaderValue;
 
   /// Derives the ASR transcriber for jsr bridges (the media_models.json
   /// `transcription` slot, falling back to the active provider); null when
@@ -1759,7 +1750,7 @@ class AgentService extends ChangeNotifier
   /// then answers with an actionable error. Shared by the app view and the
   /// dynamic-message widgets (issue #102 AC6).
   Future<AsrTranscriber?> resolveAsrTranscriber() async {
-    final gateway = _mediaGateway;
+    final gateway = mediaGatewayValue;
     if (gateway != null) return whisperTranscriberForGateway(gateway);
     final config = this.config;
     return whisperTranscriberFor(
@@ -1783,7 +1774,8 @@ class AgentService extends ChangeNotifier
   RedactionPipeline? redactionPipeline;
 
   /// The yaml `redact:` section (AC4); null = the mask-mode default.
-  RedactionConfig? _yamlRedactConfig;
+  /// Internal: shared across the agent_service facade files.
+  RedactionConfig? yamlRedactConfig;
 
   /// The `compaction:` tuning keys of the booted config (GOAL #2394);
   /// [compactionTuningOverride] wins (tests).
@@ -1793,18 +1785,21 @@ class AgentService extends ChangeNotifier
   /// before [initialize]; null in production.
   CompactionTuning? compactionTuningOverride;
 
-  /// Boot secrets snapshot ([_attachRedactor]): the live re-enable seed.
-  Map<String, String> _bootSecrets = const {};
+  /// Boot secrets snapshot ([attachRedactor]): the live re-enable seed.
+  /// Internal: shared across the agent_service facade files.
+  Map<String, String> bootSecrets = const {};
 
   /// Rendered skills + project-context sections appended to the composed
   /// system prompt (discovered in [AgentService.create]; re-discovered by
   /// [setSkillsAccess] when the third-party consent changes).
-  String _promptSuffix;
+  /// Internal: shared across the agent_service facade files.
+  String promptSuffix;
 
   /// The cached `<memory>` prompt section (durable facts from past
   /// sessions), refreshed asynchronously after create and on every
   /// `memory_add` — the prompt composition itself stays synchronous.
-  String _memorySection = '';
+  /// Internal: shared across the agent_service facade files.
+  String memorySection = '';
 
   /// Recomposes the system prompt after the project-folder mount changes
   /// (the file browser's open/unmount flow).
@@ -1871,8 +1866,8 @@ class AgentService extends ChangeNotifier
     _isStreaming = value;
     if (value) {
       // A new run supersedes the previous run's pending Live Activity end.
-      _liveActivityEndTimer?.cancel();
-      _liveActivityEndTimer = null;
+      liveActivityEndTimer?.cancel();
+      liveActivityEndTimer = null;
       unawaited(_beginBackgroundTask());
       // Keep the screen awake for the whole run — the OS must not lock the
       // phone mid-stream.
@@ -1902,7 +1897,8 @@ class AgentService extends ChangeNotifier
 
   bool _isStreaming = false;
   int? _backgroundTaskId;
-  Timer? _liveActivityEndTimer;
+  /// Internal: shared across the agent_service facade files.
+  Timer? liveActivityEndTimer;
 
   /// Whether a compaction run is in flight (gh-2554 AC4): the gate flag
   /// the prompt path already queues behind. Notified on entry/exit by the
@@ -2163,14 +2159,17 @@ class AgentService extends ChangeNotifier
   /// Per-session blob persister (dedup sets); recreated when the session
   /// changes. Redaction uses the service's active pipeline — each wire
   /// dump is redacted under the config active at capture time (E1).
-  TrajectoryBlobPersister? _trajectoryBlobPersister;
-  Session? _trajectoryBlobPersisterSession;
+  /// Internal: shared across the agent_service facade files.
+  TrajectoryBlobPersister? trajectoryBlobPersister;
+  /// Internal: shared across the agent_service facade files.
+  Session? trajectoryBlobPersisterSession;
 
   /// gh-1745 request-blob store (the session's spill dir + rotation
   /// policy); built lazily on the first spilled capture. The service's
   /// env resolves `.fah/trajectories/<sid>/requests/` next to the same
   /// project `.fah` the session lives in.
-  TrajectoryRequestBlobStore? _requestBlobStore;
+  /// Internal: shared across the agent_service facade files.
+  TrajectoryRequestBlobStore? requestBlobStore;
 
   /// gh-1745 spill policy (ctor seams — the app host carries the CLI's
   /// `trajectory.requestBlobs` config with the same defaults).
@@ -2212,18 +2211,22 @@ class AgentService extends ChangeNotifier
   /// The inbox watcher: incoming inter-agent mail while IDLE wakes the
   /// agent into a turn (mid-run mail is already delivered by the steering
   /// poll). This is what makes two Fa instances chat live.
-  Timer? _inboxWatchTimer;
-  var _inboxWakeRunning = false;
+  /// Internal: shared across the agent_service facade files.
+  Timer? inboxWatchTimer;
+  /// Internal: shared across the agent_service facade files.
+  var inboxWakeRunning = false;
   /// Internal: shared across the agent_service facade files.
   var disposed = false;
 
   /// Background `task` job settlements (issue #958): each one re-enters the
-  /// conversation as an async-result notice (see `_onTaskJobCompleted`).
-  StreamSubscription<TaskJob>? _taskCompletionsSub;
+  /// conversation as an async-result notice (see `onTaskJobCompleted`).
+  /// Internal: shared across the agent_service facade files.
+  StreamSubscription<TaskJob>? taskCompletionsSub;
 
   /// JS app error-channel deliveries (gh-1164 Part B): gated render/
-  /// runtime/load notices re-enter the conversation (see `_onJsAppError`).
-  StreamSubscription<JsAppErrorNotice>? _jsAppErrorSub;
+  /// runtime/load notices re-enter the conversation (see `onJsAppError`).
+  /// Internal: shared across the agent_service facade files.
+  StreamSubscription<JsAppErrorNotice>? jsAppErrorSub;
 
   /// Opt-in for the real app bootstrap (main.dart): the periodic watcher
   /// never starts in tests (a pending periodic Timer fails flutter_test's
@@ -2238,7 +2241,8 @@ class AgentService extends ChangeNotifier
   /// the LEGACY streak cap. Both constructors reassign this from the
   /// resolved config (the app reads the `messaging:` section like the
   /// CLI; tests inject [messagingConfig]).
-  InboxWakePolicy _inboxWakePolicy = AgentService._policyFor(
+  /// Internal: shared across the agent_service facade files.
+  InboxWakePolicy inboxWakePolicy = AgentService._policyFor(
     const MessagingConfig(),
   );
 
@@ -2256,18 +2260,19 @@ class AgentService extends ChangeNotifier
 
   /// Test seam: observe/reset the inbox-wake streak without driving ten
   /// real runs — the same seam name the CLI keeps; the streak lives in
-  /// [_inboxWakePolicy] (one source of truth).
+  /// [inboxWakePolicy] (one source of truth).
   @visibleForTesting
-  int get inboxWakeStreakForTest => _inboxWakePolicy.streak;
+  int get inboxWakeStreakForTest => inboxWakePolicy.streak;
   @visibleForTesting
-  set inboxWakeStreakForTest(int value) => _inboxWakePolicy.streak = value;
+  set inboxWakeStreakForTest(int value) => inboxWakePolicy.streak = value;
 
   /// Test seam: the persisted receipt trail (queue-side AND wake-path
   /// events, gh-1180 AC4).
   @visibleForTesting
-  ScheduledReceiptLog get scheduledReceiptsForTest => _scheduledReceipts;
+  ScheduledReceiptLog get scheduledReceiptsForTest => scheduledReceipts;
 
-  var _fabricHeartbeatTick = 0;
+  /// Internal: shared across the agent_service facade files.
+  var fabricHeartbeatTick = 0;
 
   /// Whether the over-window guard's one-shot auto-continuation was used
   /// for the current user text (reset on every real [sendText] entry).
@@ -2311,7 +2316,8 @@ class AgentService extends ChangeNotifier
   /// The closure this service armed on the process-wide
   /// [imageDropReportNotice] seam — dispose disarms the global ONLY when
   /// it still points at ours (a newer service's arming wins).
-  void Function(ImageDropReport report)? _armedImageDropReporter;
+  /// Internal: shared across the agent_service facade files.
+  void Function(ImageDropReport report)? armedImageDropReporter;
 
   /// Fires the product analytics bridge's first-turn event once (gh-2391
   /// addendum): the model id only — no text, no PII. No-op when the host
@@ -2350,10 +2356,10 @@ class AgentService extends ChangeNotifier
     }
     // Real user input resets the inbox wake streak (the ping-pong guard);
     // the watcher itself calls sendText with the flag set.
-    if (!_inboxWakeRunning) _inboxWakePolicy.resetStreak();
+    if (!inboxWakeRunning) inboxWakePolicy.resetStreak();
     // A fresh user text gets a fresh over-window auto-continuation budget.
     overWindowAutoResumed = false;
-    _clearError();
+    clearError();
     if (agent.state.isStreaming) {
       agent.steer(UserMessage.text(trimmed));
       pendingSteerTexts.add(trimmed);
@@ -2374,7 +2380,7 @@ class AgentService extends ChangeNotifier
       try {
         // Awaited so the fresh turn really does see the fired reminder
         // (issue #270); the queue isolates per-record send failures.
-        await _scheduledMessages.deliverDue();
+        await scheduledMessages.deliverDue();
       } on Object {
         // A sweep failure must never block the user's turn.
       }
@@ -2442,7 +2448,7 @@ class AgentService extends ChangeNotifier
         if (isInlineImageMimeType(attachment.mimeType)) attachment,
     ];
     final inline = images.isNotEmpty && inlinesImageAttachments;
-    _clearError();
+    clearError();
     final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;
@@ -2491,7 +2497,7 @@ class AgentService extends ChangeNotifier
     required String mimeType,
     String text = '',
   }) async {
-    _clearError();
+    clearError();
     final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;
@@ -2545,7 +2551,7 @@ class AgentService extends ChangeNotifier
 
   @override
   void dispose() {
-    _disposeService();
+    disposeService();
     super.dispose();
   }
 
@@ -2602,7 +2608,7 @@ class AgentService extends ChangeNotifier
     );
     agent.state.model = newModel;
     agent.state.systemPrompt = composeSystemPrompt(config);
-    agent.streamFunction = _streamFunctionFor(config);
+    agent.streamFunction = streamFunctionFor(config);
     providerKindValue = config.providerKind;
     activeBaseUrlValue = config.baseUrl;
     activeApiKey = config.apiKey;
@@ -2652,7 +2658,8 @@ class AgentService extends ChangeNotifier
   /// add/connect flow runs (AIIN sign-in and friends). While held,
   /// [reconfigure] refuses restore-shaped calls — the active connection
   /// is never hijacked mid-flow.
-  int _providerAddFlowDepth = 0;
+  /// Internal: shared across the agent_service facade files.
+  int providerAddFlowDepth = 0;
 
   /// Guards the provider→live-model linkage (issue #2156) against
   /// re-entrant runs: a registry notify landing inside the in-flight
@@ -2660,22 +2667,22 @@ class AgentService extends ChangeNotifier
   bool providerLinkageBusy = false;
 
   /// Whether a provider add/connect flow is latched (gh-1044 I1/AC6).
-  bool get providerAddFlowInProgress => _providerAddFlowDepth > 0;
+  bool get providerAddFlowInProgress => providerAddFlowDepth > 0;
 
   /// Whether a `reconfigure` from outside an add-provider flow is
   /// currently refused (the gh-1044 I1 latch): shared by the base
   /// [reconfigure] and subclass overrides (the extension relay) so the
   /// refusal rule exists in exactly one shape.
   bool reconfigureRefusedByAddFlow(bool fromProviderAddFlow) =>
-      _providerAddFlowDepth > 0 && !fromProviderAddFlow;
+      providerAddFlowDepth > 0 && !fromProviderAddFlow;
 
   /// Marks a provider add/connect flow start (see [reconfigure]'s
   /// `fromProviderAddFlow`).
-  void beginProviderAddFlow() => _providerAddFlowDepth++;
+  void beginProviderAddFlow() => providerAddFlowDepth++;
 
   /// Marks a provider add/connect flow end.
   void endProviderAddFlow() {
-    if (_providerAddFlowDepth > 0) _providerAddFlowDepth--;
+    if (providerAddFlowDepth > 0) providerAddFlowDepth--;
   }
 
   /// Bridge for the part-file extension members ([AgentServiceAssistant],
