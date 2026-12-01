@@ -24,6 +24,15 @@ DateTime? tryParseLstart(String value) {
   );
 }
 
+/// The canonical comparison form of a `ps -o lstart=` value: trimmed and
+/// single-spaced. ps space-pads single-digit days ("Dec  1"), so a raw
+/// `ps -o lstart= -p <pid>` tag byte-differs from a table row (which is
+/// split on whitespace and re-joined) on days 1-9 of every month — every
+/// start-tag comparison (pid-reuse guard, boot reconcile) must go through
+/// this or recorded entries read as recycled strangers.
+String canonicalLstartTag(String value) =>
+    value.trim().replaceAll(RegExp(r'\s+'), ' ');
+
 final _lstartPattern = RegExp(
   r'^(\w{3}) (\w{3})\s+(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$',
 );

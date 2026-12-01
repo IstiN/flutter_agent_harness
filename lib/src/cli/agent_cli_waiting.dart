@@ -943,7 +943,9 @@ final class _WaitingCoordinator {
       final pid = int.tryParse(trimmed.substring(0, space));
       if (pid == null) continue;
       pids.add(pid);
-      starts[pid] = trimmed.substring(space + 1).trim();
+      // Canonical form (canonicalLstartTag): the recorded tag and this
+      // table value must byte-match even on single-digit ps days.
+      starts[pid] = canonicalLstartTag(trimmed.substring(space + 1));
     }
     return (pids: pids, starts: starts);
   }

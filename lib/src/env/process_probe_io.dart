@@ -39,7 +39,10 @@ Future<String?> processGroupTableSnapshot() =>
 Future<String?> pidStartSnapshot(int pid) async {
   final out = (await _psOutput(['-o', 'lstart=', '-p', '$pid']))?.trim();
   if (out == null || out.isEmpty) return null;
-  return out;
+  // Canonical single-space form (see canonicalLstartTag): ps space-pads
+  // single-digit days, and the table parser re-joins with single spaces —
+  // the raw tag byte-differed on days 1-9 of every month.
+  return canonicalLstartTag(out);
 }
 
 // ---------------------------------------------------------------------------
