@@ -1770,7 +1770,9 @@ extension AgentCliSessionCommands on AgentCli {
       baseUrl: baseUrl,
       entry: entry,
     );
-    if (built == null) return;
+    if (built == null) {
+      return;
+    }
     // G3 restore gate (gh-178): a persisted triple that no longer forms a
     // valid binding is never applied mixed. Auto-repair keeps the
     // boot-coherent model with a loud diagnostic naming the conflicted
@@ -1806,7 +1808,11 @@ extension AgentCliSessionCommands on AgentCli {
     // (the crash this PR removes at boot) and persist itself back into
     // the state file via onProviderChanged (issue #772 review).
     activeCustomName = entry?.name;
-    providerKind = spec.kind;
+    // `this.providerKind` — the method's `providerKind` parameter (the
+    // persisted kind) shadows the field; the pre-partless body wrote the
+    // CLI's live field (`_providerKind = spec.kind`), and the bare name
+    // here re-wrote only the parameter — the restore never landed.
+    this.providerKind = spec.kind;
     final key = providerKeyFor(spec, built.baseUrl) ?? '';
     apiKey = key;
     explicitToken = false;

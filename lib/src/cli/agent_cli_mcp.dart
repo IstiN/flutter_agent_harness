@@ -82,6 +82,7 @@ final class AgentCliMcpWiring {
       if (contextSection.isNotEmpty) contextSection,
       if (skillsSection.isNotEmpty) skillsSection,
       if (memorySection.isNotEmpty) memorySection,
+      if (messagingSection.isNotEmpty) messagingSection,
       if (mcpSection.isNotEmpty) mcpSection,
       if (extSection.isNotEmpty) extSection,
     ].join('\n\n');

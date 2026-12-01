@@ -146,7 +146,11 @@ extension AgentCliRunOrchestration on AgentCli {
     bool waitForJobs = false,
     StreamJsonWriter? streamJson,
   }) async {
-    hep = hep;
+    // `this.hep` — the `hep` parameter shadows the field; the
+    // pre-partless body stored the writer on the CLI (`_hep = hep`), so
+    // the field write must be qualified or every HEP emission stays
+    // silent for the whole headless run.
+    this.hep = hep;
     // gh-1589 (review): the settle→reaction fence is per-RUN state (I5 —
     // the same per-run semantics as the seal). Reset it at entry, before
     // the prompt drive, so a second runHeadless on this instance (a

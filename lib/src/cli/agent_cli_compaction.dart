@@ -1478,7 +1478,9 @@ extension AgentCliCompactionRun on AgentCli {
       exitRun: label == '[compacted-on-exit]',
     );
     await AutoCompactorFactory(
-      session: session ?? session!,
+      // `this.session` — the CLI's live session field; the bare name is
+      // the nullable parameter here (pre-partless `session ?? _session!`).
+      session: session ?? this.session!,
       state: agent.state,
       window: cliEffectiveContextWindow,
       settings: effectiveCompactionSettings,
@@ -1589,7 +1591,11 @@ extension OverWindowGuardRelief on AgentCli {
     List<Message> overWindow, {
     Session? session,
   }) async {
-    final target = session ?? session;
+    // `this.session` — the CLI's live session field; the bare name is the
+    // nullable parameter (pre-partless `session ?? _session`). Without the
+    // field fallback every request-path relief (which passes no session)
+    // no-oped here and the guard error terminated the run.
+    final target = session ?? this.session;
     if (target == null) return null;
     logDiagnostic(
       'over-window relief start sid=$logSid '
@@ -1674,7 +1680,9 @@ extension OverWindowGuardRelief on AgentCli {
   /// entry point awaits inline (there is no fire-and-forget compactor),
   /// so this cannot overlap the quality tier's post-run pass.
   Future<EmergencyReliefOutcome> _runEmergencyRelief({Session? session}) async {
-    final target = session ?? session!;
+    // `this.session` — the CLI's live session field; the bare name is the
+    // nullable parameter (pre-partless `session ?? _session!`).
+    final target = session ?? this.session!;
     final relief = EmergencyRelief(
       session: target,
       state: agent.state,

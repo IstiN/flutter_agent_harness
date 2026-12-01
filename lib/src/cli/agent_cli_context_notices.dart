@@ -84,7 +84,11 @@ extension AgentCliContextNotices on AgentCli {
     bool persistAtLeaf = false,
     bool atRunExit = false,
   }) async {
-    session ??= session;
+    // `this.session` — the bare name is the parameter here (pre-partless
+    // `session ??= _session`); the self-assign no-oped the fallback, so
+    // callers without an explicit session (the post-run relief, the
+    // exit compaction) never delivered their notice.
+    session ??= this.session;
     if (session == null) return;
     final hidden = newlyHiddenRecordCount(
       await session.getEntries(),
