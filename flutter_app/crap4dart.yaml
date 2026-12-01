@@ -178,7 +178,10 @@ gates:
   folder_structure: {enabled: false}
   external: {enabled: false}
   public_docs: {enabled: false}
-  # gh-1738: similarity ships default-off (0.15.0) and stays off HERE on
+  # gh-1738: similarity shipped default-off (0.15.0); 0.32.0 ships it
+  # default-ON and it stays off HERE — this config has no baseline file
+  # (owner decision, issue #2546), so any error-severity gate that fires
+  # on the pre-transition tree must stay disabled.
   # purpose — the ROOT config's whole-tree gate (md+dart, own excludes +
   # baseline) already covers flutter_app/ plus packages/ and everything
   # else; a second scanner here would double-scan and fork the baseline.
