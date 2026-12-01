@@ -25,6 +25,12 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_narrow.dart';
+import 'wide_layout_shell_navigation.dart';
+import 'wide_layout_shell_chat_area.dart';
+import 'wide_layout_shell_sidebar.dart';
+import 'wide_layout_shell_settings.dart';
+import 'wide_layout_shell_presentation_surface.dart';
 import 'wide_layout_shell_panels.dart';
 
 

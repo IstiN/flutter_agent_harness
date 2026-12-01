@@ -22,6 +22,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         subagentParentId;
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_chat_area.dart';
 import 'wide_layout_shell_session_actions.dart';
 
 

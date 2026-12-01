@@ -27,6 +27,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
 
 

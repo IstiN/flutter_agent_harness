@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:path/path.dart' as p;
 
-import 'package:fa/apps/app_icon.dart';
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/js_app_navigation.dart';
@@ -32,26 +31,18 @@ import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/apps/app_launcher_controller.dart';
 import 'package:fa/ui/apps/files_presentation_panel.dart';
 import 'package:fa/ui/apps/messenger_app_panel.dart';
-import 'package:fa/ui/screens/app_launcher_screen.dart';
-import 'package:fa/ui/widgets/fa_mark.dart';
-import 'package:fa/ui/widgets/fa_route_header.dart';
 import 'package:fa/ui/widgets/folder_avatar.dart';
 import 'package:fa/ui/network/devices_page.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
 import 'package:fa/ui/chats/chat_list_controller.dart';
 import 'package:fa/ui/chats/chat_list_entry.dart';
-import 'package:fa/ui/chats/chat_list_panel.dart';
 import 'package:fa/ui/chats/chat_list_stores.dart';
 import 'package:fa/ui/chats/local_chat_list_adapter.dart';
 import 'package:fa/ui/chats/network_inbox_adapter.dart';
 import 'package:fa/ui/chats/networks_list_panel.dart';
 import 'package:fa/ui/chats/network_inbox_http_adapter.dart';
 import 'package:fa/ui/network/join_sheet.dart';
-import 'package:fa/ui/screens/chat_screen.dart';
-import 'package:fa/ui/widgets/quick_model_chip.dart';
-import 'package:fa/ui/widgets/subagent_chat_badge.dart';
-import 'package:fa/ui/screens/settings.dart';
 import 'package:fa/ui/screens/settings_navigation.dart';
 import 'package:fa/ui/widgets/boot_oversize_notice.dart';
 import 'package:fa/ui/widgets/sidebar_sessions_list.dart';
@@ -71,15 +62,11 @@ import 'wide_layout_shell_networks.dart';
 import 'wide_layout_shell_panels.dart';
 import 'wide_layout_shell_presentation.dart';
 import 'wide_layout_shell_session_actions.dart';
-import 'wide_layout_shell_session_info.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
-
-part 'wide_layout_shell_settings.dart';
-part 'wide_layout_shell_navigation.dart';
-part 'wide_layout_shell_chat_area.dart';
-part 'wide_layout_shell_narrow.dart';
-part 'wide_layout_shell_presentation_surface.dart';
-part 'wide_layout_shell_sidebar.dart';
+import 'wide_layout_shell_narrow.dart';
+import 'wide_layout_shell_presentation_surface.dart';
+import 'wide_layout_shell_sidebar.dart';
+import 'wide_layout_shell_settings.dart';
 
 /// The responsive messenger shell: phones get a conversation list with
 /// Chats / Activity / Apps bottom navigation; wider layouts get a collapsible
@@ -361,14 +348,15 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Whether the chat's docked files panel is driving a presentation run
   /// (the [FaChatHost] `onFilesPanelChanged` hook). See
   /// [_onChatFilesPanelChanged].
-  bool _chatFilesPanelActive = false;
+  bool chatFilesPanelActive = false;
   /// Internal: shared across the wide_layout_shell facade files.
   WideShellSection section = WideShellSection.chats;
-  SettingsCategory _settingsCategory = SettingsCategory.providersModels;
+  /// Internal: shared across the wide_layout_shell facade files.
+  SettingsCategory settingsCategory = SettingsCategory.providersModels;
 
   /// The Apps section's nested Navigator — registered on [FaChatHost] so
   /// JS apps open inside the shell instead of replacing the whole screen.
-  final GlobalKey<NavigatorState> _appsNavigatorKey =
+  final GlobalKey<NavigatorState> appsNavigatorKey =
       GlobalKey<NavigatorState>();
 
   /// On-disk sessions (newest first) backing the sidebar's persisted tail —
@@ -418,7 +406,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Bumped on every present/dismiss so a close animation that completes
   /// after a NEW surface opened never clears the new content.
-  int _presentationEpoch = 0;
+  int presentationEpoch = 0;
 
   /// Whether any presented content is mounted (mid-animation included).
   bool get presentationMounted =>
@@ -449,7 +437,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// The host-only channels policy (gh-2391 addendum 5): a branded build
   /// with `channels: "host-only"` has no Networks surface at all.
-  bool get _networksVisible => !ProductConfigScope.of(context).hostOnlyChannels;
+  bool get networksVisible => !ProductConfigScope.of(context).hostOnlyChannels;
 
   /// The app-scope device connector (issue #2062 chunk 16): ONE upstream
   /// socket shared by every device surface (AC1). Created eagerly at boot
@@ -627,7 +615,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   void _onManagerChanged() {
     _subscribeToActiveService();
-    unawaited(_reloadPersistedSessions());
+    unawaited(reloadPersistedSessions());
     unawaited(_ensureNamesStore());
     unawaited(_ensureChatStores());
     unawaited(_ensureUiPrefs());
@@ -647,7 +635,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// names after the first frame and repaints through the manager
   /// listener; this method then runs again and picks them up. The visible
   /// ListView rows — not this whole-corpus reload — request the lazy fill.
-  Future<void> _reloadPersistedSessions() async {
+  Future<void> reloadPersistedSessions() async {
     final all = await widget.manager.listPersistedSessions();
     final names = widget.manager.knownSessionNames;
     if (!mounted) return;
@@ -681,7 +669,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Chip label: basename of the live mounted project, else the active
   /// session's origin folder. No real folder means the personal sandbox.
-  String _sessionFolderLabel() {
+  String sessionFolderLabel() {
     final cwd = _sessionFolderPath;
     if (cwd != null) {
       final name = p.basename(cwd);
@@ -693,7 +681,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Display name of the selected local/hosted session. Custom UI names win,
   /// then the CLI's session_info name, then the same derived title used by
   /// the conversation list. No generic application-name placeholder.
-  String _sessionDisplayTitle() {
+  String sessionDisplayTitle() {
     final active = widget.manager.active;
     if (active == null) return context.l10n.wideChatFallbackTitle;
     final names = widget.sessionNamesStore ?? namesStore;
@@ -831,7 +819,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       // ignore: unused_local_variable — eager creation starts the service.
       final connector = devicesConnector;
     }
-    unawaited(_reloadPersistedSessions());
+    unawaited(reloadPersistedSessions());
     unawaited(_ensureNamesStore());
     unawaited(_ensureChatStores());
     unawaited(_ensureUiPrefs());
@@ -844,7 +832,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       onOpen: (metadata) => openPersistedSession(metadata),
     );
     jsAppPanelPresenter = _presentJsApp;
-    FaChatHost.jsAppNavigatorKey = _appsNavigatorKey;
+    FaChatHost.jsAppNavigatorKey = appsNavigatorKey;
     FaChatHost.revealJsApps = _revealApps;
     FaChatHost.revealActiveChat = revealActiveChat;
     FaChatHost.onFilesPanelChanged = _onChatFilesPanelChanged;
@@ -892,7 +880,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     activitySearchController.dispose();
     presentationReveal.dispose();
     if (jsAppPanelPresenter == _presentJsApp) jsAppPanelPresenter = null;
-    if (FaChatHost.jsAppNavigatorKey == _appsNavigatorKey) {
+    if (FaChatHost.jsAppNavigatorKey == appsNavigatorKey) {
       FaChatHost.jsAppNavigatorKey = null;
     }
     if (FaChatHost.revealJsApps == _revealApps) {
@@ -931,7 +919,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     return BackdropGroup(child: scaffold);
   }
 
-  Future<void> _openNetworkChannel(
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openNetworkChannel(
     ChatListEntry entry,
     NetworkSessionManager manager,
     NetworkModeController mode,
@@ -962,13 +951,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (isNarrow) await pushNarrowChat();
   }
 
-  Widget _narrowSectionSurface(FahColors colors) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget narrowSectionSurface(FahColors colors) {
     // Top clearance comes from the single narrow-body wrap in
     // [buildNarrowBody] — no per-branch SafeArea (it would double the
     // inset on macOS).
     return switch (section) {
       WideShellSection.chats =>
-        networksSurfaceOpen && _networksVisible
+        networksSurfaceOpen && networksVisible
             ? buildNetworksSidebar()
             : buildChatPanel(compact: true),
       WideShellSection.devices => buildDevicesPanel(compact: true),
@@ -996,7 +986,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void _selectAllChats() {
     chatController.setFilter(ChatListFilter.all);
     chatController.setNetworkFilter(const ChatNetworkFilter.all());
-    _selectSection(WideShellSection.chats);
+    selectSection(WideShellSection.chats);
     setState(() {
       networksSurfaceOpen = false;
       activeNetworkEntry = null;
@@ -1006,7 +996,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (mode != null) unawaited(mode.exitToLocal());
   }
 
-  void _selectSection(WideShellSection next) {
+  /// Internal: shared across the wide_layout_shell facade files.
+  void selectSection(WideShellSection next) {
     final changed = next != section;
     var dismissPresentation = false;
     var minimizeApp = false;
@@ -1091,7 +1082,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
         appPresentation = presentation;
       }
     });
-    _presentSurface();
+    presentSurface();
     return true;
   }
 
@@ -1099,7 +1090,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// default of [_defaultPresentationWidth] reads cramped beside the
   /// expanded chat). A user drag overwrites [presentationWidth], so the
   /// untouched-default sentinel never re-fires.
-  void _bumpPresentationWidthForDuo() {
+  void bumpPresentationWidthForDuo() {
     if (presentationWidth != _defaultPresentationWidth ||
         isNarrow ||
         !FaDuoControlRail.isActive(context)) {
@@ -1124,16 +1115,16 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void _onChatFilesPanelChanged(bool open) {
     if (!mounted) return;
     if (open) {
-      if (_chatFilesPanelActive ||
+      if (chatFilesPanelActive ||
           isNarrow ||
           !FaDuoControlRail.isActive(context)) {
         return;
       }
-      _chatFilesPanelActive = true;
+      chatFilesPanelActive = true;
       sidebarStateBeforePresentation ??= sidebarCollapsed;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted ||
-            !_chatFilesPanelActive ||
+            !chatFilesPanelActive ||
             presentationMounted ||
             sidebarCollapsed) {
           return;
@@ -1141,10 +1132,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
         setState(() => sidebarCollapsed = true);
       });
     } else {
-      if (!_chatFilesPanelActive) return;
-      _chatFilesPanelActive = false;
+      if (!chatFilesPanelActive) return;
+      chatFilesPanelActive = false;
       if (!presentationMounted) {
-        setState(_restoreSidebarAfterPresentation);
+        setState(restoreSidebarAfterPresentation);
       }
     }
   }
@@ -1169,7 +1160,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       presentation.fullScreen = isNarrow;
       appPresentation = presentation;
     });
-    _presentSurface();
+    presentSurface();
   }
 
   /// Hides only the visible app. Its presentation stays in [runningApps]
@@ -1177,19 +1168,19 @@ class WideLayoutShellState extends State<WideLayoutShell>
   Future<void> minimizePresentedApp() async {
     final presentation = appPresentation;
     if (presentation == null) return;
-    _presentationEpoch++;
-    final epoch = _presentationEpoch;
+    presentationEpoch++;
+    final epoch = presentationEpoch;
     presentation.fullScreen = false;
     if (FaMotion.reduceMotionOf(context)) {
       presentationReveal.value = 0;
     } else {
       await presentationReveal.reverse();
     }
-    if (!mounted || _presentationEpoch != epoch) return;
+    if (!mounted || presentationEpoch != epoch) return;
     if (identical(appPresentation, presentation)) {
       setState(() {
         appPresentation = null;
-        _restoreSidebarAfterPresentation();
+        restoreSidebarAfterPresentation();
       });
     }
   }
@@ -1200,26 +1191,26 @@ class WideLayoutShellState extends State<WideLayoutShell>
   Future<void> dismissPresentedSurface() async {
     if (!presentationMounted && presentationReveal.value == 0) return;
     final closingApp = appPresentation;
-    _presentationEpoch++;
-    final epoch = _presentationEpoch;
+    presentationEpoch++;
+    final epoch = presentationEpoch;
     if (FaMotion.reduceMotionOf(context)) {
       presentationReveal.value = 0;
     } else {
       await presentationReveal.reverse();
     }
-    if (!mounted || _presentationEpoch != epoch) return;
+    if (!mounted || presentationEpoch != epoch) return;
     setState(() {
       if (closingApp != null) runningApps.remove(closingApp);
       appPresentation = null;
       filesPresentation = null;
-      _restoreSidebarAfterPresentation();
+      restoreSidebarAfterPresentation();
     });
   }
 
   Future<void> _revealApps() async {
     if (!mounted) return;
     if (section != WideShellSection.apps ||
-        _appsNavigatorKey.currentState == null) {
+        appsNavigatorKey.currentState == null) {
       setState(() => section = WideShellSection.apps);
       await WidgetsBinding.instance.endOfFrame;
     }
@@ -1261,7 +1252,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
   // Sidebar
   // ---------------------------------------------------------------------------
 
-  Widget _buildCollapsedChatHeader() {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildCollapsedChatHeader() {
     // Duo has one global, centered expand control in the collapsed pane.
     // Keeping the 30pt brand here as well squeezed both into 96pt and read
     // as a clipped icon rather than an intentional header.
@@ -1318,7 +1310,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
           _selectAllChats();
           return;
         }
-        // _selectSection(chats) is a no-op while Networks owns the Chats
+        // selectSection(chats) is a no-op while Networks owns the Chats
         // body. A facet tap must reveal that facet on every form factor and
         // leave exactly one rail destination selected.
         setState(() {
@@ -1326,7 +1318,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
           if (isNarrow) activeNetworkEntry = null;
         });
         chatController.setFilter(value);
-        _selectSection(WideShellSection.chats);
+        selectSection(WideShellSection.chats);
       },
       badge: badge,
     );
@@ -1339,7 +1331,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       icon: icon,
       label: label,
       selected: section == entry,
-      onTap: (_) => _selectSection(entry),
+      onTap: (_) => selectSection(entry),
     );
     return [
       filterRow(
@@ -1360,9 +1352,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
         selected: section == WideShellSection.local,
         badge: runningSessions,
         badgeMuted: true,
-        onTap: (_) => _selectSection(WideShellSection.local),
+        onTap: (_) => selectSection(WideShellSection.local),
       ),
-      if (_networksVisible)
+      if (networksVisible)
         MessengerRailDestination(
           rowKey: const ValueKey('messengerPrimaryNav-network'),
           icon: Icons.public_outlined,
@@ -1372,7 +1364,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
             // The networks surface lives IN the chats sidebar (the same
             // slot the Local drill-down uses); the message column keeps
             // the chat.
-            _selectSection(WideShellSection.chats);
+            selectSection(WideShellSection.chats);
             setState(() => networksSurfaceOpen = true);
           },
         ),
@@ -1385,11 +1377,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
           icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.devices),
           label: context.l10n.wideNavDevices,
           selected: section == WideShellSection.devices,
-          onTap: (_) => _selectSection(WideShellSection.devices),
+          onTap: (_) => selectSection(WideShellSection.devices),
         ),
       // No Channels destination in a host-only/relay-less profile
       // (gh-2391 addendum 9 item 4) — Local/Activity/Apps stay.
-      if (_networksVisible)
+      if (networksVisible)
         filterRow(
           ChatListFilter.channels,
           Icons.tag_rounded,
@@ -1410,7 +1402,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
         icon: Icons.settings_outlined,
         label: context.l10n.settingsTitle,
         selected: section == WideShellSection.settings,
-        onTap: (_) => unawaited(_openSettings()),
+        onTap: (_) => unawaited(openSettings()),
       ),
     ];
   }
@@ -1431,7 +1423,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
         ],
         settingsLabel: context.l10n.settingsTitle,
         settingsSelected: section == WideShellSection.settings,
-        onSettingsTap: () => unawaited(_openSettings()),
+        onSettingsTap: () => unawaited(openSettings()),
       ),
     );
   }
@@ -1631,7 +1623,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Distinct chat folders, most recently active first (max 6) — the
   /// Files quick-jump chips (owner call: replaces the Mount button).
-  List<String> _recentChatFolders() {
+  List<String> recentChatFolders() {
     final entries = [...chatController.localEntries]
       ..sort(
         (a, b) => (b.lastActivity ?? DateTime(0)).compareTo(
@@ -1650,7 +1642,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     return result;
   }
 
-  Future<void> _openFiles({String? recentFolder}) async {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openFiles({String? recentFolder}) async {
     AppAnalytics.instance.filesOpened('sidebar');
     if (!mounted) return;
     final service = widget.manager.active?.service;
@@ -1672,11 +1665,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
               sessionFolder: recentFolder ?? service?.currentSessionCwd,
               fsRevision: fsRevision,
               onProjectMountChanged: service?.refreshProjectMountPrompt,
-              recentFolders: _recentChatFolders(),
+              recentFolders: recentChatFolders(),
               onOpenRecentFolder: (path) {
                 // Swap this Files route for the folder's own surface.
                 Navigator.of(context).maybePop();
-                unawaited(_openFiles(recentFolder: path));
+                unawaited(openFiles(recentFolder: path));
               },
             ),
           ),
@@ -1696,11 +1689,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
         sessionFolder: recentFolder ?? service?.currentSessionCwd,
         fsRevision: service?.fsRevision,
         onProjectMountChanged: service?.refreshProjectMountPrompt,
-        recentFolders: _recentChatFolders(),
-        onOpenRecentFolder: (path) => unawaited(_openFiles(recentFolder: path)),
+        recentFolders: recentChatFolders(),
+        onOpenRecentFolder: (path) => unawaited(openFiles(recentFolder: path)),
       );
     });
-    _presentSurface();
+    presentSurface();
   }
 
   /// Phones always get the FULL-SCREEN Files page (owner call), even in
@@ -1719,7 +1712,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// empty manager creates one for the home screen), so the file browser
   /// renders against the sandbox cwd. Direct-access hosts re-root a
   /// recent-folder chip at that folder; sandboxed hosts keep their mount
-  /// env for the allow-access flow. Kept separate from [_openFiles] so the
+  /// env for the allow-access flow. Kept separate from [openFiles] so the
   /// presentation branches remain below the CRAP ratchet.
   Future<ExecutionEnv> _resolveFilesEnv(String? recentFolder) async {
     // Only non-sandboxed hosts may re-root a plain env at an arbitrary
