@@ -50,7 +50,9 @@ extension AgentCliHeadlessEvents on AgentCli {
   /// Writes the header of every structured mode the run carries (at most
   /// one of [hep]/[streamJson] is non-null in practice — the CLI rejects
   /// `--output` combined with `--output-format stream-json`).
-  Future<void> _writeHeadlessEventHeaders({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> writeHeadlessEventHeaders({
     HepWriter? hep,
     StreamJsonWriter? streamJson,
   }) async {

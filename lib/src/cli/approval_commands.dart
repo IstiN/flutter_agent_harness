@@ -6,7 +6,9 @@ part of 'agent_cli.dart';
 extension ApprovalCommands on AgentCli {
   /// Answers any pending approval/ask prompt defensively so a tool call
   /// never waits on an answer that cannot arrive.
-  void _cancelPendingAnswers() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void cancelPendingAnswers() {
     _pendingApprovalAnswer?.complete('n');
     _pendingApprovalAnswer = null;
     _pendingAskAnswer?.complete(null);
@@ -59,7 +61,7 @@ extension ApprovalCommands on AgentCli {
   }
 
   /// The line-mode branch of [_promptForApproval]: prints the prompt lines
-  /// and waits for [_handleLine] to route the answer line (or an interrupt
+  /// and waits for [handleLine] to route the answer line (or an interrupt
   /// to answer "no").
   Future<ApprovalDecision> _promptForApprovalLine(
     ApprovalRequest request,
@@ -513,7 +515,9 @@ extension ApprovalCommands on AgentCli {
 
   /// A compact status bar shown above every idle prompt: cwd, model, tokens,
   /// cost, and turn count.
-  String _statusLine() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String statusLine() {
     final model = _agent.state.model;
     final total = _usage.total;
     // Hide the price when the model carries no cost data — a permanent
@@ -616,7 +620,9 @@ extension ApprovalCommands on AgentCli {
   /// and subprocess-free (the #802 invariant). Segments with no host
   /// data (pr — the watcher seam is a later story — and session name)
   /// stay null and hide; git arrives through the #920 TTL probe below.
-  StatusLineSnapshot _statusLineSnapshot() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  StatusLineSnapshot statusLineSnapshot() {
     final total = _usage.total;
     final cost = total.cost.total;
     final model = _agent.state.model;
@@ -733,12 +739,12 @@ extension ApprovalCommands on AgentCli {
   /// Test hook for the status row as the TUI renders it (issue #653 —
   /// the fold badge must clear at settle, error settles included).
   @visibleForTesting
-  String statusLineForTest() => _statusLine();
+  String statusLineForTest() => statusLine();
 
   /// Test hook for the host-built band snapshot (gh-1762 — the rate
   /// fields ride the same per-tick projection the band renders from).
   @visibleForTesting
-  StatusLineSnapshot statusLineSnapshotForTest() => _statusLineSnapshot();
+  StatusLineSnapshot statusLineSnapshotForTest() => statusLineSnapshot();
 
   /// Endpoint equality ignoring a trailing slash (saved entries and pinned
   /// chains disagree on it routinely).
@@ -831,11 +837,13 @@ extension ApprovalCommands on AgentCli {
   /// Prints a divider, the status bar, and the input prompt. Used whenever the
   /// REPL becomes idle after a command or a run. In TUI mode the prompt is
   /// already part of the rendered frame, so this is a no-op there.
-  void _writeIdlePrompt() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void writeIdlePrompt() {
     if (_useTui) return;
     if (!_exited) {
       io.writeln(_style.dim('─' * 60));
-      io.writeln(_style.dim(_statusLine()));
+      io.writeln(_style.dim(statusLine()));
       io.write(_style.bold(_style.cyan(prompt)));
     }
   }
@@ -845,7 +853,9 @@ extension ApprovalCommands on AgentCli {
   /// choice from the same [lineIterator] that drives the REPL loop. A skill
   /// choice resolves to `/skill:<name>` (line mode has no input field to
   /// pre-fill, so the skill runs immediately, without args).
-  Future<String?> _showLineModeMenu(StreamIterator<String> lineIterator) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> showLineModeMenu(StreamIterator<String> lineIterator) async {
     for (final line in lineModeMenuLines(_style, skills: _enabledSkills)) {
       io.writeln(line);
     }
@@ -922,7 +932,9 @@ extension ApprovalCommands on AgentCli {
   /// fs-failure counter — and the container walk STARTS out-of-band
   /// (unawaited: a 77GB cold stat walk must never gate boot — RC round-1
   /// blocking finding).
-  Future<void> _logBootLine() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> logBootLine() async {
     logDiagnostic(
       'fa boot sid=$logSid version=$_version '
       'fds=${fdGaugeLabel(await openFdCount(_env))} '
@@ -958,7 +970,9 @@ extension ApprovalCommands on AgentCli {
   /// renders a transcript notification and injects the result back into the
   /// parent conversation — steered mid-run, or as a fresh re-wake run while
   /// idle (omp's idle flush via `agent.prompt`).
-  void _onTaskJobCompleted(TaskJob job) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void onTaskJobCompleted(TaskJob job) {
     // Event-driven waiting-row leave (issue #450): the settled child no
     // longer counts as awaited (issue #520 AC3).
     unawaited(_waiting.push());
@@ -982,7 +996,7 @@ extension ApprovalCommands on AgentCli {
       // (omp's non-interrupting aside between requests).
       _agent.steer(UserMessage.text(message));
     } else {
-      _startRun(message);
+      startRun(message);
     }
   }
 
@@ -1207,10 +1221,10 @@ extension ApprovalCommands on AgentCli {
       case TurnEndEvent(:final message):
         // gh-241 follow-up #5e (E2): a turn stopped so compaction can
         // run and continue is not an error. The line is settled when the
-        // run settles ([_settleContextStopLog]) — `stop=compacting` when
+        // run settles ([settleContextStopLog]) — `stop=compacting` when
         // a continuation follows, the honest `stop=error` otherwise.
         // gh-2470: the probable-overflow refusal arms the same funnel
-        // ([_contextStopContinuationArmed]), so it stashes here too —
+        // ([contextStopContinuationArmed]), so it stashes here too —
         // the stash gate and the armed predicate stay SHARED, or the
         // forensics log and the settlement disagree exactly the way #5e
         // exists to prevent (the trail would read stop=error + run end
@@ -1456,7 +1470,11 @@ extension ApprovalCommands on AgentCli {
   /// UI); interactive line mode stays at the gh-1198 opt-in
   /// (`--stream-thinking` flag or `output.streamThinking`), with
   /// `--no-stream-thinking` silencing the log face for the run.
-  bool get _streamsThinking => _logFidelity.streamThinking;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get streamsThinking => _logFidelity.streamThinking;
 
   /// Rendered deltas pass through the SAME redaction pipeline as tool
   /// results (gh-1433 AC5): thinking may echo secrets from tool output,
@@ -1491,7 +1509,7 @@ extension ApprovalCommands on AgentCli {
       _onTextDelta(assistantMessageEvent);
       return;
     }
-    if (assistantMessageEvent is ThinkingDeltaEvent && _streamsThinking) {
+    if (assistantMessageEvent is ThinkingDeltaEvent && streamsThinking) {
       _onThinkingDelta(assistantMessageEvent);
     }
   }
@@ -1507,7 +1525,7 @@ extension ApprovalCommands on AgentCli {
   void _onToolCallGate(AssistantMessageEvent assistantMessageEvent) {
     if (_useTui) return;
     if (assistantMessageEvent is ToolCallStartEvent) {
-      _postToolHolds.add(_PostToolNarrationHold());
+      _postToolHolds.add(PostToolNarrationHold());
       return;
     }
     if (assistantMessageEvent is ToolCallEndEvent) {
@@ -1520,7 +1538,7 @@ extension ApprovalCommands on AgentCli {
       // Degenerate stream (End without Start): the narration after it
       // still holds — open a pre-stamped segment.
       _postToolHolds.add(
-        _PostToolNarrationHold()
+        PostToolNarrationHold()
           ..toolCallId = assistantMessageEvent.toolCall.id,
       );
     }
@@ -1718,7 +1736,7 @@ extension ApprovalCommands on AgentCli {
     switch (message.stopReason) {
       case StopReason.error:
         // The CLI auto-reauthorizes CodeMie sessions after expiry; skip the
-        // generic error line here so [_runPrompt] can print the actionable
+        // generic error line here so [runPrompt] can print the actionable
         // prompt and launch the browser SSO flow instead.
         if (authExpiredProvider(message.errorMessage ?? '') == 'codemie') {
           return;
@@ -1739,7 +1757,7 @@ extension ApprovalCommands on AgentCli {
         }
         // Issue #2119: the classified + deduped render (raw payload to
         // fa.log; ONE console line per failure episode).
-        _renderProviderError(
+        renderProviderError(
           message.errorMessage ?? 'unknown error',
           provider: message.provider,
           model: message.model,

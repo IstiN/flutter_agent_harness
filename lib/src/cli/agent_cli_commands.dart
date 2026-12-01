@@ -139,20 +139,17 @@ extension SlashCommandDispatch on AgentCli {
   /// DEFAULT is per-run (see [runPowerAssertionsStarted]), so an idle
   /// agent never pins the machine awake. No-op without an injected
   /// runner (tests, web).
-  @visibleForTesting
   Future<void> acquirePowerAssertions() async =>
       await _powerAssertions?.onSessionOpened();
 
   /// Releases the sleep-prevention assertion (idempotent,
   /// warn-not-crash) — both modes: the per-run mode's safety net for an
   /// exit mid-run, the session mode's regular release.
-  @visibleForTesting
   Future<void> releasePowerAssertions() async =>
       await _powerAssertions?.onSessionClosed();
 
   /// Run-start hook (#326): the per-run hold acquires here, fire-and-
   /// forget — sleep prevention must never delay the first streamed byte.
-  @visibleForTesting
   void runPowerAssertionsStarted() => _powerAssertions?.onRunStarted();
 
   /// Run-settle hook (#326): the per-run hold releases once the run has
@@ -165,7 +162,7 @@ extension SlashCommandDispatch on AgentCli {
   /// unit tests drive slash commands through this instead of spawning a
   /// full [AgentCli.run] loop.
   @visibleForTesting
-  Future<void> handleLineForTest(String line) => _handleLine(line);
+  Future<void> handleLineForTest(String line) => handleLine(line);
 
   /// `/power`: the configured `power.sleepPrevention` level, the
   /// `power.hold` lifecycle, and whether the assertion is held right
@@ -373,7 +370,7 @@ extension SlashCommandDispatch on AgentCli {
         // (kimi semantics: an abort discards the queue).
         _exited = true;
         _abortRequested = true;
-        _abortRunOrCompaction();
+        abortRunOrCompaction();
       case '/help':
         _printHelp(filter: rest);
       case '/stats':
@@ -561,16 +558,16 @@ extension SlashCommandDispatch on AgentCli {
         imageDropUx.reset();
         final previousSession = _session;
         _session = await _createSession();
-        _notifyPluginSessionReady();
+        notifyPluginSessionReady();
         // /reset is an in-process switch to a brand-new session — herdr
         // must re-report it, or every later report (release included)
         // carries the stale pre-reset id (#1483 review).
         _herdrSessionSwitched();
-        _syncMailboxPrefix();
+        syncMailboxPrefix();
         // Re-claim ownership for the new session (#428); a refused claim
         // (#2138) restores the previous session — no unleased drive.
         await _reclaimAfterSwitch(previousSession);
-        await _printViewerBannerIfAny();
+        await printViewerBannerIfAny();
         _persistedCount = 0;
         io.writeln('new session started');
       case '/compact':
@@ -677,7 +674,7 @@ extension SlashCommandDispatch on AgentCli {
     // same post-submit drain the composer uses), so the successor resumes
     // a fully-recorded session.
     final controller = _tuiController;
-    if (controller != null) await _drainTuiQueue(controller);
+    if (controller != null) await drainTuiQueue(controller);
     final update = config.updateCommand;
     if (update == null) {
       io.writeln('update: unavailable in this host');
@@ -734,7 +731,7 @@ extension SlashCommandDispatch on AgentCli {
     }
     final expanded = expandPromptTemplate(trimmed, _templates);
     if (expanded != trimmed) {
-      _startRun(expanded);
+      startRun(expanded);
       return;
     }
     // Claude/Copilot-style slash alias: `/<skill-name> [args]` invokes the

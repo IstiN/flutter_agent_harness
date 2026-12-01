@@ -14,7 +14,9 @@ extension ProviderCodeMieSso on AgentCli {
   /// the derived default — without interrupting the recovery with a prompt.
   /// [noBrowser] (the `--no-browser` flag) skips the automatic browser
   /// launch — the URL prints prominently instead (gh-1450).
-  Future<void> _handleCodeMieSsoCommand(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleCodeMieSsoCommand(
     String codeMieUrl, {
     bool offerName = false,
     bool noBrowser = false,
@@ -230,7 +232,7 @@ extension ProviderCodeMieSso on AgentCli {
       compat: builtModel.compat,
       maxImages: builtModel.maxImages,
     );
-    unawaited(_refreshModelCache());
+    unawaited(refreshModelCache());
     await _session?.appendModelChange(
       provider: spec.name,
       modelId: modelId,

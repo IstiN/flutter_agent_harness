@@ -1,8 +1,8 @@
 part of 'agent_cli.dart';
 
 // Input routing of [AgentCli] — the line-level dispatch pipeline
-// (_handleLine → _routePendingInput → _dispatchInput → _sendUserMessage →
-// _startRun) plus the path-led-chat guard and the restored-session replay.
+// (handleLine → _routePendingInput → _dispatchInput → _sendUserMessage →
+// startRun) plus the path-led-chat guard and the restored-session replay.
 // Split out of `agent_cli.dart` to keep it under the repo's line gate.
 // Same library (a `part of`), so the extension sees the class's private
 // members (`_agent`, `_settled`, `_viewer`, …) with no visibility change.
@@ -27,14 +27,18 @@ extension AgentCliInput on AgentCli {
   }
 
   /// Replays the transcript when the TUI opens on a restored session.
-  Future<void> _replayRestoredSession() async {
-    final resumedLabel = await _resumedSessionLabel();
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> replayRestoredSession() async {
+    final resumedLabel = await resumedSessionLabel();
     if (resumedLabel != null) {
-      _replayRestoredHistory(_agent.state.messages, resumedLabel);
+      replayRestoredHistory(_agent.state.messages, resumedLabel);
     }
   }
 
-  Future<void> _handleLine(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleLine(
     String line, {
     List<TuiImageAttachment> images = const [],
   }) async {
@@ -55,14 +59,14 @@ extension AgentCliInput on AgentCli {
       // but slash and bang commands still execute: /settings, /approval or
       // a quick !shell check must not wait out the stream (user report:
       // settings were unreachable mid-run; the line was steered as chat
-      // text instead). Run-starting commands are refused by _startRun's
+      // text instead). Run-starting commands are refused by startRun's
       // busy guard below.
       if (trimmed.startsWith('/') || trimmed.startsWith('!')) {
         // EXCEPT path-led chat: a message that begins with a path-shaped
         // token is chat with an optional attachment (issue #1152 — a
         // folder or nonexistent path plus prose is a message, never a
         // command), not a command. It used to reach the command
-        // dispatcher, fall through to _startRun, and die on the busy guard
+        // dispatcher, fall through to startRun, and die on the busy guard
         // — silently dropped (user report: "messages that start with a
         // file go straight into the session or vanish"). Steer it with
         // the attachment marker instead.
@@ -138,7 +142,7 @@ extension AgentCliInput on AgentCli {
   /// The shared pre-run message tail of [_dispatchInput]: viewer mode
   /// routes composer mail to the driving agent (#428 — zero local bytes),
   /// then the run starts with any clipboard images riding along. Leftover
-  /// per-turn skill grants expire inside [_startRun] at the run-start
+  /// per-turn skill grants expire inside [startRun] at the run-start
   /// boundary — this path needs no separate bookkeeping (issue #2268).
   /// The path-guard's multi-word fallback arm reuses it so every message
   /// path gets the same bookkeeping (issue #1152 round-1).
@@ -150,7 +154,7 @@ extension AgentCliInput on AgentCli {
       await _viewerSend(text);
       return;
     }
-    _startRun(text, images: images);
+    startRun(text, images: images);
   }
 
   /// Starts one streaming run. Every entry point funnels here — user
@@ -163,7 +167,9 @@ extension AgentCliInput on AgentCli {
   /// armed a few lines earlier ARE the new run's policy (they then expire
   /// at the NEXT run boundary, so a reaction run the skill itself triggers
   /// starts clean).
-  void _startRun(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void startRun(
     String text, {
     List<TuiImageAttachment> images = const [],
     bool carryTurnGrants = false,
@@ -219,7 +225,7 @@ extension AgentCliInput on AgentCli {
     if (resolved != text) {
       io.writeln(_style.dim('[file] pasted path attached for the agent'));
     }
-    final settled = _runPrompt(resolved, images: images);
+    final settled = runPrompt(resolved, images: images);
     _settled = settled;
     unawaited(
       settled.whenComplete(() {
@@ -241,7 +247,7 @@ extension AgentCliInput on AgentCli {
         unawaited(_waiting.push());
         // Composer-queue drain on the SAME every-trigger settle edge: the
         // queue is drained by `_handleTuiQueue` only under
-        // `_handleTuiSubmit` — a run started by the INBOX WAKE (hub mail),
+        // `handleTuiSubmit` — a run started by the INBOX WAKE (hub mail),
         // a shell-job settle, or a scheduled message has no pending submit
         // future, so a line typed while it streamed sat in
         // `⏵ queued (1)` forever (dap_chatter_loop CONTRACT-2, CI red on
@@ -249,14 +255,14 @@ extension AgentCliInput on AgentCli {
         // submitted). Drain here once per settle chain; the guard keeps a
         // drain's own turns from re-entering.
         _drainComposerQueueAfterRun();
-        if (!_exited) _writeIdlePrompt();
+        if (!_exited) writeIdlePrompt();
       }),
     );
   }
 
   /// One settle-edge queue-drain chain at a time. The drain consumes
   /// `controller.drainQueue()` — a concurrent second drain (a pending
-  /// `_handleTuiSubmit` drain racing this one) can only ever see an
+  /// `handleTuiSubmit` drain racing this one) can only ever see an
   /// already-emptied queue and no-op, so the guard is about not STARTING
   /// duplicate chains, not about mutual exclusion of the drain call.
   void _drainComposerQueueAfterRun() {
@@ -264,7 +270,7 @@ extension AgentCliInput on AgentCli {
     if (controller == null || _exited || _drainingComposerQueue) return;
     _drainingComposerQueue = true;
     unawaited(
-      _drainTuiQueue(controller).whenComplete(() {
+      drainTuiQueue(controller).whenComplete(() {
         _drainingComposerQueue = false;
       }),
     );

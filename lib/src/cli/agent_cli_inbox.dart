@@ -267,7 +267,7 @@ extension AgentCliMessagingFlow on AgentCli {
       // Each transition also re-pushes the TUI indicator row (issue #115).
       onScheduled: (text) {
         io.writeln(_style.dim('[sched] $text'));
-        unawaited(_pushScheduledStatus());
+        unawaited(pushScheduledStatus());
       },
       onFired: (text) {
         io.writeln(_style.dim('[sched] $text'));
@@ -277,7 +277,7 @@ extension AgentCliMessagingFlow on AgentCli {
           body: text,
           source: '/schedule',
         );
-        unawaited(_pushScheduledStatus());
+        unawaited(pushScheduledStatus());
       },
       // Failure isolation (issue #270): a failed delivery is a visible
       // [sched] line, never a dead heartbeat — the record stays for the
@@ -288,7 +288,7 @@ extension AgentCliMessagingFlow on AgentCli {
     );
   }
 
-  /// The prompt-affecting half of [_syncMailboxPrefix]: assigns the
+  /// The prompt-affecting half of [syncMailboxPrefix]: assigns the
   /// mailbox prefix and recomposes (the messaging section rides the
   /// prompt). Split out so the resume budget can project the section
   /// BEFORE the gh-968 parity walk (`_loadSession`, issue #1151 review)
@@ -298,7 +298,9 @@ extension AgentCliMessagingFlow on AgentCli {
     applyPromptComposition();
   }
 
-  void _syncMailboxPrefix() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void syncMailboxPrefix() {
     _assignMailboxPrefix(_session?.cachedId ?? '');
     // Issue #426: child session headers carry `metadata.parent` from the
     // manager's parentSessionId — pinned empty at construction because
@@ -310,7 +312,7 @@ extension AgentCliMessagingFlow on AgentCli {
     // while another session was active surface in the now-active mailbox
     // (start() is an idempotent re-arm + drain).
     unawaited(_scheduledMessages.start());
-    unawaited(_pushScheduledStatus());
+    unawaited(pushScheduledStatus());
     // Presence: a zero-mail instance is discoverable in agent_directory.
     // The session display name rides along so peers can address this
     // mailbox by name (`--session goal_builder` → `goal_builder/main`).
@@ -320,13 +322,15 @@ extension AgentCliMessagingFlow on AgentCli {
       unawaited(_registerFabricMailbox(fabric, prefix));
     }
     // Device-network presence follows interactive session switches too.
-    unawaited(_startNetworkPresenceFor(this));
+    unawaited(startNetworkPresenceFor(this));
   }
 
   /// Re-reads the pending scheduled records and pushes the count + nearest
   /// due into the TUI indicator row (issue #115). Best-effort: a failing
   /// scan only means a stale indicator, never a broken flow.
-  Future<void> _pushScheduledStatus() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> pushScheduledStatus() async {
     try {
       final pending = await _scheduledMessages.pendingSummary();
       _tuiController?.setScheduled(pending.count, pending.nextDueMs);
@@ -352,7 +356,9 @@ extension AgentCliMessagingFlow on AgentCli {
 
   /// Best-effort fabric heartbeat: refreshes this instance's mailbox
   /// liveness marker so agent_directory reports it as live between mails.
-  void _touchFabricHeartbeat() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void touchFabricHeartbeat() {
     _updateNetworkPresenceBusyFor(this);
     final fabric = _subagentManager.messaging;
     if (fabric == null) return;
@@ -439,7 +445,7 @@ extension AgentCliMessagingFlow on AgentCli {
       'lane': decision.lane.name,
       'ids': [for (final message in pending) message.id],
     });
-    _startRun(
+    startRun(
       '<system-notice>New inter-agent mail arrived '
       '${count > 0 ? '($count message(s))' : '(hub mail)'} — the messages '
       'follow below as user messages. Read them and act: reply via the '
@@ -510,7 +516,9 @@ extension AgentCliMessagingFlow on AgentCli {
   /// the message is silently lost. Sweep orphan mailboxes into the real
   /// inbox before the drain so the mail is never lost. Best-effort; runs on
   /// the file-backed local root only (this host's messages root).
-  Future<void> _reclaimOrphanFabricMail() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> reclaimOrphanFabricMail() async {
     try {
       await reclaimOrphanMailboxMail(
         env: _env,

@@ -6,7 +6,7 @@ part of 'agent_cli.dart';
 ///
 /// Boot mirrors [run]'s session machinery (lease, presence, subagent
 /// rehydrate, job watcher) minus everything interactive; teardown mirrors
-/// [_teardownAfterRepl] so the session JSONL persists exactly as a REPL
+/// [teardownAfterRepl] so the session JSONL persists exactly as a REPL
 /// session would and stays resumable via `fa --session`. Host-interaction
 /// surfaces (approval prompt, `ask`, `request_secret`) are re-wired onto
 /// the wire protocol: the silent [CliIO] is non-interactive, so the
@@ -49,7 +49,7 @@ extension WireServeBoot on AgentCli {
   /// The pure protocol server over this CLI's agent seams.
   WireServeServer _wireServeServer(void Function(String line)? onDiagnostic) =>
       WireServeServer(
-        runPrompt: _runPrompt,
+        runPrompt: runPrompt,
         steer: _steerResolved,
         abort: _abortIfBusy,
         isBusy: () => isBusy,
@@ -79,9 +79,9 @@ extension WireServeBoot on AgentCli {
   /// live lease blocks the serve (#428) — a wire-serve NEVER spawns a
   /// second writer, it refuses with the banner, exit 3.
   Future<_WireServeRuntime?> _wireServeBoot(void Function() pumpSub) async {
-    await _cubeBootRestore();
-    _session = await _initializeSession();
-    _notifyPluginSessionReady();
+    await cubeBootRestore();
+    _session = await initializeSession();
+    notifyPluginSessionReady();
     // Restart honesty (issue #450) — after the session opens so the
     // gh-2413 owner filter knows which entries are this session's.
     await _waiting.captureLostJobs();
@@ -106,24 +106,24 @@ extension WireServeBoot on AgentCli {
         pumpSub();
         return null;
     }
-    await _startNetworkPresenceFor(this);
+    await startNetworkPresenceFor(this);
     // gh-1241: NO eager marker — a serve boot that never serves a turn
     // must leave the chain byte-untouched (same invariant as the REPL);
-    // the segment opens lazily at the first wire-driven [_runPrompt].
+    // the segment opens lazily at the first wire-driven [runPrompt].
     await _subagentManager.rehydrate();
     unawaited(AgentCliTools(this).rebuildToolAvailability());
     await acquirePowerAssertions();
     runPowerAssertionsStarted();
-    await _warmModelCacheQuietly();
-    await _maybeAutoCompact();
+    await warmModelCacheQuietly();
+    await maybeAutoCompact();
     _headlessMode = true;
     logDiagnostic('fa wire-serve boot sid=$logSid version=$_version');
     final interruptSub = io.interrupts.listen((_) => _abortIfBusy());
     final taskSub = _taskConfig.jobManager.completions.listen(
-      _onTaskJobCompleted,
+      onTaskJobCompleted,
     );
-    _hubEnsureEventSubs();
-    final inboxTimer = _startInboxWatcher();
+    hubEnsureEventSubs();
+    final inboxTimer = startInboxWatcher();
     return (
       interruptSub: interruptSub,
       taskSub: taskSub,
@@ -144,9 +144,9 @@ extension WireServeBoot on AgentCli {
     await server.shutdown();
     _abortIfBusy();
     await _settled.timeout(const Duration(seconds: 10), onTimeout: () {});
-    await _afterRun();
+    await afterRun();
     pumpSub();
-    await _teardownAfterRepl(
+    await teardownAfterRepl(
       runtime.interruptSub,
       runtime.taskSub,
       runtime.inboxTimer,

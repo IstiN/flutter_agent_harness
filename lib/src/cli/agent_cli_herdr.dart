@@ -16,16 +16,20 @@ extension AgentCliHerdr on AgentCli {
   /// REPL boot complete, composer resting: the one boot report that keeps
   /// the pane from sitting `unknown` until the first turn, carrying the
   /// session id (herdr's resume metadata).
-  void _herdrBootIdle() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void herdrBootIdle() {
     _herdr.updateSession(_session?.cachedId);
     _herdr.state(HerdrPaneState.idle);
   }
 
-  /// A run/turn started (`_runPrompt` begin — submits, inbox wakes,
+  /// A run/turn started (`runPrompt` begin — submits, inbox wakes,
   /// steering, and auto-continuations all funnel through it).
-  void _herdrRunWorking() => _herdr.state(HerdrPaneState.working);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void herdrRunWorking() => _herdr.state(HerdrPaneState.working);
 
-  /// The run settled end to end (`_startRun`'s whenComplete — the same edge
+  /// The run settled end to end (`startRun`'s whenComplete — the same edge
   /// the busy row drops on): back at the composer.
   void _herdrRunIdle() => _herdr.state(HerdrPaneState.idle);
 
@@ -41,7 +45,9 @@ extension AgentCliHerdr on AgentCli {
   /// REPL teardown: release the pane registration exactly once. Awaited so
   /// the report cannot be cut by process exit; a crash skips it and
   /// herdr's shell-prompt safety net clears the registration on its own.
-  Future<void> _herdrRelease() => _herdr.release();
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> herdrRelease() => _herdr.release();
 
   /// Every TUI prompt sheet reports `blocked` with its static label while
   /// it waits on the user and re-reports working/idle when it resolves —

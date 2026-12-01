@@ -32,16 +32,13 @@ import '../dap/dap_hub_snapshot.dart';
 import 'agent_event_handler.dart';
 import 'ansi_markdown.dart';
 import 'live_token_rate_meter.dart';
-import 'path_candidates.dart';
 import 'slash_args.dart';
 import 'status_line_git_probe.dart';
 import 'tui_status_line.dart'
     show
         StatusLineConfig,
         StatusLineSnapshot,
-        TuiStatusLine,
-        formatTokenRate,
-        resolveStatusLineSpec;
+        formatTokenRate;
 import 'browser_bridge_commands.dart';
 import '../browser/browser_tools.dart';
 import 'headless_config.dart';
@@ -54,7 +51,6 @@ import 'resumed_context_cache.dart';
 import 'key_event.dart';
 import 'key_status.dart';
 import 'model_presets.dart' show knownModelPresets;
-import 'provider_error_text.dart';
 import '../probable_overflow.dart' show isProbableOverflowError;
 import 'sigint_action.dart';
 import '../agent/agent_loop.dart';
@@ -89,8 +85,6 @@ import 'subagent_board.dart';
 import 'agent_hub_projection.dart';
 import 'agent_hub_tui.dart';
 import 'waiting_heartbeat.dart';
-import 'tool_liveness.dart';
-import 'reasoning_liveness.dart';
 import 'log_fidelity.dart';
 import '../logging/log_settings.dart';
 import 'agent_hub_view.dart';
@@ -145,8 +139,6 @@ import '../context.dart';
 import '../cube/cube.dart';
 import '../env/cwd_override_env.dart';
 import '../env/execution_env.dart';
-import '../env/process_lstart.dart' show canonicalStartTag, tryParseLstart;
-import '../env/session_vars_execution_env.dart';
 import '../hosts/host_agent_wiring.dart';
 import '../compaction/context_window_registry.dart';
 import '../hosts/host_capability_profile.dart';
@@ -193,8 +185,7 @@ import '../providers/provider_common.dart'
         providerPayloadRedactor,
         providerStreamIdleTimeout,
         providerTimeoutsOverride,
-        sharedProviderHttpClient,
-        stripAuthExpiredMarker;
+        sharedProviderHttpClient;
 import '../providers/transient_retry_stream.dart';
 import '../providers/provider_tuning.dart'
     show describeRunIdleWindow, stallNoticeThreshold;
@@ -292,10 +283,6 @@ import 'clipboard_reader_stub.dart'
 // unavailable.
 import 'clipboard_writer_stub.dart'
     if (dart.library.io) 'clipboard_writer.dart';
-// Job-registry process probes are VM-only (`ps` via dart:io); web builds
-// get a stub that always reports "no process table".
-import '../env/process_probe_stub.dart'
-    if (dart.library.io) '../env/process_probe_io.dart';
 
 import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
 import 'host_shell_stub.dart' if (dart.library.io) 'host_shell_io.dart';
@@ -329,7 +316,32 @@ export 'model_presets.dart' show bundledCatalogModelIds, knownModelPresets;
 // Their `export`s keep the pre-change public API on the facade; the
 // imports make the promoted (@internal) kernel members visible to the
 // remaining still-part sections.
+import 'agent_cli_run_orchestration.dart';
+import 'agent_cli_waiting.dart';
+import 'agent_cli_lifecycle.dart';
+import 'agent_cli_repl_boot.dart';
+import 'agent_cli_composer.dart';
+import 'agent_cli_run.dart';
 import 'agent_cli_diag_log.dart';
+export 'agent_cli_run_orchestration.dart'
+    show AgentCliRunOrchestration, headlessIncompleteMarker;
+export 'agent_cli_waiting.dart'
+    show
+        adoptedJobSettleDimText,
+        AgentCliShellJobSettle,
+        AgentCliWaitingSeams,
+        ManifestLockTimeout,
+        nextWakeDelay,
+        waitingBeatDue,
+        waitingDescribe,
+        waitingDetachSummary,
+        WaiterSnapshot,
+        waitingMinutesElapsed;
+export 'agent_cli_lifecycle.dart' show AgentCliLifecycle;
+export 'agent_cli_repl_boot.dart' show AgentCliReplBoot;
+export 'agent_cli_composer.dart'
+    show ComposerChipsSubmit, runContainedSubmit, submitErrorPanelLine;
+export 'agent_cli_run.dart' show AgentCliRun;
 export 'agent_cli_diag_log.dart';
 import 'agent_cli_logging.dart';
 export 'agent_cli_logging.dart';
@@ -348,7 +360,6 @@ import 'agent_cli_ext.dart';
 export 'agent_cli_ext.dart' show AgentCliExtState, AgentCliExt;
 export 'agent_cli_test_seams.dart' show AgentCliTestSeams;
 
-part 'agent_cli_run_orchestration.dart';
 part 'provider_flow_helpers.dart';
 part 'provider_commands.dart';
 part 'provider_commands_chatgpt.dart';
@@ -395,22 +406,17 @@ part 'agent_cli_hep_io.dart';
 part 'agent_cli_headless_exit.dart';
 part 'agent_cli_exit_compaction.dart';
 part 'agent_cli_model_caps.dart';
-part 'agent_cli_waiting.dart';
 part 'agent_cli_budget.dart';
 part 'agent_cli_subagent_board.dart';
 part 'agent_cli_mcp_print.dart';
 part 'agent_cli_commands.dart';
 part 'agent_cli_jsr.dart';
-part 'agent_cli_composer.dart';
 part 'agent_cli_spill.dart';
 part 'agent_cli_prompt.dart';
-part 'agent_cli_repl_boot.dart';
 part 'agent_cli_wire_serve.dart';
-part 'agent_cli_lifecycle.dart';
 part 'agent_cli_input.dart';
 part 'agent_cli_plugin_records.dart';
 part 'agent_cli_pickers.dart';
-part 'agent_cli_run.dart';
 part 'agent_cli_chain_gate.dart';
 part 'agent_cli_herdr.dart';
 part 'agent_cli_handoff.dart';
@@ -547,7 +553,7 @@ class AgentCli {
       // same merge as boot), so deciding to save memory in the project
       // takes effect without a restart.
       configSource: () async => _liveMemoryConfig(),
-      onConfigChanged: () => unawaited(_refreshMemorySection()),
+      onConfigChanged: () => unawaited(refreshMemorySection()),
       // Semantic search + consolidate() need an LLM: memory → smol → main.
       llmProvider: HarnessLlmProvider(resolve: () => _resolveMemoryLlmSlot()),
       // gh-1510: the memory package logs via print(); in TUI mode that
@@ -581,18 +587,18 @@ class AgentCli {
         mcp: _mcp.manager,
         shellJobsFactory: (coreEnv) => ShellJobRegistry(
           env: coreEnv,
-          onSettled: AgentCliShellJobSettle(this)._onShellJobSettled,
+          onSettled: AgentCliShellJobSettle(this).onShellJobSettled,
           onStart: _onShellJobStarted,
-          onStaleJobLog: _onStaleJobLog,
+          onStaleJobLog: onStaleJobLog,
           jobLogMaxBytes: config.jobs.maxLogBytes,
-          onJobLogWarning: _onJobLogWarning,
+          onJobLogWarning: onJobLogWarning,
           // Issue #2201: adopted detached processes ride the same settle
           // path; the cadence knob (default 0) gates still-running
           // reminders only.
           adoptedLivenessNoticeMinutes:
               config.jobs.adopted.livenessNoticeMinutes,
-          onAdopt: AgentCliShellJobSettle(this)._onSurvivorsAdopted,
-          onAdoptedLiveness: AgentCliShellJobSettle(this)._onAdoptedLiveness,
+          onAdopt: AgentCliShellJobSettle(this).onSurvivorsAdopted,
+          onAdoptedLiveness: AgentCliShellJobSettle(this).onAdoptedLiveness,
           // Issue #1408 AC1: the bench boot relocates the job-log dir via
           // FAH_JOB_LOG_DIR so nothing harness-owned lands in the graded
           // task workspace.
@@ -623,7 +629,7 @@ class AgentCli {
         configServiceFactory: (coreEnv) =>
             ConfigService(env: coreEnv, homeDir: config.homeDir),
         memory: _memory,
-        onMemoryChanged: () => unawaited(_refreshMemorySection()),
+        onMemoryChanged: () => unawaited(refreshMemorySection()),
         scheduledMessages: _scheduledMessages,
         scheduleSenderMailbox: _childSenderMailbox,
         onAsk: io.isInteractive ? _answerAskQuestions : null,
@@ -794,7 +800,7 @@ class AgentCli {
           // Issue #383: the heartbeat rides the steering channel — the
           // getters consult the config EVERY tick, so a config rewrite
           // applies at the next digest without a restart (E6).
-          notifyHeartbeat: _deliverHeartbeatDigest,
+          notifyHeartbeat: deliverHeartbeatDigest,
           heartbeatMinutes: () => config.subagents.heartbeatMinutes,
           stallMinutes: () => config.subagents.stallMinutes,
           rolesResolver: config.modelRolesResolver,
@@ -1332,14 +1338,14 @@ class AgentCli {
 
   /// The visible-waiting layer (issue #450): waiter aggregate, TUI waiting
   /// row push, waiting heartbeat, restart honesty, headless semantics.
-  late final _WaitingCoordinator _waiting = _WaitingCoordinator(this);
+  late final WaitingCoordinator _waiting = WaitingCoordinator(this);
 
   /// The subagent status board (gh-1415): composes the retained-subagent
   /// handles into [SubagentStatusRecord]s, keeps the [TaskBoardRegion]
   /// lifecycle, and pushes the TUI's live rows (1 Hz ticker while a row is
   /// live). TUI-only — headless/line mode stay untouched.
-  late final _SubagentBoardCoordinator _subagentBoard =
-      _SubagentBoardCoordinator(this);
+  late final SubagentBoardCoordinator _subagentBoard =
+      SubagentBoardCoordinator(this);
 
   /// Clock seam for the waiting layer (issue #450 tests): the heartbeat
   /// cadence, the waiting-since elapsed, and the `--wait-for-jobs` loop
@@ -1469,8 +1475,8 @@ class AgentCli {
   /// instead of draining every segment after the first result. Live
   /// faces only; the TUI keeps today's behavior. (State lives on the
   /// class — the render methods are an extension.)
-  final List<_PostToolNarrationHold> _postToolHolds =
-      <_PostToolNarrationHold>[];
+  final List<PostToolNarrationHold> _postToolHolds =
+      <PostToolNarrationHold>[];
 
   /// The E1 leading-whitespace hold (gh-1433): whitespace-only deltas
   /// before the first real text hold here so a whitespace-only narration
@@ -1510,29 +1516,29 @@ class AgentCli {
   ShellJobBoard _jobBoard = ShellJobBoard();
 
   /// gh-1073: suppresses byte-identical `shell_job_registry` snapshot
-  /// appends (reset in `_rehydrateJobBoard` on every session load).
+  /// appends (reset in `rehydrateJobBoard` on every session load).
   final LedgerSnapshotDeduper _jobBoardPersistDeduper = LedgerSnapshotDeduper();
 
   /// gh-1590: bounds WHEN `shell_job_registry` snapshots may append —
   /// mutations inside the persist window coalesce behind one snapshot
   /// plus a trailing flush, so N board state changes no longer append N
   /// full records (only the latest snapshot is ever read on resume).
-  /// Reset in `_rehydrateJobBoard` next to the deduper; flushed and
-  /// disarmed by `_flushJobBoardPersist` at run finalize / teardown.
+  /// Reset in `rehydrateJobBoard` next to the deduper; flushed and
+  /// disarmed by `flushJobBoardPersist` at run finalize / teardown.
   late final LedgerSnapshotThrottle _jobBoardPersistThrottle =
       LedgerSnapshotThrottle(
         clock: ledgerClock,
-        onFlushDue: () => unawaited(_persistJobBoard()),
+        onFlushDue: () => unawaited(persistJobBoard()),
       );
 
   /// gh-1622: the live ids of the last PERSISTED `shell_job_registry`
   /// snapshot. A live-set GROWTH (a background job started) bypasses the
-  /// persist window in `_persistJobBoard` — a crash inside the window
+  /// persist window in `persistJobBoard` — a crash inside the window
   /// skips both the trailing flush and the shutdown flush, and the file
   /// must never trail the board's live set or the resume-lost count
   /// undercounts (observed: "1 background task lost" for 5 live jobs).
   /// Null until the first append; reset next to the deduper in
-  /// `_rehydrateJobBoard`.
+  /// `rehydrateJobBoard`.
   Set<String>? _jobBoardPersistedLiveIds;
 
   /// gh-1590 (review IMPORTANT): bounds WHEN `obligations_ledger`
@@ -1562,7 +1568,7 @@ class AgentCli {
   ObligationsLedgerWriter? _obligationsWriter;
   Session? _obligationsWriterSession;
 
-  /// Registry-persist serialization tail (issue #539; see `_persistJobBoard` in the driver).
+  /// Registry-persist serialization tail (issue #539; see `persistJobBoard` in the driver).
   Future<void> _persistChain = Future.value();
   final DateTime _hubMainStartedAt = DateTime.now();
   String? _hubTranscriptId;
@@ -1571,7 +1577,7 @@ class AgentCli {
   StreamSubscription<dynamic>? _hubTaskStartsSub;
 
   /// The subagent status board's registry-event subscription (gh-1415);
-  /// cancelled in [_teardownAfterRepl] with the ticker's dispose.
+  /// cancelled in [teardownAfterRepl] with the ticker's dispose.
   StreamSubscription<dynamic>? _subagentBoardSub;
 
   /// Hub tree `mail:N` marker counts (async peek → refresh-only re-push
@@ -1720,7 +1726,7 @@ class AgentCli {
 
   /// The session instance the gh-1241 usage segment-start marker was
   /// appended for in THIS process (null = not yet marked). Lazily set at
-  /// first drive (see [_runPrompt]) or eagerly by the headless/serve boot:
+  /// first drive (see [runPrompt]) or eagerly by the headless/serve boot:
   /// an idle owner boot must add zero session bytes (issue #428's
   /// "no idle session bytes" invariant), and a `/sessions` switch must not
   /// mark the new session until it is actually driven. Identity-keyed: a
@@ -1736,9 +1742,9 @@ class AgentCli {
   var _exited = false;
 
   /// gh-1589: the settle→reaction fence (I2). Set when the run enters its
-  /// exit wrap-up (`_finishHeadlessDrain`, the aborted branch, the catch/
+  /// exit wrap-up (`finishHeadlessDrain`, the aborted branch, the catch/
   /// finally of `runHeadless`): from then on a background-shell settle —
-  /// or a task-job completion — does BOOKKEEPING only. No `_startRun`, no
+  /// or a task-job completion — does BOOKKEEPING only. No `startRun`, no
   /// model request, no message append: a post-drain reaction run nobody
   /// waits for is exactly the 65gGW7b late-write burst this card closes.
   /// REPL-only `_exited` deliberately stays untouched (different exit
@@ -1763,7 +1769,7 @@ class AgentCli {
   bool _drainingComposerQueue = false;
 
   /// The pending approval-prompt answer, if a tool call is waiting on the
-  /// user. While set, [_handleLine] routes typed lines here instead of
+  /// user. While set, [handleLine] routes typed lines here instead of
   /// steering them into the agent.
   Completer<String>? _pendingApprovalAnswer;
 
@@ -1867,7 +1873,7 @@ class AgentCli {
 
   /// Whether any third-party skill/agent root exists on disk — drives the
   /// one-time consent dialog and the "disabled" hint. Computed by
-  /// [_loadAgentContext] while access is not granted.
+  /// [loadAgentContext] while access is not granted.
   bool _thirdPartySkillDirsPresent = false;
 
   /// Paths the agent touched this session (tool call args) — path-gated
@@ -2050,7 +2056,7 @@ class AgentCli {
   List<ForeignSessionSummary> _importSummaries = const [];
 
   /// Same-named matches pending a startup choice: set when `--session X`
-  /// resolved ambiguously, consumed by [_runTuiRepl] to offer the sessions
+  /// resolved ambiguously, consumed by [runTuiRepl] to offer the sessions
   /// picker scoped to these matches once the TUI owns the screen.
   List<SessionMetadata>? _startupAmbiguousSessions;
   String? _startupAmbiguousName;
@@ -2061,13 +2067,13 @@ class AgentCli {
   /// message (no text, no tool calls) is retried once with 'continue'.
   /// Whether the over-window guard's one-shot auto-continuation was used
   /// for the current user prompt (reset at every non-auto-continue
-  /// [_runPrompt] entry).
+  /// [runPrompt] entry).
   bool _overWindowAutoResumed = false;
 
   /// Whether the armed context-stop continuation follows a probable-
   /// overflow refusal (gh-2470) rather than the guard's own stop: picks
   /// the continuation notice class — the refusal story, not the
-  /// "request was NOT sent" story. Set by [_maybeOverWindowContinue],
+  /// "request was NOT sent" story. Set by [maybeOverWindowContinue],
   /// consumed once by the notice builder.
   bool _contextStopIsProbableOverflow = false;
 
@@ -2078,7 +2084,7 @@ class AgentCli {
   /// The user-wired cancellation for the in-flight compaction, if any
   /// (issue #1085 M3): Ctrl+C during a 15-30 min pre-flight / relief /
   /// post-run compaction must stop the compaction, not wait it out. Set
-  /// in [_runAutoCompact], cancelled by [_abortRunOrCompaction].
+  /// in [_runAutoCompact], cancelled by [abortRunOrCompaction].
   CancelTokenSource? _activeCompactionAbort;
 
   /// Sticky user-abort marker for the compaction windows (issue #1085
@@ -2086,8 +2092,8 @@ class AgentCli {
   /// into a failed pass (`ok: false`) instead of throwing, so the
   /// over-window funnel cannot tell "compaction failed" from "the user
   /// just stopped the task" off the return value alone.
-  /// [_abortRunOrCompaction] sets this; the funnel checks it before every
-  /// attempt and before the exhaustion verdict; [_beginUserPrompt] resets
+  /// [abortRunOrCompaction] sets this; the funnel checks it before every
+  /// attempt and before the exhaustion verdict; [beginUserPrompt] resets
   /// it with the fresh turn.
   bool _runAbortRequested = false;
 
@@ -2144,7 +2150,7 @@ class AgentCli {
   /// Session-load in-flight counter (the goal_builder boot race): a
   /// wake run that fires while `_loadSession`/`_createSession` is still
   /// walking a marathon file operates on a half-loaded agent — `_session`
-  /// is null, the over-window guard has no relief (`_maybeAutoCompact`
+  /// is null, the over-window guard has no relief (`maybeAutoCompact`
   /// bails at the null session), and the wake's scheduled task dies with
   /// a terminal "compaction did not run" error BEFORE the boot cap even
   /// runs. The inbox watcher defers while the counter is positive (mail
@@ -2446,4 +2452,174 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   set liveConsoleLevel(LogLevel? value) => _liveConsoleLevel = value;
+
+  // W4-2 repl-core: @internal state accessors for the run / run_orchestration
+  // / repl_boot / lifecycle / waiting / composer partless libraries (they
+  // cannot see private members of this library). The private fields above
+  // stay the storage; these expose them without a family-wide rename.
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get exited => _exited;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  WaitingCoordinator get waiting => _waiting;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get rolesDriven => _rolesDriven;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get explicitToken => _explicitToken;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get runAbortRequested => _runAbortRequested;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set runAbortRequested(bool value) => _runAbortRequested = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  CancelTokenSource? get activeCompactionAbort => _activeCompactionAbort;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set submissionCancelRestorePending(bool value) =>
+      _submissionCancelRestorePending = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  HandOverTriggerState get handOverTrigger => _handOverTrigger;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ScheduledMessageQueue get scheduledMessages => _scheduledMessages;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set overWindowAutoResumed(bool value) => _overWindowAutoResumed = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set autoFoldCount(int value) => _autoFoldCount = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get lastProviderErrorKey => _lastProviderErrorKey;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set lastProviderErrorKey(String? value) => _lastProviderErrorKey = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  int get emptyReplyNudgesLeft => _emptyReplyNudgesLeft;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set emptyReplyNudgesLeft(int value) => _emptyReplyNudgesLeft = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get abortRequested => _abortRequested;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set abortRequested(bool value) => _abortRequested = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> get settled => _settled;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get submissionCancelRestorePending => _submissionCancelRestorePending;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SubagentBoardCoordinator get subagentBoard => _subagentBoard;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ({SessionPresenceStore store, String sessionId})? get livePresence =>
+      _livePresence;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set livePresence(({SessionPresenceStore store, String sessionId})? value) =>
+      _livePresence = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  StreamSubscription<dynamic>? get subagentBoardSub => _subagentBoardSub;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set subagentBoardSub(StreamSubscription<dynamic>? value) =>
+      _subagentBoardSub = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SandboxedExecutionEnv get cubeEnv => _cubeEnv;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DateTime Function() get waitingClock => _waitingClock;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ShellJobRegistry get shellJobs => _shellJobs;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get reactionRunsSealed => _reactionRunsSealed;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set reactionRunsSealed(bool value) => _reactionRunsSealed = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set templates(List<PromptTemplate> value) => _templates = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  LoadedProjectContext get context => _context;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set context(LoadedProjectContext value) => _context = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set thirdPartySkillDirsPresent(bool value) =>
+      _thirdPartySkillDirsPresent = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<String> get retentionBootLines => _retentionBootLines;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> Function(Duration) get waitingSleep => _waitingSleep;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ForegroundCallBudgetControls get foregroundBudgetControls =>
+      _foregroundBudgetControls;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  MemoryController get memory => _memory;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set hep(HepWriter? value) => _hep = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set headlessMode(bool value) => _headlessMode = value;
 }

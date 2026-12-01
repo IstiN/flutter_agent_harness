@@ -143,11 +143,13 @@ extension AgentCliSteering on AgentCli {
       state: DeferredPanelState.pending,
     );
     unawaited(_persistIdleSteering(message, panel));
-    _startRun(attributed);
+    startRun(attributed);
   }
 
   /// Steers every queued TUI message into the running agent.
-  Future<void> _steerTuiMessages(List<String> messages) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> steerTuiMessages(List<String> messages) async {
     for (final message in messages) {
       await _steerResolved(message);
     }
@@ -156,11 +158,13 @@ extension AgentCliSteering on AgentCli {
   /// Drains queued messages one-by-one as separate turns (kimi-cli
   /// semantics) — the loop itself is [drainQueueRounds]; an Esc abort
   /// discards the queue instead of starting new work.
-  Future<void> _drainTuiQueue(FaTuiController controller) => drainQueueRounds(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> drainTuiQueue(FaTuiController controller) => drainQueueRounds(
     drain: controller.drainQueue,
     runRound: (queued) => runQueuedTurns(
       queued: queued,
-      handle: _handleLine,
+      handle: handleLine,
       settled: () => _settled,
       abortRequested: () => _abortRequested,
     ),
@@ -433,10 +437,10 @@ extension AgentCliSteering on AgentCli {
       );
       // Start the follow-up run BEFORE any await (review round 1): the
       // per-entry persist retries below yield the event loop, and a run
-      // started in that window would make _startRun's busy guard refuse
+      // started in that window would make startRun's busy guard refuse
       // with the texts already consumed. Drain → start is synchronous;
       // the retries ride the fresh run.
-      _startRun(texts.join('\n'));
+      startRun(texts.join('\n'));
       for (final entry in entries) {
         // Bounded persist re-attempt (issue #2249 AC1): a failed accept
         // append gets exactly one fresh append per delivery attempt.
@@ -660,7 +664,9 @@ extension AgentCliSteering on AgentCli {
   /// a late boundary merge still consumes them (delivered-after-stall
   /// is honest recovery), and the persisted record keeps the message
   /// recoverable across restarts.
-  void _checkPendingSteeringHealth() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void checkPendingSteeringHealth() {
     if (!isBusy) {
       _setRunStalled(false);
       return;
@@ -798,7 +804,9 @@ extension AgentCliSteering on AgentCli {
   /// The texts are delivered INSIDE the run prompt (attributed); the
   /// records are consumed at wake START, so a crash mid-run cannot
   /// re-deliver them (exactly-once by record id, issue #437 E1).
-  void _wakeOnRecoveredSteering() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wakeOnRecoveredSteering() {
     final recovered = _recoveredSteering;
     final session = _session;
     if (recovered == null ||
@@ -818,7 +826,7 @@ extension AgentCliSteering on AgentCli {
       ),
     );
     unawaited(_consumeRecoveredSteering(session, recovered));
-    _startRun(
+    startRun(
       '<system-notice>\n'
       '${recovered.length} steering message(s) you were sent in the '
       'previous session were saved but never delivered (the session '
@@ -876,7 +884,7 @@ extension AgentCliSteering on AgentCli {
   /// `dead` only when the run's heartbeat is stale) so tests don't wait
   /// for the 2s inbox tick (issue #437 E4).
   @visibleForTesting
-  void checkPendingSteeringHealthForTest() => _checkPendingSteeringHealth();
+  void checkPendingSteeringHealthForTest() => checkPendingSteeringHealth();
 
   /// Test seam: the stall banner text for a given shape (issue #2119 AC3
   /// variant coverage — the integration harness cannot put image blocks

@@ -3,7 +3,7 @@
 // push — presentation only, the task machinery's data and contracts are
 // read, never changed.
 //
-// Part of agent_cli.dart (the _WaitingCoordinator pattern): the state
+// Part of agent_cli.dart (the WaitingCoordinator pattern): the state
 // lives on this coordinator, not on [AgentCli], to keep the host class
 // under the line gate.
 part of 'agent_cli.dart';
@@ -18,8 +18,9 @@ const _subagentBoardTickInterval = Duration(seconds: 1);
 /// [TaskBoardRegion], and pushes the rendered rows to the TUI. A 1 Hz
 /// ticker re-renders the age/cost columns while anything is live; pushes
 /// are deduped, so an unchanged frame costs nothing.
-final class _SubagentBoardCoordinator {
-  _SubagentBoardCoordinator(this._cli);
+/// Internal: shared across the agent_cli facade files.
+final class SubagentBoardCoordinator {
+  SubagentBoardCoordinator(this._cli);
 
   final AgentCli _cli;
 

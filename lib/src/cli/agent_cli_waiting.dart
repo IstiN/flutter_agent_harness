@@ -6,10 +6,34 @@
 // while waiters exist, restart honesty for jobs lost across runs, and the
 // headless semantics (`--wait-for-jobs` + the detach summary).
 //
-// Part of agent_cli.dart (same pattern as agent_cli_persist.dart): the
-// state lives on this coordinator, not on [AgentCli], to keep the host
-// class under the line gate.
-part of 'agent_cli.dart';
+// A facade library importing `agent_cli.dart` (same pattern as
+// agent_cli_persist.dart): the state lives on this coordinator, not on
+// [AgentCli], to keep the host class under the line gate.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'package:meta/meta.dart';
+import '../agent/agent_loop.dart';
+import '../agent/auto_compactor.dart';
+import '../task/task.dart';
+import 'waiting_heartbeat.dart';
+import 'tool_liveness.dart';
+import 'reasoning_liveness.dart';
+import '../context.dart';
+import '../env/execution_env.dart';
+import '../env/process_lstart.dart' show canonicalStartTag, tryParseLstart;
+import 'tool_rows.dart';
+import '../tools/shell_jobs.dart';
+import '../messaging/scheduled_messages.dart';
+import '../types.dart';
+// Job-registry process probes are VM-only (`ps` via dart:io); web builds
+// get a stub that always reports "no process table".
+import '../env/process_probe_stub.dart'
+    if (dart.library.io) '../env/process_probe_io.dart';
+import 'tui_theme.dart';
+
+import 'agent_cli.dart';
 
 /// One waiter-aggregate snapshot: what the agent is waiting for right now.
 final class WaiterSnapshot {
@@ -137,8 +161,10 @@ final class ManifestLockTimeout implements Exception {
 /// Owns the visible-waiting state and its event pushes. All mutations are
 /// best-effort: a snapshot (disk scan) or manifest write failure must
 /// never take a run down.
-final class _WaitingCoordinator {
-  _WaitingCoordinator(this._cli);
+/// Internal: shared across the agent_cli facade files.
+@internal
+final class WaitingCoordinator {
+  WaitingCoordinator(this._cli);
 
   final AgentCli _cli;
 
@@ -188,11 +214,11 @@ final class _WaitingCoordinator {
     minutes: () => _cli.config.waiting.waitHeartbeatMinutes,
   );
 
-  DateTime Function() get _clock => _cli._waitingClock;
+  DateTime Function() get _clock => _cli.waitingClock;
 
-  ShellJobRegistry get _jobs => _cli._shellJobs;
+  ShellJobRegistry get _jobs => _cli.shellJobs;
 
-  ScheduledMessageQueue get _timers => _cli._scheduledMessages;
+  ScheduledMessageQueue get _timers => _cli.scheduledMessages;
 
   /// Per-call foreground liveness (gh-1055): the third waiting horizon —
   /// a tool call running long in the FOREGROUND. Headless/line mode prints
@@ -210,7 +236,7 @@ final class _WaitingCoordinator {
   /// — the TUI waiting row owns that presentation.
   late final ToolLivenessTracker liveness = ToolLivenessTracker(
     onRemind: (call) {
-      if (_cli._useTui) return; // the TUI waiting row owns this surface.
+      if (_cli.useTui) return; // the TUI waiting row owns this surface.
       _printLiveness(toolLivenessReminderLine(call, _clock()));
     },
     onEscalate: (call) {
@@ -222,11 +248,11 @@ final class _WaitingCoordinator {
       // declining (no silent in-flight call / no pending steering /
       // already acted) keeps the legacy behavior byte-identical (REG-3:
       // budget-not-hit cadence unchanged).
-      if (_cli._foregroundBudgetControls.requestOffer()) {
+      if (_cli.foregroundBudgetControls.requestOffer()) {
         budgetOfferRequested = true;
         return;
       }
-      if (!_cli._useTui) {
+      if (!_cli.useTui) {
         _printLiveness(toolLivenessEscalationLine(call, _clock()));
       }
       _nudgeStuckCall(call);
@@ -276,7 +302,7 @@ final class _WaitingCoordinator {
   /// see the deltas (or tiles) live; only non-streaming line mode and
   /// the `--no-stream-thinking` hatch watch the silent window.
   void reasoningRequestStarted() {
-    if (_cli._streamsThinking) return;
+    if (_cli.streamsThinking) return;
     reasoning.requestStarted();
     streamHeartbeat.requestStarted();
   }
@@ -327,7 +353,7 @@ final class _WaitingCoordinator {
     final rendered =
         event.assistantMessageEvent is TextDeltaEvent ||
         (event.assistantMessageEvent is ThinkingDeltaEvent &&
-            _cli._streamsThinking);
+            _cli.streamsThinking);
     if (rendered) {
       streamHeartbeat.renderedOutput();
     } else {
@@ -351,7 +377,7 @@ final class _WaitingCoordinator {
     // streamThinking gate for "consistency": it would silently
     // reintroduce a byte-silent multi-minute summarization window in
     // --stream-thinking runs.
-    if (_cli._useTui) return;
+    if (_cli.useTui) return;
     reasoning.requestStarted();
   }
 
@@ -367,7 +393,7 @@ final class _WaitingCoordinator {
   }
 
   /// Nudges left this turn (issue #1185 E2, the storm guard): reset at
-  /// every real turn start (see [_beginUserPrompt]), spent by
+  /// every real turn start (see [beginUserPrompt]), spent by
   /// [_nudgeStuckCall].
   int _nudgesLeft = maxToolNudgesPerTurn;
 
@@ -387,7 +413,7 @@ final class _WaitingCoordinator {
   /// The #1185 stuck-call nudge: ONE steering message into the live run
   /// per escalated call (the tracker's `escalated` flag guarantees once
   /// per call; a NEW stuck call escalates afresh). Deliberately NOT
-  /// `_agent.steer`: every steer enqueue fires `steeringArrived`, which
+  /// `agent.steer`: every steer enqueue fires `steeringArrived`, which
   /// cancels the tool-call phase's soft-yield token and would move a
   /// yield-aware bash to a background job before the model decided
   /// anything — the call must still be the model's to decide (AC3). The
@@ -397,7 +423,7 @@ final class _WaitingCoordinator {
   /// `oneAtATime`), zero yield signal — delivery happens when the run
   /// would otherwise stop, never mid-call.
   void _nudgeStuckCall(ToolLivenessCall call) {
-    if (_cli._exited || !_cli.isBusy) return;
+    if (_cli.exited || !_cli.isBusy) return;
     if (!_cli.config.waiting.toolNudge) return;
     if (_nudgesLeft <= 0) return;
     _nudgesLeft--;
@@ -406,16 +432,16 @@ final class _WaitingCoordinator {
     // TUI transcript echo (the job-settle precedent): the notice merges
     // into context and is persisted, but steered messages skip the
     // composer echo — without this the row exists only after resume.
-    _cli._tuiController?.sendOutput('$text\n');
-    _cli._agent.followUp(UserMessage.text(text));
+    _cli.tuiController?.sendOutput('$text\n');
+    _cli.agent.followUp(UserMessage.text(text));
   }
 
   /// One liveness line, dimmed like every other run notice (the style is
   /// off in headless, so the piped output stays plain). Never after exit —
   /// the timer chain can outlive the session by a tick.
   void _printLiveness(String line) {
-    if (_cli._exited) return;
-    _cli.io.writeln(_cli._style.dim(line));
+    if (_cli.exited) return;
+    _cli.io.writeln(_cli.style.dim(line));
   }
 
   /// Foreground tool call started (gh-1055): arm the liveness watch. Since
@@ -446,7 +472,7 @@ final class _WaitingCoordinator {
   /// manifest + lock + retention prune WITH the logs so an unattended run
   /// leaves no `.fah/` in the graded task workspace.
   String get _jobBookkeepingDir =>
-      _cli.config.jobLogDir ?? '${_cli._env.cwd}/.fah/bash_jobs';
+      _cli.config.jobLogDir ?? '${_cli.env.cwd}/.fah/bash_jobs';
 
   /// Where a corrupt registry goes before the rebuild — the evidence
   /// stays inspectable instead of being silently lost.
@@ -553,7 +579,7 @@ final class _WaitingCoordinator {
     // The orphan-group reaper (issue #517) wants every previous-run pid —
     // it skips live leaders itself.
     await reapOrphanJobGroups(
-      env: _cli._env,
+      env: _cli.env,
       candidatePids: pids,
       onWarn: (message) => _cli.io.writeln(tuiWarning('⚠ $message')),
       groupTableOverride: _groupTableOverride,
@@ -695,7 +721,7 @@ final class _WaitingCoordinator {
   /// session is not (yet) known — a non-caching storage, or a boot before
   /// the session opened. Null never claims anything: entries carrying an
   /// owner are then all foreign, and only legacy owner-less records adopt.
-  String? get _ownerTag => ownerTagOverride ?? _cli._session?.cachedId;
+  String? get _ownerTag => ownerTagOverride ?? _cli.session?.cachedId;
 
   /// Test seam (gh-2413): pins the owner tag without a session.
   @visibleForTesting
@@ -749,7 +775,7 @@ final class _WaitingCoordinator {
   Future<List<_ManifestEntry>> _readRegistryEntries({
     void Function()? onQuarantined,
   }) async {
-    final text = (await _cli._env.readTextFile(_manifestPath)).valueOrNull;
+    final text = (await _cli.env.readTextFile(_manifestPath)).valueOrNull;
     if (text == null) return const [];
     Object? decoded;
     try {
@@ -775,7 +801,7 @@ final class _WaitingCoordinator {
   /// clean; without a rename capability it is removed — either way the
   /// registry rebuilds instead of double-counting the broken file.
   Future<void> _quarantineCorruptRegistry() async {
-    final env = _cli._env;
+    final env = _cli.env;
     var renamed = false;
     if (env case final RenamableFileSystem renamable) {
       renamed = (await renamable.renamePath(
@@ -794,7 +820,7 @@ final class _WaitingCoordinator {
   /// torn by a crash or read mid-write. Backends without rename (memory,
   /// web — single-writer anyway) degrade to a plain write.
   Future<void> _writeRegistry(String json) async {
-    final env = _cli._env;
+    final env = _cli.env;
     try {
       if (env case final RenamableFileSystem renamable) {
         final tmp = '$_manifestPath.tmp';
@@ -828,7 +854,7 @@ final class _WaitingCoordinator {
     // The lock file lives under the job bookkeeping dir — make sure the
     // parent exists or the exclusive create fails for the wrong reason
     // and every mutation pays the full contention wait.
-    await _cli._env.createDir(_jobBookkeepingDir);
+    await _cli.env.createDir(_jobBookkeepingDir);
     if (!await _acquireRegistryLock()) {
       if (!_lockExclusiveProven) {
         // Capability-decided degraded mode (AC3): this backend never
@@ -846,7 +872,7 @@ final class _WaitingCoordinator {
     try {
       await body();
     } finally {
-      await _cli._env.remove(_manifestLockPath, recursive: true, force: true);
+      await _cli.env.remove(_manifestLockPath, recursive: true, force: true);
     }
   }
 
@@ -855,7 +881,7 @@ final class _WaitingCoordinator {
     for (;;) {
       final (acquired, claimError) = await _claimRegistryLock();
       if (acquired) return true;
-      final info = await _cli._env.fileInfo(_manifestLockPath);
+      final info = await _cli.env.fileInfo(_manifestLockPath);
       if (claimError != null) {
         if (info.isErr) {
           // A rival may release the lock after exclusive create refused
@@ -880,7 +906,7 @@ final class _WaitingCoordinator {
             info.valueOrNull!.mtimeMs,
           ).isBefore(_clock().subtract(_lockStaleAfter));
       if (stale) {
-        await _cli._env.remove(_manifestLockPath, recursive: true, force: true);
+        await _cli.env.remove(_manifestLockPath, recursive: true, force: true);
         continue;
       }
       if (_clock().isAfter(deadline)) return false;
@@ -895,7 +921,7 @@ final class _WaitingCoordinator {
   /// decorator advertising over an incapable delegate: that verdict
   /// resolves to incapability and falls through to the plain create.
   Future<(bool, FileError?)> _claimRegistryLock() async {
-    final env = _cli._env;
+    final env = _cli.env;
     if (env case final ExclusiveCreateFileSystem exclusive) {
       final claimed = await exclusive.createFileExclusive(_manifestLockPath);
       if (claimed.isOk) return (true, null);
@@ -1023,7 +1049,7 @@ final class _WaitingCoordinator {
   Future<int> _pruneOldJobLogs() async {
     final days = _cli.config.jobs.logRetentionDays;
     if (days <= 0) return 0;
-    final listed = await _cli._env.listDir(_jobBookkeepingDir);
+    final listed = await _cli.env.listDir(_jobBookkeepingDir);
     if (listed.isErr) return 0;
     final cutoffMs =
         _clock().millisecondsSinceEpoch - days * Duration.millisecondsPerDay;
@@ -1031,7 +1057,7 @@ final class _WaitingCoordinator {
     for (final info in listed.valueOrNull!) {
       if (!info.name.endsWith('.log')) continue;
       if (info.mtimeMs >= cutoffMs) continue;
-      if ((await _cli._env.remove(info.path, force: true)).isOk) pruned++;
+      if ((await _cli.env.remove(info.path, force: true)).isOk) pruned++;
     }
     return pruned;
   }
@@ -1113,7 +1139,7 @@ final class _WaitingCoordinator {
       for (final job in _jobs.jobs)
         if (job.isRunning) _jobPurpose(job),
       ...[
-        for (final job in _cli._taskConfig.jobManager.jobs)
+        for (final job in _cli.taskConfig.jobManager.jobs)
           if (job.status == TaskJobStatus.queued ||
               job.status == TaskJobStatus.running)
             _taskJobPurpose(job),
@@ -1166,7 +1192,7 @@ final class _WaitingCoordinator {
     // row state, so skipping it when the last waiter resolves strands the
     // stale waiting row above the composer forever (issue #615).
     // Always deliver — the empty snapshot included.
-    _cli._tuiController?.setWaiting(
+    _cli.tuiController?.setWaiting(
       jobs: snap.jobs,
       timers: snap.timers,
       lostJobs: snap.lostJobs,
@@ -1192,11 +1218,11 @@ final class _WaitingCoordinator {
   /// the busy row already shows what is happening (and E3 keeps waiters
   /// running underneath); the next beat after the turn catches up.
   Future<void> _deliverHeartbeat() =>
-      (_beatBlocked || _cli._viewer != null) ? Future.value() : _beatActive();
+      (_beatBlocked || _cli.viewer != null) ? Future.value() : _beatActive();
 
   /// Idle-only: while busy the busy row already shows what is happening
   /// (E3 keeps waiters running underneath); the next beat catches up.
-  bool get _beatBlocked => _cli._headlessMode || _cli._exited || _cli.isBusy;
+  bool get _beatBlocked => _cli.headlessMode || _cli.exited || _cli.isBusy;
 
   /// The active beat: no waiters left — sync the chain off; otherwise a
   /// status round through the same self-wake channel as the
@@ -1209,7 +1235,7 @@ final class _WaitingCoordinator {
 
   /// Starts the ONE short status round for an active beat.
   void _runBeat(WaiterSnapshot snap) {
-    _cli._startRun(
+    _cli.startRun(
       '<system-notice>Waiting heartbeat: you have been waiting for '
       '${waitingMinutesElapsed(waitingSince, _clock())} min. Still pending: '
       '${describe(snap)}. Emit ONE short status line to the user about what '
@@ -1289,7 +1315,7 @@ final class _WaitingCoordinator {
     await _cli.wakeOnInboxMail();
     if (_cli.isBusy) {
       try {
-        await _cli._settled;
+        await _cli.settled;
       } on Object {
         // Swallowed: the next snapshot reports the real state.
       }
@@ -1329,7 +1355,7 @@ final class _WaitingCoordinator {
       timerDueMs: snap.timers.map((t) => t.dueMs),
     );
     if (delay <= Duration.zero) return;
-    await Future.any([_cli._waitingSleep(delay), ..._runningJobWakes()]);
+    await Future.any([_cli.waitingSleep(delay), ..._runningJobWakes()]);
   }
 
   /// The settled-futures of every running shell job — each resolves as
@@ -1454,16 +1480,18 @@ extension AgentCliShellJobSettle on AgentCli {
   /// flow as task-job completions): a transcript note, then a
   /// system-notice steered into the running turn or run as a fresh turn
   /// while idle.
-  void _onShellJobSettled(ShellJobEntry job) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void onShellJobSettled(ShellJobEntry job) {
     // gh-2413: only THIS session's registry jobs settle through here. A
     // foreign entry — another session's job reaching this host through
     // the shared manifest or a peer process — must touch nothing: not
     // the board, not the manifest (that would erase its owner's record),
     // not the steering queue or an idle reaction run.
-    if (!identical(_shellJobs.job(job.id), job)) return;
-    _onShellJobSettledBlock(job);
+    if (!identical(shellJobs.job(job.id), job)) return;
+    onShellJobSettledBlock(job);
     // Event-driven waiting-row leave (issue #450).
-    unawaited(_waiting.jobSettled(job));
+    unawaited(waiting.jobSettled(job));
     // An inline consumer (a foreground bash that settled before any
     // steer) already reported this result to the model — skip only the
     // model-facing notice. The board/waiting bookkeeping above always
@@ -1475,14 +1503,14 @@ extension AgentCliShellJobSettle on AgentCli {
     // running" — it names the survivors or admits the unverified group.
     io.writeln(
       job.isAdopted
-          ? _style.dim(adoptedJobSettleDimText(job))
-          : _style.dim(
+          ? style.dim(adoptedJobSettleDimText(job))
+          : style.dim(
               '[bash] ${job.id} exited(${job.exitCode}) — ${job.logPath}',
             ),
     );
     // gh-1589: after the run's exit wrap-up (or the REPL quit), the settle
     // was bookkeeping-only — no model-facing notice, no reaction run.
-    if (_exited || _reactionRunsSealed) return;
+    if (exited || reactionRunsSealed) return;
     // The shared composer (gh-1604): the command rides the bounded
     // first/last ~120-char label, never the full body. Adopted deaths
     // (issue #2201 AC3) get their own honest notice text.
@@ -1507,11 +1535,11 @@ extension AgentCliShellJobSettle on AgentCli {
   /// steering queue to the next step boundary; idle it starts a fresh
   /// reaction run.
   void _deliverJobNotice(String message) {
-    if (_exited || _reactionRunsSealed) return;
+    if (exited || reactionRunsSealed) return;
     if (isBusy) {
-      _agent.steer(UserMessage.text(message));
+      agent.steer(UserMessage.text(message));
     } else {
-      _startRun(message);
+      startRun(message);
     }
   }
 
@@ -1521,12 +1549,16 @@ extension AgentCliShellJobSettle on AgentCli {
   /// сам я о завершении не узнаю"). Adoptions a tool reported inline
   /// (the bash result text) skip this via `notify: false`. The user-facing
   /// dim line prints regardless.
-  void _onSurvivorsAdopted(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void onSurvivorsAdopted(
     List<ShellJobEntry> adopted, {
     required String source,
   }) {
     io.writeln(
-      _style.dim(
+      style.dim(
         '[bash] adopted ${adopted.length} background process'
         '${adopted.length == 1 ? '' : 'es'} — completion will be reported',
       ),
@@ -1543,10 +1575,12 @@ extension AgentCliShellJobSettle on AgentCli {
   /// the model is reminded only mid-run — an idle reminder would start a
   /// run for nothing, and the waiting row already shows the job
   /// continuously.
-  void _onAdoptedLiveness(ShellJobEntry job, Duration elapsed) {
-    if (_exited) return;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void onAdoptedLiveness(ShellJobEntry job, Duration elapsed) {
+    if (exited) return;
     final text = adoptedLivenessNoticeText(job, elapsed);
-    io.writeln(_style.dim('[bash] $text'));
+    io.writeln(style.dim('[bash] $text'));
     _steerAdoptedLiveness(text);
   }
 
@@ -1554,8 +1588,8 @@ extension AgentCliShellJobSettle on AgentCli {
   /// burn a reaction run for nothing, and the waiting row already shows
   /// the job continuously. Only a live run gets the steer.
   void _steerAdoptedLiveness(String text) {
-    if (!isBusy || _reactionRunsSealed) return;
-    _agent.steer(UserMessage.text('<system-notice>\n$text\n</system-notice>'));
+    if (!isBusy || reactionRunsSealed) return;
+    agent.steer(UserMessage.text('<system-notice>\n$text\n</system-notice>'));
   }
 }
 
@@ -1564,153 +1598,153 @@ extension AgentCliWaitingSeams on AgentCli {
   /// Test seam: the session's background-shell-job registry (the headless
   /// drain tests inspect and suppress live jobs, gh-1459).
   @visibleForTesting
-  ShellJobRegistry get shellJobsRegistryForTest => _shellJobs;
+  ShellJobRegistry get shellJobsRegistryForTest => shellJobs;
 
   /// Test seam: fires one waiting-heartbeat beat now (mirrors
   /// [heartbeatTickForTest] for #383).
   @visibleForTesting
-  void waitingHeartbeatTickForTest() => _waiting.heartbeat.tick();
+  void waitingHeartbeatTickForTest() => waiting.heartbeat.tick();
 
   /// Test seam: the current waiter aggregate — jobs, timers, lost jobs.
   @visibleForTesting
-  Future<WaiterSnapshot> waitersSnapshotForTest() => _waiting.snapshot();
+  Future<WaiterSnapshot> waitersSnapshotForTest() => waiting.snapshot();
 
   /// Test seam: re-runs the boot-time restart-honesty capture so tests
   /// can seed the cross-run manifest and observe the lost-jobs count.
   @visibleForTesting
-  Future<void> waitingCaptureLostJobsForTest() => _waiting.captureLostJobs();
+  Future<void> waitingCaptureLostJobsForTest() => waiting.captureLostJobs();
 
   /// Test seam: the current restart-honesty count.
   @visibleForTesting
-  int get waitingLostJobsForTest => _waiting.lostJobs;
+  int get waitingLostJobsForTest => waiting.lostJobs;
 
   /// Test seam: records a started background job in the cross-run
   /// manifest (issue #2266 contention tests drive the lock from the
   /// contender side without spawning processes).
   @visibleForTesting
   Future<void> waitingJobStartedForTest(ShellJobEntry job) =>
-      _waiting.jobStarted(job);
+      waiting.jobStarted(job);
 
   /// Test seam: fires the settle-side manifest leave — the unawaited
   /// chain `onSettled` drives (issue #2275's race test races it against
   /// [waitingJobStartedForTest]).
   @visibleForTesting
   Future<void> waitingJobSettledForTest(ShellJobEntry job) =>
-      _waiting.jobSettled(job);
+      waiting.jobSettled(job);
 
   /// Test seam: replaces the per-job pid start probe (issue #2275) —
   /// the settle race needs a probe slow enough to lose to the settle
   /// chain. Null restores the real `ps -o lstart=` snapshot.
   @visibleForTesting
   set waitingPidStartProbeForTest(Future<String?> Function(int pid)? probe) =>
-      _waiting._pidStartProbe = probe;
+      waiting._pidStartProbe = probe;
 
   /// Test seam: shrinks the registry lock's queued-wait bound (issue
   /// #2266 AC2) — the real default sits above the stale-steal threshold
   /// so only a stuck backend ever reaches it.
   @visibleForTesting
   set waitingLockWaitBoundForTest(Duration bound) =>
-      _waiting._lockWaitBound = bound;
+      waiting._lockWaitBound = bound;
 
   /// Test seam: the surfaced registry-lock failure (issue #2266 AC2) —
   /// null once a mutation ran under the lock again.
   @visibleForTesting
-  String? get waitingRegistryNoticeForTest => _waiting.registryNotice;
+  String? get waitingRegistryNoticeForTest => waiting.registryNotice;
 
   /// Test seam: replaces the boot process probe (issue #478 reconcile).
   /// Null restores the real `ps` probe.
   @visibleForTesting
   set waitingProcessTableForTest(
     Future<({Set<int> pids, Map<int, String> starts})?> Function()? probe,
-  ) => _waiting._liveProcesses = probe;
+  ) => waiting._liveProcesses = probe;
 
   /// Test seam (gh-2413): pins the owner tag (the session id) the boot
   /// reconcile adopts by, without opening a session. Null restores the
-  /// live `_session.cachedId`.
+  /// live `session.cachedId`.
   @visibleForTesting
   set waitingOwnerTagForTest(String? owner) =>
-      _waiting.ownerTagOverride = owner;
+      waiting.ownerTagOverride = owner;
 
   /// Test seam (gh-2413): the boot sweep's `ps -ax -o pid=,pgid=` fixture
   /// (`reapOrphanJobGroups`' group table). Null restores the real probe.
   @visibleForTesting
   set waitingGroupTableOverrideForTest(Future<String?> Function()? probe) =>
-      _waiting._groupTableOverride = probe;
+      waiting._groupTableOverride = probe;
 
   /// Test seam (gh-2413): fires the shell-job settle path for [job] as
   /// the registry's `onSettled` would — the foreign-entry guard is what
   /// keeps a peer session's job out of this host's board/manifest/run.
   @visibleForTesting
-  void onShellJobSettledForTest(ShellJobEntry job) => _onShellJobSettled(job);
+  void onShellJobSettledForTest(ShellJobEntry job) => onShellJobSettled(job);
 
   /// Test seam: arms a real self-addressed timer so tests can drive the
   /// ceiling-wait loop through an actual wake source.
   @visibleForTesting
   Future<String> waitingScheduleTimerForTest(String text, Duration delay) =>
-      _waiting._timers.schedule(text: text, delay: delay);
+      waiting._timers.schedule(text: text, delay: delay);
 
   /// Test seam: fires one tool-liveness evaluation now (gh-1055), the
   /// analog of [waitingHeartbeatTickForTest] for #450.
   @visibleForTesting
-  void toolLivenessTickForTest() => _waiting.liveness.tick();
+  void toolLivenessTickForTest() => waiting.liveness.tick();
 
   /// Test seam: the watched foreground calls, oldest first (gh-1055).
   @visibleForTesting
   List<ToolLivenessCall> get toolLivenessCallsForTest =>
-      _waiting.liveness.inFlight;
+      waiting.liveness.inFlight;
 
   /// Test seam: feeds the liveness watch directly, bypassing the agent
   /// event path — the TUI-gate test drives this.
   @visibleForTesting
   void toolCallStartedForTest(String id, String name, String detail) =>
-      _waiting.toolCallStarted(id, name, detail);
+      waiting.toolCallStarted(id, name, detail);
 
   /// Test seam: ends the watched call started by [toolCallStartedForTest].
   @visibleForTesting
-  void toolCallEndedForTest(String id) => _waiting.toolCallEnded(id);
+  void toolCallEndedForTest(String id) => waiting.toolCallEnded(id);
 
   /// Test seam: the stuck-call nudges sent so far (issue #1185) — the
   /// dedup/cap observable (a nudge steers into the agent queue; counting
   /// sends is exact regardless of run shape).
   @visibleForTesting
-  int get toolNudgesSentForTest => _waiting._nudgesSent;
+  int get toolNudgesSentForTest => waiting._nudgesSent;
 
   /// Test seam: refills the stuck-call nudge budget (issue #1185 E2) —
   /// the same reset a fresh turn performs, without driving a new prompt.
   @visibleForTesting
-  void resetToolNudgesForTest() => _waiting.resetToolNudges();
+  void resetToolNudgesForTest() => waiting.resetToolNudges();
 
   /// Test seam: whether the last escalation routed through the budget
   /// ladder's offer (issue #1786 AC4) instead of the legacy nudge.
   @visibleForTesting
-  bool get budgetOfferRequestedForTest => _waiting.budgetOfferRequested;
+  bool get budgetOfferRequestedForTest => waiting.budgetOfferRequested;
 
   /// Test seam: fires one reasoning-liveness evaluation now (gh-1198),
   /// the analog of [toolLivenessTickForTest].
   @visibleForTesting
-  void reasoningLivenessTickForTest() => _waiting.reasoning.tick();
+  void reasoningLivenessTickForTest() => waiting.reasoning.tick();
 
   /// Test seam: whether the reasoning watch is armed right now (gh-1198)
   /// — the request-out/first-event observable.
   @visibleForTesting
-  bool get reasoningLivenessActiveForTest => _waiting.reasoning.armed;
+  bool get reasoningLivenessActiveForTest => waiting.reasoning.armed;
 
   /// Test seam: fires one stream-liveness evaluation now (gh-1430), the
   /// analog of [reasoningLivenessTickForTest].
   @visibleForTesting
-  void streamLivenessTickForTest() => _waiting.streamHeartbeat.tick();
+  void streamLivenessTickForTest() => waiting.streamHeartbeat.tick();
 
   /// Test seam: whether the stream heartbeat is armed right now (gh-1430)
   /// — the request-out/rendered-output observable.
   @visibleForTesting
-  bool get streamLivenessActiveForTest => _waiting.streamHeartbeat.armed;
+  bool get streamLivenessActiveForTest => waiting.streamHeartbeat.armed;
 
   /// Test seam: whether an unrendered event arrived in the heartbeat's
   /// window since the last print (gh-1430) — the aliveness observable an
   /// integration test waits on after pushing a stream event.
   @visibleForTesting
   bool get streamLivenessDirtyForTest {
-    final heart = _waiting.streamHeartbeat;
+    final heart = waiting.streamHeartbeat;
     // ignore: invalid_use_of_visible_for_testing_member
     return heart.armed && heart.dirtyForTest;
   }
@@ -1718,9 +1752,9 @@ extension AgentCliWaitingSeams on AgentCli {
   /// Test seam: opens the compaction liveness window (gh-1430 E3) without
   /// running a real compaction pass.
   @visibleForTesting
-  void compactionLivenessStartForTest() => _waiting.compactionLivenessStart();
+  void compactionLivenessStartForTest() => waiting.compactionLivenessStart();
 
   /// Test seam: closes the compaction liveness window (gh-1430 E3).
   @visibleForTesting
-  void compactionLivenessEndForTest() => _waiting.compactionLivenessEnd();
+  void compactionLivenessEndForTest() => waiting.compactionLivenessEnd();
 }

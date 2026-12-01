@@ -4,7 +4,7 @@
 part of 'agent_cli.dart';
 
 /// The exit-compaction pass of a headless run (gh-2507): [AgentCli.runHeadless]
-/// calls [_compactOnHeadlessExit] after the background-job drain and before
+/// calls [compactOnHeadlessExit] after the background-job drain and before
 /// the session seal, so a cached factory session (dev → rework → review
 /// legs over the SAME session file) resumes with minimal cold-start
 /// tokens instead of riding the full raw history of every previous leg.
@@ -23,7 +23,9 @@ extension AgentCliExitCompaction on AgentCli {
   /// exits exactly as it would have — a dead summarizer must never flip
   /// a finished run's verdict, and the next resume simply re-reads the
   /// raw history (today's behavior).
-  Future<void> _compactOnHeadlessExit() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> compactOnHeadlessExit() async {
     final messages = _agent.state.messages;
     // The floor measures FOLDABLE history: the newest real user turn — at
     // exit that is the original assignment — never folds (the gh-241

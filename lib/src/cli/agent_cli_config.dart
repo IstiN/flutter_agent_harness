@@ -141,7 +141,7 @@ final class AgentCliConfig {
     this.emptyHiccupRetries = 3,
     this.emptyHiccupBaseDelay = const Duration(milliseconds: 500),
     this.emptyHiccupMaxBackoff = const Duration(milliseconds: 8000),
-    // The inbox watcher tick (agent_cli_lifecycle _startInboxWatcher):
+    // The inbox watcher tick (agent_cli_lifecycle startInboxWatcher):
     // drives the mail wake-ups, the fabric presence touch, and the
     // every-other-tick lease heartbeat (~4s cadence inside the 15s
     // staleness window). Tests compress that cadence — the #2257
@@ -344,7 +344,7 @@ final class AgentCliConfig {
   /// gh-1577: cap on the exponential empty-hiccup backoff.
   final Duration emptyHiccupMaxBackoff;
 
-  /// The inbox watcher tick interval (`_startInboxWatcher`): mail
+  /// The inbox watcher tick interval (`startInboxWatcher`): mail
   /// wake-ups, the fabric presence touch, and the every-other-tick
   /// lease heartbeat (~4s cadence, inside the 15s staleness window).
   /// Tests compress the cadence by passing a small interval; the

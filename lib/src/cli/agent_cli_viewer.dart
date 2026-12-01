@@ -134,7 +134,9 @@ extension AgentCliLease on AgentCli {
 
   /// Boot gate (#2138): a refused claim aborts the boot loudly — the
   /// process dies before anything can drive unleased (gh-1197 policy).
-  Future<void> _requireLeaseClaim() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> requireLeaseClaim() async {
     if (!await _claimSessionLease()) {
       throw StateError(
         'session lease refused — the lease store cannot prove the '
@@ -152,12 +154,12 @@ extension AgentCliLease on AgentCli {
   /// a thrown StateError would silently resume driving a session the
   /// store cannot lease; stopping cannot).
   Future<void> _reclaimAfterSwitch(Session? previousSession) async {
-    await _releaseSessionLease();
+    await releaseSessionLease();
     if (await _claimSessionLease()) return;
     if (previousSession != null) {
       _session = previousSession;
-      _notifyPluginSessionReady();
-      _syncMailboxPrefix();
+      notifyPluginSessionReady();
+      syncMailboxPrefix();
       _herdrSessionSwitched();
       if (await _claimSessionLease()) {
         io.writeln(
@@ -215,7 +217,9 @@ extension AgentCliLease on AgentCli {
   /// acquired → null (the run drives on); blocked → exit code 3 with the
   /// owner banner; refused → exit code 4 with the loud note. A non-null
   /// result is the process exit code — the run must stop with it.
-  Future<int?> _resolveHeadlessLeaseGate() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<int?> resolveHeadlessLeaseGate() async {
     final claim = await _claimSessionLeaseHeadless();
     switch (claim) {
       case HeadlessLeaseClaimAcquired():
@@ -236,7 +240,7 @@ extension AgentCliLease on AgentCli {
 
   /// This instance becomes a viewer: tail the transcript, route composed
   /// input to the owner's mailbox. Prints nothing here — the REPLs print
-  /// the banner after their own banner ([_printViewerBannerIfAny]).
+  /// the banner after their own banner ([printViewerBannerIfAny]).
   Future<void> _enterViewerMode({
     required SessionLease lease,
     required SessionMetadata meta,
@@ -297,7 +301,9 @@ extension AgentCliLease on AgentCli {
   /// The 2s viewer tick: follow the lease only — the owner's mail,
   /// presence, and orphan reclaims are theirs, never a viewer's job.
   /// A live→stale flip prints the reopen notice once.
-  Future<void> _viewerTick() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> viewerTick() async {
     final viewer = _viewer;
     if (viewer == null) return;
     final store = config.leaseStore;
@@ -311,7 +317,9 @@ extension AgentCliLease on AgentCli {
 
   /// Prints the viewer banner under the boot banner when this instance
   /// opened a leased session.
-  Future<void> _printViewerBannerIfAny() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> printViewerBannerIfAny() async {
     final viewer = _viewer;
     if (viewer == null) return;
     io.writeln(tuiWarning(viewerBannerText(viewer.lease, stale: viewer.stale)));
@@ -337,7 +345,9 @@ extension AgentCliLease on AgentCli {
 
   /// Releases OUR lease (graceful exit) and tears down viewer mode.
   /// A viewer never releases the owner's lease.
-  Future<void> _releaseSessionLease() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> releaseSessionLease() async {
     final viewer = _viewer;
     if (viewer != null) {
       _viewer = null;
@@ -355,7 +365,9 @@ extension AgentCliLease on AgentCli {
   /// Touches the live presence row for the CURRENT session and
   /// re-registers after a /session switch (the boot row belonged to the
   /// session this process opened). A viewer keeps no row at all.
-  Future<void> _touchPresenceForCurrentSession() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> touchPresenceForCurrentSession() async {
     final session = _session;
     if (_viewer != null || session == null) return;
     final meta = await session.getMetadata();
@@ -367,7 +379,7 @@ extension AgentCliLease on AgentCli {
     if (current != null) {
       await current.store.unregister(current.sessionId);
     }
-    _livePresence = await _registerLivePresence();
+    _livePresence = await registerLivePresence();
   }
 
   /// Heartbeat for OUR lease (every other inbox tick ≈ 4s, inside the
@@ -376,7 +388,9 @@ extension AgentCliLease on AgentCli {
   /// demote to viewer of the new owner. An IO hiccup ([LeaseBeatIoFailed],
   /// #2257) NEVER demotes: ownership stands, the next tick retries, and
   /// persistent failures alarm without touching the owner role.
-  Future<void> _leaseHeartbeat() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> leaseHeartbeat() async {
     if (_leaseBeatInFlight || _viewer != null) return;
     _leaseBeatInFlight = true;
     try {
@@ -446,7 +460,7 @@ extension AgentCliLease on AgentCli {
         'viewer now',
       ),
     );
-    await _printViewerBannerIfAny();
+    await printViewerBannerIfAny();
   }
 
   SessionLease _orphanLease(SessionMetadata meta) => SessionLease(

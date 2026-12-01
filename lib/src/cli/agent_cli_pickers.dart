@@ -155,7 +155,9 @@ extension AgentCliPickers on AgentCli {
 
   /// A generic picker dismissed with Esc: wizard pickers resolve their
   /// pending answer as cancelled (the flow then aborts cleanly).
-  void _tuiPickerCancelled(String pickerId) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void tuiPickerCancelled(String pickerId) {
     _completeWizardPicker(pickerId, null);
   }
 
@@ -408,7 +410,9 @@ extension AgentCliPickers on AgentCli {
   /// The host-callback rebuild the import-sessions picker filters through
   /// (the models-picker mechanism, GOAL F10): keyword search over title +
   /// bounded message text, recency order when the query is empty.
-  List<MenuItem> _buildImportSessionMenu(String filter) =>
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> buildImportSessionMenu(String filter) =>
       importSessionMenuItems(filter);
 
   List<ForeignSessionSummary> _importRowsFor(String filter) {

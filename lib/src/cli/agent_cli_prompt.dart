@@ -125,7 +125,9 @@ extension AgentCliPromptComposition on AgentCli {
 
   /// Re-reads the `<memory>` section from the memory stores and recomposes
   /// the prompt when it changed.
-  Future<void> _refreshMemorySection() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> refreshMemorySection() async {
     final section = await _memory.formatPromptSection();
     if (section == _memorySection) return;
     _memorySection = section;

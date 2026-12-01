@@ -436,13 +436,17 @@ extension CubeCommands on AgentCli {
 
   /// Cube cache restore before the first turn — best-effort (one warning
   /// line on failure, never a blocker).
-  Future<void> _cubeBootRestore() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> cubeBootRestore() async {
     final bootSpec = _cubeEnv.activeSpec;
     if (bootSpec != null) await _cubeRestoreQuietly(bootSpec);
   }
 
   /// Cube cache save mirroring [run]'s exit path (best-effort).
-  Future<void> _cubeCacheSaveQuietly() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> cubeCacheSaveQuietly() async {
     final exitSpec = _cubeEnv.activeSpec;
     if (exitSpec != null) {
       try {

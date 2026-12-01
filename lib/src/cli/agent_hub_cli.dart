@@ -152,12 +152,12 @@ extension AgentCliHubDriver on AgentCli {
   /// routes its hub keys onto.
   @visibleForTesting
   Future<void> hubActionForTest(String action, String? key) =>
-      _onHubAction(action, key);
+      onHubAction(action, key);
 
   /// Opens the hub overlay (`/agents` bare in the TUI). Line mode keeps
   /// the Variant-B picker (no full-screen surface to render into).
   Future<void> openAgentsHubOverlay() async {
-    _hubEnsureEventSubs();
+    hubEnsureEventSubs();
     if (_tuiController == null) {
       await _agentsTreePanel();
       return;
@@ -165,7 +165,9 @@ extension AgentCliHubDriver on AgentCli {
     _pushHubTree();
   }
 
-  Future<void> _onHubAction(String action, String? key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> onHubAction(String action, String? key) async {
     switch (action) {
       case 'enter':
         await _hubEnterTranscript(key);
@@ -290,7 +292,9 @@ extension AgentCliHubDriver on AgentCli {
   /// Lazily wires the hub's event subscriptions (once per session). The
   /// subagent-events subscription refreshes the open overlay whenever a
   /// child changes; the task-starts subscription renders the start block.
-  void _hubEnsureEventSubs() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void hubEnsureEventSubs() {
     _hubSubagentEventsSub ??= _subagentManager.events.listen((_) {
       if (_tuiController == null) return;
       final transcriptId = _hubTranscriptId;
@@ -309,7 +313,9 @@ extension AgentCliHubDriver on AgentCli {
   }
 
   /// Cancels the hub's timer and subscriptions (REPL teardown).
-  void _hubTeardown() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void hubTeardown() {
     _hubFollowTimer?.cancel();
     _hubFollowTimer = null;
     unawaited(_hubSubagentEventsSub?.cancel());
@@ -414,7 +420,11 @@ extension AgentCliHubDriver on AgentCli {
 
   /// A background shell job settled: truthful terminal state in place —
   /// done/failed/timed out/stopped/lost, never "running" forever.
-  void _onShellJobSettledBlock(ShellJobEntry job) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void onShellJobSettledBlock(ShellJobEntry job) {
     final state = shellJobPhaseOf(
       isRunning: job.isRunning,
       exitCode: job.exitCode,
@@ -446,7 +456,7 @@ extension AgentCliHubDriver on AgentCli {
       _jobBoard.takeTranscriptLines(width: _hubBlockWidth, fit: _cardTextFit),
     );
     _tuiController?.setJobBoard(_jobBoard.liveLines(width: _hubBlockWidth));
-    unawaited(_persistJobBoard());
+    unawaited(persistJobBoard());
   }
 
   /// Persists the board as `shell_job_registry` custom records (issue #429
@@ -470,7 +480,9 @@ extension AgentCliHubDriver on AgentCli {
   /// for the shutdown flush — the final state must reach the file even
   /// when the mutations never stopped (the deduper still suppresses a
   /// no-op flush).
-  Future<void> _persistJobBoard({bool force = false}) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> persistJobBoard({bool force = false}) {
     final session = _session;
     if (session == null) return Future.value();
     _persistChain = _persistChain
@@ -532,7 +544,9 @@ extension AgentCliHubDriver on AgentCli {
   /// Rebuilds the board from the resumed session's records. Jobs that were
   /// live at restart print their lost card after the transcript replay —
   /// prominent, not silent.
-  Future<void> _rehydrateJobBoard() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> rehydrateJobBoard() async {
     final session = _session;
     if (session == null) return;
     // gh-1590: the persist window opens with the (re)hydrated session —
@@ -557,9 +571,11 @@ extension AgentCliHubDriver on AgentCli {
   /// hold the isolate at process exit, and a job that settled inside the
   /// persist window must still reach the file (a resume rehydrates only
   /// through the latest snapshot).
-  Future<void> _flushJobBoardPersist() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> flushJobBoardPersist() {
     _jobBoardPersistThrottle.dispose();
-    return _persistJobBoard(force: true);
+    return persistJobBoard(force: true);
   }
 
   /// Prints drained board lines dim - the one place board material reaches
@@ -620,7 +636,9 @@ extension AgentCliHubDriver on AgentCli {
 
   /// Run settled: every panel that rode this run completes (the dim state
   /// flip keeps the transcript the source of truth without a re-render).
-  void _hubCompletePanels() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void hubCompletePanels() {
     for (final id in _hubPanels.transitionRunning(
       DeferredPanelState.complete,
     )) {

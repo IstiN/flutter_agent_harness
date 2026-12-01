@@ -31,7 +31,9 @@ extension AgentCliModelPickers on AgentCli {
   /// Loads the persisted model cache into [_allProvidersModelCache]. Entries
   /// younger than 24h are trusted for this session (no live refetch);
   /// stale entries still render instantly but revalidate in background.
-  Future<void> _loadPersistedModelCache() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> loadPersistedModelCache() async {
     if (_modelCacheDiskLoaded) return;
     _modelCacheDiskLoaded = true;
     final path = _modelCacheDiskPath;
@@ -770,7 +772,9 @@ extension AgentCliModelPickers on AgentCli {
   /// so the UI keeps working with the hardcoded fallback list. When the
   /// payload reports the active model's real context window, the model is
   /// corrected (roles mode keeps the chain's configured window instead).
-  Future<void> _refreshModelCache() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> refreshModelCache() async {
     if (_modelCacheFuture != null) return _modelCacheFuture!;
     final completer = Completer<void>();
     _modelCacheFuture = completer.future;
@@ -850,7 +854,7 @@ extension AgentCliModelPickers on AgentCli {
   }
 
   /// Applies the endpoint-reported context window for [model] (called
-  /// from [_refreshModelCache]; [_rolesPinnedLimits] keeps user-pinned
+  /// from [refreshModelCache]; [_rolesPinnedLimits] keeps user-pinned
   /// `roles:` limits winning). A DIFFERING report rebuilds the model and
   /// notes the swap; a CONFIRMING report (the well-catalogued common
   /// case) leaves the model alone but still publishes the verification
@@ -911,7 +915,7 @@ extension AgentCliModelPickers on AgentCli {
     }
   }
 
-  /// [fetchDialModelsInfo] wrapper for [_refreshModelCache]: records the
+  /// [fetchDialModelsInfo] wrapper for [refreshModelCache]: records the
   /// `features.cache` deployment set (drives [DialOptions.cacheMarkersSupported])
   /// and the endpoint-reported limits (context window / max output from
   /// `limits`, the MAXIMUM values — never the `defaults`), and answers the
@@ -1387,7 +1391,7 @@ extension AgentCliModelPickers on AgentCli {
     _modelMaxTokens = const {};
     _modelInputModalities = const {};
     _lastModelList = null;
-    unawaited(_refreshModelCache());
+    unawaited(refreshModelCache());
     await _session?.appendModelChange(
       provider: spec.name,
       modelId: def.model,

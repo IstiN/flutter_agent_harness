@@ -25,7 +25,9 @@ extension AgentCliSkillsExt on AgentCli {
   /// Whether any third-party skill or agent root exists on disk. Only
   /// checked while access is not granted (drives the consent dialog and the
   /// "disabled" hint); listing a directory is metadata, not skill content.
-  Future<bool> _detectThirdPartySkillDirs() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> detectThirdPartySkillDirs() async {
     if (_skillsAccess == SkillsAccess.granted) return false;
     final skillRoots = defaultSkillRoots(
       cwd: _env.cwd,
@@ -49,9 +51,9 @@ extension AgentCliSkillsExt on AgentCli {
   /// Prints why third-party skills are missing, when the consent dialog
   /// cannot or will not appear: non-interactive runs, and interactive runs
   /// whose access is already denied. In line mode this prints right after
-  /// discovery; in TUI mode `_runTuiRepl` re-prints it after the banner —
+  /// discovery; in TUI mode `runTuiRepl` re-prints it after the banner —
   /// the alternate screen would wipe the original line.
-  void _printThirdPartySkillsDisabledHint() {
+  void printThirdPartySkillsDisabledHint() {
     if (!_thirdPartySkillDirsPresent) return;
     if (_skillsAccess == SkillsAccess.granted) return;
     if (io.isInteractive && _skillsAccess == SkillsAccess.ask) return;
@@ -66,7 +68,9 @@ extension AgentCliSkillsExt on AgentCli {
   /// Re-runs skill discovery with the current access gate and recomposes the
   /// system prompt (`/skills reload`, consent changes, `/skills import`,
   /// freshness rescans — gh-1440).
-  Future<void> _reloadSkills() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> reloadSkills() async {
     final roots = defaultSkillRoots(cwd: _env.cwd, homeDir: config.homeDir);
     _skills = await discoverSkills(
       _env,
@@ -139,11 +143,13 @@ extension AgentCliSkillsExt on AgentCli {
   /// The per-composition freshness check (gh-1440): stat the allowed skill
   /// roots (one `listDir` per root, zero content reads) and, when the
   /// fingerprint changed since the last scan, rescan through
-  /// [_reloadSkills] exactly once. `skills.liveRediscovery: false` skips
+  /// [reloadSkills] exactly once. `skills.liveRediscovery: false` skips
   /// the check entirely (the prompt's staleness footer discloses the
   /// boot-snapshot semantics; AC7). Any failure keeps the last good
   /// snapshot, warns once, and never blocks composition or the turn (I2).
-  Future<void> _checkSkillsFreshness() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> checkSkillsFreshness() async {
     if (!config.skillsLiveRediscovery) return;
     if (_rescanning) return; // I5: at most one rescan, even re-entrant
     try {
@@ -151,12 +157,12 @@ extension AgentCliSkillsExt on AgentCli {
       final baseline = _skillRootsFingerprint;
       if (baseline == null || fingerprint == baseline) return;
       // The baseline updates only on SUCCESS (the `_noteSkillScan`
-      // recompute inside `_reloadSkills`): a failed rescan keeps the old
+      // recompute inside `reloadSkills`): a failed rescan keeps the old
       // baseline, so the next turn retries instead of the check going
       // blind to the stale index (I2).
       _rescanning = true;
       try {
-        await _reloadSkills();
+        await reloadSkills();
       } finally {
         _rescanning = false;
       }
@@ -264,7 +270,7 @@ extension AgentCliSkillsExt on AgentCli {
   Future<void> _setSkillsAccess(SkillsAccess access) async {
     _skillsAccess = access;
     config.onSkillsAccessChanged?.call(access);
-    await _reloadSkills();
+    await reloadSkills();
     await _reloadAgents();
     io.writeln(
       'skills access: ${skillsAccessLabel(access)} — '
@@ -294,7 +300,9 @@ extension AgentCliSkillsExt on AgentCli {
   /// Line mode reads answers straight from [lineIterator] (the dispatch loop
   /// has not started yet, so the guided-flow `_promptLine` routing cannot
   /// work here); the TUI uses the regular wizard picker.
-  Future<void> _maybePromptSkillsAccess({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> maybePromptSkillsAccess({
     StreamIterator<String>? lineIterator,
   }) async {
     if (_skillsAccess != SkillsAccess.ask) return;
@@ -321,7 +329,7 @@ extension AgentCliSkillsExt on AgentCli {
     );
   }
 
-  /// The line-mode branch of [_maybePromptSkillsAccess]: numbered options
+  /// The line-mode branch of [maybePromptSkillsAccess]: numbered options
   /// read directly from [lines] (same pattern as the `/` line-mode menu).
   /// EOF resolves to "Not now".
   Future<String?> _promptSkillsAccessLine(StreamIterator<String> lines) async {
@@ -396,7 +404,7 @@ extension AgentCliSkillsExt on AgentCli {
       // funnel's run-boundary expiry (issue #2268). They expire at the next
       // run boundary: a fork result, job notice, or any other reaction run
       // starts clean.
-      _startRun(rendered.body, carryTurnGrants: true);
+      startRun(rendered.body, carryTurnGrants: true);
     }
   }
 
@@ -464,7 +472,7 @@ extension AgentCliSkillsExt on AgentCli {
       for (final block in result.content)
         if (block is TextContent) block.text,
     ].join('\n');
-    _startRun(
+    startRun(
       'The skill "${skill.name}" ran in a forked subagent. '
       'Its result:\n\n$text',
     );
@@ -516,12 +524,12 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// gh-1440 cold-resolve, the `/skill:` miss path: re-runs discovery (full
   /// provenance + manifest parse + toggle resolution through
-  /// [_reloadSkills]) and returns `(enabled, discovered)` post-reload. A
+  /// [reloadSkills]) and returns `(enabled, discovered)` post-reload. A
   /// hit prints the dim refresh warning and the caller renders it exactly
   /// as if indexed; a true miss keeps the caller's exact `unknown skill`
   /// wording (AC4).
   Future<(Skill?, Skill?)> _coldResolveSkill(String name) async {
-    await _reloadSkills();
+    await reloadSkills();
     final discovered = _skills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
         .firstOrNull;
@@ -577,13 +585,13 @@ extension AgentCliSkillsExt on AgentCli {
   /// check runs first so the listing is never staler than the disk (the
   /// same stat-cheap check every prompt composition runs).
   Future<void> _skillsListOrMenu() async {
-    await _checkSkillsFreshness();
+    await checkSkillsFreshness();
     _listSkills();
   }
 
   /// The `/skills reload` branch: re-scan skills + agent types and report.
   Future<void> _skillsReloadSlash() async {
-    await _reloadSkills();
+    await reloadSkills();
     await _reloadAgents();
     io.writeln(
       'reloaded: ${_skills.length} skill(s), '
@@ -694,7 +702,7 @@ extension AgentCliSkillsExt on AgentCli {
       imported++;
       io.writeln('  imported ${skill.name} → $target');
     }
-    if (imported > 0) await _reloadSkills();
+    if (imported > 0) await reloadSkills();
   }
 
   /// `/skills` — lists the discovered skills (name, description, location,

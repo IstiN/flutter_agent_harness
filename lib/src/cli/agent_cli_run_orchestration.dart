@@ -1,4 +1,14 @@
-part of 'agent_cli.dart';
+library;
+
+import 'dart:async';
+
+import '../context.dart';
+import '../agent/agent_loop_events.dart';
+import '../cancel_token.dart';
+import 'hep.dart';
+import 'stream_json.dart';
+import '../types.dart';
+import 'agent_cli.dart';
 
 /// gh-1603: the explicit headless marker for a run that settled WITHOUT a
 /// final answer (an unrecoverable empty completion after the nudge budget).
@@ -10,37 +20,37 @@ const String headlessIncompleteMarker = '__FA_INCOMPLETE';
 extension AgentCliRunOrchestration on AgentCli {
   /// Runs the REPL until `/exit` or the input stream closes.
   Future<void> run() async {
-    await _cubeBootRestore();
-    await _requireLeaseClaim();
-    await _loadAgentContext();
+    await cubeBootRestore();
+    await requireLeaseClaim();
+    await loadAgentContext();
     // Persisted model cache (stale-while-revalidate): the /model picker
     // serves the last fetched lists instantly at boot; the live refresh
     // revalidates on the first menu open (stale entries) — no boot HTTP.
-    await _loadPersistedModelCache();
-    _session = await _initializeSession();
-    _notifyPluginSessionReady();
+    await loadPersistedModelCache();
+    session = await initializeSession();
+    notifyPluginSessionReady();
     // Restart honesty (issue #450): jobs in the manifest were left
     // running by the previous run — count them, then take the file over.
     // gh-2413: AFTER the session opens — the reconcile adopts only this
     // session's owner-tagged entries, so it needs the session id.
-    await _waiting.captureLostJobs();
+    await waiting.captureLostJobs();
     // Ownership lease (#428): claim before anything can drive — a live
     // lease flips this boot into viewer mode (no takeover exists).
-    await _requireLeaseClaim();
+    await requireLeaseClaim();
     // gh-1241: NO segment marker here — an idle owner boot must add zero
     // session bytes (issue #428 invariant); the marker lands lazily at the
-    // first drive ([_runPrompt]) instead.
+    // first drive ([runPrompt]) instead.
     // Sleep prevention (#325/#326): only the EXPLICIT session hold
     // acquires here — the default per-run hold acquires at every run
     // start instead, so an idle agent never pins the machine awake.
     await acquirePowerAssertions();
     // Session scope (tools.yaml next to the session file) is live now.
     unawaited(AgentCliTools(this).rebuildToolAvailability());
-    _syncMailboxPrefix();
+    syncMailboxPrefix();
     // Boot marker: every wedge post-mortem starts with "which BUILD held
     // the busy row?" — parallel fa processes share this log, so name the
     // version next to the session id before any lifecycle line.
-    await _logBootLine();
+    await logBootLine();
     wireTransientRetryNotice();
     wireCopilotProviderCard();
     wireDeliverySloNotice();
@@ -50,7 +60,7 @@ extension AgentCliRunOrchestration on AgentCli {
     wireOperativePinNotice();
     onUnknownFinishReason = (reason) =>
         logDiagnostic('unknown finish_reason sid=$logSid reason=$reason');
-    _livePresence = await _registerLivePresence();
+    livePresence = await registerLivePresence();
     // Phase 3a: rehydrate the subagent registry from the resumed session's
     // `subagent_registry` records — agents of this session are visible again
     // (across restarts AND across instances sharing the session repo).
@@ -59,61 +69,61 @@ extension AgentCliRunOrchestration on AgentCli {
     // forget load let a same-id first spawn race it (the snapshot copy
     // would clobber the live row). [SubagentManager.rehydrate] also skips
     // ids already registered by this process, so the race stays closed.
-    await _subagentManager.rehydrate();
+    await subagentManager.rehydrate();
     // gh-1956 AC6: kick the durable-artifact restore so an early
     // parent-side agent:// resolution already sees the re-seeded store
     // (the capture also restores lazily before any delivery decision).
-    unawaited(_taskConfig.executor.ensureDeliverablesRestored());
+    unawaited(taskConfig.executor.ensureDeliverablesRestored());
     // Phase 2: session-start maintenance trigger — fire-and-forget when the
     // last run is >24h old; never blocks the first turn.
     unawaited(
-      _memory.maintenanceDue().then((due) async {
-        if (due) await _memory.maintain();
+      memory.maintenanceDue().then((due) async {
+        if (due) await memory.maintain();
       }),
     );
     // Due scheduled messages (schedule_message): re-arm any pending records
     // from previous runs — restart-survivable reminders.
-    unawaited(_scheduledMessages.start());
+    unawaited(scheduledMessages.start());
     // herdr pane state (issue #1481): the boot report — the pane never sits
     // `unknown` before the first turn. No-op outside herdr.
-    _herdrBootIdle();
+    herdrBootIdle();
     final interruptSub = io.interrupts.listen((_) {
       if (isBusy) {
         // Line-mode abort marker: the settle path uses it to DROP the
         // leftover steering loudly instead of re-running it (the TUI sets
         // the same flag in its onInterrupt and resets it in its submit
         // finally).
-        _abortRequested = true;
-        _abortRunOrCompaction();
-      } else if (_activeCompactionAbort != null) {
+        abortRequested = true;
+        abortRunOrCompaction();
+      } else if (activeCompactionAbort != null) {
         // Compaction-ONLY interrupt (issue #1085 round-2 review): a bare
         // /compact or post-run compaction runs outside the run bracket —
         // Ctrl+C stops the compaction while the SESSION stays alive. No
         // run-abort markers here: the sticky abort belt would otherwise
         // insta-abort the next prompt and kill the REPL.
-        _activeCompactionAbort?.cancel('interrupted by user');
+        activeCompactionAbort?.cancel('interrupted by user');
       }
     });
-    final taskSub = _taskConfig.jobManager.completions.listen(
-      _onTaskJobCompleted,
+    final taskSub = taskConfig.jobManager.completions.listen(
+      onTaskJobCompleted,
     );
     // Subagent status board (gh-1415): every registry event refreshes the
     // TUI's live rows (spawn → row appears; settle → flash + collapse).
-    _subagentBoardSub = _subagentManager.events.listen(
-      (_) => _subagentBoard.refresh(),
+    subagentBoardSub = subagentManager.events.listen(
+      (_) => subagentBoard.refresh(),
     );
-    _hubEnsureEventSubs();
-    final inboxTimer = _startInboxWatcher();
+    hubEnsureEventSubs();
+    final inboxTimer = startInboxWatcher();
     try {
-      if (_useTui) {
+      if (useTui) {
         // The TUI prints the banner itself into its output history (buffered
         // by the controller until the program's event loop is listening).
-        await _runTuiRepl();
+        await runTuiRepl();
       } else {
-        await _runLineRepl();
+        await runLineRepl();
       }
     } finally {
-      await _teardownAfterRepl(interruptSub, taskSub, inboxTimer);
+      await teardownAfterRepl(interruptSub, taskSub, inboxTimer);
     }
     await printSessionResumeHint();
   }
@@ -136,14 +146,14 @@ extension AgentCliRunOrchestration on AgentCli {
     bool waitForJobs = false,
     StreamJsonWriter? streamJson,
   }) async {
-    _hep = hep;
+    hep = hep;
     // gh-1589 (review): the settle→reaction fence is per-RUN state (I5 —
     // the same per-run semantics as the seal). Reset it at entry, before
     // the prompt drive, so a second runHeadless on this instance (a
     // wake/continuation loop, a test harness reusing one CLI) starts
     // unsealed: a fence inherited from the previous run's wrap-up would
     // drop this run's mid-drain settles to bookkeeping only, silently.
-    _reactionRunsSealed = false;
+    reactionRunsSealed = false;
     // The [net] retry voice reaches headless too (issue #1121): the bench
     // runs `fa -p`, and retries that stayed silent there made a
     // connect-stall death indistinguishable from a no-retry one in the
@@ -152,24 +162,24 @@ extension AgentCliRunOrchestration on AgentCli {
     wireCopilotProviderCard();
     // Cube cache restore, mirroring [run]'s boot (the headless run sees the
     // same cached trees a REPL session would).
-    await _cubeBootRestore();
-    _session = await _initializeSession();
-    _notifyPluginSessionReady();
+    await cubeBootRestore();
+    session = await initializeSession();
+    notifyPluginSessionReady();
     // Ownership lease (#428, E7): a headless run NEVER spawns a second
     // writer over a live lease — it refuses with the banner (exit 3) so
     // wake loops reopen interactively instead of fighting the owner.
     // Restart honesty (issue #450): detached jobs from the previous run.
-    await _waiting.captureLostJobs();
-    final leaseExit = await _resolveHeadlessLeaseGate();
+    await waiting.captureLostJobs();
+    final leaseExit = await resolveHeadlessLeaseGate();
     if (leaseExit != null) return leaseExit;
     // Headless has no REPL mailbox sync; project this session explicitly.
-    await _startNetworkPresenceFor(this);
+    await startNetworkPresenceFor(this);
     // gh-1241: the owner opens a usage segment (viewer never appends).
     await markUsageSegmentStart();
     // HEP (issue #155) + stream-json (issue #695) headers: the FIRST
     // stdout line of each structured mode, written the moment the
     // session id exists — before any event can race them.
-    await _writeHeadlessEventHeaders(hep: hep, streamJson: streamJson);
+    await writeHeadlessEventHeaders(hep: hep, streamJson: streamJson);
     // Issue #332: rehydrate/settle the subagent registry exactly like the
     // interactive [run] boot. A headless run (a wake run, a restart) used
     // to start from an EMPTY registry, so zombie 'running' rows from the
@@ -177,10 +187,10 @@ extension AgentCliRunOrchestration on AgentCli {
     // first spawn persisted a snapshot that REPLACED the old rows. Awaited
     // before the prompt: any spawn the run triggers must see the loaded
     // registry instead of racing it.
-    await _subagentManager.rehydrate();
+    await subagentManager.rehydrate();
     // gh-1956 AC6: same durable-artifact restore kick as the interactive
     // boot — a headless run may resolve a resumed spill immediately.
-    unawaited(_taskConfig.executor.ensureDeliverablesRestored());
+    unawaited(taskConfig.executor.ensureDeliverablesRestored());
     // Session scope (tools.yaml next to the session file) is live now.
     unawaited(AgentCliTools(this).rebuildToolAvailability());
     // Transient retry voice (issue #1168 review): the interactive boot
@@ -196,7 +206,7 @@ extension AgentCliRunOrchestration on AgentCli {
     runPowerAssertionsStarted();
     // Warm the endpoint metadata (model list, dial features, reported
     // limits) BEFORE the first turn; failures are silent.
-    await _warmModelCacheQuietly();
+    await warmModelCacheQuietly();
     // The interrupt listener MUST be registered BEFORE the pre-flight
     // compaction (issue #1085 round-4 review): that window runs with no
     // run bracket, and a listener registered after it made Ctrl+C there
@@ -208,22 +218,22 @@ extension AgentCliRunOrchestration on AgentCli {
       // turn then proceeds and fails loudly over-window if it must,
       // instead of the session dying on a fake abort.
       if (isBusy) {
-        _abortRunOrCompaction();
-      } else if (_activeCompactionAbort != null) {
-        _activeCompactionAbort?.cancel('interrupted by user');
+        abortRunOrCompaction();
+      } else if (activeCompactionAbort != null) {
+        activeCompactionAbort?.cancel('interrupted by user');
       }
     });
-    final taskSub = _taskConfig.jobManager.completions.listen(
-      _onTaskJobCompleted,
+    final taskSub = taskConfig.jobManager.completions.listen(
+      onTaskJobCompleted,
     );
-    final hepSub = hep == null ? null : _agent.subscribe(hep.handleEvent);
+    final hepSub = hep == null ? null : agent.subscribe(hep.handleEvent);
     // Stream-json subscription (issue #695): like the HEP writer, the
     // stream writer sees every agent event; its encoder drops the
     // fa-native ones. Unsubscribed in the finally below so a failed run
     // never leaks the listener into the next one.
     final streamJsonSub = streamJson == null
         ? null
-        : _agent.subscribe(streamJson.handleEvent);
+        : agent.subscribe(streamJson.handleEvent);
     // Terminal-outcome capture (issue #413): the visible transcript is
     // REBUILT by post-run compaction (checkpoint records replace the
     // assistant turns entirely), so the exit code cannot be derived from
@@ -233,18 +243,18 @@ extension AgentCliRunOrchestration on AgentCli {
     // gh-1603: set inside the guarded section right after the settle (the
     // probe must run before post-run compaction folds the transcript).
     var endedOnEmptyCompletion = false;
-    final turnSub = _agent.subscribe((event, _) {
+    final turnSub = agent.subscribe((event, _) {
       if (event is TurnEndEvent) {
         terminalStopReason = event.message.stopReason;
       }
     });
-    _headlessMode = true;
+    headlessMode = true;
     // gh-1603: unattended runs get a wider empty-reply nudge budget than
     // the REPL's one-shot (#1085 M2b) — the session may end only after
     // `1 + headlessEmptyReplyNudges` consecutive unrecoverable empties.
-    _emptyReplyNudgesLeft = config.headlessEmptyReplyNudges;
+    emptyReplyNudgesLeft = config.headlessEmptyReplyNudges;
     try {
-      // The same pre-flight compaction guard as the REPL's [_runPrompt]:
+      // The same pre-flight compaction guard as the REPL's [runPrompt]:
       // a resumed session already over the threshold must compact BEFORE
       // the first request, or it goes out over-window and gets rejected.
       // Inside the guarded section (issue #1085 round-4): the listener
@@ -255,49 +265,49 @@ extension AgentCliRunOrchestration on AgentCli {
       // funnel) keeps its loud abort via the error line + exit 1 below
       // (the pinned mid-run contract).
       try {
-        await _maybeAutoCompact();
+        await maybeAutoCompact();
       } on CancelledException {
-        _sealReactionRuns();
-        _renderUserCancel('submission cancelled');
+        sealReactionRuns();
+        renderUserCancel('submission cancelled');
         return 130;
       }
       if (images.isEmpty) {
-        await _agent.prompt(_redactUserText(prompt));
+        await agent.prompt(redactUserText(prompt));
       } else {
         // --attach (issue #155): the files ride the first user message as
         // image content blocks next to the (redacted) prompt text.
-        await _agent.promptMessage(
+        await agent.promptMessage(
           UserMessage(
             content: [
-              TextContent(text: _redactUserText(prompt)),
+              TextContent(text: redactUserText(prompt)),
               ...images,
             ],
             timestamp: DateTime.now(),
           ),
         );
       }
-      // Settle the finished turn exactly like the REPL's [_runPrompt]
+      // Settle the finished turn exactly like the REPL's [runPrompt]
       // (issue #413): the over-window guard's one-shot compaction +
       // continuation used to be REPL-only, so a headless run that
       // exhausted the window mid-task abandoned it and exited — the
       // freed window was never used.
-      final lastMessage = _agent.state.messages.lastOrNull;
-      final finished = await _settleAfterPrompt(
+      final lastMessage = agent.state.messages.lastOrNull;
+      final finished = await settleAfterPrompt(
         lastMessage,
         isAutoContinue: false,
       );
-      // gh-1603: captured BEFORE [_afterRun] — post-run compaction folds
+      // gh-1603: captured BEFORE [afterRun] — post-run compaction folds
       // assistant turns out of the visible transcript (issue #413), so the
       // last-message probe is only valid here. A run that still settles on
       // an empty completion after the nudge budget is an UNFINISHED session
       // (no final answer was produced); error/aborted terminals keep their
       // own exit codes below.
-      endedOnEmptyCompletion = _settledOnEmptyCompletion();
+      endedOnEmptyCompletion = settledOnEmptyCompletion();
       // Awaits any in-flight TTSR retry chain, persists the messages, and
       // auto-compacts — the same end-of-turn sequence as a REPL run. The
-      // continuation paths recurse through [_runPrompt], which finalizes
-      // with its own [_afterRun]; only a normally-finished turn does.
-      if (finished) await _afterRun();
+      // continuation paths recurse through [runPrompt], which finalizes
+      // with its own [afterRun]; only a normally-finished turn does.
+      if (finished) await afterRun();
       // gh-1455: an aborted turn is a deliberate run shutdown (a signal,
       // harness teardown, or the watchdog) — headless fa must EXIT
       // promptly, not drain job-reaction rounds or stand at the waiter
@@ -305,36 +315,36 @@ extension AgentCliRunOrchestration on AgentCli {
       // honest detach summary says so. gh-1589: the settle fence goes up
       // here too — the run is exiting, settles do bookkeeping only.
       if (terminalStopReason == StopReason.aborted) {
-        _sealReactionRuns();
-        await _waiting.printHeadlessDetachSummary();
+        sealReactionRuns();
+        await waiting.printHeadlessDetachSummary();
       } else {
-        await _awaitHeadlessBackgroundJobs();
+        await awaitHeadlessBackgroundJobs();
         // Visible waiting (issue #450): stay for the waiters when opted in,
         // otherwise print the honest detach summary before exiting.
-        await _waiting.waitForJobsOrSummarize(waitForJobs: waitForJobs);
+        await waiting.waitForJobsOrSummarize(waitForJobs: waitForJobs);
         // gh-2507: compact on exit — after the drain (settle-driven
         // reaction turns may still have grown the transcript), before the
         // finally below seals the session. One bounded pass, floor-gated,
         // best-effort; see [AgentCliExitCompaction].
-        await _compactOnHeadlessExit();
+        await compactOnHeadlessExit();
       }
     } catch (error) {
       // gh-1589: the run is over — settles from here do bookkeeping only
       // (the finally below still seals the file).
-      _sealReactionRuns();
-      _renderRunModelError('$error');
+      sealReactionRuns();
+      renderRunModelError('$error');
       return 1;
     } finally {
-      await _stopNetworkPresenceFor(this);
-      _headlessMode = false;
-      _autoFoldCount = 0;
+      await stopNetworkPresenceFor(this);
+      headlessMode = false;
+      autoFoldCount = 0;
       // gh-1589: the fence is up before the flushes — a settle racing the
       // wrap-up must not start a run whose writes would fight the close
       // sequence.
-      _sealReactionRuns();
+      sealReactionRuns();
       turnSub();
       await releasePowerAssertions();
-      await _cubeCacheSaveQuietly();
+      await cubeCacheSaveQuietly();
       await interruptSub.cancel();
       await taskSub.cancel();
       hepSub?.call();
@@ -352,9 +362,9 @@ extension AgentCliRunOrchestration on AgentCli {
       // pending Timer holding the isolate, nor a final board state
       // missing from the ledger. The obligations ledger and the
       // subagent registry flush the same way.
-      await _flushJobBoardPersist();
+      await flushJobBoardPersist();
       await flushObligationsLedger();
-      await _subagentManager.flushPersist();
+      await subagentManager.flushPersist();
       // gh-2097: drain the diagnostic-append chain — a headless exit
       // must not leave compaction pass lines in flight.
       await flushDiagnosticLog();
@@ -362,12 +372,12 @@ extension AgentCliRunOrchestration on AgentCli {
       // deliberate flush has landed, and any straggler write from here
       // (a late settle's registry snapshot, a lost usage record) is
       // dropped with one stderr warning per writer class.
-      _sealSessionForExit();
+      sealSessionForExit();
     }
     // gh-1603: the exit-code policy lives in the part-file extension — an
     // unfinished session prints the explicit marker and exits 1; error/
     // aborted terminals keep their own codes.
-    return _headlessExitCode(
+    return headlessExitCode(
       endedOnEmptyCompletion: endedOnEmptyCompletion,
       terminalStopReason: terminalStopReason,
     );

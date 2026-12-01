@@ -3,7 +3,8 @@ part of 'agent_cli.dart';
 /// Best-effort device-network presence: an unavailable relay must never
 /// block or fail a local coding session. No exception text is printed here
 /// because transport errors may contain the single-use-ticket dial URL.
-Future<void> _startNetworkPresenceFor(AgentCli cli) async {
+/// Internal: shared across the agent_cli facade files.
+Future<void> startNetworkPresenceFor(AgentCli cli) async {
   final presence = cli.config.networkPresence;
   final session = cli._session;
   final sessionId = session?.cachedId;
@@ -88,7 +89,8 @@ Future<void> _sendNetworkDmReply(
   }
 }
 
-Future<void> _stopNetworkPresenceFor(AgentCli cli) async {
+/// Internal: shared across the agent_cli facade files.
+Future<void> stopNetworkPresenceFor(AgentCli cli) async {
   try {
     await cli.config.networkPresence?.stop();
   } on Object {

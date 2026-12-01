@@ -17,7 +17,10 @@ typedef _RestoreWiring = ({
 
 /// Implementation members of [AgentCli] for named sessions: switching, initializing,
 /// creating, loading, renaming, listing, and the empty-session cleanup.
-extension on AgentCli {
+///
+/// Internal: named for the partless transition (unnamed extensions are
+/// library-private and cannot cross the new library boundary).
+extension AgentCliSessionCommands on AgentCli {
   Future<void> _switchSession(String name) async {
     final trimmed = name.trim();
     await deleteSessionIfEmpty();
@@ -82,8 +85,8 @@ extension on AgentCli {
     _ttsr?.reset();
     final previousSession = _session;
     _session = await _createSession(name: trimmed);
-    _notifyPluginSessionReady();
-    _syncMailboxPrefix();
+    notifyPluginSessionReady();
+    syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
     // the new session, never a release.
     _herdrSessionSwitched();
@@ -91,7 +94,7 @@ extension on AgentCli {
     // live lease → viewer (no takeover ever); refused (#2138) → restore
     // the previous session, never an unleased drive.
     await _reclaimAfterSwitch(previousSession);
-    await _printViewerBannerIfAny();
+    await printViewerBannerIfAny();
     _persistedCount = 0;
     io.writeln("created session '$trimmed'");
   }
@@ -143,7 +146,7 @@ extension on AgentCli {
     // the first prompt resets the flag. An abort of the previous run has
     // no meaning for the session being booted — clear it with the other
     // per-session resets (the next prompt's own reset at
-    // `_beginUserPrompt` is untouched).
+    // `beginUserPrompt` is untouched).
     _runAbortRequested = false;
     final cwdChanged = _env.cwd != metadata.cwd;
     _env.cwd = metadata.cwd;
@@ -154,11 +157,11 @@ extension on AgentCli {
     // already-live prompt — config/providers/MCP/plugins/prompt are all
     // still in place, and re-scanning skills plus re-reading the project
     // tree for the SAME project re-pays the boot for nothing.
-    if (cwdChanged) await _loadAgentContext();
+    if (cwdChanged) await loadAgentContext();
     final previousSession = _session;
     _session = await _loadSession(metadata);
-    _notifyPluginSessionReady();
-    _syncMailboxPrefix();
+    notifyPluginSessionReady();
+    syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
     // the new session, never a release.
     _herdrSessionSwitched();
@@ -166,10 +169,10 @@ extension on AgentCli {
     // live lease → viewer (no takeover ever); refused (#2138) → restore
     // the previous session, never an unleased drive.
     await _reclaimAfterSwitch(previousSession);
-    await _printViewerBannerIfAny();
+    await printViewerBannerIfAny();
     // gh-1241: NO eager marker — a switch that never drives must leave the
     // resumed chain byte-untouched; the segment opens lazily at the first
-    // drive ([_runPrompt]).
+    // drive ([runPrompt]).
     // Now that `_session` is assigned, the registry source can read the
     // resumed session's `subagent_registry` records. Awaited (issue #332):
     // zombie rows settle before the next prompt can spawn children, and no
@@ -177,7 +180,7 @@ extension on AgentCli {
     await _subagentManager.rehydrate();
     switchStage('rehydrate');
     io.writeln("switched to session '$label' [${_pathBasename(metadata.cwd)}]");
-    _replayRestoredHistory(_agent.state.messages, label);
+    replayRestoredHistory(_agent.state.messages, label);
     switchStage('replay');
     logDiagnostic(
       'boot_stage switch-done ms=${switchSw.elapsedMilliseconds} '
@@ -189,7 +192,9 @@ extension on AgentCli {
   /// doesn't look empty: compact per-message rows filling a row budget from
   /// the END (see [buildReplayEntries] — a typical session replays in full,
   /// only marathon ones truncate, and the header says so).
-  void _replayRestoredHistory(List<Message> messages, String label) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void replayRestoredHistory(List<Message> messages, String label) {
     // Restore the composer's ↑ history from the session's user messages so
     // recall — not viewport scrolling — answers ↑ right after a resume.
     _tuiController?.setInputHistory(restoredInputHistory(messages));
@@ -320,8 +325,8 @@ extension on AgentCli {
     _ttsr?.reset();
     final previousSession = _session;
     _session = await _createSession(name: trimmed);
-    _notifyPluginSessionReady();
-    _syncMailboxPrefix();
+    notifyPluginSessionReady();
+    syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
     // the new session, never a release.
     _herdrSessionSwitched();
@@ -329,9 +334,9 @@ extension on AgentCli {
     // live lease → viewer (no takeover ever); refused (#2138) → restore
     // the previous session, never an unleased drive.
     await _reclaimAfterSwitch(previousSession);
-    await _printViewerBannerIfAny();
+    await printViewerBannerIfAny();
     // gh-1241: NO eager marker — the fresh session's segment opens lazily
-    // at its first drive ([_runPrompt]), keeping an idle boot byte-silent.
+    // at its first drive ([runPrompt]), keeping an idle boot byte-silent.
     _persistedCount = 0;
     io.writeln("created session '$trimmed'");
   }
@@ -399,7 +404,7 @@ extension on AgentCli {
       // The switch runs outside the dispatch's prompt lifecycle: redraw
       // the idle prompt so the status meter (zeroed by the switch) shows
       // in the transcript like it did when the switch was awaited inline.
-      if (!_exited && !isBusy) _writeIdlePrompt();
+      if (!_exited && !isBusy) writeIdlePrompt();
       for (final line in buffered) {
         if (line.isNotEmpty) unawaited(_dispatchInput(line, line, const []));
       }
@@ -444,7 +449,9 @@ extension on AgentCli {
     }
   }
 
-  Future<Session> _initializeSession() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<Session> initializeSession() async {
     // gh-241 follow-up #5b: one boot line naming the setting that won —
     // the project `.fah/config.yaml` or the user file (both boot paths:
     // interactive and headless).
@@ -458,7 +465,7 @@ extension on AgentCli {
     // gh-1746 boot hygiene: resolve the resume target FIRST, then run the
     // opt-in sessions retention sweep (AC7). The sweeper must exempt the
     // session this process is about to open: its presence row registers
-    // only after the load (agent_cli `_registerLivePresence`), so at sweep
+    // only after the load (agent_cli `registerLivePresence`), so at sweep
     // time the resolved id is the only protection — sweeping before the
     // name scan deleted the very transcript `fa --session <id>` was about
     // to open (and any resume under `keepNamed: false`), silently
@@ -745,7 +752,7 @@ extension on AgentCli {
   /// Offers the startup ambiguity choice: the sessions picker scoped to
   /// the same-named matches. The current session stays the auto-resolved
   /// one; picking another switches, Esc keeps it.
-  Future<void> _offerStartupSessionChoice() async {
+  Future<void> offerStartupSessionChoice() async {
     final matches = _startupAmbiguousSessions;
     final name = _startupAmbiguousName;
     _startupAmbiguousSessions = null;
@@ -1612,7 +1619,7 @@ extension on AgentCli {
     _env.cwd = metadata.cwd;
     _modes = builtInAgentModes(_env.cwd, overrides: config.promptOverrides);
     _currentMode = _modes[_currentMode.name] ?? _modes['code']!;
-    await _loadAgentContext();
+    await loadAgentContext();
   }
 
   /// Re-applies the model/provider binding the restored session ran on —
@@ -1993,7 +2000,7 @@ extension on AgentCli {
     _modelMaxTokens = const {};
     _modelInputModalities = const {};
     _lastModelList = null;
-    unawaited(_refreshModelCache());
+    unawaited(refreshModelCache());
     _agent.state.model = built;
     await session.appendModelChange(
       provider: built.provider,
@@ -2040,7 +2047,9 @@ extension on AgentCli {
 
   /// The label for a startup-resumed session's replay header, or null when
   /// this run started a fresh session (no messages to replay).
-  Future<String?> _resumedSessionLabel() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> resumedSessionLabel() async {
     if (_agent.state.messages.isEmpty) return null;
     final session = _session;
     if (session == null) return null;

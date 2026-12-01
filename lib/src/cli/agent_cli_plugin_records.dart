@@ -7,7 +7,9 @@ extension AgentCliPluginRecords on AgentCli {
   /// Publishes session readiness after boot/resume or an in-process reset.
   /// Listeners are synchronous invalidation hooks; async work stays in the
   /// plugin's inbox/probe paths so it cannot delay session startup.
-  void _notifyPluginSessionReady() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void notifyPluginSessionReady() {
     for (final listener in _pluginSessionReadyListeners) {
       listener();
     }

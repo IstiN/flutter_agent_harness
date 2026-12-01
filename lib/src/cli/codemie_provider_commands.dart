@@ -50,7 +50,7 @@ extension on AgentCli {
       return true;
     }
     unawaited(
-      _handleCodeMieSsoCommand(url, offerName: true, noBrowser: noBrowser),
+      handleCodeMieSsoCommand(url, offerName: true, noBrowser: noBrowser),
     );
     return true;
   }
@@ -121,7 +121,7 @@ extension on AgentCli {
       // Release the flow gate so the sub-flow can take its own lock.
       _providerFlowActive = false;
       if (choice == 'sso') {
-        await _handleCodeMieSsoCommand(orgUrl, offerName: true);
+        await handleCodeMieSsoCommand(orgUrl, offerName: true);
       } else {
         await _handleCodeMieJwtCommand(orgUrl, null);
       }
@@ -387,7 +387,7 @@ extension on AgentCli {
       compat: builtModel.compat,
       maxImages: builtModel.maxImages,
     );
-    unawaited(_refreshModelCache());
+    unawaited(refreshModelCache());
     await _session?.appendModelChange(
       provider: spec.name,
       modelId: modelId,
@@ -432,7 +432,7 @@ extension on AgentCli {
       io.writeln(
         'CodeMie session expired or missing — restarting SSO for $orgUrl...',
       );
-      await _handleCodeMieSsoCommand(orgUrl);
+      await handleCodeMieSsoCommand(orgUrl);
       return;
     }
     await _switchCodeMieProvider(
@@ -500,7 +500,7 @@ extension on AgentCli {
           'CodeMie session expired — opening browser to re-authorize $orgUrl...',
         ),
       );
-      unawaited(_handleCodeMieSsoCommand(orgUrl));
+      unawaited(handleCodeMieSsoCommand(orgUrl));
       return;
     }
 

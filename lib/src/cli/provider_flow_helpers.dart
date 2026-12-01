@@ -75,7 +75,7 @@ extension AgentCliFlowPrompts on AgentCli {
 
   /// The flow's multiple-choice questions: a TUI menu when the controller
   /// is up (answer arrives via `tuiPickerSelected` / cancel via
-  /// `_tuiPickerCancelled`), a numbered list plus line prompt otherwise.
+  /// `tuiPickerCancelled`), a numbered list plus line prompt otherwise.
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<String?> pickOption(

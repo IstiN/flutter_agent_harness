@@ -380,7 +380,7 @@ extension AgentCliCompactionDoneForTest on AgentCli {
 /// label here, so after any fold the row led with the stale marker for
 /// the rest of the run (owner screenshot: `[auto-compacted ×7 · c…` over
 /// active tool work). The badge lives on the status row only
-/// (`_statusLine`, until the turn settles — issue #438 AC3).
+/// (`statusLine`, until the turn settles — issue #438 AC3).
 extension AgentCliBusyPhase on AgentCli {
   /// Pushes a phase label onto the TUI busy row.
   void _pushBusyPhase(String phase) {
@@ -551,7 +551,9 @@ extension AgentCliCompactionRun on AgentCli {
   /// the engine live); a flip drops the request snapshot — the projection
   /// the previous engine's requests described is no longer the one the
   /// next request sends (one cache invalidation at the switch).
-  void _syncRecordTags() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void syncRecordTags() {
     // gh-2411: the loop's soft-window regime keys off the SAME reserve
     // the compaction trigger uses. A late-wirable knob carrying a
     // closure, so every request reads the live settings (tuning can
@@ -582,7 +584,9 @@ extension AgentCliCompactionRun on AgentCli {
   /// in the regime by that very order — then the hard/soft trigger. A
   /// trigger runs exactly one pass and reports its hides exactly once
   /// ([_emitPostHideNotice]).
-  Future<bool> _maybeAutoCompact({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> maybeAutoCompact({
     bool forceE1Pass = false,
     bool postRun = false,
   }) async {
@@ -641,7 +645,7 @@ extension AgentCliCompactionRun on AgentCli {
       // learned cap to trip `_overMessageCap`, and the transcript sits
       // under the token trigger) — without `force` the pass would be
       // consumed and the funnel would silently no-op. Forced only at the
-      // pre-flight ([_beginUserPrompt], `forceE1Pass`): the pass's
+      // pre-flight ([beginUserPrompt], `forceE1Pass`): the pass's
       // contract is a compaction BEFORE the next user request; the
       // post-run fold keeps its shipped no-op-when-under-trigger
       // behavior.
@@ -760,7 +764,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// or the one-shot E1 pass a cap-unknown refusal armed (consumed here
   /// so it fires exactly once per refusal). CONSUMING — gh-2259: call
   /// ONLY from a path that runs a FORCED compaction when it returns true
-  /// (the `e1PassPending` branch of [_maybeAutoCompact]). Unforced
+  /// (the `e1PassPending` branch of [maybeAutoCompact]). Unforced
   /// post-run/funnel folds execute zero passes and must not touch the
   /// pass; the boot-cap decision peeks with [_messageCapGatePending].
   bool _messageCapGateReached() {
@@ -885,7 +889,7 @@ extension AgentCliCompactionRun on AgentCli {
   ///
   /// gh-2423 C3: the relief's hide reports ITSELF — [_runEmergencyRelief]
   /// emits the one post-hide notice of the pass (`relief` delivery).
-  /// [_maybeAutoCompact] returns here, before its own hide snapshot and
+  /// [maybeAutoCompact] returns here, before its own hide snapshot and
   /// notice, so the pass is never reported twice; a pass that hid
   /// nothing prints none.
   Future<bool> _softWindowRelief(int tokens, {Session? session}) async {
@@ -933,7 +937,7 @@ extension AgentCliCompactionRun on AgentCli {
   ///   the durable LM compaction happens through the normal paths.
   /// - over the TRIGGER but inside the window: the next request is legal
   ///   as-is, so boot defers — the first turn's pre-flight
-  ///   ([_maybeAutoCompact] runs before every prompt) owns the durable
+  ///   ([maybeAutoCompact] runs before every prompt) owns the durable
   ///   compaction BEFORE any user work continues. The meter idles at the
   ///   honest pre-cap number (≤100%). Also runs on mid-REPL session
   ///   switches (same detonation class).
@@ -1008,7 +1012,7 @@ extension AgentCliCompactionRun on AgentCli {
       // moment the user is watching a session open (the yoclip open:
       // 194k tokens, a 3.5-minute boot cap the owner read as a hang).
       // Defer the durable compaction to the first turn's pre-flight
-      // ([_maybeAutoCompact] runs before every prompt): the cap still
+      // ([maybeAutoCompact] runs before every prompt): the cap still
       // lands BEFORE any user work continues, just without blocking the
       // open. The meter idles at the honest pre-cap number (≤100%).
       logDiagnostic(
@@ -1332,7 +1336,7 @@ extension AgentCliCompactionRun on AgentCli {
   }
 
   /// Builds the per-host smol/main summarizers and runs the shared
-  /// [AutoCompactor]. Used by both [_maybeAutoCompact] (gated by
+  /// [AutoCompactor]. Used by both [maybeAutoCompact] (gated by
   /// [shouldCompact]) and [_runManualCompact] (unconditional), plus the
   /// resume boot cap (which passes the session explicitly — at boot
   /// `_session` is not assigned yet). Returns whether a pass reported
@@ -1824,14 +1828,16 @@ extension OverWindowContinuation on AgentCli {
   }
 
   /// Whether the over-window continuation WILL run for [message]: the
-  /// guards of [_maybeOverWindowContinue], shared so the forensics log
+  /// guards of [maybeOverWindowContinue], shared so the forensics log
   /// and the settlement can never disagree (gh-241 follow-up #5e, E2).
   /// gh-2470: the probable-overflow class arms the funnel too — a
   /// deterministic per-history provider refusal gets the same
   /// persist → auto-compact → continue relief, so a following «continue»
   /// never re-sends the byte-identical poisonous history without a
   /// relief attempt.
-  bool _contextStopContinuationArmed(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool contextStopContinuationArmed(
     AssistantMessage lastMessage, {
     required bool isAutoContinue,
   }) =>
@@ -1845,7 +1851,9 @@ extension OverWindowContinuation on AgentCli {
   /// `run end` (the continuation's own run logs it). `ended` /
   /// `failed`: the honest `stop=error` plus `run end`. One line per
   /// stop; a second call for the same stop is a no-op.
-  void _settleContextStopLog(ContextStopOutcome outcome) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void settleContextStopLog(ContextStopOutcome outcome) {
     final pending = _pendingContextStop;
     if (pending == null) return;
     switch (outcome) {
@@ -1880,11 +1888,13 @@ extension OverWindowContinuation on AgentCli {
   /// window, not "any reduction") and exhaustion ends the task with a
   /// LOUD terminal error naming the exit reason — calm yellow notes are
   /// for recoverable states, not task abandonment.
-  Future<bool> _maybeOverWindowContinue(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> maybeOverWindowContinue(
     AssistantMessage lastMessage, {
     required bool isAutoContinue,
   }) async {
-    if (!_contextStopContinuationArmed(
+    if (!contextStopContinuationArmed(
       lastMessage,
       isAutoContinue: isAutoContinue,
     )) {
@@ -1930,7 +1940,7 @@ extension OverWindowContinuation on AgentCli {
       } on CancelledException {
         // A user abort (Ctrl+C, issue #1085) must stay an abort: no
         // retry, no loud-continue error — it propagates to
-        // [_handleRunError] like any cancelled run. Reached via the
+        // [handleRunError] like any cancelled run. Reached via the
         // [_runAutoCompact] rethrow of a cancelled token; the belt above
         // covers the aborts that land between attempts.
         rethrow;
@@ -1957,14 +1967,14 @@ extension OverWindowContinuation on AgentCli {
     // The under-window paths first, as before: the regime's hide-only
     // relief (it reports its own line) or the unforced pass — success
     // retries the interrupted task.
-    if (await _maybeAutoCompact()) {
+    if (await maybeAutoCompact()) {
       await _resumeAfterOverflowPass();
       return true;
     }
     // gh-241 follow-up #5d (D5 — owner live test round 5): the LM
     // pass the note promises ("auto-compacting…") runs FORCED once
     // the above yielded nothing. In the owner's run the hide-only
-    // relief had nothing left to cut, `_maybeAutoCompact` stood
+    // relief had nothing left to cut, `maybeAutoCompact` stood
     // down, and the read-only turn ended in `stop=error` with
     // "auto-compacting…" on screen and ZERO passes run.
     // Forced — but never over a disabled engine (zero passes stay
@@ -2100,7 +2110,7 @@ extension OverWindowContinuation on AgentCli {
   Future<void> _runContinuationPromptSafe() async {
     try {
       final prompt = await _overWindowContinuationPrompt();
-      await _runPrompt(prompt, isAutoContinue: true);
+      await runPrompt(prompt, isAutoContinue: true);
     } on Object catch (error) {
       logDiagnostic('over-window continuation failed sid=$logSid: $error');
       io.writeln(tuiError('error: compaction continuation failed: $error'));
@@ -2118,16 +2128,16 @@ extension OverWindowContinuation on AgentCli {
     String? lastFailure,
   ) async {
     final tokens = _liveRequestTokens();
-    // Same ordering as [_afterRun]: let an in-flight TTSR abort/inject/
+    // Same ordering as [afterRun]: let an in-flight TTSR abort/inject/
     // retry chain finish before the panels report completion.
     await _ttsr?.settled;
     await persistMessages();
     // The turn is consumed with no inner run, so the normal finish path
-    // ([_afterRun]) never runs — its hub-panel bookkeeping must not be
+    // ([afterRun]) never runs — its hub-panel bookkeeping must not be
     // skipped (issue #1085 round-1), while its post-run compaction must
     // (the transcript is still over the window; another automatic pass
     // would fight the verdict just printed).
-    _hubCompletePanels();
+    hubCompletePanels();
     logDiagnostic(
       'over-window continuation exhausted sid=$logSid '
       'passes=$passesRan tokens=$tokens '
@@ -2154,7 +2164,7 @@ extension OverWindowContinuation on AgentCli {
   /// Issue #1085 M2b: auto-continued runs get the nudge LIKE ANY RUN —
   /// the old `!isAutoContinue` exclusion left a degenerate continuation
   /// idle forever (silent after the compaction, again). The budget is
-  /// per logical turn (reset at every real user prompt, [_beginUserPrompt];
+  /// per logical turn (reset at every real user prompt, [beginUserPrompt];
   /// auto-continues skip that reset on purpose), so the nudged run itself
   /// cannot re-nudge: empty → nudge → empty settles instead of looping
   /// forever.
@@ -2164,7 +2174,9 @@ extension OverWindowContinuation on AgentCli {
   /// partial content is the loop's bounded-retry hiccup (the loop either
   /// recovers it or converts exhaustion into a run error before it reaches
   /// here), and aborted/errored streams keep their own terminal paths.
-  bool _shouldContinueAfterEmptyReply(Message? lastMessage) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool shouldContinueAfterEmptyReply(Message? lastMessage) {
     if (_emptyReplyNudgesLeft <= 0) return false;
     if (lastMessage is! AssistantMessage) return false;
     return classifyEmptyCompletion(_agent.state.messages, lastMessage) ==

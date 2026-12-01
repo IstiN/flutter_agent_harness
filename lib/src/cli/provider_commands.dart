@@ -66,9 +66,11 @@ extension AgentCliProviderCommands on AgentCli {
   /// headless, which never gets the flag) never enters the wizard.
   /// Returns the flow's future (null when the boot is not fresh) so the
   /// line-mode entry can redraw the idle prompt when it settles — the flow
-  /// completes outside `_handleLine`, when the loop is parked reading the
+  /// completes outside `handleLine`, when the loop is parked reading the
   /// next line.
-  Future<void>? _maybeStartFreshInstallProviderFlow() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void>? maybeStartFreshInstallProviderFlow() {
     if (!config.freshInstallProviderFlow || !io.isInteractive) return null;
     return _handleFreshInstallProviderChoice();
   }
@@ -1199,7 +1201,7 @@ extension AgentCliProviderCommands on AgentCli {
         authHeader: authHeader,
         maxImages: builtModel.maxImages,
       );
-      unawaited(_refreshModelCache());
+      unawaited(refreshModelCache());
       await _session?.appendModelChange(
         provider: spec.name,
         modelId: modelId,

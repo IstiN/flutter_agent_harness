@@ -70,7 +70,7 @@ extension HandoffSlashCommand on AgentCli {
     _waiting.compactionLivenessStart();
     // User-wired digest cancellation (gh-2102 review, issue #1085 M3
     // parity): the digest LM call is a multi-minute summarization and
-    // Ctrl-C used to abort NOTHING — `_abortRunOrCompaction` found no
+    // Ctrl-C used to abort NOTHING — `abortRunOrCompaction` found no
     // registered token, latched the sticky `_runAbortRequested`, and the
     // call ground to completion (the flag even riding toward the fresh
     // session). Mirror the compaction wiring: a per-flow CancelTokenSource
@@ -237,14 +237,14 @@ extension HandoffSlashCommand on AgentCli {
     );
     _agent.state.messages = [UserMessage.text(digest)];
     _session = fresh;
-    _notifyPluginSessionReady();
+    notifyPluginSessionReady();
     // herdr must re-report the switch (#1483 review) and the fabric
     // mailboxes follow the new session.
     _herdrSessionSwitched();
-    _syncMailboxPrefix();
+    syncMailboxPrefix();
     // Re-claim ownership for the new session (#428).
     await _reclaimAfterSwitch(previousSession);
-    await _printViewerBannerIfAny();
+    await printViewerBannerIfAny();
     _persistedCount = 1;
     io.writeln('handed off to a fresh session');
     // Cross-session link back: the old session is untouched and reachable.
