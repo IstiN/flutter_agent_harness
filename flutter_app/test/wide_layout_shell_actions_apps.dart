@@ -204,7 +204,7 @@ void wideShellAppsActivityTests() {
     expect(appsSemantics.properties.selected, isTrue);
   });
 
-  testWidgets('Apps full-window brand opens the shared profile', (
+  testWidgets('Apps full-window brand returns to the primary chat', (
     tester,
   ) async {
     final env = MemoryExecutionEnv();
@@ -217,10 +217,8 @@ void wideShellAppsActivityTests() {
     await tester.tap(find.byKey(const ValueKey('wideShellFaBrand')));
     await tester.pumpAndSettle();
 
-    expect(
-      find.byKey(const ValueKey('narrowShellProfileRoute')),
-      findsOneWidget,
-    );
+    expect(find.byType(ChatScreen), findsOneWidget);
+    expect(find.byKey(const ValueKey('narrowShellProfileRoute')), findsNothing);
   });
 
   testWidgets('desktop app opens beside the current chat and supports Full, '

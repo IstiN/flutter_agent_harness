@@ -41,6 +41,13 @@ A profile is external JSON, not a source-tree edit:
   "channels": "host-only",
   "themePicker": "profile-locked",
   "legalLinks": {"privacy": "https://legal.host.example/privacy"},
+  "headerLinks": [
+    {
+      "label": "Documentation",
+      "url": "https://docs.host.example/",
+      "icon": "open_in_new"
+    }
+  ],
   "featureFlags": ["cloudSync"],
   "brandAssets": {
     "icon192": "icon-192.png",
@@ -50,6 +57,10 @@ A profile is external JSON, not a source-tree edit:
   }
 }
 ```
+
+`headerLinks` entries require a non-empty `label` and an absolute HTTP(S) `url`.
+The optional `icon` supports `open_in_new`; malformed entries are omitted with a
+build warning instead of rejecting the profile.
 
 Build from any host checkout:
 

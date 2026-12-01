@@ -2,16 +2,21 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/ui/widgets/fa_mark.dart' show FaBrandTile;
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/session_search_field.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show FaProductHeaderLink;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show ProgressiveBlur, ProgressiveBlurDirection;
+import 'package:url_launcher/url_launcher.dart';
 
 /// The approved messenger glass underlay, shared by every sidebar section
 /// and Files. Parent supplies only the height and clips it to the panel:
@@ -606,7 +611,9 @@ final class MessengerSectionHeader extends StatelessWidget {
     const brandSize = 30.0;
     return Semantics(
       button: onBrandTap != null || onProfile != null,
-      label: context.l10n.chatProfileSettings,
+      label: onBrandTap != null
+          ? context.l10n.wideNavChats
+          : context.l10n.chatProfileSettings,
       child: GestureDetector(
         key: const ValueKey('messengerProfile'),
         onTap: onBrandTap ?? onProfile,
@@ -633,10 +640,19 @@ final class MessengerSectionHeader extends StatelessWidget {
   ) {
     return SizedBox(
       height: geometry.contentHeight,
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(compact ? 12 : 10, 7, 10, 7),
-        child: Row(
-          children: _rowChildren(context, brand, colors, tokens, showSearch),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Padding(
+          padding: EdgeInsets.fromLTRB(compact ? 12 : 10, 7, 10, 7),
+          child: Row(
+            children: _rowChildren(
+              context,
+              brand,
+              colors,
+              tokens,
+              showSearch,
+              constraints.maxWidth,
+            ),
+          ),
         ),
       ),
     );
@@ -648,9 +664,11 @@ final class MessengerSectionHeader extends StatelessWidget {
     FahColors colors,
     FaDesignTokens tokens,
     bool showSearch,
+    double maxWidth,
   ) {
     return [
       leading ?? brand,
+      _buildHeaderActions(context, maxWidth, showSearch),
       if (compact && showSearch) ...[
         const SizedBox(width: 8),
         SizedBox(width: 64, child: _compactTitle(context, colors)),
@@ -663,6 +681,184 @@ final class MessengerSectionHeader extends StatelessWidget {
       ..._settingsWidgets(context),
       ..._collapseWidgets(),
     ];
+  }
+
+  double _reservedHeaderActionWidth(bool showSearch) {
+    var reserved = (compact ? 22.0 : 20.0) + 30 + (showSearch ? 6 : 8) + 24;
+    if (compact && showSearch) reserved += 72;
+    if (searchCollapsed && searchController != null) reserved += 40;
+    return reserved + _trailingHeaderActionWidth();
+  }
+
+  double _trailingHeaderActionWidth() {
+    var width = 0.0;
+    if (onNew != null) width += 40;
+    if (trailing != null) width += 40;
+    if (onSettings != null) width += 40;
+    if (onExpand != null || onCollapse != null) width += 40;
+    return width;
+  }
+
+  Widget _buildHeaderActions(
+    BuildContext context,
+    double maxWidth,
+    bool showSearch,
+  ) {
+    final links = ProductConfigScope.of(context).headerLinks;
+    final custom = FaUiHost.headerActionsBuilder?.call(context) ?? const [];
+    final total = links.length + custom.length;
+    if (total == 0) {
+      return const SizedBox.shrink(key: ValueKey('productHeaderActions'));
+    }
+
+    // Reserve the pre-existing brand, title/search and trailing slots first.
+    // Links have a bounded 88pt text slot; custom Flutter actions use the
+    // standard 48pt action slot. Whatever does not fit demotes, tail-first,
+    // into the leading overflow without disturbing the right-side actions.
+    final reserved = _reservedHeaderActionWidth(showSearch);
+    final available = math.max(0.0, maxWidth - reserved);
+    double actionWidth(int index) => index < links.length ? 88.0 : 48.0;
+    double fittedWidth(int inlineCount) {
+      var width = 4.0;
+      for (var index = 0; index < inlineCount; index++) {
+        if (index > 0) width += 4;
+        width += actionWidth(index);
+      }
+      if (inlineCount < total) width += (inlineCount > 0 ? 4 : 0) + 36;
+      return width;
+    }
+
+    var inlineCount = compact ? 0 : total;
+    while (inlineCount > 0 && fittedWidth(inlineCount) > available) {
+      inlineCount--;
+    }
+    Widget inlineAction(int index) {
+      if (index < links.length) {
+        return _headerLinkButton(context, links[index], index);
+      }
+      return SizedBox(
+        width: 48,
+        height: 40,
+        child: Center(child: custom[index - links.length]),
+      );
+    }
+
+    return Row(
+      key: const ValueKey('productHeaderActions'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(width: 4),
+        for (var index = 0; index < inlineCount; index++) ...[
+          if (index > 0) const SizedBox(width: 4),
+          inlineAction(index),
+        ],
+        if (inlineCount < total) ...[
+          if (inlineCount > 0) const SizedBox(width: 4),
+          PopupMenuButton<int>(
+            key: const ValueKey('productHeaderActionsOverflow'),
+            icon: const FaIcon(FaSemanticIcon.more, size: 20),
+            tooltip: FaChatStrings.of(context).chatMoreTooltip,
+            padding: EdgeInsets.zero,
+            onSelected: (index) {
+              if (index < links.length) {
+                unawaited(_launchHeaderLink(links[index]));
+              }
+            },
+            itemBuilder: (context) => [
+              for (var index = inlineCount; index < total; index++)
+                if (index < links.length)
+                  PopupMenuItem<int>(
+                    value: index,
+                    child: Row(
+                      children: [
+                        if (links[index].icon == 'open_in_new') ...[
+                          const FaIcon(FaSemanticIcon.openInNew, size: 18),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          child: Text(
+                            links[index].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  PopupMenuItem<int>(
+                    value: index,
+                    child: SizedBox(
+                      width: 220,
+                      child: custom[index - links.length],
+                    ),
+                  ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _headerLinkButton(
+    BuildContext context,
+    FaProductHeaderLink link,
+    int index,
+  ) {
+    final tokens = FaDesignTokens.of(context);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 88),
+      child: Semantics(
+        button: true,
+        child: GestureDetector(
+          key: ValueKey('productHeaderLink-$index'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => unawaited(_launchHeaderLink(link)),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (link.icon == 'open_in_new') ...[
+                    FaIcon(
+                      FaSemanticIcon.openInNew,
+                      size: 14,
+                      color: tokens.ink1,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      link.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.ink1,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _launchHeaderLink(FaProductHeaderLink link) async {
+    try {
+      await launchUrl(
+        link.url,
+        mode: LaunchMode.externalApplication,
+        webOnlyWindowName: '_blank',
+      );
+    } on Object {
+      // A missing platform handler is non-fatal chrome, not a chat error.
+    }
   }
 
   Widget _compactTitle(BuildContext context, FahColors colors) {

@@ -1225,7 +1225,7 @@ class _WideLayoutShellState extends State<WideLayoutShell>
   }
 
   Future<void> _revealActiveChat() async {
-    if (!mounted || widget.manager.active == null) return;
+    if (!mounted) return;
     final narrow = _isNarrow;
     if (_section != _WideShellSection.chats || _presentationMounted) {
       setState(() {
@@ -1274,6 +1274,7 @@ class _WideLayoutShellState extends State<WideLayoutShell>
       onNew: FaDuoControlRail.isActive(context)
           ? null
           : () => unawaited(_newSession()),
+      onBrandTap: () => unawaited(_revealActiveChat()),
       onBrandLongPress: () => unawaited(_mintSessionFromBrand()),
       collapsed: true,
       onExpand: () => setState(() {

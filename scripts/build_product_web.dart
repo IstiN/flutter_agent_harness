@@ -114,7 +114,10 @@ Future<FaProductConfig> loadExternalProductConfig(String path) async {
   if (decoded is! Map<String, Object?>) {
     throw const FormatException('product profile must be a JSON object');
   }
-  return FaProductConfig.fromJson(decoded);
+  return FaProductConfig.fromJson(
+    decoded,
+    onWarning: (message) => stderr.writeln('warning: $message'),
+  );
 }
 
 final class ValidatedProductAssets {
@@ -333,6 +336,11 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
     for (final entry in config.legalLinks.entries)
       entry.key: entry.value.toString(),
   },
+  if (config.headerLinks.isNotEmpty)
+    'headerLinks': [
+      for (final link in config.headerLinks)
+        {'label': link.label, 'url': link.url.toString(), 'icon': link.icon},
+    ],
   'featureFlags': config.featureFlags.toList()..sort(),
   'driveAliases': config.driveAliases.toList()..sort(),
   'storageSchemaVersion': config.storageSchemaVersion,
