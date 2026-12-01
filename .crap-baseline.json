@@ -1599,12 +1599,6 @@
     },
     {
       "gate": "loc",
-      "file": "lib/src/agent/agent_loop.dart",
-      "line": 93,
-      "message": "5892 lines across 11 files > max 2800"
-    },
-    {
-      "gate": "loc",
       "file": "bin/fah.dart",
       "line": 84,
       "message": "4499 lines across 11 files > max 2800"
