@@ -1,7 +1,15 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:io';
+// Windows console code-page tables (fah_console_cp.dart): kernel32 FFI —
+// the second VM-only boundary besides dart:io above.
+import 'dart:ffi';
+import 'package:ffi/ffi.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
 
 /// Windows console code-page tables backing [ConsoleLineDecoder]: the
-/// line-REPL stdin decoder (`_TerminalCliIO.lines` in `fah_io.dart`).
+/// line-REPL stdin decoder (`TerminalCliIO.lines` in `fah_io.dart`).
 ///
 /// A RU-locale Windows console delivers non-ASCII keystrokes in two broken
 /// shapes (Russian input unusable in the fa REPL — the TUI's own path is
@@ -41,7 +49,8 @@ final RegExp _latin1Range = RegExp('[\u00A0-\u00FF]');
 
 /// A fresh stdin decoder for one [Stream.transform] chain (the decoder
 /// carries cross-chunk byte state, so instances are not shared).
-ConsoleLineDecoder _consoleLineDecoder() {
+@internal
+ConsoleLineDecoder consoleLineDecoder() {
   _buildConsoleCpTables();
   return ConsoleLineDecoder(
     runRepair: _ansiRepairMap.isEmpty

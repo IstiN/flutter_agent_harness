@@ -1599,12 +1599,6 @@
     },
     {
       "gate": "loc",
-      "file": "bin/fah.dart",
-      "line": 84,
-      "message": "4499 lines across 11 files > max 2800"
-    },
-    {
-      "gate": "loc",
       "file": "lib/src/tools/builtin_tools.dart",
       "line": 99,
       "message": "4239 lines across 9 files > max 2800"

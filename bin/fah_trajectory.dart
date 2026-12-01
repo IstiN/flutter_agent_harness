@@ -1,4 +1,13 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+import 'package:flutter_agent_harness/src/cli/trajectory_tui.dart';
+import 'package:flutter_agent_harness/src/prompts/prompts.g.dart';
+import 'serve_a2a.dart';
+import 'fah_util.dart';
+import 'fah_io.dart';
 
 /// `fa trajectory <verb> [args]` — read-only trajectory views over a
 /// stored session (phase 9). Runs without booting the agent: opens the
@@ -6,13 +15,14 @@ part of 'fah.dart';
 /// projects the active branch, and prints through the pure renderers in
 /// `trajectory_tui.dart`. Payload goes to stdout, diagnostics to stderr.
 /// `tail` re-opens the session file on every poll until interrupted.
-Future<int> _runTrajectoryCommand(
+@internal
+Future<int> runTrajectoryCommand(
   TrajectoryCliCommand command,
   CliArgs args,
 ) async {
-  final io = _TerminalCliIO(headless: true);
+  final io = TerminalCliIO(headless: true);
   final env = LocalExecutionEnv(cwd: args.cwd ?? Directory.current.path);
-  final sessionRoot = args.sessionRoot ?? _defaultSessionRoot();
+  final sessionRoot = args.sessionRoot ?? defaultSessionRoot();
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   final sessionId = switch (command.verb) {
     'inspect' when command.positionals.length > 1 => command.positionals[1],
@@ -30,7 +40,7 @@ Future<int> _runTrajectoryCommand(
   }
   // Phased open timing (issue #262 AC0): FA_TIMING=1 prints the
   // storage-read+parse, ledger-projection, and render durations to stderr.
-  final timing = _envTruthy('FA_TIMING');
+  final timing = envTruthy('FA_TIMING');
   // Issue #1882 AC3: no silent GB-scale operations — view/cost/inspect/
   // export page the whole branch in, so a heavy file says so (exact size
   // + the hygiene escapes) before the scan starts. tail is excluded: it
@@ -159,7 +169,7 @@ Future<int> _runTrajectoryExport(
   final json = exportAtifJson(
     snapshot,
     agentName: 'fa',
-    agentVersion: _packageVersion(),
+    agentVersion: fahPackageVersion(),
     sessionId: (await session.getMetadata()).id,
   );
   if (json == null) {
@@ -181,7 +191,7 @@ Future<int> _runTrajectoryExport(
 }
 
 /// The `fa trajectory tail` follower, split out of
-/// [_runTrajectoryCommand] to keep the command dispatcher under the
+/// [runTrajectoryCommand] to keep the command dispatcher under the
 /// CRAP ratchet (CC ≤ 12). Prints the resident-window backfill
 /// [records] first, then polls until interrupted.
 ///
@@ -229,7 +239,8 @@ Future<int> _runTrajectoryTail(
 /// `fa serve --a2a` — mounts the fully-configured agent as an A2A endpoint
 /// (Phase 5b). Every `message/send` runs one headless turn against the
 /// resolved provider/model; the agent's reply becomes the task artifact.
-Future<void> _serveA2a({
+@internal
+Future<void> serveA2a({
   required Model model,
   required String provider,
   required String apiKey,
@@ -270,14 +281,16 @@ Future<void> _serveA2a({
 }
 
 /// Reads an int flag from the serve positionals (`--port N`).
-int _serveFlagInt(List<String> args, String flag, int fallback) {
+@internal
+int serveFlagInt(List<String> args, String flag, int fallback) {
   final idx = args.indexOf(flag);
   if (idx < 0 || idx + 1 >= args.length) return fallback;
   return int.tryParse(args[idx + 1]) ?? fallback;
 }
 
 /// Reads a string flag from the serve positionals (`--token T`).
-String? _serveFlagStr(List<String> args, String flag) {
+@internal
+String? serveFlagStr(List<String> args, String flag) {
   final idx = args.indexOf(flag);
   if (idx < 0 || idx + 1 >= args.length) return null;
   return args[idx + 1];
@@ -287,7 +300,8 @@ String? _serveFlagStr(List<String> args, String flag) {
 /// `<sessionRoot>/<cwd slug>/messages` root the CLI boots its agent with,
 /// so extension mail lands in the inboxes `/agents` and the attach flows
 /// already see.
-FileMessagingRepository _projectMessagingRepository({
+@internal
+FileMessagingRepository projectMessagingRepository({
   required LocalExecutionEnv env,
   required String sessionRoot,
   required String? homeDir,

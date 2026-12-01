@@ -1,4 +1,15 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+// The ONLY place the core CLI imports the hub client package: downstream
+// forks that want a different or no hub client patch this import and the
+// 'hub' case in `builtInPlugin`.
+import 'fah_wire_serve.dart';
+import 'fah_util.dart';
+import 'fah_io.dart';
+
 
 /// `fa wire-serve` transport host (issue #1103). WS mode: binds the
 /// loopback port early (fail fast on an occupied port), and prints the
@@ -6,13 +17,14 @@ part of 'fah.dart';
 /// succeeded ([runWireServe]'s `onReady`), so a parent never reads a
 /// startup line for a serve that refuses to boot. stdio mode: NDJSON
 /// over stdin/stdout, no startup line. Shutdown triggers: stdin EOF and
-/// SIGTERM (routed through [_wireServeSettle]) — BOTH transports race
+/// SIGTERM (routed through [wireServeSettle]) — BOTH transports race
 /// the shutdown trigger, so a signal never strands the teardown; boot,
 /// persist, and teardown live in [AgentCli.runWireServe].
-Future<int> _runWireServeHost({
+@internal
+Future<int> runWireServeHost({
   required AgentCli cli,
   required WireServeArgs wireServe,
-  required _TerminalCliIO terminalIo,
+  required TerminalCliIO terminalIo,
 }) async {
   // --token T is visible in the process list; the env var keeps it out
   // of `ps` for hosts that prefer that (review #1113 r2, suggestion #5).
@@ -31,11 +43,11 @@ Future<int> _runWireServeHost({
       // never a silent fallback.
       http = await bindLoopback(wireServe.port ?? 0);
     } on SocketException catch (error) {
-      _fail('wire-serve: cannot bind 127.0.0.1:${wireServe.port ?? 0}: $error');
+      fail('wire-serve: cannot bind 127.0.0.1:${wireServe.port ?? 0}: $error');
     }
   }
   final shutdown = Completer<void>();
-  _wireServeSettle = () {
+  wireServeSettle = () {
     if (!shutdown.isCompleted) shutdown.complete();
   };
   // WS mode: a supervisor closing our stdin pipe also ends the serve
@@ -47,10 +59,10 @@ Future<int> _runWireServeHost({
   if (http != null) {
     stdinSub = stdin.listen(
       (_) {},
-      onDone: _wireServeSettle!,
+      onDone: wireServeSettle!,
       onError: (Object error) {
         stderr.writeln('wire-serve: stdin failed: $error');
-        _wireServeSettle!();
+        wireServeSettle!();
       },
     );
   }
@@ -90,7 +102,7 @@ Future<int> _runWireServeHost({
     if (hint != null) stderr.writeln(hint);
     return code;
   } finally {
-    _wireServeSettle = null;
+    wireServeSettle = null;
     await stdinSub?.cancel();
     await http?.close(force: true);
   }
@@ -100,7 +112,8 @@ Future<int> _runWireServeHost({
 /// nothing TUI-shaped can reach the protocol stream; writeln keeps stderr
 /// for diagnostics. Never interactive — the constructor's null ask/secret
 /// callbacks are replaced by the wire surfaces at boot.
-final class _WireServeSilentCliIO implements CliIO {
+@internal
+final class WireServeSilentCliIO implements CliIO {
   final _interrupts = StreamController<void>.broadcast();
 
   @override

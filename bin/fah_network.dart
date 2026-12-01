@@ -1,13 +1,26 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:http/http.dart' as http; // the auto-update probe client
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+import 'package:flutter_agent_harness/src/cli/network_commands.dart';
+import 'package:flutter_agent_harness/src/network/network_account_client.dart';
+// The ONLY place the core CLI imports the hub client package: downstream
+// forks that want a different or no hub client patch this import and the
+// 'hub' case in `builtInPlugin`.
+import 'fah_util.dart';
+import 'fah_connector.dart';
 
 /// `fa network` composition root: all host effects (home directory, HTTP,
 /// loopback OAuth, hostname/platform and terminal output) are resolved here;
 /// the command runner and clients remain pure and fakeable.
-Future<int> _runNetworkCommand(List<String> args) async {
+@internal
+Future<int> runNetworkCommand(List<String> args) async {
   final httpClient = http.Client();
   try {
-    final store = FileNetworkCredentialStore(_homeDir());
-    final relayBaseUrl = _networkRelayBaseUrl();
+    final store = FileNetworkCredentialStore(homeDir());
+    final relayBaseUrl = networkRelayBaseUrl();
     final deviceClient = DeviceEnrollmentClient(httpClient: httpClient);
     final runner = NetworkCommandRunner(
       store: store,
@@ -27,7 +40,7 @@ Future<int> _runNetworkCommand(List<String> args) async {
         store: store,
         devices: deviceClient,
         baseUrl: relayBaseUrl,
-        stateFile: connectorDaemonStateFile(_homeDir()),
+        stateFile: connectorDaemonStateFile(homeDir()),
       ),
       out: stdout.writeln,
       error: stderr.writeln,
@@ -41,15 +54,16 @@ Future<int> _runNetworkCommand(List<String> args) async {
 /// Restores device-only presence. Account access-token expiry deliberately
 /// does not gate this: after the one-time enrollment, the deviceToken owns
 /// ws-ticket + presence until logout/revocation.
-Future<CliNetworkPresence?> _restoreNetworkPresence({
+@internal
+Future<CliNetworkPresence?> restoreNetworkPresence({
   String? sessionRoot,
 }) async {
   try {
-    final store = FileNetworkCredentialStore(_homeDir());
+    final store = FileNetworkCredentialStore(homeDir());
     final account = await store.readAccount();
     final device = await store.readDevice();
     if (account == null || device == null) return null;
-    final baseUrl = _networkRelayBaseUrl();
+    final baseUrl = networkRelayBaseUrl();
     final httpClient = http.Client();
     final devices = DeviceEnrollmentClient(httpClient: httpClient);
     // Connector start: proactively refresh the account token when its
@@ -70,7 +84,7 @@ Future<CliNetworkPresence?> _restoreNetworkPresence({
     } on Object {
       // Best-effort: device presence does not depend on the account token.
     }
-    final home = _homeDir();
+    final home = homeDir();
     // Single upstream per machine: the shared daemon when it is alive for
     // this device (spawned on demand — a mailbox-woken session takes this
     // same path), else the direct controller. Nothing else in bin/ builds
@@ -78,7 +92,7 @@ Future<CliNetworkPresence?> _restoreNetworkPresence({
     final presence = await resolveCliNetworkPresence(
       stateFile: connectorDaemonStateFile(home),
       deviceId: device.deviceId,
-      ensureDaemonRunning: () => _ensureConnectorDaemonRunning(
+      ensureDaemonRunning: () => ensureConnectorDaemonRunning(
         homeDirectory: home,
         deviceId: device.deviceId,
       ),
@@ -86,7 +100,7 @@ Future<CliNetworkPresence?> _restoreNetworkPresence({
         final env = LocalExecutionEnv(cwd: Directory.current.path);
         final repo = JsonlSessionRepo(
           fs: env,
-          sessionsRoot: sessionRoot ?? _defaultSessionRoot(),
+          sessionsRoot: sessionRoot ?? defaultSessionRoot(),
         );
         return directCliNetworkPresence(
           store: store,
@@ -112,7 +126,9 @@ Future<CliNetworkPresence?> _restoreNetworkPresence({
   }
 }
 
-String _networkRelayBaseUrl() {
+/// Internal: shared across the fah facade files.
+@internal
+String networkRelayBaseUrl() {
   final value = Platform.environment['FA_NETWORK_BASE_URL']?.trim();
   return value == null || value.isEmpty ? networkRelayProductionUrl : value;
 }
