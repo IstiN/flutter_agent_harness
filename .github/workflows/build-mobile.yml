@@ -268,7 +268,7 @@ jobs:
       - name: Setup Ruby
         # ubuntu-24.04 runner images ship no Ruby — `bundle: command not
         # found` exit 127 (issue #353). Same setup as store-metadata.yml.
-        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.328.0 (branch head; v1 moves)
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.328.0 (branch head; v1 moves)
         with:
           ruby-version: '3.2'
 
@@ -380,7 +380,7 @@ jobs:
       - name: Setup Ruby
         # ubuntu-24.04 runner images ship no Ruby — `bundle: command not
         # found` exit 127 (issue #353). Same setup as store-metadata.yml.
-        uses: ruby/setup-ruby@be3c7df29b3349ec6bcfc6b4792f1cf9f5237d18 # v1.328.0 (branch head; v1 moves)
+        uses: ruby/setup-ruby@145243922b4465b78e04dd66294782c7de45901f # v1.328.0 (branch head; v1 moves)
         with:
           ruby-version: '3.2'
 
