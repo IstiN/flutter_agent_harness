@@ -149,29 +149,38 @@ final class ChannelState {
     if (observe == null || !_isDmReceipt(receipt)) return;
     final ownId = receipt.replyTo;
     if (ownId == null) return;
-    ChannelMessage? own;
-    for (final message in messages) {
-      if (message.isOwn && message.envelopeId == ownId) {
-        own = message;
-        break;
-      }
-    }
-    final row = own;
+    final row = _ownDmRowFor(ownId);
     if (row == null) return; // no outbound row to project onto
-    final correlated = row.sessionId == receipt.sessionId;
-    var status = 'queued';
+    final status = _dmReceiptStatusFor(row);
+    observe(
+      row,
+      status,
+      receipt,
+      correlated: row.sessionId == receipt.sessionId,
+    );
+  }
+
+  /// The outbound DM row a receipt projects onto, by envelope id.
+  ChannelMessage? _ownDmRowFor(String ownId) {
+    for (final message in messages) {
+      if (message.isOwn && message.envelopeId == ownId) return message;
+    }
+    return null;
+  }
+
+  /// Monotonic receipt status for [row]: `accepted` once any correlated
+  /// receipt accepted it, otherwise `queued` (a retried `queued` receipt
+  /// never regresses an already accepted row).
+  String _dmReceiptStatusFor(ChannelMessage row) {
     for (final message in messages) {
       if (!_isDmReceipt(message) ||
-          message.replyTo != ownId ||
+          message.replyTo != row.envelopeId ||
           message.sessionId != row.sessionId) {
         continue;
       }
-      if (message.text == deviceDmAcceptedReceipt) {
-        status = 'accepted';
-        break;
-      }
+      if (message.text == deviceDmAcceptedReceipt) return 'accepted';
     }
-    observe(row, status, receipt, correlated: correlated);
+    return 'queued';
   }
 
   /// Correlates a delivery receipt and returns null when it duplicates the
