@@ -150,7 +150,13 @@ coverage:
 # pinned OFF explicitly below so the invariant survives future defaults).
 gates:
   # Issue #1234: whole-tree ≤2800-line guard (was scripts/ci_fast_gate.sh
-  # stage_size + the ci.yml shell guard). agent_service.dart and
+  # stage_size + the ci.yml shell guard). #2546 (W5-8): the aggregate loc
+  # lens is ON — all six former part-group families (agent_service,
+  # wide_layout_shell, settings, onboarding_screen, sandbox_builtins,
+  # wasm_shell) are fully partless after the partless transition
+  # (docs/agents/partless-transition/), so the lens passes with zero
+  # part groups and there is NO baseline file for this config (owner
+  # decision): a future part group fails the run immediately. agent_service.dart and
   # wasm_shell.dart sit under 2800 today; the app_localizations*.dart
   # pattern covers ALL gen-l10n output (base + every locale variant —
   # en/ru today, future locales automatically): generated files no human
@@ -158,6 +164,7 @@ gates:
   loc:
     enabled: true
     max_lines: 2800
+    is_aggregate_parts: true
     exclude:
       - 'lib/l10n/app_localizations*.dart'
   test_coverage: {enabled: false} # own ≥80% coverage-gate job
