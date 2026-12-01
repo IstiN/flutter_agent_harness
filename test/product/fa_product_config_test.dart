@@ -24,6 +24,23 @@ void main() {
     });
   });
 
+  group('onDeviceModelsEnabled (gh-2556)', () {
+    test('stock Fa keeps on-device models visible', () {
+      expect(FaProductConfig.stock.onDeviceModelsEnabled, isTrue);
+    });
+
+    test('a branded profile hides them unless the flag is present', () {
+      final withoutFlag = FaProductConfig.fromJson(_valid());
+      expect(withoutFlag.isStock, isFalse);
+      expect(withoutFlag.onDeviceModelsEnabled, isFalse);
+
+      final withFlag = FaProductConfig.fromJson(
+        _valid(featureFlags: const ['cloudSync', 'onDeviceModels']),
+      );
+      expect(withFlag.onDeviceModelsEnabled, isTrue);
+    });
+  });
+
   group('external profile validation', () {
     test(
       'parses brand, endpoint, legal and flag metadata without credentials',

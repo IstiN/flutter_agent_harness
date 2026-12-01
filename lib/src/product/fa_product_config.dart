@@ -169,6 +169,14 @@ final class FaProductConfig {
   /// Whether [themePicker] locks the Theme page to the profile pack.
   bool get themePickerLocked => themePicker == 'profile-locked';
 
+  /// Whether on-device (WebLLM / transformers.js) models surface in the
+  /// product's model-selection UI (gh-2556): the provider pickers, the
+  /// on-device provider rows and the downloaded-models quick start. Stock
+  /// Fa keeps them (its long-standing behavior); a branded profile opts in
+  /// with the `onDeviceModels` feature flag — absent, they stay hidden.
+  bool get onDeviceModelsEnabled =>
+      _stock || featureFlags.contains('onDeviceModels');
+
   final bool _stock;
 
   bool get isStock => _stock;
