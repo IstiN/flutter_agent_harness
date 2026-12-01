@@ -71,12 +71,12 @@ extension ProviderCodeMieSso on AgentCli {
     // keeps the existing entry (same-account cookie refresh), a new name
     // creates a separate entry for a second account.
     final existing = registry != null
-        ? _entryForBaseUrl(registry, baseUrl)
+        ? entryForBaseUrl(registry, baseUrl)
         : null;
     final defaultName =
         existing?.name ?? registry?.deriveName(baseUrl) ?? 'codemie';
     final name = offerName && registry != null
-        ? (await _askConnectProviderName(defaultName, sameBaseUrl: baseUrl)) ??
+        ? (await askConnectProviderName(defaultName, sameBaseUrl: baseUrl)) ??
               defaultName
         : defaultName;
     final keyName = CustomProviderRegistry.keyNameFor(
@@ -84,7 +84,7 @@ extension ProviderCodeMieSso on AgentCli {
       providerName: name,
     );
     final spec = providerCatalog['openai']!;
-    await _storeProviderToken(spec, baseUrl, cookie, keyName: keyName);
+    await storeProviderToken(spec, baseUrl, cookie, keyName: keyName);
 
     // Guided project → model selection. It runs for a NEW account AND on a
     // re-login to the SAME entry (issue #1809 AC2 — the old sameAccount
@@ -119,7 +119,7 @@ extension ProviderCodeMieSso on AgentCli {
       _activeCustomName = name;
       io.writeln('saved provider $name (listed first in /provider)');
     }
-    await _switchCodeMieProvider(
+    await switchCodeMieProvider(
       spec,
       baseUrl,
       modelId,
@@ -170,7 +170,9 @@ extension ProviderCodeMieSso on AgentCli {
   /// adapter receives an empty apiKey (so it skips `authorization: Bearer`)
   /// while the model's `headers` carry `cookie: <full cookie string>`.
   /// [project] rides as the `x-codemie-project` header (issue #1809).
-  Future<void> _switchCodeMieProvider(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> switchCodeMieProvider(
     ProviderSpec spec,
     String baseUrl,
     String modelId,
@@ -216,7 +218,7 @@ extension ProviderCodeMieSso on AgentCli {
       provider: builtModel.provider,
       baseUrl: builtModel.baseUrl,
       reasoning: builtModel.reasoning,
-      input: _switchInputModalities(modelId),
+      input: switchInputModalities(modelId),
       cost: builtModel.cost,
       contextWindow: builtModel.contextWindow,
       maxTokens: builtModel.maxTokens,
@@ -244,7 +246,7 @@ extension ProviderCodeMieSso on AgentCli {
     io.writeln('  endpoint: $baseUrl');
     io.writeln('  key: SSO cookie (saved as $keyName)');
     io.writeln(modelLine);
-    _printRoleModelsNote();
+    printRoleModelsNote();
     await config.onProviderChanged?.call(_providerKind, _apiKey);
     unawaited(AgentCliTools(this).rebuildToolAvailability());
   }
@@ -299,7 +301,9 @@ extension ProviderCodeMieSso on AgentCli {
   /// The host-derived provider name for a CodeMie API base URL (the same
   /// candidate `CustomProviderRegistry.deriveName` builds, WITHOUT the
   /// dedupe suffix — re-login lookups need the plain name).
-  String _codeMieHostName(String baseUrl) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String codeMieHostName(String baseUrl) {
     final uri = Uri.tryParse(baseUrl);
     var host = uri?.host ?? baseUrl;
     if (host.isEmpty) return 'codemie';

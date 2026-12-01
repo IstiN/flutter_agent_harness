@@ -1,21 +1,41 @@
 // The gh-1788 G2/G5 request-build gate: the AgentCli STATE ADAPTER half of
 // the model-switch coherence check. The pure decision core lives in
 // `model_switch_coherence.dart` (a standalone library — hosts reuse it
-// without the CLI); this part file owns the CLI-side wiring only: reading
+// without the CLI); this library owns the CLI-side wiring only: reading
 // the live quadruple (wiring kind, keys, headers) out of the [AgentCli]
 // state and turning a refusal into the terminal-visible [ErrorEvent].
 // Kept out of provider_commands.dart to hold that file under the repo's
-// 2800-line size gate.
-part of 'agent_cli.dart';
+// 2800-line size gate. A facade library importing `agent_cli.dart`, so
+// the extension reaches the class's public/@internal surface with no
+// other change.
+library;
 
-extension on AgentCli {
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop.dart';
+import '../event_stream.dart';
+import '../exceptions.dart';
+import '../model.dart';
+import '../model_roles/model_roles.dart';
+import '../model_roles/provider_model_binding.dart';
+import '../providers/provider_common.dart' show ProviderStreamState;
+import '../types.dart';
+
+import 'agent_cli.dart';
+import 'custom_providers.dart';
+import 'model_switch_coherence.dart';
+
+/// The gh-1788 G2/G5 request-build gate wiring (naming only: an unnamed
+/// extension is library-private and cannot cross the partless boundary).
+extension AgentCliModelCoherence on AgentCli {
   /// [catalogStreamFunction] with the G2 gate wrapped around it (see its
   /// kdoc): the live model's quadruple is judged at call time, and a mixed
   /// triple surfaces the refusal as an [ErrorEvent] INSTEAD of the request
   /// (nothing leaves the process). The roles-chain and provider-queue paths
   /// never flow through here: they assemble model+key+stream from one
   /// [ModelRef] each, coherent by construction.
-  StreamFunction _gateCatalogStream(StreamFunction inner) {
+  @internal
+  StreamFunction gateCatalogStream(StreamFunction inner) {
     return (model, context, {cancelToken}) {
       final refusal = _requestBuildRefusal(model);
       if (refusal != null) {
@@ -57,7 +77,7 @@ extension on AgentCli {
           modelId: model.id,
           baseUrl: model.baseUrl,
           identityKind: null,
-          wiringKind: _providerKind,
+          wiringKind: providerKind,
           mismatch: (
             problem:
                 'model claims provider "${model.provider}" which does not '
@@ -88,14 +108,14 @@ extension on AgentCli {
     var activeFamilyResolvesSameKey = false;
     var foreignFamilyResolvesSameKey = false;
     if (!headerAuth &&
-        !_explicitToken &&
-        _apiKey.isNotEmpty &&
+        !explicitToken &&
+        apiKey.isNotEmpty &&
         bindingError == null) {
       final activeKey = providerKeyFor(spec, model.baseUrl);
-      activeFamilyResolvesSameKey = activeKey != null && activeKey == _apiKey;
+      activeFamilyResolvesSameKey = activeKey != null && activeKey == apiKey;
       if (!activeFamilyResolvesSameKey) {
         foreignFamilyResolvesSameKey = _foreignFamilyHoldsKey(
-          _apiKey,
+          apiKey,
           model.provider,
         );
       }
@@ -106,10 +126,10 @@ extension on AgentCli {
         modelId: model.id,
         baseUrl: model.baseUrl,
         identityKind: identityKind,
-        wiringKind: _providerKind,
+        wiringKind: providerKind,
         bindingError: bindingError,
-        wiringKeyPresent: _apiKey.isNotEmpty,
-        explicitToken: _explicitToken,
+        wiringKeyPresent: apiKey.isNotEmpty,
+        explicitToken: explicitToken,
         headerAuth: headerAuth,
         activeFamilyResolvesSameKey: activeFamilyResolvesSameKey,
         foreignFamilyResolvesSameKey: foreignFamilyResolvesSameKey,
@@ -134,7 +154,7 @@ extension on AgentCli {
       if (sameProviderIdentity(
         entry.name,
         activeProviderName,
-        _activeCustomName,
+        activeCustomName,
       )) {
         continue;
       }

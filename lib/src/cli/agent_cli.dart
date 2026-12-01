@@ -45,7 +45,6 @@ import 'stream_json.dart';
 import 'resumed_context_cache.dart';
 import 'key_event.dart';
 import 'key_status.dart';
-import 'model_presets.dart' show knownModelPresets;
 import '../probable_overflow.dart' show isProbableOverflowError;
 import 'sigint_action.dart';
 import '../agent/agent_loop.dart';
@@ -60,7 +59,6 @@ import '../agent/stuck_tool.dart';
 import '../agent/foreground_call_budget.dart';
 import '../providers/models_for_endpoint.dart';
 import '../providers/proxy_connector.dart';
-import '../providers/proxy_connector_io.dart';
 import '../agent/tool_registry.dart';
 import '../utils/list_equals.dart';
 import '../a2a/a2a_config.dart';
@@ -125,7 +123,6 @@ import '../mcp/mcp_config.dart';
 import '../mcp/mcp_manager.dart';
 import '../model.dart';
 import '../model_roles/model_roles.dart';
-import '../model_roles/provider_model_binding.dart';
 import '../session_deadline.dart';
 import 'tool_phase_labels.dart';
 import '../model_roles/vision_models.dart';
@@ -141,10 +138,9 @@ import '../providers/thinking.dart';
 import '../agent/image_registry.dart'
     show ImageRegistryConfig, imageRegistryConfig;
 import '../agent/image_drop_ux.dart';
-import '../event_stream.dart';
 import '../providers/provider_common.dart'
     show
-        ProviderStreamState,effectiveProviderConnectTimeout,effectiveProviderStreamIdleTimeout,providerConnectTimeout,providerPayloadRedactor,providerStreamIdleTimeout,providerTimeoutsOverride;
+        effectiveProviderConnectTimeout,effectiveProviderStreamIdleTimeout,providerConnectTimeout,providerPayloadRedactor,providerStreamIdleTimeout,providerTimeoutsOverride;
 import '../providers/transient_retry_stream.dart';
 import '../prompts/prompt_overrides.dart';
 import '../providers/aiin_auth.dart';
@@ -165,7 +161,6 @@ import '../config/config_service.dart';
 import 'cli_config.dart';
 import 'pi_mode.dart';
 import 'custom_providers.dart';
-import 'model_switch_coherence.dart';
 import 'provider_flow.dart';
 import '../session/session_storage.dart';
 import '../session/ledger_caps.dart';
@@ -234,7 +229,6 @@ import 'prompt_templates.dart';
 import 'provider_transfer_payload.dart';
 import '../providers/fahx_codec.dart';
 import 'slash_menu.dart';
-import 'model_picker_table.dart';
 import 'tui_helpers.dart';
 import 'tui_prompt.dart';
 import 'herdr_reporter.dart';
@@ -357,22 +351,40 @@ export 'agent_cli_viewer.dart'
 import 'session_commands.dart';
 export 'session_commands.dart' show AgentCliSessionCommands;
 
-part 'provider_flow_helpers.dart';
-part 'provider_commands.dart';
+// W4-6 providers-a: the former parts below are real libraries now.
+// Their `export`s keep the pre-change public API on the facade; the
+// imports make the promoted (@internal) members visible to the remaining
+// still-part sections.
+import 'provider_proxy_gate.dart';
+export 'provider_proxy_gate.dart' show ProviderProxyGate;
+import 'provider_keys.dart';
+export 'provider_keys.dart' show AgentCliProviderKeys;
+export 'provider_key_persist.dart'
+    show AgentCliKeyPersist, SetupKeyResult;
+export 'provider_model_coherence.dart' show AgentCliModelCoherence;
+import 'provider_flow_helpers.dart';
+export 'provider_flow_helpers.dart' show AgentCliFlowPrompts;
+import 'provider_models.dart';
+export 'provider_models.dart'
+    show
+        AgentCliModelPickers,
+        extractDefaultValue,
+        formatTokenPreset,
+        interactiveKeySet,
+        parseTokenPreset,
+        promptTextTui;
+import 'provider_commands.dart';
+export 'provider_commands.dart' show AgentCliProviderCommands;
+
 part 'provider_commands_chatgpt.dart';
 part 'provider_commands_copilot.dart';
 part 'provider_commands_openrouter.dart';
 part 'provider_codemie_sso.dart';
-part 'provider_proxy_gate.dart';
-part 'provider_key_persist.dart';
 part 'provider_export_command.dart';
 part 'chatgpt_import_command.dart';
 part 'agent_cli_compaction.dart';
-part 'provider_models.dart';
-part 'provider_model_coherence.dart';
 part 'codemie_provider_commands.dart';
 part 'aiin_provider_commands.dart';
-part 'provider_keys.dart';
 part 'agent_cli_mcp.dart';
 part 'agent_cli_config.dart';
 part 'settings_flow.dart';
@@ -1955,7 +1967,7 @@ class AgentCli {
   Map<String, int> _modelContextWindows = const {};
 
   /// Model ids the "endpoint reported no window" note already fired for
-  /// (see `_noteUndetectedContextWindow` in provider_models.dart) — once
+  /// (see `noteUndetectedContextWindow` in provider_models.dart) — once
   /// per id per process, never a per-refresh spam.
   final Set<String> _undetectedWindowNoteIds = <String>{};
 
@@ -1963,7 +1975,7 @@ class AgentCli {
   /// (same source as [_modelContextWindows]); drives automatic `maxTokens`
   /// correction so the conservative catalog floor stops truncating answers.
   Map<String, int> _modelMaxTokens = const {};
-  // Endpoint-reported input modalities (gh-2466; see _switchInputModalities).
+  // Endpoint-reported input modalities (gh-2466; see switchInputModalities).
   Map<String, List<String>> _modelInputModalities = const {};
 
   /// Whether a run is currently in flight. True from the moment a run is
@@ -2775,6 +2787,69 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Completer<String?>? get pendingPromptAnswer => _pendingPromptAnswer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set pendingPromptAnswer(Completer<String?>? value) =>
+      _pendingPromptAnswer = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Set<String> get dialCacheModels => _dialCacheModels;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, List<String>> get allProvidersModelCache => _allProvidersModelCache;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get allProvidersCacheRefreshed => _allProvidersCacheRefreshed;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set allProvidersCacheRefreshed(bool value) =>
+      _allProvidersCacheRefreshed = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void>? get modelCacheFuture => _modelCacheFuture;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modelCacheFuture(Future<void>? value) => _modelCacheFuture = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, String> get providerModelFetchReasons => _providerModelFetchReasons;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Set<String> get modelCacheFresh => _modelCacheFresh;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get modelCacheDiskLoaded => _modelCacheDiskLoaded;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modelCacheDiskLoaded(bool value) => _modelCacheDiskLoaded = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Set<String> get undetectedWindowNoteIds => _undetectedWindowNoteIds;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set dialCacheModels(Set<String> value) => _dialCacheModels = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Completer<String?>? get wizardPickerAnswer => _wizardPickerAnswer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set wizardPickerAnswer(Completer<String?>? value) =>
+      _wizardPickerAnswer = value;
 
   /// Internal: shared across the agent_cli facade files.
   @internal

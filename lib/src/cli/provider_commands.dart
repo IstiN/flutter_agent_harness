@@ -1,9 +1,31 @@
 /// The provider/key management section of [AgentCli]: the `/provider` and
 /// `/key` commands, the guided custom-provider flow glue, the TUI provider
 /// picker, and the key-status helpers. Split out of `agent_cli.dart` to
-/// keep that file under the repo's 2800-line size gate. Same library (a
-/// `part of`), so the extension sees the class's private members.
-part of 'agent_cli.dart';
+/// keep that file under the repo's 2800-line size gate. A facade library
+/// importing `agent_cli.dart`, so the extension reaches the class's
+/// public/@internal surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop.dart';
+import '../exceptions.dart';
+import '../model.dart';
+import '../model_roles/model_roles.dart';
+import '../providers/codemie_sso.dart';
+import '../providers/dial.dart';
+import '../providers/models_for_endpoint.dart';
+import '../secrets/secure_key_store.dart';
+
+import 'agent_cli.dart';
+import 'codemie_sso_server.dart';
+import 'custom_providers.dart';
+import 'openrouter_oauth_server.dart';
+import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
+import 'provider_flow.dart';
+import 'tui_repl.dart';
 
 /// Implementation members of [AgentCli] for provider and key management.
 /// Internal: shared across the agent_cli facade files.
@@ -12,7 +34,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// prefills and [editName] are set) without awaiting it: the REPL loop
   /// must keep reading lines so the flow's prompts can be answered
   /// (awaiting it here would deadlock the loop on the first question).
-  Future<void>? _startProviderFlow({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void>? startProviderFlow({
     String? initialType,
     String? initialBaseUrl,
     String? initialName,
@@ -20,8 +44,8 @@ extension AgentCliProviderCommands on AgentCli {
     String? editName,
     ({String label, Future<String?> Function() run})? reauth,
   }) {
-    if (_providerFlowActive) return null;
-    _providerFlowActive = true;
+    if (providerFlowActive) return null;
+    providerFlowActive = true;
     // The future is surfaced (line-mode fresh-install redraw chains on it)
     // while staying fire-and-forget for every slash-command caller: the
     // REPL loop must keep reading lines so the flow's prompts can be
@@ -32,10 +56,10 @@ extension AgentCliProviderCommands on AgentCli {
           CustomProviderFlowConfig(
             askLine: askLine,
             pickOption: pickOption,
-            fetchModels: _fetchModelsForFlow,
+            fetchModels: fetchModelsForFlow,
             applyResult: (setup) =>
-                _applyCustomProviderSetup(setup, editName: editName),
-            currentModelId: () => _agent.state.model.id,
+                applyCustomProviderSetup(setup, editName: editName),
+            currentModelId: () => agent.state.model.id,
             rolesActive: config.modelRolesResolver != null,
             deriveName: (baseUrl) =>
                 config.customProviders?.deriveName(baseUrl) ?? 'custom',
@@ -47,9 +71,9 @@ extension AgentCliProviderCommands on AgentCli {
             reauth: reauth,
           ),
         ).whenComplete(() {
-          _providerFlowActive = false;
+          providerFlowActive = false;
           // Leftover buffered lines are flow answers, not user prompts.
-          _promptLineBuffer.clear();
+          promptLineBuffer.clear();
         });
     unawaited(done);
     return done;
@@ -72,11 +96,13 @@ extension AgentCliProviderCommands on AgentCli {
   @internal
   Future<void>? maybeStartFreshInstallProviderFlow() {
     if (!config.freshInstallProviderFlow || !io.isInteractive) return null;
-    return _handleFreshInstallProviderChoice();
+    return handleFreshInstallProviderChoice();
   }
 
   /// The Edit/Delete picker for a custom provider entry.
-  Future<void> _providerEditOrDelete(CustomProviderEntry entry) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> providerEditOrDelete(CustomProviderEntry entry) async {
     io.writeln('provider ${entry.name} (${entry.baseUrl})');
     final choice = await pickOption('action', [
       ('edit', 'Edit provider', 'change base URL, name, key, or model'),
@@ -86,7 +112,7 @@ extension AgentCliProviderCommands on AgentCli {
     await _providerDeleteOrEdit(entry, choice);
   }
 
-  /// Dispatches the picked action of [_providerEditOrDelete]: delete runs
+  /// Dispatches the picked action of [providerEditOrDelete]: delete runs
   /// its confirmation flow; everything else opens the edit wizard.
   Future<void> _providerDeleteOrEdit(
     CustomProviderEntry entry,
@@ -107,12 +133,12 @@ extension AgentCliProviderCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void startProviderEditWizard(CustomProviderEntry? entry) {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     final spec = entry != null
         ? entry.spec
         : (resolveCliProviderSpec(model.provider) ??
               providerCatalog['openai']!);
-    _startProviderFlow(
+    startProviderFlow(
       initialType: entry?.apiType ?? spec.name,
       initialBaseUrl: entry?.baseUrl ?? model.baseUrl,
       initialName: entry?.name,
@@ -157,7 +183,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// (which stores + switches immediately) does not fit here.
   Future<String?> _mintOpenRouterOAuthKey() async {
     final exchangeFn =
-        config.openRouterOAuthExchangeFn ?? _defaultOpenRouterExchange;
+        config.openRouterOAuthExchangeFn ?? defaultOpenRouterExchange;
     final key = await runOpenRouterOAuthCliFlow(
       onStatus: io.writeln,
       exchangeFn: exchangeFn,
@@ -211,7 +237,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// per-slot ids appear in the result even if `/v1/models` returns an
   /// empty list (which it always does for chat-only endpoints when
   /// picking image/video/tts/asr models).
-  Future<List<String>> _fetchModelsForFlow(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<String>> fetchModelsForFlow(
     ProviderSpec spec,
     String baseUrl, {
     String? token,
@@ -219,7 +247,7 @@ extension AgentCliProviderCommands on AgentCli {
   }) async {
     final key = token ?? providerKeyFor(spec, baseUrl) ?? '';
     try {
-      final ids = await _fetchProviderModelIds(spec.name, baseUrl, key);
+      final ids = await fetchProviderModelIds(spec.name, baseUrl, key);
       if (mediaSlot == null) return ids;
       // For media slots the picker must show ONLY the media models —
       // the chat endpoint's `/v1/models` answer is noise (chat ids like
@@ -250,7 +278,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// included). Without this a DIAL/CodeMie pick dropped the user into
   /// manual model entry. [onCopilotReport] receives the Copilot fetch
   /// report (gh-1990) — the connect flow surfaces the empty-answer reason.
-  Future<List<String>> _fetchProviderModelIds(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<String>> fetchProviderModelIds(
     String providerName,
     String baseUrl,
     String key, {
@@ -265,14 +295,14 @@ extension AgentCliProviderCommands on AgentCli {
         // shared sameEndpoint rule, so a trailing-slash twin still
         // matches), and a setup-time fetch of ANOTHER endpoint stays
         // unscoped.
-        project: sameEndpoint(_agent.state.model.baseUrl, baseUrl)
-            ? _agent.state.model.codeMieProject
+        project: sameEndpoint(agent.state.model.baseUrl, baseUrl)
+            ? agent.state.model.codeMieProject
             : null,
         client: modelFetchClient(providerName),
       );
     }
     if (providerName == dialDispatchHint) {
-      return _fetchDialModelsAndFeatures(baseUrl, apiKey: key);
+      return fetchDialModelsAndFeatures(baseUrl, apiKey: key);
     }
     // Identity by kind, not a name literal (issue #772): the branch fires
     // for the catalog name AND the adapter kind.
@@ -286,7 +316,7 @@ extension AgentCliProviderCommands on AgentCli {
       return ids;
     }
     if (providerName == copilotDispatchHint) {
-      final (ids, report) = await _fetchCopilotModelsAndLimits(
+      final (ids, report) = await fetchCopilotModelsAndLimits(
         baseUrl,
         apiKey: key,
       );
@@ -295,7 +325,7 @@ extension AgentCliProviderCommands on AgentCli {
     }
     final override = config.modelsFetcher;
     if (override != null) return override(baseUrl, apiKey: key);
-    return _fetchOpenAiCompatibleModels(
+    return fetchOpenAiCompatibleModels(
       baseUrl,
       apiKey: key,
       client: modelFetchClient(providerName),
@@ -306,16 +336,18 @@ extension AgentCliProviderCommands on AgentCli {
   /// secure-store key under the entry's own key name), then switches the
   /// provider. In edit mode ([editName]) the entry keeps its name and
   /// its existing key when no new token was typed.
-  Future<void> _applyCustomProviderSetup(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> applyCustomProviderSetup(
     CustomProviderSetup setup, {
     String? editName,
   }) async {
     final registry = config.customProviders;
     final modelId = setup.modelId.isNotEmpty
         ? setup.modelId
-        : _agent.state.model.id;
+        : agent.state.model.id;
     final token = setup.token;
-    final persisted = await _persistSetupKey(setup, editName);
+    final persisted = await persistSetupKey(setup, editName);
     final keyName = persisted.keyName;
     // Edit mode keeps the existing entry's auth method (SSO/JWT routing
     // is the more precise signal than key format — set explicitly by the
@@ -333,7 +365,7 @@ extension AgentCliProviderCommands on AgentCli {
       existingEntry: existingEntry,
     );
     // The key for the switch: the freshly typed token, else the entry's
-    // stored key, else the env resolution inside _switchProvider.
+    // stored key, else the env resolution inside switchProvider.
     final stored0 = entry?.keyName;
     final switchToken =
         token ?? (stored0 != null ? config.secureKeys?.read(stored0) : null);
@@ -346,7 +378,7 @@ extension AgentCliProviderCommands on AgentCli {
     );
   }
 
-  /// The switch step of [_applyCustomProviderSetup]: CodeMie endpoints route
+  /// The switch step of [applyCustomProviderSetup]: CodeMie endpoints route
   /// through the cookie/JWT-specific helpers (the generic switch would send
   /// a cookie as `Authorization: Bearer`, which CodeMie rejects); everything
   /// else takes the regular switch.
@@ -360,7 +392,7 @@ extension AgentCliProviderCommands on AgentCli {
     final stored = entry?.keyName;
     final isCodeMie = setup.baseUrl.contains('/code-assistant-api/');
     if (!isCodeMie || switchToken == null) {
-      await _switchProvider(
+      await switchProvider(
         setup.spec,
         setup.baseUrl,
         modelId,
@@ -379,7 +411,7 @@ extension AgentCliProviderCommands on AgentCli {
     final looksJwt = isCodeMieJwtToken(switchToken);
     final asSso = authMethod == CustomProviderAuthMethod.sso || !looksJwt;
     if (asSso) {
-      await _switchCodeMieProvider(
+      await switchCodeMieProvider(
         setup.spec,
         setup.baseUrl,
         modelId,
@@ -393,7 +425,7 @@ extension AgentCliProviderCommands on AgentCli {
       );
       return;
     }
-    await _switchCodeMieJwtProvider(
+    await switchCodeMieJwtProvider(
       setup.spec,
       setup.baseUrl,
       modelId,
@@ -405,7 +437,7 @@ extension AgentCliProviderCommands on AgentCli {
     );
   }
 
-  /// The registry step of [_applyCustomProviderSetup]: writes (or renames
+  /// The registry step of [applyCustomProviderSetup]: writes (or renames
   /// on edit) the entry and returns it, or null without a registry.
   /// [keyNotPersisted] carries the gh-1679 degradation marker onto the
   /// recorded entry (a typed token that never reached the durable store),
@@ -468,9 +500,9 @@ extension AgentCliProviderCommands on AgentCli {
     final registry = config.customProviders;
     if (registry == null) return;
     registry.add(entry);
-    _activeCustomName = entry.name;
+    activeCustomName = entry.name;
     if (persist) {
-      await config.onProviderChanged?.call(_providerKind, _apiKey);
+      await config.onProviderChanged?.call(providerKind, apiKey);
     }
   }
 
@@ -479,7 +511,8 @@ extension AgentCliProviderCommands on AgentCli {
   /// (or a rename) gets a NAME-scoped one, so several accounts on the same
   /// endpoint keep separate keys instead of overwriting one host-scoped
   /// entry.
-  String _setupKeyName(CustomProviderSetup setup, String? editName) {
+  @internal
+  String setupKeyName(CustomProviderSetup setup, String? editName) {
     final keyName = _reusedSetupEntry(setup, editName)?.keyName;
     return keyName ??
         CustomProviderRegistry.keyNameFor(
@@ -503,16 +536,18 @@ extension AgentCliProviderCommands on AgentCli {
   /// (detected by the `/code-assistant-api(/|$)` URL marker — RULE-M,
   /// gh-2424: the regex also admits the `/v1`-less spelling
   /// `codeMieApiBase` normalizes to) are routed to
-  /// [_switchToSavedCodeMieProvider], which distinguishes SSO cookie auth from
+  /// [switchToSavedCodeMieProvider], which distinguishes SSO cookie auth from
   /// JWT Bearer auth; other entries use the regular provider switch.
-  Future<void> _switchToSavedProvider(CustomProviderEntry entry) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> switchToSavedProvider(CustomProviderEntry entry) async {
     if (isCodeMieBaseUrl(entry.baseUrl)) {
-      await _switchToSavedCodeMieProvider(entry);
+      await switchToSavedCodeMieProvider(entry);
       return;
     }
     final keyName = entry.keyName;
     final token = keyName != null ? config.secureKeys?.read(keyName) : null;
-    await _switchProvider(
+    await switchProvider(
       entry.spec,
       entry.baseUrl,
       entry.modelId,
@@ -529,7 +564,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> recordCustomModel(String modelId) async {
-    final active = _activeCustomName;
+    final active = activeCustomName;
     if (active != null) {
       config.customProviders?.updateModel(active, modelId);
     }
@@ -538,7 +573,7 @@ extension AgentCliProviderCommands on AgentCli {
     // catalog-provider `/model` switch (active == null) would save nothing
     // — the next start restored the last provider switch's model instead
     // of the one the user picked.
-    await config.onModelChanged?.call(_agent.state.model);
+    await config.onModelChanged?.call(agent.state.model);
   }
 
   /// The TUI provider picker (bare `/provider`): saved custom providers
@@ -560,7 +595,7 @@ extension AgentCliProviderCommands on AgentCli {
         description: 'openrouter, chatgpt, codemie, openai, ...',
       ),
     ];
-    _tuiController?.openPicker('provider', 'Providers', items);
+    tuiController?.openPicker('provider', 'Providers', items);
   }
 
   /// The picker's saved-custom-provider entries (registry order), each
@@ -578,7 +613,7 @@ extension AgentCliProviderCommands on AgentCli {
     label: entry.name,
     description:
         '${entry.baseUrl} · ${entry.modelId}'
-        '${entry.name == _activeCustomName ? ' (current)' : ''}',
+        '${entry.name == activeCustomName ? ' (current)' : ''}',
   );
 
   /// `/provider [name] [baseUrl] [token] | custom` — shows the active
@@ -614,7 +649,7 @@ extension AgentCliProviderCommands on AgentCli {
         : null;
     if (saved != null) {
       try {
-        await _switchToSavedProvider(saved);
+        await switchToSavedProvider(saved);
       } on Object catch (error) {
         io.writeln('provider switch failed: $error');
       }
@@ -639,16 +674,16 @@ extension AgentCliProviderCommands on AgentCli {
   /// export, import).
   /// Returns true when one handled it.
   bool _dispatchProviderSubcommand(List<String> args) {
-    if (_startAiinArg(args)) return true;
+    if (startAiinArg(args)) return true;
     if (_startCustomProviderArg(args)) return true;
-    if (_startOpenRouterArg(args)) return true;
-    if (_startChatGptOAuthArg(args)) return true;
-    if (_startCopilotArg(args)) return true;
-    if (_startCodeMieArg(args)) return true;
+    if (startOpenRouterArg(args)) return true;
+    if (startChatGptOAuthArg(args)) return true;
+    if (startCopilotArg(args)) return true;
+    if (startCodeMieArg(args)) return true;
     if (_startDialSetupArg(args)) return true;
     if (_startKimiArg(args)) return true;
-    if (_startProviderExportArg(args)) return true;
-    if (_startProviderImportArg(args)) return true;
+    if (startProviderExportArg(args)) return true;
+    if (startProviderImportArg(args)) return true;
     return false;
   }
 
@@ -663,7 +698,7 @@ extension AgentCliProviderCommands on AgentCli {
       io.writeln('usage: /provider dial setup');
       return true;
     }
-    unawaited(_startDialProviderSetup());
+    unawaited(startDialProviderSetup());
     return true;
   }
 
@@ -678,7 +713,7 @@ extension AgentCliProviderCommands on AgentCli {
       return true;
     }
     final baseUrl = args.length == 2 ? args[1] : null;
-    unawaited(_handleKimiCommand(baseUrl: baseUrl));
+    unawaited(handleKimiCommand(baseUrl: baseUrl));
     return true;
   }
 
@@ -691,7 +726,7 @@ extension AgentCliProviderCommands on AgentCli {
       io.writeln('usage: /provider custom');
       return true;
     }
-    _startProviderFlow();
+    startProviderFlow();
     return true;
   }
 
@@ -701,22 +736,24 @@ extension AgentCliProviderCommands on AgentCli {
   /// memory); the lookup is by base URL so a renamed entry is not
   /// duplicated. [name] is the display name chosen at connect time; without
   /// it the existing entry's name (else the endpoint host) is kept.
-  void _saveCatalogConnectEntry(ProviderSpec spec, {String? name}) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void saveCatalogConnectEntry(ProviderSpec spec, {String? name}) {
     final registry = config.customProviders;
     if (registry == null) return;
-    final existing = _entryForBaseUrl(registry, spec.defaultBaseUrl);
+    final existing = entryForBaseUrl(registry, spec.defaultBaseUrl);
     final entryName =
-        name ?? existing?.name ?? _codeMieHostName(spec.defaultBaseUrl);
+        name ?? existing?.name ?? codeMieHostName(spec.defaultBaseUrl);
     registry.add(
       CustomProviderEntry(
         name: entryName,
         apiType: spec.name,
         baseUrl: spec.defaultBaseUrl,
-        modelId: existing?.modelId ?? _agent.state.model.id,
+        modelId: existing?.modelId ?? agent.state.model.id,
         keyName: CustomProviderRegistry.keyNameFor(spec.defaultBaseUrl),
       ),
     );
-    _activeCustomName = entryName;
+    activeCustomName = entryName;
   }
 
   /// [providerStreamFunction] with the CLI's session id and — for the
@@ -736,7 +773,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// gate (fail-open, PR #1927 round-2 review).
   ///
   /// G2 (gh-178): the result is wrapped in the request-build gate — see
-  /// [_gateCatalogStream] in `provider_model_coherence.dart`.
+  /// [gateCatalogStream] in `provider_model_coherence.dart`.
   @internal
   StreamFunction catalogStreamFunction(
     String kind,
@@ -748,7 +785,7 @@ extension AgentCliProviderCommands on AgentCli {
         providerStreamFunction(
           kind,
           key,
-          sessionId: () => _session?.cachedId,
+          sessionId: () => session?.cachedId,
           dialApiVersion: kind == dialDispatchHint
               ? config.envVarValue?.call('DIAL_API_VERSION')
               : null,
@@ -756,25 +793,27 @@ extension AgentCliProviderCommands on AgentCli {
               ? _dialCacheFlag
               : null,
           onChatGptCredentialsRefreshed: kind == 'chatgpt-codex'
-              ? _persistChatGptCredentials
+              ? persistChatGptCredentials
               : null,
           httpClient: proxiedProviderClient(providerName),
         );
-    return _gateCatalogStream(inner);
+    return gateCatalogStream(inner);
   }
 
   /// The active model's manual-cache support for the dial adapter: true /
   /// false when the models fetch reported the flag, null while unknown.
   bool? get _dialCacheFlag {
-    if (_dialCacheModels.isEmpty) return null;
-    return _dialCacheModels.contains(_agent.state.model.id);
+    if (dialCacheModels.isEmpty) return null;
+    return dialCacheModels.contains(agent.state.model.id);
   }
 
   /// The shared refusal wording for a provider id no enabled catalog entry
   /// names (issue #772): the enabled names, plus the kinds that add
   /// information (`chatgpt-codex`), so a kind-shaped typo is discoverable.
   /// One constant for the `/provider` and `/model` refusals.
-  String _unknownProviderMessage(String id) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String unknownProviderMessage(String id) {
     final kinds = [
       for (final name in enabledProviderNames())
         if (canonicalProviderKind(name) != name) canonicalProviderKind(name),
@@ -794,13 +833,13 @@ extension AgentCliProviderCommands on AgentCli {
     // still gates it (as the old catalogProvider lookup did).
     final spec = resolveCliProviderSpec(args[0], honorBuildFilter: true);
     if (spec == null) {
-      io.writeln(_unknownProviderMessage(args[0]));
+      io.writeln(unknownProviderMessage(args[0]));
       return;
     }
-    _activeCustomName = null;
+    activeCustomName = null;
     final baseUrl = args.length > 1 ? args[1] : spec.defaultBaseUrl;
     final token = args.length > 2 ? args[2] : null;
-    await _switchProvider(spec, baseUrl, _agent.state.model.id, token: token);
+    await switchProvider(spec, baseUrl, agent.state.model.id, token: token);
   }
 
   /// The `preset:dial` guided setup: base URL (Enter applies the EPAM
@@ -813,18 +852,20 @@ extension AgentCliProviderCommands on AgentCli {
   /// environment) → deployment picked from `{baseUrl}/openai/models` (or
   /// typed manually). Switches to the dial provider with Api-Key auth; the
   /// key persists in the secure store under the endpoint-scoped name.
-  Future<void> _startDialProviderSetup() async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> startDialProviderSetup() async {
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await _runDialProviderSetup();
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
-  /// The dial setup steps (see [_startDialProviderSetup] for the contract).
+  /// The dial setup steps (see [startDialProviderSetup] for the contract).
   /// Every `null` answer cancels the flow.
   Future<void> _runDialProviderSetup() async {
     final spec = providerCatalog['dial']!;
@@ -837,7 +878,7 @@ extension AgentCliProviderCommands on AgentCli {
     final name = await _dialAskName(baseUrl);
     if (name == null) return io.writeln('dial setup cancelled');
     final keyName = _dialSaveRegistryEntry(baseUrl, key, deployment, name);
-    await _switchProvider(
+    await switchProvider(
       spec,
       baseUrl,
       deployment,
@@ -849,7 +890,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// The provider-name step: typed value, else the endpoint host (the
   /// `/provider` picker label); null cancels. Kept unique vs other entries.
   Future<String?> _dialAskName(String baseUrl) =>
-      _askConnectProviderName(_codeMieHostName(baseUrl), sameBaseUrl: baseUrl);
+      askConnectProviderName(codeMieHostName(baseUrl), sameBaseUrl: baseUrl);
 
   /// The provider-name step shared by every add/connect flow that saves a
   /// registry entry (dial, kimi, OAuth/SSO connects): the typed value, else
@@ -861,7 +902,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// renews is its own clash — the plan isn't known at name time). Null
   /// only on cancel (Ctrl-C) — flows whose credentials are already minted
   /// (OAuth/SSO) substitute [fallback] instead of aborting.
-  Future<String?> _askConnectProviderName(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> askConnectProviderName(
     String fallback, {
     String? sameBaseUrl,
     bool Function(CustomProviderEntry entry)? allowClash,
@@ -874,7 +917,7 @@ extension AgentCliProviderCommands on AgentCli {
         '"$name" is a built-in provider name — /provider $name routes to it, '
         'pick another name',
       );
-      return _askConnectProviderName(
+      return askConnectProviderName(
         fallback,
         sameBaseUrl: sameBaseUrl,
         allowClash: allowClash,
@@ -885,7 +928,7 @@ extension AgentCliProviderCommands on AgentCli {
         '"$name" is not a usable provider name — use letters, digits, '
         'and . _ + - @ :',
       );
-      return _askConnectProviderName(
+      return askConnectProviderName(
         fallback,
         sameBaseUrl: sameBaseUrl,
         allowClash: allowClash,
@@ -896,7 +939,7 @@ extension AgentCliProviderCommands on AgentCli {
         clash.baseUrl != sameBaseUrl &&
         !(allowClash != null && allowClash(clash))) {
       io.writeln('name "$name" is already used by ${clash.baseUrl} — retry');
-      return _askConnectProviderName(
+      return askConnectProviderName(
         fallback,
         sameBaseUrl: sameBaseUrl,
         allowClash: allowClash,
@@ -908,7 +951,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// The first registry entry serving [baseUrl], or null. Base-URL lookups
   /// survive renames — a derived-name lookup would treat a renamed entry as
   /// absent and duplicate it on re-connect.
-  CustomProviderEntry? _entryForBaseUrl(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  CustomProviderEntry? entryForBaseUrl(
     CustomProviderRegistry registry,
     String baseUrl,
   ) {
@@ -936,7 +981,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// endpoint is the flow's own default base URL. An entry matching
   /// neither is a different domain despite the name: no match, and the
   /// flow mints a fresh record instead.
-  CustomProviderEntry? _entryForCanonicalName(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  CustomProviderEntry? entryForCanonicalName(
     CustomProviderRegistry registry,
     String name, {
     required String apiType,
@@ -1018,7 +1065,7 @@ extension AgentCliProviderCommands on AgentCli {
     // The host-derived name (no dedupe suffix) keeps the endpoint-scoped
     // key slot; a custom name scopes it so two orgs on one host keep
     // separate keys.
-    final derived = name == _codeMieHostName(baseUrl);
+    final derived = name == codeMieHostName(baseUrl);
     final keyName = key.isEmpty
         ? null
         : CustomProviderRegistry.keyNameFor(
@@ -1035,7 +1082,7 @@ extension AgentCliProviderCommands on AgentCli {
           keyName: keyName,
         ),
       );
-      _activeCustomName = name;
+      activeCustomName = name;
       io.writeln('saved provider $name (listed in /provider)');
     }
     return keyName;
@@ -1060,7 +1107,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// [tokenKeyName] (default: the spec's primary env name), never to the
   /// config file. Without [token] the key resolves from the provider's
   /// catalog env names.
-  Future<void> _switchProvider(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> switchProvider(
     ProviderSpec spec,
     String baseUrl,
     String modelId, {
@@ -1074,8 +1123,8 @@ extension AgentCliProviderCommands on AgentCli {
       // The switch WRITES the pin: entry.name for a saved-custom switch,
       // null for a catalog switch. Session records below carry the pin
       // this switch establishes (gh-1000 AC1).
-      _activeCustomName = customName;
-      final modelLine = modelId == _agent.state.model.id
+      activeCustomName = customName;
+      final modelLine = modelId == agent.state.model.id
           ? '  model unchanged: $modelId — use /model to change'
           : '  model: $modelId';
       final rolesResolver = config.modelRolesResolver;
@@ -1093,7 +1142,7 @@ extension AgentCliProviderCommands on AgentCli {
             ? (preservedName ?? CustomProviderRegistry.keyNameFor(baseUrl))
             : preservedName;
         if (token != null) {
-          await _storeProviderToken(
+          await storeProviderToken(
             spec,
             baseUrl,
             token,
@@ -1104,15 +1153,15 @@ extension AgentCliProviderCommands on AgentCli {
           // No fresh token: seed the resolver with the entry key name's
           // env ring (FA_KEY_COPILOT_<NAME> + _2, …) so the pinned chain
           // resolves (and rotates) without a secure store.
-          _seedEnvKeyStack(rolesResolver, pinnedKeyName);
+          seedEnvKeyStack(rolesResolver, pinnedKeyName);
         }
         // Keep the session key field pointing at THIS endpoint's key (the
         // non-roles branch below does the same): a roles-mode `/model`
-        // switch re-seeds the pinned chain from `_apiKey` as "the session's
+        // switch re-seeds the pinned chain from `apiKey` as "the session's
         // live key material", so the stale startup key (resolved for a
         // different profile's endpoint) would otherwise clobber this
         // switch's key on the next model pick.
-        _apiKey = token ?? providerKeyFor(spec, baseUrl) ?? '';
+        apiKey = token ?? providerKeyFor(spec, baseUrl) ?? '';
         try {
           rolesResolver.setDefaultChain([
             ModelRef(
@@ -1127,19 +1176,19 @@ extension AgentCliProviderCommands on AgentCli {
               project: project,
             ),
           ]);
-          rolesResolver.applyToAgent(_agent);
+          rolesResolver.applyToAgent(agent);
         } on ConfigException catch (error) {
           io.writeln('cannot switch provider: ${error.message}');
           return;
         }
-        _streamFunction = _agent.streamFunction;
+        streamFunction = agent.streamFunction;
         // The cached model list belongs to the previous provider/endpoint.
-        _modelCache = const [];
-        _modelContextWindows = const {};
-        _modelMaxTokens = const {};
-        _modelInputModalities = const {};
-        _lastModelList = null;
-        await _session?.appendModelChange(
+        modelCache = const [];
+        modelContextWindows = const {};
+        modelMaxTokens = const {};
+        modelInputModalities = const {};
+        lastModelList = null;
+        await session?.appendModelChange(
           provider: spec.name,
           modelId: modelId,
           // A LIVE switch records the pin too: the session's own last
@@ -1154,36 +1203,36 @@ extension AgentCliProviderCommands on AgentCli {
         );
         io.writeln('switched provider to ${spec.name} (endpoint: $baseUrl)');
         io.writeln(modelLine);
-        _printRoleModelsNote();
-        await config.onModelChanged?.call(_agent.state.model);
+        printRoleModelsNote();
+        await config.onModelChanged?.call(agent.state.model);
         return;
       }
       final key = token ?? providerKeyFor(spec, baseUrl) ?? '';
-      _providerKind = spec.kind;
-      _apiKey = key;
-      _explicitToken = token != null;
-      _streamFunction = catalogStreamFunction(
+      providerKind = spec.kind;
+      apiKey = key;
+      explicitToken = token != null;
+      streamFunction = catalogStreamFunction(
         spec.kind,
         key,
         providerName: customName ?? spec.name,
       );
-      _agent.streamFunction = _streamFunction;
+      agent.streamFunction = streamFunction;
       // The cached model list belongs to the previous provider/endpoint —
       // clear BEFORE the build so the rebuilt model's input modalities are
       // derived from THIS endpoint (the refresh below re-reports them; the
       // previous provider's verdict must never ride the switch, gh-2466
       // review: the modalities cache is cleared alongside its siblings).
-      _modelCache = const [];
-      _modelContextWindows = const {};
-      _modelMaxTokens = const {};
-      _modelInputModalities = const {};
-      _lastModelList = null;
+      modelCache = const [];
+      modelContextWindows = const {};
+      modelMaxTokens = const {};
+      modelInputModalities = const {};
+      lastModelList = null;
       final builtModel = buildCatalogModel(
         spec.name,
         modelId,
         baseUrl: baseUrl,
       );
-      _agent.state.model = Model(
+      agent.state.model = Model(
         id: builtModel.id,
         name: builtModel.name,
         api: builtModel.api,
@@ -1192,7 +1241,7 @@ extension AgentCliProviderCommands on AgentCli {
         reasoning: builtModel.reasoning,
         // The catalog default claims ['text', 'image'] for every model of the
         // provider — the shared heuristic is more accurate per id.
-        input: _switchInputModalities(modelId),
+        input: switchInputModalities(modelId),
         cost: builtModel.cost,
         contextWindow: builtModel.contextWindow,
         maxTokens: builtModel.maxTokens,
@@ -1205,7 +1254,7 @@ extension AgentCliProviderCommands on AgentCli {
         maxImages: builtModel.maxImages,
       );
       unawaited(refreshModelCache());
-      await _session?.appendModelChange(
+      await session?.appendModelChange(
         provider: spec.name,
         modelId: modelId,
         // A LIVE switch records the pin this switch establishes (gh-1000
@@ -1214,9 +1263,9 @@ extension AgentCliProviderCommands on AgentCli {
         baseUrl: baseUrl,
         customProvider: customName,
       );
-      var keyLine = _providerKeyLine(spec, baseUrl, explicit: token != null);
+      var keyLine = providerKeyLine(spec, baseUrl, explicit: token != null);
       if (token != null) {
-        final savedTo = await _storeProviderToken(
+        final savedTo = await storeProviderToken(
           spec,
           baseUrl,
           token,
@@ -1234,8 +1283,8 @@ extension AgentCliProviderCommands on AgentCli {
       io.writeln('  endpoint: $baseUrl');
       io.writeln('  $keyLine');
       io.writeln(modelLine);
-      _printRoleModelsNote();
-      await config.onProviderChanged?.call(_providerKind, _apiKey);
+      printRoleModelsNote();
+      await config.onProviderChanged?.call(providerKind, apiKey);
       unawaited(AgentCliTools(this).rebuildToolAvailability());
     } on ConfigException catch (error) {
       io.writeln('cannot switch provider: ${error.message}');
@@ -1304,8 +1353,8 @@ extension AgentCliProviderCommands on AgentCli {
       return;
     }
     final name = args.length == 2 ? args[1] : null;
-    final tui = _tuiController;
-    if (_useTui && tui != null) {
+    final tui = tuiController;
+    if (useTui && tui != null) {
       await _handleKeySetInteractive(tui: tui, name: name);
       return;
     }
@@ -1357,7 +1406,7 @@ extension AgentCliProviderCommands on AgentCli {
         'set $name in the environment instead',
       );
     }
-    _providerFlowActive = true;
+    providerFlowActive = true;
     unawaited(_promptAndSaveKey(keys, name));
   }
 
@@ -1380,8 +1429,8 @@ extension AgentCliProviderCommands on AgentCli {
       io.writeln('saved $name to ${keys.label}');
       _applySavedKeyToActiveProvider(name, value);
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -1421,22 +1470,22 @@ extension AgentCliProviderCommands on AgentCli {
   /// immediately when it serves the active provider (roles mode applies it
   /// on the next start).
   void _applySavedKeyToActiveProvider(String name, String value) {
-    // _providerKind is the adapter KIND (`chatgpt-codex`) — the seam
+    // providerKind is the adapter KIND (`chatgpt-codex`) — the seam
     // resolves both identifiers (issue #772).
-    final spec = resolveCliProviderSpec(_providerKind);
+    final spec = resolveCliProviderSpec(providerKind);
     if (config.modelRolesResolver != null) {
       io.writeln('  takes effect on the next start (roles mode)');
     } else if (spec != null && spec.apiKeyEnvNames.contains(name)) {
-      _apiKey = value;
-      _explicitToken = false;
-      _streamFunction = catalogStreamFunction(
+      apiKey = value;
+      explicitToken = false;
+      streamFunction = catalogStreamFunction(
         spec.kind,
         value,
         // The ACTIVE identity binds the gate: the custom entry when one
         // is pinned, else the catalog spec.
-        providerName: _activeCustomName ?? spec.name,
+        providerName: activeCustomName ?? spec.name,
       );
-      _agent.streamFunction = _streamFunction;
+      agent.streamFunction = streamFunction;
       io.writeln('  active provider key updated');
     }
   }
@@ -1487,7 +1536,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// Bare `/provider` in line mode: the active provider/endpoint/key status
   /// plus saved custom providers and the catalog with default endpoints.
   void _printProviderStatus() {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     io.writeln('provider: ${model.provider} (${model.api})');
     io.writeln('  endpoint: ${model.baseUrl}');
     final keyStatus = keyStatusView.keyStatusLine(model);
@@ -1511,7 +1560,7 @@ extension AgentCliProviderCommands on AgentCli {
     if (registry == null || registry.entries.isEmpty) return;
     io.writeln('saved providers:');
     for (final entry in registry.entries) {
-      final current = entry.name == _activeCustomName ? ' (current)' : '';
+      final current = entry.name == activeCustomName ? ' (current)' : '';
       io.writeln(
         '  ${entry.name} — ${entry.baseUrl} · ${entry.modelId}$current',
       );
@@ -1539,7 +1588,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// host-scoped store key → registry-entry name-scoped key → legacy
   /// env-name store key (documented order).
   String? _defaultEndpointKey(ProviderSpec spec, String baseUrl) {
-    final env = _envKeyEntry(spec);
+    final env = envKeyEntry(spec);
     if (env != null) return env.$2;
     final keys = config.secureKeys;
     if (keys == null) return null;
@@ -1549,7 +1598,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// The first catalog env name holding a genuine environment value (one
   /// that differs from the store's entry, so it came from the actual
   /// environment) as a (name, value) pair, or null.
-  (String, String)? _envKeyEntry(ProviderSpec spec) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  (String, String)? envKeyEntry(ProviderSpec spec) {
     final read = config.envVarValue;
     final keys = config.secureKeys;
     for (final name in spec.apiKeyEnvNames) {
@@ -1608,7 +1659,7 @@ extension AgentCliProviderCommands on AgentCli {
   String? _customEndpointKey(String baseUrl) {
     final entryKey = keyStatusView.activeCustomKeyName();
     if (entryKey != null) {
-      final envStack = _envKeyStackFor(entryKey);
+      final envStack = envKeyStackFor(entryKey);
       if (envStack.isNotEmpty) return envStack.first.value;
       final keys = config.secureKeys;
       if (keys != null) {
@@ -1633,7 +1684,9 @@ extension AgentCliProviderCommands on AgentCli {
   /// "provided" for an explicit token — never the value), a keyless note
   /// for a custom endpoint (local servers may legitimately run without a
   /// key), or a warning when a hosted endpoint has no key.
-  String _providerKeyLine(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String providerKeyLine(
     ProviderSpec spec,
     String baseUrl, {
     required bool explicit,
@@ -1645,13 +1698,13 @@ extension AgentCliProviderCommands on AgentCli {
     return _customEndpointKeyLine(baseUrl);
   }
 
-  /// The default-endpoint branch of [_providerKeyLine]: env var name →
+  /// The default-endpoint branch of [providerKeyLine]: env var name →
   /// endpoint-scoped store entry → a registry entry's name-scoped slot →
   /// legacy env-name store entry, else a warning that the hosted endpoint
   /// has no key.
   String _defaultEndpointKeyLine(ProviderSpec spec, String baseUrl) {
     final keys = config.secureKeys;
-    final env = _envKeyEntry(spec);
+    final env = envKeyEntry(spec);
     if (env != null) return 'key: ${env.$1}';
     if (keys != null) {
       final scopedName = CustomProviderRegistry.keyNameFor(baseUrl);
@@ -1679,7 +1732,7 @@ extension AgentCliProviderCommands on AgentCli {
     return null;
   }
 
-  /// The custom-endpoint branch of [_providerKeyLine]: a custom endpoint
+  /// The custom-endpoint branch of [providerKeyLine]: a custom endpoint
   /// never shows the spec's env names as its key (see [providerKeyFor]) —
   /// only the endpoint-scoped store keys count; a keyless note otherwise
   /// (local servers may legitimately run without a key).

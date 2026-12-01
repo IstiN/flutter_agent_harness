@@ -1,25 +1,37 @@
 /// The gh-1679 secure-key persistence step of the custom-provider wizard:
-/// [_persistSetupKey] (the loud save-failure surface, parity with `/key
+/// [persistSetupKey] (the loud save-failure surface, parity with `/key
 /// set`) and [_offerDefaultKeychainRepair] (the explicit `[y/N]` macOS
 /// default-keychain repair offer). Split out of `provider_commands.dart`
-/// to keep that file under the repo's 2800-line size gate. Same library
-/// (a `part of`), so the extension sees the class's private members.
-part of 'agent_cli.dart';
+/// to keep that file under the repo's 2800-line size gate. A facade
+/// library importing `agent_cli.dart`, so the extension reaches the
+/// class's public/@internal surface with no other change.
+library;
 
-/// The result of [_persistSetupKey]: the secure-store key name the entry
+import 'package:meta/meta.dart';
+
+import '../env/execution_env.dart';
+import '../secrets/secure_key_store.dart';
+
+import 'agent_cli.dart';
+import 'provider_flow.dart';
+
+/// The result of [persistSetupKey]: the secure-store key name the entry
 /// should carry (null = keyless) and whether the typed token FAILED to
 /// reach the durable store (gh-1679 — the entry then carries the
 /// `keyNotPersisted` marker for the next boot's degradation note).
 typedef SetupKeyResult = ({String? keyName, bool keyNotPersisted});
 
 /// Implementation members of [AgentCli] for the wizard's key persistence.
-extension on AgentCli {
-  /// The key-name/persistence step of [_applyCustomProviderSetup]: returns
+/// (Naming only: an unnamed extension is library-private and cannot cross
+/// the partless boundary.)
+extension AgentCliKeyPersist on AgentCli {
+  /// The key-name/persistence step of [applyCustomProviderSetup]: returns
   /// the secure-store key name the entry should carry plus whether the key
   /// actually reached the durable store ([SetupKeyResult.keyNotPersisted]
   /// is true when a typed token degraded to session-only). Without a fresh
   /// token the edit keeps the entry's existing key name.
-  Future<SetupKeyResult> _persistSetupKey(
+  @internal
+  Future<SetupKeyResult> persistSetupKey(
     CustomProviderSetup setup,
     String? editName,
   ) async {
@@ -37,7 +49,7 @@ extension on AgentCli {
         keyNotPersisted: existing?.keyNotPersisted ?? false,
       );
     }
-    final keyName = _setupKeyName(setup, editName);
+    final keyName = setupKeyName(setup, editName);
     final keys = config.secureKeys;
     if (keys != null && keys.available) {
       if (await keys.save(keyName, token)) {

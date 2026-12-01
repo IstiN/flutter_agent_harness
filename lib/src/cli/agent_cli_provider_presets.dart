@@ -92,7 +92,7 @@ extension AgentCliProviderPresets on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> tuiPickAddProvider(String key) async {
-    if (key == _cubePickCustom) return _startProviderFlow();
+    if (key == _cubePickCustom) return startProviderFlow();
     if (!key.startsWith('preset:')) return;
     await addProviderHandlers[key.substring('preset:'.length)]?.call();
   }
@@ -105,7 +105,9 @@ extension AgentCliProviderPresets on AgentCli {
   /// type). Gate convention mirrors [_handleOpenRouterAuthMethodChoice]:
   /// hold [_providerFlowActive] across the pick, release before handing
   /// off — every sub-flow takes the gate itself.
-  Future<void> _handleFreshInstallProviderChoice() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleFreshInstallProviderChoice() async {
     if (_providerFlowActive) return;
     _providerFlowActive = true;
     try {
@@ -125,7 +127,7 @@ extension AgentCliProviderPresets on AgentCli {
       if (choice == null) {
         io.writeln('provider setup cancelled');
       } else if (choice == _cubePickCustom) {
-        await _startProviderFlow();
+        await startProviderFlow();
       } else {
         await addProviderHandlers[choice]?.call();
       }
@@ -151,7 +153,9 @@ extension AgentCliProviderPresets on AgentCli {
   ///   start.
   ///
   /// The preset picker and the typed `/provider kimi` both land here.
-  Future<void> _handleKimiCommand({String? baseUrl}) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleKimiCommand({String? baseUrl}) async {
     if (_providerFlowActive) return;
     _providerFlowActive = true;
     // True when the generic wizard took over (it manages the gate itself).
@@ -177,7 +181,7 @@ extension AgentCliProviderPresets on AgentCli {
     }
   }
 
-  /// The resolved-key branch of [_handleKimiCommand]: offer "use it / add a
+  /// The resolved-key branch of [handleKimiCommand]: offer "use it / add a
   /// second account"; the second hands off to the generic wizard.
   Future<_KimiOutcome> _kimiResolvedKeyChoice(
     ProviderSpec spec,
@@ -187,7 +191,7 @@ extension AgentCliProviderPresets on AgentCli {
       (
         'current',
         'Use the resolved key',
-        _providerKeyLine(spec, url, explicit: false),
+        providerKeyLine(spec, url, explicit: false),
       ),
       (
         'another',
@@ -202,7 +206,7 @@ extension AgentCliProviderPresets on AgentCli {
     if (choice == 'another') {
       // Hand off to the wizard: release the gate first, it takes its own.
       _providerFlowActive = false;
-      _startProviderFlow(
+      startProviderFlow(
         initialType: 'openai',
         initialBaseUrl: url,
         initialModelId: 'k3',
@@ -217,7 +221,7 @@ extension AgentCliProviderPresets on AgentCli {
       io.writeln('kimi setup cancelled');
       return _KimiOutcome.switched;
     }
-    await _switchProvider(spec, url, picked);
+    await switchProvider(spec, url, picked);
     return _KimiOutcome.switched;
   }
 
@@ -233,14 +237,14 @@ extension AgentCliProviderPresets on AgentCli {
     // The fetch authenticates with the typed key when present, else the
     // saved entry's own key resolution inside the fetch (empty = the
     // endpoint decides; failure falls back to manual entry).
-    final ids = await _fetchProviderModelIds(spec.name, url, key ?? '');
+    final ids = await fetchProviderModelIds(spec.name, url, key ?? '');
     if (ids.isNotEmpty) return _pickModelFromList(ids, title: 'Kimi model');
     final manual = await askLine('Kimi model id: ');
     final trimmed = manual?.trim() ?? '';
     return trimmed.isEmpty ? null : trimmed;
   }
 
-  /// The no-resolved-key branch of [_handleKimiCommand]: ask for a key
+  /// The no-resolved-key branch of [handleKimiCommand]: ask for a key
   /// (empty = keyless switch); a typed key becomes a NAMED entry.
   Future<_KimiOutcome> _kimiFreshKeyPath(
     ProviderSpec spec,
@@ -267,7 +271,7 @@ extension AgentCliProviderPresets on AgentCli {
     // A freshly typed key is a NEW account: save it as a named entry (the
     // provider-name step every add flow offers), so it lists in /provider
     // and a custom name keeps its key in a name-scoped store slot.
-    final name = await _askConnectProviderName(
+    final name = await askConnectProviderName(
       registry.deriveName(url),
       sameBaseUrl: url,
     );
@@ -280,7 +284,7 @@ extension AgentCliProviderPresets on AgentCli {
       io.writeln('kimi setup cancelled');
       return _KimiOutcome.switched;
     }
-    await _applyCustomProviderSetup(
+    await applyCustomProviderSetup(
       CustomProviderSetup(
         spec: spec,
         baseUrl: url,
@@ -293,7 +297,7 @@ extension AgentCliProviderPresets on AgentCli {
   }
 
   /// The keyless/registry-less half of [_kimiFreshKeyPath]: a resolved
-  /// env/store key stays an implicit resolution inside `_switchProvider`
+  /// env/store key stays an implicit resolution inside `switchProvider`
   /// (the "key: KIMI_API_KEY" line, no re-store); a keyless switch
   /// reports the missing key as before. Without a registry there is
   /// nothing to save an entry into — the plain catalog switch still
@@ -310,7 +314,7 @@ extension AgentCliProviderPresets on AgentCli {
       io.writeln('kimi setup cancelled');
       return _KimiOutcome.switched;
     }
-    await _switchProvider(spec, url, picked, token: typed);
+    await switchProvider(spec, url, picked, token: typed);
     return _KimiOutcome.switched;
   }
 
@@ -323,18 +327,18 @@ extension AgentCliProviderPresets on AgentCli {
     'chatgpt': () => _handleChatGptOAuthCommand(headless: false),
     'copilot': () => _handleCopilotConnectCommand(),
     'codemie': () => _handleCodeMieAuthMethodChoice(),
-    'dial': () => _startDialProviderSetup(),
-    'openai': () async => _startProviderFlow(initialType: 'openai'),
-    'anthropic': () async => _startProviderFlow(initialType: 'anthropic'),
-    'google': () async => _startProviderFlow(initialType: 'google'),
-    'kimi': _handleKimiCommand,
-    'zai': () async => _startProviderFlow(
+    'dial': () => startDialProviderSetup(),
+    'openai': () async => startProviderFlow(initialType: 'openai'),
+    'anthropic': () async => startProviderFlow(initialType: 'anthropic'),
+    'google': () async => startProviderFlow(initialType: 'google'),
+    'kimi': handleKimiCommand,
+    'zai': () async => startProviderFlow(
       initialType: 'openai',
       initialBaseUrl: 'https://api.z.ai/api/coding/paas/v4',
       initialName: 'z.ai',
       initialModelId: 'glm-4.5',
     ),
-    'minimax': () async => _startProviderFlow(
+    'minimax': () async => startProviderFlow(
       initialType: 'minimax',
       initialBaseUrl: 'https://api.minimax.io/v1',
       initialName: 'minimax',

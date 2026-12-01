@@ -1,8 +1,21 @@
 /// Shared REPL/TUI prompt helpers used by the provider/key setup flows.
 ///
-/// Kept in a separate `part` so [provider_commands.dart] stays under the
-/// repo's 2800-line file-size gate.
-part of 'agent_cli.dart';
+/// Kept in a separate library so [provider_commands.dart] stays under the
+/// repo's 2800-line file-size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import 'agent_cli.dart';
+import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
+import 'provider_flow.dart';
+import 'tui_prompt.dart';
+import 'tui_repl.dart';
+
 
 /// Internal: shared across the agent_cli facade files.
 extension AgentCliFlowPrompts on AgentCli {
@@ -11,8 +24,8 @@ extension AgentCliFlowPrompts on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<String?> askLine(String question, {bool secret = false}) async {
-    final tui = _tuiController;
-    if (_useTui && tui != null) {
+    final tui = tuiController;
+    if (useTui && tui != null) {
       return _askLineTui(tui, question, secret);
     }
     return promptLine(question);
@@ -47,16 +60,16 @@ extension AgentCliFlowPrompts on AgentCli {
   Future<String?> promptLine(String question) async {
     // Guided flows run sequentially (one command at a time); complete a
     // stray pending prompt defensively as cancelled.
-    final stray = _pendingPromptAnswer;
+    final stray = pendingPromptAnswer;
     if (stray != null && !stray.isCompleted) stray.complete(null);
     // Assign before writing/checking: the input gate routes lines to this
     // completer from here on, so an answer arriving mid-setup can no
     // longer fall between the buffer check and the assignment (deadlock).
     final pending = Completer<String?>();
-    _pendingPromptAnswer = pending;
+    pendingPromptAnswer = pending;
     io.write(question);
-    if (_promptLineBuffer.isNotEmpty) {
-      final buffered = _promptLineBuffer.removeAt(0);
+    if (promptLineBuffer.isNotEmpty) {
+      final buffered = promptLineBuffer.removeAt(0);
       // Piped lines are not echoed by the terminal; keep the transcript
       // readable like the interactively typed answers.
       io.writeln(buffered);
@@ -67,8 +80,8 @@ extension AgentCliFlowPrompts on AgentCli {
     });
     final line = await pending.future;
     await interruptSub.cancel();
-    if (identical(_pendingPromptAnswer, pending)) {
-      _pendingPromptAnswer = null;
+    if (identical(pendingPromptAnswer, pending)) {
+      pendingPromptAnswer = null;
     }
     // The answer replaced the prompt line; keep output tidy.
     if (line != null) io.writeln('');
@@ -85,8 +98,8 @@ extension AgentCliFlowPrompts on AgentCli {
     List<FlowOption> options, {
     String? initialKey,
   }) async {
-    final controller = _tuiController;
-    if (_useTui && controller != null) {
+    final controller = tuiController;
+    if (useTui && controller != null) {
       return _pickOptionTui(controller, title, options, initialKey: initialKey);
     }
     printFlowOptions(title, options, initialKey);
@@ -147,10 +160,10 @@ extension AgentCliFlowPrompts on AgentCli {
   /// Installs a fresh wizard-picker answer completer; a stray pending one is
   /// completed defensively as cancelled.
   Completer<String?> _replaceWizardPickerAnswer() {
-    final stray = _wizardPickerAnswer;
+    final stray = wizardPickerAnswer;
     if (stray?.isCompleted == false) stray!.complete(null);
     final pending = Completer<String?>();
-    _wizardPickerAnswer = pending;
+    wizardPickerAnswer = pending;
     return pending;
   }
 }

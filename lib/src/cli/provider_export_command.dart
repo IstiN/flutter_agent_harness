@@ -32,10 +32,15 @@ typedef _TransferKey = ({
   String value,
 });
 
-extension on AgentCli {
+/// The `/provider export`/`import` commands and CodeMie helpers (naming
+/// only: an unnamed extension is library-private and cannot cross the
+/// partless boundary).
+extension AgentCliProviderExport on AgentCli {
   /// The `/provider export ...` branch: usage + dispatch into the UC1/UC2
   /// flows. Returns true when the command targeted the export family.
-  bool _startProviderExportArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startProviderExportArg(List<String> args) {
     if (args.first != 'export') return false;
     final rest = args.sublist(1);
     if (rest.isNotEmpty &&
@@ -66,7 +71,9 @@ extension on AgentCli {
 
   /// The `/provider import [--force | <path>]` branch (UC2). Returns true
   /// when the command targeted the import.
-  bool _startProviderImportArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startProviderImportArg(List<String> args) {
     if (args.first != 'import') return false;
     final parsed = _splitTransferArgs(args.sublist(1));
     if (parsed.operands.length > 1 ||
@@ -156,7 +163,7 @@ extension on AgentCli {
   /// an explicit `jwt` keeps the plain-secret kind. A JWT-shaped resolved
   /// credential ([resolvedValue]) is the RULE-P shape tie-breaker: it
   /// rides the Bearer path exactly like an explicit `jwt` entry — the
-  /// same rule `_switchToSavedCodeMieProvider` and `_findCodeMieSsoEntry`
+  /// same rule `switchToSavedCodeMieProvider` and `_findCodeMieSsoEntry`
   /// apply. ChatGPT/Copilot are OAuth blobs, everything else is a plain
   /// api-key/JWT secret.
   ProviderTransferKeyKind _transferKeyKind(
@@ -679,7 +686,7 @@ extension on AgentCli {
     // survives. The pin/active state is NOT touched here.
     await config.onProviderChanged?.call(_providerKind, _apiKey);
     if (key != null) {
-      await _storeProviderToken(
+      await storeProviderToken(
         spec,
         entry.baseUrl,
         key.value,
@@ -695,7 +702,7 @@ extension on AgentCli {
     );
     await _offerImportedSwitch(
       label: entry.name,
-      switchFn: () => _switchToSavedProvider(entry),
+      switchFn: () => switchToSavedProvider(entry),
     );
   }
 
@@ -721,7 +728,7 @@ extension on AgentCli {
       final slot = baseUrl == spec.defaultBaseUrl
           ? spec.apiKeyEnvNames.first
           : key.name;
-      await _storeProviderToken(spec, baseUrl, key.value, keyName: slot);
+      await storeProviderToken(spec, baseUrl, key.value, keyName: slot);
     }
     io.writeln(
       'imported catalog provider ${spec.name} '
@@ -729,7 +736,7 @@ extension on AgentCli {
     );
     await _offerImportedSwitch(
       label: spec.name,
-      switchFn: () => _switchProvider(spec, baseUrl, bundle.modelId),
+      switchFn: () => switchProvider(spec, baseUrl, bundle.modelId),
     );
   }
 

@@ -1,7 +1,9 @@
 part of 'agent_cli.dart';
 
 extension ProviderOpenRouterAuth on AgentCli {
-  Future<OpenRouterOAuthKey> _defaultOpenRouterExchange({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<OpenRouterOAuthKey> defaultOpenRouterExchange({
     required String code,
     required String codeVerifier,
     String? label,
@@ -14,7 +16,9 @@ extension ProviderOpenRouterAuth on AgentCli {
   /// - `/provider openrouter <baseUrl> [token]` — API-key flow.
   ///
   /// Returns true when the command targeted OpenRouter.
-  bool _startOpenRouterArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startOpenRouterArg(List<String> args) {
     if (args.first != 'openrouter') return false;
 
     // Explicit OAuth subcommand.
@@ -82,7 +86,7 @@ extension ProviderOpenRouterAuth on AgentCli {
           // A catalog switch: the previously-active custom entry must stop
           // receiving `/model` memory updates.
           _activeCustomName = null;
-          await _switchProvider(
+          await switchProvider(
             spec!,
             spec.defaultBaseUrl,
             _agent.state.model.id,
@@ -116,7 +120,7 @@ extension ProviderOpenRouterAuth on AgentCli {
     }
     final registry = config.customProviders;
     final existing = registry != null
-        ? _entryForBaseUrl(registry, spec.defaultBaseUrl)
+        ? entryForBaseUrl(registry, spec.defaultBaseUrl)
         : null;
     if (registry == null || existing != null) {
       // No registry to hold an entry — or an entry already serves the
@@ -125,7 +129,7 @@ extension ProviderOpenRouterAuth on AgentCli {
       // `/model` memory continues on that entry when it exists; without
       // one this is a plain catalog switch (no entry to record into).
       _activeCustomName = existing?.name;
-      await _switchProvider(
+      await switchProvider(
         spec,
         spec.defaultBaseUrl,
         _agent.state.model.id,
@@ -133,7 +137,7 @@ extension ProviderOpenRouterAuth on AgentCli {
       );
       return;
     }
-    final name = await _askConnectProviderName(
+    final name = await askConnectProviderName(
       registry.deriveName(spec.defaultBaseUrl),
       sameBaseUrl: spec.defaultBaseUrl,
     );
@@ -141,7 +145,7 @@ extension ProviderOpenRouterAuth on AgentCli {
       io.writeln('OpenRouter setup cancelled');
       return;
     }
-    await _applyCustomProviderSetup(
+    await applyCustomProviderSetup(
       CustomProviderSetup(
         spec: spec,
         baseUrl: spec.defaultBaseUrl,
@@ -189,7 +193,7 @@ extension ProviderOpenRouterAuth on AgentCli {
     }
 
     final exchangeFn =
-        config.openRouterOAuthExchangeFn ?? _defaultOpenRouterExchange;
+        config.openRouterOAuthExchangeFn ?? defaultOpenRouterExchange;
 
     OpenRouterOAuthKey? key;
     if (headless) {
@@ -268,7 +272,7 @@ extension ProviderOpenRouterAuth on AgentCli {
   ) async {
     io.writeln('OpenRouter authorized');
     final keyName = CustomProviderRegistry.keyNameFor(spec.defaultBaseUrl);
-    await _storeProviderToken(
+    await storeProviderToken(
       spec,
       spec.defaultBaseUrl,
       key.key,
@@ -281,12 +285,12 @@ extension ProviderOpenRouterAuth on AgentCli {
     final registry = config.customProviders;
     String? name;
     if (registry != null) {
-      name = await _askConnectProviderName(
-        _codeMieHostName(spec.defaultBaseUrl),
+      name = await askConnectProviderName(
+        codeMieHostName(spec.defaultBaseUrl),
         sameBaseUrl: spec.defaultBaseUrl,
       );
     }
-    _saveCatalogConnectEntry(spec, name: name);
+    saveCatalogConnectEntry(spec, name: name);
     // already active (not just any openai-completions endpoint).
     final isOpenRouterActive =
         _activeCustomName == null &&
@@ -305,7 +309,7 @@ extension ProviderOpenRouterAuth on AgentCli {
       io.writeln('OpenRouter key updated for current session');
     } else {
       // Switch to OpenRouter so the key is immediately usable.
-      await _switchProvider(
+      await switchProvider(
         spec,
         spec.defaultBaseUrl,
         _agent.state.model.id,

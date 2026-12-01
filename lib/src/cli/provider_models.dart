@@ -2,8 +2,32 @@
 /// (provider rows first, the chosen provider's models after), the
 /// cross-provider model cache, and the `/model`-command switch paths.
 /// Split out of `provider_commands.dart` to keep that file under the
-/// repo's 2800-line size gate. Same library (a `part of`).
-part of 'agent_cli.dart';
+/// repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:meta/meta.dart';
+
+import '../compaction/context_window_registry.dart';
+import '../model.dart';
+import '../model_roles/model_roles.dart';
+import '../model_roles/vision_models.dart';
+import '../providers/codemie_sso.dart';
+import '../providers/dial.dart';
+import '../providers/models_for_endpoint.dart';
+import '../secrets/secure_key_store.dart';
+
+import 'agent_cli.dart';
+import 'custom_providers.dart';
+import 'model_picker_table.dart';
+import 'model_switch_coherence.dart';
+import 'tui_prompt.dart';
+import 'tui_repl.dart';
 
 /// Model-pick helpers split out of `provider_commands.dart` (file-size
 /// gate). Same library: the private extension members below are AgentCli's.
@@ -11,12 +35,12 @@ part of 'agent_cli.dart';
 extension AgentCliModelPickers on AgentCli {
   // ------------------------------------------------------------- models
 
-  // _allProvidersModelCache and _allProvidersCacheRefreshed are fields on
+  // allProvidersModelCache and allProvidersCacheRefreshed are fields on
   // AgentCli (agent_cli.dart line 608-610); this part file accesses them
   // directly because it's the same library.
 
   bool get _modelCacheNeedsRefresh =>
-      !_allProvidersCacheRefreshed && _modelCacheFuture == null;
+      !allProvidersCacheRefreshed && modelCacheFuture == null;
 
   /// The persisted cross-provider model cache (null when the host has no
   /// home directory — web, sandboxed tests). `{provider: {ids, fetchedAtMs}}`
@@ -28,17 +52,17 @@ extension AgentCliModelPickers on AgentCli {
 
   static const _modelCacheTtl = Duration(hours: 24);
 
-  /// Loads the persisted model cache into [_allProvidersModelCache]. Entries
+  /// Loads the persisted model cache into [allProvidersModelCache]. Entries
   /// younger than 24h are trusted for this session (no live refetch);
   /// stale entries still render instantly but revalidate in background.
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> loadPersistedModelCache() async {
-    if (_modelCacheDiskLoaded) return;
-    _modelCacheDiskLoaded = true;
+    if (modelCacheDiskLoaded) return;
+    modelCacheDiskLoaded = true;
     final path = _modelCacheDiskPath;
     if (path == null) return;
-    final text = (await _env.readTextFile(path)).valueOrNull;
+    final text = (await env.readTextFile(path)).valueOrNull;
     if (text == null || text.isEmpty) return;
     final Object? decoded;
     try {
@@ -63,11 +87,11 @@ extension AgentCliModelPickers on AgentCli {
         if (id is String && id.isNotEmpty) id,
     ];
     if (ids.isEmpty) return;
-    _allProvidersModelCache.putIfAbsent(provider, () => ids);
+    allProvidersModelCache.putIfAbsent(provider, () => ids);
     final fetchedAt = value['fetchedAtMs'];
     final fresh =
         fetchedAt is int && now - fetchedAt < _modelCacheTtl.inMilliseconds;
-    if (fresh) _modelCacheFresh.add(provider);
+    if (fresh) modelCacheFresh.add(provider);
   }
 
   /// Persists the cross-provider model cache for the next process.
@@ -76,11 +100,11 @@ extension AgentCliModelPickers on AgentCli {
     final path = _modelCacheDiskPath;
     if (path == null) return;
     try {
-      await _env.createDir('${config.homeDir}/.fah');
-      await _env.writeFile(
+      await env.createDir('${config.homeDir}/.fah');
+      await env.writeFile(
         path,
         jsonEncode({
-          for (final entry in _allProvidersModelCache.entries)
+          for (final entry in allProvidersModelCache.entries)
             entry.key: {
               'ids': entry.value,
               'fetchedAtMs': DateTime.now().millisecondsSinceEpoch,
@@ -125,7 +149,7 @@ extension AgentCliModelPickers on AgentCli {
           ? const [MenuItem(key: '', label: 'loading models...')]
           : const [];
     }
-    final current = _agent.state.model;
+    final current = agent.state.model;
     final rows = <ModelRowSpec>[
       for (var i = 0; i < entries.length; i++)
         ModelRowSpec(
@@ -163,9 +187,9 @@ extension AgentCliModelPickers on AgentCli {
   /// remote catalog, then the provider spec default; null when nothing
   /// resolves (renders `—`).
   int? _resolvedContextWindow(String provider, String modelId) {
-    final activeProvider = _agent.state.model.provider;
-    if (provider == activeProvider || provider == _activeCustomName) {
-      final reported = _modelContextWindows[modelId];
+    final activeProvider = agent.state.model.provider;
+    if (provider == activeProvider || provider == activeCustomName) {
+      final reported = modelContextWindows[modelId];
       if (reported != null) return reported;
     }
     final kind = _catalogKindForProviderName(provider);
@@ -212,8 +236,8 @@ extension AgentCliModelPickers on AgentCli {
   /// lands on the one provider that serves it.
   List<MenuItem> _providerMenuItems(List<String> providers, String filter) {
     final lower = filter.toLowerCase();
-    final currentProvider = _agent.state.model.provider;
-    final active = _activeCustomName;
+    final currentProvider = agent.state.model.provider;
+    final active = activeCustomName;
     // One current marker per auth domain (#706): the folded row matches
     // via the entry name OR the domain — twin spellings no longer mark
     // two rows current at once.
@@ -266,10 +290,10 @@ extension AgentCliModelPickers on AgentCli {
         if (canonicalProviderName(entry.$1) == id) entry,
     ];
     if (models.isEmpty) return;
-    _tuiController?.openPicker(
+    tuiController?.openPicker(
       'modelProvider',
       'Models — $name',
-      _modelTableMenuItems(models, _tuiController?.termWidth ?? 80),
+      _modelTableMenuItems(models, tuiController?.termWidth ?? 80),
     );
   }
 
@@ -335,8 +359,8 @@ extension AgentCliModelPickers on AgentCli {
     // case resolves no store slot yet and must keep switching).
     if (sameProviderIdentity(
       providerName,
-      _agent.state.model.provider,
-      _activeCustomName,
+      agent.state.model.provider,
+      activeCustomName,
     )) {
       return null;
     }
@@ -377,7 +401,7 @@ extension AgentCliModelPickers on AgentCli {
 
   /// Lands a cross-provider pick on an env-keyed CATALOG provider (no
   /// saved registry entry): switches to the provider's catalog endpoint
-  /// (the key resolves env-first inside [_switchProvider]) with the
+  /// (the key resolves env-first inside [switchProvider]) with the
   /// picked model id applied by that same switch. Returns false when
   /// [providerName] is not such a provider or the pick is already served
   /// (it is the active provider or a saved entry) — the caller then runs
@@ -390,12 +414,12 @@ extension AgentCliModelPickers on AgentCli {
   ) async {
     final spec = catalogProvider(providerName);
     if (spec == null) return false;
-    if (providerName == _agent.state.model.provider &&
-        _activeCustomName == null) {
+    if (providerName == agent.state.model.provider &&
+        activeCustomName == null) {
       return false;
     }
-    if (_activeCustomName == providerName) return false;
-    await _switchProvider(spec, spec.defaultBaseUrl, modelId);
+    if (activeCustomName == providerName) return false;
+    await switchProvider(spec, spec.defaultBaseUrl, modelId);
     return true;
   }
 
@@ -403,61 +427,61 @@ extension AgentCliModelPickers on AgentCli {
   /// [providerName]'s saved entry unless it is already the active one.
   Future<void> _maybeSwitchToSavedEntry(String providerName) async {
     final entry = config.customProviders?.find(providerName);
-    if (entry != null && entry.name != _activeCustomName) {
-      await _switchToSavedProvider(entry);
+    if (entry != null && entry.name != activeCustomName) {
+      await switchToSavedProvider(entry);
     }
   }
 
   /// Fetches model lists from ALL saved providers in the background and
-  /// populates [_allProvidersModelCache]. Also keeps the legacy
-  /// [_modelCache] (active provider only) in sync for context-window
+  /// populates [allProvidersModelCache]. Also keeps the legacy
+  /// [modelCache] (active provider only) in sync for context-window
   /// detection.
   Future<void> _refreshAllProvidersModelCache() async {
-    if (_modelCacheFuture != null) return;
+    if (modelCacheFuture != null) return;
     final completer = Completer<void>();
-    _modelCacheFuture = completer.future;
+    modelCacheFuture = completer.future;
     try {
       // A fresh cycle recomputes every reason (gh-1990) — stale fetch
       // failures never outlive the refresh that produced them.
-      _providerModelFetchReasons.clear();
+      providerModelFetchReasons.clear();
       await _fetchAllSavedProviderModels();
       // Also fetch the active catalog provider's live /models list (e.g.
       // OpenRouter) so the model picker is never empty just because the user
       // hasn't saved the provider as a custom entry.
-      final activeProvider = _agent.state.model.provider;
+      final activeProvider = agent.state.model.provider;
       final activeSpec = catalogProvider(activeProvider);
-      if (activeSpec != null && !_modelCacheFresh.contains(activeProvider)) {
+      if (activeSpec != null && !modelCacheFresh.contains(activeProvider)) {
         try {
-          final ids = await _fetchProviderModelIds(
+          final ids = await fetchProviderModelIds(
             activeSpec.name,
-            _agent.state.model.baseUrl,
-            _apiKey,
+            agent.state.model.baseUrl,
+            apiKey,
             // The named failure rides to `/models` here too (gh-1990
             // review round 2): an unsaved active Copilot's empty answer
             // is never a silent seed fallback.
             onCopilotReport: (report) =>
                 _noteProviderFetchReason(activeProvider, report),
           );
-          _allProvidersModelCache[activeProvider] = ids.isEmpty
-              ? (knownModelPresets[activeProvider] ?? [_agent.state.model.id])
+          allProvidersModelCache[activeProvider] = ids.isEmpty
+              ? (knownModelPresets[activeProvider] ?? [agent.state.model.id])
               : ids;
         } on Object {
-          _allProvidersModelCache[activeProvider] =
-              knownModelPresets[activeProvider] ?? [_agent.state.model.id];
+          allProvidersModelCache[activeProvider] =
+              knownModelPresets[activeProvider] ?? [agent.state.model.id];
         }
       }
       // Always include the active provider's fallback list.
-      if (!_allProvidersModelCache.containsKey(activeProvider)) {
-        _allProvidersModelCache[activeProvider] =
-            knownModelPresets[activeProvider] ?? [_agent.state.model.id];
+      if (!allProvidersModelCache.containsKey(activeProvider)) {
+        allProvidersModelCache[activeProvider] =
+            knownModelPresets[activeProvider] ?? [agent.state.model.id];
       }
       await _refreshEnvKeyedProviders(activeProvider);
-      _allProvidersCacheRefreshed = true;
-      _modelCacheFresh.addAll(_allProvidersModelCache.keys);
+      allProvidersCacheRefreshed = true;
+      modelCacheFresh.addAll(allProvidersModelCache.keys);
       await _persistModelCache();
-      _tuiController?.sendModelsRefresh();
+      tuiController?.sendModelsRefresh();
     } finally {
-      _modelCacheFuture = null;
+      modelCacheFuture = null;
       completer.complete();
     }
   }
@@ -477,13 +501,13 @@ extension AgentCliModelPickers on AgentCli {
     // endpoint won't talk to us. A provider with neither a live answer
     // nor seeds stays hidden (never listed with zero models).
     for (final spec in enabledProviders()) {
-      if (spec.name == activeProvider || _modelCacheFresh.contains(spec.name)) {
+      if (spec.name == activeProvider || modelCacheFresh.contains(spec.name)) {
         continue;
       }
-      final envKey = _envKeyEntry(spec);
+      final envKey = envKeyEntry(spec);
       if (envKey == null) continue;
       try {
-        final ids = await _fetchProviderModelIds(
+        final ids = await fetchProviderModelIds(
           spec.name,
           spec.defaultBaseUrl,
           envKey.$2,
@@ -493,14 +517,14 @@ extension AgentCliModelPickers on AgentCli {
               _noteProviderFetchReason(spec.name, report),
         );
         if (ids.isNotEmpty) {
-          _allProvidersModelCache[spec.name] = ids;
+          allProvidersModelCache[spec.name] = ids;
           continue;
         }
       } on Object {
         // Dead endpoint — the seeds below keep the provider listed.
       }
       final seeds = _catalogSeedModels(spec.kind);
-      if (seeds.isNotEmpty) _allProvidersModelCache[spec.name] = seeds;
+      if (seeds.isNotEmpty) allProvidersModelCache[spec.name] = seeds;
     }
   }
 
@@ -524,14 +548,14 @@ extension AgentCliModelPickers on AgentCli {
       final cookieOrKey = _providerEntryToken(entry);
       final ids = await _fetchIdsForProvider(entry, cookieOrKey);
       if (ids.isNotEmpty) {
-        _allProvidersModelCache[entry.name] = ids;
+        allProvidersModelCache[entry.name] = ids;
         return;
       }
     } on Object {
       // Dead endpoint — the seeds below keep the provider listed.
     }
     final seeds = _catalogSeedModels(_providerKindForEntry(entry));
-    if (seeds.isNotEmpty) _allProvidersModelCache[entry.name] = seeds;
+    if (seeds.isNotEmpty) allProvidersModelCache[entry.name] = seeds;
   }
 
   /// Resolves the API token for a saved provider entry.
@@ -558,7 +582,7 @@ extension AgentCliModelPickers on AgentCli {
       return fetchDialModels(entry.baseUrl, cookieOrKey);
     }
     if (entry.spec.kind == copilotDispatchHint) {
-      final (ids, report) = await _fetchCopilotModelsAndLimits(
+      final (ids, report) = await fetchCopilotModelsAndLimits(
         entry.baseUrl,
         apiKey: cookieOrKey,
       );
@@ -595,10 +619,10 @@ extension AgentCliModelPickers on AgentCli {
     CustomProviderEntry entry,
     String cookieOrKey,
   ) async {
-    if (entry.spec.api != _factoryProviderKind) return const [];
+    if (entry.spec.api != factoryProviderKind) return const [];
     final override = config.modelsFetcher;
     if (override != null) return override(entry.baseUrl, apiKey: cookieOrKey);
-    return _fetchOpenAiCompatibleModels(
+    return fetchOpenAiCompatibleModels(
       entry.baseUrl,
       apiKey: cookieOrKey,
       client: modelFetchClient(entry.name),
@@ -638,7 +662,7 @@ extension AgentCliModelPickers on AgentCli {
   /// `/model` picker: the realtime `/models` cache when the fetch
   /// answered, the remote-catalog seeds otherwise.
   List<(String, String)> _envKeyedCatalogCandidates() {
-    final activeProvider = _agent.state.model.provider;
+    final activeProvider = agent.state.model.provider;
     final savedNames = {
       for (final entry
           in config.customProviders?.entries ?? const <CustomProviderEntry>[])
@@ -648,9 +672,9 @@ extension AgentCliModelPickers on AgentCli {
       for (final spec in enabledProviders())
         if (spec.name != activeProvider &&
             !savedNames.contains(spec.name) &&
-            _envKeyEntry(spec) != null)
+            envKeyEntry(spec) != null)
           for (final modelId
-              in _allProvidersModelCache[spec.name] ??
+              in allProvidersModelCache[spec.name] ??
                   _catalogSeedModels(spec.kind))
             (spec.name, modelId),
     ];
@@ -686,7 +710,7 @@ extension AgentCliModelPickers on AgentCli {
   }
 
   /// The model ids used for one saved provider entry. The endpoint's
-  /// live `/v1/models` answer ([_allProvidersModelCache]) is the whole
+  /// live `/v1/models` answer ([allProvidersModelCache]) is the whole
   /// row, plus the entry's last-known `modelId`. The remote-catalog
   /// seed list for the entry's providerKind fills the row ONLY on the
   /// empty/failed branch (the documented `chatFallbackFor` contract):
@@ -694,7 +718,7 @@ extension AgentCliModelPickers on AgentCli {
   /// the endpoint never listed (issue #2297 — gemini ids under a
   /// bedrock endpoint that proxy-400s on them).
   List<String> _registryEntryModels(dynamic entry) {
-    final cached = _allProvidersModelCache[entry.name];
+    final cached = allProvidersModelCache[entry.name];
     final providerKind = _providerKindForEntry(entry);
     final row = (cached == null || cached.isEmpty)
         ? _catalogSeedModels(providerKind)
@@ -729,13 +753,13 @@ extension AgentCliModelPickers on AgentCli {
   ///    `fa1.dev/models-catalog.json` (NOT hardcoded).
   /// 5. The active model's id — the saved entry's last-used model.
   List<(String, String)> _activeProviderFallback() {
-    final activeProvider = _agent.state.model.provider;
-    final activeName = _activeCustomName ?? activeProvider;
+    final activeProvider = agent.state.model.provider;
+    final activeName = activeCustomName ?? activeProvider;
     final List<String> known;
-    if (_allProvidersModelCache[activeName] != null) {
-      known = _allProvidersModelCache[activeName]!;
-    } else if (_modelCache.isNotEmpty) {
-      known = _modelCache;
+    if (allProvidersModelCache[activeName] != null) {
+      known = allProvidersModelCache[activeName]!;
+    } else if (modelCache.isNotEmpty) {
+      known = modelCache;
     } else {
       final hardcoded = knownModelPresets[activeProvider];
       final catalogSeeds = remoteCatalogEnrichment.chatFallbackFor(
@@ -746,7 +770,7 @@ extension AgentCliModelPickers on AgentCli {
       } else if (catalogSeeds.isNotEmpty) {
         known = catalogSeeds;
       } else {
-        known = [_agent.state.model.id];
+        known = [agent.state.model.id];
       }
     }
     return [for (final modelId in known) (activeProvider, modelId)];
@@ -775,20 +799,20 @@ extension AgentCliModelPickers on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> refreshModelCache() async {
-    if (_modelCacheFuture != null) return _modelCacheFuture!;
+    if (modelCacheFuture != null) return modelCacheFuture!;
     final completer = Completer<void>();
-    _modelCacheFuture = completer.future;
+    modelCacheFuture = completer.future;
     try {
-      final model = _agent.state.model;
+      final model = agent.state.model;
       // A disk-backed entry younger than 24h is trusted: the persisted ids
       // already feed the picker, and the live /models round-trip is skipped
       // (stale-while-revalidate keeps boot HTTP at zero for fresh caches).
-      if (_modelCacheFresh.contains(model.provider)) return;
-      if (model.api == _factoryProviderKind) {
+      if (modelCacheFresh.contains(model.provider)) return;
+      if (model.api == factoryProviderKind) {
         final ids = await _fetchActiveProviderModels(model);
         if (ids.isNotEmpty) {
-          _modelCache = ids;
-          _tuiController?.sendModelsRefresh();
+          modelCache = ids;
+          tuiController?.sendModelsRefresh();
           // Endpoint-reported limits are authoritative EXCEPT where the
           // roles chain pins explicit values: roles mode used to skip the
           // detection entirely, so a chain entry riding the catalog
@@ -797,10 +821,10 @@ extension AgentCliModelPickers on AgentCli {
           // silently ran against the wrong number.
           final pinned = _rolesPinnedLimits(model);
           if (!pinned.window) {
-            if (_modelContextWindows.containsKey(model.id)) {
+            if (modelContextWindows.containsKey(model.id)) {
               _applyDetectedContextWindow(model);
             } else {
-              _noteUndetectedContextWindow(model);
+              noteUndetectedContextWindow(model);
             }
           }
           if (!pinned.cap) _applyDetectedMaxTokens(model);
@@ -811,13 +835,13 @@ extension AgentCliModelPickers on AgentCli {
       // (Tests inject [AgentCliConfig.modelsFetcher] for deterministic lists;
       // a dead endpoint returning HTML instead of JSON is the normal case.)
     } finally {
-      _modelCacheFuture = null;
+      modelCacheFuture = null;
       completer.complete();
     }
   }
 
   /// Fetches the active provider's model ids through the shared dispatch
-  /// ([_fetchProviderModelIds]): CodeMie `/llm_models`, DIAL deployments,
+  /// ([fetchProviderModelIds]): CodeMie `/llm_models`, DIAL deployments,
   /// everything else OpenAI `/models`.
   Future<List<String>> _fetchActiveProviderModels(Model model) {
     // The SAME identity the stream bind used: for a custom entry the
@@ -825,10 +849,10 @@ extension AgentCliModelPickers on AgentCli {
     // catalog spec name (buildCatalogModel(spec.name, …)) — keying the
     // fetch on model.provider alone let a bound custom entry's /models
     // refresh ride direct (PR #1927 round-2 review).
-    return _fetchProviderModelIds(
-      _activeCustomName ?? model.provider,
+    return fetchProviderModelIds(
+      activeCustomName ?? model.provider,
       model.baseUrl,
-      _apiKey,
+      apiKey,
     );
   }
 
@@ -862,7 +886,7 @@ extension AgentCliModelPickers on AgentCli {
   /// provider just verified the window, so the AC6 badge must not keep
   /// marking it unverified.
   void _applyDetectedContextWindow(Model model) {
-    final detected = _modelContextWindows[model.id];
+    final detected = modelContextWindows[model.id];
     if (detected == null) return;
     if (detected != model.contextWindow) {
       // Fire-and-forget: the boot's detection is not a settings flow —
@@ -877,7 +901,7 @@ extension AgentCliModelPickers on AgentCli {
           windowSource: ContextWindowSource.endpointReport,
         ),
       );
-      io.writeln(_style.dim('model context window: $detected (from endpoint)'));
+      io.writeln(style.dim('model context window: $detected (from endpoint)'));
     } else {
       contextWindowRegistry.publish(
         model: model,
@@ -893,10 +917,10 @@ extension AgentCliModelPickers on AgentCli {
   /// UNVERIFIED — say so once per model id instead of silently letting
   /// the ctx meter, the compaction threshold, and the over-window guard
   /// all divide by a number nobody confirmed.
-  void _noteUndetectedContextWindow(Model model) {
-    if (!_undetectedWindowNoteIds.add(model.id)) return;
+  void noteUndetectedContextWindow(Model model) {
+    if (!undetectedWindowNoteIds.add(model.id)) return;
     io.writeln(
-      _style.dim(
+      style.dim(
         'model context window: ${model.contextWindow} (not reported by the '
         'endpoint; carried default — /model-edit contextWindow <n> to '
         'override)',
@@ -907,11 +931,11 @@ extension AgentCliModelPickers on AgentCli {
   /// Applies the endpoint-reported max-tokens cap for [model] when it
   /// differs from the carried one (see [_applyDetectedContextWindow]).
   void _applyDetectedMaxTokens(Model model) {
-    final detectedCap = _modelMaxTokens[model.id];
+    final detectedCap = modelMaxTokens[model.id];
     if (detectedCap != null && detectedCap != model.maxTokens) {
       // Fire-and-forget (gh-1787): detection, not a settings flow.
       unawaited(_replaceModelLimits(maxTokens: detectedCap));
-      io.writeln(_style.dim('model max tokens: $detectedCap (from endpoint)'));
+      io.writeln(style.dim('model max tokens: $detectedCap (from endpoint)'));
     }
   }
 
@@ -921,18 +945,20 @@ extension AgentCliModelPickers on AgentCli {
   /// `limits`, the MAXIMUM values — never the `defaults`), and answers the
   /// plain id list. [apiKey] overrides the session key (the settings flows
   /// resolve the TARGET provider's key, not the active connection's).
-  Future<List<String>> _fetchDialModelsAndFeatures(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<String>> fetchDialModelsAndFeatures(
     String baseUrl, {
     String? apiKey,
   }) async {
     final (ids, cacheSupported, windows, maxTokens) = await fetchDialModelsInfo(
       baseUrl,
-      apiKey ?? _apiKey,
+      apiKey ?? this.apiKey,
       client: modelFetchClient('dial'),
     );
-    if (cacheSupported.isNotEmpty) _dialCacheModels = cacheSupported;
-    if (windows.isNotEmpty) _modelContextWindows = windows;
-    if (maxTokens.isNotEmpty) _modelMaxTokens = maxTokens;
+    if (cacheSupported.isNotEmpty) dialCacheModels = cacheSupported;
+    if (windows.isNotEmpty) modelContextWindows = windows;
+    if (maxTokens.isNotEmpty) modelMaxTokens = maxTokens;
     return ids;
   }
 
@@ -946,20 +972,22 @@ extension AgentCliModelPickers on AgentCli {
   /// (context window / max output from `capabilities.limits`) and answers
   /// the plain id list PLUS the report — the empty-answer reason (gh-1990)
   /// rides to the callers that surface it (`/models`, the connect flow).
-  Future<(List<String>, ModelsFetchReport)> _fetchCopilotModelsAndLimits(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<(List<String>, ModelsFetchReport)> fetchCopilotModelsAndLimits(
     String baseUrl, {
     String? apiKey,
   }) async {
     final report = await fetchModelsForEndpointReport(
       baseUrl,
-      apiKey: apiKey ?? _apiKey,
+      apiKey: apiKey ?? this.apiKey,
       provider: copilotDispatchHint,
       client: modelFetchClient(copilotDispatchHint),
     );
     final (ids, windows, maxTokens, modalities) = report.info;
-    if (windows.isNotEmpty) _modelContextWindows = windows;
-    if (maxTokens.isNotEmpty) _modelMaxTokens = maxTokens;
-    if (modalities.isNotEmpty) _modelInputModalities = modalities;
+    if (windows.isNotEmpty) modelContextWindows = windows;
+    if (maxTokens.isNotEmpty) modelMaxTokens = maxTokens;
+    if (modalities.isNotEmpty) modelInputModalities = modalities;
     return (ids, report);
   }
 
@@ -971,9 +999,9 @@ extension AgentCliModelPickers on AgentCli {
     // hand-rolled `message — hint` join.
     final reason = report.userFacingReason;
     if (reason == null || reason.isEmpty) {
-      _providerModelFetchReasons.remove(name);
+      providerModelFetchReasons.remove(name);
     } else {
-      _providerModelFetchReasons[name] = reason;
+      providerModelFetchReasons[name] = reason;
     }
   }
 
@@ -983,15 +1011,17 @@ extension AgentCliModelPickers on AgentCli {
   /// summary — so a provider's model list is never silent about why it
   /// is (or isn't) what the endpoint serves.
   void _printProviderFetchReasons() {
-    if (_providerModelFetchReasons.isEmpty) return;
+    if (providerModelFetchReasons.isEmpty) return;
     io.writeln('fetch notes:');
-    final names = _providerModelFetchReasons.keys.toList()..sort();
+    final names = providerModelFetchReasons.keys.toList()..sort();
     for (final name in names) {
-      io.writeln('  $name: ${_providerModelFetchReasons[name]}');
+      io.writeln('  $name: ${providerModelFetchReasons[name]}');
     }
   }
 
-  Future<List<String>> _fetchOpenAiCompatibleModels(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<String>> fetchOpenAiCompatibleModels(
     String baseUrl, {
     required String apiKey,
     http.Client? client,
@@ -1006,9 +1036,9 @@ extension AgentCliModelPickers on AgentCli {
       client: client,
     );
     final (ids, windows, maxTokens, modalities) = info;
-    _modelContextWindows = windows;
-    _modelMaxTokens = maxTokens;
-    if (modalities.isNotEmpty) _modelInputModalities = modalities;
+    modelContextWindows = windows;
+    modelMaxTokens = maxTokens;
+    if (modalities.isNotEmpty) modelInputModalities = modalities;
     return ids;
   }
 
@@ -1029,23 +1059,23 @@ extension AgentCliModelPickers on AgentCli {
   }
 
   /// The numbered `(provider, model)` rows of the `/models` listing plus the
-  /// `_lastModelList` snapshot powering `/model <n>` — pairs, so each
+  /// `lastModelList` snapshot powering `/model <n>` — pairs, so each
   /// numbered pick keeps its provider identity (gh-178 G1).
   void _printNumberedModels(List<(String, String)> entries) {
     for (var i = 0; i < entries.length; i++) {
       io.writeln('  ${i + 1}) ${entries[i].$1}/${entries[i].$2}');
     }
-    _lastModelList = List.of(entries);
+    lastModelList = List.of(entries);
   }
 
   /// Returns known model ids for the ACTIVE provider only (used by
   /// `/model <id>` line-mode switches and the number picker). The TUI
   /// picker uses [crossProviderCandidates] instead for cross-provider.
   List<String> _modelCandidates([String filter = '']) {
-    final provider = _agent.state.model.provider;
-    final activeName = _activeCustomName ?? provider;
+    final provider = agent.state.model.provider;
+    final activeName = activeCustomName ?? provider;
     final all =
-        _allProvidersModelCache[activeName] ??
+        allProvidersModelCache[activeName] ??
         _connectionModelFallbacks(provider);
     if (filter.isEmpty) return all.toList();
     final lower = filter.toLowerCase();
@@ -1055,16 +1085,18 @@ extension AgentCliModelPickers on AgentCli {
   /// The input modalities for a model switch (gh-2466): the endpoint's
   /// reported modalities win when `/models` carried them, the shared id
   /// heuristic covers every unreported id.
-  List<String> _switchInputModalities(String modelId) =>
-      _modelInputModalities[modelId] ?? inputModalitiesFor(modelId);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<String> switchInputModalities(String modelId) =>
+      modelInputModalities[modelId] ?? inputModalitiesFor(modelId);
 
   /// The active connection's model list when the cross-provider cache
   /// misses: the session's fetched models, else the provider's presets
   /// (else the live model id).
   List<String> _connectionModelFallbacks(String provider) =>
-      _modelCache.isNotEmpty
-      ? _modelCache
-      : (knownModelPresets[provider] ?? [_agent.state.model.id]);
+      modelCache.isNotEmpty
+      ? modelCache
+      : (knownModelPresets[provider] ?? [agent.state.model.id]);
 
   /// `/models [filter]` | `config` | `set <slot> <model> [baseUrl]` |
   /// `remove <slot>` — a bare or filtered invocation lists the endpoint's
@@ -1094,7 +1126,7 @@ extension AgentCliModelPickers on AgentCli {
   /// and the custom model definitions `/model <name>` can switch to.
   void _printModelsConfig() {
     final models = config.modelsConfig;
-    final current = _agent.state.model;
+    final current = agent.state.model;
     io.writeln(
       'main connection: ${current.id} '
       '(${current.provider} @ ${current.baseUrl})',
@@ -1130,7 +1162,7 @@ extension AgentCliModelPickers on AgentCli {
       }
     }
     io.writeln(
-      _style.dim('persisted in the models: section of ~/.fah/config.yaml'),
+      style.dim('persisted in the models: section of ~/.fah/config.yaml'),
     );
   }
 
@@ -1158,11 +1190,11 @@ extension AgentCliModelPickers on AgentCli {
       io.writeln('models config is unavailable on this host');
       return;
     }
-    final baseUrl = parts.length == 3 ? parts[2] : _agent.state.model.baseUrl;
+    final baseUrl = parts.length == 3 ? parts[2] : agent.state.model.baseUrl;
     models.setSlotOverride(
       slot,
       MediaSlotModelConfig(
-        providerKind: _factoryProviderKind,
+        providerKind: factoryProviderKind,
         baseUrl: baseUrl,
         modelId: parts[1],
       ),
@@ -1214,7 +1246,7 @@ extension AgentCliModelPickers on AgentCli {
     if (trimmed.isEmpty) {
       // Bare `/model` in TUI mode opens the interactive picker; in line mode
       // it prints the active model and the roles overview.
-      final controller = _tuiController;
+      final controller = tuiController;
       if (controller != null) {
         controller.openModelMenu();
         return;
@@ -1237,8 +1269,8 @@ extension AgentCliModelPickers on AgentCli {
     // current-triple model ids only.
     switch (parseTypedModelTarget(
       trimmed,
-      activeProvider: _agent.state.model.provider,
-      activeCustomName: _activeCustomName,
+      activeProvider: agent.state.model.provider,
+      activeCustomName: activeCustomName,
       activeModelIds: _modelCandidates('').toSet(),
       isKnownProvider: _isKnownModelProvider,
     )) {
@@ -1262,7 +1294,7 @@ extension AgentCliModelPickers on AgentCli {
     if (number == null) return false;
     await _switchModelOrReport(
       number,
-      _lastModelList ?? _numberedListFallback(),
+      lastModelList ?? _numberedListFallback(),
     );
     return true;
   }
@@ -1297,8 +1329,8 @@ extension AgentCliModelPickers on AgentCli {
   Future<void> _applyModelEntryPick((String, String) entry) async {
     if (sameProviderIdentity(
       entry.$1,
-      _agent.state.model.provider,
-      _activeCustomName,
+      agent.state.model.provider,
+      activeCustomName,
     )) {
       // The identity check already judged this pick same-provider with the
       // routing-layer predicate — skip the backstop's narrower re-parse.
@@ -1311,7 +1343,7 @@ extension AgentCliModelPickers on AgentCli {
   /// The provider identity the active model belongs to: the active saved
   /// entry's name, else the model's provider name.
   String get _activeModelIdentity =>
-      _activeCustomName ?? _agent.state.model.provider;
+      activeCustomName ?? agent.state.model.provider;
 
   /// Whether [name] resolves to a switchable provider identity: a saved
   /// registry entry or a catalog record (E1's "known when listed" test).
@@ -1336,7 +1368,7 @@ extension AgentCliModelPickers on AgentCli {
     // and never via a reachable `!` (issue #772 review).
     final spec = resolveCliProviderSpec(def.provider, honorBuildFilter: true);
     if (spec == null) {
-      io.writeln(_unknownProviderMessage(def.provider));
+      io.writeln(unknownProviderMessage(def.provider));
       return;
     }
     final rolesResolver = config.modelRolesResolver;
@@ -1349,32 +1381,32 @@ extension AgentCliModelPickers on AgentCli {
           contextWindow: def.contextWindow,
           maxTokens: def.maxTokens,
           input: def.input,
-          // Keep the endpoint's scoped key on the pin (see _switchProvider).
+          // Keep the endpoint's scoped key on the pin (see switchProvider).
           apiKeyName:
               rolesKeyNameFor(spec.name, def.baseUrl) ??
               scopedKeyNameForNonDefault(spec.name, def.baseUrl),
           authHeader: def.authHeader,
         ),
       ]);
-      rolesResolver.applyToAgent(_agent);
-      _streamFunction = _agent.streamFunction;
-      // Same invariant as _switchProvider: the session key field must name
+      rolesResolver.applyToAgent(agent);
+      streamFunction = agent.streamFunction;
+      // Same invariant as switchProvider: the session key field must name
       // THIS endpoint's key, or a later /model switch re-seeds the pinned
       // chain with the stale startup key.
-      _apiKey = providerKeyFor(spec, def.baseUrl) ?? '';
+      apiKey = providerKeyFor(spec, def.baseUrl) ?? '';
     } else {
       final key = providerKeyFor(spec, def.baseUrl) ?? '';
-      _providerKind = spec.kind;
-      _apiKey = key;
-      _explicitToken = false;
+      providerKind = spec.kind;
+      apiKey = key;
+      explicitToken = false;
       // The catalog identity binds the proxy gate — the PREVIOUSLY active
       // custom entry's name must not leak into this lookup.
-      _streamFunction = catalogStreamFunction(
+      streamFunction = catalogStreamFunction(
         spec.kind,
         key,
         providerName: spec.name,
       );
-      _agent.streamFunction = _streamFunction;
+      agent.streamFunction = streamFunction;
       final built = buildCatalogModel(
         spec.name,
         def.model,
@@ -1384,30 +1416,30 @@ extension AgentCliModelPickers on AgentCli {
         input: def.input,
         authHeader: def.authHeader,
       );
-      _agent.state.model = built;
+      agent.state.model = built;
     }
-    _activeCustomName = null;
+    activeCustomName = null;
     // The cached model list belongs to the previous provider/endpoint.
-    _modelCache = const [];
-    _modelContextWindows = const {};
-    _modelMaxTokens = const {};
-    _modelInputModalities = const {};
-    _lastModelList = null;
+    modelCache = const [];
+    modelContextWindows = const {};
+    modelMaxTokens = const {};
+    modelInputModalities = const {};
+    lastModelList = null;
     unawaited(refreshModelCache());
-    await _session?.appendModelChange(
+    await session?.appendModelChange(
       provider: spec.name,
       modelId: def.model,
       // A LIVE switch records the pin too — a catalog pick unpins (the
       // active name is null here) but keeps the serving endpoint
       // (gh-1000 AC1, round-3 review).
       baseUrl: def.baseUrl,
-      customProvider: _activeCustomName,
+      customProvider: activeCustomName,
     );
     io.writeln('switched model to $name (${def.model} @ ${def.baseUrl})');
     if (rolesResolver == null) {
-      io.writeln('  ${_providerKeyLine(spec, def.baseUrl, explicit: false)}');
+      io.writeln('  ${providerKeyLine(spec, def.baseUrl, explicit: false)}');
     }
-    await config.onModelChanged?.call(_agent.state.model);
+    await config.onModelChanged?.call(agent.state.model);
     unawaited(AgentCliTools(this).rebuildToolAvailability());
   }
 
@@ -1415,11 +1447,13 @@ extension AgentCliModelPickers on AgentCli {
   /// main one, so the user can go adjust them (/settings → Agent models)
   /// when the combination no longer makes sense (a free main model paired
   /// with a paid smol summarizer, a flash main with a flagship subagent).
-  void _printRoleModelsNote() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void printRoleModelsNote() {
     final resolver = config.modelRolesResolver;
     if (resolver == null) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '  note: smol/subagent/memory roles inherit the main model — '
           'pin them via /settings → Agent models',
         ),
@@ -1437,7 +1471,7 @@ extension AgentCliModelPickers on AgentCli {
     }
 
     io.writeln(
-      _style.dim(
+      style.dim(
         '  note: role models unchanged — smol (compaction): '
         '${label(smolModelRole)} · subagent: ${label("subagent")} · '
         'memory: ${label("memory")} — /settings → Agent models to adjust',
@@ -1451,7 +1485,7 @@ extension AgentCliModelPickers on AgentCli {
     String modelId, {
     bool preResolvedSameProvider = false,
   }) async {
-    final current = _agent.state.model;
+    final current = agent.state.model;
     final rolesResolver = config.modelRolesResolver;
     if (modelId.isEmpty) {
       io.writeln('model: ${current.id} (${current.api})');
@@ -1485,17 +1519,17 @@ extension AgentCliModelPickers on AgentCli {
     }
     // An endpoint-reported window/cap beats the carried one (the catalog
     // defaults) when the id is known to /models.
-    final window = _modelContextWindows[modelId] ?? current.contextWindow;
-    final cap = _modelMaxTokens[modelId] ?? current.maxTokens;
+    final window = modelContextWindows[modelId] ?? current.contextWindow;
+    final cap = modelMaxTokens[modelId] ?? current.maxTokens;
     // Cookie-header auth (CodeMie SSO) can never ride a roles chain — the
     // chain stream would send the cookie as Bearer. Keep the direct model
     // set (the cookie stays in model.headers), mirroring
-    // [_switchCodeMieProvider]'s resolver bypass.
+    // [switchCodeMieProvider]'s resolver bypass.
     final cookieAuth = current.headers?.containsKey('cookie') ?? false;
     if (rolesResolver != null && !cookieAuth) {
       // Roles mode: pin the default role to the requested model id on the
       // current provider (a single-entry chain for this session). The
-      // endpoint's scoped key name rides along (see _switchProvider).
+      // endpoint's scoped key name rides along (see switchProvider).
       final pinnedKeyName =
           rolesKeyNameFor(current.provider, current.baseUrl) ??
           scopedKeyNameForNonDefault(current.provider, current.baseUrl);
@@ -1507,10 +1541,10 @@ extension AgentCliModelPickers on AgentCli {
       // OPENAI_API_KEY", which aborts the switch and leaves the status
       // line on the old model.
       if (pinnedKeyName != null) {
-        if (_apiKey.isNotEmpty) {
-          rolesResolver.addSecret(pinnedKeyName, _apiKey);
+        if (apiKey.isNotEmpty) {
+          rolesResolver.addSecret(pinnedKeyName, apiKey);
         } else {
-          _seedEnvKeyStack(rolesResolver, pinnedKeyName);
+          seedEnvKeyStack(rolesResolver, pinnedKeyName);
         }
       }
       rolesResolver.setDefaultChain([
@@ -1530,19 +1564,19 @@ extension AgentCliModelPickers on AgentCli {
           project: current.codeMieProject,
         ),
       ]);
-      rolesResolver.applyToAgent(_agent);
-      _streamFunction = _agent.streamFunction;
-      await _session?.appendModelChange(
+      rolesResolver.applyToAgent(agent);
+      streamFunction = agent.streamFunction;
+      await session?.appendModelChange(
         provider: current.provider,
         modelId: modelId,
         // A LIVE /model switch records the pin too: the restore must
         // re-bind to THIS endpoint and entry, not the (shared, drifting)
         // per-folder state (gh-1000 AC1, round-3 review).
         baseUrl: current.baseUrl,
-        customProvider: _activeCustomName,
+        customProvider: activeCustomName,
       );
       io.writeln('switched model to $modelId');
-      _printRoleModelsNote();
+      printRoleModelsNote();
       // recordCustomModel persists via its own onModelChanged (the
       // per-provider model memory write must survive restarts even when
       // nothing else changed).
@@ -1550,7 +1584,7 @@ extension AgentCliModelPickers on AgentCli {
       unawaited(AgentCliTools(this).rebuildToolAvailability());
       return;
     }
-    _agent.state.model = Model(
+    agent.state.model = Model(
       id: modelId,
       name: modelId,
       api: current.api,
@@ -1561,7 +1595,7 @@ extension AgentCliModelPickers on AgentCli {
       // shared vision heuristic instead of carrying the previous model's
       // modalities (a text-only pick would otherwise keep claiming image
       // support, and vice versa).
-      input: _switchInputModalities(modelId),
+      input: switchInputModalities(modelId),
       cost: current.cost,
       contextWindow: window,
       maxTokens: cap,
@@ -1570,16 +1604,16 @@ extension AgentCliModelPickers on AgentCli {
       authHeader: current.authHeader,
       maxImages: catalogMaxImages[modelId],
     );
-    await _session?.appendModelChange(
+    await session?.appendModelChange(
       provider: current.provider,
       modelId: modelId,
       // A LIVE /model switch records the pin too (gh-1000 AC1, round-3
       // review).
       baseUrl: current.baseUrl,
-      customProvider: _activeCustomName,
+      customProvider: activeCustomName,
     );
     io.writeln('switched model to $modelId');
-    _printRoleModelsNote();
+    printRoleModelsNote();
     // recordCustomModel ALWAYS notifies the host (not just with an active
     // custom entry) — the single onModelChanged fire for this switch.
     await recordCustomModel(modelId);
@@ -1605,12 +1639,12 @@ extension AgentCliModelPickers on AgentCli {
   /// check only — [parseTypedModelTarget] currently never constructs one —
   /// so it stays a straight passthrough of the carried refusal.
   String? _backstopCrossProviderRefusal(String modelId) {
-    final current = _agent.state.model;
+    final current = agent.state.model;
     final activeCandidates = _modelCandidates('');
     switch (parseTypedModelTarget(
       modelId,
       activeProvider: current.provider,
-      activeCustomName: _activeCustomName,
+      activeCustomName: activeCustomName,
       activeModelIds: activeCandidates.toSet(),
       isKnownProvider: activeCandidates.isNotEmpty
           ? _isKnownModelProvider
@@ -1644,9 +1678,9 @@ extension AgentCliModelPickers on AgentCli {
   Future<void> handleModelEdit(String rest) async {
     final args = _splitCommandArgs(rest);
     if (args.isNotEmpty) return _applyModelEditArg(args);
-    final current = _agent.state.model;
-    if (_useTui && _tuiController != null) {
-      await _editModelCapsOverride(current.provider, current.id);
+    final current = agent.state.model;
+    if (useTui && tuiController != null) {
+      await editModelCapsOverride(current.provider, current.id);
     } else {
       _printModelLimits();
     }
@@ -1664,7 +1698,7 @@ extension AgentCliModelPickers on AgentCli {
   /// here — thinking level, the omit flag, and the override provenance
   /// (`models.overrides` pin vs catalog default).
   void _printModelLimits() {
-    final current = _agent.state.model;
+    final current = agent.state.model;
     io.writeln(
       'model ${current.id}: contextWindow ${current.contextWindow} · '
       'maxTokens ${current.maxTokens}',
@@ -1679,29 +1713,29 @@ extension AgentCliModelPickers on AgentCli {
       current.id,
     );
     io.writeln(
-      _style.dim(
+      style.dim(
         pinned == null
             ? 'caps source: catalog defaults '
                   '(pin with /settings → Model capabilities)'
             : 'caps source: models.overrides pin '
-                  '(${_capabilitySummary(pinned)})',
+                  '(${capabilitySummary(pinned)})',
       ),
     );
     // The resolver's loud notes (E1 divergence, E3 gate, E4 catalog miss)
     // belong next to the resolved triple — a pin the resolver dropped or
     // overrode is never silent on the status surface (gh-1426 rework).
     for (final note in current.capabilityNotes) {
-      io.writeln(_style.dim('note: $note'));
+      io.writeln(style.dim('note: $note'));
     }
     io.writeln(
-      _style.dim('set with /model-edit <contextWindow|maxTokens> <n>'),
+      style.dim('set with /model-edit <contextWindow|maxTokens> <n>'),
     );
     // The merge note (issue #1515): the standalone interactive editor and
     // the hub's "Model parameters" row are retired — the Model
     // capabilities flow is the one editing surface (presets + custom
     // input + effective values with source layers live there).
     io.writeln(
-      _style.dim(
+      style.dim(
         'interactive editing: /settings → Model capabilities '
         '(the Model parameters surface merged there)',
       ),
@@ -1753,8 +1787,8 @@ extension AgentCliModelPickers on AgentCli {
     int? maxTokens,
     ContextWindowSource? windowSource,
   }) async {
-    final current = _agent.state.model;
-    _agent.state.model = current.copyWith(
+    final current = agent.state.model;
+    agent.state.model = current.copyWith(
       contextWindow: contextWindow,
       maxTokens: maxTokens,
     );
@@ -1764,12 +1798,12 @@ extension AgentCliModelPickers on AgentCli {
     // model identity.
     if (contextWindow != null && windowSource != null) {
       contextWindowRegistry.publish(
-        model: _agent.state.model,
+        model: agent.state.model,
         window: contextWindow,
         source: windowSource,
       );
     }
-    await config.onModelChanged?.call(_agent.state.model);
+    await config.onModelChanged?.call(agent.state.model);
   }
 }
 

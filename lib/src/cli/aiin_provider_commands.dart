@@ -11,7 +11,9 @@
 /// pinned threshold.
 part of 'agent_cli.dart';
 
-extension _AiinProviderCommands on AgentCli {
+/// The aiin provider CLI commands (naming only: a private extension is
+/// library-private and cannot cross the partless boundary).
+extension AgentCliAinCommands on AgentCli {
   /// Dispatches `/provider aiin [--no-browser] [key [apiKey]]`:
   ///
   /// - `/provider aiin` — browser sign-in (OAuth proxy flow) + key
@@ -21,7 +23,9 @@ extension _AiinProviderCommands on AgentCli {
   /// - `/provider aiin key [apiKey]` — paste an existing `sk-aiin-…` key.
   ///
   /// Returns true when the command targeted AIIN.
-  bool _startAiinArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startAiinArg(List<String> args) {
     if (args.first != 'aiin') return false;
     if (args.length == 1) {
       unawaited(_handleAiinConnectCommand());
@@ -188,7 +192,7 @@ extension _AiinProviderCommands on AgentCli {
       io.writeln('AIIN setup cancelled');
       return;
     }
-    await _applyCustomProviderSetup(
+    await applyCustomProviderSetup(
       CustomProviderSetup(
         spec: spec,
         baseUrl: url,
@@ -207,12 +211,12 @@ extension _AiinProviderCommands on AgentCli {
     String url,
     String? email,
   ) async {
-    final existing = registry != null ? _entryForBaseUrl(registry, url) : null;
+    final existing = registry != null ? entryForBaseUrl(registry, url) : null;
     final defaultName = existing?.name ?? registry?.deriveName(url) ?? 'aiin';
     if (registry == null) return defaultName;
     // The signed-in account's email IS the natural entry name — several
     // AIIN accounts coexist. Re-logins to the same account keep the name.
-    return await _askConnectProviderName(
+    return await askConnectProviderName(
           email ?? defaultName,
           sameBaseUrl: url,
         ) ??
@@ -222,7 +226,7 @@ extension _AiinProviderCommands on AgentCli {
   /// The AIIN model step: live `/v1/models` (public on api.aiin.by) with a
   /// manual-entry fallback. Null = cancelled.
   Future<String?> _aiinPickModel(String url, String key) async {
-    final ids = await _fetchProviderModelIds('aiin', url, key);
+    final ids = await fetchProviderModelIds('aiin', url, key);
     if (ids.isNotEmpty) return _pickModelFromList(ids, title: 'AIIN model');
     final manual = await askLine('AIIN model id: ');
     final trimmed = manual?.trim() ?? '';

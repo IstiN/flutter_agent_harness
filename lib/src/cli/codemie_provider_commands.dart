@@ -27,7 +27,9 @@ extension AgentCliCodeMieCommands on AgentCli {
   /// - `/provider codemie jwt [orgUrl] [token]` — JWT Bearer token flow.
   ///
   /// Returns true when the command targeted CodeMie.
-  bool _startCodeMieArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startCodeMieArg(List<String> args) {
     if (args.first != 'codemie') return false;
     if (args.length == 1) {
       unawaited(_handleCodeMieAuthMethodChoice());
@@ -177,7 +179,7 @@ extension AgentCliCodeMieCommands on AgentCli {
       // serves this endpoint (issue #1809 AC2/AC5).
       final registry = config.customProviders;
       final existing = registry != null
-          ? _entryForBaseUrl(registry, baseUrl)
+          ? entryForBaseUrl(registry, baseUrl)
           : null;
       final (project, modelId) = await _codemieJwtGuidedSetup(
         apiBase,
@@ -267,7 +269,7 @@ extension AgentCliCodeMieCommands on AgentCli {
   String _codeMieGateIdentity(String baseUrl) {
     final registry = config.customProviders;
     final existing = registry != null
-        ? _entryForBaseUrl(registry, baseUrl)
+        ? entryForBaseUrl(registry, baseUrl)
         : null;
     return existing?.name ?? 'codemie';
   }
@@ -286,7 +288,7 @@ extension AgentCliCodeMieCommands on AgentCli {
   }) async {
     final registry = config.customProviders;
     final existing = registry != null
-        ? _entryForBaseUrl(registry, baseUrl)
+        ? entryForBaseUrl(registry, baseUrl)
         : null;
     final defaultName =
         existing?.name ?? registry?.deriveName(baseUrl) ?? 'codemie';
@@ -295,14 +297,14 @@ extension AgentCliCodeMieCommands on AgentCli {
     // separate entry for a second account.
     final name = registry == null
         ? defaultName
-        : (await _askConnectProviderName(defaultName, sameBaseUrl: baseUrl)) ??
+        : (await askConnectProviderName(defaultName, sameBaseUrl: baseUrl)) ??
               defaultName;
     final keyName = CustomProviderRegistry.keyNameFor(
       baseUrl,
       providerName: name,
     );
     final spec = providerCatalog['openai']!;
-    await _storeProviderToken(spec, baseUrl, jwtToken, keyName: keyName);
+    await storeProviderToken(spec, baseUrl, jwtToken, keyName: keyName);
 
     if (registry != null) {
       registry.add(
@@ -319,7 +321,7 @@ extension AgentCliCodeMieCommands on AgentCli {
       _activeCustomName = name;
       io.writeln('saved provider $name (listed first in /provider)');
     }
-    await _switchCodeMieJwtProvider(
+    await switchCodeMieJwtProvider(
       spec,
       baseUrl,
       modelId,
@@ -340,7 +342,9 @@ extension AgentCliCodeMieCommands on AgentCli {
   /// as the session key and passed to the openai-completions adapter as the
   /// regular Bearer apiKey (no cookie header needed). [project] rides as the
   /// `x-codemie-project` header on the model (issue #1809).
-  Future<void> _switchCodeMieJwtProvider(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> switchCodeMieJwtProvider(
     ProviderSpec spec,
     String baseUrl,
     String modelId,
@@ -382,7 +386,7 @@ extension AgentCliCodeMieCommands on AgentCli {
       provider: builtModel.provider,
       baseUrl: builtModel.baseUrl,
       reasoning: builtModel.reasoning,
-      input: _switchInputModalities(modelId),
+      input: switchInputModalities(modelId),
       cost: builtModel.cost,
       contextWindow: builtModel.contextWindow,
       maxTokens: builtModel.maxTokens,
@@ -408,7 +412,7 @@ extension AgentCliCodeMieCommands on AgentCli {
 
   /// Switches to a saved CodeMie provider, dispatching on its auth method:
   /// SSO cookie auth or JWT Bearer auth.
-  Future<void> _switchToSavedCodeMieProvider(CustomProviderEntry entry) async {
+  Future<void> switchToSavedCodeMieProvider(CustomProviderEntry entry) async {
     final keyName = entry.keyName;
     final token = keyName != null ? config.secureKeys?.read(keyName) : null;
     _activeCustomName = entry.name;
@@ -438,7 +442,7 @@ extension AgentCliCodeMieCommands on AgentCli {
       await handleCodeMieSsoCommand(orgUrl);
       return;
     }
-    await _switchCodeMieProvider(
+    await switchCodeMieProvider(
       entry.spec,
       entry.baseUrl,
       entry.modelId,
@@ -449,7 +453,7 @@ extension AgentCliCodeMieCommands on AgentCli {
     );
   }
 
-  /// The JWT leg of [_switchToSavedCodeMieProvider]: validates the saved
+  /// The JWT leg of [switchToSavedCodeMieProvider]: validates the saved
   /// token (present, unexpired) then applies it.
   Future<void> _switchSavedCodeMieJwt(
     CustomProviderEntry entry,
@@ -464,7 +468,7 @@ extension AgentCliCodeMieCommands on AgentCli {
       io.writeln('CodeMie JWT token expired — re-run /provider codemie jwt');
       return;
     }
-    await _switchCodeMieJwtProvider(
+    await switchCodeMieJwtProvider(
       entry.spec,
       entry.baseUrl,
       entry.modelId,

@@ -78,7 +78,7 @@ extension MediaSlotFlow on AgentCli {
         models.setSlotOverride(
           selectedSlot,
           MediaSlotModelConfig(
-            providerKind: _factoryProviderKind,
+            providerKind: factoryProviderKind,
             baseUrl: choice.baseUrl,
             modelId: choice.modelId,
             // The saved custom provider's key authenticates the media

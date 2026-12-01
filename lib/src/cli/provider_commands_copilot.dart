@@ -4,7 +4,9 @@ extension ProviderCopilotAuth on AgentCli {
   /// The `/provider copilot` branch: connects a GitHub Copilot account
   /// (device flow, or pasting an existing GitHub token) and saves it as a
   /// named registry entry. Returns true when the command targeted the flow.
-  bool _startCopilotArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startCopilotArg(List<String> args) {
     if (args.first != copilotDispatchHint) return false;
     if (args.length > 1) {
       io.writeln('usage: /provider copilot');
@@ -50,7 +52,7 @@ extension ProviderCopilotAuth on AgentCli {
         return;
       }
       if (choice != 'add') {
-        await _switchToSavedProvider(registry!.find(choice)!);
+        await switchToSavedProvider(registry!.find(choice)!);
         return;
       }
     }
@@ -176,7 +178,7 @@ extension ProviderCopilotAuth on AgentCli {
     // An existing COPILOT entry under the same name is the re-auth target,
     // not a clash (the plan — and so the URL — isn't known yet).
     final name =
-        await _askConnectProviderName(
+        await askConnectProviderName(
           fallback,
           allowClash: (entry) => entry.apiType == copilotDispatchHint,
         ) ??
@@ -192,7 +194,7 @@ extension ProviderCopilotAuth on AgentCli {
     final keyName =
         registry?.find(name)?.keyName ??
         CustomProviderRegistry.copilotEntryKeyName(name);
-    await _storeProviderToken(spec, baseUrl, githubToken, keyName: keyName);
+    await storeProviderToken(spec, baseUrl, githubToken, keyName: keyName);
     // Surface the token-exchange failure NOW: the /models dialect below
     // swallows errors into an empty list, which would drop the user into
     // manual model entry with no hint why (fine-grained PAT, no Copilot
@@ -217,7 +219,7 @@ extension ProviderCopilotAuth on AgentCli {
     // its branch now (gh-1990): the exchange status, the /models HTTP
     // status, or the filter counts — never a bare drop to manual entry.
     ModelsFetchReport? copilotReport;
-    final ids = await _fetchProviderModelIds(
+    final ids = await fetchProviderModelIds(
       spec.name,
       baseUrl,
       githubToken,
@@ -262,7 +264,7 @@ extension ProviderCopilotAuth on AgentCli {
     );
     _activeCustomName = name;
     io.writeln('saved provider $name (listed in /provider)');
-    await _switchProvider(
+    await switchProvider(
       spec,
       baseUrl,
       picked,

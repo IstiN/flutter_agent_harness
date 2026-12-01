@@ -40,7 +40,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
   }
 
   /// The pinned override for (provider, modelId) as this flow sees it: the
-  /// host config's live layer — the same map [_editModelCapsOverride] and
+  /// host config's live layer — the same map [editModelCapsOverride] and
   /// the validated writes read and mutate — falling back to the
   /// process-wide boot layer only when the host carries no live config.
   /// E6 (reload-after-write) re-syncs both on every flow write, so they
@@ -246,7 +246,7 @@ extension ModelCapabilityCapsSettings on AgentCli {
           (
             'entry:${entry.provider}/${entry.modelId}',
             '${entry.provider}/${entry.modelId}',
-            _capabilitySummary(entry.caps),
+            capabilitySummary(entry.caps),
           ),
         ('done', 'Done', ''),
       ]);
@@ -255,12 +255,12 @@ extension ModelCapabilityCapsSettings on AgentCli {
         await runProviderModelFlow(
           title: 'model capabilities',
           apply: (choice) =>
-              _editModelCapsOverride(choice.spec.name, choice.modelId),
+              editModelCapsOverride(choice.spec.name, choice.modelId),
         );
       } else if (picked.startsWith('entry:')) {
         final label = picked.substring(6);
         final slash = label.indexOf('/');
-        await _editModelCapsOverride(
+        await editModelCapsOverride(
           label.substring(0, slash),
           label.substring(slash + 1),
         );
@@ -269,7 +269,9 @@ extension ModelCapabilityCapsSettings on AgentCli {
   }
 
   /// The one-line summary of a pinned override (menu descriptions).
-  String _capabilitySummary(ModelCapabilityOverride caps) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String capabilitySummary(ModelCapabilityOverride caps) {
     final parts = <String>[
       if (caps.contextWindow != null) 'ctx ${caps.contextWindow}',
       if (caps.maxTokens != null) 'out ${caps.maxTokens}',
@@ -328,7 +330,9 @@ extension ModelCapabilityCapsSettings on AgentCli {
   /// The caps loop for one (provider, modelId) override: shows the pinned
   /// values, edits one field at a time through the validated upsert, and
   /// offers removal. Cancelling returns to the flow menu.
-  Future<void> _editModelCapsOverride(String provider, String modelId) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> editModelCapsOverride(String provider, String modelId) async {
     for (;;) {
       final current =
           config.modelsConfig?.overrides.lookup(provider, modelId) ??

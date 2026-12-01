@@ -11,7 +11,9 @@ extension ProviderChatGptAuth on AgentCli {
   /// Returns true when the command targeted either flow.
   /// [noBrowser] skips the interactive flow's automatic browser launch —
   /// the URL prints prominently instead (gh-1450).
-  bool _startChatGptOAuthArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startChatGptOAuthArg(List<String> args) {
     if (args.first != 'chatgpt') return false;
     if (args.length < 2 || (args[1] != 'oauth' && args[1] != 'import')) {
       return false;
@@ -84,7 +86,7 @@ extension ProviderChatGptAuth on AgentCli {
           return;
         }
         if (choice != 'add') {
-          await _switchToSavedProvider(registry!.find(choice)!);
+          await switchToSavedProvider(registry!.find(choice)!);
           return;
         }
       }
@@ -201,21 +203,21 @@ extension ProviderChatGptAuth on AgentCli {
     // identities both marked current; a same-named entry on another
     // backend (proxy) is NOT this domain and never receives the blob.
     final existing = registry != null
-        ? (_entryForBaseUrl(registry, spec.defaultBaseUrl) ??
-              _entryForCanonicalName(
+        ? (entryForBaseUrl(registry, spec.defaultBaseUrl) ??
+              entryForCanonicalName(
                 registry,
                 spec.name,
                 apiType: spec.name,
                 baseUrl: spec.defaultBaseUrl,
               ))
         : null;
-    final fallback = existing?.name ?? _codeMieHostName(spec.defaultBaseUrl);
+    final fallback = existing?.name ?? codeMieHostName(spec.defaultBaseUrl);
     // A cancel keeps the fallback — the OAuth credentials are already
     // minted and stored.
     final name =
         (registry == null
             ? fallback
-            : (await _askConnectProviderName(
+            : (await askConnectProviderName(
                 fallback,
                 sameBaseUrl: spec.defaultBaseUrl,
                 // The alias-resolved record of the same domain may carry
@@ -239,7 +241,7 @@ extension ProviderChatGptAuth on AgentCli {
           spec.defaultBaseUrl,
           providerName: name,
         );
-    await _storeProviderToken(
+    await storeProviderToken(
       spec,
       spec.defaultBaseUrl,
       encoded,
@@ -280,7 +282,7 @@ extension ProviderChatGptAuth on AgentCli {
       _activeCustomName = name;
       io.writeln('saved provider $name (listed first in /provider)');
     }
-    await _switchProvider(
+    await switchProvider(
       spec,
       spec.defaultBaseUrl,
       modelId,
@@ -299,7 +301,7 @@ extension ProviderChatGptAuth on AgentCli {
       final fetch = config.modelsFetcher;
       ids = fetch != null
           ? await fetch(spec.defaultBaseUrl, apiKey: key)
-          : await _fetchProviderModelIds(spec.name, spec.defaultBaseUrl, key);
+          : await fetchProviderModelIds(spec.name, spec.defaultBaseUrl, key);
     } on Object {
       return null;
     }
@@ -313,7 +315,9 @@ extension ProviderChatGptAuth on AgentCli {
   /// The write lands in the ACTIVE account's own key slot: with several
   /// ChatGPT entries on one endpoint, a shared legacy slot would let
   /// account A's refresh clobber account B's blob.
-  Future<void> _persistChatGptCredentials(String encoded) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> persistChatGptCredentials(String encoded) async {
     _apiKey = encoded;
     final spec = providerCatalog['chatgpt']!;
     final active = _activeCustomName;
@@ -322,7 +326,7 @@ extension ProviderChatGptAuth on AgentCli {
             ? null
             : config.customProviders?.find(active)?.keyName) ??
         spec.apiKeyEnvNames.first;
-    await _storeProviderToken(
+    await storeProviderToken(
       spec,
       spec.defaultBaseUrl,
       encoded,

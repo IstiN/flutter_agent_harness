@@ -53,4 +53,7 @@ const String _toggleDirectionOn = 'off → on';
 /// factory kind `startup.dart` pins its factory triple with. That twin is
 /// library-private to startup.dart (a separate library), so this library
 /// declares its own.
-const String _factoryProviderKind = 'openai-completions';
+/// Internal: shared across the agent_cli facade files (doc-only: the
+/// facade barrel re-exports this library, and an @internal top-level name
+/// trips invalid_export_of_internal_element there).
+const String factoryProviderKind = 'openai-completions';

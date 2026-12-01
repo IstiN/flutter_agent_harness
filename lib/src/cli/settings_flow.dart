@@ -137,7 +137,7 @@ extension SettingsFlow on AgentCli {
   /// Step 2 of [runProviderModelFlow]: pick a model from the provider's
   /// endpoint. Model-listing endpoints (OpenAI-compatible, DIAL
   /// deployments, CodeMie `/llm_models` — the dispatch lives in
-  /// `_fetchModelsForFlow`) offer their list with a "+ enter manually"
+  /// `fetchModelsForFlow`) offer their list with a "+ enter manually"
   /// escape; anything else — an empty list included — falls back to manual
   /// entry. Returns null when any prompt is cancelled.
   Future<String?> _pickModelStep(
@@ -150,14 +150,14 @@ extension SettingsFlow on AgentCli {
   }) async {
     // The declared wire decides the fetch: every openai-completions spec
     // (shared kind, minimax/zai/aiin own kinds, copilot's OAuth dialect —
-    // dispatched per provider inside _fetchProviderModelIds) offers its
+    // dispatched per provider inside fetchProviderModelIds) offers its
     // real `/models` list; DIAL rides the same check (its api is the
     // completions wire and its deployments dispatch is name-keyed there).
     // The old kind-keyed check hid aiin/zai behind manual entry (issue
     // #2068).
-    if (spec.api == _factoryProviderKind) {
+    if (spec.api == factoryProviderKind) {
       io.writeln('fetching models from $baseUrl ...');
-      final models = await _fetchModelsForFlow(
+      final models = await fetchModelsForFlow(
         spec,
         baseUrl,
         token: token,
@@ -194,7 +194,7 @@ extension SettingsFlow on AgentCli {
   }
 
   /// Settings → Chat model: provider → model, then switch the connection.
-  /// Mirrors `_switchToSavedProvider` for saved entries (secure-store key
+  /// Mirrors `switchToSavedProvider` for saved entries (secure-store key
   /// resolution included) but applies the picked model instead of the
   /// entry's last-used one.
   Future<void> startChatModelFlow() {
@@ -207,7 +207,7 @@ extension SettingsFlow on AgentCli {
           final token = keyName != null
               ? config.secureKeys?.read(keyName)
               : null;
-          await _switchProvider(
+          await switchProvider(
             entry.spec,
             entry.baseUrl,
             choice.modelId,
@@ -225,7 +225,7 @@ extension SettingsFlow on AgentCli {
           // switchModel, which normally records it).
           await recordCustomModel(choice.modelId);
         } else {
-          await _switchProvider(choice.spec, choice.baseUrl, choice.modelId);
+          await switchProvider(choice.spec, choice.baseUrl, choice.modelId);
         }
       },
     );

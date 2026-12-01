@@ -133,7 +133,7 @@ extension AgentCliPickers on AgentCli {
   Future<void> _tuiPickSavedProviderEdit(String key) async {
     final name = key.substring('saved:'.length);
     final entry = config.customProviders?.find(name);
-    if (entry != null) _providerEditOrDelete(entry);
+    if (entry != null) providerEditOrDelete(entry);
   }
 
   /// A non-`custom` provider-picker selection: a saved entry or a catalog
@@ -150,7 +150,7 @@ extension AgentCliPickers on AgentCli {
   /// provider when it still exists.
   Future<void> _tuiPickSavedProvider(String name) async {
     final entry = config.customProviders?.find(name);
-    if (entry != null) await _switchToSavedProvider(entry);
+    if (entry != null) await switchToSavedProvider(entry);
   }
 
   /// A generic picker dismissed with Esc: wizard pickers resolve their
