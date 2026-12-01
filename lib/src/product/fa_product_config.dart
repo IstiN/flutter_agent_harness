@@ -21,6 +21,97 @@ final class FaProductHeaderLink {
   final String? icon;
 }
 
+/// The declarative rail-link icon names (gh-2567): snake_case Material
+/// icon ids the shell can render. `flutter_app` maps each name to its
+/// `Icons.*` constant; names outside this set drop the entry with a build
+/// warning, exactly like the other malformed rail entries.
+const Set<String> faProductRailIconNames = {
+  'article',
+  'bolt',
+  'book',
+  'build',
+  'calendar_month',
+  'chat',
+  'code',
+  'description',
+  'extension',
+  'favorite',
+  'folder',
+  'forum',
+  'group',
+  'help',
+  'home',
+  'info',
+  'language',
+  'link',
+  'mail',
+  'menu_book',
+  'open_in_new',
+  'payments',
+  'person',
+  'public',
+  'rocket_launch',
+  'school',
+  'science',
+  'sell',
+  'settings',
+  'shopping_cart',
+  'star',
+  'storefront',
+  'support_agent',
+  'terminal',
+  'work',
+};
+
+/// What tapping the product logo does (gh-2567 `brand.logoClick`):
+/// `chat` (default — reveal/open the chat interface, today's behavior),
+/// an external `url`, or nothing (`none`).
+enum FaProductLogoClickKind { chat, url, none }
+
+/// The parsed `brand.logoClick` profile value. [chat] is the stock default;
+/// [url] carries the HTTPS target opened like the header links.
+final class FaProductLogoClick {
+  const FaProductLogoClick._(this.kind, this.url);
+
+  static const chat = FaProductLogoClick._(FaProductLogoClickKind.chat, null);
+  static const none = FaProductLogoClick._(FaProductLogoClickKind.none, null);
+
+  final FaProductLogoClickKind kind;
+  final Uri? url;
+
+  bool get isChat => kind == FaProductLogoClickKind.chat;
+}
+
+/// One ordered entry of the product rail (gh-2567 `rail`). Unknown or
+/// malformed entries are dropped with a build warning; the rest renders.
+sealed class FaProductRailEntry {
+  const FaProductRailEntry();
+}
+
+/// The product logo tile (moved out of the chat header); its tap honours
+/// the profile's `brand.logoClick`.
+final class FaProductRailBrand extends FaProductRailEntry {
+  const FaProductRailBrand();
+}
+
+/// A custom icon+label entry opening an external HTTP(S) URL.
+final class FaProductRailLink extends FaProductRailEntry {
+  const FaProductRailLink({required this.label, required this.url, this.icon});
+
+  final String label;
+  final Uri url;
+
+  /// One of [faProductRailIconNames]; null renders icon-less.
+  final String? icon;
+}
+
+/// The stock session-filter group (All/Unread/Local/Networks/Channels/
+/// Activity/Apps semantics — whatever the shell offers today). Absent from
+/// the profile's `rail` list only when the host wants a product-only rail.
+final class FaProductRailSessionFilters extends FaProductRailEntry {
+  const FaProductRailSessionFilters();
+}
+
 /// Immutable, host-supplied product identity for a branded Fa workspace.
 ///
 /// The harness ships no product backends or credentials. [stock] is the only
@@ -46,6 +137,8 @@ final class FaProductConfig {
     this.localeStorageKey,
     this.legalLinks = const {},
     this.headerLinks = const <FaProductHeaderLink>[],
+    this.logoClick = FaProductLogoClick.chat,
+    this.rail,
     this.featureFlags = const {},
     this.driveAliases = const {},
     this.storageSchemaVersion = 1,
@@ -74,6 +167,8 @@ final class FaProductConfig {
       localeStorageKey = null,
       legalLinks = const {},
       headerLinks = const <FaProductHeaderLink>[],
+      logoClick = FaProductLogoClick.chat,
+      rail = null,
       featureFlags = const {},
       driveAliases = const {},
       storageSchemaVersion = 1,
@@ -122,7 +217,44 @@ final class FaProductConfig {
   final Map<String, Uri> legalLinks;
 
   /// Static actions emitted by `product.json`, preserved in declaration order.
+  ///
+  /// Deprecated when [rail] is defined (gh-2567): the rail is the one source
+  /// of truth for the WIDE-layout product navigation, so the wide header
+  /// ignores these links and parsing emits a deprecation warning. The rail
+  /// is a wide-only surface (ticket E3 — the narrow dock has no product
+  /// slots), so NARROW form factors keep today's header contract and render
+  /// these links.
   final List<FaProductHeaderLink> headerLinks;
+
+  /// What tapping the product logo does; `chat` (the default) keeps
+  /// today's reveal-active-chat behavior. Parsed from `brand.logoClick`.
+  final FaProductLogoClick logoClick;
+
+  /// The ordered product rail entries (gh-2567): `brand` tiles, custom
+  /// `link` rows and the stock `sessionFilters` group. Null (absent) keeps
+  /// stock behavior byte-identically — the rail renders only the stock
+  /// filters and the header keeps its brand + links.
+  final List<FaProductRailEntry>? rail;
+
+  /// Whether the profile defines its own rail (the WIDE-layout header then
+  /// drops the brand tile and the header links — the rail renders them;
+  /// narrow form factors keep the header brand + headerLinks, ticket E3).
+  bool get hasRail => rail != null;
+
+  /// Whether the rail renders the product logo tile.
+  bool get railHasBrand =>
+      rail?.any((entry) => entry is FaProductRailBrand) ?? false;
+
+  /// Whether the rail renders the stock session-filter group.
+  bool get railHasSessionFilters =>
+      rail?.any((entry) => entry is FaProductRailSessionFilters) ?? false;
+
+  /// The rail's custom link entries in declaration order.
+  List<FaProductRailLink> get railLinks => [
+    for (final entry in rail ?? const <FaProductRailEntry>[])
+      if (entry is FaProductRailLink) entry,
+  ];
+
   final Set<String> featureFlags;
   final Set<String> driveAliases;
   final int storageSchemaVersion;
@@ -228,11 +360,34 @@ final class FaProductConfig {
     Map<String, Object?> json, {
     void Function(String message)? onWarning,
   }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
     _rejectSecretFields(json);
+    final rail = _parseRail(json['rail'], onWarning: onWarning);
     final headerLinks = _parseHeaderLinks(
       json['headerLinks'],
       onWarning: onWarning,
     );
+    // gh-2567 AC6 (+ review fix): a profile defining its own rail owns the
+    // WIDE-layout navigation — headerLinks are the deprecated second source
+    // of truth there. The rail is a wide-only surface (the narrow dock has
+    // no product slots, ticket E3), so narrow form factors keep today's
+    // header contract: the header brand tile + these links.
+    if (rail != null && headerLinks.isNotEmpty) {
+      warn(
+        'product headerLinks is deprecated when rail is defined; the rail '
+        'owns the wide-layout navigation — move the links into rail link '
+        'entries. headerLinks still render in the narrow-form-factor header '
+        'until a narrow product surface ships',
+      );
+    }
+    final logoClick = _parseBrand(json['brand'], onWarning: onWarning);
     final productId = _id(json['productId'], 'productId');
     final displayName = _text(json['displayName'], 'displayName');
     final description = json['description'] == null
@@ -403,6 +558,8 @@ final class FaProductConfig {
           : _id(json['localeStorageKey'], 'localeStorageKey'),
       legalLinks: Map.unmodifiable(legal),
       headerLinks: headerLinks,
+      logoClick: logoClick,
+      rail: rail,
       featureFlags: Set.unmodifiable(flags),
       driveAliases: Set.unmodifiable(aliases),
       storageSchemaVersion: schema,
@@ -480,6 +637,111 @@ final class FaProductConfig {
         !RegExp(r'\s').hasMatch(text) &&
         (scheme == 'http' || scheme == 'https');
     return valid ? uri : null;
+  }
+
+  /// The product rail (gh-2567): null = absent (stock behavior). A
+  /// malformed container is ignored with a warning, never a rejection —
+  /// the same philosophy as `headerLinks`.
+  static List<FaProductRailEntry>? _parseRail(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return null;
+    if (raw is! List) {
+      warn('product rail must be a list; ignoring it');
+      return null;
+    }
+    final entries = <FaProductRailEntry>[];
+    for (var index = 0; index < raw.length; index++) {
+      final entry = raw[index];
+      if (entry is! Map) {
+        warn('product rail[$index] dropped: expected an object');
+        continue;
+      }
+      switch (entry['type']) {
+        case 'brand':
+          entries.add(const FaProductRailBrand());
+        case 'sessionFilters':
+          entries.add(const FaProductRailSessionFilters());
+        case 'link':
+          final link = _parseRailLink(entry, index: index, warn: warn);
+          if (link != null) entries.add(link);
+        default:
+          warn(
+            'product rail[$index] dropped: unknown type '
+            '"${entry['type']}" (expected brand, link, or sessionFilters)',
+          );
+      }
+    }
+    return List<FaProductRailEntry>.unmodifiable(entries);
+  }
+
+  static FaProductRailLink? _parseRailLink(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawLabel = entry['label'];
+    final rawUrl = entry['url'];
+    final icon = entry['icon'];
+    final label = rawLabel is String ? rawLabel.trim() : '';
+    final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
+    final validIcon =
+        icon == null ||
+        (icon is String && faProductRailIconNames.contains(icon));
+    if (label.isEmpty || uri == null || !validIcon) {
+      warn(
+        'product rail[$index] link dropped: expected a non-empty label, '
+        'an absolute http(s) URL, and an icon from faProductRailIconNames',
+      );
+      return null;
+    }
+    return FaProductRailLink(label: label, url: uri, icon: icon as String?);
+  }
+
+  /// The `brand` section (gh-2567): today only `logoClick`. Anything
+  /// malformed warns and falls back to the stock `chat` behavior.
+  static FaProductLogoClick _parseBrand(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return FaProductLogoClick.chat;
+    if (raw is! Map) {
+      warn('product brand must be a map; ignoring it');
+      return FaProductLogoClick.chat;
+    }
+    final value = raw['logoClick'];
+    if (value == null) return FaProductLogoClick.chat;
+    if (value == 'chat') return FaProductLogoClick.chat;
+    if (value == 'none') return FaProductLogoClick.none;
+    if (value is Map) {
+      final urlText = value['url'];
+      final uri = _headerLinkUri(urlText is String ? urlText.trim() : '');
+      if (uri != null) {
+        return FaProductLogoClick._(FaProductLogoClickKind.url, uri);
+      }
+    }
+    warn(
+      'product brand.logoClick must be "chat", "none", or '
+      '{"url": "https://..."}; using "chat"',
+    );
+    return FaProductLogoClick.chat;
   }
 
   /// Shared single-value catalog-policy validator (gh-2391 addendum 5):

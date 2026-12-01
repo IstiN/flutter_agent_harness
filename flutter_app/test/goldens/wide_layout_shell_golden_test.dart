@@ -249,6 +249,33 @@ void main() {
     ],
   });
 
+  /// gh-2567: the branded product rail — brand logo tile + custom links +
+  /// stock filters in the rail; the chat header keeps only the title.
+  FaProductConfig productRailConfig() => FaProductConfig.fromJson({
+    'productId': 'host',
+    'displayName': 'Host',
+    'featureFlags': <Object?>[],
+    'brand': {
+      'logoClick': {'url': 'https://example.com/home'},
+    },
+    'rail': [
+      {'type': 'brand'},
+      {
+        'type': 'link',
+        'label': 'Pricing',
+        'url': 'https://example.com/pricing',
+        'icon': 'payments',
+      },
+      {
+        'type': 'link',
+        'label': 'Documentation',
+        'url': 'https://example.com/docs',
+        'icon': 'menu_book',
+      },
+      {'type': 'sessionFilters'},
+    ],
+  });
+
   Future<FlutterSessionManager> pumpShell(
     WidgetTester tester, {
     Size size = goldenSizeDesktop,
@@ -1421,6 +1448,24 @@ void main() {
       tester,
       'wide_layout_shell_product_header_actions_phone',
     );
+  });
+
+  testWidgets('desktop branded product rail: logo in rail, header title '
+      'only (gh-2567 WT-1)', (tester) async {
+    await pumpShell(
+      tester,
+      populateChats: true,
+      productConfig: productRailConfig(),
+    );
+    expect(find.byKey(const ValueKey('productRailBrandRow')), findsOneWidget);
+    expect(find.byKey(const ValueKey('productRailLink-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('productRailLink-1')), findsOneWidget);
+    expect(find.text('Pricing'), findsOneWidget);
+    expect(find.text('Documentation'), findsOneWidget);
+    // The brand block moved OUT of the chat header.
+    expect(find.byKey(const ValueKey('wideShellFaBrand')), findsNothing);
+    expect(find.byKey(const ValueKey('productHeaderLink-0')), findsNothing);
+    await expectGolden(tester, 'wide_layout_shell_product_rail_desktop');
   });
 
   testWidgets('desktop Chats with Files docked keeps header in center', (

@@ -106,6 +106,13 @@ const _coverage = <String, String>{
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/widgets/messenger_section_header.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
+  'lib/ui/widgets/product_rail.dart':
+      // gh-2567: the 3 product-rail baselines (rail_product_branded_dark/
+      // light, wide_layout_shell_product_rail_desktop) are macOS-captured —
+      // re-recorded from the enforcement host's own render (pinned-font
+      // env, run 46752676620 golden-failure-diffs artifact) after the
+      // original Linux capture drifted there.
+      'test/goldens/rail_golden_test.dart',
   'lib/ui/widgets/rename_session_dialog.dart':
       'test/goldens/dialogs_golden_test.dart',
   'lib/ui/widgets/file_browser.dart': 'test/goldens/files_golden_test.dart',
