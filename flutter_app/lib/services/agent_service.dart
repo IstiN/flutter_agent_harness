@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -12,7 +11,6 @@ import 'package:fa_ui/fa_ui.dart'
         FaChatExpandControl,
         FaChatMessage,
         FaChatService,
-        FaUiHost,
         TrajectoryServiceFeed;
 import 'package:fa_ui/fa_ui.dart' as fa_ui show emptyResponsePlaceholder;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -36,11 +34,15 @@ import 'agent_service_host_builder.dart';
 import 'agent_service_skills.dart';
 import 'agent_service_lifecycle.dart';
 import 'agent_service_assistant.dart';
+import 'agent_service_background.dart';
+import 'agent_service_config.dart';
+import 'agent_service_prompt.dart';
+import 'agent_service_runs.dart';
+import 'agent_service_subagents.dart';
 import 'relay/ext_runtime.dart';
 import 'session_names_store.dart';
 
 import 'package:fa/apps/app_preflight.dart';
-import 'package:fa/apps/js_app_engine.dart';
 import 'package:fa/apps/js_app_error_channel.dart';
 import 'package:fa/apps/dynamic_messages.dart';
 import 'package:fa/apps/open_app_tool.dart';
@@ -107,14 +109,17 @@ export 'agent_service_skills.dart' show AgentServiceSkills, seedBuiltinSkillPoin
 export 'agent_service_lifecycle.dart' show AgentServiceLifecycle;
 export 'agent_service_transcript.dart' show AgentServiceTranscript;
 export 'agent_service_assistant.dart' show AgentServiceAssistant;
-
-part 'agent_service_config.dart';
-part 'agent_service_prompt.dart';
-part 'agent_service_runs.dart';
-part 'agent_service_persistence.dart';
-part 'agent_service_media.dart';
-part 'agent_service_background.dart';
-part 'agent_service_subagents.dart';
+export 'agent_service_background.dart' show AgentServiceBackground;
+export 'agent_service_config.dart' show AgentServiceAppConfig;
+export 'agent_service_media.dart' show AgentServiceMedia;
+export 'agent_service_persistence.dart' show AgentServicePersistence;
+export 'agent_service_runs.dart'
+    show
+        AgentServiceRuns,
+        completeOnceSystemPrompt,
+        completeOnceConversation,
+        completeOnceText;
+export 'agent_service_subagents.dart' show AgentServiceSubagents;
 
 /// A UI-facing chat message.
 
@@ -272,7 +277,7 @@ class AgentService extends ChangeNotifier
           presenceStore: FileSessionPresenceStore(env: env, root: sessionsRoot),
           persistTransform: _persistTransform,
         );
-    _responseTimeout = responseTimeout ?? const Duration(seconds: 90);
+    this.responseTimeout = responseTimeout ?? const Duration(seconds: 90);
     providerKindValue = agent.state.model.provider;
     // Seed the active endpoint from the model (reconfigure overwrites it) so
     // endpoint-aware UI never reads an uninitialized late field.
@@ -302,7 +307,7 @@ class AgentService extends ChangeNotifier
     agent.subscribe(onAgentEvent);
     // Chat surfaces (the ✦ dynamic-messages list, inline widget tiles)
     // must never hit an uninitialized field on this path either.
-    dynamicMessages = _buildDynamicMessages();
+    dynamicMessages = buildDynamicMessages();
     // Pre-constructed-Agent path (tests): the caller owns the registry, so
     // availability still resolves (capabilities from the agent's own tools)
     // but the registry is not re-synced on toggle.
@@ -699,7 +704,7 @@ class AgentService extends ChangeNotifier
     // CodeMie can be slow to start (long first-token latency); give it
     // more room than the standard 90s. On-device gets 10 min for shader
     // compilation / weight loading.
-    _responseTimeout = isOnDeviceKind(config.providerKind)
+    responseTimeout = isOnDeviceKind(config.providerKind)
         ? const Duration(minutes: 10)
         : isCodeMieProvider(config.baseUrl)
         ? const Duration(minutes: 5)
@@ -914,7 +919,7 @@ class AgentService extends ChangeNotifier
     // Interactive dynamic messages (issue #102): the host machinery behind
     // the `dynamic_message` tool — session-scoped JS widgets rendered
     // inline in the transcript with the full installed-app engine surface.
-    dynamicMessages = _buildDynamicMessages();
+    dynamicMessages = buildDynamicMessages();
     // Issue #1079 slice 5: the core stack — env chain, capability-gated
     // core tools, messaging fabric, task/subagent complex, registry and
     // agent — is wired by the shared builder over the app host profile
@@ -1475,7 +1480,7 @@ class AgentService extends ChangeNotifier
   /// providers (their first run compiles WebGPU shaders and streams
   /// multi-GB weights), 90 s otherwise.
   /// Reassigned by [reconfigure] when the backend kind changes.
-  late Duration _responseTimeout;
+  late Duration responseTimeout;
 
   /// gh-1952 review: the record-write mask over every appended message —
   /// tool-call arguments carry masked secrets, never raw bytes (the live
@@ -1648,7 +1653,7 @@ class AgentService extends ChangeNotifier
   ) async {
     final exists = await env.fileInfo(handle.sessionId);
     if (exists.valueOrNull == null) return const [];
-    final session = await repo.open(_subagentSessionMetadata(handle));
+    final session = await repo.open(subagentSessionMetadata(handle));
     return tailMessagePairs(await session.buildContextMessages(), tail);
   }
 
@@ -1662,7 +1667,7 @@ class AgentService extends ChangeNotifier
     }
     ensureSendableSubagent(handle, id);
     try {
-      final session = await repo.open(_subagentSessionMetadata(handle));
+      final session = await repo.open(subagentSessionMetadata(handle));
       await session.appendMessage(UserMessage.text(message));
     } on Object {
       // Fall back to the sibling pending queue when the session is gone.
@@ -1860,15 +1865,15 @@ class AgentService extends ChangeNotifier
   /// and shows its status on the Dynamic Island / lock screen when the app
   /// is backgrounded mid-stream.
   @override
-  bool get isStreaming => _isStreaming;
+  bool get isStreaming => isStreamingValue;
   set isStreaming(bool value) {
-    if (value == _isStreaming) return;
-    _isStreaming = value;
+    if (value == isStreamingValue) return;
+    isStreamingValue = value;
     if (value) {
       // A new run supersedes the previous run's pending Live Activity end.
       liveActivityEndTimer?.cancel();
       liveActivityEndTimer = null;
-      unawaited(_beginBackgroundTask());
+      unawaited(beginBackgroundTask());
       // Keep the screen awake for the whole run — the OS must not lock the
       // phone mid-stream.
       unawaited(BackgroundExecution.setScreenAwake(true));
@@ -1879,7 +1884,7 @@ class AgentService extends ChangeNotifier
       unawaited(
         LiveActivity.start(
           sessionTitle: 'Fa agent run',
-          statusText: _liveActivityStatusText(),
+          statusText: liveActivityStatusText(),
         ),
       );
     } else {
@@ -1888,15 +1893,17 @@ class AgentService extends ChangeNotifier
       // agent lets the machine sleep (#326). Idempotent/no-op for the
       // session-held mode's controller policy.
       unawaited(powerAssertion?.onRunSettled());
-      final id = _backgroundTaskId;
-      _backgroundTaskId = null;
+      final id = backgroundTaskId;
+      backgroundTaskId = null;
       unawaited(BackgroundExecution.end(id));
-      unawaited(_finishLiveActivity());
+      unawaited(finishLiveActivity());
     }
   }
 
-  bool _isStreaming = false;
-  int? _backgroundTaskId;
+  /// Internal: shared across the agent_service facade files.
+  bool isStreamingValue = false;
+  /// Internal: shared across the agent_service facade files.
+  int? backgroundTaskId;
   /// Internal: shared across the agent_service facade files.
   Timer? liveActivityEndTimer;
 
@@ -1922,7 +1929,7 @@ class AgentService extends ChangeNotifier
   /// True under `flutter test` (binding class name; web-safe). False when
   /// no binding exists (plain dart tests — there the real event loop just
   /// runs the end timer out).
-  static bool get _inWidgetTest {
+  static bool get inWidgetTest {
     try {
       return WidgetsBinding.instance.runtimeType.toString().contains(
         'TestWidgetsFlutterBinding',
@@ -2520,7 +2527,7 @@ class AgentService extends ChangeNotifier
   }
 
   /// Idle watchdog: the run aborts only when NOTHING comes back for
-  /// [_responseTimeout] — any event (tokens, tool calls) proves the model is
+  /// [responseTimeout] — any event (tokens, tool calls) proves the model is
   /// alive and rearms it. Replaces the previous whole-run timeout, which
   /// killed long coding tasks ("Request was aborted" after 90 s of healthy
   /// streaming). Long tool calls suppress it via [activeToolCalls].
@@ -2539,7 +2546,7 @@ class AgentService extends ChangeNotifier
   void abort() => agent.abort();
 
   /// The in-flight `persist` drain, or `null` when idle. While one pass
-  /// sweeps the transcript, late triggers mark `_persistDirty` and await
+  /// sweeps the transcript, late triggers mark `persistDirty` and await
   /// this drain instead of dropping their payload (issue #1102) — and a
   /// stored future from another zone can't stall a stored-null guard, so
   /// no cross-zone future capture is possible here.
@@ -2547,7 +2554,8 @@ class AgentService extends ChangeNotifier
 
   /// Set when a `persist` trigger landed while a pass was in flight; the
   /// running drain re-runs the full-state sweep once more before it ends.
-  bool _persistDirty = false;
+  /// Internal: shared across the agent_service facade files.
+  bool persistDirty = false;
 
   @override
   void dispose() {
@@ -2612,7 +2620,7 @@ class AgentService extends ChangeNotifier
     providerKindValue = config.providerKind;
     activeBaseUrlValue = config.baseUrl;
     activeApiKey = config.apiKey;
-    _responseTimeout = isOnDeviceKind(config.providerKind)
+    responseTimeout = isOnDeviceKind(config.providerKind)
         ? const Duration(minutes: 10)
         : isCodeMieProvider(config.baseUrl)
         ? const Duration(minutes: 5)

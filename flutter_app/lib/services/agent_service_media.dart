@@ -2,7 +2,16 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/media_tools.dart';
+import 'package:fa/services/video_tool.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'agent_service.dart';
+import 'agent_service_connection_guard.dart';
 
 /// Media surface of [AgentService]: the gateway/video-reader accessors
 /// behind the `jsr.fa.media.*` bridges, the ASR transcriber

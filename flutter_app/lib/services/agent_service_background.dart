@@ -2,7 +2,12 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+
+import 'package:fa/services/background_execution.dart';
+import 'package:fa/services/live_activity.dart';
+
+import 'agent_service.dart';
 
 /// Background-execution + Live Activity helpers of [AgentService]
 /// (the iOS Dynamic Island / lock-screen run status): the
@@ -10,8 +15,9 @@ part of 'agent_service.dart';
 /// on the class; these helpers share its private state (same
 /// library).
 extension AgentServiceBackground on AgentService {
-  Future<void> _beginBackgroundTask() async {
-    _backgroundTaskId = await BackgroundExecution.begin('agent-run');
+  /// Internal: shared across the agent_service facade files.
+  Future<void> beginBackgroundTask() async {
+    backgroundTaskId = await BackgroundExecution.begin('agent-run');
   }
 
   /// Shows the final run state on the Live Activity briefly, then ends it.
@@ -21,7 +27,8 @@ extension AgentServiceBackground on AgentService {
   /// synchronously. The end timer is tracked so [dispose] can cancel it
   /// (and skipped entirely under widget tests, where a pending 4 s timer
   /// fails the binding).
-  Future<void> _finishLiveActivity() async {
+  /// Internal: shared across the agent_service facade files.
+  Future<void> finishLiveActivity() async {
     await Future<void>.microtask(() {});
     final failed = error != null;
     await LiveActivity.update(
@@ -29,7 +36,7 @@ extension AgentServiceBackground on AgentService {
       isError: failed,
       isDone: true,
     );
-    if (AgentService._inWidgetTest) {
+    if (AgentService.inWidgetTest) {
       await LiveActivity.end();
       return;
     }
@@ -41,7 +48,8 @@ extension AgentServiceBackground on AgentService {
 
   /// The Live Activity status line — mirrors the FaWorkBar derivation
   /// (current tool call, thinking, writing) so both surfaces agree.
-  String _liveActivityStatusText() {
+  /// Internal: shared across the agent_service facade files.
+  String liveActivityStatusText() {
     for (final message in messages.reversed) {
       switch (message.role) {
         case 'system':
@@ -60,7 +68,7 @@ extension AgentServiceBackground on AgentService {
   /// Pushes the current status line to the Live Activity; cheap no-op when
   /// no activity is live (and always off iOS).
   void pushLiveActivityStatus() {
-    if (!_isStreaming) return;
-    unawaited(LiveActivity.update(statusText: _liveActivityStatusText()));
+    if (!isStreamingValue) return;
+    unawaited(LiveActivity.update(statusText: liveActivityStatusText()));
   }
 }

@@ -2,13 +2,10 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of agent_service.dart: the host-completion + run-lifecycle members
-// of [AgentService] live here so the main file stays under the 2800-line
-// guard. Same library, so private members resolve; notifications go
-// through `notify()` (`notifyListeners` is @protected, callable only
-// inside the class).
+import 'package:fa/apps/js_app_engine.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-part of 'agent_service.dart';
+import 'agent_service.dart';
 
 extension AgentServiceRuns on AgentService {
   /// LLM completion for host features (the `jsr.fa.llm*` bridge in JS apps).

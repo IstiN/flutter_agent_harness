@@ -2,7 +2,12 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:fa/apps/dynamic_messages.dart';
+import 'package:fa/services/project_mount_env.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'agent_service.dart';
 
 /// Subagent observe/send surface of [AgentService] (the settings
 /// Agents section) plus the dynamic-messages host factory and the
@@ -46,7 +51,7 @@ extension AgentServiceSubagents on AgentService {
   ) async {
     final exists = await env.fileInfo(handle.sessionId);
     if (exists.valueOrNull == null) return const [];
-    final session = await repo.open(_subagentSessionMetadata(handle));
+    final session = await repo.open(subagentSessionMetadata(handle));
     return AgentService.tailMessagePairs(
       await session.buildContextMessages(),
       tail,
@@ -63,7 +68,7 @@ extension AgentServiceSubagents on AgentService {
     }
     AgentService.ensureSendableSubagent(handle, id);
     try {
-      final session = await repo.open(_subagentSessionMetadata(handle));
+      final session = await repo.open(subagentSessionMetadata(handle));
       await session.appendMessage(UserMessage.text(message));
     } on Object {
       // Fall back to the sibling pending queue when the session is gone.
@@ -82,7 +87,8 @@ extension AgentServiceSubagents on AgentService {
 
   /// The child-transcript metadata both observe and send open the session
   /// with (epoch creation time; the path IS the session id).
-  SessionMetadata _subagentSessionMetadata(SubagentHandle handle) {
+  /// Internal: shared across the agent_service facade files.
+  SessionMetadata subagentSessionMetadata(SubagentHandle handle) {
     return SessionMetadata(
       id: handle.sessionId,
       createdAt: DateTime.fromMillisecondsSinceEpoch(0),
@@ -91,7 +97,8 @@ extension AgentServiceSubagents on AgentService {
     );
   }
 
-  DynamicMessagesService _buildDynamicMessages() => DynamicMessagesService(
+  /// Internal: shared across the agent_service facade files.
+  DynamicMessagesService buildDynamicMessages() => DynamicMessagesService(
     env: env,
     sendText: sendText,
     sessionIdOf: () => sessionId,

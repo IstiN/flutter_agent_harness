@@ -22,6 +22,7 @@ import 'package:fa/webllm/webllm_stream_function.dart';
 import 'package:fa/webllm/webllm_types.dart';
 import 'agent_service.dart';
 import 'agent_service_connection_guard.dart';
+import 'agent_service_prompt.dart';
 
 
 /// Backend wiring of [AgentService]: the stream-function picker, the

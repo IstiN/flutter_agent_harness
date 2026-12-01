@@ -2,7 +2,11 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'agent_service.dart';
 
 /// Crash-safe persistence + idle-watchdog internals of [AgentService]
 /// (library-private; the state fields they drive stay on the class).
@@ -15,14 +19,14 @@ extension AgentServicePersistence on AgentService {
     // would abort a dead service).
     if (disposed) return;
     idleWatchdog?.cancel();
-    idleWatchdog = Timer(_responseTimeout, () {
+    idleWatchdog = Timer(responseTimeout, () {
       if (activeToolCalls > 0) return; // a long tool is still running
       if (!isStreaming) return; // run already completed — no false positive
       abort();
       isStreaming = false;
       error =
           'The model stopped responding for '
-          '${_responseTimeout.inSeconds} seconds.';
+          '${responseTimeout.inSeconds} seconds.';
       notify();
     });
   }
@@ -70,7 +74,7 @@ extension AgentServicePersistence on AgentService {
   Future<void> persist() {
     final inFlight = persistPass;
     if (inFlight != null) {
-      _persistDirty = true;
+      persistDirty = true;
       return inFlight;
     }
     return persistPass = _persistLoop();
@@ -79,9 +83,9 @@ extension AgentServicePersistence on AgentService {
   Future<void> _persistLoop() async {
     try {
       do {
-        _persistDirty = false;
+        persistDirty = false;
         await _persistUnchecked();
-      } while (_persistDirty);
+      } while (persistDirty);
     } finally {
       persistPass = null;
     }

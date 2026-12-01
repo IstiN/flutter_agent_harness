@@ -2,12 +2,11 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of agent_service.dart: the yaml config application internals
-// (issue #1078) — ttsr attach + the live redaction toggle — live here so
-// the main file stays under the 2800-line guard. Same library, so
-// private members resolve.
+import 'package:flutter/foundation.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-part of 'agent_service.dart';
+import 'app_log.dart';
+import 'agent_service.dart';
 
 extension AgentServiceAppConfig on AgentService {
   /// The layered redaction pipeline ([attachRedactor]); null when the
