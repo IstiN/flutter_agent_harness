@@ -442,32 +442,44 @@ final class FaProductConfig {
         warn('product headerLinks[$index] dropped: expected an object');
         continue;
       }
-      final rawLabel = entry['label'];
-      final rawUrl = entry['url'];
-      final icon = entry['icon'];
-      final label = rawLabel is String ? rawLabel.trim() : '';
-      final text = rawUrl is String ? rawUrl.trim() : '';
-      final uri = text.isEmpty ? null : Uri.tryParse(text);
-      final scheme = uri?.scheme.toLowerCase();
-      final validUrl =
-          uri != null &&
-          uri.isAbsolute &&
-          uri.host.isNotEmpty &&
-          !RegExp(r'\s').hasMatch(text) &&
-          (scheme == 'http' || scheme == 'https');
-      final validIcon = icon == null || icon == 'open_in_new';
-      if (label.isEmpty || !validUrl || !validIcon) {
-        warn(
-          'product headerLinks[$index] dropped: expected a non-empty label, '
-          'an absolute http(s) URL, and optional open_in_new icon',
-        );
-        continue;
-      }
-      links.add(
-        FaProductHeaderLink(label: label, url: uri, icon: icon as String?),
-      );
+      final link = _parseHeaderLink(entry, index: index, warn: warn);
+      if (link != null) links.add(link);
     }
     return List<FaProductHeaderLink>.unmodifiable(links);
+  }
+
+  static FaProductHeaderLink? _parseHeaderLink(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawLabel = entry['label'];
+    final rawUrl = entry['url'];
+    final icon = entry['icon'];
+    final label = rawLabel is String ? rawLabel.trim() : '';
+    final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
+    final validIcon = icon == null || icon == 'open_in_new';
+    if (label.isEmpty || uri == null || !validIcon) {
+      warn(
+        'product headerLinks[$index] dropped: expected a non-empty label, '
+        'an absolute http(s) URL, and optional open_in_new icon',
+      );
+      return null;
+    }
+    return FaProductHeaderLink(label: label, url: uri, icon: icon as String?);
+  }
+
+  static Uri? _headerLinkUri(String text) {
+    if (text.isEmpty) return null;
+    final uri = Uri.tryParse(text);
+    final scheme = uri?.scheme.toLowerCase();
+    final valid =
+        uri != null &&
+        uri.isAbsolute &&
+        uri.host.isNotEmpty &&
+        !RegExp(r'\s').hasMatch(text) &&
+        (scheme == 'http' || scheme == 'https');
+    return valid ? uri : null;
   }
 
   /// Shared single-value catalog-policy validator (gh-2391 addendum 5):

@@ -683,6 +683,22 @@ final class MessengerSectionHeader extends StatelessWidget {
     ];
   }
 
+  double _reservedHeaderActionWidth(bool showSearch) {
+    var reserved = (compact ? 22.0 : 20.0) + 30 + (showSearch ? 6 : 8) + 24;
+    if (compact && showSearch) reserved += 72;
+    if (searchCollapsed && searchController != null) reserved += 40;
+    return reserved + _trailingHeaderActionWidth();
+  }
+
+  double _trailingHeaderActionWidth() {
+    var width = 0.0;
+    if (onNew != null) width += 40;
+    if (trailing != null) width += 40;
+    if (onSettings != null) width += 40;
+    if (onExpand != null || onCollapse != null) width += 40;
+    return width;
+  }
+
   Widget _buildHeaderActions(
     BuildContext context,
     double maxWidth,
@@ -699,13 +715,7 @@ final class MessengerSectionHeader extends StatelessWidget {
     // Links have a bounded 88pt text slot; custom Flutter actions use the
     // standard 48pt action slot. Whatever does not fit demotes, tail-first,
     // into the leading overflow without disturbing the right-side actions.
-    var reserved = (compact ? 22.0 : 20.0) + 30 + (showSearch ? 6 : 8) + 24;
-    if (compact && showSearch) reserved += 72;
-    if (searchCollapsed && searchController != null) reserved += 40;
-    if (onNew != null) reserved += 40;
-    if (trailing != null) reserved += 40;
-    if (onSettings != null) reserved += 40;
-    if (onExpand != null || onCollapse != null) reserved += 40;
+    final reserved = _reservedHeaderActionWidth(showSearch);
     final available = math.max(0.0, maxWidth - reserved);
     double actionWidth(int index) => index < links.length ? 88.0 : 48.0;
     double fittedWidth(int inlineCount) {
