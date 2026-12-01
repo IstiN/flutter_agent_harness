@@ -943,7 +943,12 @@ final class _WaitingCoordinator {
       final pid = int.tryParse(trimmed.substring(0, space));
       if (pid == null) continue;
       pids.add(pid);
-      starts[pid] = trimmed.substring(space + 1).trim();
+      // issue #2260: the pid=,lstart= table keeps ps's padded day field,
+      // so the raw tail carries the inner double space on days 1-9 —
+      // collapse to the canonical form the manifest tags use, or the
+      // liveness compare drops every entry recorded on a single-digit
+      // day as a recycled pid.
+      starts[pid] = canonicalStartTag(trimmed.substring(space + 1));
     }
     return (pids: pids, starts: starts);
   }

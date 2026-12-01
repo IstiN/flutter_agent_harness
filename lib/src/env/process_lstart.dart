@@ -42,3 +42,13 @@ const _lstartMonths = {
   'Nov': 11,
   'Dec': 12,
 };
+
+/// The canonical start-tag form every producer and parser emits and
+/// compares (issue #2260): outer-trimmed, whitespace-collapsed. ps pads
+/// the day-of-month field, so on days 1-9 every raw form carries an
+/// inner double space between month and day (`Tue Dec  1 ...`); a
+/// producer that leaves it in byte-mismatches the whitespace-collapsed
+/// table parsers and makes every entry recorded that day read as
+/// recycled at boot — or fails the stop-path identity check.
+String canonicalStartTag(String value) =>
+    value.trim().replaceAll(RegExp(r'\s+'), ' ');
