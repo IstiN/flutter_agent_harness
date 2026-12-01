@@ -1,93 +1,140 @@
 # DM tracing — end-to-end `[dm-trace]` log lines
 
 Every Device-DM frame carries a `msgId`. This document pins the hop table:
-the one log line each hop MUST emit, so `grep <msgId>` across the three
-logs (CLI daemon, Flutter app, fa_network relay) yields the full timeline
-of one message and every latency gap / drop / duplicate is attributable
-to a named hop.
+the one log line each hop emits, so `grep <msgId>` across the three logs
+(CLI daemon, Flutter app, fa_network relay) yields the full timeline of one
+message and every latency gap / drop / duplicate is attributable to a named
+hop.
 
-Incidents that motivated it (2026-11-17, 2026-11-29, 2026-12-01): inbound
-DMs landing 1–10 min late with no local trace, replies reported "queued"
-by the tool but never seen on the phone, phone sockets closing every
-~5 min, roster order jumps and duplicate rows.
+Incidents that motivated it (2026-11-17, 2026-11-29, 2026-12-01): inbound DMs
+landing 1–10 min late with no local trace, replies reported "queued" by the
+tool but never seen on the phone, sockets closing every ~5 min with no code,
+roster order jumps and duplicate rows. The first run of this trace found the
+2026-12-01 storm root cause (see §Findings).
 
-## Line format (client side)
+## Line format
 
 ```
-[dm-trace] <ISO-8601 UTC, ms> hop=<hop> msgId=<msgId> k=v k=v
+[dm-trace] <ISO-8601 UTC, ms> hop=<hop> msgId=<msgId> side=<side> k=v k=v
 ```
 
+- `side` = `daemon` (the per-machine connector daemon, `fa connector run`),
+  `cli` (a CLI session's fallback presence / inbox probe), `app` (Flutter
+  app), `relay` (fa_network — its lines use `ev=<event>` instead of hop
+  names; see §Server side). Hop names are the closed `DmHop` enum in
+  `lib/src/network/connector/dm_trace.dart` (`DmTrace.line`, pure Dart).
 - Emitted through the existing `onLog` seam of the connector stack
   (`MachineConnector`, `UpstreamClient`, `MultiSessionConnectorHost`,
-  `DeviceConnectorService` on the app). Formatter:
-  `lib/src/network/connector/dm_trace.dart` (`DmTrace.line`, pure Dart,
-  unit-tested). Hop names are the `DmHop` enum — never free text.
-- No payload text, no key material, no tokens. `msgId` plus routing
-  metadata only (device id prefix, session id, counts, codes).
-- Where it lands: CLI daemon → `~/.fah/logs/connector.log` (append-only,
-  `bin/fah_connector.dart` wires `onLog` to it — today the daemon passes
-  NO `onLog` and every diagnostic is discarded). App → the existing app
-  log (`[devices]` stream). Relay → fa_network's `relay:` lines (owned
-  by the fa_network repo, see §Server side).
+  `DeviceConnectorService`); each component gets its `side` from the
+  `traceSide` ctor param. No second logger, no behaviour change.
+- No payload text, key material or tokens. `msgId` plus routing metadata
+  only (device/address prefixes, session ids, counts, codes, ages).
+- Where it lands: daemon → `~/.fah/logs/connector.log` (append-only via
+  `bin/fah_connector_log.dart`; `FA_CONNECTOR_STDERR_LOGS=1` mirrors to
+  stderr; non-trace lines get an ISO-ms stamp, trace lines are verbatim).
+  Before this PR the daemon passed **no** `onLog` and discarded every
+  diagnostic. CLI session side → `~/.fah/logs/fa.log` through the existing
+  `_logDiagnostic` seam. App → the existing app log.
 
-## Hop table
+## Hop table — CLI daemon / session
 
-### Inbound (phone → CLI session on a Mac)
+| hop               | emitted at                                             | fields |
+|-------------------|--------------------------------------------------------|--------|
+| `frame_rx`        | `machine_connector.dart` `_handleMail` entry           | `from=<8-char sender prefix>` `kind` `ch=dm` |
+| `dedup_drop`      | duplicate msgId branch                                  | `firstSeen=<ISO>` |
+| `echo_drop`       | own-echo / rewritten-sender branch                      | `reason=own_echo\|rewritten_sender` |
+| `acl_drop`        | undecryptable / ACL reject                              | `reason` (detailed ACL line kept) |
+| `inbox_write`     | host sink, after the session inbox file is written      | `session` |
+| `ack_tx`          | after `upstream.acknowledge`                            | `via=live\|deferred` |
+| `inbox_pickup`    | `agent_cli_inbox.dart` idle probe reads the mail        | `ageMs` (since the mail's `ts`) |
+| `run_deliver`     | mail enqueued into the session run                      | `ageMs` |
+| `wake_launch`     | host wake launcher for a sleeping session               | `target` `rc` `reason` |
+| `send_rpc`        | daemon side (msgId minted) and session side (msgId back)| `addr=<12-char route prefix>` `session` `ms` |
+| `frame_tx`        | `upstream_client.dart` socket send ok                   | `kind=mail\|ack\|hello\|presence` `bytes` `linkAgeMs` (+`ref=` for acks, `sessions=` for hello/presence) |
+| `outbox_enqueue`  | `sendMail` while the link is down                       | `reason=upstream_down` |
+| `outbox_drain`    | composition root (`machine_connector.dart`) on resume   | `queued` `ageMs` |
+| `ack_rx`          | relay `ack` frame received                              | `msgId=<refId>` `rttMs` |
+| `upstream_open`   | handshake ok                                            | `attempt` `afterMs` `backoffMs` `helloBytes` `sessions` `reason=daemon_start\|one_shot_fallback` |
+| `upstream_close`  | link lost / closed                                      | `code` `reason` `who=server\|client` `durationMs` (+`handshake=1`) |
+| `roster_publish`  | roster PATCH accepted (`roster_patch_limiter.dart`)     | `seq` `sessions` `agents` `fp` |
 
-| hop          | where (file)                                            | extra fields                                   |
-|--------------|---------------------------------------------------------|------------------------------------------------|
-| `frame_rx`   | `machine_connector.dart` `_handleMail` entry           | `from=<senderDevicePrefix> kind session`       |
-| `dedup_drop` | `machine_connector.dart` duplicate-id branch            | `firstSeen=<ts>`                               |
-| `echo_drop`  | `machine_connector.dart` own-echo branch                | `reason=own_echo`                              |
-| `acl_drop`   | `machine_connector.dart` ACL reject                     | `reason=<...>` (existing)                      |
-| `inbox_write`| `multi_session_connector_host.dart` sink (file write)   | `session path-depth`                           |
-| `ack_tx`     | `machine_connector.dart` after `upstream.acknowledge`   | `via=live\|deferred`                           |
-| `inbox_pickup`| `lib/src/cli/agent_cli_inbox.dart` probe reads the file| `ageMs=<now − sentAt>`                         |
-| `run_deliver`| `lib/src/cli/agent_cli_network.dart` → `enqueueMessage`| `ageMs`                                        |
-| `wake_launch`| `multi_session_connector_host.dart` wake launcher       | `target=<sessionName>` `rc`                    |
+The session id lives inside the ciphertext, so `frame_rx` cannot carry it;
+it surfaces at `inbox_write` / `send_rpc`.
 
-### Outbound (CLI session → phone)
+## Hop table — Flutter app (`flutter_app/lib/network/device_connector_service.dart`)
 
-| hop             | where                                                | extra fields                          |
-|-----------------|------------------------------------------------------|---------------------------------------|
-| `send_rpc`      | `connector_daemon_io.dart` `sendNetworkDmReply`      | `addr=<prefix>` `session`             |
-| `frame_tx`      | `upstream_client.dart` socket send succeeds           | `bytes` `linkAgeMs`                   |
-| `outbox_enqueue`| `connector_mux.dart` / `offline_outbox.dart`          | `reason=<upstream_down\|backoff>`      |
-| `outbox_drain`  | `offline_outbox.dart` on resume                       | `queued=<n>` `ageMs`                  |
-| `ack_rx`        | `upstream_client.dart` relay ack frame (if protocol)  | `rttMs`                               |
+The SDK lines above reach the app log with `side=app` (the service passes
+`traceSide: 'app'`). App-specific lines:
 
-### Link + roster (both directions)
+| hop              | where                                                | fields |
+|------------------|------------------------------------------------------|--------|
+| `send`           | `sendDmToAgent`, where the connector mints the msgId  | `addr=<agent>@<device 8-char prefix>` `session` |
+| `status`         | `ChannelState.add` → `notifyDmReceipts` → `traceDmStatus` (model level, never in build) | `status=queued\|accepted` `ageMs` `receipt=queued\|accepted` (+`correlated=0` when the receipt's sessionId ≠ the row's — the clock stays) |
+| `roster_publish` | after each merged REST PATCH                           | `seq` `sessions` `agents` `batches` `patched` `retract` |
+| `upstream_close` | `connector_close_trace.dart` transport decorator (lifecycle-aware, in addition to the SDK line) | `src=lifecycle` `who=client\|server\|upstream` `code` `reason` `durationMs` `attempt` `lifecycle` |
 
-| hop              | where                          | extra fields                                   |
-|------------------|--------------------------------|------------------------------------------------|
-| `upstream_open`  | `upstream_client.dart`         | `attempt` `afterMs=<backoff>`                  |
-| `upstream_close` | `upstream_client.dart`         | `code reason who=server\|client durationMs`    |
-| `roster_publish` | host + app service             | `seq sessions=<n>` `sessions` fingerprint      |
+`who` on the app side: `client` = the stack called `close()` or the app was
+paused/hidden/detached (`reason=backgrounded lifecycle=paused`); `server` =
+a close frame arrived (`code` present); `upstream` = no close frame in a
+foreground app (`reason=no_close_frame` — dart:io leaves `closeCode` null,
+which is exactly the old `link lost: socket closed` with no code).
 
-### Flutter app (`flutter_app/lib/network/device_connector_service.dart`, DM chat)
+`ack_rx` is not emitted by the app: the protocol has no relay→sender ack
+frame; the sender's confirmation is its own echo, classified as
+`echo_drop reason=own_echo` + `ack_tx`. The phone's pending clock clears
+only when the peer CLI's `accepted` receipt lands with `replyTo == msgId`
+and the same sessionId (`status=accepted`).
 
-`frame_tx`, `frame_rx`, `dedup_drop`, `echo_drop`, `ack_tx`, `ack_rx`,
-`upstream_open`, `upstream_close` (with `code reason who durationMs`),
-`status` (`pending→sent→delivered`, `ageMs` since send) and `send`
-(`msgId`, `addr` prefix) — all through the service's existing `onLog`.
+## Server side (fa_network repo — deployed 0e558a3/03a2754)
 
-## Server side (fa_network repo — not this PR)
-
-Requested from the fa_network agent: `relay: dm-in` / `dm-send` with
-`msgId`, from-device prefix, `mode=pushed|boxed`, ack frames, boxing and
-`device-mail-resume`, socket close `code` + `who` (server/client) +
-`durationMs`. The client lines above join on `msgId`.
+`[dm-trace] <ts> hop=relay msgId=<id> ev=<event> k=v` with events:
+`dm-in` (hub-WS inbound), `dm-send` (HTTP send), `dm-dup` (id-dedup retry),
+`dm-push` (handed to a live socket), `dm-box` (queued for resume),
+`dm-shed` (mailbox overflow), `dm-resume` (unacked backlog on hello, `ids=`
+csv), `dm-ack` (ack from a device), `socket-close` (`code reason
+who=client|server|upstream durMs`). Ciphertext is never logged.
 
 ## Grep recipe
 
 ```sh
-# one message across this machine
 grep <msgId> ~/.fah/logs/connector.log ~/.fah/logs/fa.log
-# phone: yoloit_clip → app log, grep <msgId>
+# phone: app log (yoloit_clip export), grep <msgId>
 # server: fa_network relay log, grep <msgId>
+grep 'hop=upstream_close' ~/.fah/logs/connector.log   # who closed, code, duration
+grep 'hop=upstream_open.*helloBytes' ~/.fah/logs/connector.log   # frame sizes
 ```
 
 Expected healthy timeline: `frame_rx` → `inbox_write` < 50 ms,
-`inbox_pickup` ≤ probe interval (seconds), `run_deliver` at the next
-turn boundary; outbound `send_rpc` → `frame_tx` < 100 ms on a live link.
-Anything else is a named hop to look at.
+`inbox_pickup` ≤ probe interval, `run_deliver` at the next turn boundary;
+outbound `send_rpc` → `frame_tx` < 100 ms on a live link, then the relay's
+`dm-push` / `dm-ack`. Anything else is a named hop to look at.
+
+## Findings from the first run (2026-12-01) — follow-ups, not fixed here
+
+1. **Socket storm root cause (fixed server-side, fa_network 03a2754):** the
+   client `presence` frame (catalog `sessionMetadata` for every session, sent
+   on connect and on every heartbeat/poll) exceeded the relay's 32 KiB WS
+   read limit → every dial died within ~500 ms → 1.2 s crash-loop, boxed
+   mail, no acks. Server reads 512 KiB now. `hello` itself is small
+   (deviceId + token). Client follow-up: trim the presence frame and enforce
+   a wire budget — `maxEnvelopePayloadBytes` (256 KiB raw / ≈350 KB wire)
+   exists in the contract but is enforced **nowhere in `lib/`**: an oversized
+   mail is sent as-is, the relay kills the read, the outbox marks it sent.
+2. **Duplicates:** a redelivered duplicate is dropped (`dedup_drop`) without
+   `ack_tx` (`machine_connector.dart` demux: non-`unrouted` outcomes
+   return early), so when the first ack was lost the relay keeps redelivering
+   up to its cap. Signature: repeated `dedup_drop` under one msgId with no
+   `ack_tx`.
+3. **Inbound latency:** the daemon waits 15 s for the CLI's `dm_deliver_ack`;
+   on timeout the sink throws and the mail stays unacked until the relay
+   redelivers. Sleeping sessions throw from the sink on purpose — the DM
+   lands only on the redelivery after the wake. Signature: `frame_rx` → no
+   `inbox_write` → `frame_rx` again → `inbox_write`; `wake_launch rc=`.
+4. **Lost replies:** the daemon outbox defaults to `MemoryOutboxStore` —
+   replies minted while the link is down are lost on daemon restart
+   (`outbox_enqueue` with no later `frame_tx`).
+5. **send_rpc mismatch:** the session→daemon RPC times out at 10 s; a slow
+   daemon can mint the frame after the tool already reported an error.
+6. **Roster churn:** a full snapshot is republished on every `connected`
+   transition; `roster_publish seq/fp` makes redundant snapshots and
+   refused PATCHes (seq gaps) visible.

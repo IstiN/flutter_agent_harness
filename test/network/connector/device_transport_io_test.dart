@@ -65,10 +65,13 @@ final class FakeDuplex implements ConnectorTextDuplex {
 /// A duplex that knows the peer's close status — what [WebSocketDuplex]
 /// reads off `WebSocket.closeCode`.
 final class _CloseInfoDuplex extends FakeDuplex implements ConnectorCloseInfo {
-  _CloseInfoDuplex(this.closeCode);
+  _CloseInfoDuplex(this.closeCode, [this.closeReason]);
 
   @override
   final int? closeCode;
+
+  @override
+  final String? closeReason;
 }
 
 void main() {
@@ -465,15 +468,19 @@ void main() {
       expect(closeInfo.closeCode, isNull, reason: 'no close frame yet');
 
       // Exactly what the upstream client does in its frames.onDone.
-      final seenAtDone = Completer<int?>();
+      final seenAtDone = Completer<(int?, String?)>();
       socket.frames.listen(
         (_) {},
-        onDone: () => seenAtDone.complete(closeInfo.closeCode),
+        onDone: () =>
+            seenAtDone.complete((closeInfo.closeCode, closeInfo.closeReason)),
       );
+      expect(closeInfo.closeReason, isNull, reason: 'no close frame yet');
       expect(
         await seenAtDone.future.timeout(const Duration(seconds: 10)),
-        duplicateDialCloseCode,
-        reason: 'dart:io assigns closeCode before it closes its stream',
+        (duplicateDialCloseCode, 'duplicate device connection'),
+        reason:
+            'dart:io assigns closeCode/closeReason before it closes its '
+            'stream',
       );
       await serverClosed.future.timeout(const Duration(seconds: 10));
       expect(socket.isOpen, isFalse);
@@ -578,10 +585,14 @@ void main() {
         'plain duplex', () async {
       final plain = ConnectorSocketAdapter(duplex: FakeDuplex());
       expect(plain.closeCode, isNull);
+      expect(plain.closeReason, isNull);
       await plain.close();
 
-      final seen = ConnectorSocketAdapter(duplex: _CloseInfoDuplex(1005));
+      final seen = ConnectorSocketAdapter(
+        duplex: _CloseInfoDuplex(1005, 'no status received'),
+      );
       expect(seen.closeCode, 1005);
+      expect(seen.closeReason, 'no status received');
       await seen.close();
     });
   });

@@ -40,7 +40,11 @@ final _ok = http.Response('{"patched":"dev-1"}', 200);
 
 /// A limiter over a fake clock and a recording fake roster endpoint.
 final class Harness {
-  Harness({http.Response Function(Patch)? respond, double Function()? jitter}) {
+  Harness({
+    http.Response Function(Patch)? respond,
+    double Function()? jitter,
+    String? traceSide,
+  }) {
     client = DeviceEnrollmentClient(
       httpClient: MockClient((request) async {
         final patch = (
@@ -59,12 +63,17 @@ final class Harness {
       jitterFraction: jitter,
       clock: clock,
       timers: timers,
+      traceSide: traceSide,
+      onLog: logs.add,
     );
   }
 
   final clock = FakeConnectorClock();
   late final timers = FakeConnectorTimers(clock);
   final patches = <Patch>[];
+
+  /// Diagnostics + `[dm-trace]` lines through the limiter's `onLog`.
+  final logs = <String>[];
   late final DeviceEnrollmentClient client;
   late final RosterPatchLimiter limiter;
 
@@ -418,5 +427,87 @@ void main() {
     expect(h.timers.pending, isEmpty);
     await h.timers.elapse(const Duration(minutes: 5));
     expect(h.patches, hasLength(1));
+  });
+
+  group('[dm-trace] roster_publish (docs/dm-tracing.md)', () {
+    test('one line per PATCH the server accepted: seq, counts, fingerprint, '
+        'side', () async {
+      final h = Harness();
+      h.limiter.enqueue(
+        agents: [agent('alpha', 'live')],
+        sessions: [session('s-1', 'live'), session('s-2', 'wake_on_dm')],
+      );
+      await h.timers.elapse(rosterPatchDebounce);
+      expect(h.patches, hasLength(1));
+      final line = h.logs.single;
+      expect(
+        line,
+        matches(
+          RegExp(
+            r'^\[dm-trace\] 2026-11-24T12:00:00\.\d{3}Z hop=roster_publish ',
+          ),
+        ),
+        reason: 'the limiter clock stamps the line (ms precision)',
+      );
+      expect(line, contains('side=daemon'));
+      expect(line, contains('seq=1'));
+      expect(line, contains('sessions=2'));
+      expect(line, contains('agents=1'));
+      expect(
+        line,
+        contains('fp=${rosterFingerprint(['s-1', 's-2'])}'),
+        reason: 'the session-id fingerprint, independent of row order',
+      );
+      expect(line, isNot(contains('s-1')), reason: 'never the ids themselves');
+    });
+
+    test('a refused PATCH leaves no line and a seq gap', () async {
+      var refused = true;
+      final h = Harness(
+        respond: (_) => refused ? throttled(retryAfter: '30') : _ok,
+      );
+      h.limiter.enqueue(sessions: [session('s-1', 'live')]);
+      await h.timers.elapse(rosterPatchDebounce);
+      expect(h.patches, hasLength(1));
+      expect(
+        h.logs.where((line) => line.contains('hop=roster_publish')),
+        isEmpty,
+      );
+      refused = false;
+      await h.timers.elapse(const Duration(seconds: 31));
+      expect(h.patches, hasLength(2));
+      final line = h.logs.singleWhere(
+        (line) => line.contains('hop=roster_publish'),
+      );
+      expect(
+        line,
+        contains('seq=2'),
+        reason: 'the refused PATCH kept its number',
+      );
+    });
+
+    test('the owning host\'s side label rides the line', () async {
+      final h = Harness(traceSide: 'cli');
+      h.limiter.enqueue(sessions: [session('s-1', 'live')]);
+      await h.timers.elapse(rosterPatchDebounce);
+      expect(
+        h.logs.singleWhere((line) => line.contains('hop=roster_publish')),
+        contains('side=cli'),
+      );
+    });
+  });
+
+  group('rosterFingerprint', () {
+    test('order-insensitive, 8 hex chars, differs per set', () {
+      expect(rosterFingerprint(['a', 'b']), rosterFingerprint(['b', 'a']));
+      expect(rosterFingerprint(['a', 'b']), matches(RegExp(r'^[0-9a-f]{8}$')));
+      expect(rosterFingerprint(['a', 'b']), isNot(rosterFingerprint(['a'])));
+      expect(
+        rosterFingerprint(['a', 'b']),
+        isNot(rosterFingerprint(['a', 'c'])),
+      );
+      expect(rosterFingerprint(['a']), isNot(rosterFingerprint(['a', 'a'])));
+      expect(rosterFingerprint(const []), rosterFingerprint(const []));
+    });
   });
 }

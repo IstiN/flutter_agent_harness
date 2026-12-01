@@ -111,17 +111,22 @@ final class SinkRegistration {
 /// detaches and leaves the failed frame queued at the front — order never
 /// reshuffles. [takePending] hands the queue out (used to spill into the
 /// durable offline outbox).
+///
+/// Dedup bookkeeping also remembers WHEN each id was first seen
+/// ([firstSeenAt]): the `[dm-trace] dedup_drop` line reports it, so a
+/// redelivery storm shows its own period.
 final class ConnectorMux {
   /// Builds a mux. [dedupWindow] bounds the seen-`msgId` ring (at-least-once
   /// redeliveries are recent; 4096 ids is generous). `onUnrouted` and
   /// `onInvalid` receive diagnostics for frames no sink claimed or frames
-  /// failing §3 validation.
+  /// failing §3 validation. [now] stamps first-seen times (injectable).
   ConnectorMux({
     this.dedupWindow = defaultDedupWindow,
     this.onUnrouted,
     this.onInvalid,
     this.onOutboundError,
-  });
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now;
 
   /// The default dedup window size.
   static const int defaultDedupWindow = 4096;
@@ -139,10 +144,12 @@ final class ConnectorMux {
   /// queued at the head).
   void Function(NetworkEnvelope envelope, Object error)? onOutboundError;
 
+  final DateTime Function() _now;
   final _sinks = <MailRoute, List<MailSink>>{};
   final _routeTails = <String, Future<void>>{};
   final _seen = SplayTreeSet<String>((a, b) => a.compareTo(b));
   final _seenOrder = Queue<String>();
+  final _seenAt = <String, DateTime>{};
   final _outbound = Queue<NetworkEnvelope>();
   final _pumpDone = <Completer<void>>{};
   OutboundSender? _sender;
@@ -166,6 +173,11 @@ final class ConnectorMux {
 
   /// Whether [msgId] was seen inside the dedup window (test seam).
   bool hasSeen(String msgId) => _seen.contains(msgId);
+
+  /// When [msgId] was first accepted by [demux] (inside the dedup window);
+  /// null for ids never seen or already evicted. Reported by the
+  /// `[dm-trace] dedup_drop` line.
+  DateTime? firstSeenAt(String msgId) => _seenAt[msgId];
 
   /// Demuxes one inbound frame (contract §3): validate → dedup → route.
   /// Validation runs BEFORE the dedup window so malformed frames never
@@ -198,8 +210,11 @@ final class ConnectorMux {
   bool _remember(String msgId) {
     if (!_seen.add(msgId)) return false;
     _seenOrder.addLast(msgId);
+    _seenAt[msgId] = _now().toUtc();
     while (_seenOrder.length > dedupWindow) {
-      _seen.remove(_seenOrder.removeFirst());
+      final evicted = _seenOrder.removeFirst();
+      _seen.remove(evicted);
+      _seenAt.remove(evicted);
     }
     return true;
   }
@@ -339,6 +354,7 @@ final class ConnectorMux {
     _sinks.clear();
     _seen.clear();
     _seenOrder.clear();
+    _seenAt.clear();
     _routeTails.clear();
   }
 }

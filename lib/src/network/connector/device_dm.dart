@@ -335,6 +335,18 @@ String normalizeDeviceDmReplyRecipient(String sender) =>
     ? sender
     : 'user:$sender';
 
+/// Routing-metadata-only prefix of an envelope sender/recipient address for
+/// the `[dm-trace]` lines (docs/dm-tracing.md — never the account id): a
+/// user (`user:<uid>` or the backend's rewritten bare uid) renders as
+/// `user`; an agent address (`<agent>@<device>`) renders as the first
+/// [length] characters of the DEVICE id.
+String dmTraceAddressPrefix(String address, {int length = 8}) {
+  final at = address.lastIndexOf('@');
+  if (at <= 0 || at + 1 >= address.length) return 'user';
+  final device = address.substring(at + 1);
+  return device.length <= length ? device : device.substring(0, length);
+}
+
 /// Encrypts and queues one DM reply with the connector-minted frame id.
 Future<String> sendDeviceDmReply({
   required MachineConnector connector,

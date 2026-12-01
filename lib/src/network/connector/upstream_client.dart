@@ -43,8 +43,10 @@
 library;
 
 import 'dart:async';
+import 'dart:convert' show jsonEncode, utf8;
 import 'dart:math' show Random;
 
+import 'dm_trace.dart';
 import 'envelope.dart';
 import 'presence_engine.dart'
     show
@@ -85,6 +87,11 @@ abstract interface class ConnectorSocket {
 abstract interface class ConnectorCloseInfo {
   /// The WebSocket close status code the peer sent; null when unknown.
   int? get closeCode;
+
+  /// The WebSocket close reason text the peer sent (≤123 bytes by the
+  /// WebSocket framing); null when the close frame carried none or no
+  /// close frame arrived (an abnormal drop).
+  String? get closeReason;
 }
 
 /// The peer's close status of [socket] when it can see one (it implements
@@ -94,6 +101,13 @@ abstract interface class ConnectorCloseInfo {
 /// followed by `.closeCode` does not compile.
 int? peerCloseCodeOf(Object? socket) => switch (socket) {
   ConnectorCloseInfo(:final closeCode) => closeCode,
+  _ => null,
+};
+
+/// The peer's close reason of [socket] when it can see one, spelled like
+/// [peerCloseCodeOf]; null for every other socket.
+String? peerCloseReasonOf(Object? socket) => switch (socket) {
+  ConnectorCloseInfo(:final closeReason) => closeReason,
   _ => null,
 };
 
@@ -203,6 +217,8 @@ final class ConnectorUpstreamClient {
     ConnectorClock? clock,
     ConnectorTimers? timers,
     this.idFactory = defaultIdFactory,
+    this.dialReason,
+    this.traceSide,
     this.onLog,
   }) : _jitterFraction = jitterFraction ?? Random().nextDouble,
        _clock = clock ?? const SystemClock(),
@@ -247,6 +263,18 @@ final class ConnectorUpstreamClient {
   /// Frame id factory (injectable for tests).
   final IdFactory idFactory;
 
+  /// Why this client dials, as the `upstream_open` trace line's `reason`
+  /// (null = the daemon's own link): the one-shot roster read of a CLI
+  /// process marks its throwaway link `one_shot_fallback` — a hello+resume
+  /// the relay sees from a device whose daemon is stopped.
+  final String? dialReason;
+
+  /// The `side=` label of every `[dm-trace]` line this client emits
+  /// (docs/dm-tracing.md): the daemon host sets it once, the CLI session's
+  /// own presence passes `cli`, the app `app`. Null = `daemon`, the SDK's
+  /// primary embedder.
+  final String? traceSide;
+
   /// Soft diagnostics sink (null = drop).
   void Function(String message)? onLog;
 
@@ -267,6 +295,35 @@ final class ConnectorUpstreamClient {
   int _attempt = 0;
   int _dialGeneration = 0;
   NetworkEnvelope? _lastRoster;
+
+  /// The `[dm-trace]` formatter (docs/dm-tracing.md) on the client's own
+  /// clock, so link ages and ack RTTs ride the same (fake-able) time seam
+  /// as the backoff ladder.
+  late final _trace = DmTrace(now: _clock.now);
+  DateTime? _startedAt;
+  DateTime? _connectedAt;
+  DateTime? _lostAt;
+  Duration? _lastRetryDelay;
+
+  /// Mail `msgId` → when its frame went out on the socket (the `ack_rx`
+  /// RTT reference). Bounded: a link-long history is all an ack needs.
+  final _sentAt = <String, DateTime>{};
+  static const _sentAtWindow = 256;
+
+  /// Serialized size of the hello the current dial sent (the relay's
+  /// read-limit post-mortem: `upstream_open helloBytes`).
+  int? _lastHelloBytes;
+
+  /// Presence frames sent on the current link — only the first is traced
+  /// (`frame_tx kind=presence`): the heartbeat repeats the same size every
+  /// 20 s, and the connect-time frame is the one that lands within the
+  /// relay's post-dial window.
+  int _linkPresenceFrames = 0;
+
+  /// Set when the frames stream ended WHILE the hello was in flight — the
+  /// peer (or the network) dropped the handshake; read by the handshake
+  /// failure path to attribute `upstream_close who=`.
+  bool _handshakeDroppedByPeer = false;
 
   /// The current link state.
   ConnectorLinkState get state => _state;
@@ -296,6 +353,9 @@ final class ConnectorUpstreamClient {
     // A fresh start is a new link history: stop/start must not inherit the
     // old ladder position.
     _attempt = 0;
+    _lastRetryDelay = null;
+    _startedAt = _clock.now();
+    _lostAt = null;
     _dial();
   }
 
@@ -308,6 +368,9 @@ final class ConnectorUpstreamClient {
     _dialGeneration++;
     _cancelTimers();
     _helloWait = null;
+    if (_connectedAt != null) {
+      _traceClose(who: 'client', reason: 'stop', closeCode: null);
+    }
     await _teardownSocket();
     _transition(ConnectorLinkState.disconnected);
   }
@@ -324,6 +387,7 @@ final class ConnectorUpstreamClient {
       );
     }
     await socket.send(envelope);
+    _traceFrameTx(envelope);
   }
 
   /// Writes the ack frame for a DELIVERED inbound mail frame (refId =
@@ -393,6 +457,7 @@ final class ConnectorUpstreamClient {
         onError: (Object error) => _onSocketGone(generation, '$error'),
       );
       final hello = _buildHello();
+      _lastHelloBytes = _wireBytes(hello);
       try {
         await _runHandshake(socket, hello, generation);
       } on Object {
@@ -422,7 +487,133 @@ final class ConnectorUpstreamClient {
         );
       });
       _transition(ConnectorLinkState.connected);
+      _traceOpen();
     }());
+  }
+
+  /// The `upstream_open` trace line: `attempt` is the ladder index,
+  /// `afterMs` the time since the last loss (or start), `backoffMs` the
+  /// retry delay that led here — the open half of the link timeline; failed
+  /// dials keep their existing diagnostics. `reason` is the constructor's
+  /// [dialReason] (e.g. `one_shot_fallback` for a roster read's throwaway
+  /// link).
+  void _traceOpen() {
+    _connectedAt = _clock.now();
+    final since = _lostAt ?? _startedAt;
+    _traceLine(
+      DmHop.upstreamOpen,
+      fields: {
+        'attempt': _attempt,
+        'afterMs': since == null
+            ? null
+            : _clock.now().difference(since).inMilliseconds,
+        'backoffMs': _lastRetryDelay?.inMilliseconds,
+        'helloBytes': _lastHelloBytes,
+        if (dialReason != null) 'reason': dialReason,
+      },
+    );
+  }
+
+  /// The `upstream_close` trace line (`code`, `reason`, `who`, and the
+  /// link's `durationMs`) — the close half; [who] names the side that tore
+  /// the link down (`server`: the peer or the network; `client`: our own
+  /// stop or handshake give-up). [closeCode]/[closeReason] are the peer's
+  /// WebSocket close pair when a close frame arrived.
+  void _traceClose({
+    required String who,
+    required String reason,
+    int? closeCode,
+    String? closeReason,
+  }) {
+    final durationMs = _trace.ageMs(_connectedAt);
+    _connectedAt = null;
+    _lostAt = _clock.now();
+    _linkPresenceFrames = 0;
+    _traceLine(
+      DmHop.upstreamClose,
+      fields: {
+        'who': who,
+        'code': closeCode,
+        // The peer's close reason text when its close frame carried one;
+        // otherwise our own classification of the drop.
+        'reason': closeReason ?? reason,
+        'durationMs': durationMs,
+      },
+    );
+  }
+
+  /// `frame_tx` — the socket accepted the frame: `bytes` is the JSON wire
+  /// size (the relay's read-limit post-mortem) and `linkAgeMs` how old the
+  /// link was. Traced for the DM-bearing kinds (mail; the ack with the
+  /// delivered id as `ref`), every hello (`kind=hello`, the dial-time
+  /// frame the relay measures), and the FIRST presence frame of a link
+  /// (`sessions` = its exposed-session count; the heartbeat repeats it).
+  /// Mail ids are remembered for the `ack_rx` RTT.
+  void _traceFrameTx(NetworkEnvelope envelope) {
+    final kind = envelope.kind;
+    final isMail = kind == NetworkEnvelopeKind.mail;
+    final isAck = kind == NetworkEnvelopeKind.ack;
+    final isHello = kind == NetworkEnvelopeKind.hello;
+    final isFirstPresence =
+        kind == NetworkEnvelopeKind.presence && _linkPresenceFrames++ == 0;
+    if (!isMail && !isAck && !isHello && !isFirstPresence) return;
+    if (isMail) {
+      final msgId = envelope.msgId;
+      _sentAt[msgId] = _clock.now();
+      if (_sentAt.length > _sentAtWindow) _sentAt.remove(_sentAt.keys.first);
+    }
+    final sessions = envelope.payload['sessions'];
+    _traceLine(
+      DmHop.frameTx,
+      msgId: envelope.msgId,
+      fields: {
+        'kind': kind.wireName,
+        'bytes': _wireBytes(envelope),
+        'linkAgeMs': _trace.ageMs(_connectedAt),
+        if (isAck) 'ref': envelope.refId,
+        if (sessions is List) 'sessions': sessions.length,
+      },
+    );
+  }
+
+  /// Serialized JSON wire size of [envelope] — what the IO adapter writes
+  /// (`jsonEncode(envelope.toJson())` as UTF-8).
+  static int _wireBytes(NetworkEnvelope envelope) =>
+      utf8.encode(jsonEncode(envelope.toJson())).length;
+
+  /// `ack_rx` — the relay's ack of a frame WE sent (refId = our msgId):
+  /// `rttMs` since that frame's `frame_tx`. The contract today defines
+  /// acks connector→server only; this stays silent until the relay sends
+  /// them (docs/dm-tracing.md §Server side).
+  void _traceAckRx(NetworkEnvelope envelope) {
+    final refId = envelope.refId;
+    if (refId == null) return;
+    final sentAt = _sentAt.remove(refId);
+    _traceLine(
+      DmHop.ackRx,
+      msgId: refId,
+      fields: {
+        'rttMs': sentAt == null
+            ? null
+            : _clock.now().difference(sentAt).inMilliseconds,
+      },
+    );
+  }
+
+  /// Every line of this client carries `side=<traceSide>` (docs/dm-tracing.md
+  /// joins the three logs on it).
+  void _traceLine(
+    DmHop hop, {
+    String msgId = '',
+    Map<String, Object?> fields = const {},
+  }) {
+    onLog?.call(
+      _trace.line(
+        hop,
+        msgId: msgId,
+        fields: {'side': traceSide ?? 'daemon', ...fields},
+      ),
+    );
   }
 
   /// Builds the §4 hello envelope (deviceId + optional deviceToken +
@@ -458,6 +649,7 @@ final class ConnectorUpstreamClient {
     });
     try {
       await socket.send(hello);
+      _traceFrameTx(hello);
       final reply = await _helloWait!.future;
       if (reply.kind != NetworkEnvelopeKind.helloOk ||
           reply.refId != hello.msgId) {
@@ -469,6 +661,16 @@ final class ConnectorUpstreamClient {
     } on Object catch (error) {
       onLog?.call('handshake failed: $error');
       final retryAfter = _duplicateDialRetryAfter(socket);
+      // The peer ended the stream under our hello (the relay's read-limit
+      // kill lands here): who=server, not our own give-up.
+      final droppedByPeer = _handshakeDroppedByPeer;
+      _handshakeDroppedByPeer = false;
+      _traceClose(
+        who: droppedByPeer ? 'server' : 'client',
+        reason: droppedByPeer ? 'handshake_dropped' : 'handshake_failed',
+        closeCode: peerCloseCodeOf(socket),
+        closeReason: peerCloseReasonOf(socket),
+      );
       await _teardownSocket();
       _retry(generation, retryAfter: retryAfter);
       rethrow;
@@ -477,6 +679,8 @@ final class ConnectorUpstreamClient {
 
   void _onFrame(NetworkEnvelope envelope) {
     switch (envelope.kind) {
+      case NetworkEnvelopeKind.ack:
+        _traceAckRx(envelope);
       case NetworkEnvelopeKind.helloOk:
         final wait = _helloWait;
         if (wait != null && !wait.isCompleted) wait.complete(envelope);
@@ -509,6 +713,7 @@ final class ConnectorUpstreamClient {
   void _onSocketGone(int generation, String reason) {
     final wasHandshaking = _helloWait != null;
     if (wasHandshaking) {
+      _handshakeDroppedByPeer = true;
       final wait = _helloWait;
       if (wait != null && !wait.isCompleted) {
         wait.completeError(StateError(reason));
@@ -517,6 +722,13 @@ final class ConnectorUpstreamClient {
     }
     if (generation != _dialGeneration) return;
     onLog?.call('link lost: $reason');
+    final closeCode = peerCloseCodeOf(_socket);
+    _traceClose(
+      who: 'server',
+      reason: reason == 'socket closed' ? 'socket_closed' : 'socket_error',
+      closeCode: closeCode,
+      closeReason: peerCloseReasonOf(_socket),
+    );
     final retryAfter = _duplicateDialRetryAfter(_socket);
     unawaited(_teardownSocket());
     _retry(generation, retryAfter: retryAfter);
@@ -583,18 +795,17 @@ final class ConnectorUpstreamClient {
     _transition(ConnectorLinkState.disconnected);
     if (!_running) return;
     _reconnectTimer?.cancel();
-    _reconnectTimer = _timers.delayed(
-      upstreamRetryDelay(
-        _attempt,
-        _jitterFraction(),
-        retryAfter: retryAfter,
-        backoff: backoff,
-      ),
-      () {
-        _reconnectTimer = null;
-        if (_running && generation == _dialGeneration) _dial();
-      },
+    final delay = upstreamRetryDelay(
+      _attempt,
+      _jitterFraction(),
+      retryAfter: retryAfter,
+      backoff: backoff,
     );
+    _lastRetryDelay = delay;
+    _reconnectTimer = _timers.delayed(delay, () {
+      _reconnectTimer = null;
+      if (_running && generation == _dialGeneration) _dial();
+    });
   }
 
   void _cancelTimers() {

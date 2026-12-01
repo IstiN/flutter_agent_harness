@@ -97,6 +97,38 @@ void main() {
     mux.dispose();
   });
 
+  test('firstSeenAt stamps the FIRST acceptance (the dedup_drop trace '
+      'seam) and leaves the window together with its id', () async {
+    var now = DateTime.utc(2026, 11, 24, 12);
+    final mux = ConnectorMux(dedupWindow: 2, now: () => now);
+    mux.registerSink(
+      const MailRoute(network: 'net-a', channel: 'chan-1'),
+      (_) async {},
+    );
+    expect(mux.firstSeenAt('m-1'), isNull);
+    expect(mux.demux(mail('m-1')), DemuxOutcome.delivered);
+    expect(mux.firstSeenAt('m-1'), DateTime.utc(2026, 11, 24, 12));
+
+    now = now.add(const Duration(seconds: 3));
+    expect(mux.demux(mail('m-1')), DemuxOutcome.duplicate);
+    expect(
+      mux.firstSeenAt('m-1'),
+      DateTime.utc(2026, 11, 24, 12),
+      reason: 'the first sighting, not the redelivery',
+    );
+
+    // Window of 2: m-2, m-3 evict m-1 — its stamp goes with it; a fresh
+    // sighting after eviction re-learns at the new time.
+    mux.demux(mail('m-2'));
+    mux.demux(mail('m-3'));
+    expect(mux.firstSeenAt('m-1'), isNull, reason: 'evicted with the id');
+    mux.demux(mail('m-1'));
+    expect(mux.firstSeenAt('m-1'), now);
+    await mux.settle();
+    mux.dispose();
+    expect(mux.firstSeenAt('m-1'), isNull, reason: 'dispose clears the stamps');
+  });
+
   test('dedup window survives a simulated reconnect (AC2)', () async {
     final mux = ConnectorMux();
     final delivered = <String>[];

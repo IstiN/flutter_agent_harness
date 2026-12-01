@@ -48,6 +48,7 @@ import 'headless_config.dart';
 import 'headless_prompt.dart';
 import 'network_presence.dart';
 import '../network/connector/device_dm.dart' show deviceDmReplyAddressPrefix;
+import '../network/connector/dm_trace.dart';
 import 'hep.dart';
 import 'stream_json.dart';
 import 'resumed_context_cache.dart';

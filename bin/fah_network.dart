@@ -5,6 +5,13 @@ part of 'fah.dart';
 /// the command runner and clients remain pure and fakeable.
 Future<int> _runNetworkCommand(List<String> args) async {
   final httpClient = http.Client();
+  // The one-shot roster fallback's `onLog` (docs/dm-tracing.md): its own
+  // upstream dial — a hello+resume from a device whose daemon may be
+  // stopped — lands in the daemon's connector.log as `upstream_open …
+  // reason=one_shot_fallback`.
+  final connectorLog = ConnectorFileLog(
+    logPath: '${_homeDir()}/.fah/logs/connector.log',
+  );
   try {
     final store = FileNetworkCredentialStore(_homeDir());
     final relayBaseUrl = _networkRelayBaseUrl();
@@ -28,6 +35,7 @@ Future<int> _runNetworkCommand(List<String> args) async {
         devices: deviceClient,
         baseUrl: relayBaseUrl,
         stateFile: connectorDaemonStateFile(_homeDir()),
+        onLog: connectorLog.write,
       ),
       out: stdout.writeln,
       error: stderr.writeln,
@@ -35,6 +43,7 @@ Future<int> _runNetworkCommand(List<String> args) async {
     return await runner.run(args);
   } finally {
     httpClient.close();
+    await connectorLog.close();
   }
 }
 

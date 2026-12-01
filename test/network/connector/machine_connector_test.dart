@@ -939,6 +939,192 @@ void main() {
       connector.dispose();
     });
   });
+
+  group('[dm-trace] hop lines (docs/dm-tracing.md)', () {
+    const channel = 'dm:user:u1:goal_builder@macbook';
+    late List<String> written;
+    late MachineConnector connector;
+
+    setUp(() async {
+      server.seedDevice('macbook', networks: ['personal-x']);
+      written = <String>[];
+      connector = buildConnector();
+      connector.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (mail) async => written.add(mail.msgId),
+      );
+      await connector.start();
+      await _waitUntil(() => connector.isConnected);
+    });
+
+    tearDown(() async {
+      await connector.stop();
+      connector.dispose();
+    });
+
+    Iterable<String> hop(String name, [String? msgId]) => logs.where(
+      (line) =>
+          line.contains('hop=$name ') &&
+          (msgId == null || line.contains('msgId=$msgId ')),
+    );
+
+    bool acked(String msgId) => server.received.any(
+      (frame) => frame.kind == NetworkEnvelopeKind.ack && frame.refId == msgId,
+    );
+
+    test('accepted DM: frame_rx (from/kind) → ack_tx via=live, side=daemon on '
+        'every line, never the payload', () async {
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-1', channel, ciphertext: 'secret-ciphertext-1'),
+      );
+      await _waitUntil(() => written.contains('dm-1'));
+      await _waitUntil(() => acked('dm-1'));
+      final rx = hop('frame_rx', 'dm-1').single;
+      expect(
+        rx,
+        matches(
+          RegExp(
+            r'^\[dm-trace\] \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z '
+            r'hop=frame_rx ',
+          ),
+        ),
+      );
+      expect(rx, contains('side=daemon'));
+      expect(rx, contains('from=user'), reason: 'user senders stay anonymous');
+      expect(rx, contains('kind=mail'));
+      expect(
+        hop('ack_tx', 'dm-1').single,
+        allOf(contains('via=live'), contains('side=daemon')),
+      );
+      expect(hop('echo_drop', 'dm-1'), isEmpty);
+      expect(hop('dedup_drop', 'dm-1'), isEmpty);
+      expect(logs.join('\n'), isNot(contains('secret-ciphertext-1')));
+    });
+
+    test('redelivery: a second frame_rx and dedup_drop with firstSeen — no '
+        'second sink write, no second ack', () async {
+      server.deliverTo(deviceId: 'macbook', mail: _mailFor('dm-2', channel));
+      await _waitUntil(() => written.contains('dm-2'));
+      await _waitUntil(() => acked('dm-2'));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      server.deliverTo(deviceId: 'macbook', mail: _mailFor('dm-2', channel));
+      await _waitUntil(() => hop('dedup_drop', 'dm-2').isNotEmpty);
+      expect(hop('frame_rx', 'dm-2'), hasLength(2));
+      final drop = hop('dedup_drop', 'dm-2').single;
+      expect(
+        drop,
+        contains(
+          RegExp(r'firstSeen=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z'),
+        ),
+      );
+      expect(drop, contains('side=daemon'));
+      expect(written.where((id) => id == 'dm-2'), hasLength(1));
+      expect(
+        hop('ack_tx', 'dm-2'),
+        hasLength(1),
+        reason: 'the collapsed duplicate is not acknowledged again',
+      );
+    });
+
+    test('ACL reject: acl_drop reason + ack_tx via=live; an agent sender is '
+        'traced by its DEVICE prefix', () async {
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: NetworkEnvelope(
+          kind: NetworkEnvelopeKind.mail,
+          msgId: 'rm-9',
+          network: 'personal-x',
+          channel: channel,
+          from: 'scout@device-other-1',
+          to: 'goal_builder@macbook',
+          ts: '2026-11-12T10:00:00.000Z',
+          ciphertext: '/approval secret-marker-xyz',
+        ),
+      );
+      await _waitUntil(() => hop('acl_drop', 'rm-9').isNotEmpty);
+      await _waitUntil(() => acked('rm-9'));
+      final drop = hop('acl_drop', 'rm-9').single;
+      expect(drop, contains('reason='));
+      expect(drop, contains('side=daemon'));
+      expect(drop, isNot(contains('secret-marker-xyz')));
+      expect(
+        logs,
+        anyElement(contains('ACL rejected mail rm-9: ')),
+        reason: 'the existing diagnostic stays',
+      );
+      expect(hop('frame_rx', 'rm-9').single, contains('from=device-o'));
+      expect(hop('ack_tx', 'rm-9').single, contains('via=live'));
+      expect(written, isEmpty);
+    });
+
+    test(
+      'own echo: echo_drop reason=own_echo, ack_tx via=live, no sink write',
+      () async {
+        final sentId = await connector.sendMail(
+          network: 'personal-x',
+          channel: channel,
+          from: 'goal_builder@macbook',
+          to: 'user:u1',
+          ciphertext: 'c-own',
+        );
+        await _waitUntil(
+          () => server.persistedMail.any((frame) => frame.msgId == sentId),
+        );
+        final echo = server.persistedMail
+            .where((frame) => frame.msgId == sentId)
+            .first;
+        server.deliverTo(deviceId: 'macbook', mail: echo);
+        await _waitUntil(() => hop('echo_drop', sentId).isNotEmpty);
+        await _waitUntil(() => acked(sentId));
+        final drop = hop('echo_drop', sentId).single;
+        expect(drop, contains('reason=own_echo'));
+        expect(drop, contains('side=daemon'));
+        expect(hop('ack_tx', sentId).single, contains('via=live'));
+        expect(written, isEmpty);
+      },
+    );
+
+    test('outbox: outbox_enqueue reason=upstream_down while the link is down; '
+        'outbox_drain queued/ageMs/delivered on resume', () async {
+      server.dropAll();
+      server.failNextDials = 1000;
+      await _waitUntil(() => !connector.isConnected);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final id1 = await connector.sendMail(
+        network: 'personal-x',
+        channel: channel,
+        from: 'goal_builder@macbook',
+        to: 'user:u1',
+        ciphertext: 'q-1',
+      );
+      final id2 = await connector.sendMail(
+        network: 'personal-x',
+        channel: channel,
+        from: 'goal_builder@macbook',
+        to: 'user:u1',
+        ciphertext: 'q-2',
+      );
+      expect(
+        hop('outbox_enqueue', id1).single,
+        allOf(contains('reason=upstream_down'), contains('side=daemon')),
+      );
+      expect(hop('outbox_enqueue', id2), hasLength(1));
+      expect(hop('outbox_drain'), isEmpty, reason: 'nothing drains offline');
+
+      server.failNextDials = 0;
+      await _waitUntil(() => connector.isConnected);
+      await _waitUntil(() => server.persistedMail.length >= 2);
+      final drain = hop('outbox_drain').single;
+      expect(drain, contains('msgId=$id1'));
+      expect(drain, contains('queued=2'));
+      expect(drain, contains('delivered=2'));
+      expect(drain, contains(RegExp(r'ageMs=\d+')));
+      expect(drain, isNot(contains('reason=')));
+      expect(logs.join('\n'), isNot(contains('q-1')));
+    });
+  });
 }
 
 NetworkEnvelope _mailFor(
