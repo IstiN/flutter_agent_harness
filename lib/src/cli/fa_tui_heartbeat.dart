@@ -47,7 +47,7 @@ extension FaTuiModelHeartbeat on FaTuiModel {
     if (msg is InterruptArmedMsg) return _handleInterruptArmed();
     if (msg is CtrlCWindowExpiredMsg) return _handleWindowExpired(msg);
     if (msg is OpenPromptMsg) {
-      _promptCompleter = msg.completer;
+      promptCompleter = msg.completer;
       return (copyWith(prompt: TuiPromptState(msg.spec)), null);
     }
     if (isExited()) return (this, () => quit());

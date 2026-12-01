@@ -6,7 +6,9 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// (`ScheduledMessageQueue.formatDelay`), so waking at the next wall-clock
   /// minute boundary is exact — no sub-minute waste, no timers while nothing
   /// is scheduled, and the "due now" flip appears within a minute.
-  Cmd _scheduleScheduledTick() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  Cmd scheduleScheduledTick() {
     final nowMs = nowFn().millisecondsSinceEpoch;
     final delayMs = 60000 - (nowMs % 60000);
     return () async {
@@ -24,7 +26,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     if (msg is ScheduledTickMsg) return _handleScheduledTick();
     if (msg is JobBoardMsg) return _handleJobBoard(msg);
     if (msg is SubagentBoardMsg) return _handleSubagentBoard(msg);
-    if (msg is WaitingStatusMsg) return _handleWaitingStatus(msg);
+    if (msg is WaitingStatusMsg) return handleWaitingStatus(msg);
     return null;
   }
 
@@ -42,7 +44,7 @@ extension FaTuiModelDispatch on FaTuiModel {
         !scheduledTickPending) {
       return (
         next.copyWith(scheduledTickPending: true),
-        _scheduleScheduledTick(),
+        scheduleScheduledTick(),
       );
     }
     return (next, null);
@@ -70,7 +72,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     }
     return (
       next.copyWith(scheduledTickPending: true),
-      _scheduleScheduledTick(),
+      scheduleScheduledTick(),
     );
   }
 
@@ -94,11 +96,11 @@ extension FaTuiModelDispatch on FaTuiModel {
       // Echo-time head trims shift every anchored index (#827 review): the
       // sticky pin from the running turn survives the drain. The boot
       // anchor dissolves either way.
-      stickyIndex: _stickyShiftedBy(echoCut),
+      stickyIndex: stickyShiftedBy(echoCut),
       bootAnchorLine: 0,
     );
     final next = cleared.copyWith(
-      scrollOffset: cleared._followAnchor(cleared._wrappedLines()),
+      scrollOffset: cleared.followAnchor(cleared.wrappedLines()),
       follow: const FollowMode.live(),
       heldAnchorLine: -1,
     );
@@ -123,7 +125,7 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// message branch is exercisable headlessly.
   @visibleForTesting
   FaTuiModel setInputTextForTest(String text) {
-    final (model, _) = update(_SetInputTextMsg(text));
+    final (model, _) = update(SetInputTextMsg(text));
     return model as FaTuiModel;
   }
 
@@ -132,10 +134,10 @@ extension FaTuiModelDispatch on FaTuiModel {
     if (msg is _ThemeChangedMsg) return _handleThemeChanged();
     if (msg is _OpenModelMenuMsg) return _handleOpenModelMenu();
     if (_handlePickerMsg(msg) case final picker?) return picker;
-    if (_handleHostStateMsg(msg) case final host?) return host;
+    if (handleHostStateMsg(msg) case final host?) return host;
     if (msg is _QuitRequestedMsg) return (this, () => quit());
     if (msg is ThemeSwappedMsg) return _handleThemeSwapped();
-    if (msg is PasteboardResultMsg) return _handlePasteboardResult(msg);
+    if (msg is PasteboardResultMsg) return handlePasteboardResult(msg);
     return _handleTerminalMsg(msg);
   }
 
@@ -144,24 +146,24 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// #830 review): the contract says "any other key/input", and a paste
   /// between two presses must never turn press 2 into an exit.
   UiUpdate _handleTerminalMsg(Msg msg) {
-    if (msg is WindowSizeMsg) return _handleWindowSize(msg);
+    if (msg is WindowSizeMsg) return handleWindowSize(msg);
     if (msg is MouseClickMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseClick(msg));
+      return _withFreshCtrlCWindow(msg, () => handleMouseClick(msg));
     }
     if (msg is MouseMotionMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseMotion(msg));
+      return _withFreshCtrlCWindow(msg, () => handleMouseMotion(msg));
     }
     if (msg is MouseReleaseMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseRelease(msg));
+      return _withFreshCtrlCWindow(msg, () => handleMouseRelease(msg));
     }
     if (msg is MouseWheelMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseWheel(msg));
+      return _withFreshCtrlCWindow(msg, () => handleMouseWheel(msg));
     }
     if (msg is PasteMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handlePaste(msg));
+      return _withFreshCtrlCWindow(msg, () => handlePaste(msg));
     }
     if (msg is PromptClipboardTextMsg) {
-      return _handlePromptClipboardText(msg);
+      return handlePromptClipboardText(msg);
     }
     return _handleKeyMsg(msg);
   }
@@ -181,7 +183,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     if (msg is KeyMsg) {
       return _withFreshCtrlCWindow(
         msg,
-        () => _handleKey(msg),
+        () => handleKey(msg),
         keepWindow: msg.key == 'ctrl+c',
       );
     }
@@ -202,11 +204,11 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// boundary — never a torn frame (E1).
   UiUpdate _handleThemeChanged() {
     final copy = copyWith(menuSelected: menuSelected);
-    copy._wrapCache = _WrapCache();
+    copy.wrapCache = _WrapCache();
     // The sticky echo caches formatted rows keyed on width+content —
     // both unchanged by a theme switch — so drop it explicitly or the
     // pinned lines keep the old palette until the next submit.
-    copy._stickyFmtSource = null;
+    copy.stickyFmtSource = null;
     return (copy, null);
   }
 
@@ -298,6 +300,8 @@ extension FaTuiModelDispatch on FaTuiModel {
     return (current, lastCmd);
   }
 
-  FaTuiModel _updateMenuForInput(FaTuiModel model) =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiModel updateMenuForEditedInput(FaTuiModel model) =>
       updateMenuForInput(model, callbacks);
 }

@@ -1,16 +1,27 @@
 /// The viewport scroll machinery (issues #827 + #1348) — the follow
 /// anchor, pin-to-bottom tail tracking, and the shared wrap cache bridge —
 /// split out of `fa_tui.dart` to keep it under the repo's 2800-line size
-/// gate. Same library (a `part of`), so the extension sees the model's
-/// private members; the render state (`_wrapCache`) is declared on
-/// [FaTuiModel] itself — extensions cannot add fields.
-part of 'fa_tui.dart';
+/// gate. A standalone library now, so the extension touches only
+/// `@internal` model members; the render state (`wrapCache`) is declared
+/// on [FaTuiModel] itself — extensions cannot add fields.
+library;
+import 'package:meta/meta.dart';
 
-extension _TuiViewport on FaTuiModel {
+import 'ansi_markdown.dart';
+import 'tui_hit_regions.dart';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import '../viewport/follow_mode.dart';
+import 'fa_tui.dart';
+
+/// Internal: shared across the fa_tui facade files.
+extension TuiViewport on FaTuiModel {
   /// Resize (gh-1433 E8 + gh-1439 E2). Split out of fa_tui.dart to keep
   /// the model file under the repo's ≤2800-line gate — the scroll math
   /// lives here with the rest of the viewport machinery.
-  UiUpdate _handleWindowSize(WindowSizeMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleWindowSize(WindowSizeMsg msg) {
     // Same-size report is a no-op (issue #1977 edge case): re-clamping an
     // unchanged layout plus the ClearScreenMsg below would burn a full
     // repaint for zero geometry change. The program already skips its
@@ -26,7 +37,7 @@ extension _TuiViewport on FaTuiModel {
     // the screen so no old frame artifacts survive the relayout. Wrapped
     // rows are recomputed at the NEW width.
     final resized = copyWith(termWidth: msg.width, termHeight: msg.height);
-    final wrapped = resized._wrappedLines(msg.width);
+    final wrapped = resized.wrappedLines(msg.width);
     return (
       resized.copyWith(
         // Held (gh-1439 E2): the anchor is a transcript line — the new
@@ -41,7 +52,9 @@ extension _TuiViewport on FaTuiModel {
   /// Mouse-wheel routing (issue #278 + gh-1439). Split out of fa_tui.dart
   /// to keep the model file under the repo's ≤2800-line gate — same
   /// library (`part of`), so the extension sees the model's privates.
-  UiUpdate _handleMouseWheel(MouseWheelMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleMouseWheel(MouseWheelMsg msg) {
     // Capture off: the hint says wheel is disabled — honor it even for
     // bytes a not-yet-disarmed terminal still sends (issue #278, AC4).
     if (!mouseCapture) return (this, null);
@@ -56,9 +69,11 @@ extension _TuiViewport on FaTuiModel {
   /// re-engage affordance — one full-width row, a click jumps live and
   /// flushes the count. Live — or held with nothing new, where the rule
   /// row is the fold hint — registers nothing.
-  void _registerJumpLiveRegion(int stickyRows, int historyRows) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  void registerJumpLiveRegion(int stickyRows, int historyRows) {
     if (follow.isLive || follow.unseen <= 0) return;
-    _hitRegions.add(
+    hitRegions.add(
       TuiHitRegion(
         x: 0,
         y: stickyRows + historyRows,
@@ -81,7 +96,7 @@ extension _TuiViewport on FaTuiModel {
     if (delta == 0) return (this, null);
     final (next, _) = hub!.handleKey(
       delta < 0 ? 'up' : 'down',
-      viewport: _viewportHeight - 3,
+      viewport: viewportHeight - 3,
     );
     return (copyWith(hub: next), null);
   }
@@ -92,9 +107,9 @@ extension _TuiViewport on FaTuiModel {
   UiUpdate _wheelTranscript(MouseWheelMsg msg) {
     switch (msg.mouse.button) {
       case MouseButton.wheelUp:
-        return (_scrolledTo(scrollOffset - 3, pageGesture: true), null);
+        return (scrolledTo(scrollOffset - 3, pageGesture: true), null);
       case MouseButton.wheelDown:
-        return (_scrolledTo(scrollOffset + 3, pageGesture: true), null);
+        return (scrolledTo(scrollOffset + 3, pageGesture: true), null);
       default:
         return (this, null);
     }
@@ -109,12 +124,14 @@ extension _TuiViewport on FaTuiModel {
   /// boot's, not the user's. Holding stores the transcript line at the
   /// window's top edge ([heldAnchorLine]) so trims/resizes re-anchor the
   /// same logical position (E1/E2).
-  FaTuiModel _scrolledTo(int offset, {bool pageGesture = false}) {
-    final wrapped = _wrappedLines();
-    final bottom = _scrollBottom(wrapped);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiModel scrolledTo(int offset, {bool pageGesture = false}) {
+    final wrapped = wrappedLines();
+    final bottom = scrollBottom(wrapped);
     final next = offset.clamp(0, _scrollTopMax(wrapped));
     final arm = pageGesture
-        ? FollowMode.nearBottomArmExtent(_viewportHeight)
+        ? FollowMode.nearBottomArmExtent(viewportHeight)
         : 0;
     final followMode = follow.userScrolled(
       distanceFromLiveEdge: bottom - next,
@@ -130,10 +147,12 @@ extension _TuiViewport on FaTuiModel {
 
   /// The explicit re-engage (End key / jump-chip click): live at the
   /// bottom edge, count flushed, anchor cleared. Exactly one action.
-  FaTuiModel _jumpToLive() {
-    final wrapped = _wrappedLines();
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiModel jumpToLive() {
+    final wrapped = wrappedLines();
     return copyWith(
-      scrollOffset: _scrollBottom(wrapped),
+      scrollOffset: scrollBottom(wrapped),
       follow: follow.jumpToLive(),
       heldAnchorLine: -1,
       bootAnchorLine: 0,
@@ -144,7 +163,7 @@ extension _TuiViewport on FaTuiModel {
   /// the logical anchor for a held window (binary search over
   /// [lineStartRows]; the sentinel tail entry is excluded).
   int _anchorLineAtRow(int row) {
-    final starts = _wrapCache.lineStartRows;
+    final starts = wrapCache.lineStartRows;
     if (starts.length <= 1) return 0;
     var lo = 0;
     var hi = starts.length - 2;
@@ -167,8 +186,10 @@ extension _TuiViewport on FaTuiModel {
   /// derived from the PRE-trim wrap cache (read before any re-sync).
   /// Returns `(newAnchorLine, newOffset)`; an unheld or anchorless state
   /// passes through clamped unchanged.
-  HeldAnchor _heldAnchorShiftedByCut(int cut) {
-    final bottom = _scrollBottom(_wrappedLines());
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  HeldAnchor heldAnchorShiftedByCut(int cut) {
+    final bottom = scrollBottom(wrappedLines());
     if (!follow.isHeld || heldAnchorLine < 0) {
       return (heldAnchorLine, scrollOffset.clamp(0, bottom));
     }
@@ -186,7 +207,7 @@ extension _TuiViewport on FaTuiModel {
     // (E2). (When the fence-repair synthetic was prepended the shift is
     // the raw cut − 1, so the row can drift by one dropped line's height
     // in that rare shape.)
-    final starts = _wrapCache.lineStartRows;
+    final starts = wrapCache.lineStartRows;
     final shifted = (heldAnchorLine - cut).clamp(0, starts.length - 2);
     final droppedRows = starts[cut.clamp(0, starts.length - 1)];
     // The trim removes whole head rows from the same wrapped layout, so
@@ -200,11 +221,11 @@ extension _TuiViewport on FaTuiModel {
   /// same logical position at any width. -1 anchors degrade to the clamped
   /// raw offset.
   int _heldAnchorRow(List<String> wrapped) {
-    final bottom = _scrollBottom(wrapped);
+    final bottom = scrollBottom(wrapped);
     if (!follow.isHeld || heldAnchorLine < 0) {
-      return _clampScroll(scrollOffset, wrapped);
+      return clampScroll(scrollOffset, wrapped);
     }
-    final starts = _wrapCache.lineStartRows;
+    final starts = wrapCache.lineStartRows;
     final anchor = heldAnchorLine.clamp(0, starts.length - 2);
     return starts[anchor].clamp(0, bottom);
   }
@@ -213,7 +234,9 @@ extension _TuiViewport on FaTuiModel {
   /// lines (issue #827 review): the pinned echo is a transcript index —
   /// it shifts by the cut, and a trim that swallowed the pinned echo
   /// drops the pin (-1) instead of leaving it aimed at a foreign line.
-  int _stickyShiftedBy(int cut) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int stickyShiftedBy(int cut) {
     if (cut == 0 || stickyIndex < 0) return stickyIndex;
     final shifted = stickyIndex - cut;
     return shifted < 0 ? -1 : shifted;
@@ -222,9 +245,11 @@ extension _TuiViewport on FaTuiModel {
   /// Host-driven state pushes: the hub overlay board and the composer
   /// text/history setters. Split out of [_updateAfterExitCheck] to keep
   /// the dispatcher's decision count under the CRAP ratchet.
-  UiUpdate? _handleHostStateMsg(Msg msg) {
-    if (msg is HubStateMsg) return _handleHubStateMsg(msg);
-    if (msg is _CloseHubMsg) return (copyWith(clearHub: true), null);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate? handleHostStateMsg(Msg msg) {
+    if (msg is HubStateMsg) return handleHubStateMsg(msg);
+    if (msg is CloseHubMsg) return (copyWith(clearHub: true), null);
     if (msg is SetBootAnchorMsg) {
       // The count is captured at the CONTROLLER call site (issue #446
       // wave-14, CI round 2): the queued message is consumed only after
@@ -246,14 +271,14 @@ extension _TuiViewport on FaTuiModel {
       // anyway — same end state, one extra bounded pass.
       final anchored = copyWith(bootAnchorLine: msg.line);
       if (!followTail) return (anchored, null);
-      final wrapped = anchored._wrappedLines();
+      final wrapped = anchored.wrappedLines();
       return (
-        anchored.copyWith(scrollOffset: anchored._followAnchor(wrapped)),
+        anchored.copyWith(scrollOffset: anchored.followAnchor(wrapped)),
         null,
       );
     }
 
-    if (msg is _SetInputTextMsg) {
+    if (msg is SetInputTextMsg) {
       return (
         copyWith(
           inputText: msg.text,
@@ -304,12 +329,14 @@ extension _TuiViewport on FaTuiModel {
   /// so waitForBoot never saw the row. Parking is the replay tail's
   /// privilege; with nothing after the anchor the window pins to the
   /// banner's head instead, so the boot marker rows always paint.
-  int _followAnchor(List<String> wrapped) {
-    final bottom = _scrollBottom(wrapped);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int followAnchor(List<String> wrapped) {
+    final bottom = scrollBottom(wrapped);
     final boot = _bootAnchorRow();
-    if (boot != null && wrapped.length > _viewportHeight) {
+    if (boot != null && wrapped.length > viewportHeight) {
       final region = wrapped.length - boot;
-      if (region > 1 && region <= _viewportHeight && boot > bottom) {
+      if (region > 1 && region <= viewportHeight && boot > bottom) {
         return boot;
       }
       if (region <= 1) {
@@ -336,8 +363,8 @@ extension _TuiViewport on FaTuiModel {
     if (bootAnchorLine <= 0 || bootAnchorLine >= outputLines.length) {
       return null;
     }
-    _wrappedLines(); // refresh the shared wrap cache when stale
-    final starts = _wrapCache.lineStartRows;
+    wrappedLines(); // refresh the shared wrap cache when stale
+    final starts = wrapCache.lineStartRows;
     if (bootAnchorLine >= starts.length) return null;
     return starts[bootAnchorLine];
   }
@@ -345,7 +372,9 @@ extension _TuiViewport on FaTuiModel {
   /// The boot-anchor index after a transcript head-trim dropped [cut]
   /// lines: every transcript index shifts by the cut; a trim that
   /// swallowed the anchor drops it (0 — plain bottom follow).
-  int _bootAnchorShiftedBy(int cut) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int bootAnchorShiftedBy(int cut) {
     if (cut == 0 || bootAnchorLine <= 0) return bootAnchorLine;
     final shifted = bootAnchorLine - cut;
     return shifted < 0 ? 0 : shifted;
@@ -356,34 +385,38 @@ extension _TuiViewport on FaTuiModel {
   /// user's own offset already sits there. The park survives frames with
   /// no new output (spinner ticks, keys, resize); the next streamed append
   /// hands the window back to the stream, which re-anchors at
-  /// [_followAnchor] — [_handleOutputMsg] owns that decision ("the stream
+  /// [followAnchor] — [_handleOutputMsg] owns that decision ("the stream
   /// owns the window").
-  int _followOffset(List<String> wrapped) {
-    if (scrollOffset > _scrollBottom(wrapped)) return scrollOffset;
-    return _followAnchor(wrapped);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int followOffset(List<String> wrapped) {
+    if (scrollOffset > scrollBottom(wrapped)) return scrollOffset;
+    return followAnchor(wrapped);
   }
 
   /// The highest offset a user scroll may store: the follow anchor while
   /// the latch holds (the boot-resume park), the plain bottom when
-  /// detached. Same computation as [_followAnchor] while latched: the
+  /// detached. Same computation as [followAnchor] while latched: the
   /// stream re-anchor and the user-scroll ceiling must not drift.
   int _scrollTopMax(List<String> wrapped) =>
-      followTail ? _followAnchor(wrapped) : _scrollBottom(wrapped);
+      followTail ? followAnchor(wrapped) : scrollBottom(wrapped);
 
   /// The output history formatted and wrapped to physical rows at [width]
   /// (default: the current terminal width). All scroll math happens in
   /// these rows — raw line counts lie once long lines wrap. Memoized in the
   /// shared [_WrapCache]: the O(transcript) markdown+wrap pass re-runs only
   /// when the source list or the width actually changes.
-  List<String> _wrappedLines([int? width]) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  List<String> wrappedLines([int? width]) {
     final w = width ?? termWidth;
-    final cache = _wrapCache;
+    final cache = wrapCache;
     if (identical(cache.source, outputLines) && cache.width == w) {
       return cache.rows; // pure hit: scroll math / key presses pay nothing
     }
-    var tx = w == cache.width ? cache._tx : null;
+    var tx = w == cache.width ? cache.tx : null;
     tx ??= TranscriptMarkdown(width: w);
-    cache._tx = tx;
+    cache.tx = tx;
     tx.sync(outputLines); // O(delta) on appends; legacy pass only after a
     // resize/front-trim, where it is byte-identical to formatAll.
     cache
@@ -395,9 +428,13 @@ extension _TuiViewport on FaTuiModel {
   }
 
   /// The scroll offset that puts the last wrapped row at the bottom.
-  int _scrollBottom(List<String> wrapped) =>
-      (wrapped.length - _viewportHeight).clamp(0, wrapped.length);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int scrollBottom(List<String> wrapped) =>
+      (wrapped.length - viewportHeight).clamp(0, wrapped.length);
 
-  int _clampScroll(int offset, List<String> wrapped) =>
-      offset.clamp(0, _scrollBottom(wrapped));
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int clampScroll(int offset, List<String> wrapped) =>
+      offset.clamp(0, scrollBottom(wrapped));
 }

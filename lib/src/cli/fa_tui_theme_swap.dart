@@ -1,7 +1,7 @@
 /// Hot theme swap (issue #276) — split out of `fa_tui.dart` to keep it
 /// under the repo's 2800-line size gate. Same library (a `part of`), so
-/// the extension sees FaTuiModel's private members (`_wrapCache`,
-/// `_stickyFmtRows`).
+/// the extension sees FaTuiModel's private members (`wrapCache`,
+/// `stickyFmtRows`).
 part of 'fa_tui.dart';
 
 /// Hot theme swap (issue #276): repaints every frame with the new
@@ -19,10 +19,10 @@ extension FaTuiThemeSwap on FaTuiModel {
   /// loop, so no torn half-themed frame is emitted.
   UiUpdate _handleThemeSwapped() {
     final next = copyWith()
-      .._wrapCache = _WrapCache()
-      .._stickyFmtRows = const []
-      .._stickyFmtSource = null
-      .._stickyFmtWidth = null;
+      ..wrapCache = _WrapCache()
+      ..stickyFmtRows = const []
+      ..stickyFmtSource = null
+      ..stickyFmtWidth = null;
     return (next, null);
   }
 

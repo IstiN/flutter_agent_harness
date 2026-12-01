@@ -98,7 +98,7 @@ extension FaTuiControllerIo on FaTuiController {
 
   /// Hides the agents-hub overlay.
   void closeHub() {
-    _send(const _CloseHubMsg());
+    _send(const CloseHubMsg());
   }
 
   void sendQuit() {
@@ -108,7 +108,7 @@ extension FaTuiControllerIo on FaTuiController {
   /// Replaces the composer text (the `/skills` menu prefills `/skill:<name> `
   /// so the user can type arguments before pressing Enter).
   void sendInputText(String text) {
-    _send(_SetInputTextMsg(text));
+    _send(SetInputTextMsg(text));
   }
 
   /// Replaces the submitted-message history (a resumed session restores

@@ -7,7 +7,9 @@ part of 'fa_tui.dart';
 extension FaTuiModelInterrupt on FaTuiModel {
   /// Normal-mode interrupt keys (ctrl+c double-press, esc aborts the run);
   /// null when the key belongs to another cluster.
-  UiUpdate? _handleInterruptKeys(KeyMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate? handleInterruptKeys(KeyMsg msg) {
     switch (msg.key) {
       case 'ctrl+c':
         return _handleCtrlCPress();

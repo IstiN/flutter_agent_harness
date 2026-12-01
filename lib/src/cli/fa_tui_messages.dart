@@ -10,8 +10,10 @@ final class OutputMsg extends Msg {
 
 /// Message replacing the composer text (the `/skills` menu prefills
 /// `/skill:<name> ` so the user can add arguments before sending).
-final class _SetInputTextMsg extends Msg {
-  _SetInputTextMsg(this.text);
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class SetInputTextMsg extends Msg {
+  SetInputTextMsg(this.text);
   final String text;
 }
 
@@ -228,6 +230,8 @@ final class HubStateMsg extends Msg {
 }
 
 /// Message hiding the agents-hub overlay (issue #277).
-final class _CloseHubMsg extends Msg {
-  const _CloseHubMsg();
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class CloseHubMsg extends Msg {
+  const CloseHubMsg();
 }

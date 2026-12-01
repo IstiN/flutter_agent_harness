@@ -12,7 +12,9 @@ extension FaTuiModelActions on FaTuiModel {
   /// through the normal submit path since they execute instantly.
   /// [steer] marks the row as a steering interrupt (ctrl+s later flushes
   /// the whole queue through the steering path); it renders badged.
-  FaTuiUpdate _enqueue(String text, {bool steer = false}) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiUpdate enqueue(String text, {bool steer = false}) {
     return (
       copyWith(
         inputText: '',

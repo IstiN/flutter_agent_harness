@@ -1594,8 +1594,8 @@
     {
       "gate": "loc",
       "file": "lib/src/cli/fa_tui.dart",
-      "line": 50,
-      "message": "6148 lines across 23 files > max 2800"
+      "line": 58,
+      "message": "3112 lines across 13 files > max 2800"
     },
     {
       "gate": "loc",

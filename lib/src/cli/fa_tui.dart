@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:convert' show latin1, utf8;
 import 'dart:io'
     show IOSink, Platform, Process, ProcessException, ProcessResult, stdin;
 
@@ -14,29 +13,20 @@ import 'composer_overlay.dart';
 import 'termios_guard.dart' show kTermiosClearArgs;
 import 'ansi_markdown.dart';
 import 'agent_hub_tui.dart';
-import 'model_picker_table.dart' show modelPickerFooterHint;
-import 'package:characters/characters.dart';
 import 'tui_editor.dart';
 import 'tui_hit_regions.dart';
 import 'tui_prompt.dart';
 import 'tui_status_line.dart'
-    show
-        StatusLineRoleKey,
-        StatusLineSnapshot,
-        TuiStatusLine,
-        kStatusLineRoles,
-        statusLineStyle;
+    show StatusLineRoleKey, StatusLineSnapshot, TuiStatusLine;
 import 'tui_theme.dart';
 import 'tui_chrome.dart';
 import 'termios_guard.dart' show SttyRunner;
-import 'tui_repl.dart' show MenuItem, QueuedMessage, TuiProgramHooks, stripAnsi;
+import 'tui_repl.dart' show MenuItem, QueuedMessage, TuiProgramHooks;
 import 'system_notice_render.dart';
 import '../viewport/follow_mode.dart';
 import 'tui_text_width.dart'
-    show tuiFitWidth, tuiGraphemeWidth, tuiPadRight, tuiTextWidth;
-import '../messaging/scheduled_messages.dart' show ScheduledMessageQueue;
+    show tuiFitWidth, tuiTextWidth;
 import 'paste_image.dart';
-import 'tui_key_hints.dart';
 import 'sigint_action.dart';
 import 'subagent_board.dart';
 
@@ -47,29 +37,37 @@ import 'subagent_board.dart';
 import '../kaomoji_faces.dart';
 export '../kaomoji_faces.dart';
 
-part 'fa_tui_slash_menu.dart';
+import 'fa_tui_rows.dart';
+export 'fa_tui_rows.dart';
+import 'fa_tui_viewport.dart';
+export 'fa_tui_viewport.dart';
+export 'fa_tui_slash_menu.dart';
+export 'fa_tui_picker.dart';
+import 'fa_tui_paste.dart';
+export 'fa_tui_paste.dart';
+import 'fa_tui_mouse.dart';
+export 'fa_tui_mouse.dart';
+import 'fa_tui_keys.dart';
+export 'fa_tui_keys.dart';
+export 'fa_tui_composer_wrap.dart';
+import 'fa_tui_composer.dart';
+export 'fa_tui_composer.dart';
+import 'fa_tui_render.dart';
+export 'fa_tui_render.dart';
+
 part 'fa_tui_callbacks.dart';
 
 part 'fa_tui_messages.dart';
 part 'fa_tui_heartbeat.dart';
 part 'fa_tui_interrupt.dart';
 part 'fa_tui_hub.dart';
-part 'fa_tui_mouse.dart';
-part 'fa_tui_rows.dart';
-part 'fa_tui_paste.dart';
 part 'fa_tui_theme_swap.dart';
 part 'fa_tui_controller_io.dart';
-part 'fa_tui_picker.dart';
-part 'fa_tui_composer.dart';
-part 'fa_tui_composer_wrap.dart';
-part 'fa_tui_viewport.dart';
 part 'fa_tui_kaomoji.dart';
 part 'fa_tui_busy.dart';
 part 'fa_tui_subagent_board.dart';
 part 'fa_tui_dispatch.dart';
-part 'fa_tui_keys.dart';
 part 'fa_tui_actions.dart';
-part 'fa_tui_render.dart';
 
 // Record type aliases (issue #1997, crap4dart record gates): the update
 // pipeline and the composer/viewport geometry shapes are declared once,
@@ -135,25 +133,39 @@ List<ProgramOption> _programHookOptions(TuiProgramHooks? hooks) {
 /// width math in the view always uses the raw strings — escapes are
 /// added only at write time. Byte-identical to the historical site
 /// palette (teal #5eead4, indigo #818cf8) under the default theme.
-String _accent(String s) => tuiAccent(s);
-String _accent2(String s) => tuiAccent2(s);
-String _accent2Plain(String s) => tuiAccent2Soft(s);
-String _dim(String s) => tuiDim(s);
+/// Internal: shared across the fa_tui facade files.
+@internal
+String faTuiAccent(String s) => tuiAccent(s);
+/// Internal: shared across the fa_tui facade files.
+@internal
+String faTuiAccent2(String s) => tuiAccent2(s);
+/// Internal: shared across the fa_tui facade files.
+@internal
+String faTuiAccent2Plain(String s) => tuiAccent2Soft(s);
+/// Internal: shared across the fa_tui facade files.
+@internal
+String faTuiDim(String s) => tuiDim(s);
 
 /// The composer gutter / chrome border color (#806 band composer).
-String _borderMuted(String s) => FaThemeController.instance.borderMuted(s);
+/// Internal: shared across the fa_tui facade files.
+@internal
+String faTuiBorderMuted(String s) => FaThemeController.instance.borderMuted(s);
 
 /// The omp prompt gutter (band.ts `defaultPromptGutter`): the first
 /// composer row's leading cue in the border color; continuation rows
 /// indent by the same width (omp `gutter.continuation`).
-const String _composerGutter = '╰─ ';
+/// Internal: shared across the fa_tui facade files.
+@internal
+const String faTuiComposerGutter = '╰─ ';
 
 /// `tuiTextWidth('╰─ ')` — narrow-cell box glyphs + one space.
-const int _composerGutterWidth = 3;
+/// Internal: shared across the fa_tui facade files.
+@internal
+const int faTuiComposerGutterWidth = 3;
 
 /// Memoized markdown+wrap pass over [FaTuiModel.outputLines]. Formatting is
 /// O(transcript) (regex-heavy markdown plus ANSI-safe wrapping) and used to
-/// run two to four times PER event (update handler, `_echoEndRow`, view),
+/// run two to four times PER event (update handler, `echoEndRow`, view),
 /// which made wheel scrolling and streaming visibly stutter. The result is
 /// shared across model copies and recomputed only when the source list
 /// (identity — every mutation path builds a new list) or the width changes,
@@ -176,13 +188,17 @@ final class _WrapCache {
   /// 26.96 ms/pass over a 2000-line history before this (see
   /// docs/performance-cli-tui.md). A width change starts a fresh session;
   /// its rebuild path IS the legacy byte-exact pass.
-  TranscriptMarkdown? _tx;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  TranscriptMarkdown? tx;
 }
 
 /// Physical rows in [s] — identical to `s.split('\n').length`, minus the
 /// per-frame `List<String>` allocation. Used by the view assembly for cursor
 /// row math on every rendered frame.
-int _lineCount(String s) {
+/// Internal: shared across the fa_tui facade files.
+@internal
+int faTuiLineCount(String s) {
   var n = 1;
   var start = 0;
   for (;;) {
@@ -270,11 +286,15 @@ final class FaTuiModel extends Model {
 
   /// Completer for the active prompt zone, filled when it resolves so the
   /// host's [FaTuiController.openPrompt] future can complete.
-  Completer<TuiPromptAnswer?>? _promptCompleter;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  Completer<TuiPromptAnswer?>? promptCompleter;
 
   /// Issue #1067: when the last pasteboard probe fired — one probe per
   /// paste gesture (window in `_pasteboardGestureWindowMs`).
-  int _pasteboardProbeFiredAtMs = -1;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int pasteboardProbeFiredAtMs = -1;
 
   final List<String> outputLines;
 
@@ -524,25 +544,39 @@ final class FaTuiModel extends Model {
   /// Shared markdown+wrap memo (see [_WrapCache]); `copyWith` hands the same
   /// instance to the next model version so unchanged content never
   /// re-formats.
-  var _wrapCache = _WrapCache();
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  var wrapCache = _WrapCache();
 
   /// Formatted sticky-echo rows: view() runs on every painted frame, and
   /// during streaming that means keystroke-rate forced paints — re-running
   /// markdown formatting over the whole echoed prompt each time made
   /// typing cost O(echo lines). The echo only changes when the user
   /// submits, so the cache is keyed by its content and width.
-  List<String> _stickyFmtRows = const [];
-  List<String>? _stickyFmtSource;
-  int? _stickyFmtWidth;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  List<String> stickyFmtRows = const [];
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  List<String>? stickyFmtSource;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int? stickyFmtWidth;
 
   /// Hit-regions of the LAST RENDERED frame + press/drag router (issue
   /// #278): input plumbing, NOT model state; view() rebuilds the registry
   /// (E2), copyWith carries all three (press survives copies, hint once).
-  TuiHitRegionRegistry _hitRegions = TuiHitRegionRegistry();
-  TuiMouseRouter _mouseRouter = TuiMouseRouter();
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  TuiHitRegionRegistry hitRegions = TuiHitRegionRegistry();
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  TuiMouseRouter mouseRouter = TuiMouseRouter();
 
   /// Whether the E4 degrade hint already printed this session.
-  bool _mouseHintShown = false;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  bool mouseHintShown = false;
 
   FaTuiModel copyWith({
     TuiPromptState? prompt,
@@ -674,15 +708,15 @@ final class FaTuiModel extends Model {
       // cursor line always differs after a change (see [frameNonce]).
       frameNonce: frameNonce + 1,
     );
-    copy._wrapCache = _wrapCache;
-    copy._stickyFmtRows = _stickyFmtRows;
-    copy._stickyFmtSource = _stickyFmtSource;
-    copy._stickyFmtWidth = _stickyFmtWidth;
-    copy._promptCompleter = _promptCompleter;
-    copy._pasteboardProbeFiredAtMs = _pasteboardProbeFiredAtMs;
-    copy._hitRegions = _hitRegions;
-    copy._mouseRouter = _mouseRouter;
-    copy._mouseHintShown = _mouseHintShown;
+    copy.wrapCache = wrapCache;
+    copy.stickyFmtRows = stickyFmtRows;
+    copy.stickyFmtSource = stickyFmtSource;
+    copy.stickyFmtWidth = stickyFmtWidth;
+    copy.promptCompleter = promptCompleter;
+    copy.pasteboardProbeFiredAtMs = pasteboardProbeFiredAtMs;
+    copy.hitRegions = hitRegions;
+    copy.mouseRouter = mouseRouter;
+    copy.mouseHintShown = mouseHintShown;
     // gh-1433 E8: the live-width seam must survive copies — update()
     // returns a copyWith copy and the program swaps to it on almost
     // every message (the busy-heartbeat alone re-copies); a dropped
@@ -726,8 +760,8 @@ final class FaTuiModel extends Model {
     final next = copyWith(
       outputLines: newLines,
       // A head trim shifts every transcript index — the pin (#827).
-      bootAnchorLine: _bootAnchorShiftedBy(cut),
-      stickyIndex: _stickyShiftedBy(cut),
+      bootAnchorLine: bootAnchorShiftedBy(cut),
+      stickyIndex: stickyShiftedBy(cut),
     );
     // Held (gh-1439): the append is COUNTED, never shown by force — the
     // window re-anchors to the same transcript line (E1: a head trim
@@ -735,13 +769,13 @@ final class FaTuiModel extends Model {
     // from the anchor, not preserved raw). Live: today's behavior — the
     // stream owns the window (issue #1348).
     if (followTail) {
-      final nextWrapped = next._wrappedLines();
+      final nextWrapped = next.wrappedLines();
       return (
-        next.copyWith(scrollOffset: next._followAnchor(nextWrapped)),
+        next.copyWith(scrollOffset: next.followAnchor(nextWrapped)),
         null,
       );
     }
-    final (anchorLine, anchorOffset) = _heldAnchorShiftedByCut(cut);
+    final (anchorLine, anchorOffset) = heldAnchorShiftedByCut(cut);
     final reanchored = next.copyWith(
       heldAnchorLine: anchorLine,
       scrollOffset: anchorOffset,
@@ -830,7 +864,9 @@ final class FaTuiModel extends Model {
   /// macOS Cmd+Left (sends ^A) typed "aaaa" in the composer. Shift is
   /// deliberately NOT blocked: shifted letters arrive as plain runes in
   /// legacy mode and as `shift+<key>` with text under the kitty protocol.
-  static bool _isCommandKeystroke(String keystroke) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  static bool isCommandKeystroke(String keystroke) {
     return keystroke.startsWith('ctrl+') ||
         keystroke.startsWith('alt+') ||
         keystroke.startsWith('meta+') ||
@@ -840,18 +876,22 @@ final class FaTuiModel extends Model {
 
   /// Normal-mode character insert: the editing cluster's catch-all for
   /// single-character keys.
-  UiUpdate _handleCharInsertKey(KeyMsg msg) {
-    if (_isCommandKeystroke(msg.key)) return (this, null);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleCharInsertKey(KeyMsg msg) {
+    if (isCommandKeystroke(msg.key)) return (this, null);
     final text = msg.keyEvent.text;
     if (text.isNotEmpty && text.length == 1) {
-      return (_updateMenuForInput(copyWith(editor: editor.insert(text))), null);
+      return (updateMenuForEditedInput(copyWith(editor: editor.insert(text))), null);
     }
     return (this, null);
   }
 
   /// A printable character keystroke, unless it is a command chord.
-  PromptKey? _promptChar(KeyMsg msg) =>
-      !_isCommandKeystroke(msg.key) && msg.keyEvent.text.length == 1
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  PromptKey? promptChar(KeyMsg msg) =>
+      !isCommandKeystroke(msg.key) && msg.keyEvent.text.length == 1
       ? PromptChar(msg.keyEvent.text)
       : null;
 
@@ -878,7 +918,7 @@ final class FaTuiModel extends Model {
       final (rest, tailCut) = _appendOutput(appended, '', true);
       return (rest, cut + tailCut);
     }
-    final rule = _dim('─' * termWidth);
+    final rule = faTuiDim('─' * termWidth);
     final styledInput = text.split('\n').map(tuiUserMessageLine).join('\n');
     final (appended, cut) = _appendOutput(lines, '$rule\n$styledInput', true);
     final (rest, tailCut) = _appendOutput(appended, '', true);
@@ -888,12 +928,14 @@ final class FaTuiModel extends Model {
   /// Appends [text] as a service line (dim hint/error) and keeps the
   /// pinned-echo index accurate across a head-trim the append may fire
   /// (issue #827).
-  FaTuiModel _appendServiceLine(String text) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiModel appendServiceLine(String text) {
     final (lines, cut) = _appendOutput(outputLines, text, true);
     return copyWith(
       outputLines: lines,
-      bootAnchorLine: _bootAnchorShiftedBy(cut),
-      stickyIndex: _stickyShiftedBy(cut),
+      bootAnchorLine: bootAnchorShiftedBy(cut),
+      stickyIndex: stickyShiftedBy(cut),
     );
   }
 
@@ -901,11 +943,13 @@ final class FaTuiModel extends Model {
   /// below — the run's thinking/answer flows directly under the user
   /// message), clears the input, snaps the viewport to the bottom, and runs
   /// the host callback.
-  FaTuiUpdate _submit(String text) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiUpdate submit(String text) {
     // The TUI-side /mouse toggle executes locally (never reaches the host,
     // never echoes into history) — including while a run streams, since
     // slash commands bypass the busy queue.
-    final mouseCommand = _handleMouseCommand(text);
+    final mouseCommand = handleMouseCommand(text);
     if (mouseCommand != null) return mouseCommand;
     // Slash/bang commands execute instantly and never consume clipboard
     // chips — they persist for the next real message (E2).
@@ -958,7 +1002,7 @@ final class FaTuiModel extends Model {
       // the landing spot is the live edge — the echo sits at the BOTTOM
       // above the composer, prior history directly above it.
       cleared.copyWith(
-        scrollOffset: cleared._followAnchor(cleared._wrappedLines()),
+        scrollOffset: cleared.followAnchor(cleared.wrappedLines()),
         follow: const FollowMode.live(),
         heldAnchorLine: -1,
       ),
@@ -986,13 +1030,13 @@ final class FaTuiModel extends Model {
     final more = text.contains('\n') || !fits ? ' …' : '';
     final sticky = tuiChromeEnabled
         ? [tuiUserMessageLine(''), tuiUserMessageLine(' $shown$more')]
-        : [_dim('─' * termWidth), '${tuiUserMessageLine(shown)}$more'];
+        : [faTuiDim('─' * termWidth), '${tuiUserMessageLine(shown)}$more'];
     return (sticky, (tuiChromeEnabled ? 3 : 2) + text.split('\n').length);
   }
 
   /// The input history after recording [text]: plain messages only (no
   /// slash/bang commands), consecutive duplicates collapsed, capped at 100.
-  /// Extracted from [_submit] to keep its CRAP in budget.
+  /// Extracted from [submit] to keep its CRAP in budget.
   static List<String> _recordInputHistory(List<String> history, String text) {
     final recordable =
         text.isNotEmpty && !text.startsWith('/') && !text.startsWith('!');
@@ -1006,7 +1050,9 @@ final class FaTuiModel extends Model {
   /// Busy-mode Ctrl+S: steers the queue into the running agent (each
   /// message becomes a separate user turn), echoing them into the history
   /// first. Steering rows go before follow-ups.
-  FaTuiUpdate _steerAll({bool includePending = true}) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiUpdate steerAll({bool includePending = true}) {
     final messages = [
       if (includePending && inputText.trim().isNotEmpty) inputText.trim(),
       // Steering rows interrupt first; follow-ups keep queue order.
@@ -1026,7 +1072,7 @@ final class FaTuiModel extends Model {
     // endpoint).
     final (receipted, receiptCut) = _appendOutput(
       lines,
-      _dim('⤷ steered into the running turn — esc aborts'),
+      faTuiDim('⤷ steered into the running turn — esc aborts'),
       true,
     );
     lines = receipted;
@@ -1054,12 +1100,12 @@ final class FaTuiModel extends Model {
       // (#827 review): a boot anchor trimmed mid-region would re-qualify
       // for the boot park at a foreign row; the running turn's sticky pin
       // drifts the same way.
-      stickyIndex: _stickyShiftedBy(echoCut),
-      bootAnchorLine: _bootAnchorShiftedBy(echoCut),
+      stickyIndex: stickyShiftedBy(echoCut),
+      bootAnchorLine: bootAnchorShiftedBy(echoCut),
     );
     return (
       cleared.copyWith(
-        scrollOffset: cleared._followAnchor(cleared._wrappedLines()),
+        scrollOffset: cleared.followAnchor(cleared.wrappedLines()),
         follow: const FollowMode.live(),
         heldAnchorLine: -1,
       ),
@@ -1070,7 +1116,9 @@ final class FaTuiModel extends Model {
     );
   }
 
-  int _wordStartBefore(String text, int pos) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int wordStartBefore(String text, int pos) {
     var i = pos;
     while (i > 0 && _isWordBreak(text[i - 1])) {
       i--;
@@ -1081,7 +1129,9 @@ final class FaTuiModel extends Model {
     return i;
   }
 
-  int _wordEndAfter(String text, int pos) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int wordEndAfter(String text, int pos) {
     var i = pos;
     while (i < text.length && _isWordBreak(text[i])) {
       i++;
@@ -1100,31 +1150,31 @@ final class FaTuiModel extends Model {
         content: renderHubFrame(
           hub!,
           width: termWidth,
-          height: _viewportHeight,
+          height: viewportHeight,
           // Press 1 under the overlay (issue #830 review): the composer's
           // status row is covered, so the armed hint takes the hub's own
           // footer hint row until the window expires or input resets it.
           footerHint: ctrlCArmed ? kCtrlCExitHint : null,
         ),
         cursor: null,
-        mouseMode: _viewMouseMode,
+        mouseMode: viewMouseMode,
       );
     }
     final b = StringBuffer();
-    final plan = _framePlanFor(termWidth, termHeight);
+    final plan = framePlanFor(termWidth, termHeight);
     final height = plan.history;
     // Every frame rebuilds the hit-region registry from the current
     // layout — a resize re-derives every rect before the next click can
     // land (issue #278, E2).
-    _hitRegions.clear();
-    final stickyRows = _writeStickyEcho(b, plan.sticky);
+    hitRegions.clear();
+    final stickyRows = writeStickyEcho(b, plan.sticky);
 
     // Output history, padded to a fixed height. Markdown is formatted and
     // ANSI-safely wrapped to physical rows (SGR-only output, escapes never
     // cut at wrap points) so streamed text gains styling as closing markers
     // arrive; the pass is memoized in the shared wrap cache, so a frame
     // triggered by scrolling reuses the rows computed on the last change.
-    final wrapped = _wrappedLines();
+    final wrapped = wrappedLines();
     // A following tail rides the CURRENT bottom (issue #496): when the
     // frame squeezes, the viewport shrinks without any history append —
     // only re-clamping here keeps the live edge (the sent echo) on screen
@@ -1132,11 +1182,11 @@ final class FaTuiModel extends Model {
     // ride IS the live edge — the window pins to the bottom, so a fresh
     // prompt lands above the composer with prior history above it.
     final offset = followTail
-        ? _followOffset(wrapped)
-        : _clampScroll(scrollOffset, wrapped);
-    final historyRows = _writeHistoryRows(b, height, wrapped, offset);
-    _writeScrollIndicator(b, wrapped, offset);
-    _hitRegions.add(
+        ? followOffset(wrapped)
+        : clampScroll(scrollOffset, wrapped);
+    final historyRows = writeHistoryRows(b, height, wrapped, offset);
+    writeScrollIndicator(b, wrapped, offset);
+    hitRegions.add(
       TuiHitRegion(
         x: 0,
         y: stickyRows,
@@ -1147,13 +1197,13 @@ final class FaTuiModel extends Model {
     );
     // The held-mode jump chip (gh-1439) — registered AFTER the scrollback
     // rect so the chip wins the overlap.
-    _registerJumpLiveRegion(stickyRows, historyRows);
+    registerJumpLiveRegion(stickyRows, historyRows);
 
     // Menu above input.
     var row = stickyRows + historyRows + 1;
-    row += _writeMenu(b, row);
+    row += writeMenu(b, row);
 
-    row += _writeBusyAndQueue(b, row, plan);
+    row += writeBusyAndQueue(b, row, plan);
 
     // Prompt mode: the prompt zone replaces the entire input zone below it,
     // including the status line. The physical cursor stays HIDDEN the whole
@@ -1161,31 +1211,31 @@ final class FaTuiModel extends Model {
     // (_cursorInputRow), pickers and approvals need no caret at all — the
     // old "home to the bottom of the frame" behavior left a stray bar
     // sitting on the status line while the dialog had focus.
-    if (prompt != null) return _promptModeView(b);
+    if (prompt != null) return promptModeView(b);
 
     // Band composer (#806): the status line attaches as the composer's
     // TOP band (omp band.ts `statusAttachment: "top-band"`) and the
     // legacy bottom rule + dim status footer retire. Prompt mode keeps
     // the legacy layout — the prompt zone replaces the composer, and its
     // status footer is not composer chrome.
-    final bandFrame = _bandAttached && prompt == null;
+    final bandFrame = bandAttached && prompt == null;
     int cursorInputLine;
     int cursorScreenCol;
     if (bandFrame) {
-      row += _writeStatusBand(b);
-      (cursorInputLine, cursorScreenCol) = _writeInputLines(b, row, plan);
+      row += writeStatusBand(b);
+      (cursorInputLine, cursorScreenCol) = writeInputLines(b, row, plan);
     } else {
-      (cursorInputLine, cursorScreenCol) = _writeInputLines(b, row, plan);
-      b.writeln(_dim('─' * termWidth));
+      (cursorInputLine, cursorScreenCol) = writeInputLines(b, row, plan);
+      b.writeln(faTuiDim('─' * termWidth));
       // The status line stays plain; the busy indicator lives above the input.
-      b.write(_statusRow());
+      b.write(statusRow());
     }
 
     // One snapshot serves both consumers: newline counting for the cursor
     // row math (O(n) scan, ZERO allocations — the old split('\n') built a
     // List<String> of every physical row on every frame just to take its
     // length) and the frame body itself.
-    final body = _cropToGlass(b.toString());
+    final body = cropToGlass(b.toString());
     // The first input row's screen row. Legacy: the tail is rule + input
     // + bottom rule + status (the last row unterminated), so two painted
     // rows sit below the input block. Band: the band sits ABOVE the
@@ -1194,13 +1244,13 @@ final class FaTuiModel extends Model {
     // paints between band and input (the off-by-one homed the caret one
     // row BELOW its text).
     final inputStartRow = bandFrame
-        ? _lineCount(body) - plan.input
-        : _lineCount(body) - 2 - plan.input;
+        ? faTuiLineCount(body) - plan.input
+        : faTuiLineCount(body) - 2 - plan.input;
     final cursorRow = inputStartRow + cursorInputLine;
     // Band mode: the caret aligns with the text AFTER the gutter's cells
     // (zero when the terminal is too narrow to afford the gutter).
     final cursorX = bandFrame
-        ? cursorScreenCol + _activeGutterWidth
+        ? cursorScreenCol + activeGutterWidth
         : cursorScreenCol;
     // Pickers (models, sessions, mode, approval, provider, settings, wizard
     // steps) never show the physical cursor: generic pickers ignore typing
@@ -1223,13 +1273,15 @@ final class FaTuiModel extends Model {
       cursor: pickerOpen
           ? null
           : Cursor(x: cursorX, y: cursorRow, shape: CursorShape.bar),
-      mouseMode: _viewMouseMode,
+      mouseMode: viewMouseMode,
     );
   }
 
   /// The mouse mode every rendered [View] carries (mouse capture on =
   /// cell-motion tracking for the wheel/click routing).
-  MouseMode get _viewMouseMode =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  MouseMode get viewMouseMode =>
       mouseCapture ? MouseMode.cellMotion : MouseMode.none;
 
   /// Matches a code-fence opener/closer line exactly like the view-time
