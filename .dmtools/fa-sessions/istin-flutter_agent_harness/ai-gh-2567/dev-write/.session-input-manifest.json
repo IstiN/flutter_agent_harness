@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-01T22:40:12.563Z",
+  "ticketKey": "gh-2567",
+  "headSha": "683d44f7aabbb392832dc906591e106067ea7af8",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9afbab2d96846f68",
+      "size": 587
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:465d0832a9bdd3c0",
+      "size": 148567
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:507dc344793b9111",
+      "size": 492145
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:5882bb8b7264099a",
+      "size": 930
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:04e81efbdae71c06",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:d62fbcfe71a70a7d",
+      "size": 14242
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:a7723c1ba4ec56fd",
+      "size": 4928
+    },
+    "request.md": {
+      "hash": "fnv1a64:effbc82b4e604ed6",
+      "size": 6940
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:2cb62004c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:04e32fcc3f96b123",
+      "size": 7107
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:effbc82b4e604ed6",
+      "size": 6940
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:03dce1dc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: a `rail` profile loses the brand tile and custom links entirely on narrow/phone — nothing replaces them (ticket E3)**\n\n`MessengerSectionHeader._brand` is shared by every surface: the wide shell's\ncollapsed header, the desktop sidebar panel and the **phone sessions list**\n(`ChatListPanel` → `MessengerSectionHeader`, `chat_list_panel.dart:433`). When\nthe profile defines `rail`, this hunk turns the brand into `SizedBox.shrink()`\nand parsing empties `headerLinks` (AC6) — correct on the wide layout, where the\nrail renders `ProductRailBrandRow` + the link rows instead. But the rail\n(`MessengerNavRail.leadingRows`) exists **only** in `_buildWideBodyRow`\n(`wide_layout_shell_presentation.dart:442`); the narrow form factor renders\n`_buildNarrowNavigation()` — the bottom dock — which consumes only\n`_railDestinations()` (`wide_layout_shell_presentation.dart:159`) and has no\nproduct slots at all.\n\nNet effect for any narrow window (`FaWindowClass.small` — e.g. AIN `/agent/`\non a phone, or a narrow desktop window): the logo tile and every custom rail\nlink silently disappear from the UI. That is a regression versus today's\n`headerLinks` behavior (logo + links visible in the sessions header) and\ncontradicts ticket E3: \"Narrow/mobile layout: rail collapses per existing\nrules; **branded entries follow the same collapse behaviour**\"\n(`input/gh-2567/ticket.md`, Edge cases). All new tests/goldens are wide-only\n(1280x800 / 900x800); the AGENTS.md golden contract also asks for 390x844\nframes for UI work — none here.\n\nSuggested fix (pick one, E3-conformant):\n1. Surface the product entries on narrow: render the brand row in the phone\n   sessions header (keep `_brand` for narrow when `hasRail`) and/or promote\n   rail links into the dock's More sheet; or\n2. keep the header brand + links on narrow when `hasRail` (rail stays a\n   wide-only surface), with a parse warning documenting the split; or\n3. at minimum, guard adoption: warn at parse time that `rail` is wide-only\n   and keep the header brand/links on narrow until a narrow surface ships.\n\nEither way, please add a narrow-form-factor widget test for a `rail` profile\nso the chosen contract is pinned."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:4238e086",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `brand.logoClick` is silently ignored unless the profile also defines `rail`**\n\n`_logoTap` is wired only through `_productRailRows`, i.e. only when\n`product.hasRail`. The header brand taps stay hardcoded to the chat reveal:\n`wide_layout_shell.dart:1284` (`onBrandTap: () => unawaited(_revealActiveChat())`)\nand `wide_layout_shell_panels.dart:151` — neither consults\n`product.logoClick`. Parsing accepts and stores `logoClick` for any profile\nwith **no warning** (`_parseBrand` warns only on malformed values).\n\n`docs/product-cloud.md:77` documents the field without a rail precondition:\n\"`brand.logoClick` (gh-2567) overrides what tapping the product logo does\",\nand the ticket's capability table lists \"Logo click | fixed |\n`brand.logoClick`: chat/url/none (core)\" as an independent capability — a\nhost keeping the stock header brand (no `rail`) but wanting the logo to open\nits landing page gets a config that parses, warns nothing, and does nothing.\n\nPlease either (a) honor `logoClick` in the header brand tap as well\n(`onBrandTap`/`onBrandLongPress` derived from `product.logoClick`), or\n(b) emit a parse-time warning when `brand.logoClick` is set without `rail`\nand document the precondition in `docs/product-cloud.md`. A test pinning the\nchosen contract (e.g. AC2 cases on a no-rail profile) would close the gap."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:07495c36",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the 3 new golden baselines are Linux-captured; the repo's golden enforcement leg is macOS-only — please schedule the re-capture**\n\nThe new baselines (`rail_product_branded_dark.png`,\n`rail_product_branded_light.png`,\n`wide_layout_shell_product_rail_desktop.png`) were captured on this Linux\nrunner. The repo's golden verification runs only in the macOS pinned-font\nenv (`.github/workflows/ci.yml:2471-2480`, \"flutter test/goldens (issue\n#1856 pinned-font env)\"; ubuntu deliberately excludes `test/goldens` —\n`ci.yml:80` \"golden suite stays out — baselines are macOS-captured\"). So\nthe first post-merge macOS golden run is expected to flag these frames as\ndrift until they are re-captured on the enforcement host.\n\nThe PR description already carries the remediation plan (add the\n`golden-regen` label / run `golden-regen.yml` once after merge and commit\nthe macOS frames back). Verified on this host: `TZ=UTC flutter test\ntest/goldens/rail_golden_test.dart test/goldens/wide_layout_shell_golden_test.dart\n--name gh-2567` → 3/3 green, so the frames are at least deterministic\nsame-host. Please confirm the re-capture is scheduled as the immediate\npost-merge step so the nightly golden leg doesn't sit red."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:3fb47157",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — option 2 (+ the option-3 warning): the rail is now a wide-only surface, and narrow/phone keeps today's header brand + headerLinks.**\n\nWhat changed:\n\n- `lib/src/product/fa_product_config.dart` — parsing no longer empties `headerLinks` when `rail` is defined. The declared links are kept as the **narrow-form-factor fallback** and the deprecation warning now documents the split (still contains `headerLinks` + `deprecated`): *\"product headerLinks is deprecated when rail is defined; the rail owns the wide-layout navigation — move the links into rail link entries. headerLinks still render in the narrow-form-factor header until a narrow product surface ships.\"*\n- `flutter_app/lib/ui/widgets/messenger_section_header.dart` — `_brand` and `_buildHeaderActions` now gate on the form factor: the brand tile and the header links are dropped only when `product.hasRail` **and** the window is wide (`faWindowClassForWidth != FaWindowClass.small`). On `FaWindowClass.small` (phone / narrow desktop window) today's header contract renders unchanged — exactly the ticket E3 collapse rule: the rail collapses, the branded entries follow it back into the header.\n\nNew narrow-form-factor widget tests (390×844, `test/ui/product_rail_shell_test.dart`):\n\n- `E3: narrow keeps the header brand + headerLinks for a rail profile — the rail stays a wide-only surface` — dock present, no `messengerNavRail`, no `productRailBrandRow`, but `wideShellFaBrand` + the `productHeaderActionsOverflow` (with the Pricing item) render. (RED before the fix: brand was `SizedBox.shrink()` and links were parse-emptied.)\n- `E3: the narrow header link keeps launching its URL` — the overflow-menu link still launches externally.\n- The wide AC1 test (header keeps only the title) and the stock REG test are untouched and still green, so wide behavior and stock Fa are unchanged.\n\nOne review note: I deliberately did **not** add a new 390×844 golden baseline now — every extra Linux-captured frame widens the macOS drift window from thread 3. The narrow contract is pinned by the widget tests above; a narrow golden frame can ride the same post-merge `golden-regen` capture if you want it enforced pixel-wise."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:8b915e32",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — option (a): `brand.logoClick` is now honored by the header brand taps, with or without `rail`.**\n\nWhat changed:\n\n- `flutter_app/lib/ui/widgets/wide_layout_shell.dart` — new `_headerBrandTap(FaProductConfig)` derives the header brand tap from `product.logoClick`: `\"chat\"` → `_revealActiveChat()` (today's behavior), `{url}` → `_launchExternal(...)` (external browser), `\"none\"` → inert. Both header call sites now use it: the collapsed-header site (`wide_layout_shell.dart` `_buildCollapsedChatHeader`) and the sidebar-panel site (`wide_layout_shell_panels.dart:151`).\n- One deliberate detail: for `\"none\"` the helper returns a **no-op closure, not null**. The header resolves the tap as `onBrandTap ?? onProfile`; returning null would silently hand the tap to the profile handler and break the `none`-is-inert contract. The no-op keeps it inert on every surface.\n- `docs/product-cloud.md` — the `brand.logoClick` section now states it applies to the rail tile AND the header brand, with or without a `rail` (no parse warning is emitted: the field is now simply honored everywhere, which is the stronger half of the review's either/or).\n\nNew AC2-on-a-no-rail-profile widget tests (`test/ui/product_rail_shell_test.dart`):\n\n- `AC2 on a no-rail profile: header brand tap honours logoClick {url}` — tapping `wideShellFaBrand` launches the configured URL via `externalApplication` (RED before the fix: the tap was hardcoded to the chat reveal).\n- `AC2 on a no-rail profile: header brand tap is inert for logoClick none` — no launch, and `narrowShellProfileRoute` never opens (guards the no-op-vs-null choice).\n- `AC2 on a no-rail profile: the default logoClick chat stays the header reveal` — no launch, no profile route, brand intact.\n\nStock Fa is unaffected: the default `logoClick` is `chat`, so every existing header tap resolves to the same chat reveal as before."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:989f80ee",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Confirmed — the macOS re-capture is scheduled as the immediate post-merge step.**\n\n- Right after merge we add the `golden-regen` PR label (equivalently run `.github/workflows/golden-regen.yml` once), commit the artifact's macOS-captured `goldens/` back, so the nightly pinned-font golden leg (`ci.yml` macOS row, issue #1856 env) stops flagging the 3 gh-2567 frames (`rail_product_branded_dark.png`, `rail_product_branded_light.png`, `wide_layout_shell_product_rail_desktop.png`) as drift.\n- To make that plan survive in the guarded file itself (this thread's anchor), `golden_guard_test.dart` now carries a comment on the `lib/ui/widgets/product_rail.dart → rail_golden_test.dart` mapping stating the 3 baselines are Linux-captured and that `golden-regen.yml` must run once post-merge.\n- Re-verified deterministic at the rework head on this host: `TZ=UTC flutter test test/goldens/rail_golden_test.dart test/goldens/wide_layout_shell_golden_test.dart --name gh-2567` → 3/3 green. The layout remains pinned independently of pixels by the widget/geometry assertions in `product_rail_shell_test.dart`, `product_rail_test.dart` and `messenger_nav_rail_test.dart` — and this rework added the narrow-form-factor widget pins from thread 1 without adding any new Linux-captured baseline."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:a5cc1d8d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: gh-2567 delivers AC1–AC6 with strong parse/widget/golden coverage (all in-repo suites green), but a `rail` profile silently loses its brand tile and custom links on narrow/phone layouts (ticket E3 unmet) — the blocking fix — plus two important items: `brand.logoClick` is a silent no-op without `rail`, and the 3 new Linux-captured goldens need the already-planned macOS re-capture.\n\n**Key Issues**:\n1. 🚨 Blocking — narrow/phone: `_brand` hides the logo everywhere and headerLinks are emptied, but the phone dock has no product slots → branding/navigation vanish with no replacement (comment 1).\n2. ⚠️ Important — `brand.logoClick` without `rail` parses cleanly but is ignored by the hardcoded header taps; honor it or warn+document (comment 2).\n3. ⚠️ Important — macOS golden leg (`ci.yml:2471`, macOS-captured baselines) will drift on the Linux-captured frames; run the planned `golden-regen` right after merge (comment 3).\n\n**Next Steps**:\n1. Restore branded entries on narrow (header brand/dock slots, or keep header brand+links when `hasRail`) + add a narrow widget test.\n2. Honor `brand.logoClick` in the header tap, or emit a parse-time warning + doc note.\n3. Confirm/execute the post-merge macOS golden re-capture.\n\n**Digest**: `fa_product_config.dart:104` — doc says null icon renders icon-less, shell renders `Icons.link` fallback · `_parseRail` — duplicate `brand`/`sessionFilters` entries render twice · no test for E1 (brand-only rail) · 3× copy-pasted `warn` closure in `fa_product_config.dart`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-01:8878d6a0",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-01",
+      "updatedAt": "2026-12-01",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework (683d44f7) resolves all three round-1 threads with citable hunks and new tests: narrow/phone windows keep the header brand + `headerLinks` for `rail` profiles (ticket E3, pinned by new 390×844 widget tests), header brand taps now honour `brand.logoClick` with or without `rail` (`none` stays inert via a deliberate no-op, AC2 no-rail tests added), and the post-merge macOS golden re-capture is confirmed and pinned at `golden_guard_test.dart:109`. Verification re-run at the new head: 74 SDK config tests, 32 widget/shell tests, 8 styleguide-guard tests, 3 goldens — all green.\n\n**Key Issues** (advisory digest only — no open threads):\n1. PR description body still describes round-1 semantics (\"headerLinks emptied at parse\", \"drops the header's brand block\") — the reworked wide-only split is documented in-repo (changelog + docs/product-cloud.md) but the description text is stale.\n2. `docs/product-cloud.md:77` — `logoClick` \"on every surface\" slightly overclaims: secondary-panel brand tiles (`devices_page`, `local_sessions_panel`, `networks_list_panel` — no `onBrandTap`, `onProfile: null`) stay stock tap-inert rather than honouring `logoClick`.\n3. `fa_product_config.dart:104` — doc says a null `icon` renders icon-less; the shell renders the `Icons.link` fallback (carried from round 1).\n4. `_parseRail` accepts duplicate `brand`/`sessionFilters` entries, which render twice (carried).\n5. E1 (rail with ONLY `brand`) still has no dedicated test (carried).\n6. 6-line `warn` closure copy-pasted 3× in `fa_product_config.dart` (carried; jscpd-gated).\n\n**Next Steps**:\n1. Merge — no blocking or important findings remain.\n2. Post-merge: run `golden-regen.yml` once so the macOS enforcement leg re-records the 3 Linux-captured frames (per `golden_guard_test.dart:109`).\n3. Optional polish: refresh the PR description's AC6/brand-block wording; scope the `logoClick` doc's \"every surface\" claim; add the E1 test."
+    }
+  ]
+}
