@@ -1055,7 +1055,7 @@ List<String> wrapAnsiLine(String line, int width) {
   return s.rows;
 }
 
-/// Incremental transcript formatter backing the fa TUI's `_WrapCache`
+/// Incremental transcript formatter backing the fa TUI's `WrapCache`
 /// (docs/performance-cli-tui.md). The per-call [AnsiMarkdown.formatAll] is
 /// O(transcript) and ran on every coalesced streaming flush (~20/s):
 /// measured 26.96 ms per pass over a 2000-line history — over half of each
@@ -1283,7 +1283,7 @@ final class TranscriptMarkdown {
   List<String> get wrappedRows => _viewRows;
 
   /// `lineStartRows[i]` = first wrapped row of rendered line `i`; final
-  /// entry is the total-row-count sentinel (the exact shape `_WrapCache`
+  /// entry is the total-row-count sentinel (the exact shape `WrapCache`
   /// stores). Live view — see [formattedLines].
   List<int> get lineStartRows => _viewStarts;
 

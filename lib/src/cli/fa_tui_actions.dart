@@ -1,8 +1,17 @@
-part of 'fa_tui.dart';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'tui_repl.dart' show QueuedMessage;
+import 'paste_image.dart';
+
+import 'fa_tui.dart';
 
 extension FaTuiModelActions on FaTuiModel {
   /// The host-submit command both submit shapes end with.
-  Cmd _submitCmd(String text, List<TuiImageAttachment> images) => () async {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  Cmd submitCmd(String text, List<TuiImageAttachment> images) => () async {
     await callbacks.onSubmit(text, images: images);
     return null;
   };

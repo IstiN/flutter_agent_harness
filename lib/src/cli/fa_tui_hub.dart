@@ -1,8 +1,14 @@
 // The agents-hub overlay's model machinery (issue #277), split out of
-// fa_tui.dart to keep it under the repo's 2800-line gate. Same library,
-// so the private members it touches stay private.
+// fa_tui.dart to keep it under the repo's 2800-line gate (standalone
+// library; members shared across the facade files are @internal).
 
-part of 'fa_tui.dart';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'agent_hub_tui.dart';
+
+import 'fa_tui.dart';
 
 extension FaTuiModelHub on FaTuiModel {
   /// Host push of fresh hub content (open or refresh): carries the local
@@ -26,7 +32,7 @@ extension FaTuiModelHub on FaTuiModel {
     // ctrl+c outranks the modal: the same double-press contract as on the
     // main path (issue #830) — press 1 aborts + hints and stays, press 2
     // exits with SIGINT parity.
-    if (msg.key == 'ctrl+c') return _handleCtrlCPress();
+    if (msg.key == 'ctrl+c') return handleCtrlCPress();
     final current = hub!;
     final (next, action) = current.handleKey(
       msg.key,

@@ -1,8 +1,15 @@
 // The double-press Ctrl+C interrupt cluster (issue #830), split out of
-// fa_tui.dart to keep it under the repo's 2800-line gate. Same library,
-// so the private members it touches stay private.
+// fa_tui.dart to keep it under the repo's 2800-line gate (standalone
+// library; members shared across the facade files are @internal).
 
-part of 'fa_tui.dart';
+import 'dart:async';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'sigint_action.dart';
+
+import 'fa_tui.dart';
 
 extension FaTuiModelInterrupt on FaTuiModel {
   /// Normal-mode interrupt keys (ctrl+c double-press, esc aborts the run);
@@ -12,7 +19,7 @@ extension FaTuiModelInterrupt on FaTuiModel {
   UiUpdate? handleInterruptKeys(KeyMsg msg) {
     switch (msg.key) {
       case 'ctrl+c':
-        return _handleCtrlCPress();
+        return handleCtrlCPress();
       case 'esc':
         // Escape aborts the streaming run (pi's keybinding); a no-op when
         // idle because the host only aborts while busy. Unlike Ctrl+C it
@@ -36,7 +43,9 @@ extension FaTuiModelInterrupt on FaTuiModel {
   /// Press 1 aborts the in-flight run (bounded downstream), clears the
   /// composer when idle, and arms the footer hint; press 2 within the
   /// window runs the SIGINT-parity exit (resume hint, 130).
-  UiUpdate _handleCtrlCPress() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleCtrlCPress() {
     callbacks.onInterrupt?.call();
     if (sigintPolicy.press(headless: false) == SigintAction.exitInteractive) {
       final exit = callbacks.onCtrlCExit;
@@ -76,7 +85,7 @@ extension FaTuiModelInterrupt on FaTuiModel {
 
   /// SIGINT press 1 routed in from the host (isig terminals never deliver
   /// ctrl+c as a key): same stay state + expiry schedule as the key path.
-  UiUpdate _handleInterruptArmed() =>
+  UiUpdate handleInterruptArmed() =>
       (_stayAfterCtrlC(), _scheduleWindowExpiry());
 
   /// The window ran out: the armed hint would now lie (the next press is
@@ -85,7 +94,9 @@ extension FaTuiModelInterrupt on FaTuiModel {
   /// timer from a previous arm must neither disarm the model nor touch
   /// the policy when the user re-armed in between (otherwise press 2
   /// silently stopped exiting — re-review regression fix).
-  UiUpdate _handleWindowExpired(CtrlCWindowExpiredMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleWindowExpired(CtrlCWindowExpiredMsg msg) {
     if (!ctrlCArmed || msg.generation != ctrlCGeneration) {
       return (this, null);
     }
@@ -109,7 +120,9 @@ extension FaTuiModelInterrupt on FaTuiModel {
   /// Any input other than a ctrl+c press resets the double-press window
   /// (issue #830): the next ctrl+c is a fresh press 1 and the footer hint
   /// goes away. Ctrl+c itself keeps the window so press 2 can land.
-  UiUpdate _withFreshCtrlCWindow(
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate withFreshCtrlCWindow(
     Msg msg,
     UiUpdate Function() handle, {
     bool keepWindow = false,

@@ -3,16 +3,23 @@
 // name, age, cost — pre-rendered by the host's TaskBoardRegion
 // (subagent_board.dart); the model only stores and paints them.
 //
-// Lives in a part file to keep fa_tui.dart under the repo's 2800-line
-// gate (same pattern as fa_tui_rows.dart).
+// Lives in its own library to keep fa_tui.dart under the repo's
+// 2800-line gate (same pattern as fa_tui_rows.dart).
 
-part of 'fa_tui.dart';
+
+import 'package:meta/meta.dart';
+
+import 'subagent_board.dart';
+
+import 'fa_tui.dart';
 
 /// Internal: shared across the fa_tui facade files.
 extension TuiSubagentBoard on FaTuiModel {
   /// The board's push (gh-1415): the host replaces the whole row set; an
   /// empty list hides the region (quiet zero — AC4).
-  UiUpdate _handleSubagentBoard(SubagentBoardMsg msg) =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleSubagentBoard(SubagentBoardMsg msg) =>
       (copyWith(subagentBoardRows: msg.rows), null);
 
   /// The subagent rows one frame paints — exactly [plan.subagents] of

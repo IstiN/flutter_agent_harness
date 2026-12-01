@@ -1,4 +1,14 @@
-part of 'fa_tui.dart';
+import 'dart:async';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'agent_hub_tui.dart';
+import 'tui_prompt.dart';
+import 'tui_repl.dart' show MenuItem;
+import 'sigint_action.dart';
+import 'subagent_board.dart';
+
 
 /// Message carrying host output into the TUI.
 final class OutputMsg extends Msg {
@@ -40,14 +50,20 @@ final class SetBootAnchorMsg extends Msg {
 }
 
 /// Message asking the model picker to refresh its items.
-final class _ModelsRefreshMsg extends Msg {}
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class ModelsRefreshMsg extends Msg {}
 
 /// Message announcing a session theme switch (issue #279): invalidates
 /// rendered-color caches; the next frame repaints in the new palette.
-final class _ThemeChangedMsg extends Msg {}
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class ThemeChangedMsg extends Msg {}
 
 /// Message asking the model picker to open.
-final class _OpenModelMenuMsg extends Msg {}
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class OpenModelMenuMsg extends Msg {}
 
 /// Message opening a generic host picker (sessions, mode, approval, ...).
 final class OpenPickerMsg extends Msg {
@@ -65,12 +81,16 @@ final class OpenPickerMsg extends Msg {
 /// the way a loaded host's frame pacing legally does — so the PTY suites
 /// prove their screen waits survive progressive picker painting. Never
 /// sent when the env is unset.
-final class _RevealPickerRowsMsg extends Msg {
-  const _RevealPickerRowsMsg();
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class RevealPickerRowsMsg extends Msg {
+  const RevealPickerRowsMsg();
 }
 
 /// Message asking the program to quit because the host marked exit.
-final class _QuitRequestedMsg extends Msg {}
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class QuitRequestedMsg extends Msg {}
 
 /// Message toggling the busy ("thinking") indicator while a run streams.
 final class BusyMsg extends Msg {

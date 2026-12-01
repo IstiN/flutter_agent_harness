@@ -50,8 +50,8 @@ extension TuiViewport on FaTuiModel {
   }
 
   /// Mouse-wheel routing (issue #278 + gh-1439). Split out of fa_tui.dart
-  /// to keep the model file under the repo's ≤2800-line gate — same
-  /// library (`part of`), so the extension sees the model's privates.
+  /// to keep the model file under the repo's ≤2800-line gate — a facade
+  /// library; the model members it touches are @internal.
   /// Internal: shared across the fa_tui facade files.
   @internal
   UiUpdate handleMouseWheel(MouseWheelMsg msg) {
@@ -243,7 +243,7 @@ extension TuiViewport on FaTuiModel {
   }
 
   /// Host-driven state pushes: the hub overlay board and the composer
-  /// text/history setters. Split out of [_updateAfterExitCheck] to keep
+  /// text/history setters. Split out of [updateAfterExitCheck] to keep
   /// the dispatcher's decision count under the CRAP ratchet.
   /// Internal: shared across the fa_tui facade files.
   @internal
@@ -385,7 +385,7 @@ extension TuiViewport on FaTuiModel {
   /// user's own offset already sits there. The park survives frames with
   /// no new output (spinner ticks, keys, resize); the next streamed append
   /// hands the window back to the stream, which re-anchors at
-  /// [followAnchor] — [_handleOutputMsg] owns that decision ("the stream
+  /// [followAnchor] — [handleOutputMsg] owns that decision ("the stream
   /// owns the window").
   /// Internal: shared across the fa_tui facade files.
   @internal
@@ -404,7 +404,7 @@ extension TuiViewport on FaTuiModel {
   /// The output history formatted and wrapped to physical rows at [width]
   /// (default: the current terminal width). All scroll math happens in
   /// these rows — raw line counts lie once long lines wrap. Memoized in the
-  /// shared [_WrapCache]: the O(transcript) markdown+wrap pass re-runs only
+  /// shared [WrapCache]: the O(transcript) markdown+wrap pass re-runs only
   /// when the source list or the width actually changes.
   /// Internal: shared across the fa_tui facade files.
   @internal

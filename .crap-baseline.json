@@ -1590,12 +1590,6 @@
       "file": "lib/src/cli/agent_cli.dart",
       "line": 350,
       "message": "37030 lines across 81 files > max 2800"
-    },
-    {
-      "gate": "loc",
-      "file": "lib/src/cli/fa_tui.dart",
-      "line": 58,
-      "message": "3112 lines across 13 files > max 2800"
     }
   ]
 }

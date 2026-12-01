@@ -9,7 +9,6 @@ import 'dart:io'
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 
-import 'composer_overlay.dart';
 import 'termios_guard.dart' show kTermiosClearArgs;
 import 'ansi_markdown.dart';
 import 'agent_hub_tui.dart';
@@ -17,7 +16,7 @@ import 'tui_editor.dart';
 import 'tui_hit_regions.dart';
 import 'tui_prompt.dart';
 import 'tui_status_line.dart'
-    show StatusLineRoleKey, StatusLineSnapshot, TuiStatusLine;
+    show StatusLineRoleKey;
 import 'tui_theme.dart';
 import 'tui_chrome.dart';
 import 'termios_guard.dart' show SttyRunner;
@@ -33,7 +32,8 @@ import 'subagent_board.dart';
 // The kaomoji thinking-indicator data (issue #1374) is shared with the
 // app/web hosts — ONE pure-Dart source the busy row renders from. The
 // export keeps the face set/palette names visible to every importer of
-// this library (the part files use them through the import).
+// this library (the facade's sibling libraries use them through their
+// fa_tui.dart import).
 import '../kaomoji_faces.dart';
 export '../kaomoji_faces.dart';
 
@@ -43,11 +43,9 @@ import 'fa_tui_viewport.dart';
 export 'fa_tui_viewport.dart';
 export 'fa_tui_slash_menu.dart';
 export 'fa_tui_picker.dart';
-import 'fa_tui_paste.dart';
 export 'fa_tui_paste.dart';
 import 'fa_tui_mouse.dart';
 export 'fa_tui_mouse.dart';
-import 'fa_tui_keys.dart';
 export 'fa_tui_keys.dart';
 export 'fa_tui_composer_wrap.dart';
 import 'fa_tui_composer.dart';
@@ -55,19 +53,26 @@ export 'fa_tui_composer.dart';
 import 'fa_tui_render.dart';
 export 'fa_tui_render.dart';
 
-part 'fa_tui_callbacks.dart';
+import 'fa_tui_callbacks.dart';
+export 'fa_tui_callbacks.dart';
 
-part 'fa_tui_messages.dart';
-part 'fa_tui_heartbeat.dart';
-part 'fa_tui_interrupt.dart';
-part 'fa_tui_hub.dart';
-part 'fa_tui_theme_swap.dart';
-part 'fa_tui_controller_io.dart';
-part 'fa_tui_kaomoji.dart';
-part 'fa_tui_busy.dart';
-part 'fa_tui_subagent_board.dart';
-part 'fa_tui_dispatch.dart';
-part 'fa_tui_actions.dart';
+import 'fa_tui_messages.dart';
+export 'fa_tui_messages.dart';
+import 'fa_tui_heartbeat.dart';
+export 'fa_tui_heartbeat.dart';
+export 'fa_tui_interrupt.dart';
+export 'fa_tui_hub.dart';
+export 'fa_tui_theme_swap.dart';
+import 'fa_tui_controller_io.dart';
+export 'fa_tui_controller_io.dart';
+import 'fa_tui_kaomoji.dart';
+export 'fa_tui_kaomoji.dart';
+export 'fa_tui_busy.dart';
+export 'fa_tui_subagent_board.dart';
+import 'fa_tui_dispatch.dart';
+export 'fa_tui_dispatch.dart';
+import 'fa_tui_actions.dart';
+export 'fa_tui_actions.dart';
 
 // Record type aliases (issue #1997, crap4dart record gates): the update
 // pipeline and the composer/viewport geometry shapes are declared once,
@@ -172,7 +177,9 @@ const int faTuiComposerGutterWidth = 3;
 /// so scrolling and re-renders stay O(1) in markdown work. [lineStartRows]
 /// maps a raw line index to its first physical row so the sticky echo math
 /// is O(1) as well.
-final class _WrapCache {
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class WrapCache {
   /// The [FaTuiModel.outputLines] instance the pass ran on.
   List<String>? source;
   int width = -1;
@@ -272,7 +279,7 @@ final class FaTuiModel extends Model {
     this.ctrlCGeneration = 0,
     DateTime Function()? now,
   }) : nowFn = now ?? DateTime.now,
-       kaomojiPick = kaomojiPick ?? _defaultKaomojiPick,
+       kaomojiPick = kaomojiPick ?? defaultKaomojiPick,
        sigintPolicy = sigintPolicy ?? SigintPolicy(),
        editor = editor ?? const TuiLineEditor.empty();
 
@@ -541,12 +548,12 @@ final class FaTuiModel extends Model {
   /// busy).
   final int frameNonce;
 
-  /// Shared markdown+wrap memo (see [_WrapCache]); `copyWith` hands the same
+  /// Shared markdown+wrap memo (see [WrapCache]); `copyWith` hands the same
   /// instance to the next model version so unchanged content never
   /// re-formats.
   /// Internal: shared across the fa_tui facade files.
   @internal
-  var wrapCache = _WrapCache();
+  var wrapCache = WrapCache();
 
   /// Formatted sticky-echo rows: view() runs on every painted frame, and
   /// during streaming that means keystroke-rate forced paints — re-running
@@ -743,10 +750,12 @@ final class FaTuiModel extends Model {
             msg is! ScheduledTickMsg)
         ? copyWith(busyLastEventMs: DateTime.now().millisecondsSinceEpoch)
         : this;
-    return self._updateWithHeartbeat(msg);
+    return self.updateWithHeartbeat(msg);
   }
 
-  UiUpdate _handleOutputMsg(OutputMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleOutputMsg(OutputMsg msg) {
     // System-notice blocks and service lines (the compaction report
     // header) render as dim blockquotes, not raw text.
     final displayText = needsSystemNoticeRewrite(msg.text)
@@ -789,12 +798,14 @@ final class FaTuiModel extends Model {
   /// The diagnostic log names the last armer.
   static const busyWatchdogMs = 10 * 60 * 1000;
 
-  /// Test seam: the private [_ThemeChangedMsg] (tests drive the model
+  /// Test seam: the private [ThemeChangedMsg] (tests drive the model
   /// update loop directly and cannot name the class).
-  static Msg themeChangedMsgForTest() => _ThemeChangedMsg();
+  static Msg themeChangedMsgForTest() => ThemeChangedMsg();
 
   /// Whether the open menu is the model picker (not the slash menu).
-  bool get _modelPickerOpen => menuOpen && menuModelMode;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  bool get modelPickerOpen => menuOpen && menuModelMode;
 
   /// gh-1049 test hook: per-row reveal delay for the generic picker, read
   /// from `FA_TUI_PICKER_REVEAL_MS`. 0/unset = the production atomic open.
@@ -812,9 +823,10 @@ final class FaTuiModel extends Model {
 
   /// gh-1374 test hook: the in-process override of the `FA_KAOMOJI_FACE`
   /// pin (env is immutable in-process; resolution — override ?? env,
-  /// clamped — lives in [_kaomojiFacePin] in fa_tui_kaomoji.dart). Null =
+  /// clamped — lives in [kaomojiFacePin] in fa_tui_kaomoji.dart). Null =
   /// the production random pick.
-  @visibleForTesting
+  /// Internal: shared across the fa_tui facade files.
+  @internal
   static int? kaomojiFacePinOverride;
 
   /// The progressive-reveal open (gh-1049 test hook), or null when the
@@ -824,7 +836,9 @@ final class FaTuiModel extends Model {
   /// must survive with content predicates. The selection stays clamped to
   /// the FULL item list so the cursor lands on the initial row once it is
   /// revealed.
-  UiUpdate? _pickerRevealOpen(OpenPickerMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate? pickerRevealOpen(OpenPickerMsg msg) {
     final revealMs = _pickerRevealDelayMs;
     if (revealMs <= 0 || msg.items.length <= 1) return null;
     return (
@@ -841,16 +855,18 @@ final class FaTuiModel extends Model {
         pickerId: msg.pickerId,
         pickerTitle: msg.title,
       ),
-      _schedulePickerReveal(revealMs),
+      schedulePickerReveal(revealMs),
     );
   }
 
   /// The next reveal leg, or null when the hook switched off mid-run
   /// (row-set completeness is the caller's check).
-  Cmd? _pickerRevealNextCmd() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  Cmd? pickerRevealNextCmd() {
     final revealMs = _pickerRevealDelayMs;
     if (revealMs <= 0) return null;
-    return _schedulePickerReveal(revealMs);
+    return schedulePickerReveal(revealMs);
   }
 
   /// ONE implementation of a ctrl+c press for every key path (normal mode
@@ -908,7 +924,9 @@ final class FaTuiModel extends Model {
   /// turn separator — and wraps the input in [tuiUserBubble] (blank band
   /// rows above/below, one leading space per row). The pre-styled contract
   /// is shared: rows carry the bg SGR marker and the view re-pads/repaints.
-  OutputAppend _echoAppend(List<String> lines, String text) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  OutputAppend echoAppend(List<String> lines, String text) {
     if (tuiChromeEnabled) {
       final (appended, cut) = _appendOutput(
         lines,
@@ -968,10 +986,10 @@ final class FaTuiModel extends Model {
           menuTokenStart: -1,
           attachments: keepAttachments ? null : const [],
         ),
-        _submitCmd(text, images),
+        submitCmd(text, images),
       );
     }
-    final (echoed, echoCut) = _echoAppend(outputLines, inputText);
+    final (echoed, echoCut) = echoAppend(outputLines, inputText);
     // Shell-style input history: plain messages only (no slash/bang
     // commands), consecutive duplicates collapsed, capped at 100.
     final history = _recordInputHistory(inputHistory, text);
@@ -1006,7 +1024,7 @@ final class FaTuiModel extends Model {
         follow: const FollowMode.live(),
         heldAnchorLine: -1,
       ),
-      _submitCmd(text, images),
+      submitCmd(text, images),
     );
   }
 
@@ -1063,7 +1081,7 @@ final class FaTuiModel extends Model {
     var lines = outputLines;
     var echoCut = 0;
     for (final message in messages) {
-      final (appended, cut) = _echoAppend(lines, message);
+      final (appended, cut) = echoAppend(lines, message);
       lines = appended;
       echoCut += cut;
     }
@@ -1483,30 +1501,42 @@ final class FaTuiController {
   /// listening). dart_tui drops sends that arrive before the event loop, so
   /// they are replayed into the initial model at [run] time instead.
   final List<Msg> _pending = [];
-  var _running = false;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  var running = false;
 
   /// Streaming text coalesces here and flushes on a short timer (or right
   /// before any non-output message, to preserve ordering). A fast token
   /// stream used to cost one model update — and one full markdown pass over
   /// the whole output history — PER DELTA, saturating the event loop so
   /// keystrokes queued up behind them (typing lag while a run streamed).
-  final _outputBuffer = StringBuffer();
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  final outputBuffer = StringBuffer();
 
-  /// Whether [_outputBuffer] currently ends mid-line — an unterminated
+  /// Whether [outputBuffer] currently ends mid-line — an unterminated
   /// streamed delta (a write() tail). The line-boundary rule (#2069) reads
   /// this: a newline-terminated write closes such a tail FIRST, so a
   /// notice never glues onto streamed answer text.
-  bool _outputTailOpen = false;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  bool outputTailOpen = false;
 
   /// Newlines handed to [sendOutput] so far — the transcript index the
   /// next write lands on. The boot replay anchor captures this at its
   /// call site; a model-side count would race the boot backlog drain.
-  int _sentNewlines = 0;
-  Timer? _outputFlushTimer;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int sentNewlines = 0;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  Timer? outputFlushTimer;
   // 16ms (~60 fps): frames are micro-cheap (traced p50 build 37µs on a
   // huge session), so flushing thrice as often just makes streamed text
   // — thinking included — appear smooth instead of in 50ms chunks.
-  static const _outputFlushInterval = Duration(milliseconds: 16);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  static const outputFlushInterval = Duration(milliseconds: 16);
 
   FaTuiModel get model => _model;
 
@@ -1538,9 +1568,11 @@ final class FaTuiController {
     return ring[_model.spinnerFrame % ring.length];
   }
 
-  void _send(Msg msg) {
-    if (msg is! OutputMsg) _flushOutput();
-    if (_running) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  void send(Msg msg) {
+    if (msg is! OutputMsg) flushOutput();
+    if (running) {
       _program.send(msg);
     } else {
       _pending.add(msg);
@@ -1562,7 +1594,7 @@ final class FaTuiController {
     _busyDepth = depth;
     // Only the 0→1 / 1→0 edges reach the model; a re-entrant submit
     // (slash command mid-stream) keeps the spinner and elapsed timer.
-    if ((depth > 0) != wasBusy) _send(BusyMsg(busy, source: source));
+    if ((depth > 0) != wasBusy) send(BusyMsg(busy, source: source));
   }
 
   /// Relabels the busy row while a run streams (silent post-answer phases:
@@ -1575,13 +1607,13 @@ final class FaTuiController {
     // would resurrect the row (the model guards too — belt and braces for
     // a bug class that already burned a night at 100% CPU).
     if (_busyDepth <= 0) return;
-    _send(BusyMsg(true, phase: phase));
+    send(BusyMsg(true, phase: phase));
   }
 
   /// Pushes the pending scheduled follow-up count (`schedule_message`
   /// records) so the indicator row tracks the queue live (issue #115).
   void setScheduled(int count, int? nextDueMs) {
-    _send(ScheduledStatusMsg(count, nextDueMs));
+    send(ScheduledStatusMsg(count, nextDueMs));
   }
 
   /// Replaces the visible-waiting row state (issue #450) so an idle
@@ -1593,7 +1625,7 @@ final class FaTuiController {
     int lostJobs = 0,
     String? registryNotice,
   }) {
-    _send(
+    send(
       WaitingStatusMsg(
         jobs: jobs,
         timers: timers,
@@ -1607,21 +1639,21 @@ final class FaTuiController {
   /// to `Stalled…` while the wedge watchdog sees a stale heartbeat. No
   /// busy guard — the model renders the label only while the row is up.
   void setRunStalled(bool stalled) {
-    _send(RunStalledMsg(stalled));
+    send(RunStalledMsg(stalled));
   }
 
   /// Pushes the background-job board's live region (issue #429): summary
   /// lines + live rows for the transient area above the busy row. An empty
   /// list hides the region (everything settled).
   void setJobBoard(List<String> lines) {
-    _send(JobBoardMsg(List.unmodifiable(lines)));
+    send(JobBoardMsg(List.unmodifiable(lines)));
   }
 
   /// Pushes the subagent status board's live region (gh-1415): one compact
   /// line per subagent (state, name, age, cost), pre-rendered by the
   /// host's TaskBoardRegion. An empty list hides the region (quiet zero).
   void setSubagentBoard(List<SubagentBoardRow> rows) {
-    _send(SubagentBoardMsg(List.unmodifiable(rows)));
+    send(SubagentBoardMsg(List.unmodifiable(rows)));
   }
 
   /// Drains the queued messages (the model echoes them into the history) —
@@ -1629,16 +1661,16 @@ final class FaTuiController {
   Future<List<String>> drainQueue() {
     // No attached program: the model never sees the drain request, so the
     // completer would park forever — nothing can be queued either.
-    if (!_running) return Future<List<String>>.value(const []);
+    if (!running) return Future<List<String>>.value(const []);
     final completer = Completer<List<String>>();
-    _send(DrainQueueMsg(completer));
+    send(DrainQueueMsg(completer));
     return completer.future;
   }
 
   /// Clears the queued messages without running them (`/queue clear`,
   /// issue #275). The strip disappearing is the user's confirmation.
   void clearQueue() {
-    _send(const ClearQueueMsg());
+    send(const ClearQueueMsg());
   }
 
   /// SIGINT press 1 of the double-press contract (issue #830): the host
@@ -1646,7 +1678,7 @@ final class FaTuiController {
   /// the idle composer and shows the dim `press ctrl+c again to exit`
   /// footer hint until the next keypress.
   void armInterruptHint() {
-    _send(const InterruptArmedMsg());
+    send(const InterruptArmedMsg());
   }
 
   Future<void> run() async {
@@ -1655,7 +1687,7 @@ final class FaTuiController {
     // into the pending queue as ONE OutputMsg so the drain below pays a
     // single markdown+wrap pass for the whole boot transcript instead of
     // one per writeln.
-    _flushOutput();
+    flushOutput();
     for (final msg in _pending) {
       final (next, _) = model.update(msg);
       model = next as FaTuiModel;
@@ -1663,13 +1695,13 @@ final class FaTuiController {
     _pending.clear();
     final savedTermios = await _sanitizeTermiosInput();
     try {
-      // Flip `_running` only here — after every await, immediately before
+      // Flip `running` only here — after every await, immediately before
       // `_program.run` sets the Program's own gate. Earlier, an output flush
       // landing during the termios probe went through `_program.send`, which
       // DROPS pre-start sends — boot-time plugin output vanished on slow
-      // hosts (issue #538). Until here `_send` parks in `_pending`; drain now.
-      _flushOutput();
-      _running = true;
+      // hosts (issue #538). Until here `send` parks in `_pending`; drain now.
+      flushOutput();
+      running = true;
       for (final msg in _pending) {
         final (next, _) = model.update(msg);
         model = next as FaTuiModel;
@@ -1678,7 +1710,7 @@ final class FaTuiController {
       await _program.run(model);
     } finally {
       // gh-1248: program ended (quit/kill/throw) — stop arming flush timers into its dead send queue.
-      _running = false;
+      running = false;
       if (savedTermios != null) await _restoreTermios(savedTermios);
     }
   }
