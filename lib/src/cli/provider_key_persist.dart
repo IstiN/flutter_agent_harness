@@ -104,7 +104,7 @@ extension on AgentCli {
     const repairCommand =
         'security default-keychain -s ~/Library/Keychains/login.keychain-db';
     io.writeln('repair the default keychain now? runs: $repairCommand [y/N]');
-    final answer = await _promptLine('> ');
+    final answer = await promptLine('> ');
     if (answer == null || answer.trim().toLowerCase() != 'y') {
       io.writeln(
         'skipped — the entry is recorded without its key; restore the '

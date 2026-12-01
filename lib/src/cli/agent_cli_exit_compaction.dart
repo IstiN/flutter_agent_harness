@@ -46,7 +46,7 @@ extension AgentCliExitCompaction on AgentCli {
     final skip = compactOnExitSkipReason(
       hasSession: _session != null,
       compactOnExit: config.headless.compactOnExit,
-      compactionEnabled: _effectiveCompactionSettings.enabled,
+      compactionEnabled: effectiveCompactionSettings.enabled,
       abortRequested: _runAbortRequested,
       messageCount: foldable.length,
       estimatedTokens: estimateContextTokens(foldable).tokens,
@@ -59,7 +59,7 @@ extension AgentCliExitCompaction on AgentCli {
     // for the non-null promotion the pass body reads `session` through.
     final session = _session;
     if (session == null) return;
-    final tokensBefore = _liveRequestTokens();
+    final tokensBefore = liveRequestTokens();
     // Best-effort covers the WHOLE pass's session I/O (gh-2507 review):
     // the snapshot read below and the persisted notice at the bottom sit
     // inside the same guard as the compaction call — any exit-pass
@@ -105,7 +105,7 @@ extension AgentCliExitCompaction on AgentCli {
         }
         return;
       }
-      final after = _liveRequestTokens();
+      final after = liveRequestTokens();
       logDiagnostic(
         'exit-compaction done sid=$logSid tokens≈$after (estimate; '
         'was ≈$tokensBefore)',
@@ -117,7 +117,7 @@ extension AgentCliExitCompaction on AgentCli {
       // harness's basis, and that the working set is pinned. The append
       // rides the same guard — a failed notice write is an exit-pass
       // failure like any other.
-      await _emitPostHideNotice(
+      await emitPostHideNotice(
         knownHiddenRanges: knownHiddenRanges,
         tokensBefore: tokensBefore,
         tokensNow: after,

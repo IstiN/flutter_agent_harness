@@ -1361,7 +1361,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// the command handler returns; resets the flow gate in `finally`).
   Future<void> _promptAndSaveKey(SecureKeyCache keys, String name) async {
     try {
-      final value = await _promptLine('value for $name: ');
+      final value = await promptLine('value for $name: ');
       if (value == null || value.isEmpty) {
         return io.writeln('cancelled');
       }

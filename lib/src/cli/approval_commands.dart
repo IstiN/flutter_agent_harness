@@ -131,7 +131,7 @@ extension ApprovalCommands on AgentCli {
   /// against a second `/provider custom` while one is running). While true,
   /// input lines buffer here instead of steering or starting runs.
 
-  /// outruns the flow); consumed by the next `_promptLine` call.
+  /// outruns the flow); consumed by the next `promptLine` call.
 
   /// Answers an `ask` question set by walking [questions] one at a time.
   Future<List<AskAnswer>?> _answerAskQuestions(
@@ -458,7 +458,9 @@ extension ApprovalCommands on AgentCli {
   /// it happened: the run is told via a steering system-notice (mid-run it
   /// lands at the next turn boundary, idle it joins the next prompt) — a
   /// bare local exec used to be invisible to the model entirely.
-  Future<void> _runShellCommand(String command) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> runShellCommand(String command) async {
     final result = await config.env.exec(command);
     var exitCode = 0;
     final output = StringBuffer();
@@ -534,7 +536,7 @@ extension ApprovalCommands on AgentCli {
     var totalTokens = total.totalTokens;
     final streaming = _agent.state.streamingMessage;
     if (streaming != null) totalTokens += estimateTokens(streaming);
-    final window = _effectiveContextWindow;
+    final window = cliEffectiveContextWindow;
     final pct = window > 0 ? (contextTokens / window * 100).round() : 0;
     // kimi's toolbar badge: active background agents, when any. Variant A
     // (agents visualization): named live badges — up to 3 active children
@@ -637,7 +639,7 @@ extension ApprovalCommands on AgentCli {
       agentLoadMode: config.agentLoadMode,
       git: _statusGitProbe.current(_env.cwd),
       contextTokens: _liveContextTokens(),
-      contextWindow: _effectiveContextWindow,
+      contextWindow: cliEffectiveContextWindow,
       tokensIn: total.input,
       tokensOut: total.output,
       cacheRead: total.cacheRead,
@@ -799,7 +801,7 @@ extension ApprovalCommands on AgentCli {
     var tokens = estimate.tokens;
     if (estimate.lastUsageIndex == null) {
       // gh-2411: the unanchored basis carries the session's overhead
-      // calibration — the same multiplier [_liveRequestTokens], the loop
+      // calibration — the same multiplier [liveRequestTokens], the loop
       // guard and the compaction trigger apply, so the meter reads what
       // the next request really costs before the provider's first reply.
       tokens = _agent.state.overheadCalibration.apply(
@@ -1185,7 +1187,7 @@ extension ApprovalCommands on AgentCli {
         // usage against the autonomous-chain budget (AC7).
         if (_activeChainWakeBooksSpend) {
           _chainState?.$2.recordSpend(message.usage.totalTokens);
-          unawaited(_persistChainState());
+          unawaited(persistChainState());
         }
       },
       onModelRequest: _onModelRequest,

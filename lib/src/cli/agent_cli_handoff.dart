@@ -102,7 +102,7 @@ extension HandoffSlashCommand on AgentCli {
         // digest rides) — an over-budget branch chunk-folds instead of
         // overflowing the summarizer with one giant prompt.
         summarizerWindow: slot.model.contextWindow,
-        settings: _effectiveCompactionSettings,
+        settings: effectiveCompactionSettings,
         cancelToken: abort.token,
       );
     } finally {

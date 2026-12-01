@@ -599,7 +599,9 @@ extension AgentCliHubDriver on AgentCli {
 
   /// Registers a delivered mid-run message as a deferred panel and renders
   /// the bordered block into the transcript.
-  DeferredPanel _hubAddPanel({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DeferredPanel hubAddPanel({
     required DeferredPanelKind kind,
     required String from,
     required String body,
@@ -625,7 +627,7 @@ extension AgentCliHubDriver on AgentCli {
   /// block at delivery time, then rides the run as steering like before.
   void _hubPanelsForInbox(List<SubagentMessage> queued) {
     for (final message in queued) {
-      _hubAddPanel(
+      hubAddPanel(
         kind: DeferredPanelKind.mail,
         from: message.fromId,
         body: message.text,
@@ -703,7 +705,7 @@ extension AgentCliHubDriver on AgentCli {
   /// `/chain continue`: resets the budget and overrides the pause verdict.
   Future<void> _continueChain() async {
     _inboxWakePolicy.chainGuard?.continueChain();
-    await _persistChainState();
+    await persistChainState();
     io.writeln(
       'chain resumed — the budget re-armed and the verdict is '
       'overridden; queued mail wakes on the next tick',
@@ -757,7 +759,7 @@ extension AgentCliHubDriver on AgentCli {
         if (message.kind != AgentMessageKind.user) message,
     ];
     guard?.stopChain();
-    await _persistChainState();
+    await persistChainState();
     await _scheduledReceipts.append('chain_stopped', {
       'reason': 'user',
       'dropped': dropped.length,

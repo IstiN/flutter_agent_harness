@@ -5,7 +5,7 @@ part of 'agent_cli.dart';
 // approval) or to the unknown-command fallback (plugin commands, prompt
 // templates, skill aliases, filesystem paths).
 
-/// Whitespace splitter for command lines (hoisted: `_handleCommand` runs
+/// Whitespace splitter for command lines (hoisted: `handleCommand` runs
 /// per submitted line).
 /// Internal: shared across the agent_cli facade files.
 final commandWhitespace = RegExp(r'\s+');
@@ -53,7 +53,9 @@ final _infoCommandHandlers = <String, Future<void> Function(AgentCli, String)>{
 
 /// Slash-command dispatch on [AgentCli].
 extension SlashCommandDispatch on AgentCli {
-  Future<void> _handleCommand(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleCommand(
     String trimmed, {
     List<TuiImageAttachment> images = const [],
   }) async {
@@ -153,8 +155,9 @@ extension SlashCommandDispatch on AgentCli {
   void runPowerAssertionsStarted() => _powerAssertions?.onRunStarted();
 
   /// Run-settle hook (#326): the per-run hold releases once the run has
-  /// fully settled (post-run compaction included).
-  @visibleForTesting
+  /// fully settled (post-run compaction included). Cross-library used since
+  /// agent_cli_input became a facade library (W4-3; the @visibleForTesting
+  /// would be a permanent invalid_use_of_visible_for_testing_member there).
   Future<void> runPowerAssertionsSettled() async =>
       await _powerAssertions?.onRunSettled();
 
@@ -744,7 +747,7 @@ extension SlashCommandDispatch on AgentCli {
         )
         .firstOrNull;
     if (alias != null) {
-      await _runSkillCommand('${alias.name}${rest.isEmpty ? '' : ' $rest'}');
+      await runSkillCommand('${alias.name}${rest.isEmpty ? '' : ' $rest'}');
       return;
     }
     if (trimmed.startsWith('/') && trimmed.length > 1) {
@@ -759,9 +762,9 @@ extension SlashCommandDispatch on AgentCli {
   /// slash command. A bare single-token path that does not exist keeps the
   /// load hint — it cannot be attached. Multi-word input is a message that
   /// starts with a path (issue #1152): it takes the shared message tail
-  /// ([AgentCli._sendUserMessage] — viewer routing #428, per-turn grant
+  /// ([AgentCli.sendUserMessage] — viewer routing #428, per-turn grant
   /// reset, clipboard images), never a refusal. Bare existing files never
-  /// reach here: `_dispatchInput` routes them to the tail before the
+  /// reach here: `dispatchInput` routes them to the tail before the
   /// command tables.
   Future<void> _handlePathLikeInput(
     String trimmed, {
@@ -771,7 +774,7 @@ extension SlashCommandDispatch on AgentCli {
     // commands (`/model gpt`) were already handled by the tables above.
     final token = leadingPathLikeToken(trimmed);
     if (token != null && trimmed.length > token.length) {
-      await _sendUserMessage(trimmed, images);
+      await sendUserMessage(trimmed, images);
       return;
     }
     if (!_leadingPathLike.hasMatch(trimmed) && !trimmed.startsWith('~/')) {

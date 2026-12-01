@@ -15,7 +15,7 @@ extension AgentCliFlowPrompts on AgentCli {
     if (_useTui && tui != null) {
       return _askLineTui(tui, question, secret);
     }
-    return _promptLine(question);
+    return promptLine(question);
   }
 
   /// The TUI branch of [askLine].
@@ -42,7 +42,9 @@ extension AgentCliFlowPrompts on AgentCli {
   /// Resolves to `null` on cancel (Ctrl-C interrupt or input shutdown),
   /// which the flow maps to "setup cancelled". Answers buffered while no
   /// prompt was pending (piped input) are drained synchronously.
-  Future<String?> _promptLine(String question) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> promptLine(String question) async {
     // Guided flows run sequentially (one command at a time); complete a
     // stray pending prompt defensively as cancelled.
     final stray = _pendingPromptAnswer;
@@ -111,7 +113,7 @@ extension AgentCliFlowPrompts on AgentCli {
   /// 1-based number arrives; null on cancel.
   Future<String?> _promptOptionNumber(List<FlowOption> options) async {
     for (;;) {
-      final answer = await _promptLine('type a number: ');
+      final answer = await promptLine('type a number: ');
       if (answer == null) return null;
       final number = int.tryParse(answer.trim());
       if (number != null && number >= 1 && number <= options.length) {

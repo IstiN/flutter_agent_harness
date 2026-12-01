@@ -62,7 +62,9 @@ extension AgentCliPluginRecords on AgentCli {
   /// (prefilled) instead of becoming an agent message. Returns false
   /// when the input is not an invite or no `/network` handler is
   /// registered (hub plugin off) — the normal message path then applies.
-  Future<bool> _tryDapInviteIntercept(String trimmed) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> tryDapInviteIntercept(String trimmed) async {
     if (!_looksLikeDapInvite(trimmed)) return false;
     final network = _pluginSlashCommands['/network'];
     if (network == null) return false;

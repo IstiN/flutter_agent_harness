@@ -1,8 +1,13 @@
 /// The automatic tool-result spilling wiring — split out of
-/// `agent_cli.dart` to keep it under the repo's 2800-line size gate. Same
-/// library (a `part of`), so the extension sees the AgentCli's private
-/// members (`_agent`, `_coreToolEnv`).
-part of 'agent_cli.dart';
+/// `agent_cli.dart` to keep it under the repo's 2800-line size gate. A
+/// facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface.
+library;
+
+import 'cli_config.dart';
+import '../redact/redaction_hooks.dart';
+import '../spill/spill.dart';
+import 'agent_cli.dart';
 
 extension AgentCliSpillWiring on AgentCli {
   /// Automatic tool-result spilling (issue #678): attached AFTER the
@@ -16,13 +21,13 @@ extension AgentCliSpillWiring on AgentCli {
     // `spills:` section — resolve it exactly like the app host
     // (bin/fah_runapp.dart: loadProjectSpillsConfig(cwd) ?? saved.spills);
     // the self-settings doc already documents the project scope.
-    final section = loadProjectSpillsConfig(_env.cwd) ?? config.spills;
+    final section = loadProjectSpillsConfig(env.cwd) ?? config.spills;
     final spills = resolveRunSpillsConfig(section, environment);
     if (spills != null && spills.isActive) {
       attachSpillHooks(
-        _agent,
-        env: _coreToolEnv,
-        sessionId: () => _session?.cachedId,
+        agent,
+        env: coreToolEnv,
+        sessionId: () => session?.cachedId,
         config: spills,
       );
       for (final note in spills.notes) {
@@ -69,16 +74,16 @@ extension AgentCliSpillWiring on AgentCli {
   /// the bare steering paths that skip the entry redaction still never
   /// write raw secrets to the spill file.
   void attachUserSpillWiring() {
-    final section = loadProjectSpillsConfig(_env.cwd) ?? config.spills;
+    final section = loadProjectSpillsConfig(env.cwd) ?? config.spills;
     final spills = resolveRunSpillsConfig(section, environment);
     if (spills == null || !spills.isUserActive) return;
     final pipeline = config.redactionPipeline;
-    _agent.userMessageGuard = UserMessageSpillGuard(
-      env: _coreToolEnv,
+    agent.userMessageGuard = UserMessageSpillGuard(
+      env: coreToolEnv,
       config: spills,
       budgetTokens: () =>
-          _effectiveContextWindow - _effectiveCompactionSettings.reserveTokens,
-      sessionId: () => _session?.cachedId,
+          cliEffectiveContextWindow - effectiveCompactionSettings.reserveTokens,
+      sessionId: () => session?.cachedId,
       redact: pipeline == null ? null : (text) => redactPrompt(pipeline, text),
     ).guard;
     io.writeln(

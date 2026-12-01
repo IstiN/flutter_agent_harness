@@ -406,7 +406,7 @@ extension AgentCliSessionCommands on AgentCli {
       // in the transcript like it did when the switch was awaited inline.
       if (!_exited && !isBusy) writeIdlePrompt();
       for (final line in buffered) {
-        if (line.isNotEmpty) unawaited(_dispatchInput(line, line, const []));
+        if (line.isNotEmpty) unawaited(dispatchInput(line, line, const []));
       }
     });
   }
@@ -1187,7 +1187,7 @@ extension AgentCliSessionCommands on AgentCli {
     // wake's 2s inbox tick picks up the populated queue when the scan
     // lands. The method catches its own errors (a broken session must
     // still boot), so an unawaited future cannot go unhandled.
-    unawaited(_queueRecoveredSteering(session));
+    unawaited(queueRecoveredSteering(session));
     await _restoreSessionFolder(metadata);
     // The session may live in a DIFFERENT folder than the launch cwd: the
     // boot applied the launch folder's model memory, so a session opened
@@ -1255,8 +1255,8 @@ extension AgentCliSessionCommands on AgentCli {
     final parityBudget = residentCalibration == null
         ? null
         : resumeParityBudget(
-            effectiveContextWindow: _effectiveContextWindow,
-            reserveTokens: _effectiveCompactionSettings.reserveTokens,
+            effectiveContextWindow: cliEffectiveContextWindow,
+            reserveTokens: effectiveCompactionSettings.reserveTokens,
             systemPrompt: _agent.state.systemPrompt,
             tools: _agent.state.tools,
             overheadCalibration: residentCalibration,
@@ -1268,10 +1268,10 @@ extension AgentCliSessionCommands on AgentCli {
       ),
     );
     final parityFloored =
-        _effectiveContextWindow -
+        cliEffectiveContextWindow -
         (calibratedOverhead ?? 0) -
-        _effectiveCompactionSettings.reserveTokens;
-    final windowTenth = _effectiveContextWindow ~/ 10;
+        effectiveCompactionSettings.reserveTokens;
+    final windowTenth = cliEffectiveContextWindow ~/ 10;
     return _ResumeWalkPlan(
       budget: (parityBudget ?? 0) > 0 ? parityBudget : null,
       measured: parityBudget != null,
@@ -1531,8 +1531,8 @@ extension AgentCliSessionCommands on AgentCli {
     SessionContext built,
   ) async {
     final calibratedBudget = resumeParityBudget(
-      effectiveContextWindow: _effectiveContextWindow,
-      reserveTokens: _effectiveCompactionSettings.reserveTokens,
+      effectiveContextWindow: cliEffectiveContextWindow,
+      reserveTokens: effectiveCompactionSettings.reserveTokens,
       systemPrompt: _agent.state.systemPrompt,
       tools: _agent.state.tools,
       overheadCalibration: surfaced,

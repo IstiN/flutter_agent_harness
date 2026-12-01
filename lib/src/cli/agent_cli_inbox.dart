@@ -271,7 +271,7 @@ extension AgentCliMessagingFlow on AgentCli {
       },
       onFired: (text) {
         io.writeln(_style.dim('[sched] $text'));
-        _hubAddPanel(
+        hubAddPanel(
           kind: DeferredPanelKind.scheduled,
           from: 'scheduler',
           body: text,

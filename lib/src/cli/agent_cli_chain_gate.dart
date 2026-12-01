@@ -1,19 +1,28 @@
 /// Chain-gate members of [AgentCli] (issue #2226): the smart wake gate's
 /// construction and its persisted chain state (budget spend + loop
-/// windows). Same library as agent_cli.dart, so private members resolve.
-part of 'agent_cli.dart';
+/// windows). A facade library importing `agent_cli.dart`, so the
+/// extension reaches the class's public/@internal surface.
+library;
+
+import 'dart:async';
+import '../messaging/chain_loop_guard.dart';
+import '../messaging/chain_state_store.dart';
+import '../messaging/inbox_wake_policy.dart';
+import '../messaging/messaging_config.dart';
+
+import 'agent_cli.dart';
 
 extension AgentCliChainGate on AgentCli {
   /// Builds the policy + its persistence. The constructor forces the
   /// `late final` policy before starting the restore, so `config` and the
-  /// late [_messagesRoot] are safe and the guard exists at boot. The store's
+  /// late [messagesRoot] are safe and the guard exists at boot. The store's
   /// path closure dereferences the root only at load/save time (both
   /// post-wiring). Absent `messaging:` section = the defaults, not a bypass.
-  InboxWakePolicy _buildInboxWakePolicy() {
+  InboxWakePolicy buildInboxWakePolicy() {
     final messaging = config.messaging ?? const MessagingConfig();
     final store = ChainStateStore(
-      env: _env,
-      path: () => '$_messagesRoot/_chain/state.json',
+      env: env,
+      path: () => '$messagesRoot/_chain/state.json',
       onError: logDiagnostic,
     );
     final guard = ChainLoopGuard(
@@ -22,28 +31,28 @@ extension AgentCliChainGate on AgentCli {
       budgetTokens: messaging.chainBudgetTokens,
       enabled: messaging.loopDetection.enabled,
     );
-    _chainState = (store, guard);
+    chainState = (store, guard);
     return InboxWakePolicy.forConfig(messaging, guard);
   }
 
   /// Kicks the one-shot chain-state restore; called after the fabric
-  /// wiring names [_messagesRoot].
-  void _startChainStateRestore() {
-    // Force the lazy policy NOW: _buildInboxWakePolicy is the one place
-    // that assigns _chainState. Reading _chainState before this access made
+  /// wiring names [messagesRoot].
+  void startChainStateRestore() {
+    // Force the lazy policy NOW: buildInboxWakePolicy is the one place
+    // that assigns chainState. Reading chainState before this access made
     // boot restore a permanent no-op and the next save overwrite the old
     // snapshot with a fresh budget.
-    _inboxWakePolicy;
-    final chain = _chainState;
+    inboxWakePolicy;
+    final chain = chainState;
     if (chain == null) return;
-    _chainStateRestored = chain.$1.load().then((snapshot) {
+    chainStateRestored = chain.$1.load().then((snapshot) {
       if (snapshot != null) chain.$2.restore(snapshot);
     });
   }
 
   /// Persists the chain state after a spend/pause/reset (best-effort).
-  Future<void> _persistChainState() async {
-    final chain = _chainState;
+  Future<void> persistChainState() async {
+    final chain = chainState;
     if (chain == null) return;
     await chain.$1.save(chain.$2.snapshot());
   }

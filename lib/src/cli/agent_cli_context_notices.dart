@@ -2,13 +2,13 @@
 // Use of this source code is governed by a MIT license that can be found in
 // the LICENSE file.
 
-/// gh-2423 C3 — the honest context notices (`part of` so it sees the
-/// library-private CLI surface).
+/// gh-2423 C3 — the honest context notices (a facade library importing
+/// `agent_cli.dart` so it reaches the CLI's public/@internal surface).
 ///
-/// - [_maybeEmitNearLimitNotice] — the near-limit notice: once per
-///   compaction cycle (`_nearLimitNoticeLatch`), when the pre-request
+/// - [maybeEmitNearLimitNotice] — the near-limit notice: once per
+///   compaction cycle (`nearLimitNoticeLatch`), when the pre-request
 ///   estimate reaches the near-limit point.
-/// - [_emitPostHideNotice] — the post-hide notice: exactly one per hide
+/// - [emitPostHideNotice] — the post-hide notice: exactly one per hide
 ///   pass, N from the hide records the pass appended (every mechanism),
 ///   X/Y from the live request estimate, W from the one window; it also
 ///   re-arms the near-limit latch (the context dropped — the next
@@ -20,38 +20,44 @@
 ///   `context_notice` HEP frame.
 ///
 /// Numbers are the harness's: the SAME basis as the compaction trigger,
-/// the over-window guard and the status meter (`_liveRequestTokens`,
-/// `_effectiveContextWindow` — I4). Every text comes from the pure
+/// the over-window guard and the status meter (`liveRequestTokens`,
+/// `cliEffectiveContextWindow` — I4). Every text comes from the pure
 /// builders in `compaction/context_notices.dart`, so the task executor
 /// and every host tell the model the same thing.
-part of 'agent_cli.dart';
+library;
+
+import 'dart:async';
+import '../compaction/compaction.dart';
+import '../context.dart';
+import '../session/session_tree.dart';
+import 'agent_cli.dart';
 
 extension AgentCliContextNotices on AgentCli {
   /// The near-limit notice (gh-2423 C3, AC7). [tokens] is the live
   /// pre-request estimate on the trigger's basis. Emission is latched:
   /// armed at session start, one notice per compaction cycle, re-armed by
-  /// every hide ([_emitPostHideNotice]). In the soft-window regime
+  /// every hide ([emitPostHideNotice]). In the soft-window regime
   /// (gh-2411: compaction skipped for the session) the notice must NOT
   /// fire — its last clause would be false; that regime gates this ONE
   /// call site.
-  Future<void> _maybeEmitNearLimitNotice(int tokens) async {
-    if (!_nearLimitNoticeLatch.armed) return;
+  Future<void> maybeEmitNearLimitNotice(int tokens) async {
+    if (!nearLimitNoticeLatch.armed) return;
     final window = _noticeContextWindow();
     if (!nearLimitReached(
       tokens: tokens,
       window: window,
-      settings: _effectiveCompactionSettings,
+      settings: effectiveCompactionSettings,
     )) {
       return;
     }
-    if (!_nearLimitNoticeLatch.take()) return;
+    if (!nearLimitNoticeLatch.take()) return;
     final line = nearLimitNoticeLine(
       tokens: tokens,
       window: window,
       estimated: _noticeNumbersEstimated,
     );
     await _deliverContextNotice(line);
-    _hep?.contextNotice(
+    hep?.contextNotice(
       kind: 'near-limit',
       tokens: tokens,
       window: window,
@@ -70,7 +76,7 @@ extension AgentCliContextNotices on AgentCli {
   /// position instead of queued; the next run's first request carries it.
   /// [atRunExit] (gh-2507): the hide ran at the END of a headless run —
   /// the notice clause names the run-exit boundary.
-  Future<void> _emitPostHideNotice({
+  Future<void> emitPostHideNotice({
     required Set<String> knownHiddenRanges,
     required int tokensBefore,
     required int tokensNow,
@@ -78,7 +84,7 @@ extension AgentCliContextNotices on AgentCli {
     bool persistAtLeaf = false,
     bool atRunExit = false,
   }) async {
-    session ??= _session;
+    session ??= session;
     if (session == null) return;
     final hidden = newlyHiddenRecordCount(
       await session.getEntries(),
@@ -86,7 +92,7 @@ extension AgentCliContextNotices on AgentCli {
     );
     if (hidden == 0) return;
     final window = _noticeContextWindow();
-    final snapshot = await _agent.workingSetStore?.load();
+    final snapshot = await agent.workingSetStore?.load();
     final line = postHideNoticeLine(
       hiddenRecords: hidden,
       tokensNow: tokensNow,
@@ -98,7 +104,7 @@ extension AgentCliContextNotices on AgentCli {
     );
     if (line.isEmpty) return;
     await _deliverContextNotice(line, persistAtLeaf: persistAtLeaf);
-    _hep?.contextNotice(
+    hep?.contextNotice(
       kind: 'post-hide',
       tokens: tokensNow,
       window: window,
@@ -106,18 +112,18 @@ extension AgentCliContextNotices on AgentCli {
       estimated: _noticeNumbersEstimated,
     );
     // The context dropped: the next near-limit crossing is a new cycle.
-    _nearLimitNoticeLatch.rearm();
+    nearLimitNoticeLatch.rearm();
   }
 
   /// The ONE window the notices name (W): the model's effective context
   /// window — an exact setting, never a heuristic figure. The single
   /// place to re-point when the shared context-usage source of truth
   /// lands (gh-2394 follow-up).
-  int _noticeContextWindow() => _effectiveContextWindow;
+  int _noticeContextWindow() => cliEffectiveContextWindow;
 
   /// The provenance of the notices' token figures. Today ALWAYS a
   /// heuristic estimate: every figure comes from the compaction
-  /// trigger's own basis (`_liveRequestTokens` — `estimateRequestTokens`
+  /// trigger's own basis (`liveRequestTokens` — `estimateRequestTokens`
   /// over the live transcript plus the request overhead), and no
   /// provider reports the size of a request that was not sent yet. So
   /// the texts carry the `≈` and the HEP frame `estimate: true`; a
@@ -131,7 +137,7 @@ extension AgentCliContextNotices on AgentCli {
   /// NEXT request as the last message and is persisted there as a
   /// synthetic user record (the `<system-notice>` envelope keeps it
   /// machine content for every classifier). Deliberately NOT
-  /// `_agent.steer`: the steering queue's stop-check drain (issue #314)
+  /// `agent.steer`: the steering queue's stop-check drain (issue #314)
   /// would open a whole extra model turn for a notice — and under a low
   /// trigger turn every notice into a notice → answer → hide → notice
   /// loop. [persistAtLeaf]: the run has no next injection point — the
@@ -148,12 +154,12 @@ extension AgentCliContextNotices on AgentCli {
     bool persistAtLeaf = false,
   }) async {
     final message = UserMessage.text(contextNoticeEnvelope(line));
-    io.writeln(_style.dim(line));
+    io.writeln(style.dim(line));
     if (!persistAtLeaf) {
-      _agent.queueContextNotice(message);
+      agent.queueContextNotice(message);
       return;
     }
     await persistOneMessage(message);
-    _agent.state.messages = [..._agent.state.messages, message];
+    agent.state.messages = [...agent.state.messages, message];
   }
 }

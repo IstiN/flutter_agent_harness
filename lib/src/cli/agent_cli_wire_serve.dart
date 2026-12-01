@@ -50,7 +50,7 @@ extension WireServeBoot on AgentCli {
   WireServeServer _wireServeServer(void Function(String line)? onDiagnostic) =>
       WireServeServer(
         runPrompt: runPrompt,
-        steer: _steerResolved,
+        steer: steerResolved,
         abort: _abortIfBusy,
         isBusy: () => isBusy,
         onLog: onDiagnostic,

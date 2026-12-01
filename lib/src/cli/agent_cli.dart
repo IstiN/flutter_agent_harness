@@ -100,16 +100,7 @@ import '../skills/skill_availability.dart';
 import '../skills/skills.dart';
 import '../skills/skills_freshness.dart';
 import '../skills/skill_renderer.dart';
-import '../prompts/prompts.g.dart'
-    show
-        cliMessagingSectionPrompt,
-        readSqliteSectionPrompt,
-        cliPiModePrompt,
-        finalizeGateContractPrompt,
-        recallHygienePrompt,
-        workingSetPrompt,
-        contextHygienePrompt,
-        pinnedSteeringPrompt;
+import '../prompts/prompts.g.dart' show readSqliteSectionPrompt;
 import '../prompts/project_context.dart';
 import '../approval/approval.dart';
 import '../wire/wire_serve.dart';
@@ -180,15 +171,12 @@ import '../providers/provider_common.dart'
         authExpiredProvider,
         effectiveProviderConnectTimeout,
         effectiveProviderStreamIdleTimeout,
-        messagesContainImages,
         providerConnectTimeout,
         providerPayloadRedactor,
         providerStreamIdleTimeout,
         providerTimeoutsOverride,
         sharedProviderHttpClient;
 import '../providers/transient_retry_stream.dart';
-import '../providers/provider_tuning.dart'
-    show describeRunIdleWindow, stallNoticeThreshold;
 import '../prompts/prompt_overrides.dart';
 import '../providers/aiin_auth.dart';
 import '../providers/quota.dart';
@@ -221,7 +209,6 @@ import 'model_switch_coherence.dart';
 import 'folder_model_state.dart';
 import 'provider_flow.dart';
 import '../session/session_storage.dart';
-import '../session/session_io_health.dart';
 import '../session/ledger_caps.dart';
 import '../session/obligations_ledger.dart';
 import '../session/session_tree.dart';
@@ -360,6 +347,31 @@ import 'agent_cli_ext.dart';
 export 'agent_cli_ext.dart' show AgentCliExtState, AgentCliExt;
 export 'agent_cli_test_seams.dart' show AgentCliTestSeams;
 
+// W4-3 repl-core-b: the 7 former parts below are real libraries now.
+// Their `export`s keep the pre-change public API on the facade; the
+// imports make the promoted (@internal) members visible to the remaining
+// still-part sections.
+import 'agent_cli_budget.dart';
+export 'agent_cli_budget.dart' show AgentCliBudget;
+import 'agent_cli_chain_gate.dart';
+export 'agent_cli_chain_gate.dart' show AgentCliChainGate;
+import 'agent_cli_spill.dart';
+export 'agent_cli_spill.dart' show AgentCliSpillWiring;
+import 'agent_cli_context_notices.dart';
+export 'agent_cli_context_notices.dart' show AgentCliContextNotices;
+import 'agent_cli_prompt.dart';
+export 'agent_cli_prompt.dart' show AgentCliPromptComposition;
+import 'agent_cli_input.dart';
+export 'agent_cli_input.dart' show AgentCliInput;
+import 'agent_cli_steering.dart';
+export 'agent_cli_steering.dart'
+    show
+        AgentCliSteering,
+        PendingSteering,
+        steeringAttributionPrefix,
+        steeringConsumedType,
+        steeringRecordType;
+
 part 'provider_flow_helpers.dart';
 part 'provider_commands.dart';
 part 'provider_commands_chatgpt.dart';
@@ -400,29 +412,22 @@ part 'agent_cli_provider_presets.dart';
 part 'agent_cli_inbox.dart';
 part 'agent_cli_viewer.dart';
 part 'agent_hub_cli.dart';
-part 'agent_cli_steering.dart';
 part 'agent_cli_tools.dart';
 part 'agent_cli_hep_io.dart';
 part 'agent_cli_headless_exit.dart';
 part 'agent_cli_exit_compaction.dart';
 part 'agent_cli_model_caps.dart';
-part 'agent_cli_budget.dart';
 part 'agent_cli_subagent_board.dart';
 part 'agent_cli_mcp_print.dart';
 part 'agent_cli_commands.dart';
 part 'agent_cli_jsr.dart';
-part 'agent_cli_spill.dart';
-part 'agent_cli_prompt.dart';
 part 'agent_cli_wire_serve.dart';
-part 'agent_cli_input.dart';
 part 'agent_cli_plugin_records.dart';
 part 'agent_cli_pickers.dart';
-part 'agent_cli_chain_gate.dart';
 part 'agent_cli_herdr.dart';
 part 'agent_cli_handoff.dart';
 part 'agent_cli_network.dart';
 part 'agent_cli_working_set.dart';
-part 'agent_cli_context_notices.dart';
 part 'agent_cli_session.dart';
 
 /// The CLI harness: agent + built-in tools + session persistence +
@@ -552,7 +557,7 @@ class AgentCli {
       // section (project .fah/config.yaml wins over the user one — the
       // same merge as boot), so deciding to save memory in the project
       // takes effect without a restart.
-      configSource: () async => _liveMemoryConfig(),
+      configSource: () async => liveMemoryConfig(),
       onConfigChanged: () => unawaited(refreshMemorySection()),
       // Semantic search + consolidate() need an LLM: memory → smol → main.
       llmProvider: HarnessLlmProvider(resolve: () => _resolveMemoryLlmSlot()),
@@ -865,7 +870,7 @@ class AgentCli {
     // Issue #2226: the persisted chain state (budget spend + windows)
     // restores once the messages root exists — a restart never grants a
     // fresh budget mid-chain.
-    _startChainStateRestore();
+    startChainStateRestore();
     // Discover agent types from the agent roots (.fah/.agents/.claude/.github/
     // .codex) — fire-and-forget; the registry starts with built-ins and merges
     // discovered types when they arrive. Third-party roots ride the same
@@ -1061,7 +1066,7 @@ class AgentCli {
       runner: config.sttyRunner,
       hasTerminal: () => _useTui,
     );
-    attachTermiosGuard(_agent, _termiosGuard, onDrift: _noteTermiosDrift);
+    attachTermiosGuard(_agent, _termiosGuard, onDrift: noteTermiosDrift);
     _checkpoints = CheckpointRewindController(
       agent: _agent,
       sink: CheckpointSessionSink(
@@ -2163,7 +2168,7 @@ class AgentCli {
   /// only when `messaging.wakeChatterCap` says so — the LEGACY cap.
   /// Built (with its persistence) in [AgentCliChainGate]; `late final`
   /// lazy so it can read [config].
-  late final InboxWakePolicy _inboxWakePolicy = _buildInboxWakePolicy();
+  late final InboxWakePolicy _inboxWakePolicy = buildInboxWakePolicy();
 
   /// Whether the wake run in flight feeds the autonomous-chain budget:
   /// chatter always does; scheduled-self does only for a rapid spin while
@@ -2621,5 +2626,134 @@ class AgentCli {
 
   /// Internal: shared across the agent_cli facade files.
   @internal
+  HepWriter? get hep => _hep;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
   set headlessMode(bool value) => _headlessMode = value;
+
+  // W4-3 repl-core-b: @internal state accessors for the budget /
+  // chain_gate / spill / context_notices / prompt / input / steering
+  // libraries (promotion-without-rename; the `_field` storage stays).
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? get outstandingBudgetOffer => _outstandingBudgetOffer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set outstandingBudgetOffer(String? value) => _outstandingBudgetOffer = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String get messagesRoot => _messagesRoot;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> get chainStateRestored => _chainStateRestored;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set chainStateRestored(Future<void> value) => _chainStateRestored = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set chainState((ChainStateStore, ChainLoopGuard)? value) => _chainState = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ContextNoticeLatch get nearLimitNoticeLatch => _nearLimitNoticeLatch;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ExecutionEnv get coreToolEnv => _coreToolEnv;
+
+  /// Internal: shared across the agent_cli facade files. Named
+  /// cliEnabledSkills: `enabledSkills` is a top-level function the parent
+  /// imports (skill resolution) and imports shadow implicit-this.
+  @internal
+  List<Skill> get cliEnabledSkills => _enabledSkills;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String get memorySection => _memorySection;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set memorySection(String value) => _memorySection = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DateTime? get skillsScannedAt => _skillsScannedAt;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Set<String> get touchedPaths => _touchedPaths;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  DateTime? get lastAgentEventAt => _lastAgentEventAt;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<({String recordId, String text, DeferredPanel panel})>?
+  get recoveredSteering => _recoveredSteering;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set recoveredSteering(
+    List<({String recordId, String text, DeferredPanel panel})>? value,
+  ) => _recoveredSteering = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get runStalledPushed => _runStalledPushed;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set runStalledPushed(bool value) => _runStalledPushed = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get steeringWakeRunning => _steeringWakeRunning;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set steeringWakeRunning(bool value) => _steeringWakeRunning = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get drainingComposerQueue => _drainingComposerQueue;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set drainingComposerQueue(bool value) => _drainingComposerQueue = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ShellJobBoard get jobBoard => _jobBoard;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Completer<String>? get pendingApprovalAnswer => _pendingApprovalAnswer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Completer<String?>? get pendingAskAnswer => _pendingAskAnswer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Completer<String?>? get pendingPromptAnswer => _pendingPromptAnswer;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get runStarting => _runStarting;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set runStarting(bool value) => _runStarting = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set settled(Future<void> value) => _settled = value;
 }

@@ -327,7 +327,9 @@ extension AgentCliLease on AgentCli {
 
   /// Viewer composer line → the owner's mailbox with CLI attribution.
   /// Never touches the session file (AC3: zero bytes from a viewer).
-  Future<void> _viewerSend(String text) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> viewerSend(String text) async {
     final viewer = _viewer;
     if (viewer == null) return;
     try {

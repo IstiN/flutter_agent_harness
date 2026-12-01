@@ -31,7 +31,9 @@ extension AgentCliHerdr on AgentCli {
 
   /// The run settled end to end (`startRun`'s whenComplete — the same edge
   /// the busy row drops on): back at the composer.
-  void _herdrRunIdle() => _herdr.state(HerdrPaneState.idle);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void herdrRunIdle() => _herdr.state(HerdrPaneState.idle);
 
   /// An in-process session switch (`/session <name>`, `/new`, the picker):
   /// re-report the NEW session. Never a release — release is real quit

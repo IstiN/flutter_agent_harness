@@ -134,7 +134,9 @@ extension AgentCliSkillsExt on AgentCli {
   /// Lowercase names discovered after the boot scan — the `added
   /// mid-session` flag set the prompt skills section renders (sticky for
   /// the session, gh-1440 OQ2).
-  Set<String> get _midSessionSkillNames {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Set<String> get midSessionSkillNames {
     final boot = _bootSkillNames;
     if (boot == null) return const {};
     return _lastScanSkillNames.difference(boot);
@@ -298,7 +300,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// again; Allow/Never are persisted by the host.
   ///
   /// Line mode reads answers straight from [lineIterator] (the dispatch loop
-  /// has not started yet, so the guided-flow `_promptLine` routing cannot
+  /// has not started yet, so the guided-flow `promptLine` routing cannot
   /// work here); the TUI uses the regular wizard picker.
   /// Internal: shared across the agent_cli facade files.
   @internal
@@ -353,7 +355,9 @@ extension AgentCliSkillsExt on AgentCli {
   /// (argument substitution + shell injections), applies its per-turn tool
   /// grants, then runs it — inline as a user message, or forked into a
   /// subagent when the manifest says `context: fork`.
-  Future<void> _runSkillCommand(String rest) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> runSkillCommand(String rest) async {
     final (name, args) = _parseSkillInvocation(rest);
     var skill = _enabledSkills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
@@ -735,7 +739,7 @@ extension AgentCliSkillsExt on AgentCli {
         // gh-1440: discovered after the boot scan — the same flag the
         // prompt skills section carries, so the management view agrees
         // with what the model sees.
-        if (_midSessionSkillNames.contains(skill.name.toLowerCase()))
+        if (midSessionSkillNames.contains(skill.name.toLowerCase()))
           'added mid-session',
         // The toggle state rides the dim tail (`; off (project)`) so the
         // line format stays one line per skill (issue #1151).
