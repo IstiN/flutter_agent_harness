@@ -973,7 +973,7 @@ void main() {
       (frame) => frame.kind == NetworkEnvelopeKind.ack && frame.refId == msgId,
     );
 
-    test('ack while the link is down: ack_tx via=defered (the server '
+    test('ack while the link is down: ack_tx via=deferred (the server '
         'redelivers; the offline branch of the ack trace is pinned)', () async {
       // A dedicated connector with ONE gated sink: the group's connector
       // already holds the device socket, so it steps aside first.
@@ -1004,7 +1004,7 @@ void main() {
       await _waitUntil(() => hop('ack_tx', 'dm-off').isNotEmpty);
       expect(
         hop('ack_tx', 'dm-off').single,
-        allOf(contains('via=defered'), contains('side=daemon')),
+        allOf(contains('via=deferred'), contains('side=daemon')),
       );
       server.failNextDials = 0;
       await offline.stop();

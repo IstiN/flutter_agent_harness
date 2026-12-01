@@ -535,12 +535,12 @@ final class MachineConnector {
   }
 
   /// Acks [msgId] upstream and names it: `ack_tx via=live` on a ready link,
-  /// `via=defered` while offline (the server redelivers; the connector
+  /// `via=deferred` while offline (the server redelivers; the connector
   /// acks then). Every ack path of the inbound belt goes through here so a
   /// `grep <msgId>` always shows whether the frame was acknowledged.
   void _acknowledge(String msgId) {
     _traceCall(DmHop.ackTx, msgId, {
-      'via': upstream.isReady ? 'live' : 'defered',
+      'via': upstream.isReady ? 'live' : 'deferred',
     });
     upstream.acknowledge(msgId);
   }
