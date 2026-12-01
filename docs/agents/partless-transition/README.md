@@ -137,10 +137,21 @@ Audit source: `~/Documents/IstiN/audit/part-loc-research-2026-11-30/`.
 
 ## Baseline policy (core only)
 
-`.crap-baseline.json` records the 6 families from W0-2 onward. Every
-partless card regenerates the baseline in its PR and the family entry must
-be GONE or strictly smaller — the ratchet moves only down. W4-12/W2/W3
-cards finish a family when its entry disappears entirely.
+`.crap-baseline.json` records the 6 families from W0-2 onward. The file
+carries ERROR-severity gates only (duplication + similarity + the 6
+aggregate loc entries, ~270 lines of JSON); warning findings stay live
+signals and are NOT baselined.
+
+**Execution note (local run, binding for all children):** children never
+touch `.crap-baseline.json`, `crap4dart.yaml`, `crap4dart.loc-scope.yaml`,
+or `ci.yml`, and never commit. Each card's "regenerate baseline" step is
+ORCHESTRATOR-side: after a card lands, the orchestrator surgically edits
+the family's loc entry (number update for a partial family like fa_tui
+W3-1, entry removal when the family completes) and commits the card.
+Rationale: a wholesale `--save-baseline` re-records every gate's findings
+and produces unreviewable diffs; surgical edits keep each card's baseline
+diff to a few lines. The entry number only shrinks; it disappears when
+the family's last `part` directive dies.
 
 ## Verification matrix
 
