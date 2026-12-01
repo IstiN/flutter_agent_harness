@@ -1,7 +1,40 @@
 /// The auto-compaction UI hooks — split out of `agent_cli.dart` to keep it
-/// under the repo's 2800-line size gate. Same library (a `part of`), so the
-/// class sees the AgentCli's private members (`logDiagnostic`).
-part of 'agent_cli.dart';
+/// under the repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extensions reach the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop.dart';
+import '../agent/auto_compactor.dart';
+import '../agent/empty_completion.dart';
+import '../agent/message_cap.dart';
+import '../cancel_token.dart';
+import '../compaction/bench_trigger.dart';
+import '../compaction/cache_policy.dart';
+import '../compaction/compaction.dart';
+import '../compaction/emergency_relief.dart';
+import '../compaction/host_wiring.dart';
+import '../compaction/newest_user_turn.dart';
+import '../compaction/soft_window.dart';
+import '../compaction/structured/continuation_notice.dart';
+import '../compaction/token_estimation.dart';
+import '../context.dart';
+import '../memory/compaction_memory_hook.dart';
+import '../memory/harness_llm_provider.dart';
+import '../model_roles/model_roles.dart';
+import '../probable_overflow.dart' show isProbableOverflowError;
+import '../session/session_tree.dart';
+import '../tools/checkpoint_tool.dart';
+import '../trajectory/formatters.dart' show formatTokens;
+import '../types.dart';
+
+import 'agent_cli.dart';
+import 'agent_cli_model_caps.dart';
+import 'tui_theme.dart';
 
 /// [AutoCompactorHooks] impl that drives the CLI TUI / stderr and the
 /// diagnostic log file (`~/.fah/logs/fa.log`). One per run; cheap to
@@ -23,7 +56,7 @@ extension EffectiveContextWindow on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   int get cliEffectiveContextWindow => resolveCompactionHostWiring(
-    mainModel: _agent.state.model,
+    mainModel: agent.state.model,
     contextWindowCap: config.contextWindowCap,
   ).window;
 }
@@ -50,7 +83,7 @@ extension EffectiveCompactionSettings on AgentCli {
   @internal
   CompactionSettings get effectiveCompactionSettings {
     final wiring = resolveCompactionHostWiring(
-      mainModel: _agent.state.model,
+      mainModel: agent.state.model,
       contextWindowCap: config.contextWindowCap,
       settingsOverride: config.compactionSettings,
       tuning: config.compactionTuning,
@@ -91,7 +124,7 @@ extension MemoryLlmSlotResolution on AgentCli {
         resolver?.resolveRole(memoryModelRole) ??
         resolver?.resolveRole(smolModelRole);
     if (role != null) return role;
-    return (model: _agent.state.model, stream: _streamFunction);
+    return (model: agent.state.model, stream: streamFunction);
   }
 }
 
@@ -144,9 +177,9 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
     // gh-1430 E3 tier-2 `… reasoning Ns` line (armed around the whole
     // compaction window) keeps the wait visible without the dump.
     // `tui.showCompactionDetails` restores the gh-1433 E4 live stream.
-    if (cli._logIsUi) {
+    if (cli.logIsUi) {
       if (!cli.config.showCompactionDetails) return;
-      cli.io.write(cli._style.dim(cli.redactRendered(delta)));
+      cli.io.write(cli.style.dim(cli.redactRendered(delta)));
       _deltaStreamed = true;
       return;
     }
@@ -169,7 +202,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
     _closeDeltaStreamLine();
     // A slow/dead summarizer endpoint must read as a bounded wait, not a
     // silent hang: name the endpoint being tried and its time cap.
-    cli._tuiController?.setBusyPhase(
+    cli.tuiController?.setBusyPhase(
       'Compacting context… $label (attempt $attempt, '
       '${budget.inSeconds}s cap)',
     );
@@ -190,7 +223,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
     // (issue #2273): only pass receipts count — a zero-pass run (the
     // under-trigger short-circuit) leaves the counter untouched, so the
     // gate never reads non-runs as passes.
-    cli._compactionPassesStarted++;
+    cli.compactionPassesStarted++;
     // gh-2044: the escalation's numeric reason rides the diagnostic line
     // — counts only (settled tokens, margin, band, hideables left), never
     // rendered ledger/message content. Absent on every other pass kind,
@@ -264,7 +297,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
     // badge rides the busy row (the surface that repaints mid-run) until
     // the turn settles.
     if (auto) {
-      cli._autoFoldCount++;
+      cli.autoFoldCount++;
       cli.pushBusyPhase('Compacting context…');
     }
     cli.logDiagnostic(
@@ -317,7 +350,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       );
       _closeDeltaStreamLine();
       cli.io.writeln(
-        cli._style.dim('[auto-compact] done passes=0 — no-op: $why'),
+        cli.style.dim('[auto-compact] done passes=0 — no-op: $why'),
       );
     }
     // Backend agent mode (issue #155): close the compaction bracket once
@@ -328,7 +361,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
     // next turn's time is attributed to a compaction that never ran.
     final before = _runTokensBefore;
     final freed = before == null ? 0 : before - tokens;
-    cli._hep?.compactionEnd(freed < 0 ? 0 : freed);
+    cli.hep?.compactionEnd(freed < 0 ? 0 : freed);
     _runTokensBefore = null;
   }
 
@@ -391,7 +424,7 @@ extension AgentCliBusyPhase on AgentCli {
   @internal
   void pushBusyPhase(String phase) {
     busyPhasesForTest.add(phase);
-    _tuiController?.setBusyPhase(phase);
+    tuiController?.setBusyPhase(phase);
   }
 }
 
@@ -536,9 +569,9 @@ extension _AgentCliCompactionReportPrinter on AgentCli {
     );
     final header = lines.first;
     final body = lines.sublist(1);
-    io.writeln(_style.teal('● $header'));
+    io.writeln(style.teal('● $header'));
     for (final line in body) {
-      io.writeln(line == '```' ? _style.dim(line) : line);
+      io.writeln(line == '```' ? style.dim(line) : line);
     }
   }
 }
@@ -564,12 +597,12 @@ extension AgentCliCompactionRun on AgentCli {
     // the compaction trigger uses. A late-wirable knob carrying a
     // closure, so every request reads the live settings (tuning can
     // change mid-session); unset = the window itself is the line.
-    _agent.windowReserveTokens = () =>
+    agent.windowReserveTokens = () =>
         effectiveCompactionSettings.reserveTokens;
     final enabled = _activeCompactionEngine == CompactionEngine.structured;
-    if (_agent.recordTagsEnabled == enabled) return;
-    _agent.recordTagsEnabled = enabled;
-    _agent.invalidateRequestSnapshot(
+    if (agent.recordTagsEnabled == enabled) return;
+    agent.recordTagsEnabled = enabled;
+    agent.invalidateRequestSnapshot(
       'compaction engine switched to ${_activeCompactionEngine.name}',
     );
   }
@@ -578,7 +611,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// #2273) must leave it untouched so the funnel's `passesRan` trim
   /// gate never counts runs that executed no pass.
   @visibleForTesting
-  int get compactionPassesStartedForTest => _compactionPassesStarted;
+  int get compactionPassesStartedForTest => compactionPassesStarted;
 
   /// Runs the auto-compaction when the live transcript crosses the
   /// threshold. Returns whether a compaction pass actually ran and
@@ -596,15 +629,15 @@ extension AgentCliCompactionRun on AgentCli {
     bool forceE1Pass = false,
     bool postRun = false,
   }) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return false;
-    if (_agent.state.messages.isEmpty) return false;
+    if (agent.state.messages.isEmpty) return false;
     // An aborted turn gets no fresh compaction pass (issue #1085 round-2
     // review): the sticky abort flag used to belt-throw CancelledException
     // out of the post-run compaction and print a spurious `error:` line
     // after the abort was already reported. The over-window guard simply
     // re-fires on the next turn if the transcript is still too big.
-    if (_runAbortRequested) return false;
+    if (runAbortRequested) return false;
     // The same request-size basis as the loop's over-window guard and the
     // status-line meter (transcript + system-prompt/tool-schema overhead
     // when unanchored) — the threshold must trip on what the next request
@@ -634,7 +667,7 @@ extension AgentCliCompactionRun on AgentCli {
     // BEFORE the request, even when the token trigger is untouched. The
     // gate also consumes the one-shot E1 pass a cap-unknown refusal
     // armed (PR #1695).
-    final model = _agent.state.model;
+    final model = agent.state.model;
     final trigger = _autoCompactTrigger(
       forceE1Pass: forceE1Pass,
       postRun: postRun,
@@ -655,7 +688,7 @@ extension AgentCliCompactionRun on AgentCli {
       // contract is a compaction BEFORE the next user request; the
       // post-run fold keeps its shipped no-op-when-under-trigger
       // behavior.
-      await _runAutoCompact(
+      await runAutoCompact(
         '[auto-compacted]',
         force: trigger.e1PassPending,
         softTriggered: trigger.soft,
@@ -666,7 +699,7 @@ extension AgentCliCompactionRun on AgentCli {
       // over the streamed turn reads as a compaction hang.
       pushBusyPhase('');
     }
-    // [_runAutoCompact] reports '[auto-compacted]' only on success; treat
+    // [runAutoCompact] reports '[auto-compacted]' only on success; treat
     // the transcript size as the source of truth for the caller.
     // Issue #1085 M2a: continuation success = the transcript FITS THE
     // WINDOW now, not "any reduction". A reduce-but-still-over pass used
@@ -698,8 +731,8 @@ extension AgentCliCompactionRun on AgentCli {
           afterTokens: after,
           window: cliEffectiveContextWindow,
           messageCapTriggered: messageCapTriggerReached(
-            _agent.state.messages.length,
-            _modelCaps.learnedCapFor(model),
+            agent.state.messages.length,
+            modelCaps.learnedCapFor(model),
           ),
           passesRan: 1,
         ) ==
@@ -716,10 +749,10 @@ extension AgentCliCompactionRun on AgentCli {
     required bool postRun,
     required int tokens,
   }) {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     final e1PassPending =
         forceE1Pass &&
-        _modelCaps.isPremptivePassPending(model.provider, model.id);
+        modelCaps.isPremptivePassPending(model.provider, model.id);
     // gh-2259: the CONSUMING gate is legal only where the armed pass
     // will actually EXECUTE — a forced run (the pre-flight,
     // `forceE1Pass`). The post-run and over-window folds run unforced:
@@ -732,8 +765,8 @@ extension AgentCliCompactionRun on AgentCli {
     final overCap = e1PassPending
         ? _messageCapGateReached()
         : messageCapTriggerReached(
-            _agent.state.messages.length,
-            _modelCaps.learnedCapFor(model),
+            agent.state.messages.length,
+            modelCaps.learnedCapFor(model),
           );
     final hard =
         shouldCompact(
@@ -746,13 +779,13 @@ extension AgentCliCompactionRun on AgentCli {
     // hand-over alone — in the [soft, hard) band, muted by the hysteresis
     // for N user turns after any run. The pre-flight and the over-window
     // guard stay hard-only: the hard guard is never suppressed.
-    _handOverTrigger.tune(
+    handOverTrigger.tune(
       hysteresisTurns: config.compactionTuning?.handOverHysteresisTurns,
     );
     final soft =
         !hard &&
         postRun &&
-        _handOverTrigger.softReached(
+        handOverTrigger.softReached(
           tokens: tokens,
           window: cliEffectiveContextWindow,
           settings: effectiveCompactionSettings,
@@ -774,12 +807,12 @@ extension AgentCliCompactionRun on AgentCli {
   /// post-run/funnel folds execute zero passes and must not touch the
   /// pass; the boot-cap decision peeks with [_messageCapGatePending].
   bool _messageCapGateReached() {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     return messageCapTriggerReached(
-          _agent.state.messages.length,
-          _modelCaps.learnedCapFor(model),
+          agent.state.messages.length,
+          modelCaps.learnedCapFor(model),
         ) ||
-        _modelCaps.takePremptivePass(model.provider, model.id);
+        modelCaps.takePremptivePass(model.provider, model.id);
   }
 
   /// The non-consuming twin of [_messageCapGateReached]: same compound
@@ -793,12 +826,12 @@ extension AgentCliCompactionRun on AgentCli {
   /// runs: the first turn's pre-flight, or the boot's synchronous
   /// over-window last resort.
   bool _messageCapGatePending() {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     return messageCapTriggerReached(
-          _agent.state.messages.length,
-          _modelCaps.learnedCapFor(model),
+          agent.state.messages.length,
+          modelCaps.learnedCapFor(model),
         ) ||
-        _modelCaps.isPremptivePassPending(model.provider, model.id);
+        modelCaps.isPremptivePassPending(model.provider, model.id);
   }
 
   /// The shared request-size estimate for compaction decisions (see
@@ -808,19 +841,19 @@ extension AgentCliCompactionRun on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   int liveRequestTokens() => estimateRequestTokens(
-    _agent.state.messages,
-    systemPrompt: _agent.state.systemPrompt,
-    tools: _agent.state.tools,
-    calibration: _agent.state.overheadCalibration,
+    agent.state.messages,
+    systemPrompt: agent.state.systemPrompt,
+    tools: agent.state.tools,
+    calibration: agent.state.overheadCalibration,
   );
 
   /// The calibrated fixed overhead of the live request (system prompt +
   /// tool schemas) on the same basis.
   int _liveOverheadTokens() => estimateRequestTokens(
     const [],
-    systemPrompt: _agent.state.systemPrompt,
-    tools: _agent.state.tools,
-    calibration: _agent.state.overheadCalibration,
+    systemPrompt: agent.state.systemPrompt,
+    tools: agent.state.tools,
+    calibration: agent.state.overheadCalibration,
   );
 
   /// gh-2411: whether the live session sits in the SOFT-WINDOW regime
@@ -828,12 +861,12 @@ extension AgentCliCompactionRun on AgentCli {
   /// user turn already reaches the compaction trigger, so no trim can
   /// ever land a request under the window.
   bool get _softWindow => softWindowRegime(
-    messages: _agent.state.messages,
-    systemPrompt: _agent.state.systemPrompt,
-    tools: _agent.state.tools,
+    messages: agent.state.messages,
+    systemPrompt: agent.state.systemPrompt,
+    tools: agent.state.tools,
     window: cliEffectiveContextWindow,
     reserveTokens: effectiveCompactionSettings.reserveTokens,
-    calibration: _agent.state.overheadCalibration,
+    calibration: agent.state.overheadCalibration,
   );
 
   /// The soft window's answer for every automatic compaction entry point
@@ -852,8 +885,8 @@ extension AgentCliCompactionRun on AgentCli {
     if (!_softWindow) return false;
     // The FIRST sighting of the regime in the session is warned about,
     // under the window or not — the fix it names is the only real one.
-    if (_softWindowNotice.shouldWarn(
-      _session?.cachedId,
+    if (softWindowNotice.shouldWarn(
+      session?.cachedId,
       text: 'soft-window:$cliEffectiveContextWindow',
     )) {
       final overhead = _liveOverheadTokens();
@@ -863,10 +896,10 @@ extension AgentCliCompactionRun on AgentCli {
       // the trigger with M < N, so the old "window is below the fixed
       // request overhead" wording could state a false condition (the
       // review's honest-numbers contract).
-      final turn = newestRealUserTurnIndex(_agent.state.messages);
+      final turn = newestRealUserTurnIndex(agent.state.messages);
       final turnTokens = turn < 0
           ? 0
-          : estimateTokens(_agent.state.messages[turn]);
+          : estimateTokens(agent.state.messages[turn]);
       logDiagnostic(
         'soft window sid=$logSid window=$cliEffectiveContextWindow '
         'overhead≈$overhead (estimate) — while the regime holds, automatic '
@@ -893,7 +926,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// turn is carried verbatim (the gh-2411 invariant). Returns whether
   /// the relief freed tokens. A pass that frees nothing is BOUNDED: it
   /// re-runs only after the transcript changed
-  /// ([_softWindowReliefNoOpAt]) — never a per-prompt retry.
+  /// ([softWindowReliefNoOpAt]) — never a per-prompt retry.
   ///
   /// gh-2423 C3: the relief's hide reports ITSELF — [_runEmergencyRelief]
   /// emits the one post-hide notice of the pass (`relief` delivery).
@@ -906,7 +939,7 @@ extension AgentCliCompactionRun on AgentCli {
     // as little as at boot. The request goes out as is (provider truth
     // decides); the answer anchors the session and the NEXT pre-flight
     // runs the measured pass.
-    if (!_agent.state.overheadCalibration.measured) {
+    if (!agent.state.overheadCalibration.measured) {
       logDiagnostic(
         'soft window relief skipped sid=$logSid tokens≈$tokens (estimate) '
         '— unmeasured estimate never cuts content; the request goes out '
@@ -914,23 +947,23 @@ extension AgentCliCompactionRun on AgentCli {
       );
       return false;
     }
-    final length = _agent.state.messages.length;
-    if (_softWindowReliefNoOpAt == length) {
+    final length = agent.state.messages.length;
+    if (softWindowReliefNoOpAt == length) {
       logDiagnostic(
         'soft window relief skipped sid=$logSid — the last pass freed '
         'nothing at this transcript length',
       );
       return false;
     }
-    final relieved = await _relieveOverWindow(
-      _agent.state.messages,
+    final relieved = await relieveOverWindow(
+      agent.state.messages,
       session: session,
     );
     if (relieved == null || liveRequestTokens() >= tokens) {
-      _softWindowReliefNoOpAt = length;
+      softWindowReliefNoOpAt = length;
       return false;
     }
-    _softWindowReliefNoOpAt = null;
+    softWindowReliefNoOpAt = null;
     return true;
   }
 
@@ -995,14 +1028,14 @@ extension AgentCliCompactionRun on AgentCli {
   /// dropped (logged with the count); the cut itself is logged by the
   /// caller.
   void _dropLeadingNonUserMessages(String site) {
-    final messages = _agent.state.messages;
+    final messages = agent.state.messages;
     var leading = 0;
     while (leading < messages.length && messages[leading] is! UserMessage) {
       leading++;
     }
     if (leading == 0) return;
-    _agent.state.messages = messages.sublist(leading);
-    _persistedCount = _agent.state.messages.length;
+    agent.state.messages = messages.sublist(leading);
+    persistedCount = agent.state.messages.length;
     logDiagnostic(
       '$site sid=$logSid — dropped $leading leading non-user '
       'message(s) so the request opens on a user turn',
@@ -1035,7 +1068,7 @@ extension AgentCliCompactionRun on AgentCli {
       // just under the trigger with nothing happening reads as a stalled
       // boot without it.
       io.writeln(
-        _style.dim(
+        style.dim(
           '[resume] context over the compaction trigger (~$tokens tokens, '
           'inside the window) — compaction deferred to the first message',
         ),
@@ -1049,8 +1082,8 @@ extension AgentCliCompactionRun on AgentCli {
   /// it has nothing to do (an empty or aborted transcript, under the
   /// trigger, or the under-window soft-window skip).
   int? _resumeCapOpeningTokens() {
-    if (_agent.state.messages.isEmpty) return null;
-    if (_runAbortRequested) return null;
+    if (agent.state.messages.isEmpty) return null;
+    if (runAbortRequested) return null;
     final tokens = liveRequestTokens();
     final overCap = _messageCapGatePending();
     if (!shouldCompact(
@@ -1070,7 +1103,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// relief and reports what it really cut. `true` = handled.
   Future<bool> _bootCapSoftWindowRelief(int tokens, Session session) async {
     if (!_softWindow) return false;
-    if (!_agent.state.overheadCalibration.measured) {
+    if (!agent.state.overheadCalibration.measured) {
       return _bootCapUnmeasured(tokens);
     }
     return _bootCapMeasuredRelief(tokens, session);
@@ -1100,7 +1133,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// assistant/tool fragment.
   Future<void> _reportBootCapRelief(int tokens, Session session) async {
     _dropLeadingNonUserMessages('resume boot cap soft-window relief');
-    if (_reliefCutContent) {
+    if (reliefCutContent) {
       logDiagnostic(
         'resume boot cap soft-window relief sid=$logSid '
         'tokens≈$tokens -> ≈${liveRequestTokens()} (estimate; the live '
@@ -1136,15 +1169,15 @@ extension AgentCliCompactionRun on AgentCli {
     // record — a restart replays and re-trims identically.
     if (tokens > cliEffectiveContextWindow) {
       final trimmed = localTrimValve(
-        messages: _agent.state.messages,
+        messages: agent.state.messages,
         reason: 'the resumed transcript exceeded the context window',
         window: cliEffectiveContextWindow,
         settings: effectiveCompactionSettings,
         overheadTokens: _liveOverheadTokens(),
       );
       if (trimmed != null) {
-        _agent.state.messages = trimmed.messages;
-        _persistedCount = _agent.state.messages.length;
+        agent.state.messages = trimmed.messages;
+        persistedCount = agent.state.messages.length;
         _dropLeadingNonUserMessages('resume boot cap local-trim');
         final after = liveRequestTokens();
         logDiagnostic(
@@ -1158,7 +1191,7 @@ extension AgentCliCompactionRun on AgentCli {
           dropped: trimmed.dropped,
         );
         io.writeln(
-          _style.dim(
+          style.dim(
             '[resume] the restored context (~$tokens tokens) exceeded the '
             '$cliEffectiveContextWindow-token window — trimmed locally to '
             '~$after tokens; the full history stays in the session file '
@@ -1180,13 +1213,13 @@ extension AgentCliCompactionRun on AgentCli {
     pushBusyPhase('Compacting context…');
     logDiagnostic('resume boot cap start sid=$logSid tokens=$tokens');
     try {
-      await _runAutoCompact('[auto-compacted]', session: session);
+      await runAutoCompact('[auto-compacted]', session: session);
     } on CancelledException {
       rethrow;
     } on Object catch (error) {
       logDiagnostic('resume boot cap failed sid=$logSid: $error');
       io.writeln(
-        _style.dim(
+        style.dim(
           '[resume] boot compaction failed: $error — the session stayed '
           'over-window; compaction retries before the next turn',
         ),
@@ -1210,7 +1243,9 @@ extension AgentCliCompactionRun on AgentCli {
   /// valve → `[context trimmed]`; an unexpected throw still boots/keeps
   /// the run alive with a visible dim note (the pre-flight re-fires before
   /// the next turn either way).
-  Future<void> _guardCheckpointRestoreBudget(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> guardCheckpointRestoreBudget(
     CheckpointAutoCloseReason reason,
     CheckpointState checkpoint,
   ) async {
@@ -1230,9 +1265,9 @@ extension AgentCliCompactionRun on AgentCli {
   /// trigger, or the under-window soft-window skip).
   int? _checkpointRestoreGuardTokens(CheckpointAutoCloseReason reason) {
     if (reason != CheckpointAutoCloseReason.userTurn) return null;
-    if (_session == null) return null;
-    if (_agent.state.messages.isEmpty) return null;
-    if (_runAbortRequested) return null;
+    if (session == null) return null;
+    if (agent.state.messages.isEmpty) return null;
+    if (runAbortRequested) return null;
     final tokens = liveRequestTokens();
     if (!shouldCompact(
       tokens,
@@ -1255,17 +1290,17 @@ extension AgentCliCompactionRun on AgentCli {
       'checkpoint restore budget guard start sid=$logSid tokens=$tokens',
     );
     try {
-      await _runAutoCompact('[auto-compacted]');
+      await runAutoCompact('[auto-compacted]');
       // The compaction replaced state.messages MID-RUN: arm the resync so
       // the next turn boundary swaps the loop's stale context for the
       // capped one — the remainder rides no over-budget request.
-      _checkpoints.requestContextResync();
+      checkpoints.requestContextResync();
       // Honest receipt: name the outcome, not the intent — a pass that
       // stayed over the trigger (huge keep region, degenerate overhead)
       // must not read as capped.
       final after = liveRequestTokens();
       io.writeln(
-        _style.dim(
+        style.dim(
           shouldCompact(
                 after,
                 cliEffectiveContextWindow,
@@ -1286,7 +1321,7 @@ extension AgentCliCompactionRun on AgentCli {
         'checkpoint restore budget guard failed sid=$logSid: $error',
       );
       io.writeln(
-        _style.dim(
+        style.dim(
           '[checkpoint] restore compaction failed: $error — compaction '
           'retries before the next turn',
         ),
@@ -1301,22 +1336,22 @@ extension AgentCliCompactionRun on AgentCli {
   /// even when the threshold isn't crossed.
   @internal
   Future<void> runManualCompact() async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
-    if (_agent.state.messages.isEmpty) {
+    if (agent.state.messages.isEmpty) {
       io.writeln('nothing to compact');
       return;
     }
     // An explicit /compact is a fresh user intent (issue #1085 round-1):
     // it overrides a stale abort marker from an earlier stopped run.
-    _runAbortRequested = false;
+    runAbortRequested = false;
     pushBusyPhase('Compacting context…');
     final before = liveRequestTokens();
     // gh-2423 C3: a manual hide is a hide — the model gets the same
     // honest numbers.
     final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
     try {
-      final reported = (await _runAutoCompact('[compacted]')).reportedPass;
+      final reported = (await runAutoCompact('[compacted]')).reportedPass;
       await emitPostHideNotice(
         session: session,
         knownHiddenRanges: knownHiddenRanges,
@@ -1330,7 +1365,7 @@ extension AgentCliCompactionRun on AgentCli {
         // receipt is already on screen, and a tiny transcript can free
         // nothing while still really compacting.
         io.writeln(
-          _style.dim(
+          style.dim(
             'nothing to compact — every message is already summarized or '
             'the transcript is at its smallest',
           ),
@@ -1340,7 +1375,7 @@ extension AgentCliCompactionRun on AgentCli {
       // Compaction-ONLY interrupt (issue #1085 round-2 review): Ctrl+C
       // during a bare /compact stops the compaction, not the session —
       // a dim receipt, no `error:` line, the REPL keeps working.
-      io.writeln(_style.dim('compaction interrupted'));
+      io.writeln(style.dim('compaction interrupted'));
     } finally {
       pushBusyPhase('');
     }
@@ -1350,9 +1385,11 @@ extension AgentCliCompactionRun on AgentCli {
   /// [AutoCompactor]. Used by both [maybeAutoCompact] (gated by
   /// [shouldCompact]) and [runManualCompact] (unconditional), plus the
   /// resume boot cap (which passes the session explicitly — at boot
-  /// `_session` is not assigned yet). Returns whether a pass reported
+  /// `session` is not assigned yet). Returns whether a pass reported
   /// success (a rendered report block).
-  Future<({bool reportedPass, int donePasses})> _runAutoCompact(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<({bool reportedPass, int donePasses})> runAutoCompact(
     String label, {
     Session? session,
     bool force = false,
@@ -1374,23 +1411,23 @@ extension AgentCliCompactionRun on AgentCli {
     // #2273). Classic-engine early returns and user cancellation can still
     // bypass it. The pass counter increments per pass receipt in [onPass],
     // not here.
-    _hep?.compactionStart();
+    hep?.compactionStart();
     // User-wired compaction cancellation (issue #1085 M3): a compaction
     // can run 15-30 min (pre-flight, mid-run relief, post-run) and the
     // run's own token does not exist for two of those windows — Ctrl+C
     // used to be a no-op for the whole duration. The token is also
     // LINKED to the live run token when one exists (mid-run relief), so
-    // `_agent.abort()` cancels the in-flight summarizer too. Explicit
+    // `agent.abort()` cancels the in-flight summarizer too. Explicit
     // aborts only: the run idle watchdog is suspended around relief and
     // never cancels through here.
     final abort = CancelTokenSource();
-    _activeCompactionAbort = abort;
+    activeCompactionAbort = abort;
     // gh-1430 E3: no agent events fire during compaction, so the
     // liveness watches would stay blind over a multi-minute summarizer
     // request — arm the tier-2 reasoning line for the window (line
     // mode/headless; the TUI busy row owns that surface).
-    _waiting.compactionLivenessStart();
-    final runToken = _agent.cancelToken;
+    waiting.compactionLivenessStart();
+    final runToken = agent.cancelToken;
     if (runToken != null) {
       unawaited(
         runToken.onCancel.then((_) => abort.cancel(runToken.cancelReason)),
@@ -1406,8 +1443,8 @@ extension AgentCliCompactionRun on AgentCli {
         mergedHandOver: mergedHandOver,
       );
     } finally {
-      _activeCompactionAbort = null;
-      _waiting.compactionLivenessEnd();
+      activeCompactionAbort = null;
+      waiting.compactionLivenessEnd();
       // Issue #1085 round-1 (review 🚨): a cancelled compaction must
       // surface as an ABORT, not as a failed pass. Both engines convert
       // the cancelled summarizer into `ok: false` (the classic `_attempt`
@@ -1441,15 +1478,15 @@ extension AgentCliCompactionRun on AgentCli {
       exitRun: label == '[compacted-on-exit]',
     );
     await AutoCompactorFactory(
-      session: session ?? _session!,
-      state: _agent.state,
+      session: session ?? session!,
+      state: agent.state,
       window: cliEffectiveContextWindow,
       settings: effectiveCompactionSettings,
       sources: AutoCompactorSources(
         smolStream: smol?.stream,
         smolModel: smol?.model,
-        mainStream: _streamFunction,
-        mainModel: _agent.state.model,
+        mainStream: streamFunction,
+        mainModel: agent.state.model,
       ),
       hooks: hooks,
       prompts: CompactionPrompts.fromOverrides(config.promptOverrides),
@@ -1465,13 +1502,13 @@ extension AgentCliCompactionRun on AgentCli {
       ),
       // gh-1409: the enabled skills' operative lines ride every
       // summarization prompt as the verbatim-preserve pinned block.
-      operativeSkills: _enabledSkills,
-      // Issue #1085 M1/M3: linked cancellation — see [_runAutoCompact].
+      operativeSkills: cliEnabledSkills,
+      // Issue #1085 M1/M3: linked cancellation — see [runAutoCompact].
       runToken: token,
       // gh-1680 AC4: the learned per-model message cap rides every
       // compaction — `count ≥ cap − margin` fires even when the token
       // trigger is untouched (the pre-emptive trigger).
-      messageCap: _modelCaps.learnedCapFor(_agent.state.model),
+      messageCap: modelCaps.learnedCapFor(agent.state.model),
       // GOAL #2394 (AC1/AC2): the last main request as sent (S0) — a
       // snapshot valid for the session's model selects the merged
       // hand-over (cache-affine prefix); the budget knob is
@@ -1481,13 +1518,13 @@ extension AgentCliCompactionRun on AgentCli {
       // to `standalone` — the digest rides the cheap/smol summarizer
       // role instead of a main-model merged call.
       requestSnapshot: mergedHandOver
-          ? _agent.requestSnapshots.validFor(_agent.state.model)
+          ? agent.requestSnapshots.validFor(agent.state.model)
           : null,
       handOverMaxTokens: config.compactionTuning?.handOverMaxTokens,
       // GOAL #2394 (AC11): the post-run soft line armed this run.
       softTriggered: softTriggered,
       memoryExtractionHook: (text) async {
-        final tui = _tuiController;
+        final tui = tuiController;
         tui?.setBusyPhase('Extracting memory…');
         // Best-effort and BOUNDED: a wedged smol endpoint used to keep the
         // phase label up for the whole role-chain retry ladder (minutes
@@ -1497,23 +1534,23 @@ extension AgentCliCompactionRun on AgentCli {
         // skips extraction for this pass only — never the compaction.
         final source = CancelTokenSource();
         final deadline = Timer(
-          AgentCli._memoryExtractionDeadline,
+          AgentCli.memoryExtractionDeadline,
           source.cancel,
         );
         try {
           final hook = compactionMemoryHook(
-            memory: _memory,
-            stream: smol?.stream ?? _streamFunction,
-            model: smol?.model ?? _agent.state.model,
+            memory: memory,
+            stream: smol?.stream ?? streamFunction,
+            model: smol?.model ?? agent.state.model,
             cancelToken: source.token,
           );
           if (hook != null) {
-            await hook(text).timeout(AgentCli._memoryExtractionHardCap);
+            await hook(text).timeout(AgentCli.memoryExtractionHardCap);
           }
         } on TimeoutException {
           logDiagnostic(
             'memory extraction skipped: exceeded '
-            '${AgentCli._memoryExtractionHardCap.inSeconds}s hard cap',
+            '${AgentCli.memoryExtractionHardCap.inSeconds}s hard cap',
           );
         } finally {
           deadline.cancel();
@@ -1525,12 +1562,12 @@ extension AgentCliCompactionRun on AgentCli {
     // GOAL #2394 (D8): any run — success or failure alike — starts the
     // hysteresis window; a run that appended records moved the
     // projection the snapshot described, so S0 is stale.
-    _handOverTrigger.recordRun();
+    handOverTrigger.recordRun();
     // "May have appended", not "reported success": a hidden range can land
     // before a ladder kill (reportedPass stays false) and the run still
     // moved the projection the snapshot described.
-    _agent.invalidateRequestSnapshot('compaction run');
-    _persistedCount = _agent.state.messages.length;
+    agent.invalidateRequestSnapshot('compaction run');
+    persistedCount = agent.state.messages.length;
     return (reportedPass: hooks.reportedPass, donePasses: hooks.donePasses);
   }
 }
@@ -1546,21 +1583,23 @@ extension OverWindowGuardRelief on AgentCli {
   /// returned list on the same basis ([liveRequestTokens]), so a list
   /// that is still over the window is refused there too (E1 fail-fast,
   /// never a loop).
-  Future<List<Message>?> _relieveOverWindow(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<Message>?> relieveOverWindow(
     List<Message> overWindow, {
     Session? session,
   }) async {
-    final target = session ?? _session;
+    final target = session ?? session;
     if (target == null) return null;
     logDiagnostic(
       'over-window relief start sid=$logSid '
-      'messages=${_agent.state.messages.length}',
+      'messages=${agent.state.messages.length}',
     );
     final beforeTokens = estimateRequestTokens(
       overWindow,
-      systemPrompt: _agent.state.systemPrompt,
-      tools: _agent.state.tools,
-      calibration: _agent.state.overheadCalibration,
+      systemPrompt: agent.state.systemPrompt,
+      tools: agent.state.tools,
+      calibration: agent.state.overheadCalibration,
     );
     // gh-209: the relief path runs ONLY the emergency tier —
     // deterministic, seconds, no LM call on any path. The quality tier
@@ -1570,7 +1609,7 @@ extension OverWindowGuardRelief on AgentCli {
     // Scope-2 B (owner): a visible, ONE-time-per-session line before
     // the relief — before this, the run just stopped and compacted
     // with only the busy phase to show for it.
-    if (_guardStopNotice.shouldWarn(_session?.cachedId)) {
+    if (guardStopNotice.shouldWarn(session?.cachedId)) {
       io.writeln(
         tuiWarning(
           'warning: context ${liveRequestTokens()}/$cliEffectiveContextWindow: '
@@ -1587,9 +1626,9 @@ extension OverWindowGuardRelief on AgentCli {
     }
     // gh-241 follow-up #5d (D6): what this relief really did — content
     // hidden or trimmed, or a figure that moved because its basis did.
-    _reliefCutContent =
+    reliefCutContent =
         reliefOutcome.hiddenRecords > 0 || reliefOutcome.usedTrimValve;
-    final relievedProjection = _agent.state.messages.toList();
+    final relievedProjection = agent.state.messages.toList();
     // gh-241 follow-up #5 (F3/R5): the relief rebuilt the projection from
     // the session — a hidden range can leave it opening on an assistant
     // or tool fragment whose user turn is gone. The request never starts
@@ -1620,7 +1659,7 @@ extension OverWindowGuardRelief on AgentCli {
     // returned list on the window basis).
     if (afterTokens <= cliEffectiveContextWindow) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '[resuming] continuing the turn on the relieved context (older '
           'content hidden or trimmed in memory — no summary pass ran)',
         ),
@@ -1635,16 +1674,16 @@ extension OverWindowGuardRelief on AgentCli {
   /// entry point awaits inline (there is no fire-and-forget compactor),
   /// so this cannot overlap the quality tier's post-run pass.
   Future<EmergencyReliefOutcome> _runEmergencyRelief({Session? session}) async {
-    final target = session ?? _session!;
+    final target = session ?? session!;
     final relief = EmergencyRelief(
       session: target,
-      state: _agent.state,
+      state: agent.state,
       window: cliEffectiveContextWindow,
       settings: effectiveCompactionSettings,
     );
     // The hide snapshot reads the SAME session the relief runs on: the
-    // boot-cap relief passes an explicit session while `_session` is
-    // still unset (gh-241 × gh-2423 fusion — the snapshot rode `_session!`
+    // boot-cap relief passes an explicit session while `session` is
+    // still unset (gh-241 × gh-2423 fusion — the snapshot rode `session!`
     // and crashed the boot-cap relief with a null check).
     final knownHiddenRanges = hiddenRangeIdsIn(await target.getEntries());
     final tokensBefore = liveRequestTokens();
@@ -1653,13 +1692,13 @@ extension OverWindowGuardRelief on AgentCli {
     // projection (refreshAgentState) — keep the persist cursor in step,
     // exactly like the quality tier's post-run bookkeeping, and drop S0
     // (GOAL #2394 AC2): it described the pre-relief, over-window prefix.
-    _agent.invalidateRequestSnapshot('over-window relief');
-    _persistedCount = _agent.state.messages.length;
+    agent.invalidateRequestSnapshot('over-window relief');
+    persistedCount = agent.state.messages.length;
     // GOAL #2394 (gh-2407 review thread 1): the relief replaced the
     // projection — the pre-relief S0 is stale (the post-run soft trigger
     // would otherwise build the merged hand-over over the over-window
     // prefix the relief just re-anchored away).
-    _agent.invalidateRequestSnapshot(
+    agent.invalidateRequestSnapshot(
       'over-window relief replaced the '
       'projection',
     );
@@ -1680,15 +1719,19 @@ extension OverWindowGuardRelief on AgentCli {
 /// gh-1680: the message-cap self-heal's host relief. The provider refused
 /// the request because the message ARRAY exceeded its cap (not the
 /// tokens), so the success criterion here is the MESSAGE COUNT, not the
-/// token estimate ([_relieveOverWindow]'s no-op test would misjudge a
+/// token estimate ([relieveOverWindow]'s no-op test would misjudge a
 /// token-healthy transcript). ONE synchronous compaction pass over the
 /// live transcript; returns the relieved list for the loop's single
 /// retry, or null when the count could not be reduced (nothing hideable —
 /// the retry then rides the coalesced payload alone, and a second refusal
 /// surfaces the terminal error).
 extension AgentCliMessageCapRelief on AgentCli {
-  Future<List<Message>?> _relieveMessageCap(List<Message> overCap) async {
-    if (_session == null) return null;
+  /// The message-cap relief pass (gh-1680): folds the over-cap transcript
+  /// through the summarizer so the loop can continue under the cap.
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<List<Message>?> relieveMessageCap(List<Message> overCap) async {
+    if (session == null) return null;
     logDiagnostic(
       'message-cap relief start sid=$logSid messages=${overCap.length}',
     );
@@ -1703,7 +1746,7 @@ extension AgentCliMessageCapRelief on AgentCli {
     } finally {
       pushBusyPhase('');
     }
-    final after = _agent.state.messages.toList();
+    final after = agent.state.messages.toList();
     if (after.length >= beforeCount) {
       logDiagnostic('message-cap relief no-op sid=$logSid');
       return null;
@@ -1714,7 +1757,7 @@ extension AgentCliMessageCapRelief on AgentCli {
       'trim=${reliefOutcome.usedTrimValve})',
     );
     io.writeln(
-      _style.dim(
+      style.dim(
         '[message cap] context compacted before the retry — continuing '
         'the turn',
       ),
@@ -1819,18 +1862,18 @@ extension OverWindowContinuation on AgentCli {
   /// via `compact_expand` (issue #438 AC4). Nothing hidden (classic
   /// compaction) keeps the fixed notice.
   Future<String> _overWindowContinuationPrompt() async {
-    final session = _session;
+    final session = this.session;
     final recoverables = session == null
         ? ''
         : hiddenRecoverablesSummary(await session.getEntries());
     // The notice CLASS follows the stop that armed the funnel
-    // ([_contextStopIsProbableOverflow]): the guard's "request was NOT
+    // ([contextStopIsProbableOverflow]): the guard's "request was NOT
     // sent" story would be false for a probable-overflow refusal, which
     // the provider DID see.
-    final base = _contextStopIsProbableOverflow
+    final base = contextStopIsProbableOverflow
         ? _probableOverflowContinuationNotice
         : _overWindowContinuationNotice;
-    _contextStopIsProbableOverflow = false;
+    contextStopIsProbableOverflow = false;
     if (recoverables.isEmpty) return base;
     return base.replaceFirst(
       '</system-notice>',
@@ -1853,7 +1896,7 @@ extension OverWindowContinuation on AgentCli {
     required bool isAutoContinue,
   }) =>
       !isAutoContinue &&
-      !_overWindowAutoResumed &&
+      !overWindowAutoResumed &&
       (isContextWindowExhaustedError(lastMessage.errorMessage) ||
           isProbableOverflowError(lastMessage.errorMessage));
 
@@ -1865,22 +1908,22 @@ extension OverWindowContinuation on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void settleContextStopLog(ContextStopOutcome outcome) {
-    final pending = _pendingContextStop;
+    final pending = pendingContextStop;
     if (pending == null) return;
     switch (outcome) {
       case ContextStopOutcome.compacting:
-        _pendingContextStop = null;
+        pendingContextStop = null;
         logDiagnostic(
           'turn end sid=$logSid stop=compacting (continuation pending)',
         );
       case ContextStopOutcome.ended:
-        _pendingContextStop = null;
+        pendingContextStop = null;
         logDiagnostic('turn end sid=$logSid stop=${pending.stopReason.name}');
         logDiagnostic('run end sid=$logSid');
       case ContextStopOutcome.failed:
         // `compacting` was already logged for this stop: the continuation
         // ran but did not complete the turn — the run ends here, once.
-        _pendingContextStop = null;
+        pendingContextStop = null;
         logDiagnostic(
           'turn end sid=$logSid stop=error (the continuation did not '
           'complete)',
@@ -1914,11 +1957,11 @@ extension OverWindowContinuation on AgentCli {
     // gh-2470: the notice class follows the stop — a probable-overflow
     // refusal tells the model the provider refused the history, not that
     // the guard stopped an unsent request.
-    _contextStopIsProbableOverflow =
+    contextStopIsProbableOverflow =
         isProbableOverflowError(lastMessage.errorMessage) &&
         !isContextWindowExhaustedError(lastMessage.errorMessage);
-    _overWindowAutoResumed = true;
-    await _ttsr?.settled;
+    overWindowAutoResumed = true;
+    await ttsr?.settled;
     await persistMessages();
     final run = await _runOverWindowContinueAttempts();
     if (run.continued) return true;
@@ -1932,7 +1975,7 @@ extension OverWindowContinuation on AgentCli {
   /// abort, any other failure is recorded and the next attempt runs.
   Future<({bool continued, int passesRan, String? lastFailure})>
   _runOverWindowContinueAttempts() async {
-    final passesBefore = _compactionPassesStarted;
+    final passesBefore = compactionPassesStarted;
     String? lastFailure;
     for (var attempt = 1; attempt <= _overWindowContinueAttempts; attempt++) {
       // The user's explicit stop wins over any retry (issue #1085
@@ -1944,7 +1987,7 @@ extension OverWindowContinuation on AgentCli {
         if (await _overWindowContinueOnce()) {
           return (
             continued: true,
-            passesRan: _compactionPassesStarted - passesBefore,
+            passesRan: compactionPassesStarted - passesBefore,
             lastFailure: lastFailure,
           );
         }
@@ -1952,7 +1995,7 @@ extension OverWindowContinuation on AgentCli {
         // A user abort (Ctrl+C, issue #1085) must stay an abort: no
         // retry, no loud-continue error — it propagates to
         // [handleRunError] like any cancelled run. Reached via the
-        // [_runAutoCompact] rethrow of a cancelled token; the belt above
+        // [runAutoCompact] rethrow of a cancelled token; the belt above
         // covers the aborts that land between attempts.
         rethrow;
       } on Object catch (error) {
@@ -1965,7 +2008,7 @@ extension OverWindowContinuation on AgentCli {
     }
     return (
       continued: false,
-      passesRan: _compactionPassesStarted - passesBefore,
+      passesRan: compactionPassesStarted - passesBefore,
       lastFailure: lastFailure,
     );
   }
@@ -1993,10 +2036,10 @@ extension OverWindowContinuation on AgentCli {
     // [shouldCompact] does), and never through an ARMED one-shot
     // E1 pass (gh-2259 AC2): that pass belongs to the next
     // pre-flight, which consumes it with `force: true`.
-    final model = _agent.state.model;
-    final e1Armed = _modelCaps.isPremptivePassPending(model.provider, model.id);
+    final model = agent.state.model;
+    final e1Armed = modelCaps.isPremptivePassPending(model.provider, model.id);
     if (effectiveCompactionSettings.enabled &&
-        await _runAutoCompact(
+        await runAutoCompact(
           '[auto-compacted]',
           force: !e1Armed,
         ).then((r) => r.reportedPass)) {
@@ -2016,7 +2059,7 @@ extension OverWindowContinuation on AgentCli {
     io.writeln(
       tuiWarning('[context overflowed — auto-compacted; continuing the turn]'),
     );
-    io.writeln(_style.dim('[resuming] continuing the interrupted task'));
+    io.writeln(style.dim('[resuming] continuing the interrupted task'));
     await _runContinuationPromptSafe();
   }
 
@@ -2042,15 +2085,15 @@ extension OverWindowContinuation on AgentCli {
       afterTokens: liveRequestTokens(),
       window: cliEffectiveContextWindow,
       messageCapTriggered: messageCapTriggerReached(
-        _agent.state.messages.length,
-        _modelCaps.learnedCapFor(_agent.state.model),
+        agent.state.messages.length,
+        modelCaps.learnedCapFor(agent.state.model),
       ),
       passesRan: passesRan,
     );
     if (verdict == OverWindowReliefVerdict.trimValve) {
       final tokens = liveRequestTokens();
       final trimmed = localTrimValve(
-        messages: _agent.state.messages,
+        messages: agent.state.messages,
         reason:
             '2 compaction passes did not free the $cliEffectiveContextWindow-'
             'token window',
@@ -2059,15 +2102,15 @@ extension OverWindowContinuation on AgentCli {
         overheadTokens: _liveOverheadTokens(),
       );
       if (trimmed != null) {
-        _agent.state.messages = trimmed.messages;
-        _persistedCount = _agent.state.messages.length;
+        agent.state.messages = trimmed.messages;
+        persistedCount = agent.state.messages.length;
         final after = liveRequestTokens();
         logDiagnostic(
           'over-window continuation local-trim sid=$logSid tokens≈$tokens '
           '-> ≈$after (estimate; dropped ${trimmed.dropped})',
         );
         io.writeln(
-          _style.dim(
+          style.dim(
             '[context trimmed] still ~$tokens tokens vs the '
             '$cliEffectiveContextWindow-token window after $passesRan '
             'compaction ${compactionPassesLabel(passesRan)} — trimmed '
@@ -2089,7 +2132,7 @@ extension OverWindowContinuation on AgentCli {
       // transcript that fits.
       final tokens = liveRequestTokens();
       io.writeln(
-        _style.dim(
+        style.dim(
           '[context fits] ~$tokens tokens vs the '
           '$cliEffectiveContextWindow-token window after $passesRan '
           'compaction ${compactionPassesLabel(passesRan)} — continuing '
@@ -2107,7 +2150,7 @@ extension OverWindowContinuation on AgentCli {
   /// surfaces as [CancelledException] — no retry, no false "exhausted"
   /// verdict, no resumed task.
   void _throwIfUserAborted() {
-    if (_runAbortRequested) {
+    if (runAbortRequested) {
       throw CancelledException('interrupted by user');
     }
   }
@@ -2141,7 +2184,7 @@ extension OverWindowContinuation on AgentCli {
     final tokens = liveRequestTokens();
     // Same ordering as [afterRun]: let an in-flight TTSR abort/inject/
     // retry chain finish before the panels report completion.
-    await _ttsr?.settled;
+    await ttsr?.settled;
     await persistMessages();
     // The turn is consumed with no inner run, so the normal finish path
     // ([afterRun]) never runs — its hub-panel bookkeeping must not be
@@ -2188,9 +2231,9 @@ extension OverWindowContinuation on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool shouldContinueAfterEmptyReply(Message? lastMessage) {
-    if (_emptyReplyNudgesLeft <= 0) return false;
+    if (emptyReplyNudgesLeft <= 0) return false;
     if (lastMessage is! AssistantMessage) return false;
-    return classifyEmptyCompletion(_agent.state.messages, lastMessage) ==
+    return classifyEmptyCompletion(agent.state.messages, lastMessage) ==
         EmptyCompletionVerdict.cleanEmpty;
   }
 }

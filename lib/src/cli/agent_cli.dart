@@ -17,7 +17,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 import 'package:yaml/yaml.dart';
 
@@ -32,12 +31,7 @@ import '../dap/dap_hub_snapshot.dart';
 import 'ansi_markdown.dart';
 import 'live_token_rate_meter.dart';
 import 'slash_args.dart';
-import 'tui_status_line.dart'
-    show
-        StatusLineConfig,StatusLineSnapshot;
-import 'browser_bridge_commands.dart';
 import '../browser/browser_tools.dart';
-import 'headless_config.dart';
 import 'network_presence.dart';
 import '../network/connector/device_dm.dart' show deviceDmReplyAddressPrefix;
 import 'hep.dart';
@@ -45,22 +39,15 @@ import 'stream_json.dart';
 import 'resumed_context_cache.dart';
 import 'key_event.dart';
 import 'key_status.dart';
-import '../probable_overflow.dart' show isProbableOverflowError;
 import 'sigint_action.dart';
 import '../agent/agent_loop.dart';
-import '../agent/empty_completion.dart';
 import '../trajectory/trajectory_blobs.dart';
 import '../trajectory/trajectory_request_blobs.dart';
 import '../agent/agent_tool.dart';
-import '../agent/auto_compactor.dart';
 import '../agent/message_cap.dart';
-import '../overflow.dart' show MessageCapRefusal;
-import '../agent/stuck_tool.dart';
 import '../agent/foreground_call_budget.dart';
-import '../providers/proxy_connector.dart';
 import '../agent/tool_registry.dart';
 import '../utils/list_equals.dart';
-import '../a2a/a2a_config.dart';
 import '../a2a/a2a_manager.dart';
 import '../task/task.dart';
 import 'agent_hub_panel.dart';
@@ -68,7 +55,6 @@ import 'shell_job_board.dart';
 import 'subagent_board.dart';
 import 'agent_hub_projection.dart';
 import 'agent_hub_tui.dart';
-import 'waiting_heartbeat.dart';
 import 'log_fidelity.dart';
 import '../logging/log_settings.dart';
 import 'agent_hub_view.dart';
@@ -87,20 +73,11 @@ import '../approval/approval.dart';
 import '../wire/wire_serve.dart';
 import '../approval/approval_hook.dart';
 import '../cancel_token.dart';
-import '../compaction/bench_trigger.dart';
-import '../compaction/cache_policy.dart';
 import '../compaction/compaction.dart';
-import '../compaction/emergency_relief.dart';
 import '../compaction/hand_over_trigger.dart';
-import '../compaction/host_wiring.dart';
-import '../compaction/newest_user_turn.dart'
-    show newestRealUserTurnIndex;
-import '../compaction/overhead_calibration.dart';
 import '../compaction/record_tag.dart'
     show RecordTagEchoStreamFilter;
-import '../compaction/soft_window.dart' show SoftWindowNotice, softWindowRegime;
-import '../compaction/tuning.dart';
-import '../compaction/structured/continuation_notice.dart';
+import '../compaction/soft_window.dart' show SoftWindowNotice;
 import '../compaction/token_estimation.dart';
 import '../context.dart';
 import '../cube/cube.dart';
@@ -112,41 +89,24 @@ import '../hosts/host_capability_profile.dart';
 import '../hosts/host_extension_api.dart';
 import '../hosts/host_wiring_builder.dart';
 import '../exceptions.dart';
-import '../js_ext/ext_bootstrap_js.dart';
-import '../trajectory/formatters.dart' show formatTokens;
-import '../js_ext/extension_store.dart';
-import '../js_ext/jsr_runtime.dart';
-import '../lsp/lsp_tool.dart';
 import '../mcp/mcp_config.dart';
 import '../mcp/mcp_manager.dart';
-import '../model.dart';
 import '../model_roles/model_roles.dart';
 import '../session_deadline.dart';
 import 'tool_phase_labels.dart';
-import '../providers/codemie_sso.dart';
-import '../providers/chatgpt_oauth.dart';
-import '../providers/copilot_oauth.dart';
 import '../providers/dial.dart';
 import '../providers/models_endpoint.dart';
-import '../providers/openrouter_oauth.dart';
 import '../agent/image_drop_ux.dart';
 import '../providers/provider_common.dart'
     show providerPayloadRedactor;
 import '../providers/transient_retry_stream.dart';
-import '../prompts/prompt_overrides.dart';
-import '../providers/aiin_auth.dart';
 import '../providers/quota_service.dart';
-import 'aiin_connect_server.dart';
-import '../secrets/secure_key_store.dart';
 import '../session/session_record.dart';
-import '../env/session_parse_executor.dart';
 import '../session/session_repo.dart';
 import '../session_io_retry.dart';
-import '../session_retention.dart';
 import '../session/attach/session_presence.dart';
 import '../session/attach/session_lease.dart';
 import '../config/config_service.dart';
-import 'cli_config.dart';
 import 'pi_mode.dart';
 import 'custom_providers.dart';
 import '../session/session_storage.dart';
@@ -170,44 +130,26 @@ import '../tools/builtin_tools.dart';
 import '../tools/checkpoint_tool.dart';
 import '../tools/inspect_image.dart';
 import '../tools/shell_jobs.dart';
-import '../tools/sqlite/sqlite_reader.dart';
-import '../tools/transcribe_audio.dart';
-import '../memory/compaction_memory_hook.dart';
 import '../memory/harness_llm_provider.dart';
 import '../memory/memory_controller.dart';
-import '../memory_config.dart';
-import '../power_config.dart';
 import '../power_runner.dart';
 import '../messaging/agent_message.dart';
 import '../messaging/chain_loop_guard.dart';
 import '../messaging/chain_state_store.dart';
 import '../messaging/file_messaging_repository.dart';
 import '../messaging/inbox_wake_policy.dart';
-import '../messaging/messaging_config.dart';
 import '../messaging/messaging_repository.dart';
 import '../messaging/scheduled_messages.dart';
 import '../messaging/scheduled_receipts.dart';
 import '../plugins/plugin.dart';
 import '../redact/redaction_hooks.dart';
 import '../redact/redaction_pipeline.dart';
-import '../spill/spill.dart';
 import '../ttsr/ttsr.dart';
 import '../types.dart';
 import '../usage_summary.dart';
-import '../web_search/web_search.dart';
+
 // The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
 // of the root library get a no-op stub with the same host-facing API.
-import 'paste_image.dart';
-// Pasteboard reads are VM-only (fa-clip/xclip/PowerShell); web builds get
-// a stub that always reports unavailable.
-import 'clipboard_reader_stub.dart'
-    if (dart.library.io) 'clipboard_reader.dart';
-// Pasteboard writes (`/provider export`, gh-1606) are VM-only
-// (pbcopy/xclip/wl-copy/clip); web builds get a stub that always reports
-// unavailable.
-import 'clipboard_writer_stub.dart'
-    if (dart.library.io) 'clipboard_writer.dart';
-
 import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
 import 'jsr_cli.dart';
 import 'prompt_templates.dart';
@@ -280,7 +222,6 @@ import 'agent_cli_chain_gate.dart';
 export 'agent_cli_chain_gate.dart' show AgentCliChainGate;
 import 'agent_cli_spill.dart';
 export 'agent_cli_spill.dart' show AgentCliSpillWiring;
-import 'agent_cli_context_notices.dart';
 export 'agent_cli_context_notices.dart' show AgentCliContextNotices;
 import 'agent_cli_prompt.dart';
 export 'agent_cli_prompt.dart' show AgentCliPromptComposition;
@@ -395,17 +336,39 @@ export 'settings_flow_images.dart' show ImagesFlow;
 export 'settings_flow_power.dart' show PowerFlow;
 export 'settings_flow_redaction.dart' show RedactionFlow;
 
-part 'agent_cli_compaction.dart';
+// W4-10 compaction/exit: the former parts below are real libraries now.
+// Their `export`s keep the pre-change public API on the facade; the
+// imports make the promoted (@internal) members visible to the
+// remaining still-part sections.
+import 'agent_cli_model_caps.dart';
+import 'agent_cli_config.dart';
+import 'agent_cli_compaction.dart';
+export 'agent_cli_config.dart' show AgentCliConfig;
+export 'agent_cli_compaction.dart'
+    show
+        AgentCliBusyPhase,
+        AgentCliCompactionDoneForTest,
+        AgentCliCompactionRun,
+        AgentCliMessageCapRelief,
+        compactionPassesLabel,
+        ContextStopOutcome,
+        EffectiveCompactionSettings,
+        EffectiveContextWindow,
+        formatCompactionReport,
+        MemoryLlmSlotResolution,
+        OverWindowContinuation,
+        OverWindowGuardRelief,
+        OverWindowReliefVerdict,
+        overWindowReliefVerdict;
+export 'agent_cli_headless_exit.dart' show AgentCliHeadlessExit;
+export 'agent_cli_exit_compaction.dart' show AgentCliExitCompaction;
+
 part 'agent_cli_mcp.dart';
-part 'agent_cli_config.dart';
 part 'agent_cli_cube.dart';
 part 'agent_cli_inbox.dart';
 part 'agent_hub_cli.dart';
 part 'agent_cli_tools.dart';
 part 'agent_cli_hep_io.dart';
-part 'agent_cli_headless_exit.dart';
-part 'agent_cli_exit_compaction.dart';
-part 'agent_cli_model_caps.dart';
 part 'agent_cli_subagent_board.dart';
 part 'agent_cli_mcp_print.dart';
 part 'agent_cli_jsr.dart';
@@ -908,14 +871,14 @@ class AgentCli {
         wireDump: config.wireDump,
         // Issue #387: the loop's over-window guard hands the transcript to
         // this relief before refusing — one synchronous compaction pass.
-        overWindowRelief: (overWindow) => _relieveOverWindow(overWindow),
+        overWindowRelief: (overWindow) => relieveOverWindow(overWindow),
         // gh-1680: adaptive per-model message-cap handling — the learned
         // cap store (persisted per (provider, modelId)) classifies a
         // provider cap-400, and the relief compacts the transcript before
         // the single retry; later runs compact pre-emptively at
         // `cap − margin` (the auto-compactor's additive message trigger).
-        messageCapPolicy: _messageCapPolicy,
-        messageCapRelief: (overCap) => _relieveMessageCap(overCap),
+        messageCapPolicy: messageCapPolicy,
+        messageCapRelief: (overCap) => relieveMessageCap(overCap),
         // Issue #862: tool-misuse circuit breaker (off switch:
         // `agent.misuseBreaker: false`).
         toolMisuseBreaker: config.misuseBreaker ? ToolMisuseBreaker() : null,
@@ -1066,7 +1029,7 @@ class AgentCli {
       // gh-1425 AC4: a user turn that auto-closes a checkpoint restores the
       // full detour history live — the budget guard caps it (same window −
       // reserve budget as the boot cap) before the next request.
-      onAutoClose: _guardCheckpointRestoreBudget,
+      onAutoClose: guardCheckpointRestoreBudget,
     );
     // Register after agent construction (the controller needs the agent);
     // the registry's executor consults the live registry, while the agent's
@@ -1595,7 +1558,7 @@ class AgentCli {
   bool _steeringWakeRunning = false;
 
   /// Hard bounds for the compaction-time memory extraction (see
-  /// `_runAutoCompact`): cancel the extraction stream after 90s, and
+  /// `runAutoCompact`): cancel the extraction stream after 90s, and
   /// force-skip after 120s even if the cancel didn't land.
   static const _memoryExtractionDeadline = Duration(seconds: 90);
   static const _memoryExtractionHardCap = Duration(seconds: 120);
@@ -1951,9 +1914,10 @@ class AgentCli {
 
   /// gh-1680: the learned per-model message-cap storage — the two lazy
   /// cache fields live here; the loading/persistence logic and the
-  /// loop-facing policy are in the agent_cli_model_caps.dart part
-  /// ([_AgentCliModelCaps], [_CliMessageCapPolicy]), split out to keep
-  /// this file under the repo's 2800-line size gate.
+  /// loop-facing policy are in the agent_cli_model_caps.dart facade
+  /// library (extension [AgentCliModelCaps], the private
+  /// `_CliMessageCapPolicy`), split out to keep this file under the
+  /// repo's 2800-line size gate.
   ModelCapsStore? _modelCapsStore;
   MessageCapPolicy? _messageCapPolicyInstance;
 
@@ -2075,7 +2039,7 @@ class AgentCli {
   /// The user-wired cancellation for the in-flight compaction, if any
   /// (issue #1085 M3): Ctrl+C during a 15-30 min pre-flight / relief /
   /// post-run compaction must stop the compaction, not wait it out. Set
-  /// in [_runAutoCompact], cancelled by [abortRunOrCompaction].
+  /// in [runAutoCompact], cancelled by [abortRunOrCompaction].
   CancelTokenSource? _activeCompactionAbort;
 
   /// Sticky user-abort marker for the compaction windows (issue #1085
@@ -2118,7 +2082,6 @@ class AgentCli {
   /// Test seam: every busy-row phase pushed, in order (issue #653 — the
   /// fold marker must never ride the busy row; see `pushBusyPhase` in
   /// agent_cli_compaction.dart, the status row carries the badge).
-  @visibleForTesting
   final List<String> busyPhasesForTest = [];
 
   /// Whether this CLI instance is inside a headless (`fa "prompt"`, `-p`)
@@ -2518,6 +2481,80 @@ class AgentCli {
   @internal
   set activeCompactionAbort(CancelTokenSource? value) =>
       _activeCompactionAbort = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  ModelCapsStore? get modelCapsStore => _modelCapsStore;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set modelCapsStore(ModelCapsStore? value) => _modelCapsStore = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  MessageCapPolicy? get messageCapPolicyInstance => _messageCapPolicyInstance;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set messageCapPolicyInstance(MessageCapPolicy? value) =>
+      _messageCapPolicyInstance = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get reliefCutContent => _reliefCutContent;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set reliefCutContent(bool value) => _reliefCutContent = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SoftWindowNotice get softWindowNotice => _softWindowNotice;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  SoftWindowNotice get guardStopNotice => _guardStopNotice;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  int? get softWindowReliefNoOpAt => _softWindowReliefNoOpAt;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set softWindowReliefNoOpAt(int? value) => _softWindowReliefNoOpAt = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get contextStopIsProbableOverflow => _contextStopIsProbableOverflow;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set contextStopIsProbableOverflow(bool value) =>
+      _contextStopIsProbableOverflow = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  int get compactionPassesStarted => _compactionPassesStarted;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  set compactionPassesStarted(int value) => _compactionPassesStarted = value;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get overWindowAutoResumed => _overWindowAutoResumed;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get logIsUi => _logIsUi;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  static Duration get memoryExtractionDeadline => _memoryExtractionDeadline;
+
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  static Duration get memoryExtractionHardCap => _memoryExtractionHardCap;
 
   /// Internal: shared across the agent_cli facade files.
   @internal

@@ -1,8 +1,15 @@
-// gh-1603 headless exit-code policy, split into a `part of` so it sees the
-// library-private AgentCli surface (same layout as `agent_cli_hep_io.dart`)
-// and [AgentCli.runHeadless] stays under the CRAP ratchet (12.0 pinned in
-// crap4dart.yaml).
-part of 'agent_cli.dart';
+// gh-1603 headless exit-code policy, formerly a `part of` so it saw the
+// library-private AgentCli surface (same layout as
+// `agent_cli_hep_io.dart`) — a facade library importing `agent_cli.dart`,
+// so the extension reaches the class's public/@internal surface with no
+// other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../types.dart';
+import 'agent_cli.dart';
+import '../agent/empty_completion.dart';
 
 /// Terminal verdict of a settled headless run — the gh-1603 exit-code
 /// policy helpers behind [AgentCli.runHeadless].
@@ -19,7 +26,7 @@ extension AgentCliHeadlessExit on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool settledOnEmptyCompletion() {
-    final settledMessage = _agent.state.messages.lastOrNull;
+    final settledMessage = agent.state.messages.lastOrNull;
     return settledMessage is AssistantMessage &&
         settledMessage.stopReason != StopReason.error &&
         settledMessage.stopReason != StopReason.aborted &&

@@ -1,7 +1,19 @@
-// gh-2507: the end-of-run headless compaction — compact on exit. A `part
-// of` so it sees the library-private AgentCli surface (same layout as
-// `agent_cli_headless_exit.dart`).
-part of 'agent_cli.dart';
+// gh-2507: the end-of-run headless compaction — compact on exit. Formerly
+// a `part of` so it saw the library-private AgentCli surface (same layout
+// as `agent_cli_headless_exit.dart`) — a facade library importing
+// `agent_cli.dart`, so the extension reaches the class's public/@internal
+// surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../cancel_token.dart';
+import '../compaction/context_notices.dart';
+import '../compaction/newest_user_turn.dart';
+import '../compaction/token_estimation.dart';
+
+import 'agent_cli.dart';
+import 'headless_config.dart';
 
 /// The exit-compaction pass of a headless run (gh-2507): [AgentCli.runHeadless]
 /// calls [compactOnHeadlessExit] after the background-job drain and before
@@ -26,7 +38,7 @@ extension AgentCliExitCompaction on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> compactOnHeadlessExit() async {
-    final messages = _agent.state.messages;
+    final messages = agent.state.messages;
     // The floor measures FOLDABLE history: the newest real user turn — at
     // exit that is the original assignment — never folds (the gh-241
     // rule every bounding tier shares), so its tokens are not history the
@@ -44,10 +56,10 @@ extension AgentCliExitCompaction on AgentCli {
     // headless_config_test; the reason rides the diagnostic log (the line
     // the A/B measurement reads).
     final skip = compactOnExitSkipReason(
-      hasSession: _session != null,
+      hasSession: this.session != null,
       compactOnExit: config.headless.compactOnExit,
       compactionEnabled: effectiveCompactionSettings.enabled,
-      abortRequested: _runAbortRequested,
+      abortRequested: runAbortRequested,
       messageCount: foldable.length,
       estimatedTokens: estimateContextTokens(foldable).tokens,
     );
@@ -57,7 +69,7 @@ extension AgentCliExitCompaction on AgentCli {
     }
     // Unreachable in practice (skip == null implies hasSession), kept
     // for the non-null promotion the pass body reads `session` through.
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     final tokensBefore = liveRequestTokens();
     // Best-effort covers the WHOLE pass's session I/O (gh-2507 review):
@@ -76,7 +88,7 @@ extension AgentCliExitCompaction on AgentCli {
         // re-check (the floor is the gate — the trigger was never the
         // point). The label keeps the pass distinguishable in the
         // compaction diagnostics from a mid-run auto fold.
-        outcome = await _runAutoCompact(
+        outcome = await runAutoCompact(
           '[compacted-on-exit]',
           force: true,
           mergedHandOver: false,
@@ -97,7 +109,7 @@ extension AgentCliExitCompaction on AgentCli {
         );
         if (!quiet) {
           io.writeln(
-            _style.dim(
+            style.dim(
               'exit compaction failed — no checkpoint landed; the session '
               'stays raw and the next resume re-reads the full history',
             ),
@@ -131,7 +143,7 @@ extension AgentCliExitCompaction on AgentCli {
     } on Object catch (error) {
       logDiagnostic('exit-compaction failed sid=$logSid: $error');
       io.writeln(
-        _style.dim(
+        style.dim(
           'exit compaction failed: $error — the session stays raw; '
           'the next resume re-reads the full history',
         ),
