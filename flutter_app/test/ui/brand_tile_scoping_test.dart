@@ -191,12 +191,16 @@ void main() {
       );
     });
 
-    testWidgets('branded build: the narrow profile route renders the host '
-        'mark too', (tester) async {
+    testWidgets('branded build: logo home keeps the host mark on chat', (
+      tester,
+    ) async {
       await _pumpShell(tester, config: _brandedProfile());
       await tester.tap(find.byKey(const ValueKey('messengerProfile')));
       await tester.pumpAndSettle();
-      // The profile route's FaBrandTile(size: 64) is scoped.
+      expect(
+        find.byKey(const ValueKey('narrowShellProfileRoute')),
+        findsNothing,
+      );
       expect(_monogram, findsWidgets);
     });
   });
