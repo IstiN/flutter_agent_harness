@@ -10,6 +10,7 @@
 library;
 
 export 'fetch_types.dart';
+export 'full_capture.dart';
 export 'html_markdown.dart';
 export 'html_text.dart';
 export 'providers.dart';

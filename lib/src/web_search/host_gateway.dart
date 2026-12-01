@@ -387,6 +387,23 @@ Future<ToolExecutionResult> executeHostWebFetch(
 /// crashing the tool with a raw cast TypeError.
 String? _asString(Object? value) => value is String ? value : null;
 
+/// One POST to the host fetch endpoint for a gh-2555 FULL capture
+/// (`{url, full}` payload). Shares `_postHostJson`'s error contract
+/// verbatim — host failures (502 + reason, 401 expired session, 429 rate
+/// limit) surface exactly like the stock fetch path's, and nothing is
+/// stored on any failure.
+Future<Map<String, dynamic>> postHostFullCaptureJson(
+  WebSearchConfig config,
+  Map<String, Object?> payload,
+  CancelToken? cancelToken,
+) => _postHostJson(
+  config,
+  config.hostFetchUrl!,
+  payload,
+  cancelToken,
+  operation: 'web_fetch',
+);
+
 /// One POST to the host endpoint with the live bridged Bearer, decoding
 /// the JSON body. The unversioned request bytes and headers intentionally
 /// remain unchanged for legacy AIN compatibility.

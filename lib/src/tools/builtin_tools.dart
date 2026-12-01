@@ -240,7 +240,7 @@ List<AgentTool> builtinTools(
     if (lsp != null) lspTool(env, config: lsp),
     if (webSearch != null) ...[
       webSearchTool(config: webSearch.withNetworkGate(networkGate)),
-      webFetchTool(config: webSearch.withNetworkGate(networkGate)),
+      webFetchTool(env: env, config: webSearch.withNetworkGate(networkGate)),
     ],
     if (config != null) configTool(config),
     ...?mcp?.tools,

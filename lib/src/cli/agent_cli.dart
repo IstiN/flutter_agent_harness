@@ -150,7 +150,7 @@ import '../context.dart';
 import '../cube/cube.dart';
 import '../env/cwd_override_env.dart';
 import '../env/execution_env.dart';
-import '../env/process_lstart.dart' show tryParseLstart;
+import '../env/process_lstart.dart' show canonicalStartTag, tryParseLstart;
 import '../env/session_vars_execution_env.dart';
 import '../hosts/host_agent_wiring.dart';
 import '../compaction/context_window_registry.dart';

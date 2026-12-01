@@ -27,6 +27,16 @@ import 'providers.dart';
 import 'search_types.dart';
 import 'site_handlers.dart';
 
+/// Byte cap default for `full` captures (gh-2555) — mirrors the AIN
+/// relay's `services/billing` web_fetch cap (ticket References).
+const defaultMaxFullCaptureBytes = 8 * 1024 * 1024;
+
+/// Per-asset drop threshold for `full: "zip"` captures (gh-2555).
+const defaultMaxZipAssetBytes = 512 * 1024;
+
+/// Total-assets drop threshold for `full: "zip"` captures (gh-2555).
+const defaultMaxZipTotalAssetsBytes = 2 * 1024 * 1024;
+
 /// Configuration for [webSearchTool] and [webFetchTool].
 final class WebSearchConfig {
   /// Creates a configuration. All defaults yield a keyless DuckDuckGo-only
@@ -42,6 +52,9 @@ final class WebSearchConfig {
     this.siteHandlers,
     this.maxFetchBytes = 2 * 1024 * 1024,
     this.maxFetchChars = 50 * 1024,
+    this.maxFullCaptureBytes = defaultMaxFullCaptureBytes,
+    this.maxZipAssetBytes = defaultMaxZipAssetBytes,
+    this.maxZipTotalAssetsBytes = defaultMaxZipTotalAssetsBytes,
     this.hostSearchUrl,
     this.hostFetchUrl,
     this.hostBearerToken,
@@ -81,6 +94,21 @@ final class WebSearchConfig {
   /// Output cap for `web_fetch` markdown.
   final int maxFetchChars;
 
+  /// Byte cap for `full` captures (gh-2555): the complete page HTML (or the
+  /// zip's page.html) must fit; a larger page fails with an explicit
+  /// `too_large` error naming cap and actual size — never silent
+  /// truncation. Mirrors the AIN relay's own 8 MiB cap (both sides enforce).
+  final int maxFullCaptureBytes;
+
+  /// Per-asset byte cap for `full: "zip"` captures (gh-2555): assets above
+  /// it are DROPPED from the zip with a manifest note — the HTML is never
+  /// dropped.
+  final int maxZipAssetBytes;
+
+  /// Total byte cap over all zip assets (gh-2555); overflow assets drop
+  /// with a manifest note, in asset order.
+  final int maxZipTotalAssetsBytes;
+
   /// The product profile's host search endpoint (gh-2391 addendum 9 item
   /// 3). When set it is the ONLY search provider: no DuckDuckGo/Brave/
   /// Tavily chain, no key prompts — `POST {query, max_results}` with the
@@ -111,6 +139,9 @@ final class WebSearchConfig {
       siteHandlers: siteHandlers,
       maxFetchBytes: maxFetchBytes,
       maxFetchChars: maxFetchChars,
+      maxFullCaptureBytes: maxFullCaptureBytes,
+      maxZipAssetBytes: maxZipAssetBytes,
+      maxZipTotalAssetsBytes: maxZipTotalAssetsBytes,
       hostSearchUrl: hostSearchUrl,
       hostFetchUrl: hostFetchUrl,
       hostBearerToken: hostBearerToken,
