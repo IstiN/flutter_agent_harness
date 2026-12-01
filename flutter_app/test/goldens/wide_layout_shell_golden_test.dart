@@ -1398,7 +1398,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('productHeaderLink-0')), findsOneWidget);
     expect(find.byKey(const ValueKey('productHeaderLink-1')), findsOneWidget);
-    await expectGolden(tester, 'product_header_actions_desktop');
+    await expectGolden(
+      tester,
+      'wide_layout_shell_product_header_actions_desktop',
+    );
   });
 
   testWidgets('phone product header actions overflow', (tester) async {
@@ -1414,7 +1417,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Pricing'), findsOneWidget);
     expect(find.text('Documentation'), findsOneWidget);
-    await expectGolden(tester, 'product_header_actions_phone');
+    await expectGolden(
+      tester,
+      'wide_layout_shell_product_header_actions_phone',
+    );
   });
 
   testWidgets('desktop Chats with Files docked keeps header in center', (
