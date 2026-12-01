@@ -293,6 +293,10 @@ final class ConnectorUpstreamClient {
   Completer<NetworkEnvelope>? _helloWait;
   bool _running = false;
   int _attempt = 0;
+
+  /// One `upstream_close` trace per link: onError→onDone both report
+  /// the same drop, the second report must not double-log it.
+  bool _closeTracedForLink = false;
   int _dialGeneration = 0;
   NetworkEnvelope? _lastRoster;
 
@@ -366,6 +370,7 @@ final class ConnectorUpstreamClient {
     if (!_running) return;
     _running = false;
     _dialGeneration++;
+    _closeTracedForLink = false;
     _cancelTimers();
     _helloWait = null;
     if (_connectedAt != null) {
@@ -422,6 +427,7 @@ final class ConnectorUpstreamClient {
   void _dial() {
     if (!_running) return;
     _dialGeneration++;
+    _closeTracedForLink = false;
     final generation = _dialGeneration;
     _transition(ConnectorLinkState.connecting);
     unawaited(() async {
@@ -525,6 +531,8 @@ final class ConnectorUpstreamClient {
     int? closeCode,
     String? closeReason,
   }) {
+    if (_closeTracedForLink) return;
+    _closeTracedForLink = true;
     final durationMs = _trace.ageMs(_connectedAt);
     _connectedAt = null;
     _lostAt = _clock.now();

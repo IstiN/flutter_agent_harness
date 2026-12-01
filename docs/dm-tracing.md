@@ -40,7 +40,7 @@ roster order jumps and duplicate rows. The first run of this trace found the
 
 | hop               | emitted at                                             | fields |
 |-------------------|--------------------------------------------------------|--------|
-| `frame_rx`        | `machine_connector.dart` `_handleMail` entry           | `from=<8-char sender prefix>` `kind` `ch=dm` |
+| `frame_rx`        | `machine_connector.dart` `_handleMail` entry           | `from=<8-char sender prefix>` `kind` |
 | `dedup_drop`      | duplicate msgId branch                                  | `firstSeen=<ISO>` |
 | `echo_drop`       | own-echo / rewritten-sender branch                      | `reason=own_echo\|rewritten_sender` |
 | `acl_drop`        | undecryptable / ACL reject                              | `reason` (detailed ACL line kept) |
@@ -54,12 +54,15 @@ roster order jumps and duplicate rows. The first run of this trace found the
 | `outbox_enqueue`  | `sendMail` while the link is down                       | `reason=upstream_down` |
 | `outbox_drain`    | composition root (`machine_connector.dart`) on resume   | `queued` `ageMs` |
 | `ack_rx`          | relay `ack` frame received                              | `msgId=<refId>` `rttMs` |
-| `upstream_open`   | handshake ok                                            | `attempt` `afterMs` `backoffMs` `helloBytes` `sessions` `reason=daemon_start\|one_shot_fallback` |
-| `upstream_close`  | link lost / closed                                      | `code` `reason` `who=server\|client` `durationMs` (+`handshake=1`) |
+| `upstream_open`   | handshake ok                                            | `attempt` `afterMs` `backoffMs` `helloBytes` `reason=daemon_start\|one_shot_fallback` |
+| `upstream_close`  | link lost / closed (once per link)                      | `code` `reason` `who=server\|client` `durationMs` |
 | `roster_publish`  | roster PATCH accepted (`roster_patch_limiter.dart`)     | `seq` `sessions` `agents` `fp` |
 
 The session id lives inside the ciphertext, so `frame_rx` cannot carry it;
-it surfaces at `inbox_write` / `send_rpc`.
+it surfaces at `inbox_write` / `send_rpc`. The catalog size travels on
+`frame_tx kind=hello|presence sessions=<n> bytes=<wire size>`, not on
+`upstream_open`. `upstream_close` is emitted once per link (onError→onDone
+report the same drop).
 
 ## Hop table — Flutter app (`flutter_app/lib/network/device_connector_service.dart`)
 

@@ -58,7 +58,10 @@ class DmTrace {
   }) {
     final ts = _now().toUtc();
     final buf = StringBuffer('[dm-trace] ${_iso(ts)} hop=${hop.label} ');
-    if (msgId.isNotEmpty) buf.write('msgId=$msgId ');
+    // msgId is sender-minted and only checked non-empty at the envelope
+    // boundary: sanitize it like every other value so a crafted id cannot
+    // inject fake hop tokens into the log.
+    if (msgId.isNotEmpty) buf.write('msgId=${_plain(msgId)} ');
     fields.forEach((key, value) {
       if (value == null) return;
       buf.write('$key=${_plain(value.toString())} ');

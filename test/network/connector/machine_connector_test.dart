@@ -973,6 +973,43 @@ void main() {
       (frame) => frame.kind == NetworkEnvelopeKind.ack && frame.refId == msgId,
     );
 
+    test('ack while the link is down: ack_tx via=defered (the server '
+        'redelivers; the offline branch of the ack trace is pinned)', () async {
+      // A dedicated connector with ONE gated sink: the group's connector
+      // already holds the device socket, so it steps aside first.
+      await connector.stop();
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      final offline = buildConnector();
+      addTearDown(offline.dispose);
+      offline.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (_) async {
+          if (!entered.isCompleted) entered.complete();
+          await gate.future;
+        },
+      );
+      await offline.start();
+      await _waitUntil(() => offline.isConnected);
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-off', channel, ciphertext: 'ciphertext-off'),
+      );
+      await entered.future;
+      server.failNextDials = 1000; // set first: the redial must not win
+      server.dropAll();
+      await _waitUntil(() => !offline.isConnected);
+      gate.complete();
+      await _waitUntil(() => hop('ack_tx', 'dm-off').isNotEmpty);
+      expect(
+        hop('ack_tx', 'dm-off').single,
+        allOf(contains('via=defered'), contains('side=daemon')),
+      );
+      server.failNextDials = 0;
+      await offline.stop();
+    });
+
     test('accepted DM: frame_rx (from/kind) → ack_tx via=live, side=daemon on '
         'every line, never the payload', () async {
       server.deliverTo(

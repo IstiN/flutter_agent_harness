@@ -19,30 +19,53 @@ void main() {
   });
 
   test('null field values are skipped', () {
-    final line = trace.line(DmHop.inboxPickup,
-        msgId: 'x', fields: {'ageMs': null, 'path': 'inbox'});
-    expect(line, '[dm-trace] 2026-12-01T14:16:59.123Z hop=inbox_pickup '
-        'msgId=x path=inbox');
+    final line = trace.line(
+      DmHop.inboxPickup,
+      msgId: 'x',
+      fields: {'ageMs': null, 'path': 'inbox'},
+    );
+    expect(
+      line,
+      '[dm-trace] 2026-12-01T14:16:59.123Z hop=inbox_pickup '
+      'msgId=x path=inbox',
+    );
   });
 
   test('empty msgId omits the key (link-level hops)', () {
-    final line = trace.line(DmHop.upstreamClose,
-        msgId: '', fields: {'code': 4001, 'who': 'server'});
+    final line = trace.line(
+      DmHop.upstreamClose,
+      msgId: '',
+      fields: {'code': 4001, 'who': 'server'},
+    );
     expect(line.contains('msgId='), isFalse);
     expect(line, contains('hop=upstream_close code=4001 who=server'));
   });
 
   test('whitespace in values is flattened to keep k=v parsing intact', () {
-    final line = trace.line(DmHop.upstreamClose,
-        msgId: '', fields: {'reason': 'duplicate device\nconnection'});
+    final line = trace.line(
+      DmHop.upstreamClose,
+      msgId: '',
+      fields: {'reason': 'duplicate device\nconnection'},
+    );
     expect(line, contains('reason=duplicate_device_connection'));
   });
 
   test('ageMs is null for null or future stamps (clock skew)', () {
     expect(trace.ageMs(null), isNull);
     expect(trace.ageMs(fixed.add(const Duration(seconds: 1))), isNull);
-    expect(trace.ageMs(fixed.subtract(const Duration(milliseconds: 59_000))),
-        59_000);
+    expect(
+      trace.ageMs(fixed.subtract(const Duration(milliseconds: 59_000))),
+      59_000,
+    );
+  });
+
+  test('a sender-minted msgId cannot inject hop tokens (sanitized)', () {
+    final line = trace.line(
+      DmHop.frameRx,
+      msgId: 'x hop=upstream_close who=client\n',
+    );
+    expect(line, contains('msgId=x_hop=upstream_close_who=client'));
+    expect(RegExp(r'hop=frame_rx ').allMatches(line), hasLength(1));
   });
 
   test('every hop label is snake_case and unique', () {
