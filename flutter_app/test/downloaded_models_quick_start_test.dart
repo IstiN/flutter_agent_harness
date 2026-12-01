@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/ui/widgets/downloaded_models_quick_start.dart';
+import 'package:fa/ui/widgets/product_brand.dart' show ProductConfigScope;
 import 'package:fa/transformers_js/transformers_js_types.dart';
 import 'package:fa/webllm/webllm_types.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Fake [WebLlmEngineApi] answering cache queries from a script and
@@ -15,6 +17,10 @@ final class _FakeWebLlmEngine implements WebLlmEngineApi {
   final Map<String, WebLlmCacheInfo> cache;
   bool available = true;
   Object? loadError;
+
+  /// Cache-info queries answered so far — the product-flag gate (gh-2556)
+  /// must skip the scan entirely, not merely hide its rows.
+  int cacheQueries = 0;
 
   final progress = StreamController<WebLlmProgress>.broadcast();
 
@@ -60,8 +66,10 @@ final class _FakeWebLlmEngine implements WebLlmEngineApi {
   Future<void> interrupt() async {}
 
   @override
-  Future<WebLlmCacheInfo?> modelCacheInfo(String modelId) async =>
-      cache[modelId];
+  Future<WebLlmCacheInfo?> modelCacheInfo(String modelId) {
+    cacheQueries++;
+    return Future.value(cache[modelId]);
+  }
 
   @override
   Future<void> deleteCachedModel(String modelId) async {
@@ -76,6 +84,10 @@ final class _FakeTransformersJsEngine implements TransformersJsEngineApi {
   final Map<String, TransformersJsCacheInfo> cache;
   bool available = true;
   Object? loadError;
+
+  /// Cache-info queries answered so far — the product-flag gate (gh-2556)
+  /// must skip the scan entirely, not merely hide its rows.
+  int cacheQueries = 0;
 
   final progress = StreamController<TransformersJsProgress>.broadcast();
 
@@ -113,8 +125,10 @@ final class _FakeTransformersJsEngine implements TransformersJsEngineApi {
   Future<void> unloadModel() async {}
 
   @override
-  Future<TransformersJsCacheInfo?> modelCacheInfo(String modelId) async =>
-      cache[modelId];
+  Future<TransformersJsCacheInfo?> modelCacheInfo(String modelId) {
+    cacheQueries++;
+    return Future.value(cache[modelId]);
+  }
 
   @override
   Future<void> deleteCachedModel(String modelId) async {
@@ -127,20 +141,21 @@ Future<void> _pumpSection(
   WebLlmEngineApi? webLlmEngine,
   TransformersJsEngineApi? transformersJsEngine,
   bool? isWeb,
+  FaProductConfig? productConfig,
   Future<void> Function(AgentConfig config)? onConnect,
 }) {
+  Widget child = DownloadedModelsQuickStart(
+    webLlmEngine: webLlmEngine,
+    transformersJsEngine: transformersJsEngine,
+    isWeb: isWeb,
+    onConnect: onConnect ?? (_) async {},
+  );
+  if (productConfig != null) {
+    child = ProductConfigScope(productConfig: productConfig, child: child);
+  }
   return tester.pumpWidget(
     MaterialApp(
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: DownloadedModelsQuickStart(
-            webLlmEngine: webLlmEngine,
-            transformersJsEngine: transformersJsEngine,
-            isWeb: isWeb,
-            onConnect: onConnect ?? (_) async {},
-          ),
-        ),
-      ),
+      home: Scaffold(body: SingleChildScrollView(child: child)),
     ),
   );
 }
@@ -355,7 +370,72 @@ void main() {
       expect(engine.loadedPreset, isNull);
     });
   });
+
+  group('DownloadedModelsQuickStart product flag (gh-2556)', () {
+    final webLlm = _FakeWebLlmEngine({
+      'SmolLM2-1.7B-Instruct-q4f16_1-MLC': const WebLlmCacheInfo(
+        cached: true,
+        bytes: 800 * 1024 * 1024,
+      ),
+    });
+    final transformersJs = _FakeTransformersJsEngine({
+      'onnx-community/gemma-4-E2B-it-ONNX': const TransformersJsCacheInfo(
+        cached: true,
+      ),
+    });
+
+    testWidgets('a branded profile without the flag never renders the '
+        'section nor scans the caches', (tester) async {
+      await _pumpSection(
+        tester,
+        webLlmEngine: webLlm,
+        transformersJsEngine: transformersJs,
+        productConfig: _branded(featureFlags: const []),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Downloaded models'), findsNothing);
+      expect(find.text('Use'), findsNothing);
+      expect(webLlm.cacheQueries, 0);
+      expect(transformersJs.cacheQueries, 0);
+    });
+
+    testWidgets('a branded profile with the flag renders as before '
+        '(regression)', (tester) async {
+      await _pumpSection(
+        tester,
+        webLlmEngine: webLlm,
+        transformersJsEngine: transformersJs,
+        productConfig: _branded(featureFlags: const ['onDeviceModels']),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Downloaded models'), findsOneWidget);
+      expect(find.text('SmolLM2 1.7B'), findsOneWidget);
+    });
+
+    testWidgets('stock Fa (no profile scope) renders as before '
+        '(regression)', (tester) async {
+      await _pumpSection(
+        tester,
+        webLlmEngine: webLlm,
+        transformersJsEngine: transformersJs,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Downloaded models'), findsOneWidget);
+      expect(webLlm.cacheQueries, greaterThan(0));
+    });
+  });
 }
+
+/// A minimal branded profile: [featureFlags] decides the on-device gate.
+FaProductConfig _branded({required List<String> featureFlags}) =>
+    FaProductConfig.fromJson({
+      'productId': 'ain',
+      'displayName': 'AIN',
+      'featureFlags': featureFlags,
+    });
 
 /// A transformers.js engine whose cache query throws — the best-effort
 /// `_queryCache` guard must hide the row without breaking the scan.

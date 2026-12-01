@@ -27,6 +27,7 @@ import 'package:fa/services/quota_store.dart';
 import 'package:fa/services/session_keys_store.dart';
 import 'package:fa/transformers_js/transformers_js_types.dart';
 import 'package:fa/ui/screens/settings.dart';
+import 'package:fa/ui/widgets/product_brand.dart' show ProductConfigScope;
 import 'package:fa/webllm/webllm_types.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
 
@@ -207,6 +208,14 @@ List<fa_ui.FaOnDeviceRoute> buildOnDeviceProviderRoutes(
   /// stays discoverable through the "Add provider" picker.
   bool onlyConfigured = false,
 }) {
+  // The product flag gate (gh-2556): a branded profile without the
+  // `onDeviceModels` feature flag hides on-device models from every
+  // surface this builder feeds — the Providers rows, the default-chat
+  // tiles and the add-provider entries all disappear together. Stock Fa
+  // keeps them.
+  if (!ProductConfigScope.of(context).onDeviceModelsEnabled) {
+    return const [];
+  }
   // The extension's CSP blocks the jsdelivr CDN imports these engines
   // lazy-load (web-llm / transformers.js) — offering the tiles only
   // produced console errors and dead connect forms.

@@ -222,7 +222,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get chatFilterAll => 'Все';
 
   @override
-  String get chatFilterUnread => 'Непрочитанные';
+  String get chatFilterUnread => 'Новое';
 
   @override
   String get chatFilterAgents => 'Агенты';

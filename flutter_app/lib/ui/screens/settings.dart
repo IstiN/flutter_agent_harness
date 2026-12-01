@@ -1202,7 +1202,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             // CLI-only.
                             const CliOnlySettingsSection(),
                             const SizedBox(height: 16),
-                            WebLlmCacheSection(engine: widget.webLlmEngine),
+                            // The product flag gate (gh-2556): a branded
+                            // profile without the `onDeviceModels` flag
+                            // hides the on-device cache sections — no
+                            // feature naming, no engine scans.
+                            if (ProductConfigScope.of(
+                              context,
+                            ).onDeviceModelsEnabled)
+                              WebLlmCacheSection(engine: widget.webLlmEngine),
                             ..._onDeviceCacheSections(),
                             const SizedBox(height: 16),
                             OnboardingReplaySection(
@@ -1525,8 +1532,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
         gap,
-        WebLlmCacheSection(engine: widget.webLlmEngine),
-        if (transformersJsProviderSupported) ...[
+        // The product flag gate (gh-2556): see the full-settings page —
+        // branded profiles without the flag hide the on-device sections.
+        if (ProductConfigScope.of(context).onDeviceModelsEnabled)
+          WebLlmCacheSection(engine: widget.webLlmEngine),
+        if (transformersJsProviderSupported &&
+            ProductConfigScope.of(context).onDeviceModelsEnabled) ...[
           gap,
           TransformersJsCacheSection(engine: widget.transformersJsEngine),
         ],
@@ -1840,8 +1851,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   /// The transformers.js section is web-only (its provider is).
   List<Widget> _onDeviceCacheSections() {
     return [
-      // The transformers.js section is web-only (its provider is).
-      if (transformersJsProviderSupported) ...[
+      // The transformers.js section is web-only (its provider is) —
+      // and the product flag gate (gh-2556) hides it in branded
+      // profiles without the `onDeviceModels` flag. Device automation
+      // below is NOT on-device models and stays flag-independent.
+      if (transformersJsProviderSupported &&
+          ProductConfigScope.of(context).onDeviceModelsEnabled) ...[
         const SizedBox(height: 24),
         TransformersJsCacheSection(engine: widget.transformersJsEngine),
       ],

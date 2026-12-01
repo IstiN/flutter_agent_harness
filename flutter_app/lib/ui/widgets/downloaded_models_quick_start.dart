@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/transformers_js/transformers_js_service.dart';
 import 'package:fa/transformers_js/transformers_js_types.dart';
+import 'package:fa/ui/widgets/product_brand.dart' show ProductConfigScope;
 import 'package:fa/webllm/webllm_service.dart';
 import 'package:fa/webllm/webllm_types.dart';
 
@@ -97,13 +98,27 @@ class _DownloadedModelsQuickStartState
   @override
   void initState() {
     super.initState();
-    unawaited(_scan());
   }
 
   @override
   void dispose() {
     super.dispose();
   }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_scanStarted) return;
+    _scanStarted = true;
+    // The product flag gate (gh-2556): a branded build with on-device
+    // models hidden never scans — the section stays empty for good.
+    if (ProductConfigScope.of(context).onDeviceModelsEnabled) {
+      unawaited(_scan());
+    }
+  }
+
+  /// The one-shot guard for [didChangeDependencies]' scan kickoff.
+  bool _scanStarted = false;
 
   Future<void> _scan() async {
     final entries = <_QuickStartEntry>[];
@@ -260,6 +275,11 @@ class _DownloadedModelsQuickStartState
 
   @override
   Widget build(BuildContext context) {
+    // The product flag gate (gh-2556): a branded build with on-device
+    // models hidden ships without the quick-start block at all.
+    if (!ProductConfigScope.of(context).onDeviceModelsEnabled) {
+      return const SizedBox.shrink();
+    }
     final entries = _entries;
     // Hidden while scanning and when nothing is downloaded.
     if (entries == null || entries.isEmpty) {

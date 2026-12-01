@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:fa/transformers_js/transformers_js_types.dart';
+import 'package:fa/ui/widgets/product_brand.dart' show ProductConfigScope;
 import 'package:fa/webllm/webllm_types.dart';
 import 'package:fa_ui/fa_ui.dart';
 
@@ -55,8 +56,17 @@ class ProviderSelectionList extends StatelessWidget {
   }
 
   /// Platform visibility filter matching the old dropdown's logic: on-device
-  /// presets are hidden when the platform doesn't support them.
-  static bool _isPresetVisible(ProviderPreset preset, {bool? isWeb}) {
+  /// presets are hidden when the platform doesn't support them — or when
+  /// the product profile hides on-device models (gh-2556).
+  static bool _isPresetVisible(
+    ProviderPreset preset, {
+    required BuildContext context,
+    bool? isWeb,
+  }) {
+    if (preset.isOnDevice &&
+        !ProductConfigScope.of(context).onDeviceModelsEnabled) {
+      return false;
+    }
     final web = isWeb ?? kIsWeb;
     return switch (preset) {
       ProviderPreset.webllm => webLlmProviderVisible(isWeb: web),
@@ -82,7 +92,7 @@ class ProviderSelectionList extends StatelessWidget {
             // All presets (hosted + custom + on-device), filtered by
             // platform visibility — same set as the old dropdown had.
             for (final preset in ProviderPreset.values)
-              if (_isPresetVisible(preset, isWeb: isWeb))
+              if (_isPresetVisible(preset, context: context, isWeb: isWeb))
                 _buildRow(
                   context,
                   theme,
