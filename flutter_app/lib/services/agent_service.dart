@@ -266,7 +266,7 @@ class AgentService extends ChangeNotifier
     if (overrides != null) modelCapabilityOverrides = overrides;
     // Issue #522: the deletion gate reads the shared live-session
     // heartbeats — the app must not delete a session a CLI owns.
-    repo =
+    this.repo =
         repo ??
         JsonlSessionRepo(
           fs: env,
@@ -287,7 +287,7 @@ class AgentService extends ChangeNotifier
     _wireTextOnlyImageDropNotice();
     _wireOperativePinNotice();
     _wireDeliverySloNotice();
-    redactor = redactor;
+    this.redactor = redactor;
     attachRedactor(redactor, bootSecrets);
     // gh-1077: the store-backed roles resolver — identical construction
     // to [withEnv]'s, so tests drive the real smol resolution path.
@@ -686,7 +686,7 @@ class AgentService extends ChangeNotifier
        sessionsRoot = sessionsRoot {
     maybeCurrent = this;
     // Issue #522: deletions refuse sessions with a live CLI heartbeat.
-    repo = JsonlSessionRepo(
+    this.repo = JsonlSessionRepo(
       fs: env,
       sessionsRoot: sessionsRoot,
       parseExecutor: parseExecutor,
@@ -700,7 +700,7 @@ class AgentService extends ChangeNotifier
     providerKindValue = config.providerKind;
     activeBaseUrlValue = config.baseUrl;
     activeApiKey = config.apiKey;
-    redactor = redactor;
+    this.redactor = redactor;
     // CodeMie can be slow to start (long first-token latency); give it
     // more room than the standard 90s. On-device gets 10 min for shader
     // compilation / weight loading.

@@ -28,9 +28,9 @@ import 'agent_service_prompt.dart';
 /// Backend wiring of [AgentService]: the stream-function picker, the
 /// redaction + approval attachment, the skills/tools consent setters,
 /// the system-prompt composition, and the secret-request host
-/// handlers. The private state they drive stays on the class in
-/// `agent_service.dart` (extensions hold no instance state; same
-/// library, so private members resolve).
+/// handlers. The state they drive lives on the class in
+/// `agent_service.dart` (extensions hold no instance state; shared
+/// members are reached through the facade exports).
 extension AgentServiceWiring on AgentService {
   /// Picks the stream function for [config]'s backend: the on-device
   /// bridges for `webllm`/`transformers_js`, the HTTP adapters

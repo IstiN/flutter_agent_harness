@@ -154,7 +154,7 @@ extension AgentServiceTranscript on AgentService {
   /// never touched — this is a VIEW rebuild. Without a session
   /// (lightweight test services) the live context maps as before.
   Future<void> rebuildTranscriptFromSession({Session? session}) async {
-    session ??= session;
+    session ??= this.session;
     if (session == null) {
       messages
         ..clear()

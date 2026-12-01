@@ -656,7 +656,7 @@ extension AgentServiceSessions on AgentService {
     if (gen != loadGeneration) return;
     final fresh = await repo.open(metadata);
     if (gen != loadGeneration) return;
-    session = fresh;
+    this.session = fresh;
     await reprojectLoadedWindow(fresh);
   }
 

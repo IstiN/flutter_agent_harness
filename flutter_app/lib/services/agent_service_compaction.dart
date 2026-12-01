@@ -2,9 +2,9 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of agent_service.dart: top-level helpers and the trailing compaction
-// hooks / store-view classes live here so the main file stays under the
-// 2800-line guard. Same library, so private members resolve.
+// A real library (partless transition #2546): top-level helpers and the
+// trailing compaction hooks / store-view classes live here; shared state
+// is reached through the agent_service.dart facade exports.
 
 import 'dart:async';
 import 'dart:collection';
