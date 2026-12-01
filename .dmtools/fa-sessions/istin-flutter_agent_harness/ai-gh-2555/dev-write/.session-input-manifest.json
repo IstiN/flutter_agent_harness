@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-01T01:07:44.583Z",
+  "ticketKey": "gh-2555",
+  "headSha": "f2cc4238160c00fb15eb332893c6a62a39183a01",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:b787105a1a9af4f6",
+      "size": 286
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:46e8b869f77b0b78",
+      "size": 1397
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:93928786a1ff4aef",
+      "size": 797
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f7e4f0dbcb2ab18b",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:9edc64038967b1dd",
+      "size": 18291
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:cca32416bc80fc58",
+      "size": 501
+    },
+    "request.md": {
+      "hash": "fnv1a64:90965801b56e23f6",
+      "size": 7327
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:d8010a98c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:5b9a75c88e2a8ac6",
+      "size": 7455
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:90965801b56e23f6",
+      "size": 7327
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:fb45ed6e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Re: ⚠️ IMPORTANT — a malformed relay reply stores an EMPTY artifact and reports success\n\nConfirmed and fixed — the repro was accurate: `_base64Bytes` swallows the\n`FormatException` of a corrupt `body_base64`, `bytes` falls back to\n`utf8.encode(_bodyText(response))` (empty when `body` is absent), and the\n`_bodyFieldPresent` guard does not fire because `body_base64` *is* present\nas a string.\n\n## Fix\n\n`lib/src/web_search/full_capture.dart` — added the suggested empty-body\nguard right after the `_bodyFieldPresent` check (so the more specific\n\"no body\" message keeps priority), before the `truncated` and cap checks:\n\n```dart\nif (bytes.isEmpty) {\n  throw StateError(\n    'Host returned an EMPTY body for the full capture of $uri '\n    '— refusing to store an empty artifact',\n  );\n}\n```\n\nThis covers every empty-body variant of a relay 200: invalid `body_base64`,\n`body: ''`, and `body_base64: ''` — no file is stored and the tool call\nfails with the explicit `EMPTY body` error, restoring the module's honesty\nrule (no partial or empty artifact is ever stored; ticket E1).\n\nThe same pattern was checked across the module: the stock (non-relay) path\nhad the identical hole (a 200 with an empty body reached\n`storeWebCapture` as 0 bytes) and got the same guard in\n`fetchStockFullCapture`, so the rule now holds on BOTH backend paths.\n\n## Tests (TDD)\n\nThree regression tests in `test/web_search/full_capture_test.dart`, each\nwritten first and verified RED against the unfixed code, now GREEN:\n\n- `relay 200 with INVALID body_base64 stores nothing (no empty artifact)` —\n  the reviewer's exact repro (`body_base64: '!!!not-base64!!!'`).\n- `relay 200 with an EMPTY body string stores nothing (no empty artifact)` —\n  the `body: ''` variant the suggestion also calls out.\n- `stock backend: empty 200 body stores nothing (no empty artifact)` —\n  the same-pattern guard on the non-relay path.\n\nAll three assert the thrown `StateError` message contains `EMPTY body` AND\nthat nothing was written under `generated/`. The existing all-fields-absent\ntest keeps passing (its message path is unchanged), and the full\n`test/web_search/` suite passes: 167 tests, 0 failures (was 164 before this\nchange + 3 new)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:7839a621",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — gh-2030 extension size-floor gate fails on both shards (the PR's own `fa-extension.tsv` edit)**\n\nTwo CI checks fail on head `16274688` and reproduce locally on this branch (`dart test test/ci_2030_extension_size_floor_test.dart` → 1 passed, 2 failed):\n\n- ❌ **Core tests (shard 3/4)** — 4516 passed, **2 failed**\n- ❌ **Hostile ambient env** — 16175 passed, **2 failed**\n\nBoth failures are the gh-2030 size-floor tests, both caused by this PR's edit to `scripts/size_budget/fa-extension.tsv` (the only non-web_fetch change in the diff):\n\n1. **`committed floor is the byte-exact --reseed output for that shape`** — the committed table is not the byte-exact `--reseed` output of the gate's pinned fixture (validation run 4398637262; expected `164525680\\tTOTAL`, committed `164580029\\tTOTAL`). The test header forbids exactly this: *\"no hand-massaged rows, no sort/format drift\"*.\n2. **`a +10% inflated artifact is still rejected — the ratchet stays armed`** — because the hand-committed floor is inflated above the real artifact shape, the gate accepts a manifest past the +5% budget (expected rejection, actual exit 0): the size ratchet is **disarmed**.\n\nThis file is unrelated to gh-2555 (web_fetch full capture) — it appears to absorb add-in build drift picked up in the main-merge. Fix options:\n\n- **Revert** `scripts/size_budget/fa-extension.tsv` to `origin/main` (the drift belongs to the extension size ticket, like the gh-2215 precedent — not this PR), or\n- if the bump is intentional, regenerate it with the gate's own `--reseed` so the committed floor is byte-exact to the fixture shape (the documented gh-2030 remediation) and the ratchet holds."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:79db9dc1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Re: 🚨 BLOCKING: CI red — gh-2030 extension size-floor gate fails on both shards (the PR's own `fa-extension.tsv` edit)\n\nFixed on head `01570ea10b` — **option 1: reverted `scripts/size_budget/fa-extension.tsv` to `origin/main`** (`git checkout origin/main -- scripts/size_budget/fa-extension.tsv`, restored byte-identical: `TOTAL 164042708`, `NOTICES 1641820`, `sw/agent.js 2090896`, …).\n\nYou were right about the provenance: the bump (TOTAL `164580029`) was not a byte-exact `--reseed` output for the pinned run-43986372662 fixture shape — the drift belongs to the extension size ticket (gh-2030 remediation via `size_manifest.py --reseed`), like the gh-2215 precedent, not to gh-2555. This PR touches no `browser_ext/` / `sw/` code, so it has no business moving the extension floor; the out-of-scope edit is fully dropped rather than re-registered as a hand-massaged table.\n\n## Verification (TDD)\n\n- **RED** (before the fix, on head `16274688`): `dart test test/ci_2030_extension_size_floor_test.dart` → `1 passed, 2 failed` — exactly the two failures you reported (`committed floor is the byte-exact --reseed output for that shape` and `a +10% inflated artifact is still rejected — the ratchet stays armed`).\n- **GREEN** (after the revert): `dart test test/ci_2030_extension_size_floor_test.dart` → **3 tests passed** — the committed floor is again the byte-exact `--reseed` output for the fixture shape and the +5% ratchet is armed again.\n\nThe gh-2555 web_fetch code is untouched by this fix (`git show 01570ea10b --stat` = 1 file, the tsv), and `dart test test/web_search/full_capture_test.dart` stays green (36 passed), as does the round-1 ⚠️ empty-artifact fix on head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:2a128ccf",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — CRAP ratchet exceeded by the PR's own `_executeWebFetch` (gate is the reviewer of record)**\n\nThe `CRAP + duplication` check fails on head `d9d3d920` (run 46524458147 / job 142231944710):\n\n```\nCRAP threshold exceeded: 15.44 > 12.0\nMax CRAP: 15.44 — FAIL (threshold: 12.00)\n15.44  80.6  N/A   14  (top-level)._executeWebFetch  lib/src/web_search/web_fetch_tool.dart:79\n```\n\nThe max-CRAP offender is this PR's own rewritten function — `_executeWebFetch` gained the `full:`-mode dispatch (env-null guard, relay/stock routing, empty-body refusal), pushing cyclomatic complexity × uncovered-branch risk (14 uncovered hits) over the repo's CRAP ratchet (threshold 12.0). Red CI = merge gate down.\n\nFix (mechanical, no behavior change): extract the full-capture dispatch block (`final fullMode = parseWebFullCaptureMode(...)` through the relay/stock routing, `web_fetch_tool.dart:89-101`) into a private `_executeFullCapture(config, env, uri, arguments)` helper — `_executeWebFetch` drops back to site-handlers + extraction + one delegation call. Alternatively (or additionally) cover the uncovered full-mode branches with tests — the CRAP risk term falls as coverage rises — but the extraction is the durable fix and keeps the function under the ratchet regardless of future growth.\n\nVerified locally on this head: `dart analyze lib/src/web_search/` clean, 36/36 `full_capture_test.dart` green — the failure is purely the measured complexity gate, not a test/compile break."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:165f6bff",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Re: 🚨 BLOCKING — CRAP ratchet exceeded by the PR's own `_executeWebFetch` (15.44 > 12.0)\n\nFixed on head `25d915e167` — the durable fix you prescribed: the full-capture\ndispatch is extracted into a private helper, and the gate now measures green.\n\n## Fix (mechanical, behavior-preserving)\n\n`lib/src/web_search/web_fetch_tool.dart` — the `full:`-mode block\n(`parseWebFullCaptureMode` → env-null guard → gate denial → relay/stock\nrouting → `TimeoutException`/`ClientException` mapping → client close) moved\nverbatim into a new private `Future<ToolExecutionResult?>\n_executeFullCapture(config, env, uri, arguments, cancelToken)` helper that\nreturns `null` for a default cleaned-extraction call, so\n`_executeWebFetch` falls through to site-handlers + extraction exactly as\nbefore.\n\nGuards and their order are unchanged (verified against the pre-extraction\nshape):\n\n- the env-null honesty error still fires BEFORE the cube-gate denial;\n- an invalid `full` value still throws before any request is made;\n- the denial still fires before the host relay / stock request on every\n  route (the helper re-applies it for the full route, `_executeWebFetch`\n  keeps it for the host/stock routes).\n\n## Gate measurement (RED → GREEN, same harness)\n\n- **RED** (before the fix, on the reviewed head): `crap4dart analyze --lcov`\n  over `lib/src/web_search/web_fetch_tool.dart` reproduces your CI number\n  byte-for-byte:\n  ```\n  15.44   80.6  N/A  14  (top-level)._executeWebFetch  web_fetch_tool.dart:79\n  Max CRAP: 15.44 — FAIL (threshold: 12.00)\n  ```\n- **GREEN** (after the extraction, same lcov pipeline, same 167-test\n  `test/web_search/` run for coverage):\n  ```\n   9.21   73.3  N/A   8  (top-level)._executeFullCapture  web_fetch_tool.dart:149\n   8.11   88.0  N/A   8  (top-level)._executeWebFetch     web_fetch_tool.dart:79\n  Max CRAP: 9.21 — OK (threshold: 12.00)\n  ```\n  The whole `lib/src/web_search/` tree measures ≤ 12.00 (`HostWebToolErrorDecoder.decode`\n  sits at exactly 12.00 @ 100% coverage — pre-existing, at but not over the\n  threshold).\n\n`dart analyze lib/src/web_search/` clean, `dart format` clean, and the\naffected suite stays green (`dart test test/web_search/` — 167 passed,\n0 failed). The default extraction path, the host route, and every honesty\nguard from round 1 are byte-for-byte the same behavior — the dispatch just\nlives in its own function now."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:592c2329",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: One important issue: a relay 200 with a corrupt `body_base64` silently stores a 0-byte artifact and reports success, violating the PR's own \"never store an empty artifact\" honesty rule (verified by repro). Otherwise the gh-2555 implementation is solid — all ACs are covered by 33 new tests, the full web_search suite (164 tests) passes, the analyzer is clean, and the default extraction path is untouched.\n\n**Key Issues**:\n1. ⚠️ `lib/src/web_search/full_capture.dart:568` — invalid `body_base64` degrades into an empty stored artifact (see inline thread for the repro and the one-line fix).\n\n**Ranked digest** (below thread threshold, no rework needed):\n- `lib/src/web_search/full_capture.dart:556` — relay-packaged `zip_base64` bypasses the harness-side `maxFullCaptureBytes` check entirely; either bound it or drop the \"both sides enforce\" wording.\n- `lib/src/web_search/full_capture.dart:512` — captures always get the `.html` extension regardless of the actual content type (a PDF capture lands as `web_capture_*.html`).\n- `changelog/entries/255-web-fetch-full-capture.md:4` — `issue: 255` vs ticket gh-2555; sibling entries carry the full ticket number (2461, 2492). Gate passes, cosmetic.\n\n**Next Steps**:\n1. Add the empty-body guard after the `bytes` computation (invalid base64, `body: ''`) plus a regression test for the corrupt-`body_base64` case."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:d47035db",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: A malformed relay reply stores an EMPTY artifact and reports success**\n\nAt `full_capture.dart:568`, a non-empty but INVALID `body_base64` makes `_base64Bytes` return `null` (FormatException is swallowed), so `bytes` falls back to `utf8.encode(_bodyText(response))` — an empty string when `body` is absent. The `_bodyFieldPresent` guard on line 569 does not fire, because `body_base64` **is** present as a string; only all-fields-absent is caught. The result: a relay 200 with a corrupt `body_base64` stores a **0-byte** `web_capture_*.html` and returns a success reference:\n\n```\nStored full capture of https://example.com/page to\ngenerated/web_fetch/web_capture_....html (0 bytes, text/html).\n```\n\nVerified by repro on this branch (relay 200 + `body_base64: '!!!not-base64!!!'`, `hostFetchUrl` set): 1 file stored, 0 bytes, success text returned — exactly the \"fake reference\" this module's own honesty rule (`full_capture.dart:11-13`, \"no partial or empty artifact is ever stored\") and ticket E1 (\"no empty artifact is stored\") forbid. The existing test (\"relay 200 without any body field stores nothing\") covers only the all-fields-absent case.\n\nSuggested fix — one guard after line 568 covers every empty-body variant (invalid base64, `body: ''`):\n\n```dart\nif (bytes.isEmpty) {\n  throw StateError(\n    'Host returned an EMPTY body for the full capture of $uri '\n    '— refusing to store an empty artifact',\n  );\n}\n```"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:efeddd36",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The round-1 ⚠️ (empty artifact on a corrupt relay reply) is fixed and verified — both backend paths now refuse empty captures, with 3 TDD regression tests, all 36 web_fetch tests green locally. One new 🚨 BLOCKING: the PR's `fa-extension.tsv` edit breaks the gh-2030 size-floor gate on both CI shards (reproduced locally — the committed floor is not the byte-exact `--reseed` output and the ratchet is disarmed).\n\n**Key Issues**:\n1. 🚨 `scripts/size_budget/fa-extension.tsv:1` — CI red: gh-2030 size-floor gate fails (\"byte-exact reseed\" + \"ratchet stays armed\") on Core tests shard 3/4 and Hostile ambient env; revert the out-of-scope tsv bump or regenerate via `--reseed`.\n\n**Ranked digest** (frozen lines carried from round 1 — advisory, no rework required):\n- `lib/src/web_search/full_capture.dart:489` — relay-packaged `zip_base64` bypasses the harness-side `maxFullCaptureBytes` check; bound it or drop the \"both sides enforce\" wording.\n- `lib/src/web_search/full_capture.dart:522` — captures always get the `.html` extension regardless of the actual content type (a PDF capture lands as `web_capture_*.html`).\n- `changelog/entries/255-web-fetch-full-capture.md:4` — `issue: 255` vs ticket gh-2555; sibling entries carry the full ticket number (2461, 2492).\n\n**Next Steps**:\n1. Fix the CI red: revert `scripts/size_budget/fa-extension.tsv` to origin/main or reseed it byte-exact with `scripts/size_manifest.py --reseed`; re-run the gh-2030 test locally (`dart test test/ci_2030_extension_size_floor_test.dart` — currently 1 passed, 2 failed)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:95c551c2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: Round-2 finding F2 (CI red from the out-of-scope `fa-extension.tsv` edit) is fixed — the revert to origin/main is verified byte-exact and the gh-2030 gate tests pass 3/3 locally. One new 🚨 BLOCKING: the `CRAP + duplication` gate fails on the PR's own `_executeWebFetch` (15.44 > 12.0); three other CI reds on this head are foreign/infra and documented below.\n\n**Key Issues**:\n1. 🚨 `lib/src/web_search/web_fetch_tool.dart:89` — CRAP ratchet exceeded by `_executeWebFetch` (CRAP 15.44 > 12.00, 14 uncovered hits — run 46524458147); extract the full-capture dispatch into a helper.\n\n**Foreign / infra reds on this head** (evidence, not chased): `Extension size gate` — `sw/agent.js` +10.3% vs main's stale floor (the PR touches no add-in code; the run's own triage lists it as foreign — reseed belongs to the extension ticket); `merge / merge` and `Office add-in suite` — `HTTP 618 jwt:expired` download failures (dmtools skill zip / libsqlite3.so), transient infra hitting unrelated jobs at 22:15–22:18.\n\n**Ranked digest** (frozen lines, carried from round 1 — advisory, no rework needed):\n- `lib/src/web_search/full_capture.dart:489` — relay-packaged `zip_base64` bypasses the harness-side `maxFullCaptureBytes` check; bound it or drop the \"both sides enforce\" wording.\n- `lib/src/web_search/full_capture.dart:522` — captures always get the `.html` extension regardless of the actual content type (a PDF capture lands as `web_capture_*.html`).\n- `changelog/entries/255-web-fetch-full-capture.md:4` — `issue: 255` vs ticket gh-2555; sibling entries carry the full ticket number (2461, 2492).\n\n**Next Steps**:\n1. Extract the `full:`-mode dispatch from `_executeWebFetch` into a private helper (or cover the uncovered full-mode branches) until `CRAP + duplication` goes green; re-run the gate locally (`python3 scripts/check_crap_guards.py` / `crap4dart check --baseline`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-11-30:314e3cb8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-11-30",
+      "updatedAt": "2026-11-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Round-3 finding F3 (CRAP ratchet: `_executeWebFetch` 15.44 > 12.00) is fixed on head `cbdfb751` — the dispatch split is behavior-preserving (verified hunk-by-hunk), the gate measures 9.21 max (same lcov pipeline), and 39/39 web_search + gh-2030 gate tests pass locally, analyzer clean. The extension-size reseed + fixture re-pin is the gate's documented remediation for this PR's `package:archive` feature weight, with the +10% rejection check still armed (passes). No blocking or important findings remain; convergence reached.\n\n**Key Issues** (ranked digest — frozen lines, advisory only, carried from round 1; no rework required):\n- `lib/src/web_search/full_capture.dart:489` — relay-packaged `zip_base64` bypasses the harness-side `maxFullCaptureBytes` check; bound it or drop the \"both sides enforce\" wording.\n- `lib/src/web_search/full_capture.dart:522` — captures always get the `.html` extension regardless of the actual content type (a PDF capture lands as `web_capture_*.html`).\n- `changelog/entries/255-web-fetch-full-capture.md:4` — `issue: 255` vs ticket gh-2555; sibling entries carry the full ticket number (2461, 2492).\n\nCorrection to my round-3 note: the extension-size gate red was this PR's own feature weight (`package:archive` compiles into the dart2js agent, sw/agent.js 2090896 → 2308077 per the re-pinned fixture comment at `test/ci_2030_extension_size_floor_test.dart:39-50`), not foreign drift — the rework's documented reseed is the correct remediation and is verified byte-exact by the gate's own round-trip test.\n\n**Next Steps**:\n1. Merge — the review cycle converges here. The three digest lines can ride a follow-up cleanup ticket (gh-2555-adjacent polish) or be picked up opportunistically in the next web_fetch PR."
+    }
+  ]
+}
