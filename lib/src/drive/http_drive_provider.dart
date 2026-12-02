@@ -185,11 +185,10 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   @override
   Future<void> delete(String id, {String? baseRevision}) async {
     _requireId(id);
-    final request =
-        http.Request('DELETE', _url(_config.paths.delete, segments: {'id': id}))
-          ..bodyBytes = utf8.encode(
-            jsonEncode({'baseRevision': ?baseRevision}),
-          );
+    final request = http.Request(
+      'DELETE',
+      _url(_config.paths.delete, segments: {'id': id}),
+    )..bodyBytes = utf8.encode(jsonEncode({'baseRevision': ?baseRevision}));
     await _sendRequest(request);
   }
 
