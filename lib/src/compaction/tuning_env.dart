@@ -64,11 +64,45 @@ final List<String> faCompactionEnvVars = [
 /// Throws [ConfigException] on a bad value, the ratio+reserve
 /// combination, or an unknown `FA_COMPACTION__*` name.
 CompactionTuning? parseCompactionEnvOverrides(Map<String, String> env) {
-  final setVars = [
-    for (final key in env.keys)
-      if (key.startsWith(_envPrefix) && env[key]!.trim().isNotEmpty) key,
-  ];
+  final setVars = _setEnvVars(env);
   if (setVars.isEmpty) return null;
+  _rejectUnknownEnvVars(setVars);
+  final knobs = _EnvKnobs();
+  for (final key in setVars) {
+    _parseEnvKnob(key, env[key]!.trim(), knobs: knobs);
+  }
+  _rejectTriggerConflict(knobs);
+  return CompactionTuning(
+    softRatio: knobs.softRatio,
+    triggerRatio: knobs.triggerRatio,
+    reserveTokens: knobs.reserveTokens,
+    keepRecentTokens: knobs.keepRecentTokens,
+    handOverMaxTokens: knobs.handOverMaxTokens,
+    handOverHysteresisTurns: knobs.handOverHysteresisTurns,
+  );
+}
+
+/// The mutable knob bag the env loop fills ([CompactionTuning]'s fields
+/// are final; the per-variable dispatch assigns them one at a time).
+class _EnvKnobs {
+  double? softRatio;
+  double? triggerRatio;
+  int? reserveTokens;
+  int? keepRecentTokens;
+  int? handOverMaxTokens;
+  int? handOverHysteresisTurns;
+}
+
+/// The recognized, non-empty `FA_COMPACTION__*` variables in [env] —
+/// the empty string counts as unset (shells export empties liberally).
+List<String> _setEnvVars(Map<String, String> env) => [
+  for (final key in env.keys)
+    if (key.startsWith(_envPrefix) && env[key]!.trim().isNotEmpty) key,
+];
+
+/// The unknown-name boot error: a typo must surface, never silently run
+/// the default policy. Same message the pre-split census threw.
+void _rejectUnknownEnvVars(List<String> setVars) {
   final unknown = [
     for (final key in setVars)
       if (!faCompactionEnvVars.contains(key)) key,
@@ -80,57 +114,39 @@ CompactionTuning? parseCompactionEnvOverrides(Map<String, String> env) {
       '${faCompactionEnvVars.join(', ')}',
     );
   }
-  double? softRatio;
-  double? triggerRatio;
-  int? reserveTokens;
-  int? keepRecentTokens;
-  int? handOverMaxTokens;
-  int? handOverHysteresisTurns;
-  for (final entry in _ratioVars.entries) {
-    final value = env[entry.key];
-    if (value == null || value.trim().isEmpty) continue;
-    final ratio = _parseRatio(value.trim(), envVar: entry.key);
-    if (entry.value == 'softRatio') {
-      softRatio = ratio;
-    } else {
-      triggerRatio = ratio;
-    }
+}
+
+/// Parses ONE recognized variable's value into [knobs]. The strict
+/// parsers (`_parseRatio` / `_parsePositiveInt`) carry the var name so
+/// every error names the offending variable and the accepted range.
+void _parseEnvKnob(String key, String value, {required _EnvKnobs knobs}) {
+  switch (key) {
+    case faCompactionSoftRatioEnvVar:
+      knobs.softRatio = _parseRatio(value, envVar: key);
+    case faCompactionTriggerRatioEnvVar:
+      knobs.triggerRatio = _parseRatio(value, envVar: key);
+    case faCompactionReserveTokensEnvVar:
+      knobs.reserveTokens = _parsePositiveInt(value, envVar: key);
+    case faCompactionKeepRecentTokensEnvVar:
+      knobs.keepRecentTokens = _parsePositiveInt(value, envVar: key);
+    case faCompactionHandOverMaxTokensEnvVar:
+      knobs.handOverMaxTokens = _parsePositiveInt(value, envVar: key);
+    case faCompactionHandOverHysteresisEnvVar:
+      knobs.handOverHysteresisTurns = _parsePositiveInt(value, envVar: key);
   }
-  for (final entry in _tokenVars.entries) {
-    final value = env[entry.key];
-    if (value == null || value.trim().isEmpty) continue;
-    final tokens = _parsePositiveInt(value.trim(), envVar: entry.key);
-    if (entry.value == 'reserveTokens') {
-      reserveTokens = tokens;
-    } else {
-      keepRecentTokens = tokens;
-    }
-  }
-  for (final entry in _handOverVars.entries) {
-    final value = env[entry.key];
-    if (value == null || value.trim().isEmpty) continue;
-    final tokens = _parsePositiveInt(value.trim(), envVar: entry.key);
-    if (entry.value == 'maxTokens') {
-      handOverMaxTokens = tokens;
-    } else {
-      handOverHysteresisTurns = tokens;
-    }
-  }
-  if (triggerRatio != null && reserveTokens != null) {
+}
+
+/// The ratio+reserve exclusivity: `FA_COMPACTION__TRIGGER_RATIO` already
+/// fixes the trigger line, so `FA_COMPACTION__RESERVE_TOKENS` beside it
+/// is a strict error (the yaml section enforces the same rule).
+void _rejectTriggerConflict(_EnvKnobs knobs) {
+  if (knobs.triggerRatio != null && knobs.reserveTokens != null) {
     throw ConfigException(
       '$_envPrefix* env: FA_COMPACTION__TRIGGER_RATIO and '
       'FA_COMPACTION__RESERVE_TOKENS are mutually exclusive — the ratio '
       'already fixes the trigger line; set one of them',
     );
   }
-  return CompactionTuning(
-    softRatio: softRatio,
-    triggerRatio: triggerRatio,
-    reserveTokens: reserveTokens,
-    keepRecentTokens: keepRecentTokens,
-    handOverMaxTokens: handOverMaxTokens,
-    handOverHysteresisTurns: handOverHysteresisTurns,
-  );
 }
 
 /// The boot diagnostics line(s): `NAME=value` for every set variable —

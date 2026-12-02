@@ -1789,6 +1789,78 @@ void main() {
       expect(handOver.display, '4096');
     });
 
+    test('a queue block answers every knob — the six-value read-back '
+        '(the knob lookup is exercised per arm, not just softRatio)', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n'
+        '        triggerRatio: 0.45\n'
+        '        keepRecentTokens: 30000\n'
+        '        handOver:\n'
+        '          maxTokens: 4096\n'
+        '          hysteresisTurns: 5\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {'ZAI_KEY': 'key-one'},
+      );
+      // triggerRatio+reserveTokens are mutually exclusive in ONE block
+      // (CompactionTuning._validateExclusivity), so reserveTokens rides
+      // outside — its knob arm still answers, queue-scoped, with the
+      // default token (a present block owns every knob).
+      final expected = <String, String>{
+        'compaction.softRatio': '0.3',
+        'compaction.triggerRatio': '0.45',
+        'compaction.reserveTokens': 'default',
+        'compaction.keepRecentTokens': '30000',
+        'compaction.handOver.maxTokens': '4096',
+        'compaction.handOver.hysteresisTurns': '5',
+      };
+      for (final entry in expected.entries) {
+        final result = await envService.get(entry.key);
+        expect(result.scope, 'queue', reason: entry.key);
+        expect(result.display, entry.value, reason: entry.key);
+        expect(result.file, 'user ~/.fah/config.yaml', reason: entry.key);
+      }
+    });
+
+    test('a present block owns every knob WHOLESALE — a knob it omits '
+        'prints the queue-scoped default, never a file/env layer', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        // The env channel must LOSE to the block for every knob the block
+        // carries — and stay silent (no fall-through) for one it omits.
+        environment: const {
+          'ZAI_KEY': 'key-one',
+          'FA_COMPACTION__TRIGGER_RATIO': '0.5',
+        },
+      );
+      final set = await envService.get('compaction.triggerRatio');
+      expect(set.scope, 'queue');
+      expect(set.display, 'default');
+      expect(set.file, 'user ~/.fah/config.yaml');
+    });
+
     test('a bad env value is a check ERROR naming the env var', () async {
       final envService = ConfigService(
         env: env,
