@@ -820,14 +820,28 @@ extension AgentCliModelPickers on AgentCli {
           // never learned the real window and the compaction thresholds
           // silently ran against the wrong number.
           final pinned = _rolesPinnedLimits(model);
+          // gh-2584: the queue lane's explicit entry limits pin exactly
+          // like the roles chain's — `_rolesPinnedLimits` consults only
+          // the `roles:` chain, so a FA_PROVIDERS_QUEUE entry with a
+          // `contextWindow`/`maxTokens` had no pin and the endpoint
+          // report silently replaced it (the 700k leg that ran at 200k).
+          final queuePin = _queuePinnedLimits(model);
           if (!pinned.window) {
-            if (modelContextWindows.containsKey(model.id)) {
+            if (queuePin.window) {
+              _applyQueuePinnedContextWindow(model);
+            } else if (modelContextWindows.containsKey(model.id)) {
               _applyDetectedContextWindow(model);
             } else {
               noteUndetectedContextWindow(model);
             }
           }
-          if (!pinned.cap) _applyDetectedMaxTokens(model);
+          if (!pinned.cap) {
+            if (queuePin.cap) {
+              _applyQueuePinnedMaxTokens(model);
+            } else {
+              _applyDetectedMaxTokens(model);
+            }
+          }
         }
       }
     } on Object {
@@ -875,6 +889,89 @@ extension AgentCliModelPickers on AgentCli {
       return (window: ref.contextWindow != null, cap: ref.maxTokens != null);
     }
     return (window: false, cap: false);
+  }
+
+  /// Whether the ACTIVE queue entry pins explicit limits for [model]
+  /// (gh-2584): a FA_PROVIDERS_QUEUE entry with a `contextWindow`/
+  /// `maxTokens` is the same deliberate user override a roles-chain
+  /// entry is — the endpoint-reported values must not displace it.
+  /// Entries riding the catalog defaults report both flags false, so
+  /// detection applies unchanged (AC2). [_rolesPinnedLimits] is the
+  /// roles-chain sibling.
+  ({bool window, bool cap}) _queuePinnedLimits(Model model) {
+    final runtime = config.providersQueueRuntime;
+    if (runtime == null) return (window: false, cap: false);
+    final entry = runtime.entryForModelId(model.id);
+    if (entry == null) return (window: false, cap: false);
+    return (window: entry.contextWindow != null, cap: entry.maxTokens != null);
+  }
+
+  /// Publishes the active queue entry's explicit contextWindow into the
+  /// shared registry (gh-2584 AC5): children spawned after boot resolve
+  /// through [ContextWindowRegistry] (`withRegisteredContextWindow`), so
+  /// the pin must ride at wiring time — before any `/models` refresh
+  /// could run. An entry riding the catalog defaults publishes nothing
+  /// (the carried default stays unverified, exactly like today). Called
+  /// at the queue wiring and again on every failover notice (the NEW
+  /// entry's pin rides the same way). A pin is never displaced by an
+  /// endpoint report: the detection guard ([_queuePinnedLimits]) keeps
+  /// the replacing write away from the pinned model, so this row stays
+  /// the one children see.
+  @internal
+  void publishQueueWindowPin(ProviderQueueRuntime runtime) {
+    final model = agent.state.model;
+    final window = runtime.entryForModelId(model.id)?.contextWindow;
+    if (window == null) return;
+    contextWindowRegistry.publish(
+      model: model,
+      window: window,
+      source: ContextWindowSource.userPin,
+    );
+  }
+
+  /// The endpoint report's verdict on a queue-pinned context window
+  /// (gh-2584): a DIFFERING report logs a divergence note naming both
+  /// numbers and the queue source — the pin stands; an EQUAL report
+  /// publishes as verification into the shared registry exactly like
+  /// the confirming-report path ([_applyDetectedContextWindow]) — the
+  /// provider just verified the window, so the AC6 badge must not keep
+  /// marking it unverified. No report → nothing: the carried value is
+  /// the user's pin, not an unverified default (no
+  /// [noteUndetectedContextWindow] line).
+  void _applyQueuePinnedContextWindow(Model model) {
+    final detected = modelContextWindows[model.id];
+    if (detected == null) return;
+    if (detected != model.contextWindow) {
+      io.writeln(
+        style.dim(
+          'model context window: ${model.contextWindow} (queue entry pin '
+          '— endpoint reported $detected; pin stands)',
+        ),
+      );
+    } else {
+      contextWindowRegistry.publish(
+        model: model,
+        window: detected,
+        source: ContextWindowSource.endpointReport,
+      );
+    }
+  }
+
+  /// The endpoint report's verdict on a queue-pinned max-tokens cap
+  /// (gh-2584, symmetric with [_applyQueuePinnedContextWindow]): a
+  /// DIFFERING report logs the divergence note — the pin stands; an
+  /// equal report is a no-op (there is no cap registry to verify into).
+  void _applyQueuePinnedMaxTokens(Model model) {
+    final detectedCap = modelMaxTokens[model.id];
+    if (detectedCap == null) return;
+    if (detectedCap != model.maxTokens) {
+      io.writeln(
+        style.dim(
+          'model max tokens: ${model.maxTokens} (queue entry pin — '
+          'endpoint reported $detectedCap; pin stands)',
+        ),
+      );
+    }
   }
 
   /// Applies the endpoint-reported context window for [model] (called
