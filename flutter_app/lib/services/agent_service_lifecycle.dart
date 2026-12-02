@@ -7,14 +7,12 @@ import 'dart:convert';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'app_log.dart';
 import 'agent_service_connection_guard.dart';
 
 import 'package:fa/apps/dynamic_messages.dart';
 import 'agent_service.dart';
 import 'agent_service_events.dart';
-
 
 /// Session-lifecycle internals of [AgentService]: the error clearing,
 /// the service teardown behind [AgentService.dispose] (everything but
@@ -89,7 +87,7 @@ extension AgentServiceLifecycle on AgentService {
     trajectoryFeed.reset();
     final sw = Stopwatch()..start();
     final branch = records ?? await session.getBranch();
-    if (gen != loadGeneration || !identical(session, session)) return;
+    if (gen != loadGeneration || !identical(session, this.session)) return;
     // One bulk snapshot (issue #262): the whole backfill is synchronous
     // O(n) work — no intermediate snapshots exist to render, and the old
     // per-append materialization was the O(n²) open stall. With no awaits
