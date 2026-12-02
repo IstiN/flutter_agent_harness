@@ -423,3 +423,4 @@ export 'src/cloud/drive_provider_contract_checks.dart';
 // ── remote drive (gh-2573) ──
 export 'src/drive/drive_config.dart';
 export 'src/drive/drive_provider.dart';
+export 'src/drive/http_drive_provider.dart';
