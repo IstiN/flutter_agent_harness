@@ -366,7 +366,7 @@ export 'agent_cli_tools.dart'
 import 'agent_cli_pickers.dart';
 export 'agent_cli_pickers.dart' show AgentCliPickers;
 export 'agent_cli_wire_serve.dart' show WireServeBoot;
-export 'fa_tui_controller_io.dart'; // FaTuiController io extension members (openPicker et al) used by facade files.
+export 'fa_tui_controller_io_stub.dart' if (dart.library.io) 'fa_tui_controller_io.dart'; // FaTuiController io extension members (openPicker et al) used by facade files; the stub keeps dart_tui/dart:ffi off the web graph.
 
 
 /// The CLI harness: agent + built-in tools + session persistence +
