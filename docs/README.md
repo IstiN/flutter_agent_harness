@@ -17,7 +17,6 @@ docs must be listed in this index (pinned by
 | [docs/agents/golden-tests.md](agents/golden-tests.md) | the golden-test mandate (coverage, fonts, frames, determinism, gates) |
 | [docs/agents/prompts.md](agents/prompts.md) | prompts-outside-Dart policy + codegen scripts |
 | [docs/agents/quality-gates.md](agents/quality-gates.md) | CI layout, gate stages, coverage/CRAP/duplication ratchets, flake quarantine |
-| [docs/agents/partless-transition/README.md](agents/partless-transition/README.md) | part-elimination master plan + issue-ready card specs (issue #2546, crap4dart 0.15→0.32 aggregate loc lens) |
 | [docs/agents/cross-platform-parity.md](agents/cross-platform-parity.md) | CLI/app parity + the 7-host capability matrix |
 | [docs/agents/commits-releases.md](agents/commits-releases.md) | commit identity, tagging, release draft/provenance, store pipelines, lockfiles |
 | [docs/agents/cli.md](agents/cli.md) | `fah`/`fa` CLI machinery, `/settings` hub, provider catalog |
