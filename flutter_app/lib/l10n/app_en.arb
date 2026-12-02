@@ -299,6 +299,47 @@
   "driveStatusPermanentError": "Drive sync error",
   "driveConflictUseRemote": "Use remote",
   "driveConflictKeepLocal": "Keep local",
+  "drivePanelTitle": "Drive",
+  "drivePanelEmpty": "No files yet — upload the first one.",
+  "driveUploadAction": "Upload files",
+  "driveDownloadAction": "Download",
+  "driveDeleteAction": "Delete",
+  "driveOfflineBanner": "Drive is unreachable — showing the local state.",
+  "driveRetryAction": "Retry",
+  "driveUnauthenticatedBanner": "Drive session expired — sign in again.",
+  "driveSignInAction": "Sign in",
+  "driveQuotaLabel": "{used} of {limit} used",
+  "@driveQuotaLabel": {
+    "placeholders": {
+      "used": {},
+      "limit": {}
+    }
+  },
+  "driveQuotaExceededBanner": "Drive quota exceeded — free up space or change the plan.",
+  "driveStateUnsynced": "Unsynced",
+  "driveStateConflict": "Conflict",
+  "driveStateError": "Error",
+  "driveConflictBanner": "Both versions kept — local {localSize}, server revision {remoteRevision}.",
+  "@driveConflictBanner": {
+    "placeholders": {
+      "localSize": {},
+      "remoteRevision": {}
+    }
+  },
+  "driveFolderLabel": "Folder",
+  "driveDownloadSaved": "{name} saved.",
+  "@driveDownloadSaved": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "driveDownloadFailed": "Download failed.",
+  "driveNameInvalid": "Cannot upload {name}: invalid file name.",
+  "@driveNameInvalid": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "filesEmptyFileName": "(empty file name)",
   "filesEmptyFolder": "Empty folder",
   "filesFilesSection": "Files",

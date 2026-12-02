@@ -758,6 +758,15 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
         ),
       ),
       _WideShellSection.apps => _buildAppsArea(),
+      // Drive owns the full center column (the rail-selected slot); the
+      // sidebar keeps the chat list so a session stays one tap away.
+      _WideShellSection.drive => SafeArea(
+        key: const ValueKey('wideDuoDriveSafeArea'),
+        top: false,
+        bottom: false,
+        left: false,
+        child: _buildDriveArea(),
+      ),
       // Settings owns its floating Duo rail just like the standalone route.
       // Insetting here as well would move Back one rail-width to the left.
       _WideShellSection.settings => SafeArea(

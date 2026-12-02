@@ -197,6 +197,54 @@ syncing, synced, conflict, planInactive, quotaExceeded,
 providerReauthRequired and permanentError to Files/Recent surfaces. Stock Files
 has no cloud row or action.
 
+### Remote drive panel (gh-2573)
+
+A first-party drive backend for branded products, independent of the
+gh-2364 engine. A profile opts in with BOTH the `drive` feature flag and a
+parseable `drive:` block; without either, the app ships zero drive UI and
+zero endpoints (stock goldens unchanged).
+
+```json
+{
+  "featureFlags": ["drive"],
+  "drive": {
+    "provider": "http",
+    "baseUrl": "https://drive.host.example",
+    "paths": {
+      "list": "/v1/files?folder={folder}&limit={limit}&offset={offset}",
+      "upload": "/v1/files",
+      "content": "/v1/files/{id}/content",
+      "meta": "/v1/files/{id}",
+      "versions": "/v1/files/{id}/versions",
+      "rename": "/v1/files/{id}/rename",
+      "delete": "/v1/files/{id}",
+      "quota": "/v1/quota"
+    },
+    "fieldNames": {"items": "items", "hasMore": "hasMore"}
+  }
+}
+```
+
+- Upload is a server-relay two-step: `POST {upload}` with
+  `{path, size, sha256, baseRevision?, operationId}` returns `{uploadUrl}`,
+  the app PUTs the bytes there, the server verifies the hash. `operationId`
+  is a client-stable idempotency key — replays never duplicate bytes.
+- Listing is harness-fixed `limit`/`offset` pagination (`items` + `hasMore`).
+- Status mapping: 401/403 → unauthenticated, 402 → quotaExceeded (with
+  used/limit), 409 → conflict (currentRevision), 404 → notFound,
+  413 → tooLarge, 423/`grace_readonly` → graceReadonly, 5xx/network →
+  transient. `fieldNames` overrides the response payload keys when the host
+  backend differs from the defaults.
+- The app panel (`DrivePanel`, mounted from the wide shell's rail) is
+  local-first: staged bytes live on-device, the FIFO outbox replays on
+  reconnect (stable operation ids dedupe), and every row carries a truthful
+  sync chip (unsynced/syncing/synced) — never "saved to cloud" before the
+  commit lands. A 409 keeps BOTH versions until Keep local or Use remote
+  resolves the row. Downloads go through the native save dialog (browser
+  download on web). The session token is the app's existing first-party
+  session (the same one platform/chat calls carry); without it the backend's
+  401 surfaces as a re-auth banner — no silent data loss.
+
 ## Cloud JSONL sessions
 
 `CloudSessionRepo` decorates the existing `SessionRepo`; local create/open/fork/

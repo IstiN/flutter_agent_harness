@@ -1508,6 +1508,120 @@ abstract class AppLocalizations {
   /// **'Keep local'**
   String get driveConflictKeepLocal;
 
+  /// No description provided for @drivePanelTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive'**
+  String get drivePanelTitle;
+
+  /// No description provided for @drivePanelEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No files yet — upload the first one.'**
+  String get drivePanelEmpty;
+
+  /// No description provided for @driveUploadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload files'**
+  String get driveUploadAction;
+
+  /// No description provided for @driveDownloadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get driveDownloadAction;
+
+  /// No description provided for @driveDeleteAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get driveDeleteAction;
+
+  /// No description provided for @driveOfflineBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive is unreachable — showing the local state.'**
+  String get driveOfflineBanner;
+
+  /// No description provided for @driveRetryAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get driveRetryAction;
+
+  /// No description provided for @driveUnauthenticatedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive session expired — sign in again.'**
+  String get driveUnauthenticatedBanner;
+
+  /// No description provided for @driveSignInAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in'**
+  String get driveSignInAction;
+
+  /// No description provided for @driveQuotaLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} of {limit} used'**
+  String driveQuotaLabel(Object used, Object limit);
+
+  /// No description provided for @driveQuotaExceededBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive quota exceeded — free up space or change the plan.'**
+  String get driveQuotaExceededBanner;
+
+  /// No description provided for @driveStateUnsynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsynced'**
+  String get driveStateUnsynced;
+
+  /// No description provided for @driveStateConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'Conflict'**
+  String get driveStateConflict;
+
+  /// No description provided for @driveStateError.
+  ///
+  /// In en, this message translates to:
+  /// **'Error'**
+  String get driveStateError;
+
+  /// No description provided for @driveConflictBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Both versions kept — local {localSize}, server revision {remoteRevision}.'**
+  String driveConflictBanner(Object localSize, Object remoteRevision);
+
+  /// No description provided for @driveFolderLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder'**
+  String get driveFolderLabel;
+
+  /// No description provided for @driveDownloadSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} saved.'**
+  String driveDownloadSaved(Object name);
+
+  /// No description provided for @driveDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Download failed.'**
+  String get driveDownloadFailed;
+
+  /// No description provided for @driveNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot upload {name}: invalid file name.'**
+  String driveNameInvalid(Object name);
+
   /// No description provided for @filesEmptyFileName.
   ///
   /// In en, this message translates to:

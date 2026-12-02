@@ -1,0 +1,148 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+part of 'wide_layout_shell.dart';
+
+/// The drive UI slot (gh-2573): everything the shell mounts when the
+/// product profile enables the drive feature. Stock Fa (no `drive:` block,
+/// no `drive` flag) never reaches any of it — zero drive UI, zero network
+/// calls (AC6).
+extension _WideLayoutShellDrive on _WideLayoutShellState {
+  /// The wide-rail Drive destination — appended only when the product
+  /// enables the feature (hidden entirely otherwise). The narrow dock is
+  /// untouched: the slot is a wide-surface rail row, exactly like the
+  /// gh-2567 product rail slots.
+  List<MessengerRailDestination> _driveRailDestinations(
+    FaProductConfig product,
+  ) {
+    if (!product.driveEnabled) return const [];
+    return [
+      MessengerRailDestination(
+        rowKey: const ValueKey('messengerPrimaryNav-drive'),
+        icon: Icons.folder_shared_outlined,
+        label: context.l10n.drivePanelTitle,
+        selected: _section == _WideShellSection.drive,
+        onTap: (_) => _selectSection(_WideShellSection.drive),
+      ),
+    ];
+  }
+
+  /// Lazy controller construction from the product scope. Returns null for
+  /// products without a usable drive config — the callers hide the slot.
+  DrivePanelController? _ensureDriveController() {
+    if (_driveController != null) return _driveController;
+    final product = ProductConfigScope.of(context);
+    final controller = createDrivePanelController(
+      product,
+      // The app's existing first-party session token (the same one the
+      // platform/chat calls carry — the host-bridge key, memory-only per
+      // issue #2391). Null without a host session → the backend's 401
+      // surfaces as the typed unauthenticated banner, never silent data
+      // loss (AC2).
+      tokenProvider: () async => widget.registry?.keyFor('host'),
+    );
+    if (controller == null) return null;
+    _driveController = controller;
+    unawaited(controller.refresh());
+    return controller;
+  }
+
+  /// The center surface for the Drive section (the file list + quota +
+  /// banners). A disabled product never renders it: the rail row that
+  /// selects the section does not exist.
+  Widget _buildDriveArea() {
+    final controller = _ensureDriveController();
+    if (controller == null) return const SizedBox.shrink();
+    return DrivePanel(
+      key: const ValueKey('drivePanel'),
+      controller: controller,
+      topPadding: 12,
+      onUpload: () => unawaited(_pickDriveUpload()),
+      onDownloaded: (name, bytes) =>
+          _saveDriveDownload(name, bytes).then((_) => true),
+      onSignIn: () => unawaited(_openSettings()),
+    );
+  }
+
+  /// The sidebar body for the Drive section: quota summary + the sync-state
+  /// legend (truthful chips only — never "saved to cloud" before commit).
+  Widget _buildDriveSidebarBody(double topPadding) {
+    final controller = _ensureDriveController();
+    if (controller == null) return const SizedBox.shrink();
+    final colors = FahColors.of(context);
+    return ListView(
+      key: const ValueKey('driveSidebarBody'),
+      padding: EdgeInsets.fromLTRB(12, topPadding + 8, 12, 12),
+      children: [
+        if (controller.quota != null)
+          Text(
+            context.l10n.driveQuotaLabel(
+              _driveFormatSize(controller.quota!.used),
+              _driveFormatSize(controller.quota!.limit),
+            ),
+            style: TextStyle(color: colors.dim, fontSize: 11.5),
+          ),
+        if (controller.offline)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_off_outlined, size: 14, color: colors.dim),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    context.l10n.driveOfflineBanner,
+                    style: TextStyle(color: colors.dim, fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        Text(
+          context.l10n.drivePanelEmpty,
+          style: TextStyle(color: colors.dim, fontSize: 11),
+        ),
+      ],
+    );
+  }
+
+  /// System file picker → local-first staging into the controller outbox.
+  Future<void> _pickDriveUpload() async {
+    final controller = _ensureDriveController();
+    if (controller == null) return;
+    final picker = widget.uploadPicker ?? createUploadPicker();
+    if (picker == null) return;
+    final files = await picker.pick();
+    if (!mounted || files.isEmpty) return;
+    for (final file in files) {
+      // Sanitize to a single root-level drive path; weird names fail fast
+      // via the harness validation instead of a doomed round trip (E1).
+      final safeName = file.name.replaceAll(RegExp(r'[/\\]'), '_');
+      try {
+        controller.stageUpload(DrivePaths.join('/', safeName), file.bytes);
+      } on ArgumentError {
+        if (mounted) {
+          showFahErrorSnack(context, context.l10n.driveNameInvalid(safeName));
+        }
+      }
+    }
+  }
+
+  /// Persist downloaded bytes (native save dialog / browser download) and
+  /// confirm truthfully — the snack only reports what already happened.
+  Future<void> _saveDriveDownload(String name, Uint8List bytes) async {
+    final saved = await saveDriveFile(name, bytes);
+    if (!mounted) return;
+    if (saved) {
+      showFahSnack(context, context.l10n.driveDownloadSaved(name));
+    }
+  }
+}
+
+String _driveFormatSize(int bytes) {
+  if (bytes < 1024) return '$bytes B';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}

@@ -112,6 +112,7 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
     final titles = <_WideShellSection, String>{
       _WideShellSection.activity: context.l10n.wideNavActivity,
       _WideShellSection.apps: context.l10n.appsGridTitle,
+      _WideShellSection.drive: context.l10n.drivePanelTitle,
     };
     // Apps has NO sidebar search (owner call: the launcher's header-reveal
     // search is the single apps search surface; a second field here was
@@ -128,6 +129,7 @@ extension _WideLayoutShellPanels on _WideLayoutShellState {
     final bodyBuilders = <_WideShellSection, Widget Function(double)>{
       _WideShellSection.activity: _buildActivitySidebarBody,
       _WideShellSection.apps: _buildAppsSidebarBody,
+      _WideShellSection.drive: _buildDriveSidebarBody,
     };
     return ChatListPanel(
       controller: _chatController,

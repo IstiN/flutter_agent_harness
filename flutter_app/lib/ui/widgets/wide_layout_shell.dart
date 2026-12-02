@@ -12,6 +12,7 @@ import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/ui/widgets/drive_panel.dart';
 import 'package:fa/network/device_display.dart';
 import 'package:fa/network/network_mode.dart';
 import 'package:fa/network/network_session.dart';
@@ -20,6 +21,13 @@ import 'package:fa/network/device_connector_service.dart';
 import 'package:fa/network/device_dm_session_host.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/drive/drive_file_saver.dart';
+import 'package:fa/services/drive/drive_panel_controller.dart';
+import 'package:fa/services/drive/drive_provider_factory.dart';
+import 'package:fa/services/upload.dart';
+import 'package:fa/services/upload_picker_stub.dart'
+    if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
+    if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/asr_service.dart';
@@ -33,7 +41,6 @@ import 'package:fa/services/session_ui_prefs_store.dart';
 import 'package:fa/services/session_names_store.dart';
 import 'package:fa/services/attached_session_controller.dart';
 import 'package:fa/services/cli_session_presence.dart';
-import 'package:fa/services/upload.dart';
 
 import 'package:fa/ui/activity/activity_surface.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
@@ -80,6 +87,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show
         CwdOverrideEnv,
+        DrivePaths,
         ExecutionEnv,
         FaProductConfig,
         FaProductLogoClickKind,
@@ -102,6 +110,7 @@ part 'wide_layout_shell_presentation.dart';
 part 'wide_layout_shell_chat_area.dart';
 part 'wide_layout_shell_networks.dart';
 part 'wide_layout_shell_narrow.dart';
+part 'wide_layout_shell_drive.dart';
 part 'wide_layout_shell_presentation_surface.dart';
 part 'wide_layout_shell_sidebar.dart';
 part 'wide_layout_shell_session_lifecycle.dart';
@@ -345,7 +354,15 @@ Future<List<DeviceChatSession>> _loadDeviceChatSessions(
   return sessions.values.toList(growable: false);
 }
 
-enum _WideShellSection { chats, local, devices, activity, apps, settings }
+enum _WideShellSection {
+  chats,
+  local,
+  devices,
+  activity,
+  apps,
+  drive,
+  settings,
+}
 
 class _WideLayoutShellState extends State<WideLayoutShell>
     with TickerProviderStateMixin {
@@ -409,6 +426,10 @@ class _WideLayoutShellState extends State<WideLayoutShell>
       TextEditingController();
   late final AppsStore _appsStore;
   MessengerAppPresentation? _appPresentation;
+
+  /// The drive slot's controller (gh-2573) — created lazily from the
+  /// product scope, null (and the whole slot hidden) for stock Fa.
+  DrivePanelController? _driveController;
 
   /// Every launched app stays mounted until its explicit Close action.
   /// Minimizing or opening another app only changes the active presentation;
@@ -892,6 +913,7 @@ class _WideLayoutShellState extends State<WideLayoutShell>
 
   @override
   void dispose() {
+    _driveController?.dispose();
     widget.manager.removeListener(_onManagerChanged);
     widget.networkSessions?.removeListener(_onNetworkSessionsChanged);
     unawaited(_deviceConnector?.release());
@@ -997,6 +1019,7 @@ class _WideLayoutShellState extends State<WideLayoutShell>
               )
             : _buildChatPanel(compact: true),
       _WideShellSection.apps => _buildAppsArea(),
+      _WideShellSection.drive => _buildDriveArea(),
       _WideShellSection.settings => _buildSettingsPanel(),
     };
   }
@@ -1447,7 +1470,9 @@ class _WideLayoutShellState extends State<WideLayoutShell>
           leadingRows: product.hasRail
               ? _productRailRows(context, product, stock)
               : const <Widget>[],
-          destinations: product.hasRail ? const [] : stock,
+          destinations: product.hasRail
+              ? _driveRailDestinations(product)
+              : [...stock, ..._driveRailDestinations(product)],
           settingsLabel: context.l10n.settingsTitle,
           settingsSelected: _section == _WideShellSection.settings,
           onSettingsTap: () => unawaited(_openSettings()),

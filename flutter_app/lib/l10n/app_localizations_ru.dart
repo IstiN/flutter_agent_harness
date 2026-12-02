@@ -795,6 +795,74 @@ class AppLocalizationsRu extends AppLocalizations {
   String get driveConflictKeepLocal => 'Оставить локальную';
 
   @override
+  String get drivePanelTitle => 'Диск';
+
+  @override
+  String get drivePanelEmpty => 'Пока нет файлов — загрузите первый.';
+
+  @override
+  String get driveUploadAction => 'Загрузить файлы';
+
+  @override
+  String get driveDownloadAction => 'Скачать';
+
+  @override
+  String get driveDeleteAction => 'Удалить';
+
+  @override
+  String get driveOfflineBanner =>
+      'Диск недоступен — показано локальное состояние.';
+
+  @override
+  String get driveRetryAction => 'Повторить';
+
+  @override
+  String get driveUnauthenticatedBanner =>
+      'Сессия Диска истекла — войдите снова.';
+
+  @override
+  String get driveSignInAction => 'Войти';
+
+  @override
+  String driveQuotaLabel(Object used, Object limit) {
+    return 'Использовано $used из $limit';
+  }
+
+  @override
+  String get driveQuotaExceededBanner =>
+      'Квота Диска исчерпана — освободите место или смените тариф.';
+
+  @override
+  String get driveStateUnsynced => 'Не синхронизировано';
+
+  @override
+  String get driveStateConflict => 'Конфликт';
+
+  @override
+  String get driveStateError => 'Ошибка';
+
+  @override
+  String driveConflictBanner(Object localSize, Object remoteRevision) {
+    return 'Сохранены обе версии — локальная $localSize, версия сервера $remoteRevision.';
+  }
+
+  @override
+  String get driveFolderLabel => 'Папка';
+
+  @override
+  String driveDownloadSaved(Object name) {
+    return '$name сохранён.';
+  }
+
+  @override
+  String get driveDownloadFailed => 'Не удалось скачать.';
+
+  @override
+  String driveNameInvalid(Object name) {
+    return 'Нельзя загрузить $name: недопустимое имя файла.';
+  }
+
+  @override
   String get filesEmptyFileName => '(пустое имя файла)';
 
   @override

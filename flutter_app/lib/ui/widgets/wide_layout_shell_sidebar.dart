@@ -24,7 +24,9 @@ extension _WideLayoutShellSidebar on _WideLayoutShellState {
                         _networksSurfaceOpen && _networksVisible
                             ? _buildNetworksSidebar()
                             : _buildChatPanel(collapsed: collapsed),
-                      _WideShellSection.activity || _WideShellSection.apps =>
+                      _WideShellSection.activity ||
+                      _WideShellSection.apps ||
+                      _WideShellSection.drive =>
                         _buildChatPanel(collapsed: collapsed),
                       _WideShellSection.devices => _buildDevicesPanel(),
                       _WideShellSection.local => _buildLocalPanel(),
