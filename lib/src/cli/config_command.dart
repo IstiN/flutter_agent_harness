@@ -24,8 +24,13 @@ Future<int> runConfigServiceCommand(
   required CliIO io,
   required ExecutionEnv env,
   required String? homeDir,
+  Map<String, String>? environment,
 }) async {
-  final service = ConfigService(env: env, homeDir: homeDir);
+  final service = ConfigService(
+    env: env,
+    homeDir: homeDir,
+    environment: environment,
+  );
   try {
     switch (cmd.verb) {
       case 'check':
@@ -67,6 +72,20 @@ Future<int> _get(ConfigService service, CliIO io, String key) async {
   if (!result.found) {
     io.writeln('not set: $key');
     return 1;
+  }
+  // gh-2582 review r2 (the machine contract): the compaction knob path
+  // splits channels — stdout (`write`) carries the bare effective value
+  // in every layer, stderr (`writeln`) names the winning layer. In
+  // headless mode `TerminalCliIO` routes write→stdout / writeln→stderr,
+  // so a value parser pipes stdout untouched and the provenance rides
+  // the diagnostic channel. Other keys keep the legacy single line.
+  if (key == 'compaction' || key.startsWith('compaction.')) {
+    io.write('${result.display ?? ''}\n');
+    final channel = result.file == null
+        ? result.scope!
+        : '${result.scope} (${result.file})';
+    io.writeln('— source: $channel');
+    return 0;
   }
   io.writeln(result.display ?? '');
   return 0;
