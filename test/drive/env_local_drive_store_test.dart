@@ -194,7 +194,6 @@ void main() {
   /// FormatException. The doc promise is "the panel must boot", so these
   /// read back as empty too (malformed entries dropped), never throw.
   test('wrong-shape tree files read back as empty, never throw', () async {
-    final store = EnvLocalDriveStore(env: env);
     String key(String raw) =>
         base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
     final treePath = 'drive/tree/${key('prov')}.json';
