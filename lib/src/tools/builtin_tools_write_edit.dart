@@ -1,5 +1,21 @@
-/// The mutating file tools and their shared guard: the per-path mutation lock [_PathMutationLock] (issue #1083), the `write` tool ([writeFileTool]), and the `edit` tool ([editFileTool]) with its exact-match and hashline execution paths. Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// The mutating file tools and their shared guard: the per-path mutation lock [_PathMutationLock] (issue #1083), the `write` tool ([writeFileTool]), and the `edit` tool ([editFileTool]) with its exact-match and hashline execution paths. Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../approval/approval.dart';
+import '../cancel_token.dart';
+import '../env/execution_env.dart';
+import '../hashline/hashline.dart';
+import '../prompts/prompts.g.dart';
+import '../types.dart';
+
+import 'builtin_tools_truncate.dart';
+import 'misuse_policy.dart';
 
 // ---------------------------------------------------------------------------
 // per-path mutation lock (issue #1083)
@@ -133,7 +149,7 @@ AgentTool writeFileTool(ExecutionEnv env) {
         final written = await env.writeFile(path, content);
         if (written.isErr) throw StateError('${written.errorOrNull}');
         return ToolExecutionResult.text(
-          'Successfully wrote ${_byteLength(content)} bytes to $path',
+          'Successfully wrote ${byteLength(content)} bytes to $path',
         );
       });
     },
@@ -241,7 +257,7 @@ AgentTool editFileTool(ExecutionEnv env, {HashlineSnapshotStore? snapshots}) {
             cancelToken?.throwIfCancelled();
             return _executeHashlineEdit(env, store, path, parsed, cancelToken);
           });
-          return _withNotice(result, notice);
+          return withNotice(result, notice);
         case EditRunExactMatch(
           :final path,
           :final oldText,
@@ -265,7 +281,7 @@ AgentTool editFileTool(ExecutionEnv env, {HashlineSnapshotStore? snapshots}) {
               );
             },
           );
-          return _withNotice(result, notice);
+          return withNotice(result, notice);
       }
     },
   );
@@ -273,7 +289,10 @@ AgentTool editFileTool(ExecutionEnv env, {HashlineSnapshotStore? snapshots}) {
 
 /// Appends a coercion [notice] to a successful [result]'s text (issue #862):
 /// the model must see what was ignored so the next call carries one mode.
-ToolExecutionResult _withNotice(ToolExecutionResult result, String? notice) {
+///
+/// Internal: shared across the builtin_tools facade files.
+@internal
+ToolExecutionResult withNotice(ToolExecutionResult result, String? notice) {
   if (notice == null) return result;
   return ToolExecutionResult(
     content: [
@@ -319,8 +338,8 @@ Future<ToolExecutionResult> _executeExactMatchEdit(
   if (written.isErr) throw StateError('${written.errorOrNull}');
 
   return ToolExecutionResult.text(
-    'Edited $path: replaced ${_byteLength(oldText)} bytes with '
-    '${_byteLength(newText)} bytes.',
+    'Edited $path: replaced ${byteLength(oldText)} bytes with '
+    '${byteLength(newText)} bytes.',
   );
 }
 

@@ -1,23 +1,36 @@
 /// The stuck-call supervision runner (gh-1054): liveness heartbeats,
 /// the cancel/retry/background-convert stage machine, and the escalation.
 /// Split out of `agent_loop.dart` to keep it under the repo's
-/// 2800-line size gate. Same library (a `part of`), so the helpers keep
-/// their access to the loop's private members.
-part of 'agent_loop.dart';
+/// 2800-line size gate (a facade library importing the loop core).
+library;
 
+import 'package:meta/meta.dart';
+import 'dart:async';
+
+import '../cancel_token.dart';
+import '../types.dart';
+import 'stuck_tool.dart';
+import 'foreground_call_budget.dart';
+import 'agent_loop.dart';
+import 'agent_loop_foreground_budget.dart';
+
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// The supervised execution runner: invoke the tool executor for the call
 /// under the given cancel token; the optional observer sees every partial
 /// result (for the heartbeat's captured-output size and the escalation's
 /// partial-output pointer) while the loop's own update emitter stays wired.
-typedef _SupervisedRun =
+typedef SupervisedRun =
     Future<ToolExecutionResult> Function(
       CancelToken? token, [
       void Function(ToolExecutionResult partialResult)? observe,
     ]);
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// One supervised execution attempt's outcome.
-final class _SupervisedAttempt {
-  _SupervisedAttempt.completed(this.result, {required this.afterStuck})
+final class SupervisedAttempt {
+  SupervisedAttempt.completed(this.result, {required this.afterStuck})
     : error = null,
       hung = false,
       cancelledBySupervisor = false,
@@ -25,7 +38,7 @@ final class _SupervisedAttempt {
       outputBytes = 0,
       partialText = '';
 
-  _SupervisedAttempt.failed(
+  SupervisedAttempt.failed(
     this.error, {
     required this.cancelledBySupervisor,
     this.elapsed = Duration.zero,
@@ -35,7 +48,7 @@ final class _SupervisedAttempt {
        hung = false,
        afterStuck = false;
 
-  _SupervisedAttempt.hung(this.elapsed, this.outputBytes, this.partialText)
+  SupervisedAttempt.hung(this.elapsed, this.outputBytes, this.partialText)
     : result = null,
       error = null,
       hung = true,
@@ -88,7 +101,9 @@ final _interceptorNoticeLine = RegExp(
   r'^\[bash interceptor rewrote [^\n]*\]\n',
 );
 
-bool _isBackgroundHandback(ToolExecutionResult result) {
+/// Internal: shared across the agent_loop facade files.
+@internal
+bool isBackgroundHandback(ToolExecutionResult result) {
   if (_resultOutputSize(result) <= 0) return false;
   final text = _resultPartialText(
     result,
@@ -129,16 +144,20 @@ String _resultPartialText(ToolExecutionResult result, {int max = 300}) {
   return '…${text.substring(text.length - max)}';
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// Human elapsed for marked results (`4m05s`).
-String _formatElapsed(Duration duration) {
+String formatElapsed(Duration duration) {
   final minutes = duration.inMinutes;
   final seconds = duration.inSeconds % 60;
   if (minutes == 0) return '${duration.inMilliseconds / 1000}s';
   return '${minutes}m${seconds.toString().padLeft(2, '0')}s';
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// Prepends the stuck-call marks to a result's first text block.
-ToolExecutionResult _prefixMarks(
+ToolExecutionResult prefixMarks(
   List<String> marks,
   ToolExecutionResult result,
 ) {
@@ -199,7 +218,7 @@ StuckFollowUpAction _stageForAttempt(int attempt) => attempt == 1
 /// window) is still just the marked retry (gh-1054 review).
 String? _completedStuckMark({
   required int attempt,
-  required _SupervisedAttempt outcome,
+  required SupervisedAttempt outcome,
   required ToolCall toolCall,
   required Duration? threshold,
 }) {
@@ -207,13 +226,13 @@ String? _completedStuckMark({
   // Only a stuck retry gets here, and the stuck threshold is never null
   // when the stage machine is armed.
   final stuckThreshold = threshold!;
-  if (outcome.afterStuck && _isBackgroundHandback(outcome.result!)) {
+  if (outcome.afterStuck && isBackgroundHandback(outcome.result!)) {
     return '[stuck-call] the retry of ${toolCall.name} also exceeded '
-        '${_formatElapsed(stuckThreshold)} and was converted to a background '
+        '${formatElapsed(stuckThreshold)} and was converted to a background '
         'job (the process was NOT killed); the turn continues.';
   }
   return '[stuck-call] ${toolCall.name} was cancelled after '
-      '${_formatElapsed(stuckThreshold)} with no completion and retried '
+      '${formatElapsed(stuckThreshold)} with no completion and retried '
       'once (this result is the marked retry).';
 }
 
@@ -225,7 +244,7 @@ Future<Never> _escalateStuckCall({
   required AgentEventSink emit,
   required ToolCall toolCall,
   required Duration totalElapsed,
-  required _SupervisedAttempt outcome,
+  required SupervisedAttempt outcome,
   required int lastOutputBytes,
   required String lastPartialText,
 }) async {
@@ -245,7 +264,7 @@ Future<Never> _escalateStuckCall({
       action: StuckFollowUpAction.escalate,
       detail:
           '${toolCall.name} could not be recovered after '
-          '${_formatElapsed(totalElapsed)} '
+          '${formatElapsed(totalElapsed)} '
           '(cancel + retry + background conversion all failed).'
           '$cause$partialPointer',
       timestamp: DateTime.now(),
@@ -253,7 +272,7 @@ Future<Never> _escalateStuckCall({
   );
   throw StateError(
     '[stuck-call escalation] ${toolCall.name} could not be recovered '
-    'after ${_formatElapsed(totalElapsed)} (cancel + retry + '
+    'after ${formatElapsed(totalElapsed)} (cancel + retry + '
     'background conversion all failed).'
     '$cause$partialPointer',
   );
@@ -269,7 +288,7 @@ Future<Never> _escalateStuckCall({
 Future<void> _advanceStuckStage({
   required StuckFollowUpAction stage,
   required ToolCall toolCall,
-  required _SupervisedAttempt outcome,
+  required SupervisedAttempt outcome,
   required Duration totalElapsed,
   required AgentEventSink emit,
   required List<String> marks,
@@ -285,14 +304,14 @@ Future<void> _advanceStuckStage({
           action: StuckFollowUpAction.cancelRetry,
           detail:
               '${toolCall.name} was cancelled after '
-              '${_formatElapsed(outcome.elapsed)} with no completion and '
+              '${formatElapsed(outcome.elapsed)} with no completion and '
               'is being retried once',
           timestamp: DateTime.now(),
         ),
       );
       marks.add(
         '[stuck-call] ${toolCall.name} was cancelled after '
-        '${_formatElapsed(outcome.elapsed)} with no completion and is '
+        '${formatElapsed(outcome.elapsed)} with no completion and is '
         'being retried once.',
       );
     case StuckFollowUpAction.backgroundConvert:
@@ -321,20 +340,20 @@ Future<void> _advanceStuckStage({
 /// (gh-1054 review round 2).
 bool _recordsBackgroundConvert({
   required StuckFollowUpAction stage,
-  required _SupervisedAttempt outcome,
+  required SupervisedAttempt outcome,
 }) {
   if (stage != StuckFollowUpAction.backgroundConvert) return false;
   if (outcome.hung) return true;
   return outcome.afterStuck &&
       outcome.result != null &&
-      _isBackgroundHandback(outcome.result!);
+      isBackgroundHandback(outcome.result!);
 }
 
 /// The deferred background-convert initiation record — emitted only once
 /// the stage actually advances (see [_recordsBackgroundConvert]).
 ToolCallStuckEvent _backgroundConvertRecord({
   required ToolCall toolCall,
-  required _SupervisedAttempt outcome,
+  required SupervisedAttempt outcome,
   required Duration? threshold,
 }) {
   // Only the stuck stage machine converts, so the threshold is never null
@@ -346,15 +365,17 @@ ToolCallStuckEvent _backgroundConvertRecord({
     elapsed: outcome.elapsed,
     action: StuckFollowUpAction.backgroundConvert,
     detail:
-        '${toolCall.name} exceeded ${_formatElapsed(threshold!)}; '
+        '${toolCall.name} exceeded ${formatElapsed(threshold!)}; '
         'moving the retry to a background job',
     timestamp: DateTime.now(),
   );
 }
 
-Future<ToolExecutionResult> _superviseToolExecution({
+/// Internal: shared across the agent_loop facade files.
+@internal
+Future<ToolExecutionResult> superviseToolExecution({
   required ToolCall toolCall,
-  required _SupervisedRun run,
+  required SupervisedRun run,
   required CancelToken? runToken,
   required StuckToolConfig? stuck,
   required AgentEventSink emit,
@@ -403,7 +424,7 @@ Future<ToolExecutionResult> _superviseToolExecution({
       // The budget escalated: it preempts the stuck stage machine — no
       // stuck retry may restart a call the ladder has already acted on.
       if (_budgetPreempts(budgetClock)) {
-        return await _finalizeBudgetEscalation(
+        return await finalizeBudgetEscalation(
           // _budgetPreempts guarantees the clock exists (ladderFired only
           // lives on an armed clock).
           clock: budgetClock!,
@@ -424,7 +445,7 @@ Future<ToolExecutionResult> _superviseToolExecution({
         emit: emit,
         marks: marks,
       );
-      if (settled != null) return _prefixMarks(marks, settled);
+      if (settled != null) return prefixMarks(marks, settled);
 
       if (_recordsBackgroundConvert(stage: stage, outcome: outcome)) {
         // The stage actually advanced (the attempt was abandoned): the
@@ -464,7 +485,7 @@ Future<ToolExecutionResult> _superviseToolExecution({
 /// controls registration, and the E3 disarm link (esc wins — the run's
 /// death disarms the ladder so an outstanding offer can never auto-convert
 /// after the abort). Null when the budget is off.
-_BudgetClock? _armCallBudget({
+BudgetClock? _armCallBudget({
   required ToolCall toolCall,
   required ForegroundCallBudgetConfig? budget,
   required ForegroundCallBudgetControls? controls,
@@ -472,16 +493,16 @@ _BudgetClock? _armCallBudget({
   required CancelToken? runToken,
 }) {
   if (budget == null) return null;
-  final clock = _BudgetClock(
+  final clock = BudgetClock(
     toolCall: toolCall,
     budget: budget,
     pendingSteeringCount: pendingSteeringCount,
   );
-  _armBudgetTimers(clock);
+  armBudgetTimers(clock);
   controls?.attach(
     toolCallId: toolCall.id,
-    requestOffer: () => _requestBudgetOffer(clock),
-    acceptOffer: () => _acceptBudgetOffer(clock),
+    requestOffer: () => requestBudgetOffer(clock),
+    acceptOffer: () => acceptBudgetOffer(clock),
   );
   if (runToken != null) {
     unawaited(runToken.onCancel.then((_) => clock.disarm()));
@@ -499,7 +520,7 @@ void _requireRunAlive(CancelToken? runToken) {
 
 /// Whether the budget ladder already acted on this call and therefore
 /// owns the attempt's outcome (the stuck stage machine must not retry).
-bool _budgetPreempts(_BudgetClock? budgetClock) =>
+bool _budgetPreempts(BudgetClock? budgetClock) =>
     budgetClock != null && budgetClock.ladderFired;
 
 /// Settles a non-preempted attempt: an error that is NOT the supervisor's
@@ -509,7 +530,7 @@ bool _budgetPreempts(_BudgetClock? budgetClock) =>
 /// a hang — the caller advances the stuck stage.
 Future<ToolExecutionResult?> _settleHealthyOrThrow({
   required StuckFollowUpAction stage,
-  required _SupervisedAttempt outcome,
+  required SupervisedAttempt outcome,
   required StuckToolConfig? stuck,
   required int attempt,
   required Duration? threshold,
@@ -550,15 +571,17 @@ Future<ToolExecutionResult?> _settleHealthyOrThrow({
   return outcome.result;
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// One supervised attempt: run the executor under per-call cancel/yield
-/// tokens with the heartbeat + stuck timers. See [_superviseToolExecution].
+/// tokens with the heartbeat + stuck timers. See [superviseToolExecution].
 /// Mutable state one supervised attempt tracks across its timers and its
 /// final classification (gh-1054). Grouped into one object so the stuck
 /// timer's callback can be a top-level function under the CRAP ratchet
 /// (12.0) instead of a closure whose branches fold into
 /// [_supervisedAttempt].
-final class _AttemptClock {
-  _AttemptClock() : stopwatch = Stopwatch()..start();
+final class AttemptClock {
+  AttemptClock() : stopwatch = Stopwatch()..start();
 
   final Stopwatch stopwatch;
 
@@ -593,11 +616,11 @@ final class _AttemptClock {
 /// mode's record (advisory notice, or the background-convert initiation
 /// record), then act — cancel+retry, or yield the retry into a background
 /// job — and open the cancel grace window. The cancel_retry record waits
-/// until the stage actually advances (in [_superviseToolExecution]) so a
+/// until the stage actually advances (in [superviseToolExecution]) so a
 /// call that completes during the grace never leaves a "cancelling and
 /// retrying once" record behind (gh-1054 review).
 void _fireStuckThreshold({
-  required _AttemptClock clock,
+  required AttemptClock clock,
   required ToolCall toolCall,
   required StuckToolConfig stuck,
   required StuckFollowUpAction stageIfHung,
@@ -617,7 +640,7 @@ void _fireStuckThreshold({
         action: StuckFollowUpAction.advisory,
         detail:
             '${toolCall.name} has been running for '
-            '${_formatElapsed(clock.stopwatch.elapsed)} (no action taken in '
+            '${formatElapsed(clock.stopwatch.elapsed)} (no action taken in '
             'advisory mode)',
         timestamp: DateTime.now(),
       ),
@@ -660,10 +683,10 @@ void _fireStuckThreshold({
 /// between attempts cancels stale tokens harmlessly). No-op when the
 /// budget is off.
 void _registerBudgetAttempt(
-  _BudgetClock? budgetClock,
+  BudgetClock? budgetClock,
   CancelTokenSource callSource,
   CancelTokenSource yieldSource,
-  _AttemptClock clock,
+  AttemptClock clock,
 ) {
   if (budgetClock == null) return;
   budgetClock
@@ -678,8 +701,8 @@ void _registerBudgetAttempt(
 /// its rung conditions (no output) and its abort capture. Skipped once the
 /// attempt is over.
 void _observeAttemptOutput(
-  _AttemptClock clock,
-  _BudgetClock? budgetClock,
+  AttemptClock clock,
+  BudgetClock? budgetClock,
   ToolExecutionResult partial,
 ) {
   if (!clock.alive) return;
@@ -696,7 +719,7 @@ void _observeAttemptOutput(
 /// follow-up and the liveness heartbeat. Neither exists when the stage
 /// machine is not armed (issue #1786: the budget-only path).
 void _armStuckAttemptTimers({
-  required _AttemptClock clock,
+  required AttemptClock clock,
   required ToolCall toolCall,
   required StuckToolConfig? stuck,
   required Duration? threshold,
@@ -741,9 +764,9 @@ void _armStuckAttemptTimers({
   }
 }
 
-Future<_SupervisedAttempt> _supervisedAttempt({
+Future<SupervisedAttempt> _supervisedAttempt({
   required ToolCall toolCall,
-  required _SupervisedRun run,
+  required SupervisedRun run,
   required CancelToken? runToken,
   required StuckToolConfig? stuck,
   required AgentEventSink emit,
@@ -751,7 +774,7 @@ Future<_SupervisedAttempt> _supervisedAttempt({
   required Duration? threshold,
   required Duration? heartbeatStart,
   required StuckFollowUpAction stageIfHung,
-  _BudgetClock? budgetClock,
+  BudgetClock? budgetClock,
 }) async {
   final callSource = CancelTokenSource();
   final yieldSource = CancelTokenSource();
@@ -769,7 +792,7 @@ Future<_SupervisedAttempt> _supervisedAttempt({
     );
   }
 
-  final clock = _AttemptClock();
+  final clock = AttemptClock();
   // The budget ladder acts on THIS attempt's tokens and grace gate while it
   // is the current one (a fire between attempts cancels stale tokens
   // harmlessly), and reads the observed output for its rung conditions.
@@ -847,7 +870,7 @@ Future<_SupervisedAttempt> _supervisedAttempt({
   clock.disarm();
   await chain;
   if (completedError != null) {
-    return _SupervisedAttempt.failed(
+    return SupervisedAttempt.failed(
       completedError!,
       // Only a supervisor that actually issued a cancel reclassifies the
       // error as that cancel's consequence. An advisory-mode error (or any
@@ -860,12 +883,12 @@ Future<_SupervisedAttempt> _supervisedAttempt({
     );
   }
   if (completedResult != null) {
-    return _SupervisedAttempt.completed(
+    return SupervisedAttempt.completed(
       completedResult!,
       afterStuck: clock.stuckFired,
     );
   }
-  return _SupervisedAttempt.hung(
+  return SupervisedAttempt.hung(
     clock.stopwatch.elapsed,
     clock.outputBytes,
     clock.partialText,

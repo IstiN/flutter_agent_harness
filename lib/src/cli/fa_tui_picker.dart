@@ -2,18 +2,29 @@
 // select/filter (backspace/enter/tab/type-to-filter), accept, and the
 // shared accept flow used by both the keyboard and the mouse (issue #278).
 //
-// Lives in a part file to keep fa_tui.dart under the line gate (same
+// Standalone library split out to keep fa_tui.dart under the line gate (same
 // pattern as fa_tui_rows.dart / fa_tui_mouse.dart); the picker state
 // (menuItems, pickerId, modelFilter, ...) is declared on [FaTuiModel]
 // itself — extensions cannot add fields.
-part of 'fa_tui.dart';
 
-extension _TuiPickerKeys on FaTuiModel {
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'tui_repl.dart' show MenuItem;
+
+
+import 'fa_tui.dart';
+
+
+/// Internal: shared across the fa_tui facade files.
+extension TuiPickerKeys on FaTuiModel {
   /// Picker mode: arrows navigate, enter/tab select, esc closes. Every
   /// picker has a type-to-filter input — the models picker rebuilds through
   /// the host callback, generic pickers (sessions, settings, agents, ...)
   /// filter their static item list locally.
-  UiUpdate _handlePickerKey(KeyMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handlePickerKey(KeyMsg msg) {
     return _handlePickerNavKey(msg) ?? _handlePickerSelectKey(msg);
   }
 
@@ -153,7 +164,7 @@ extension _TuiPickerKeys on FaTuiModel {
         // mid-reveal accepts the last VISIBLE row instead of throwing
         // RangeError. Production opens are atomic, where the clamp is a
         // no-op.
-        return _acceptPickerAt(menuSelected.clamp(0, menuItems.length - 1));
+        return acceptPickerAt(menuSelected.clamp(0, menuItems.length - 1));
       default:
         return null;
     }
@@ -163,7 +174,9 @@ extension _TuiPickerKeys on FaTuiModel {
   /// keyboard (enter/tab on [menuSelected]) and the mouse (a menuRow hit
   /// region, issue #278). Closes the picker and resolves the selection
   /// through the host ([FaTuiCallbacks.onPickerSelected] for pickers).
-  UiUpdate _acceptPickerAt(int index) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate acceptPickerAt(int index) {
     final pickerId = this.pickerId;
     final isModelsPicker = pickerId == 'models';
     final item = menuItems[index];
@@ -194,7 +207,7 @@ extension _TuiPickerKeys on FaTuiModel {
   /// rebuilds the item list (host callback for the models picker, a local
   /// [menuAllItems] filter for generic pickers).
   UiUpdate _pickerTypeFilter(KeyMsg msg) {
-    if (FaTuiModel._isCommandKeystroke(msg.key)) return (this, null);
+    if (FaTuiModel.isCommandKeystroke(msg.key)) return (this, null);
     final text = msg.keyEvent.text;
     if (text.isNotEmpty && text.length == 1) {
       if (text == ' ' && modelFilter.isEmpty) return (this, null);

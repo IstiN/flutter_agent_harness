@@ -1539,18 +1539,6 @@
     },
     {
       "gate": "similarity",
-      "file": "flutter_app/test/provider_registry_test.dart",
-      "line": null,
-      "message": "similar to packages/fa_ui/test/provider_registry_test.dart \u2014 near-duplicate content (jaccard 0.62, containment 1.00); reuse the shared source, generate one of them, or delete the stale copy"
-    },
-    {
-      "gate": "similarity",
-      "file": "packages/fa_ui/test/provider_registry_test.dart",
-      "line": null,
-      "message": "similar to flutter_app/test/provider_registry_test.dart \u2014 near-duplicate content (jaccard 0.62, containment 1.00); reuse the shared source, generate one of them, or delete the stale copy"
-    },
-    {
-      "gate": "similarity",
       "file": "flutter_app/test/transformers_js_cache_section_test.dart",
       "line": null,
       "message": "similar to flutter_app/test/webllm_cache_section_test.dart \u2014 near-duplicate content (jaccard 0.53, containment 0.70); reuse the shared source, generate one of them, or delete the stale copy"
@@ -1560,6 +1548,18 @@
       "file": "flutter_app/test/webllm_cache_section_test.dart",
       "line": null,
       "message": "similar to flutter_app/test/transformers_js_cache_section_test.dart \u2014 near-duplicate content (jaccard 0.53, containment 0.70); reuse the shared source, generate one of them, or delete the stale copy"
+    },
+    {
+      "gate": "similarity",
+      "file": "test/ci_2462_app_loc_ceiling_guard_test.dart",
+      "line": null,
+      "message": "similar to test/ci_2472_core_loc_ceiling_guard_test.dart \u2014 near-duplicate content (jaccard 0.24, containment 0.94); reuse the shared source, generate one of them, or delete the stale copy"
+    },
+    {
+      "gate": "similarity",
+      "file": "test/ci_2472_core_loc_ceiling_guard_test.dart",
+      "line": null,
+      "message": "similar to test/ci_2462_app_loc_ceiling_guard_test.dart \u2014 near-duplicate content (jaccard 0.24, containment 0.94); reuse the shared source, generate one of them, or delete the stale copy"
     },
     {
       "gate": "similarity",
@@ -1584,18 +1584,6 @@
       "file": "test/integration/provider_openrouter_test.dart",
       "line": null,
       "message": "similar to test/integration/provider_ollama_test.dart \u2014 near-duplicate content (jaccard 0.57, containment 0.73); reuse the shared source, generate one of them, or delete the stale copy"
-    },
-    {
-      "gate": "similarity",
-      "file": "test/ci_2462_app_loc_ceiling_guard_test.dart",
-      "line": null,
-      "message": "similar to test/ci_2472_core_loc_ceiling_guard_test.dart \u2014 near-duplicate content (jaccard 0.24, containment 0.94); reuse the shared source, generate one of them, or delete the stale copy"
-    },
-    {
-      "gate": "similarity",
-      "file": "test/ci_2472_core_loc_ceiling_guard_test.dart",
-      "line": null,
-      "message": "similar to test/ci_2462_app_loc_ceiling_guard_test.dart \u2014 near-duplicate content (jaccard 0.24, containment 0.94); reuse the shared source, generate one of them, or delete the stale copy"
     }
   ]
 }

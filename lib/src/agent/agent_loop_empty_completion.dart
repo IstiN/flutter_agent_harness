@@ -24,7 +24,16 @@
 /// outcome, the nudge is the new signal that breaks the symmetry. The
 /// classifier treats the exact nudge message as transparent, so the turn's
 /// partial-content window survives a nudged retry.
-part of 'agent_loop.dart';
+library;
+
+import 'dart:async';
+
+import '../cancel_token.dart';
+import '../context.dart';
+import '../types.dart';
+import 'empty_completion.dart';
+import 'agent_loop.dart';
+import 'agent_loop_steering_yield.dart';
 
 /// See the library doc above.
 Future<(AssistantMessage, Context)> retryEmptyCompletion(
@@ -42,7 +51,7 @@ Future<(AssistantMessage, Context)> retryEmptyCompletion(
   var hiccup = 0;
   var current = message;
   var out = context;
-  var cancelled = _isCancelRequested(cancelToken);
+  var cancelled = isCancelRequested(cancelToken);
   while (!cancelled) {
     final verdict = classifyEmptyCompletion(out.messages, current);
     // Healthy completions and aborted/errored streams keep their own paths.
@@ -61,10 +70,10 @@ Future<(AssistantMessage, Context)> retryEmptyCompletion(
       // success. An abort that raced the classification wins instead (E5):
       // the exhaustion error is never printed over an aborted run.
       if (hiccup >= config.emptyHiccupRetries) {
-        current = await _finishWithoutStream(
+        current = await finishWithoutStream(
           out,
           emit,
-          _terminalMessage(
+          terminalMessage(
             config.model,
             StopReason.error,
             emptyHiccupExhaustedError(
@@ -85,7 +94,7 @@ Future<(AssistantMessage, Context)> retryEmptyCompletion(
         // E7: race the sleep against the token — a cancel landing during
         // the backoff wakes immediately instead of stalling for up to
         // [AgentLoopConfig.emptyHiccupMaxBackoff]. The next
-        // `_streamAssistantResponse` short-circuits into `_abortedTurn`.
+        // `streamAssistantResponse` short-circuits into `abortedTurn`.
         await Future.any<void>([
           Future<void>.delayed(delay),
           if (cancelToken != null) cancelToken.onCancel,
@@ -107,7 +116,7 @@ Future<(AssistantMessage, Context)> retryEmptyCompletion(
       await emit(MessageEndEvent(nudge));
       out.messages.add(nudge);
     }
-    (current, out) = await _streamAssistantResponse(
+    (current, out) = await streamAssistantResponse(
       out,
       config,
       emit,
@@ -117,7 +126,7 @@ Future<(AssistantMessage, Context)> retryEmptyCompletion(
       drainSteering: drainSteering,
       cancelTokenSource: cancelTokenSource,
     );
-    cancelled = _isCancelRequested(cancelToken);
+    cancelled = isCancelRequested(cancelToken);
   }
   // E5: the abort landed with (or after) the last empty completion, before
   // the classification — the abort wins over ANY empty shape (a clean
@@ -125,13 +134,13 @@ Future<(AssistantMessage, Context)> retryEmptyCompletion(
   // truncation-flagged empty that settles as the run final leaves headless
   // at exit 0 on an aborted run. Settle the explicit aborted terminal
   // instead — never the hiccup error, never a silent empty success. An
-  // already-aborted terminal (the `_streamAssistantResponse` short-circuit)
+  // already-aborted terminal (the `streamAssistantResponse` short-circuit)
   // is left as-is: converting it again would duplicate the emission.
   if (_needsAbortedTerminal(cancelled, current)) {
-    current = await _finishWithoutStream(
+    current = await finishWithoutStream(
       out,
       emit,
-      _terminalMessage(config.model, StopReason.aborted, 'Operation aborted'),
+      terminalMessage(config.model, StopReason.aborted, 'Operation aborted'),
     );
   }
   return (current, out);

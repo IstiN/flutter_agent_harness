@@ -2015,7 +2015,10 @@ jobs:
           # behaviour (severity: error, old excludes dropped).
           # gh-1738: >=0.15.0 — the similarity gate (file-level
           # near-duplicates over md+dart), wired into crap4dart.yaml.
-          dart pub global activate crap4dart ">=0.15.0 <0.16.0"
+          # #2546: >=0.32.0 — the aggregate loc lens (is_aggregate_parts)
+          # + 16 releases of new gates; the part-elimination transition
+          # tracks docs/agents/partless-transition/README.md.
+          dart pub global activate crap4dart ">=0.32.0 <0.33.0"
 
       - name: CRAP ratchet (threshold pinned in crap4dart.yaml)
         if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
@@ -2834,9 +2837,11 @@ jobs:
           # flipped configs rely on.
           # gh-1738: >=0.15.0 — same bounded pin as the core job; the
           # root config's similarity gate runs under this version.
+          # #2546: >=0.32.0 — same bounded pin as the core job; the
+          # aggregate loc lens rides the same version everywhere.
           # coverage.run_tests: false in both configs — the merged shard
           # lcov above is the source; never re-run the suite here.
-          dart pub global activate crap4dart ">=0.15.0 <0.16.0"
+          dart pub global activate crap4dart ">=0.32.0 <0.33.0"
           cd flutter_app && dart pub global run crap4dart analyze --format json > crap_report.json
 
       # Issue #490 AC2: publish the ranked CRAP JSON even when the ratchet

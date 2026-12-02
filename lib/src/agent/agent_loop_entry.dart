@@ -1,8 +1,17 @@
 /// The public entry surface of the agent loop: the replaying event stream
 /// and the two `agentLoop*` entry points. Split out of `agent_loop.dart` to
-/// keep it under the repo's 2800-line size gate (same library — a `part
-/// of` — so the functions see the private `_drive`/`_runAgentLoop*` cores).
-part of 'agent_loop.dart';
+/// keep it under the repo's 2800-line size gate (a facade library importing
+/// the loop core).
+library;
+
+
+import '../cancel_token.dart';
+import '../context.dart';
+import '../event_stream.dart';
+import '../exceptions.dart';
+import '../types.dart';
+import 'agent_loop.dart';
+import 'agent_loop_steering_yield.dart';
 
 /// The event stream returned by [agentLoop] and [agentLoopContinue].
 ///
@@ -40,7 +49,7 @@ AgentEventStream agentLoop({
   CancelTokenSource? cancelTokenSource,
 }) {
   final stream = AgentEventStream();
-  _drive(
+  drive(
     stream,
     runAgentLoop(
       prompts: prompts,
@@ -77,7 +86,7 @@ AgentEventStream agentLoopContinue({
   }
 
   final stream = AgentEventStream();
-  _drive(
+  drive(
     stream,
     runAgentLoopContinue(
       context: context,

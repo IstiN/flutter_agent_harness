@@ -1,5 +1,3 @@
-part of 'agent_cli.dart';
-
 // `/handoff` (gh-2102): start a FRESH session from an EDITABLE digest of the
 // current one. The digest reuses the branch-digest generation
 // (`handoff_digest.dart` — prepareBranchEntries + the shared summarizer
@@ -8,6 +6,19 @@ part of 'agent_cli.dart';
 // relevant-file list. The OLD session is never written to: nothing is
 // deleted, the branch stays reachable (the lossless guarantee) — the
 // receipt prints its resume link.
+library;
+import 'dart:async';
+import 'package:meta/meta.dart';
+import '../cancel_token.dart';
+import '../compaction/compaction.dart';
+import '../compaction/handoff_digest.dart';
+import '../exceptions.dart';
+import '../session/session_record.dart';
+import 'host_shell_stub.dart' if (dart.library.io) 'host_shell_io.dart';
+import '../context.dart';
+
+import 'agent_cli.dart';
+
 
 /// The `/handoff` scratch digest file name marker (the editor simulator in
 /// tests keys off it; the file lives under `<cwd>/.fah/` and is removed
@@ -33,13 +44,14 @@ String handoffEditorCommand(String editor, String path, {bool? isWindows}) {
 
 /// `/handoff` (gh-2102) — the edit-then-start flow.
 extension HandoffSlashCommand on AgentCli {
-  Future<void> _handoffSlash(String rest) async {
-    final session = _session;
+  @internal
+  Future<void> handoffSlash(String rest) async {
+    final session = this.session;
     if (session == null) return;
     // Never switch sessions under a streaming turn (the /update settle
     // contract): the digest call itself is the only wait after this.
-    await _settled;
-    // The SESSION branch is the authority — not `_agent.state.messages`,
+    await settled;
+    // The SESSION branch is the authority — not `agent.state.messages`,
     // which a resumed session only rebuilds at its first drive.
     // gh-2102 review (BLOCKING): a resumed session is opened windowed and
     // the resume walk keeps only the parity-budget tail resident —
@@ -57,7 +69,7 @@ extension HandoffSlashCommand on AgentCli {
         'bound — the digest will cover only the resident tail; the old '
         'session keeps the full history',
       );
-      io.writeln(_style.dim(error.message));
+      io.writeln(style.dim(error.message));
       entries = await collectResidentBranchForHandoff(session);
     }
     if (entries.isEmpty) {
@@ -66,22 +78,22 @@ extension HandoffSlashCommand on AgentCli {
     }
 
     // 1. Generate the digest (branch-digest machinery, handoff preamble).
-    _pushBusyPhase('Writing handoff digest…');
-    _waiting.compactionLivenessStart();
+    pushBusyPhase('Writing handoff digest…');
+    waiting.compactionLivenessStart();
     // User-wired digest cancellation (gh-2102 review, issue #1085 M3
     // parity): the digest LM call is a multi-minute summarization and
-    // Ctrl-C used to abort NOTHING — `_abortRunOrCompaction` found no
+    // Ctrl-C used to abort NOTHING — `abortRunOrCompaction` found no
     // registered token, latched the sticky `_runAbortRequested`, and the
     // call ground to completion (the flag even riding toward the fresh
     // session). Mirror the compaction wiring: a per-flow CancelTokenSource
-    // registered in `_activeCompactionAbort` (the interrupt routing's
+    // registered in `activeCompactionAbort` (the interrupt routing's
     // `else if` arm — /handoff runs OUTSIDE a run bracket, `isBusy` false),
     // LINKED to the live run token when one exists, and cleared in the
     // `finally`. The digest.aborted → "handoff interrupted" receipt below
     // is the visible result.
     final abort = CancelTokenSource();
-    _activeCompactionAbort = abort;
-    final runToken = _agent.cancelToken;
+    activeCompactionAbort = abort;
+    final runToken = agent.cancelToken;
     if (runToken != null) {
       unawaited(
         runToken.onCancel.then((_) => abort.cancel(runToken.cancelReason)),
@@ -89,7 +101,7 @@ extension HandoffSlashCommand on AgentCli {
     }
     final HandoffDigestResult digest;
     try {
-      final slot = _resolveMemoryLlmSlot();
+      final slot = resolveMemoryLlmSlot();
       if (slot == null) {
         io.writeln('handoff digest failed: no summarizer model available');
         return;
@@ -102,16 +114,16 @@ extension HandoffSlashCommand on AgentCli {
         // digest rides) — an over-budget branch chunk-folds instead of
         // overflowing the summarizer with one giant prompt.
         summarizerWindow: slot.model.contextWindow,
-        settings: _effectiveCompactionSettings,
+        settings: effectiveCompactionSettings,
         cancelToken: abort.token,
       );
     } finally {
-      _activeCompactionAbort = null;
-      _waiting.compactionLivenessEnd();
-      _pushBusyPhase('');
+      activeCompactionAbort = null;
+      waiting.compactionLivenessEnd();
+      pushBusyPhase('');
     }
     if (digest.aborted) {
-      io.writeln(_style.dim('handoff interrupted'));
+      io.writeln(style.dim('handoff interrupted'));
       return;
     }
     if (digest.summary == null) {
@@ -137,19 +149,19 @@ extension HandoffSlashCommand on AgentCli {
   /// to the generated digest with a visible note — the LM call is already
   /// paid for; an unusable editor must not waste it.
   Future<String?> _editHandoffDigest(String digest) async {
-    final dir = (await _env.joinPath([_env.cwd, '.fah'])).valueOrNull;
+    final dir = (await env.joinPath([env.cwd, '.fah'])).valueOrNull;
     if (dir == null) return digest;
-    await _env.createDir(dir, recursive: true);
-    final path = (await _env.joinPath([
+    await env.createDir(dir, recursive: true);
+    final path = (await env.joinPath([
       dir,
       '$_handoffDigestFilePattern-${DateTime.now().millisecondsSinceEpoch}.md',
     ])).valueOrNull;
     if (path == null) return digest;
     final editor = _resolveHandoffEditor();
     try {
-      if ((await _env.writeFile(path, digest)).isErr) {
+      if ((await env.writeFile(path, digest)).isErr) {
         io.writeln(
-          _style.dim(
+          style.dim(
             'handoff: could not write the digest file — using it as '
             'generated',
           ),
@@ -158,29 +170,29 @@ extension HandoffSlashCommand on AgentCli {
       }
       if (editor == null || !io.isInteractive) {
         io.writeln(
-          _style.dim(
+          style.dim(
             'no editor configured — using the digest as generated '
             '(set FA_EDITOR, VISUAL or EDITOR to edit before the handoff)',
           ),
         );
         return digest;
       }
-      final run = await _env.exec(handoffEditorCommand(editor, path));
+      final run = await env.exec(handoffEditorCommand(editor, path));
       final exit = run.valueOrNull?.exitCode;
       if (run.isErr || (exit != null && exit != 0)) {
         io.writeln(
-          _style.dim(
+          style.dim(
             'editor exited (${run.errorOrNull?.message ?? 'exit $exit'}) — '
             'using the digest as generated',
           ),
         );
         return digest;
       }
-      final readBack = await _env.readTextFile(path);
+      final readBack = await env.readTextFile(path);
       final text = readBack.valueOrNull;
       if (text == null) {
         io.writeln(
-          _style.dim(
+          style.dim(
             'handoff: could not read back the edited digest — using it as '
             'generated',
           ),
@@ -195,7 +207,7 @@ extension HandoffSlashCommand on AgentCli {
       return text;
     } finally {
       // Best-effort scratch cleanup — never blocks or fails the flow.
-      unawaited(_env.remove(path, force: true));
+      unawaited(env.remove(path, force: true));
     }
   }
 
@@ -221,38 +233,38 @@ extension HandoffSlashCommand on AgentCli {
     required List<String> readFiles,
     required List<String> modifiedFiles,
   }) async {
-    _agent.reset();
-    _checkpoints.clear();
-    _ttsr?.reset();
+    agent.reset();
+    checkpoints.clear();
+    ttsr?.reset();
     // The image-drop latch is run-lifetime state (issue #1889 R4): a
     // brand-new session re-latches from its first request.
     imageDropUx.reset();
-    final previousSession = _session;
-    final fresh = await _createSession();
+    final previousSession = session;
+    final fresh = await createSession();
     await seedHandoffRecord(
       fresh,
       digest: digest,
       readFiles: readFiles,
       modifiedFiles: modifiedFiles,
     );
-    _agent.state.messages = [UserMessage.text(digest)];
-    _session = fresh;
-    _notifyPluginSessionReady();
+    agent.state.messages = [UserMessage.text(digest)];
+    session = fresh;
+    notifyPluginSessionReady();
     // herdr must re-report the switch (#1483 review) and the fabric
     // mailboxes follow the new session.
-    _herdrSessionSwitched();
-    _syncMailboxPrefix();
+    herdrSessionSwitched();
+    syncMailboxPrefix();
     // Re-claim ownership for the new session (#428).
-    await _reclaimAfterSwitch(previousSession);
-    await _printViewerBannerIfAny();
-    _persistedCount = 1;
+    await reclaimAfterSwitch(previousSession);
+    await printViewerBannerIfAny();
+    persistedCount = 1;
     io.writeln('handed off to a fresh session');
     // Cross-session link back: the old session is untouched and reachable.
     var oldRef = (await previousSession?.getMetadata())?.id;
     final oldName = await previousSession?.getSessionName();
     if (oldName != null && oldName.isNotEmpty) oldRef = oldName;
     io.writeln(
-      _style.dim(
+      style.dim(
         "the previous session is byte-identical and stays reachable: "
         "fa --session '$oldRef'",
       ),

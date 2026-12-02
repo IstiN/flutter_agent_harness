@@ -1,4 +1,14 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+// Windows console code-page tables (fah_console_cp.dart): kernel32 FFI —
+// the second VM-only boundary besides dart:io above.
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+import 'package:yaml/yaml.dart' as yaml;
+
 
 const _fallbackVersion = '0.1.0';
 
@@ -6,7 +16,8 @@ const _fallbackVersion = '0.1.0';
 /// accurate: `-DFA_VERSION=` baked at compile time (legacy AOT builds), then
 /// a `version.txt` file alongside the `dart build cli` bundle, then the
 /// `pubspec.yaml` next to the executable (source runs), then the constant.
-String _packageVersion() {
+@internal
+String fahPackageVersion() {
   const fromEnv = String.fromEnvironment('FA_VERSION');
   if (fromEnv.isNotEmpty) return fromEnv;
   try {
@@ -40,35 +51,43 @@ String _packageVersion() {
   return _fallbackVersion;
 }
 
-Never _fail(String message) {
+/// Internal: shared across the fah facade files.
+@internal
+Never fail(String message) {
   stderr.writeln('fa: $message');
   stderr.writeln('Run with --help for usage.');
   exit(64);
 }
 
-Never _exitWithUsage(String version) {
+/// Internal: shared across the fah facade files.
+@internal
+Never exitWithUsage(String version) {
   stdout.write(cliHelpText(version));
   exit(0);
 }
 
 /// Set once the first SIGTERM arrived in a headless run (issue #155): a
 /// second one escalates from graceful to forced.
-var _sigtermSeen = false;
+@internal
+var sigtermSeen = false;
 
 /// The in-flight headless run, awaited by the SIGINT/SIGTERM graceful
 /// exits (issue #155). Set before the signals can matter, read only from
 /// the exit paths.
-Future<int>? _headlessRun;
+@internal
+Future<int>? headlessRun;
 
-/// Per-process plugin cleanup installed by `_runApp` after resolution.
+/// Per-process plugin cleanup installed by `runApp` after resolution.
 /// Currently removes the hub plugin's runtime plaintext-key overlay.
-Future<void> Function()? _fahPluginTeardown;
+@internal
+Future<void> Function()? fahPluginTeardown;
 
 /// wire-serve (issue #1103): ends the transport (completing the serve
 /// future) so a signal-driven exit tears down GRACEFULLY — runWireServe's
 /// finally aborts any in-flight run, persists, and the process exits.
 /// Null outside wire-serve mode.
-void Function()? _wireServeSettle;
+@internal
+void Function()? wireServeSettle;
 
 /// Graceful headless abort shared by SIGINT and SIGTERM (issue #155):
 /// abort the run, wait for it to settle (bounded — a wedged provider
@@ -79,7 +98,8 @@ void Function()? _wireServeSettle;
 /// call) must never read as a user Ctrl+C in the post-mortem log. The
 /// exit code stays 130 (the pinned supervisor contract — a second SIGTERM
 /// escalates to 143 in the caller).
-void _gracefulHeadlessExit(
+@internal
+void gracefulHeadlessExit(
   void Function() fireInterrupt, {
   String signal = 'SIGINT',
 }) {
@@ -90,15 +110,15 @@ void _gracefulHeadlessExit(
     );
   }
   fireInterrupt();
-  _wireServeSettle?.call();
-  final run = _headlessRun;
+  wireServeSettle?.call();
+  final run = headlessRun;
   unawaited(
     Future(() async {
       if (run != null) {
         await run.timeout(const Duration(seconds: 10), onTimeout: () => 130);
       }
       try {
-        await _fahPluginTeardown?.call();
+        await fahPluginTeardown?.call();
       } on Object {
         // Plugin cleanup is best-effort and must never replace exit 130.
       }
@@ -155,25 +175,29 @@ Future<void> drainStdoutLines() async {
 
 /// One HEP JSONL line to stdout, flushed immediately (issue #155): a
 /// supervisor tailing the pipe must never wait on a buffer.
-void _writeHepLine(String line) {
+@internal
+void writeHepLine(String line) {
   _enqueueStdoutLine(line);
 }
 
 /// One stream-json NDJSON line to stdout, flushed immediately (issue
 /// #695): same live-pipe contract as HEP — `| jq` consumers tail the
 /// stream line by line, and jsonEncode output is always single-line.
-void _writeStreamJsonLine(String line) {
+@internal
+void writeStreamJsonLine(String line) {
   _enqueueStdoutLine(line);
 }
 
 /// The mime reported when the magic-byte sniff misses — callers treat it
 /// as "not an image" (issue #196 `--attach` passthrough).
-const _unknownAttachMime = 'application/octet-stream';
+@internal
+const unknownAttachMime = 'application/octet-stream';
 
 /// Image type by magic bytes (issue #155 `--attach`): the file extension
 /// is untrusted; the first bytes are. png/jpeg/gif/webp covered, else
-/// [_unknownAttachMime].
-String _sniffMime(Uint8List bytes) {
+/// [unknownAttachMime].
+@internal
+String sniffMime(Uint8List bytes) {
   bool startsWith(List<int> magic) {
     if (bytes.length < magic.length) return false;
     for (var i = 0; i < magic.length; i++) {
@@ -194,10 +218,12 @@ String _sniffMime(Uint8List bytes) {
       bytes[11] == 0x50) {
     return 'image/webp';
   }
-  return _unknownAttachMime;
+  return unknownAttachMime;
 }
 
-Never _exitWithVersion(String version, {String? output}) {
+/// Internal: shared across the fah facade files.
+@internal
+Never exitWithVersion(String version, {String? output}) {
   if (output == 'json') {
     // Machine-readable for supervisors (issue #155): version + HEP
     // protocol version, one JSON object.
@@ -211,7 +237,8 @@ Never _exitWithVersion(String version, {String? output}) {
 /// Writes an uncaught error to `~/.fah/crash.log` and stderr, then exits
 /// non-zero. This is the last-resort handler so users can report what
 /// happened instead of the CLI silently disappearing.
-void _handleUncaughtError(Object error, StackTrace stackTrace) {
+@internal
+void handleUncaughtError(Object error, StackTrace stackTrace) {
   final message = 'fa crashed: $error';
   stderr.writeln(message);
   if (error is SessionException ||
@@ -232,7 +259,7 @@ void _handleUncaughtError(Object error, StackTrace stackTrace) {
       dir.createSync(recursive: true);
       final log = File('${dir.path}/crash.log');
       final timestamp = DateTime.now().toUtc().toIso8601String();
-      final version = _packageVersion();
+      final version = fahPackageVersion();
       final buffer = StringBuffer()
         ..writeln('timestamp: $timestamp')
         ..writeln('version: $version')
@@ -248,4 +275,146 @@ void _handleUncaughtError(Object error, StackTrace stackTrace) {
   }
   stderr.writeln('Run with --help for usage.');
   exit(1);
+}
+/// Internal: shared across the fah facade files.
+@internal
+String resolveApiKey(
+  String provider,
+  SecureKeyCache keys, {
+  String? fallback,
+  String? baseUrl,
+  Iterable<String>? scopedKeyNames,
+}) {
+  final key =
+      optionalProviderApiKey(
+        provider,
+        keys,
+        baseUrl: baseUrl,
+        scopedKeyNames: scopedKeyNames,
+      ) ??
+      fallback;
+  if (key == null || key.isEmpty) {
+    fail(
+      'missing API key: set ${apiKeyEnvNames(provider).first} in the '
+      'environment',
+    );
+  }
+  return key;
+}
+
+/// Internal: shared across the fah facade files.
+@internal
+String defaultSessionRoot() {
+  final home = homeDir();
+  if (Platform.isMacOS) {
+    // Share sessions with the app only when macOS materialized its App
+    // Group container (i.e. the entitled app is installed). Probing must
+    // NOT create the container ourselves: under a fake HOME (integration
+    // tests) that would silently relocate the sessions they then read.
+    final container = '$home/Library/Group Containers/group.dev.fa1.shared';
+    final groupDir = '$container/fa/sessions';
+    if (Directory(container).existsSync() && _isDirWritable(groupDir)) {
+      return groupDir;
+    }
+    return '$home/.fah/sessions';
+  }
+  return '$home/.fah/sessions';
+}
+
+bool _isDirWritable(String path) {
+  try {
+    final dir = Directory(path);
+    if (!dir.existsSync()) {
+      dir.createSync(recursive: true);
+    }
+    final probe = File('$path/.probe_${DateTime.now().microsecondsSinceEpoch}');
+    probe.writeAsStringSync('');
+    probe.deleteSync();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Internal: shared across the fah facade files.
+@internal
+String homeDir() {
+  final home =
+      Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'];
+  if (home == null || home.isEmpty) {
+    fail('cannot resolve home directory; pass --session-root');
+  }
+  return home;
+}
+
+/// This host's machine name for `name@machine` addressing (issue #27
+/// phase 2). Null when the platform cannot name the host — suffixed
+/// addresses then never resolve locally.
+@internal
+String? localMachineName() {
+  try {
+    final name = Platform.localHostname.trim();
+    return name.isEmpty ? null : name;
+  } on Object {
+    return null;
+  }
+}
+
+/// The runtime `FA_PROVIDERS` env override, applied at startup (the
+/// dart-define always wins over it; see [providerEnabledInBuild]).
+@internal
+void applyProviderFilterEnv() {
+  final value = Platform.environment['FA_PROVIDERS'];
+  if (value != null && value.trim().isNotEmpty) {
+    providerFilterEnvOverride = value;
+  }
+}
+
+/// The runtime `CODEMIE_CLIENT_ID` env override, applied at startup (issue
+/// #2426 review): orgs whose CodeMie gateway attributes budgets to a
+/// different registered client id set it instead of patching the constant.
+@internal
+void applyCodeMieClientEnv() {
+  codeMieClientOverride = resolveCodeMieClientOverride(Platform.environment);
+}
+
+/// Truthy env-var check (`1`/`true`/`yes`/`on`, case-insensitive).
+/// The inverse default for flags that are ON unless explicitly disabled:
+/// unset or a truthy value → true; only `0`/`false`/`no`/`off` → false.
+@internal
+bool envNotFalsy(String name) {
+  final value = Platform.environment[name]?.trim().toLowerCase();
+  return value != '0' && value != 'false' && value != 'no' && value != 'off';
+}
+
+/// Truthy env-var check for opt-in flags (`1`/`true`/`yes`/`on`).
+@internal
+bool envTruthy(String name) {
+  final value = Platform.environment[name]?.trim().toLowerCase();
+  return value == '1' || value == 'true' || value == 'yes' || value == 'on';
+}
+
+/// Tri-state env-var check: `1/true/yes/on` → true, `0/false/no/off` →
+/// false, unset or unrecognized (e.g. `auto`) → null. Strict sets — any
+/// other garbage must not silently force the flag on.
+@internal
+bool? envTristate(String name) {
+  final raw = Platform.environment[name]?.trim().toLowerCase();
+  if (raw == null || raw.isEmpty) return null;
+  const on = {'1', 'true', 'yes', 'on'};
+  const off = {'0', 'false', 'no', 'off'};
+  if (on.contains(raw)) return true;
+  if (off.contains(raw)) return false;
+  return null;
+}
+
+/// The executable used to wake asleep cross-session mailboxes: this
+/// process's own path when it is a compiled snapshot, or null to fall back
+/// to `fa` on PATH (a `dart run` VM cannot be re-spawned with session
+/// args).
+String? wakeExecutable() {
+  final exe = Platform.script.toFilePath();
+  final base = exe.split(Platform.pathSeparator).last.toLowerCase();
+  if (base == 'dart' || base == 'dart.exe') return null;
+  return exe;
 }

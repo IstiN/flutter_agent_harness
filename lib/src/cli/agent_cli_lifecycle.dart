@@ -1,23 +1,38 @@
-part of 'agent_cli.dart';
-
 // Run-lifecycle helpers of [AgentCli] — the pieces of the [AgentCli.run]
 // boot/teardown that are not the REPL loops themselves (those live in
 // agent_cli_repl_boot.dart): live-session presence, the inbox watcher
 // timer, REPL teardown, headless job draining, and the context load.
 // Split out of `agent_cli.dart` to keep it under the repo's line gate.
-// Same library (a `part of`), so the extension sees the class's private
-// members with no visibility change.
+// A facade library importing `agent_cli.dart`, so the extension reaches
+// the class's public/@internal surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../context.dart';
+import '../cube/cube.dart';
+import '../prompts/project_context.dart';
+import '../session/attach/session_presence.dart';
+import '../task/task.dart';
+import 'agent_cli.dart';
+import 'headless_config.dart';
+import 'prompt_templates.dart';
+import '../tools/shell_jobs.dart';
 
 extension AgentCliLifecycle on AgentCli {
   /// Live-session presence: this process now owns the session — the Fa
   /// app (sharing the sessions root) marks it live and can attach. The
   /// heartbeat refreshes on the inbox timer; unregistering happens in
-  /// [_teardownAfterRepl] (crash coverage is the staleness window).
+  /// [teardownAfterRepl] (crash coverage is the staleness window).
+  /// Internal: shared across the agent_cli facade files.
+  @internal
   Future<({SessionPresenceStore store, String sessionId})?>
-  _registerLivePresence() async {
+  registerLivePresence() async {
     final store = config.presenceStore;
-    final sessionId = _session?.cachedId;
-    if (store != null && sessionId != null && _viewer == null) {
+    final sessionId = session?.cachedId;
+    if (store != null && sessionId != null && viewer == null) {
       await store.register(sessionId, pid: config.processId);
       return (store: store, sessionId: sessionId);
     }
@@ -28,44 +43,48 @@ extension AgentCliLifecycle on AgentCli {
   /// agent into a turn (mid-run mail is delivered by the steering poll).
   /// The same tick refreshes the presence heartbeat (every other tick ≈
   /// 4s, well inside the 15s staleness window).
-  Timer _startInboxWatcher() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Timer startInboxWatcher() {
     var heartbeatTick = 0;
     return Timer.periodic(config.inboxTickInterval, (_) {
       // Viewer mode: follow the lease only — the owner's mail, presence,
       // and orphan reclaims are the OWNER's job, never a viewer's.
-      if (_viewer != null) {
-        unawaited(_viewerTick());
+      if (viewer != null) {
+        unawaited(viewerTick());
         return;
       }
-      unawaited(_reclaimOrphanFabricMail());
-      unawaited(_wakeOnInboxMail());
+      unawaited(reclaimOrphanFabricMail());
+      unawaited(wakeOnInboxMail());
       // gh-970: reminders/sibling mail that fired into a FINISHED child's
       // inbox resume that child in its own session (no-op without the
       // child-resume wiring).
-      unawaited(_subagentManager.wakeChildrenWithPendingMail());
+      unawaited(subagentManager.wakeChildrenWithPendingMail());
       // #437: wedge watchdog for mid-run steering + the idle wake for
       // steering recovered from the previous session.
-      _checkPendingSteeringHealth();
-      _wakeOnRecoveredSteering();
+      checkPendingSteeringHealth();
+      wakeOnRecoveredSteering();
       if (heartbeatTick++ % 2 == 0) {
         // Touches the CURRENT session's row and re-registers after a
         // /session switch (a viewer keeps no row at all).
-        unawaited(_touchPresenceForCurrentSession());
+        unawaited(touchPresenceForCurrentSession());
         // The messaging-fabric heartbeat: agent_directory reports this
         // instance as live even when no mail is pending.
-        _touchFabricHeartbeat();
+        touchFabricHeartbeat();
       } else {
         // Our lease heartbeat (≈4s, inside the 15s window): a
         // LeaseBeatLost means the lease was lost — demote to viewer.
         // An IO hiccup keeps ownership and retries (#2257).
-        unawaited(_leaseHeartbeat());
+        unawaited(leaseHeartbeat());
       }
     });
   }
 
   /// Input ended (EOF) or the REPL is shutting down: never leave a tool
   /// call waiting on an answer that cannot arrive.
-  Future<void> _teardownAfterRepl(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> teardownAfterRepl(
     StreamSubscription<dynamic> interruptSub,
     StreamSubscription<dynamic> taskSub,
     Timer inboxTimer,
@@ -77,27 +96,27 @@ extension AgentCliLifecycle on AgentCli {
     // below, and the wait stays bounded even for a token-ignoring
     // provider (a partial transcript is persisted by the run's own
     // abort handling).
-    _abortRequested = true;
-    _abortRunOrCompaction();
-    _cancelPendingAnswers();
-    _hubTeardown();
-    await _stopNetworkPresenceFor(this);
-    unawaited(_subagentBoardSub?.cancel());
-    _subagentBoardSub = null;
-    _subagentBoard.dispose();
+    abortRequested = true;
+    abortRunOrCompaction();
+    cancelPendingAnswers();
+    hubTeardown();
+    await stopNetworkPresenceFor(this);
+    unawaited(subagentBoardSub?.cancel());
+    subagentBoardSub = null;
+    subagentBoard.dispose();
     // issue #2415: the deferred-receipt retry timer must never hold the
     // event loop past exit. Untouched when no boot reached the trail.
     try {
-      _scheduledReceipts.dispose();
+      scheduledReceipts.dispose();
     } on Error {
       // The `late final` trail was never initialized (no boot reached the
       // wake path) — nothing to release.
     }
     await releasePowerAssertions();
-    final exitSpec = _cubeEnv.activeSpec;
+    final exitSpec = cubeEnv.activeSpec;
     if (exitSpec != null) {
       try {
-        await CubeCacheManager(_cubeEnv, exitSpec).save();
+        await CubeCacheManager(cubeEnv, exitSpec).save();
       } on Object catch (error) {
         io.writeln('cube: cache save failed: $error');
       }
@@ -111,48 +130,50 @@ extension AgentCliLifecycle on AgentCli {
     await waitForIdle();
     // Live-session presence off: the session stops being "running in
     // the CLI" for app viewers.
-    await _extSessionEndBounded();
-    if (_livePresence != null) {
-      await _livePresence!.store.unregister(_livePresence!.sessionId);
-      _livePresence = null;
+    await extSessionEndBounded();
+    if (livePresence != null) {
+      await livePresence!.store.unregister(livePresence!.sessionId);
+      livePresence = null;
     }
     // Lease bookkeeping: release OUR lease (graceful exit, #428); a
     // viewer never touches the owner's lease.
-    await _releaseSessionLease();
+    await releaseSessionLease();
     // herdr pane registration (issue #1481): released exactly once, real
     // quit only — awaited so process exit cannot cut the report.
-    await _herdrRelease();
+    await herdrRelease();
     // A session nobody wrote to leaves no file behind (never a viewer's
     // call — the owner's file is not ours to delete).
-    if (_viewer == null) await deleteSessionIfEmpty();
+    if (viewer == null) await deleteSessionIfEmpty();
     // gh-1241: close the usage segment AFTER the empty-session cleanup —
     // a deleted session has no chain to fold and no artifact should
     // outlive it.
-    await _flushUsageLedger();
+    await flushUsageLedger();
     // gh-1590: the REPL close flushes the coalesced job-board snapshot
     // and disarms the throttle's trailing leg — the last thing the
     // process does must never be a pending ledger write. The obligations
     // ledger and the subagent registry flush the same way.
-    await _flushJobBoardPersist();
-    await _flushObligationsLedger();
-    await _subagentManager.flushPersist();
+    await flushJobBoardPersist();
+    await flushObligationsLedger();
+    await subagentManager.flushPersist();
     // gh-2097: drain the diagnostic-append chain — a compaction post-
     // mortem must never lose its last lines to the process exit.
     await flushDiagnosticLog();
     // gh-1589 (REG-2): the REPL path seals with the SAME implementation
     // and the SAME close order as headless — drain → usage fold → seal →
     // exit. One invariant, both exits, no divergent variants.
-    _sealSessionForExit();
+    sealSessionForExit();
   }
 
   /// Warm the endpoint metadata (model list, dial features, reported
   /// limits) BEFORE the first turn; failures are silent — the catalog
   /// defaults keep applying.
-  Future<void> _warmModelCacheQuietly() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> warmModelCacheQuietly() async {
     try {
-      await _refreshModelCache();
+      await refreshModelCache();
     } on Object {
-      // Swallowed: see _refreshModelCache.
+      // Swallowed: see refreshModelCache.
     }
   }
 
@@ -163,7 +184,7 @@ extension AgentCliLifecycle on AgentCli {
   ///
   /// gh-1459: live background SHELL jobs (`bash background:true`) drain
   /// the same way — their settles ride the same fresh-turn notice path
-  /// (`_onShellJobSettled`) — and BOTH loops share ONE wall-clock ceiling
+  /// (`onShellJobSettled`) — and BOTH loops share ONE wall-clock ceiling
   /// (`headless.shellJobDrainMs`, default 30 min): a job that never
   /// settles (an infinite watch-loop) cannot hang headless forever. Past
   /// the ceiling the loop gives up and the detach summary below applies.
@@ -180,12 +201,14 @@ extension AgentCliLifecycle on AgentCli {
   /// (a `bash_job status/output` call bumps
   /// [ShellJobEntry.probeGeneration]) since the last consumed threshold —
   /// one steer budget per crossing, never a spam loop.
-  Future<void> _awaitHeadlessBackgroundJobs() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> awaitHeadlessBackgroundJobs() async {
     final drainMs = config.headless.shellJobDrainMs;
     // gh-1459 rework: `0` is the SHELL-job kill switch — the pre-existing
     // subagent drain stays unconditional (see `_headlessDrainAction`).
     final shellDrainDisabled = drainMs == 0;
-    final deadline = _waitingClock().add(Duration(milliseconds: drainMs));
+    final deadline = waitingClock().add(Duration(milliseconds: drainMs));
     final liveness = _HeadlessDrainLiveness(config.headless.shellJobQuietMs);
     var namedWaiting = false;
     for (var round = 0; round < 10; round++) {
@@ -217,18 +240,18 @@ extension AgentCliLifecycle on AgentCli {
           shellDrainDisabled: shellDrainDisabled,
         ) ==
         HeadlessDrainAction.drain;
-    await _finishHeadlessDrain(drainMs, roundCapEnded: roundCapEnded);
+    await finishHeadlessDrain(drainMs, roundCapEnded: roundCapEnded);
   }
 
   /// The active shell jobs of this drain round: still running and still
   /// owed a model-facing settle notice (gh-1459 — a suppressed job's
   /// result already landed in-turn; it is not a waiter).
   List<ShellJobEntry> _headlessActiveShellJobs() => [
-    for (final job in _shellJobs.jobs)
+    for (final job in shellJobs.jobs)
       if (job.isRunning && job.notifyOnSettle) job,
   ];
 
-  bool _headlessSubAgentsActive() => _taskConfig.jobManager.jobs.any(
+  bool _headlessSubAgentsActive() => taskConfig.jobManager.jobs.any(
     (job) =>
         job.status == TaskJobStatus.queued ||
         job.status == TaskJobStatus.running,
@@ -245,15 +268,15 @@ extension AgentCliLifecycle on AgentCli {
   }) => headlessJobDrainAction(
     hasActiveSubAgents: _headlessSubAgentsActive(),
     hasActiveShellJobs: _headlessActiveShellJobs().isNotEmpty,
-    now: _waitingClock(),
+    now: waitingClock(),
     deadline: deadline,
     shellDrainDisabled: shellDrainDisabled,
   );
 
   /// The `⏳ waiting: …` line (#1055 parity), once per drain.
   Future<void> _nameHeadlessWaiting() async {
-    final snap = await _waiting.snapshot();
-    io.writeln('⏳ waiting: ${_waiting.describe(snap)}');
+    final snap = await waiting.snapshot();
+    io.writeln('⏳ waiting: ${waiting.describe(snap)}');
   }
 
   /// One drain round: wait for every active settle at once — bounded by
@@ -271,7 +294,7 @@ extension AgentCliLifecycle on AgentCli {
     final subActive = _headlessSubAgentsActive();
     final shellActive = _headlessActiveShellJobs();
     final waits = <Future<void>>[
-      if (subActive) _taskConfig.jobManager.settled,
+      if (subActive) taskConfig.jobManager.settled,
       for (final job in shellActive) job.settled,
     ];
     if (shellDrainDisabled && subActive) {
@@ -281,10 +304,10 @@ extension AgentCliLifecycle on AgentCli {
       // and spin the round cap).
       await Future.wait(waits);
     } else {
-      final now = _waitingClock();
+      final now = waitingClock();
       await Future.any([
         Future.wait(waits),
-        _waitingSleep(
+        waitingSleep(
           headlessDrainRoundSleep(
             wake: liveness.wakeIn(shellActive, now, deadline),
             steerDue: _headlessSteerDue(shellActive, liveness),
@@ -296,8 +319,8 @@ extension AgentCliLifecycle on AgentCli {
     await Future<void>.delayed(Duration.zero);
     await _steerHeadlessLiveness(shellActive, liveness);
     if (isBusy) {
-      await _settled;
-      await _afterRun();
+      await settled;
+      await afterRun();
     }
   }
 
@@ -315,19 +338,21 @@ extension AgentCliLifecycle on AgentCli {
   /// start a reaction run nobody waits for. A reaction run ALREADY in
   /// flight is unaffected: the `isBusy` leg below still awaits it, and
   /// the seal in `runHeadless`' finally lands strictly after its
-  /// `_afterRun` (E3).
-  Future<void> _finishHeadlessDrain(
+  /// `afterRun` (E3).
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> finishHeadlessDrain(
     int drainMs, {
     required bool roundCapEnded,
   }) async {
-    _sealReactionRuns();
+    sealReactionRuns();
     if (isBusy) {
-      await _settled;
-      await _afterRun();
+      await settled;
+      await afterRun();
     }
     if (_headlessSubAgentsActive() || _headlessActiveShellJobs().isNotEmpty) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '⏳ background-job drain ${headlessDrainDetachCause(drainMs: drainMs, roundCapEnded: roundCapEnded)} '
           'reached — detaching',
         ),
@@ -339,22 +364,26 @@ extension AgentCliLifecycle on AgentCli {
   /// from every headless terminal path (drain wrap-up, aborted branch,
   /// error catch, the `runHeadless` finally). After this, settles do
   /// bookkeeping only.
-  void _sealReactionRuns() {
-    _reactionRunsSealed = true;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void sealReactionRuns() {
+    reactionRunsSealed = true;
   }
 
   /// gh-1589 (I1/REG-2): seals the session — the close boundary behind the
   /// run. Called as the LAST session-writing step of both teardown paths
-  /// (`runHeadless`' finally, `_teardownAfterRepl`), strictly after the
+  /// (`runHeadless`' finally, `teardownAfterRepl`), strictly after the
   /// usage fold and the job-board/obligations/subagent flushes (close
   /// order: drain → usage fold → seal → exit). From here on every writer
   /// observing the session appends nothing; late writes are dropped with
   /// one stderr warning per writer class. The seal is per-run state: a
   /// resume/wake opens the same file unsealed (I5).
-  void _sealSessionForExit() {
-    final session = _session;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void sealSessionForExit() {
+    final session = this.session;
     if (session == null || session.isSealed) return;
-    session.seal(onLateWrite: (message) => io.writeln(_style.dim(message)));
+    session.seal(onLateWrite: (message) => io.writeln(style.dim(message)));
   }
 
   /// Whether any active shell job has an unconsumed quiet-threshold
@@ -370,7 +399,7 @@ extension AgentCliLifecycle on AgentCli {
     if (liveness.quietMs <= 0) return false;
     for (final job in active) {
       if (!job.isRunning || !job.notifyOnSettle) continue;
-      final elapsed = _waitingClock().difference(job.startedAt);
+      final elapsed = waitingClock().difference(job.startedAt);
       final elapsedMs = elapsed.isNegative ? 0 : elapsed.inMilliseconds;
       if (elapsedMs ~/ liveness.quietMs >
           (liveness.consumedBucket[job.id] ?? 0)) {
@@ -397,7 +426,7 @@ extension AgentCliLifecycle on AgentCli {
     if (liveness.quietMs <= 0) return;
     for (final job in active) {
       if (!job.isRunning || !job.notifyOnSettle) continue;
-      final elapsed = _waitingClock().difference(job.startedAt);
+      final elapsed = waitingClock().difference(job.startedAt);
       final elapsedMs = elapsed.isNegative ? 0 : elapsed.inMilliseconds;
       final currentBucket = elapsedMs ~/ liveness.quietMs;
       final lastBucket = liveness.consumedBucket[job.id] ?? 0;
@@ -418,7 +447,7 @@ extension AgentCliLifecycle on AgentCli {
       // burst instead: it was watching, not blind — the next steer
       // waits for the next uncrossed threshold.
       if (probed) continue;
-      final tail = (await _shellJobs.tail(job.id, maxLines: 5)).trimRight();
+      final tail = (await shellJobs.tail(job.id, maxLines: 5)).trimRight();
       for (var bucket = lastBucket + 1; bucket <= currentBucket; bucket++) {
         _steerHeadlessLivenessNotice(
           job,
@@ -433,7 +462,7 @@ extension AgentCliLifecycle on AgentCli {
   /// `<system-notice>` (`job <id> running · <elapsed> elapsed · tail: …`
   /// plus the bash_job escape hatch), stamped from its OWN threshold.
   /// Same persistence/steering path as the settle notice
-  /// (`_onShellJobSettled`): the echo keeps resume matching live — the
+  /// (`onShellJobSettled`): the echo keeps resume matching live — the
   /// first notice starts a fresh run while idle, the rest steer into it.
   void _steerHeadlessLivenessNotice(
     ShellJobEntry job, {
@@ -447,14 +476,14 @@ extension AgentCliLifecycle on AgentCli {
         'Escape hatch: bash_job output ${job.id} (inspect) / '
         'bash_job stop ${job.id} (kill). Log: ${job.logPath}\n'
         '</system-notice>';
-    _tuiController?.sendOutput('$message\n');
+    tuiController?.sendOutput('$message\n');
     if (isBusy) {
-      _agent.steer(UserMessage.text(message));
-    } else if (!_reactionRunsSealed) {
+      agent.steer(UserMessage.text(message));
+    } else if (!reactionRunsSealed) {
       // gh-1589: the fence (raised in the drain wrap-up) forbids fresh
       // runs — a liveness notice straggling past the wrap-up is dropped
       // here just like a settle notice.
-      _startRun(message);
+      startRun(message);
     }
   }
 
@@ -463,50 +492,54 @@ extension AgentCliLifecycle on AgentCli {
   /// gated behind the user's consent ([AgentCliConfig.skillsAccess]); while
   /// access is not granted their presence is still detected (directory
   /// metadata only) to drive the startup consent dialog / hint.
-  Future<void> _loadAgentContext() async {
-    _templates = await loadPromptTemplates(_env, config.promptTemplateDirs);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> loadAgentContext() async {
+    templates = await loadPromptTemplates(env, config.promptTemplateDirs);
     // Boot discovery + the gh-1440 freshness bookkeeping ride the same
-    // `_reloadSkills` every rescan uses (the boot scan records the
+    // `reloadSkills` every rescan uses (the boot scan records the
     // fingerprint baseline, the prompt stamp, and the boot name set).
-    await _reloadSkills();
-    _thirdPartySkillDirsPresent = await _detectThirdPartySkillDirs();
+    await reloadSkills();
+    thirdPartySkillDirsPresent = await detectThirdPartySkillDirs();
     // Line mode / headless: this print is visible as-is. TUI: the terminal
     // is not ours yet — the alternate screen would wipe this line, so
-    // `_runTuiRepl` re-prints the hint right after the banner.
-    _printThirdPartySkillsDisabledHint();
-    _printRolesDropNotice();
+    // `runTuiRepl` re-prints the hint right after the banner.
+    printThirdPartySkillsDisabledHint();
+    printRolesDropNotice();
     // Tolerant-parse notes for the `projectContext:` section (issue #1761
     // AC5: unknown keys are a note, never a boot failure).
     for (final note in config.projectContext?.notes ?? const <String>[]) {
-      io.writeln(_style.dim('[projectContext] $note'));
+      io.writeln(style.dim('[projectContext] $note'));
     }
-    _context = await loadProjectContextFiles(
-      _env,
+    context = await loadProjectContextFiles(
+      env,
       userFile: config.homeDir == null
           ? null
           : '${config.homeDir}/.fah/AGENTS.md',
       maxBytes: config.projectContext?.maxBytes ?? projectContextMaxBytes,
     );
     // Line mode / headless: visible as-is. TUI: the alternate screen wipes
-    // this line — `_runTuiRepl` re-prints the notices after the banner.
-    _printProjectContextNotices();
-    _applyPromptComposition();
+    // this line — `runTuiRepl` re-prints the notices after the banner.
+    printProjectContextNotices();
+    applyPromptComposition();
     // Durable facts from past sessions join the prompt asynchronously
     // (memory stores initialize lazily; recompose on arrival).
-    unawaited(_refreshMemorySection());
+    unawaited(refreshMemorySection());
   }
 
   /// The roles-drop warning (issue #1552 AC4): the gh-760 boot boundary
   /// degraded the whole `roles:` config — the user must see it where they
   /// look, not only on stderr. Line mode prints here; TUI re-prints after
-  /// the banner in `_runTuiRepl` (the alternate screen wipes the original).
-  void _printRolesDropNotice() {
+  /// the banner in `runTuiRepl` (the alternate screen wipes the original).
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void printRolesDropNotice() {
     final notice = config.rolesDropNotice;
-    if (notice != null) io.writeln(_style.dim(notice));
+    if (notice != null) io.writeln(style.dim(notice));
     // The gh-1746 retention boot note rides the same notice channel: the
     // TUI re-print after the banner covers the alternate-screen wipe.
-    for (final line in _retentionBootLines) {
-      io.writeln(_style.dim(line));
+    for (final line in retentionBootLines) {
+      io.writeln(style.dim(line));
     }
   }
 
@@ -514,9 +547,11 @@ extension AgentCliLifecycle on AgentCli {
   /// line per truncated/dropped file — silent loss of project rules is
   /// the worst failure mode of the feature. Line mode prints here; TUI
   /// re-prints after the banner (same rule as the roles-drop warning).
-  void _printProjectContextNotices() {
-    for (final line in _context.notices) {
-      io.writeln(_style.dim(line));
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void printProjectContextNotices() {
+    for (final line in context.notices) {
+      io.writeln(style.dim(line));
     }
   }
 }

@@ -1,29 +1,53 @@
-part of 'wide_layout_shell.dart';
+import 'dart:async';
 
-enum _NewSessionFolderAction { current, choose, sandbox }
+import 'package:path/path.dart' as p;
 
-final class _NewSessionFolderSelection {
-  const _NewSessionFolderSelection(this.action, this.sessionName);
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/project_folder_channel.dart';
+import 'package:fa/services/project_mount_flow.dart';
 
-  final _NewSessionFolderAction action;
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show
+        CwdOverrideEnv,
+        createSessionId;
+
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_session_lifecycle.dart';
+
+
+/// Internal: shared across the wide_layout_shell facade files.
+enum NewSessionFolderAction { current, choose, sandbox }
+
+/// Internal: shared across the wide_layout_shell facade files.
+final class NewSessionFolderSelection {
+  /// Internal: shared across the wide_layout_shell facade files.
+  const NewSessionFolderSelection(this.action, this.sessionName);
+
+  final NewSessionFolderAction action;
   final String? sessionName;
 }
 
 /// Folder choice plus an optional app-local title. Naming deliberately does
 /// not create or rewrite the JSONL session: the existing names overlay owns
 /// this metadata and blank input keeps the derived title.
-final class _NewSessionFolderDialog extends StatefulWidget {
-  const _NewSessionFolderDialog({required this.mountedPath});
+final class NewSessionFolderDialog extends StatefulWidget {
+  /// Internal: shared across the wide_layout_shell facade files.
+  const NewSessionFolderDialog({super.key, required this.mountedPath});
 
+  /// Internal: shared across the wide_layout_shell facade files.
   final String? mountedPath;
 
   @override
-  State<_NewSessionFolderDialog> createState() =>
+  State<NewSessionFolderDialog> createState() =>
       _NewSessionFolderDialogState();
 }
 
 final class _NewSessionFolderDialogState
-    extends State<_NewSessionFolderDialog> {
+    extends State<NewSessionFolderDialog> {
   final _nameController = TextEditingController();
 
   @override
@@ -32,17 +56,18 @@ final class _NewSessionFolderDialogState
     super.dispose();
   }
 
-  void _select(_NewSessionFolderAction action) {
+  void _select(NewSessionFolderAction action) {
     final name = _nameController.text.trim();
     Navigator.pop(
       context,
-      _NewSessionFolderSelection(action, name.isEmpty ? null : name),
+      NewSessionFolderSelection(action, name.isEmpty ? null : name),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    /// Internal: shared across the wide_layout_shell facade files.
     final mountedPath = widget.mountedPath;
     return SimpleDialog(
       title: Text(l10n.newSessionFolderTitle),
@@ -59,7 +84,7 @@ final class _NewSessionFolderDialogState
         ),
         SimpleDialogOption(
           key: const ValueKey('newSessionCurrentFolder'),
-          onPressed: () => _select(_NewSessionFolderAction.current),
+          onPressed: () => _select(NewSessionFolderAction.current),
           child: ListTile(
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -74,7 +99,7 @@ final class _NewSessionFolderDialogState
         if (defaultProjectFolderOps() != null)
           SimpleDialogOption(
             key: const ValueKey('newSessionChooseFolder'),
-            onPressed: () => _select(_NewSessionFolderAction.choose),
+            onPressed: () => _select(NewSessionFolderAction.choose),
             child: ListTile(
               title: Text(l10n.newSessionChooseFolder),
               leading: const Icon(Icons.create_new_folder_outlined),
@@ -83,7 +108,7 @@ final class _NewSessionFolderDialogState
         if (mountedPath == null)
           SimpleDialogOption(
             key: const ValueKey('newSessionSandboxFolder'),
-            onPressed: () => _select(_NewSessionFolderAction.sandbox),
+            onPressed: () => _select(NewSessionFolderAction.sandbox),
             child: ListTile(
               title: Text(l10n.newSessionSandboxFolder),
               leading: const Icon(Icons.drive_file_rename_outline),
@@ -110,7 +135,7 @@ final class _NewSessionFolderDialogState
               FaButton(
                 key: const ValueKey('newSessionCreate'),
                 label: l10n.networkCreate,
-                onPressed: () => _select(_NewSessionFolderAction.current),
+                onPressed: () => _select(NewSessionFolderAction.current),
               ),
             ],
           ),
@@ -120,16 +145,18 @@ final class _NewSessionFolderDialogState
   }
 }
 
-final class _NewSandboxFolderDialog extends StatefulWidget {
-  const _NewSandboxFolderDialog();
+/// Internal: shared across the wide_layout_shell facade files.
+final class NewSandboxFolderDialog extends StatefulWidget {
+  /// Internal: shared across the wide_layout_shell facade files.
+  const NewSandboxFolderDialog({super.key});
 
   @override
-  State<_NewSandboxFolderDialog> createState() =>
+  State<NewSandboxFolderDialog> createState() =>
       _NewSandboxFolderDialogState();
 }
 
 final class _NewSandboxFolderDialogState
-    extends State<_NewSandboxFolderDialog> {
+    extends State<NewSandboxFolderDialog> {
   final _controller = TextEditingController();
   final _formKey = GlobalKey<FormState>();
 
@@ -192,12 +219,12 @@ final class _NewSandboxFolderDialogState
 }
 
 /// Session creation semantics shared by narrow and wide shells.
-extension _WideLayoutShellSessionActions on _WideLayoutShellState {
+extension WideLayoutShellSessionActions on WideLayoutShellState {
   /// A picked/current mount is the session's project. Without one, allocate
   /// a real per-chat sandbox directory instead of putting every Personal
   /// session in the same container root. The repository stays shared; only
   /// the cloned service's working environment is scoped to the new folder.
-  Future<void> _createSessionInChosenFolder(
+  Future<void> createSessionInChosenFolder(
     AgentService service,
     AgentConfig config, {
     String? sandboxFolderName,
@@ -225,11 +252,11 @@ extension _WideLayoutShellSessionActions on _WideLayoutShellState {
     final title = sessionName?.trim() ?? '';
     if (title.isNotEmpty) {
       final names =
-          widget.sessionNamesStore ?? _namesStore ?? service.namesStoreOverride;
+          widget.sessionNamesStore ?? namesStore ?? service.namesStoreOverride;
       // Creation has already succeeded; title persistence is best-effort in
       // SessionNamesStore and never retries/clones a second session.
       await names?.rename(created.id, title);
     }
-    if (mounted && _isNarrow) await _pushNarrowChat();
+    if (mounted && isNarrow) await pushNarrowChat();
   }
 }

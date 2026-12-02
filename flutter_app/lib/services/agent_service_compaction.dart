@@ -2,11 +2,29 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of agent_service.dart: top-level helpers and the trailing compaction
-// hooks / store-view classes live here so the main file stays under the
-// 2800-line guard. Same library, so private members resolve.
+// A real library (partless transition #2546): top-level helpers and the
+// trailing compaction hooks / store-view classes live here; shared state
+// is reached through the agent_service.dart facade exports.
 
-part of 'agent_service.dart';
+import 'dart:async';
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+import 'package:fa_ui/fa_ui.dart'
+    show FaChatMessage;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'app_log.dart';
+import 'compaction_engine_loader.dart';
+
+import 'package:fa/services/task_models_store.dart';
+import 'package:fa/services/project_mount_env.dart';
+import 'package:fa/transformers_js/transformers_js_types.dart';
+import 'package:fa/webllm/webllm_types.dart';
+
+import 'agent_service.dart';
+
 
 /// Configuration needed to talk to a provider.
 final class AgentConfig {
@@ -122,7 +140,7 @@ class _AutoCompactorFlutterHooks implements AutoCompactorHooks {
   _AutoCompactorFlutterHooks(this.failures);
 
   /// Errors recorded via [onBothRolesFailed] — one entry per exhausted
-  /// summarizer ladder. `_maybeAutoCompact` turns the last one into the
+  /// summarizer ladder. `maybeAutoCompact` turns the last one into the
   /// chat notice once the transcript rebuild is done.
   final List<Object> failures;
 
@@ -148,7 +166,7 @@ class _AutoCompactorFlutterHooks implements AutoCompactorHooks {
 /// A live [Map] view of the [TaskModelsStore]'s role overrides in
 /// `roles:` config shape. Reads through on every access, so settings edits
 /// resolve on the next `task` spawn without rebuilding the agent (used by
-/// [_taskRolesResolver]).
+/// [taskRolesResolver]).
 ///
 /// Public (gh-1077): this IS the documented app-stores → roles mapping —
 /// one [ModelRef] per configured role — and the AC5 parity test drives it
@@ -216,11 +234,11 @@ extension CompactionWindowSizing on AgentService {
 
   /// The app's compaction engine (issue #148 D8, default flip #287):
   /// project .fah/config.yaml < ~/.fah/config.yaml, default structured.
-  CompactionEngine get _appCompactionEngine =>
+  CompactionEngine get appCompactionEngine =>
       loadAppCompactionEngine(env.sessionCwd) ?? CompactionEngine.structured;
 
   /// The host wiring for the live agent (gh-1077). The smol summarizer is
-  /// resolved lazily by [_maybeAutoCompact] — a broken smol chain must not
+  /// resolved lazily by [maybeAutoCompact] — a broken smol chain must not
   /// fail the pre-run gate — so it is not part of this getter. Exposed for
   /// the parity/window tests; [_conversationWindow] rides inside it.
   @visibleForTesting
@@ -233,12 +251,12 @@ extension CompactionWindowSizing on AgentService {
   int get conversationWindowForTest => _compactionWiring.conversationWindow;
 
   CompactionHostWiring get _compactionWiring => resolveCompactionHostWiring(
-    mainModel: _agent.state.model,
-    contextWindowCap: _contextWindowCap,
+    mainModel: agent.state.model,
+    contextWindowCap: contextWindowCap,
     systemOverheadTokens: _systemOverheadTokens,
     // GOAL #2394 (host parity): the same `compaction:` tuning keys the
     // CLI resolves — soft line, hand-over budget, hysteresis.
-    tuning: compactionTuningOverride ?? _appCompactionTuning,
+    tuning: compactionTuningOverride ?? appCompactionTuning,
   );
 
   /// Estimated tokens the provider counts against the context window on top
@@ -249,10 +267,10 @@ extension CompactionWindowSizing on AgentService {
   /// system prompt several times over, so ignoring it would size compaction
   /// against a window the engine does not actually have.
   int get _systemOverheadTokens {
-    var system = _agent.state.systemPrompt;
-    if (_providerKind == webLlmProviderKind ||
-        _providerKind == transformersJsProviderKind) {
-      system = '$system\n\n${promptToolInstructions(_agent.state.tools)}';
+    var system = agent.state.systemPrompt;
+    if (providerKindValue == webLlmProviderKind ||
+        providerKindValue == transformersJsProviderKind) {
+      system = '$system\n\n${promptToolInstructions(agent.state.tools)}';
     }
     return estimateTokens(UserMessage.text(system));
   }
@@ -263,16 +281,16 @@ extension CompactionWindowSizing on AgentService {
   /// (gh-1077: the same shared resolution the CLI computes through),
   /// builds the per-host smol/main summarizers, and surfaces failures
   /// in-chat instead of silently no-oping.
-  Future<bool> _maybeAutoCompact({bool postRun = false}) async {
+  Future<bool> maybeAutoCompact({bool postRun = false}) async {
     // GOAL #2394 (D6/E37): tags ride the wire only under the structured
     // engine — re-resolved per run like the engine itself (the Settings
     // picker edits apply without a restart).
-    _agent.recordTagsEnabled =
-        _appCompactionEngine == CompactionEngine.structured;
+    agent.recordTagsEnabled =
+        appCompactionEngine == CompactionEngine.structured;
     final wiring = _compactionWiring;
     handOverTrigger.hysteresis.turns =
         wiring.handOverHysteresisTurns ?? handOverHysteresisTurnsDefault;
-    if (_session == null || !wiring.enabled) return false;
+    if (session == null || !wiring.enabled) return false;
     final conversationWindow = wiring.conversationWindow;
     if (conversationWindow <= 0) return false;
     final settings = wiring.settings;
@@ -281,9 +299,9 @@ extension CompactionWindowSizing on AgentService {
     // tool-schema overhead when no provider-usage anchor prices them in —
     // the threshold must trip on what the next request actually carries.
     final transcriptTokens = estimateRequestTokens(
-      _agent.state.messages,
-      systemPrompt: _agent.state.systemPrompt,
-      tools: _agent.state.tools,
+      agent.state.messages,
+      systemPrompt: agent.state.systemPrompt,
+      tools: agent.state.tools,
     );
     final hard = shouldCompact(transcriptTokens, conversationWindow, settings);
     // GOAL #2394 (AC11/D8): the POST-RUN soft line arms the merged
@@ -312,25 +330,25 @@ extension CompactionWindowSizing on AgentService {
     final smolSlot = _resolveCompactionSmol();
 
     // gh-2554: the session instance the compaction writes through, kept
-    // across the run. The external-file watcher may swap `_session` to a
+    // across the run. The external-file watcher may swap `session` to a
     // fresh open WHILE this run is in flight (the run's own persist
     // flush triggers it) — the fresh open's index predates this run's
     // appends, so the post-run transcript rebuild must read the WRITING
     // instance, never the post-swap one.
-    final compactionSession = _session!;
+    final compactionSession = session!;
 
     final failures = <Object>[];
     try {
       await AutoCompactorFactory(
         session: compactionSession,
-        state: _agent.state,
+        state: agent.state,
         window: conversationWindow,
         settings: settings,
         sources: AutoCompactorSources(
           smolStream: smolSlot?.stream,
           smolModel: smolSlot?.model,
-          mainStream: _agent.streamFunction,
-          mainModel: _agent.state.model,
+          mainStream: agent.streamFunction,
+          mainModel: agent.state.model,
         ),
         hooks: _AutoCompactorFlutterHooks(failures),
         prompts: const CompactionPrompts(),
@@ -339,22 +357,22 @@ extension CompactionWindowSizing on AgentService {
         // config.yaml, default structured. Resolved per compaction so
         // edits apply without a restart (the Settings picker relies on
         // this — a flip takes effect at the NEXT compaction).
-        engine: _appCompactionEngine,
+        engine: appCompactionEngine,
         // gh-1409: the enabled skills' operative lines ride every
         // summarization prompt as the verbatim-preserve pinned block.
-        operativeSkills: _agent.operativeSkills,
+        operativeSkills: agent.operativeSkills,
         // GOAL #2394 (AC1/AC2): the last main request as sent (S0) — a
         // snapshot valid for the session's model selects the merged
         // hand-over (cache-affine prefix); the budget knob is
         // `compaction.handOver.maxTokens`.
-        requestSnapshot: _agent.requestSnapshots.validFor(_agent.state.model),
+        requestSnapshot: agent.requestSnapshots.validFor(agent.state.model),
         handOverMaxTokens: wiring.handOverMaxTokens ?? handOverMaxTokensDefault,
         // GOAL #2394 (AC11): the post-run soft line armed this run.
         softTriggered: soft,
       ).run();
       // The run may have appended records — the projection the snapshot
       // described is no longer the live one.
-      _agent.invalidateRequestSnapshot('compaction run');
+      agent.invalidateRequestSnapshot('compaction run');
     } on Object catch (error) {
       // A throwing run (unresolvable summarizer chain, engine crash) is a
       // compaction failure like any other: the session stays intact
@@ -367,8 +385,8 @@ extension CompactionWindowSizing on AgentService {
     // chat view from the session records (gh-2554): compaction cards and
     // expand controls replace the raw marker user bubbles, and the view
     // stays aligned with the wire projection the compactor just wrote.
-    _persistedCount = _agent.state.messages.length;
-    await _rebuildTranscriptFromSession(session: compactionSession);
+    persistedCount = agent.state.messages.length;
+    await rebuildTranscriptFromSession(session: compactionSession);
     // Surface the failure AFTER the rebuild so the notice is not wiped
     // (gh-1077 AC2): an in-chat system note naming where to fix the
     // summarizer, plus the debug log for post-mortems.
@@ -382,18 +400,18 @@ extension CompactionWindowSizing on AgentService {
         ),
       );
     }
-    // Extensions may not call the protected notifyListeners — _notify is
+    // Extensions may not call the protected notifyListeners — notify is
     // the class's own one-line wrapper, in scope via the same library.
-    _notify();
+    notify();
     // GOAL #2394 (D8): any run — success or failure alike — starts the
     // hysteresis window.
     handOverTrigger.recordRun();
     // Success signal for the over-window guard's auto-continuation: the
     // transcript actually shrank (same basis as the gate above).
     final afterTokens = estimateRequestTokens(
-      _agent.state.messages,
-      systemPrompt: _agent.state.systemPrompt,
-      tools: _agent.state.tools,
+      agent.state.messages,
+      systemPrompt: agent.state.systemPrompt,
+      tools: agent.state.tools,
     );
     return afterTokens < transcriptTokens;
   }
@@ -405,15 +423,15 @@ extension CompactionWindowSizing on AgentService {
   /// with, or `null` when compaction freed nothing — the loop then
   /// surfaces its verbatim guard error. The guard bounds this to ONE
   /// attempt per response; there is no loop here either.
-  Future<List<Message>?> _relieveOverWindow(List<Message> overWindow) async {
-    if (_session == null) return null;
+  Future<List<Message>?> relieveOverWindow(List<Message> overWindow) async {
+    if (session == null) return null;
     // gh-2554: the instance this relief writes through — the mirror
     // below must read the SAME instance (the file watcher may swap
-    // `_session` to a stale-index fresh open mid-relief).
-    final reliefSession = _session!;
+    // `session` to a stale-index fresh open mid-relief).
+    final reliefSession = session!;
     overWindowReliefCountForTest++;
-    final systemPrompt = _agent.state.systemPrompt;
-    final tools = _agent.state.tools;
+    final systemPrompt = agent.state.systemPrompt;
+    final tools = agent.state.tools;
     final beforeTokens = estimateRequestTokens(
       overWindow,
       systemPrompt: systemPrompt,
@@ -431,21 +449,21 @@ extension CompactionWindowSizing on AgentService {
     // (`_persistMessages` before compaction); best effort like every
     // persist pass — a failed flush keeps the pre-gh-2097 behavior.
     try {
-      await _persist();
+      await persist();
     } on Object {
       // The transcript stays in memory; the next trigger retries the
-      // missed appends (see _persistedCount).
+      // missed appends (see persistedCount).
     }
     // gh-209: the relief path runs ONLY the deterministic emergency tier
     // (hide stale tool groups + the local trim valve — seconds, no LM).
-    // The quality tier owns the turn boundaries ([_maybeAutoCompact]
+    // The quality tier owns the turn boundaries ([maybeAutoCompact]
     // after each run); a slow judge can no longer stall an in-turn
     // overflow.
     final wiring = _compactionWiring;
     if (wiring.conversationWindow > 0) {
       await EmergencyRelief(
         session: reliefSession,
-        state: _agent.state,
+        state: agent.state,
         window: wiring.conversationWindow,
         settings: wiring.settings,
       ).run();
@@ -453,12 +471,12 @@ extension CompactionWindowSizing on AgentService {
       // transcript — the pre-relief S0 is stale, drop it (the CLI's
       // `_runEmergencyRelief` does the same), or the next post-run soft
       // trigger builds the merged hand-over over the replaced prefix.
-      _agent.invalidateRequestSnapshot(
+      agent.invalidateRequestSnapshot(
         'over-window relief replaced the '
         'projection',
       );
     }
-    final after = _agent.state.messages.toList();
+    final after = agent.state.messages.toList();
     final afterTokens = estimateRequestTokens(
       after,
       systemPrompt: systemPrompt,
@@ -472,10 +490,10 @@ extension CompactionWindowSizing on AgentService {
     // the session records (gh-2554 — same contract as the post-run
     // compaction path above).
     // GOAL #2394 (AC2): S0 described the pre-relief, over-window prefix.
-    _agent.invalidateRequestSnapshot('over-window relief');
-    _persistedCount = after.length;
-    await _rebuildTranscriptFromSession(session: reliefSession);
-    _notify();
+    agent.invalidateRequestSnapshot('over-window relief');
+    persistedCount = after.length;
+    await rebuildTranscriptFromSession(session: reliefSession);
+    notify();
     AppLog.i(
       'compaction',
       'over-window relief done tokens=$afterTokens (was $beforeTokens)',
@@ -492,7 +510,7 @@ extension CompactionWindowSizing on AgentService {
   /// an on-device engine), the legacy direct-store build applies; `null` =
   /// the main stream summarizes.
   HarnessLlmSlot? _resolveCompactionSmol() {
-    final resolver = _taskRolesResolver;
+    final resolver = taskRolesResolver;
     if (resolver != null) {
       try {
         final role = resolver.resolveRole(smolModelRole);
@@ -512,25 +530,23 @@ extension CompactionWindowSizing on AgentService {
   /// connection's key). Kept for provider kinds the roles catalog cannot
   /// resolve (on-device engines).
   HarnessLlmSlot? _legacySmolSlotFromStore() {
-    final smolConfig = _taskModelsStore?.overrideFor(TaskRole.smol);
+    final smolConfig = taskModelsStore?.overrideFor(TaskRole.smol);
     if (smolConfig == null || smolConfig.modelId.isEmpty) return null;
-    var apiKey = _activeApiKey;
+    var apiKey = activeApiKey;
     final keyName = smolConfig.apiKeyName;
     if (keyName != null && keyName.isNotEmpty) {
-      final resolved = _secretsEnv != null
-          ? _secretsEnv.secretsSnapshot()[keyName]
-          : null;
+      final resolved = secretsEnv?.secretsSnapshot()[keyName];
       if (resolved != null && resolved.isNotEmpty) apiKey = resolved;
     }
     final model = Model(
       id: smolConfig.modelId,
       name: smolConfig.modelId,
-      api: _agent.state.model.api,
-      provider: _agent.state.model.provider,
+      api: agent.state.model.api,
+      provider: agent.state.model.provider,
       baseUrl: smolConfig.baseUrl,
-      contextWindow: _agent.state.model.contextWindow,
-      maxTokens: _agent.state.model.maxTokens,
-      input: _agent.state.model.input,
+      contextWindow: agent.state.model.contextWindow,
+      maxTokens: agent.state.model.maxTokens,
+      input: agent.state.model.input,
     );
     return (
       model: model,

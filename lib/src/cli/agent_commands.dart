@@ -1,7 +1,34 @@
 /// Agent discovery and listing commands split from [AgentCli] to keep
-/// agent_cli.dart under the repo's 2800-line size gate.
-/// Same library (a `part of`), so the extension sees the class's private members.
-part of 'agent_cli.dart';
+/// agent_cli.dart under the repo's 2800-line size gate. A facade library
+/// importing `agent_cli.dart`, so the extension reaches the class's
+/// public/@internal surface with no other change.
+library;
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../task/task.dart';
+import 'agent_tree.dart';
+import '../task/agent_discovery.dart';
+import '../task/subagent.dart';
+import '../skills/skills.dart';
+import '../context.dart';
+import '../session/session_storage.dart';
+import '../session/session_tree.dart';
+import '../types.dart';
+// The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
+// of the root library get a no-op stub with the same host-facing API.
+// Pasteboard reads are VM-only (fa-clip/xclip/PowerShell); web builds get
+// a stub that always reports unavailable.
+// Pasteboard writes (`/provider export`, gh-1606) are VM-only
+// (pbcopy/xclip/wl-copy/clip); web builds get a stub that always reports
+// unavailable.
+
+// The one-provider transfer container codec (issue #2090) and its `.fahx`
+// envelope crypto — pure, shared with the headless export.
+import 'tui_repl.dart';
+
+import 'agent_cli.dart';
 
 /// Implementation members of [AgentCli] for agent-type discovery and listing.
 extension AgentCliAgentExt on AgentCli {
@@ -18,7 +45,7 @@ extension AgentCliAgentExt on AgentCli {
       userRoots: roots.userRoots,
       allowedSources: allowedSources,
     );
-    _discoveredAgents = result.agents;
+    discoveredAgents = result.agents;
     for (final note in result.notes) {
       io.writeln('  agent discovery: $note');
     }
@@ -38,10 +65,10 @@ extension AgentCliAgentExt on AgentCli {
   }
 
   void _listDiscoveredAgentTypes() {
-    for (final agent in _discoveredAgents) {
+    for (final agent in discoveredAgents) {
       io.writeln('  ${agent.name} — ${agent.description}');
     }
-    if (_discoveredAgents.isEmpty) {
+    if (discoveredAgents.isEmpty) {
       io.writeln(
         '  (no discovered types — add .fah/agents/<name>.md to extend)',
       );
@@ -74,26 +101,27 @@ extension AgentCliAgentExt on AgentCli {
 
   /// The live agents tree: TUI picker of main + children, or a text dump in
   /// line mode. Rows carry a `mail:N` marker for pending inbox messages.
-  Future<void> _agentsTreePanel() async {
-    final children = _subagentManager.handles;
+  @internal
+  Future<void> agentsTreePanel() async {
+    final children = subagentManager.handles;
     final inboxCounts = <String, int>{
-      _subagentManager.selfId: await _subagentManager.pendingInboxCount(
-        _subagentManager.selfId,
+      subagentManager.selfId: await subagentManager.pendingInboxCount(
+        subagentManager.selfId,
       ),
       for (final h in children)
-        h.id: await _subagentManager.pendingInboxCount(h.id),
+        h.id: await subagentManager.pendingInboxCount(h.id),
     };
-    if (!_useTui || _tuiController == null) {
+    if (!useTui || tuiController == null) {
       _printAgentsTree(children, inboxCounts);
       return;
     }
-    _tuiController!.openPicker(
+    tuiController!.openPicker(
       'agents',
       'Agents',
       buildAgentTreeItems(
         children,
-        modelId: _agent.state.model.id,
-        messageCount: _agent.state.messages.length,
+        modelId: agent.state.model.id,
+        messageCount: agent.state.messages.length,
         inboxCounts: inboxCounts,
       ),
     );
@@ -108,14 +136,14 @@ extension AgentCliAgentExt on AgentCli {
 
   /// Prints the main session's summary (bare selection of "main").
   Future<void> _printMainInfo() async {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     io.writeln('[main]');
     io.writeln('  model: ${model.id} (${model.provider})');
-    io.writeln('  messages: ${_agent.state.messages.length}');
+    io.writeln('  messages: ${agent.state.messages.length}');
     await _printMainSessionPath();
-    io.writeln('  children: ${_subagentManager.handles.length}');
-    final inbox = await _subagentManager.pendingInboxCount(
-      _subagentManager.selfId,
+    io.writeln('  children: ${subagentManager.handles.length}');
+    final inbox = await subagentManager.pendingInboxCount(
+      subagentManager.selfId,
     );
     if (inbox > 0) io.writeln('  mail inbox: $inbox pending');
   }
@@ -123,7 +151,7 @@ extension AgentCliAgentExt on AgentCli {
   /// The `session:` line of the main summary — absent without a live
   /// session.
   Future<void> _printMainSessionPath() async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     final metadata = await session.getMetadata();
     io.writeln('  session: ${metadata.path}');
@@ -134,9 +162,9 @@ extension AgentCliAgentExt on AgentCli {
     List<SubagentHandle> children,
     Map<String, int> inboxCounts,
   ) {
-    final mainInbox = inboxCounts[_subagentManager.selfId] ?? 0;
+    final mainInbox = inboxCounts[subagentManager.selfId] ?? 0;
     io.writeln(
-      'main (orchestrator) · ${_agent.state.model.id}'
+      'main (orchestrator) · ${agent.state.model.id}'
       '${mainInbox > 0 ? ' · mail:$mainInbox' : ''}',
     );
     if (children.isEmpty) {
@@ -157,17 +185,17 @@ extension AgentCliAgentExt on AgentCli {
   /// Observes one child: prints its session tail, then (TUI) opens the
   /// action picker (send / back).
   Future<void> _observeSubagent(String id) async {
-    final handle = _subagentManager[id];
+    final handle = subagentManager[id];
     if (handle == null) {
       io.writeln(
         'no subagent "$id" — available: '
-        '${_subagentManager.handles.map((h) => h.id).join(', ')}',
+        '${subagentManager.handles.map((h) => h.id).join(', ')}',
       );
       return;
     }
     await _printSubagentObservation(handle);
-    if (!_useTui || _tuiController == null) return;
-    _tuiController!.openPicker('agentAction', 'agent $id', [
+    if (!useTui || tuiController == null) return;
+    tuiController!.openPicker('agentAction', 'agent $id', [
       MenuItem(
         key: 'open:$id',
         label: 'Open session',
@@ -203,9 +231,9 @@ extension AgentCliAgentExt on AgentCli {
 
   /// The pending inbox lines for one agent (`mail inbox (n): from …`).
   Future<void> _printPendingInbox(String id) async {
-    final fabric = _subagentManager.messaging;
+    final fabric = subagentManager.messaging;
     if (fabric == null) return;
-    final pending = await fabric.peek(_subagentManager.mailboxOf(id));
+    final pending = await fabric.peek(subagentManager.mailboxOf(id));
     if (pending.isEmpty) return;
     io.writeln('  mail inbox (${pending.length}):');
     for (final message in pending) {
@@ -217,7 +245,7 @@ extension AgentCliAgentExt on AgentCli {
 
   /// Picker routing for the child action picker.
   Future<void> pickAgentAction(String key) async {
-    if (key == 'back') return _agentsTreePanel();
+    if (key == 'back') return agentsTreePanel();
     if (key.startsWith('send:')) {
       return _askAndSendSubagent(key.substring(5));
     }
@@ -228,22 +256,22 @@ extension AgentCliAgentExt on AgentCli {
   /// the user watches the subagent's transcript live and returns to the
   /// parent with `/sessions` or `/resume`.
   Future<void> _openSubagentSession(String id) async {
-    final handle = _subagentManager[id];
+    final handle = subagentManager[id];
     final session = handle == null
         ? null
-        : await _openChildSession(handle.sessionId);
+        : await openChildSession(handle.sessionId);
     if (handle == null || session == null) {
       io.writeln('cannot open session for "$id" (unavailable)');
       return;
     }
     final metadata = await session.getMetadata();
-    await _switchToMetadata(metadata, 'subagent ${handle.agentType}:$id');
+    await switchToMetadata(metadata, 'subagent ${handle.agentType}:$id');
   }
 
   /// The send flow of the child action picker: prompt for the message and
   /// deliver it to the child.
   Future<void> _askAndSendSubagent(String id) async {
-    final message = await _askLine('message for $id: ');
+    final message = await askLine('message for $id: ');
     if (message?.trim().isNotEmpty != true) return;
     await _sendToSubagent(id, message!.trim());
   }
@@ -251,7 +279,7 @@ extension AgentCliAgentExt on AgentCli {
   /// Delivers a message to a child: live sessions get it appended; the
   /// agent_message queue covers the sibling-family path.
   Future<void> _sendToSubagent(String id, String message) async {
-    final handle = _subagentManager[id];
+    final handle = subagentManager[id];
     final guard = subagentReceiveGuard(handle, id);
     if (guard != null) {
       io.writeln(guard);
@@ -268,7 +296,7 @@ extension AgentCliAgentExt on AgentCli {
     String message,
   ) async {
     if (await _appendToChildSession(handle, message)) {
-      await _subagentManager.update(id, status: SubagentStatus.running);
+      await subagentManager.update(id, status: SubagentStatus.running);
       io.writeln('sent to "$id" — agent resumed');
     } else {
       await _queueSubagentMessage(id, message);
@@ -282,7 +310,7 @@ extension AgentCliAgentExt on AgentCli {
     SubagentHandle handle,
     String message,
   ) async {
-    final session = await _openChildSession(handle.sessionId);
+    final session = await openChildSession(handle.sessionId);
     if (session == null) return false;
     await session.appendMessage(UserMessage.text(message));
     return true;
@@ -291,7 +319,7 @@ extension AgentCliAgentExt on AgentCli {
   /// Queues [message] for [id] through the sibling pending queue (the
   /// fallback when the child session file cannot be opened).
   Future<void> _queueSubagentMessage(String id, String message) async {
-    await _subagentManager.enqueueMessage(
+    await subagentManager.enqueueMessage(
       id,
       SubagentMessage(
         fromId: 'parent',
@@ -307,7 +335,7 @@ extension AgentCliAgentExt on AgentCli {
     String sessionId, {
     int tail = 8,
   }) async {
-    final session = await _openChildSession(sessionId);
+    final session = await openChildSession(sessionId);
     if (session == null) return const [];
     final messages = await session.buildContextMessages();
     final last = messages.length > tail
@@ -316,7 +344,9 @@ extension AgentCliAgentExt on AgentCli {
     return [for (final message in last) _previewMessageLine(message)];
   }
 
-  Future<Session?> _openChildSession(String sessionId) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<Session?> openChildSession(String sessionId) async {
     try {
       final metadata = SessionMetadata(
         id: sessionId,
@@ -329,7 +359,7 @@ extension AgentCliAgentExt on AgentCli {
       // gh-1555 W1 (d7): the preview renders only the transcript TAIL —
       // open windowed so a child ledger past the gh-1073 full-open
       // backstop still previews (the full open refuses outright).
-      return await _repo.open(metadata, windowed: true);
+      return await repo.open(metadata, windowed: true);
     } on Object {
       return null;
     }

@@ -6,10 +6,21 @@
 // [AgentService] lives here so the main file stays under the 2800-line
 // guard. Same library, so private members resolve.
 
-part of 'agent_service.dart';
+import 'dart:collection';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+
+import 'package:fa/l10n/l10n_ext.dart';
+import 'agent_service.dart';
+
 
 extension AgentServiceAssistant on AgentService {
-  void _finalizeAssistant(AssistantMessage message) {
+  /// Internal: shared across the agent_service facade files.
+  void finalizeAssistant(AssistantMessage message) {
     debugPrint(
       '[Fa] finalizeAssistant: stopReason=${message.stopReason}, '
       'contentBlocks=${message.content.length}, '
@@ -20,8 +31,8 @@ extension AgentServiceAssistant on AgentService {
     // streamed row, so a reply ending inside `m\d+` never drops its last
     // bytes; a message-initial tail is the gh-2412 leading alias and
     // strips instead. Flush resets the filter for the next message.
-    final echoTail = _recordTagEcho.flush();
-    final streamedTarget = _currentAssistantMessage;
+    final echoTail = recordTagEcho.flush();
+    final streamedTarget = currentAssistantMessage;
     if (echoTail.isNotEmpty && streamedTarget != null) {
       streamedTarget.content += echoTail;
     }
@@ -40,7 +51,7 @@ extension AgentServiceAssistant on AgentService {
     _applyAssistantRow(message, text, hasToolCalls);
     _applyThinkingRow(thinking);
     _reportStopFailure(message);
-    _notify();
+    notify();
   }
 
   /// A completed turn with neither text nor tool calls (small on-device
@@ -62,7 +73,7 @@ extension AgentServiceAssistant on AgentService {
   /// instead of a bare retry suggestion. UserMessage.content is Object:
   /// a plain String or a block list.
   String _blankCompletionText(String text) {
-    final lastUserContent = _agent.state.messages.reversed
+    final lastUserContent = agent.state.messages.reversed
         .whereType<UserMessage>()
         .firstOrNull
         ?.content;
@@ -88,7 +99,7 @@ extension AgentServiceAssistant on AgentService {
     String text,
     bool hasToolCalls,
   ) {
-    final target = _currentAssistantMessage;
+    final target = currentAssistantMessage;
     if (target == null) {
       if (!_skipAssistantRow(text, hasToolCalls, message)) {
         messages.add(FahChatMessage(role: 'assistant', content: text));
@@ -100,7 +111,7 @@ extension AgentServiceAssistant on AgentService {
       // run) must not linger as an invisible bubble either.
       messages.remove(target);
     }
-    _currentAssistantMessage = null;
+    currentAssistantMessage = null;
   }
 
   /// Whether a null-target completion adds NO assistant row.
@@ -118,7 +129,7 @@ extension AgentServiceAssistant on AgentService {
   /// The thinking transcript row: appended when new, else folded into the
   /// streamed thinking row (an empty tail keeps the streamed content).
   void _applyThinkingRow(String thinking) {
-    final thinkingTarget = _currentThinkingMessage;
+    final thinkingTarget = currentThinkingMessage;
     if (thinkingTarget == null) {
       if (thinking.isNotEmpty) {
         messages.add(FahChatMessage(role: 'thinking', content: thinking));
@@ -128,7 +139,7 @@ extension AgentServiceAssistant on AgentService {
           ? thinking
           : thinkingTarget.content;
     }
-    _currentThinkingMessage = null;
+    currentThinkingMessage = null;
   }
 
   /// Error/aborted stops surface visibly: a failed run is a VISIBLE error

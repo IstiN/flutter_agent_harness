@@ -43,6 +43,9 @@ gates:
   loc:
     enabled: true
     max_lines: 2800
+    # #2546 (W0-2): same aggregate lens as the root config — test/ +
+    # example/ hold zero part groups today; the flag keeps that honest.
+    is_aggregate_parts: true
     exclude:
       - '**.g.dart'
       - '**.freezed.dart'

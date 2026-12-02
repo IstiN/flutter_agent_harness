@@ -2,20 +2,42 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:fa/boot/host_connection_resolver.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+
+import 'package:fa/services/agent_network_controller.dart';
+import 'package:fa/services/tools_availability_store.dart';
+import 'package:fa/services/project_mount_env.dart';
+import 'package:fa/prompts.g.dart';
+import 'package:fa/transformers_js/transformers_js_service.dart';
+import 'package:fa/transformers_js/transformers_js_stream_function.dart';
+import 'package:fa/transformers_js/transformers_js_types.dart';
+import 'package:fa/webllm/webllm_service.dart';
+import 'package:fa/webllm/webllm_stream_function.dart';
+import 'package:fa/webllm/webllm_types.dart';
+import 'agent_service.dart';
+import 'agent_service_connection_guard.dart';
+import 'agent_service_prompt.dart';
+
 
 /// Backend wiring of [AgentService]: the stream-function picker, the
 /// redaction + approval attachment, the skills/tools consent setters,
 /// the system-prompt composition, and the secret-request host
-/// handlers. The private state they drive stays on the class in
-/// `agent_service.dart` (extensions hold no instance state; same
-/// library, so private members resolve).
+/// handlers. The state they drive lives on the class in
+/// `agent_service.dart` (extensions hold no instance state; shared
+/// members are reached through the facade exports).
 extension AgentServiceWiring on AgentService {
   /// Picks the stream function for [config]'s backend: the on-device
   /// bridges for `webllm`/`transformers_js`, the HTTP adapters
   /// otherwise. HTTP adapters get the live session id as the prompt-cache
   /// affinity key (resolved lazily — the session is created after this).
-  StreamFunction _streamFunctionFor(AgentConfig config) {
+  /// Internal: shared across the agent_service facade files.
+  StreamFunction streamFunctionFor(AgentConfig config) {
     if (config.providerKind == webLlmProviderKind) {
       return webLlmStreamFunction(createWebLlmService());
     }
@@ -28,8 +50,8 @@ extension AgentServiceWiring on AgentService {
     // Issue #327: provider auth failures surface the owning row's name —
     // a bare `401: No cookie auth credentials found` gives the user no
     // idea WHICH provider row to fix. On-device bridges keep raw errors.
-    String? Function() rowLabel = () => _connectionDisplayName(
-      _providerRegistry,
+    String? Function() rowLabel = () => connectionDisplayName(
+      bootProviderRegistry,
       config.baseUrl,
     ); // null = pass-through, no registry row to name.
     // The bare provider stream — the host decorator must see the RAW
@@ -39,7 +61,7 @@ extension AgentServiceWiring on AgentService {
     StreamFunction providerFor(String key) => providerStreamFunction(
       config.providerKind,
       key,
-      sessionId: () => _session?.cachedId,
+      sessionId: () => session?.cachedId,
     );
     // The host-session seam (gh-2391): requests riding the host entry get
     // the quota notice + one silent bridge re-resolution. Non-host (and
@@ -62,47 +84,50 @@ extension AgentServiceWiring on AgentService {
   /// empty redactor: `request_secret` grants register values at runtime and
   /// must be masked from that point on (an empty redactor's hooks are a
   /// cheap pass-through).
-  void _attachRedactor(
+  /// Internal: shared across the agent_service facade files.
+  void attachRedactor(
     SecretRedactor? redactor, [
     Map<String, String> bootSecrets = const {},
   ]) {
     // Seed for the live re-enable ([AgentServiceAppConfig]).
-    if (bootSecrets.isNotEmpty) _bootSecrets = bootSecrets;
+    if (bootSecrets.isNotEmpty) this.bootSecrets = bootSecrets;
     if (redactor == null) return;
-    attachSecretRedactor(_agent, redactor);
+    attachSecretRedactor(agent, redactor);
     // The layered pipeline (issue #24), now config-driven (AC4); a
     // yaml-disabled one stays null, exactly like the CLI.
-    if (_yamlRedactConfig is RedactionConfig && !_yamlRedactConfig!.enabled) {
+    if (yamlRedactConfig is RedactionConfig && !yamlRedactConfig!.enabled) {
       return;
     }
-    _redactionPipeline ??= RedactionPipeline(
+    redactionPipeline ??= RedactionPipeline(
       registeredSecrets: [
         for (final value in bootSecrets.values)
           if (value.length >= SecretRedactor.minValueLength) value,
       ],
-      config: _yamlRedactConfig ?? const RedactionConfig(),
+      config: yamlRedactConfig ?? const RedactionConfig(),
     );
-    attachRedactionPipeline(_agent, _redactionPipeline!);
+    attachRedactionPipeline(agent, redactionPipeline!);
   }
 
   /// Registers a secret into both masking systems (legacy exact redactor
   /// + the layered pipeline's registered layer).
-  void _registerRedactionSecret(String name, String value) {
-    _redactor?.register(name, value);
-    _redactionPipeline?.registerSecret(value);
+  /// Internal: shared across the agent_service facade files.
+  void registerRedactionSecret(String name, String value) {
+    redactor?.register(name, value);
+    redactionPipeline?.registerSecret(value);
   }
 
   /// Attaches the approval gate. The prompt surface is [approvalPromptHandler]
   /// — installed by the chat screen, which owns a [BuildContext]; until then
   /// (and whenever it is unset) prompt-policy calls are denied, the safe
   /// default for a sandbox.
-  void _attachApproval() {
+  /// Internal: shared across the agent_service facade files.
+  void attachApprovalPrompt() {
     approval.prompt = (request) {
       final handler = approvalPromptHandler;
       if (handler == null) return ApprovalDecision.deny;
       return handler(request);
     };
-    attachApproval(_agent, approval);
+    attachApproval(agent, approval);
   }
 
   /// The composed registry's tool names, in registration order (issue
@@ -112,28 +137,28 @@ extension AgentServiceWiring on AgentService {
   /// call time.
   @visibleForTesting
   List<String> get registeredToolNamesForTest => [
-    for (final tool in _agent.state.tools) tool.name,
+    for (final tool in agent.state.tools) tool.name,
   ];
 
   /// Exposes the agent's registered tools to tests (ask-tool wiring checks).
   @visibleForTesting
-  List<Tool> get toolsForTest => _agent.state.tools;
+  List<Tool> get toolsForTest => agent.state.tools;
 
   /// Exposes the live system prompt to tests (memory-section checks).
   @visibleForTesting
-  String get systemPromptForTest => _agent.state.systemPrompt;
+  String get systemPromptForTest => agent.state.systemPrompt;
 
   /// Exposes the live secrets env to tests (`request_secret` grant checks).
   @visibleForTesting
-  SecretsExecutionEnv? get secretsEnvForTest => _secretsEnv;
+  SecretsExecutionEnv? get secretsEnvForTest => secretsEnv;
 
   /// Exposes the redactor to tests (runtime secret registration checks).
   @visibleForTesting
-  SecretRedactor? get redactorForTest => _redactor;
+  SecretRedactor? get redactorForTest => redactor;
 
   /// The current consent for third-party skill discovery (`.claude`,
   /// `.github/skills`, `.codex`). Default: [SkillsAccess.granted].
-  SkillsAccess get skillsAccess => _skillsAccess;
+  SkillsAccess get skillsAccess => skillsAccessValue;
 
   // gh-1848: the extension `setSkillsAccess` twin was DELETED as dead code —
   // class members always shadow extension members, and `AgentService` declares
@@ -144,13 +169,13 @@ extension AgentServiceWiring on AgentService {
 
   /// The base system prompt plus the skills/context suffix (kept as one
   /// place so model/provider switches preserve the sections).
-  String _composeSystemPrompt(AgentConfig config) {
-    final base = _effectiveAgentSystemPrompt(config, _redactor);
+  String composeSystemPrompt(AgentConfig config) {
+    final base = effectiveAgentSystemPrompt(config, redactor);
     final parts = [
       base,
       ?_projectMountNote(),
-      if (_promptSuffix.isNotEmpty) _promptSuffix,
-      if (_memorySection.isNotEmpty) _memorySection,
+      if (promptSuffix.isNotEmpty) promptSuffix,
+      if (memorySection.isNotEmpty) memorySection,
       if (_messagingSection().isNotEmpty) _messagingSection(),
     ];
     return parts.join('\n\n');
@@ -160,7 +185,7 @@ extension AgentServiceWiring on AgentService {
   /// the fabric + how discovery/addressing work. Empty until the session
   /// (and thus the mailbox prefix) exists.
   String _messagingSection() {
-    final manager = _subagentManager;
+    final manager = subagentManagerValue;
     if (manager == null ||
         manager.messaging == null ||
         manager.mailboxPrefix.isEmpty) {
@@ -174,14 +199,15 @@ extension AgentServiceWiring on AgentService {
 
   /// Re-reads the `<memory>` section from the memory stores and recomposes
   /// the prompt when it changed.
-  Future<void> _refreshMemorySection() async {
-    final controller = _memoryController;
-    final config = _config;
+  /// Internal: shared across the agent_service facade files.
+  Future<void> refreshMemorySection() async {
+    final controller = memoryController;
+    final config = this.config;
     if (controller == null || config == null) return;
     final section = await controller.formatPromptSection();
-    if (section == _memorySection) return;
-    _memorySection = section;
-    _agent.state.systemPrompt = _composeSystemPrompt(config);
+    if (section == memorySection) return;
+    memorySection = section;
+    agent.state.systemPrompt = composeSystemPrompt(config);
   }
 
   /// The project-folder mount note for the system prompt (macOS): tells the
@@ -201,22 +227,24 @@ extension AgentServiceWiring on AgentService {
   /// Recomposes the system prompt after the project-folder mount changes
   /// (the file browser's open/unmount flow).
   void refreshProjectMountPrompt() {
-    final config = _config;
+    final config = this.config;
     if (config != null) {
-      _agent.state.systemPrompt = _composeSystemPrompt(config);
+      agent.state.systemPrompt = composeSystemPrompt(config);
     }
   }
 
   /// The memory LLM slot, resolved per call: the `smol` task-model override
   /// when one is set (settings change mid-session), else the main model.
-  HarnessLlmSlot? _resolveMemoryLlmSlot() {
-    final role = _taskRolesResolver?.resolveRole(smolModelRole);
+  /// Internal: shared across the agent_service facade files.
+  HarnessLlmSlot? resolveMemoryLlmSlot() {
+    final role = taskRolesResolver?.resolveRole(smolModelRole);
     if (role != null) return role;
-    return (model: _agent.state.model, stream: _agent.streamFunction);
+    return (model: agent.state.model, stream: agent.streamFunction);
   }
 
   /// Routes the ask tool's questions to the installed [askHandler].
-  Future<List<AskAnswer>?> _answerAskQuestions(
+  /// Internal: shared across the agent_service facade files.
+  Future<List<AskAnswer>?> answerAskQuestions(
     List<AskQuestion> questions,
   ) async {
     final handler = askHandler;
@@ -229,7 +257,8 @@ extension AgentServiceWiring on AgentService {
   /// store, injected into the running shell environment, and registered with
   /// the redactor — so the next run's system-prompt name list, bash `$NAME`
   /// expansion, and transcript redaction all pick it up.
-  Future<RequestSecretResult?> _handleSecretRequest(
+  /// Internal: shared across the agent_service facade files.
+  Future<RequestSecretResult?> handleSecretRequest(
     String name,
     String reason,
   ) async {
@@ -245,7 +274,7 @@ extension AgentServiceWiring on AgentService {
   /// `jsr.fa.keys.list/get` bridge. Empty for services built around a
   /// pre-constructed [Agent].
   Map<String, String> hostSecrets() =>
-      _secretsEnv?.secretsSnapshot() ?? const {};
+      secretsEnv?.secretsSnapshot() ?? const {};
 
   /// The Keys settings section is the production revocation path
   /// (gh-1444 E3): the store's ChangeNotifier fires on every save/delete
@@ -254,22 +283,23 @@ extension AgentServiceWiring on AgentService {
   /// the NAME on the roster so `env` renders `NAME: ABSENT`), a saved name
   /// is (re-)injected. Names the store never carried (dotenv entries,
   /// `request_secret` grants) are never revoked by a store edit.
-  void _reconcileSessionKeySecrets() {
-    final env = _secretsEnv;
-    final store = _sessionKeys;
+  /// Internal: shared across the agent_service facade files.
+  void reconcileSessionKeySecrets() {
+    final env = secretsEnv;
+    final store = sessionKeys;
     if (env == null || store == null) return;
     final savedNames = store.names.toSet();
-    for (final name in _storeSecretNames.difference(savedNames).toList()) {
+    for (final name in storeSecretNames.difference(savedNames).toList()) {
       env.revokeSecret(name);
-      _storeSecretNames.remove(name);
+      storeSecretNames.remove(name);
     }
     for (final name in savedNames) {
       final value = store.valueOf(name);
       if (value == null || value.isEmpty) continue;
       if (env.secretsSnapshot()[name] == value) continue;
       env.addSecrets({name: value});
-      _registerRedactionSecret(name, value);
-      _storeSecretNames.add(name);
+      registerRedactionSecret(name, value);
+      storeSecretNames.add(name);
     }
   }
 
@@ -285,26 +315,26 @@ extension AgentServiceWiring on AgentService {
     // Services built around a pre-constructed Agent (tests) may have none of
     // these; the grant still applies for the caller, it just is not
     // persisted or injected — [RequestSecretResult.persisted] reflects that.
-    await _sessionKeys?.set(result.name, result.value);
-    _secretsEnv?.addSecrets({result.name: result.value});
-    _registerRedactionSecret(result.name, result.value);
+    await sessionKeys?.set(result.name, result.value);
+    secretsEnv?.addSecrets({result.name: result.value});
+    registerRedactionSecret(result.name, result.value);
     return RequestSecretResult(
       name: result.name,
       value: result.value,
-      persisted: _sessionKeys != null,
+      persisted: sessionKeys != null,
     );
   }
 
   /// The user's per-tool availability choices (the app twin of the CLI
   /// `tools:` section; persisted via [ToolsAvailabilityStore]).
-  ToolsConfig get toolsConfig => _toolsAvailability.config;
+  ToolsConfig get toolsConfig => toolsAvailability.config;
 
   /// Model id of the active backend, read live from the agent's model state;
   /// the settings Task models section uses it as the editor's placeholder.
-  String get agentModelId => _agent.state.model.id;
+  String get agentModelId => agent.state.model.id;
 
   /// The agent's opt-in hub membership (issue #402) — surfaces read the
   /// live state and toggle the join from here.
   AgentNetworkController get agentNetwork =>
-      _agentNetwork ?? (throw StateError('agentNetwork before initialize()'));
+      agentNetworkValue ?? (throw StateError('agentNetwork before initialize()'));
 }

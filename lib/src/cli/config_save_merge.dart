@@ -1,15 +1,25 @@
 /// The `saveCliConfig` merge machinery (gh-2422): the three-way emit over
-/// top-level yaml blocks and the project-file targeting. A `part` of
-/// `cli_config.dart` (the save owns the write chains and the atomic write,
-/// this file owns the block algebra), so the helpers see the library's
-/// private members (`_serializedConfigWrite`, `_atomicConfigWrite`).
+/// top-level yaml blocks and the project-file targeting. A library
+/// imported by `cli_config.dart` (the save owns the write chains and the
+/// atomic write, this file owns the block algebra); the helpers reach the
+/// save library's `@internal` members (`serializedConfigWrite`,
+/// `atomicConfigWrite`).
 ///
 /// Vocabulary: a "top-level block" is one column-0 `key:` line plus its
 /// indented/comment continuation lines — exactly what the disk backstop
-/// always carved out (`_topLevelYamlBlock`). The typed `toYaml()` renders
+/// always carved out (`topLevelYamlBlock`). The typed `toYaml()` renders
 /// are unions of such blocks, so a per-block comparison of two renders IS
 /// a per-section comparison.
-part of 'cli_config.dart';
+
+library;
+
+import 'dart:io';
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../exceptions.dart';
+import 'cli_config.dart';
 
 /// The project-capable sections a save may target into
 /// `<projectDir>/.fah/config.yaml`: every section the boot actually reads
@@ -26,7 +36,8 @@ part of 'cli_config.dart';
 /// machine-local toggle travel via git. The sanctioned project-scope
 /// writer is the explicit `/tools <id> project` flow
 /// (`_mergeToolsIntoFile`, per-key surgical), not `persistConfig`.
-const _projectSaveSections = <String>{
+@internal
+const projectSaveSections = <String>{
   'memory',
   'cube',
   'spills',
@@ -58,7 +69,8 @@ int _blockEndLine(List<String> lines, int start) {
 
 /// The top-level block of [text] for [key] (key line + indented/comment
 /// body) as a trailing-newline-terminated string, or null when absent.
-String? _topLevelYamlBlock(String text, String key) {
+@internal
+String? topLevelYamlBlock(String text, String key) {
   final lines = text.split('\n');
   var start = -1;
   for (var i = 0; i < lines.length; i++) {
@@ -73,11 +85,12 @@ String? _topLevelYamlBlock(String text, String key) {
 }
 
 /// Every top-level block of [text] as `key → block` (see
-/// [_topLevelYamlBlock]). Column-0 lines before the first key (a file
+/// [topLevelYamlBlock]). Column-0 lines before the first key (a file
 /// header comment) belong to no block. A typed render never repeats a
 /// key, and neither does a valid yaml document — duplicate column-0 keys
 /// would be duplicate mapping keys, which yaml forbids.
-Map<String, String> _topLevelYamlBlocks(String text) {
+@internal
+Map<String, String> topLevelYamlBlocks(String text) {
   final blocks = <String, String>{};
   final lines = text.split('\n');
   var i = 0;
@@ -105,7 +118,8 @@ Map<String, String> _topLevelYamlBlocks(String text) {
 /// resurrect them from disk. Without a baseline the whole render is the
 /// emit and nothing counts as removed: the legacy caller-wins contract
 /// the section-preservation regression tests pin.
-({String emitted, Set<String> removed}) _threeWayEmit(
+@internal
+({String emitted, Set<String> removed}) threeWayEmit(
   CliConfig merged,
   CliConfig? base,
 ) {
@@ -113,8 +127,8 @@ Map<String, String> _topLevelYamlBlocks(String text) {
   if (base == null) {
     return (emitted: rendered, removed: const <String>{});
   }
-  final baseBlocks = _topLevelYamlBlocks(base.toYaml());
-  final newBlocks = _topLevelYamlBlocks(rendered);
+  final baseBlocks = topLevelYamlBlocks(base.toYaml());
+  final newBlocks = topLevelYamlBlocks(rendered);
   final kept = StringBuffer();
   for (final entry in newBlocks.entries) {
     if (baseBlocks[entry.key] != entry.value) kept.write(entry.value);
@@ -129,10 +143,11 @@ Map<String, String> _topLevelYamlBlocks(String text) {
 /// Drops [keys]' blocks from a top-level-block union [emitted] — the
 /// sections the project write took over must not re-render into the
 /// global file too.
-String _dropTopLevelBlocks(String emitted, Set<String> keys) {
+@internal
+String dropTopLevelBlocks(String emitted, Set<String> keys) {
   if (keys.isEmpty || emitted.isEmpty) return emitted;
   final buffer = StringBuffer();
-  for (final entry in _topLevelYamlBlocks(emitted).entries) {
+  for (final entry in topLevelYamlBlocks(emitted).entries) {
     if (!keys.contains(entry.key)) buffer.write(entry.value);
   }
   return buffer.toString();
@@ -164,7 +179,7 @@ String _replaceTopLevelBlock(String text, String key, String block) {
   ].join('\n');
 }
 
-/// Writes every project-capable section ([_projectSaveSections]) the
+/// Writes every project-capable section ([projectSaveSections]) the
 /// caller CHANGED vs [base] into `<projectDir>/.fah/config.yaml` when the
 /// section LIVES there — the project scope wins at boot, so the edit must
 /// land in the file that wins — and returns the targeted keys for the
@@ -189,7 +204,8 @@ String _replaceTopLevelBlock(String text, String key, String block) {
 /// a stderr warning (the `_mergeToolsIntoFile` print-and-continue
 /// contract) instead of throwing out of `persistConfig` — one hostile
 /// workspace must not brick session config persistence.
-Future<Set<String>> _saveChangedProjectSections({
+@internal
+Future<Set<String>> saveChangedProjectSections({
   required String projectDir,
   required CliConfig config,
   required CliConfig? base,
@@ -199,10 +215,10 @@ Future<Set<String>> _saveChangedProjectSections({
   final file = File('$projectDir/.fah/config.yaml');
   if (!file.existsSync()) return const {};
   if (_samePath(file.path, globalConfigPath)) return const {};
-  final newBlocks = _topLevelYamlBlocks(config.toYaml());
-  final baseBlocks = _topLevelYamlBlocks(base.toYaml());
+  final newBlocks = topLevelYamlBlocks(config.toYaml());
+  final baseBlocks = topLevelYamlBlocks(base.toYaml());
   try {
-    return await _serializedConfigWrite<Set<String>>(
+    return await serializedConfigWrite<Set<String>>(
       file.path,
       () => _applyFreshProjectTargets(file, baseBlocks, newBlocks),
     );
@@ -219,7 +235,7 @@ Future<Set<String>> _saveChangedProjectSections({
 /// chain's read decides — derives the targets from that text, applies the
 /// upserts, validates the edited document, and writes atomically,
 /// returning the targeted keys (empty when the fresh disk state targets
-/// nothing). Split out of [_saveChangedProjectSections] for the CRAP
+/// nothing). Split out of [saveChangedProjectSections] for the CRAP
 /// ratchet; the FS errors it throws are the caller's degrade boundary.
 Future<Set<String>> _applyFreshProjectTargets(
   File file,
@@ -247,7 +263,7 @@ Future<Set<String>> _applyFreshProjectTargets(
     throw ConfigException('refusing to write unparseable ${file.path}');
   }
   CliConfig.fromYaml(edited);
-  await _atomicConfigWrite(file, text);
+  await atomicConfigWrite(file, text);
   return targets;
 }
 
@@ -261,7 +277,7 @@ Set<String> _projectTargets(
 ) {
   final carried = <String>{
     for (final key in doc.keys)
-      if (_projectSaveSections.contains('$key')) '$key',
+      if (projectSaveSections.contains('$key')) '$key',
   };
   if (carried.isEmpty) return const {};
   return <String>{

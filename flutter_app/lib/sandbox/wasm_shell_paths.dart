@@ -1,9 +1,19 @@
-part of 'wasm_shell.dart';
 
-extension _WasiShellPaths on WasiSandboxShell {
-  io.File _hostFile(String sandboxPath) => io.File(_hostPath(sandboxPath));
 
-  String _hostPath(String sandboxPath) {
+import 'dart:io' as io;
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'package:fa/sandbox/sandbox_host_paths.dart';
+import 'package:fa/sandbox/wasm_shell_builtins.dart';
+import 'wasm_shell.dart';
+
+/// Internal: shared across the wasm_shell facade files.
+extension WasiShellPaths on WasiSandboxShell {
+  io.File hostFile(String sandboxPath) => io.File(hostPath(sandboxPath));
+
+/// Internal: shared across the wasm_shell facade files.
+  String hostPath(String sandboxPath) {
     final host = sandboxHostPath ?? '';
     final mounted = projectMount?.liveMountedProjectPath;
     if (mounted != null && mounted.isNotEmpty) {
@@ -21,7 +31,7 @@ extension _WasiShellPaths on WasiSandboxShell {
     // SandboxedExecutionEnv._map, a sandbox-virtual path that textually
     // begins with the host root is treated as already mapped; both
     // readings stay inside the sandbox.
-    if (_sandboxHostRoot?.contains(sandboxPath) ?? false) {
+    if (sandboxHostRoot?.contains(sandboxPath) ?? false) {
       return sandboxPath;
     }
     final stripped = sandboxPath.startsWith('/')
@@ -33,8 +43,8 @@ extension _WasiShellPaths on WasiSandboxShell {
   /// Effective environment visible to WASM commands, builtins, and variable
   /// expansion: sandbox defaults, persistent `export`ed variables, and any
   /// per-call overrides (later wins).
-  Map<String, String> _effectiveEnv(ShellExecOptions? options) {
-    final cwd = _effectiveCwd(options);
+  Map<String, String> effectiveEnv(ShellExecOptions? options) {
+    final cwd = effectiveCwd(options);
     return <String, String>{
       'HOME': '/',
       'PATH': '/bin',
@@ -42,12 +52,12 @@ extension _WasiShellPaths on WasiSandboxShell {
       'SHELL': '/bin/sh',
       'TERM': 'dumb',
       'USER': io.Platform.environment['USER'] ?? 'Fa',
-      ..._shellEnv,
+      ...shellEnv,
       ...?options?.env,
       // POSIX `$?` (issue #1335): the last completed stage's exit code.
       // Placed after every spread so it always reports the real status; the
       // `env` builtin and the WASI spawn env filter it out.
-      '?': '${_lastStageExitCode ?? 0}',
+      '?': '${lastStageExitCode ?? 0}',
     };
   }
 
@@ -55,7 +65,7 @@ extension _WasiShellPaths on WasiSandboxShell {
   /// returns an absolute path starting at the sandbox root `/`.
   String _normalizeSandboxPath(String path) => normalizeLexicalPath(path);
 
-  /// Effective guest cwd for an exec: the shell-tracked [_currentDir],
+  /// Effective guest cwd for an exec: the shell-tracked [currentDir],
   /// unless the caller explicitly asked for a DIFFERENT cwd.
   ///
   /// The harness layer reports the *host* sandbox directory as the env cwd
@@ -71,9 +81,9 @@ extension _WasiShellPaths on WasiSandboxShell {
   /// form via the shared [SandboxHostRoot] convention — hardened against
   /// trailing separators and symlink/case spelling variants (gh-1274
   /// review); anything outside the sandbox is left unchanged.
-  String _effectiveCwd(ShellExecOptions? options) {
-    var cwd = _currentDir;
-    final root = _sandboxHostRoot;
+  String effectiveCwd(ShellExecOptions? options) {
+    var cwd = currentDir;
+    final root = sandboxHostRoot;
     final requested = options?.cwd;
     if (requested != null) {
       var mapped = root?.stripToSandboxPath(requested) ?? requested;
@@ -100,7 +110,7 @@ extension _WasiShellPaths on WasiSandboxShell {
   /// they address a path the WASI guest cannot see, so `ls` (which rewrote
   /// its operand) shows a file `cat <absolute>` cannot read — the
   /// file-visibility split of issue #1335.
-  String _resolveSandboxPath(String path, String cwd) {
+  String resolveSandboxPath(String path, String cwd) {
     if (path.startsWith('/')) {
       return _normalizeSandboxPath(_toGuestPath(path));
     }
@@ -120,7 +130,7 @@ extension _WasiShellPaths on WasiSandboxShell {
         return '/project/${path.substring(mounted.length + 1)}';
       }
     }
-    return _sandboxHostRoot?.stripToSandboxPath(path) ?? path;
+    return sandboxHostRoot?.stripToSandboxPath(path) ?? path;
   }
 
   /// Rewrites relative path arguments to absolute sandbox paths based on
@@ -128,7 +138,7 @@ extension _WasiShellPaths on WasiSandboxShell {
   /// `cd /work` would otherwise look for `/file.txt`. Operand classification
   /// routes through [pathPositionalCommands] / [nonPathFlagValues]
   /// (wasm_shell_builtins.dart, issue #558 family).
-  List<String> _rewriteRelativeArgs(
+  List<String> rewriteRelativeArgs(
     String command,
     List<String> args,
     String cwd,
@@ -161,7 +171,7 @@ extension _WasiShellPaths on WasiSandboxShell {
         result.add(arg);
         continue;
       }
-      result.add(_maybeRewritePath(command, arg, cwd));
+      result.add(maybeRewritePath(command, arg, cwd));
     }
     return result;
   }
@@ -187,12 +197,13 @@ extension _WasiShellPaths on WasiSandboxShell {
     if (key != 'if' && key != 'of') return arg;
     final value = arg.substring(idx + 1);
     if (value.isEmpty) return arg;
-    return '$key=${_resolveSandboxPath(value, cwd)}';
+    return '$key=${resolveSandboxPath(value, cwd)}';
   }
 
-  String _maybeRewritePath(String command, String arg, String cwd) {
+/// Internal: shared across the wasm_shell facade files.
+  String maybeRewritePath(String command, String arg, String cwd) {
     if (_isVerbatimArg(arg)) return arg;
-    // Absolute operands resolve through _resolveSandboxPath too: a
+    // Absolute operands resolve through resolveSandboxPath too: a
     // host-projection path (the shape the env cwd and file-tool results
     // hand the agent) maps back into the guest namespace instead of
     // reaching the WASI guest verbatim and failing ENOENT there
@@ -206,10 +217,10 @@ extension _WasiShellPaths on WasiSandboxShell {
   String _rewriteRelativePath(String command, String arg, String cwd) {
     // Explicit relative paths are always resolved.
     if (arg.startsWith('./') || arg.startsWith('../')) {
-      return _resolveSandboxPath(arg, cwd);
+      return resolveSandboxPath(arg, cwd);
     }
     if (pathPositionalCommands.contains(command)) {
-      return _resolveSandboxPath(arg, cwd);
+      return resolveSandboxPath(arg, cwd);
     }
     return _rewriteExistingPath(command, arg, cwd);
   }
@@ -220,8 +231,8 @@ extension _WasiShellPaths on WasiSandboxShell {
     // Anything else (URLs, inline code, patterns) must stay verbatim -
     // rewriting `https://...` inside `python3 -c` used to corrupt it into
     // `https:/...` and break every network call (issue #337).
-    final resolved = _resolveSandboxPath(arg, cwd);
-    if (io.FileSystemEntity.typeSync(_hostPath(resolved)) !=
+    final resolved = resolveSandboxPath(arg, cwd);
+    if (io.FileSystemEntity.typeSync(hostPath(resolved)) !=
         io.FileSystemEntityType.notFound) {
       return resolved;
     }

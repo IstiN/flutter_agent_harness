@@ -2,7 +2,14 @@
 /// shared pipeline in `image_pipeline.dart` (gh-1985 C3 split the part-file
 /// implementation out so `inspect_image` drives the SAME settings ladder;
 /// the `read`-side call sites below keep their names and shapes unchanged).
-part of 'builtin_tools.dart';
+library;
+
+import 'dart:typed_data';
+
+import 'package:image/image.dart';
+import 'package:meta/meta.dart';
+
+import 'image_pipeline.dart';
 
 // ---------------------------------------------------------------------------
 // Image handling for the read tool (aliases over src/tools/image_pipeline.dart)
@@ -14,13 +21,20 @@ const _defaultImageMaxDimension = defaultImageMaxDimension;
 /// Base64 payload budget for inline images (pi's `DEFAULT_MAX_BYTES`).
 const int _defaultImageMaxBase64Bytes = defaultImageMaxBase64Bytes;
 
-const _supportedImageFormats = supportedImageFormats;
+/// Internal: shared across the builtin_tools facade files.
+@internal
+const readSupportedImageFormats = supportedImageFormats;
 
 /// The pipeline result type (moved to [InlineImageResult] in
 /// `image_pipeline.dart`); the part-tree call sites keep the private alias.
-typedef _InlineImageResult = InlineImageResult;
+///
+/// Internal: shared across the builtin_tools facade files.
+@internal
+typedef ReadInlineImageResult = InlineImageResult;
 
-_InlineImageResult _processImage(
+/// Internal: shared across the builtin_tools facade files.
+@internal
+ReadInlineImageResult readProcessImage(
   Uint8List bytes,
   ImageFormat format, {
   int maxDimension = _defaultImageMaxDimension,
@@ -32,4 +46,6 @@ _InlineImageResult _processImage(
   maxBase64Bytes: maxBase64Bytes,
 );
 
-ImageFormat? _detectImageFormat(Uint8List bytes) => detectImageFormat(bytes);
+/// Internal: shared across the builtin_tools facade files.
+@internal
+ImageFormat? readDetectImageFormat(Uint8List bytes) => detectImageFormat(bytes);

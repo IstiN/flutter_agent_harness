@@ -1,13 +1,28 @@
 /// Skill invocation and management commands split from [AgentCli] to keep
-/// agent_cli.dart under the repo's 2800-line file-size gate.
-/// Same library (a `part of`), so the extension sees the class's private
-/// members.
-part of 'agent_cli.dart';
+/// agent_cli.dart under the repo's 2800-line file-size gate. A facade
+/// library importing `agent_cli.dart`, so the extension reaches the
+/// class's public/@internal surface with no other change.
+library;
+import 'dart:async';
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+import 'slash_args.dart';
+import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../task/task.dart';
+import '../task/agent_discovery.dart';
+import '../skills/builtin_skills.dart';
+import '../skills/skill_availability.dart';
+import '../skills/skills.dart';
+import '../skills/skills_freshness.dart';
+import '../skills/skill_renderer.dart';
+import '../context.dart';
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+import 'provider_flow.dart';
+import '../types.dart';
 
-/// The merge inputs read from the existing project file: the current
-/// toggles, the raw `skills:` node (null when absent — needed to
-/// re-emit the section keys), and the error that blocks the merge
-/// (the other fields are inert when [error] is set).
+import 'agent_cli.dart';
 typedef _MergeSeed = ({SkillsConfig config, YamlMap? section, String? error});
 
 /// Implementation members of [AgentCli] for skills: third-party access
@@ -17,31 +32,34 @@ typedef _MergeSeed = ({SkillsConfig config, YamlMap? section, String? error});
 extension AgentCliSkillsExt on AgentCli {
   /// Which skill/agent sources discovery may scan: everything once the user
   /// granted access, own roots (`.fah`, `.agents`) only otherwise.
-  Set<SkillSource>? get _skillsAllowedSources =>
-      _skillsAccess == SkillsAccess.granted
+  @internal
+  Set<SkillSource>? get skillsAllowedSources =>
+      skillsAccess == SkillsAccess.granted
       ? null
       : const {SkillSource.fah, SkillSource.agents};
 
   /// Whether any third-party skill or agent root exists on disk. Only
   /// checked while access is not granted (drives the consent dialog and the
   /// "disabled" hint); listing a directory is metadata, not skill content.
-  Future<bool> _detectThirdPartySkillDirs() async {
-    if (_skillsAccess == SkillsAccess.granted) return false;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> detectThirdPartySkillDirs() async {
+    if (skillsAccess == SkillsAccess.granted) return false;
     final skillRoots = defaultSkillRoots(
-      cwd: _env.cwd,
+      cwd: env.cwd,
       homeDir: config.homeDir,
     );
     final agentRoots = defaultAgentRoots(
-      cwd: _env.cwd,
+      cwd: env.cwd,
       homeDir: config.homeDir,
     );
     for (final root in [...skillRoots.projectRoots, ...skillRoots.userRoots]) {
       if (!root.isThirdParty) continue;
-      if ((await _env.listDir(root.path)).valueOrNull != null) return true;
+      if ((await env.listDir(root.path)).valueOrNull != null) return true;
     }
     for (final root in [...agentRoots.projectRoots, ...agentRoots.userRoots]) {
       if (!skillSourceIsThirdParty(root.source)) continue;
-      if ((await _env.listDir(root.path)).valueOrNull != null) return true;
+      if ((await env.listDir(root.path)).valueOrNull != null) return true;
     }
     return false;
   }
@@ -49,14 +67,14 @@ extension AgentCliSkillsExt on AgentCli {
   /// Prints why third-party skills are missing, when the consent dialog
   /// cannot or will not appear: non-interactive runs, and interactive runs
   /// whose access is already denied. In line mode this prints right after
-  /// discovery; in TUI mode `_runTuiRepl` re-prints it after the banner —
+  /// discovery; in TUI mode `runTuiRepl` re-prints it after the banner —
   /// the alternate screen would wipe the original line.
-  void _printThirdPartySkillsDisabledHint() {
-    if (!_thirdPartySkillDirsPresent) return;
-    if (_skillsAccess == SkillsAccess.granted) return;
-    if (io.isInteractive && _skillsAccess == SkillsAccess.ask) return;
+  void printThirdPartySkillsDisabledHint() {
+    if (!thirdPartySkillDirsPresent) return;
+    if (skillsAccess == SkillsAccess.granted) return;
+    if (io.isInteractive && skillsAccess == SkillsAccess.ask) return;
     io.writeln(
-      _style.dim(
+      style.dim(
         'Claude/Copilot/Codex skills or agents found but disabled — '
         '/skills access granted to enable',
       ),
@@ -66,23 +84,25 @@ extension AgentCliSkillsExt on AgentCli {
   /// Re-runs skill discovery with the current access gate and recomposes the
   /// system prompt (`/skills reload`, consent changes, `/skills import`,
   /// freshness rescans — gh-1440).
-  Future<void> _reloadSkills() async {
-    final roots = defaultSkillRoots(cwd: _env.cwd, homeDir: config.homeDir);
-    _skills = await discoverSkills(
-      _env,
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> reloadSkills() async {
+    final roots = defaultSkillRoots(cwd: env.cwd, homeDir: config.homeDir);
+    skills = await discoverSkills(
+      env,
       projectRoots: roots.projectRoots,
       userRoots: roots.userRoots,
-      allowedSources: _skillsAllowedSources,
+      allowedSources: skillsAllowedSources,
       builtins: builtinSkills(),
       onWarning: (path, message) {
-        if (_warnedMalformedSkillPaths.contains(path)) return;
-        _warnedMalformedSkillPaths = {..._warnedMalformedSkillPaths, path};
-        io.writeln(_style.dim(message));
+        if (warnedMalformedSkillPaths.contains(path)) return;
+        warnedMalformedSkillPaths = {...warnedMalformedSkillPaths, path};
+        io.writeln(style.dim(message));
       },
     );
     await _resolveSkillAvailability();
     await _noteSkillScan();
-    _applyPromptComposition();
+    applyPromptComposition();
   }
 
   /// Bookkeeping after every discovery scan (boot, `/skills reload`,
@@ -93,20 +113,20 @@ extension AgentCliSkillsExt on AgentCli {
   /// and the one-line note for skills that vanished since the previous
   /// scan (E-4).
   Future<void> _noteSkillScan() async {
-    final names = {for (final s in _skills) s.name.toLowerCase()};
-    final dropped = _lastScanSkillNames.difference(names).toList()..sort();
-    if (_skillsScannedAt != null && dropped.isNotEmpty) {
+    final names = {for (final s in skills) s.name.toLowerCase()};
+    final dropped = lastScanSkillNames.difference(names).toList()..sort();
+    if (skillsScannedAt != null && dropped.isNotEmpty) {
       io.writeln(
-        _style.dim(
+        style.dim(
           'skills: no longer on disk — dropped from the index: '
           '${dropped.join(', ')}',
         ),
       );
     }
-    _lastScanSkillNames = names;
-    _bootSkillNames ??= names;
-    _skillsScannedAt = DateTime.now();
-    _skillRootsFingerprint = await _computeSkillRootsFingerprint();
+    lastScanSkillNames = names;
+    bootSkillNames ??= names;
+    skillsScannedAt = DateTime.now();
+    skillRootsFingerprint = await _computeSkillRootsFingerprint();
   }
 
   /// The fingerprint of the consent-filtered default skill roots — the
@@ -114,9 +134,9 @@ extension AgentCliSkillsExt on AgentCli {
   /// scan's own input changed (I3: third-party roots stay unstat'ed while
   /// consent is denied).
   Future<SkillRootsFingerprint> _computeSkillRootsFingerprint() {
-    final roots = defaultSkillRoots(cwd: _env.cwd, homeDir: config.homeDir);
+    final roots = defaultSkillRoots(cwd: env.cwd, homeDir: config.homeDir);
     return computeSkillRootsFingerprint(
-      _env,
+      env,
       [
         ...roots.projectRoots,
         ...roots.userRoots,
@@ -125,46 +145,50 @@ extension AgentCliSkillsExt on AgentCli {
   }
 
   bool _skillRootAllowed(SkillRoot root) =>
-      _skillsAllowedSources?.contains(root.source) ?? true;
+      skillsAllowedSources?.contains(root.source) ?? true;
 
   /// Lowercase names discovered after the boot scan — the `added
   /// mid-session` flag set the prompt skills section renders (sticky for
   /// the session, gh-1440 OQ2).
-  Set<String> get _midSessionSkillNames {
-    final boot = _bootSkillNames;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Set<String> get midSessionSkillNames {
+    final boot = bootSkillNames;
     if (boot == null) return const {};
-    return _lastScanSkillNames.difference(boot);
+    return lastScanSkillNames.difference(boot);
   }
 
   /// The per-composition freshness check (gh-1440): stat the allowed skill
   /// roots (one `listDir` per root, zero content reads) and, when the
   /// fingerprint changed since the last scan, rescan through
-  /// [_reloadSkills] exactly once. `skills.liveRediscovery: false` skips
+  /// [reloadSkills] exactly once. `skills.liveRediscovery: false` skips
   /// the check entirely (the prompt's staleness footer discloses the
   /// boot-snapshot semantics; AC7). Any failure keeps the last good
   /// snapshot, warns once, and never blocks composition or the turn (I2).
-  Future<void> _checkSkillsFreshness() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> checkSkillsFreshness() async {
     if (!config.skillsLiveRediscovery) return;
-    if (_rescanning) return; // I5: at most one rescan, even re-entrant
+    if (rescanning) return; // I5: at most one rescan, even re-entrant
     try {
       final fingerprint = await _computeSkillRootsFingerprint();
-      final baseline = _skillRootsFingerprint;
+      final baseline = skillRootsFingerprint;
       if (baseline == null || fingerprint == baseline) return;
       // The baseline updates only on SUCCESS (the `_noteSkillScan`
-      // recompute inside `_reloadSkills`): a failed rescan keeps the old
+      // recompute inside `reloadSkills`): a failed rescan keeps the old
       // baseline, so the next turn retries instead of the check going
       // blind to the stale index (I2).
-      _rescanning = true;
+      rescanning = true;
       try {
-        await _reloadSkills();
+        await reloadSkills();
       } finally {
-        _rescanning = false;
+        rescanning = false;
       }
     } on Object catch (error) {
-      if (_skillsFreshnessWarned) return;
-      _skillsFreshnessWarned = true;
+      if (skillsFreshnessWarned) return;
+      skillsFreshnessWarned = true;
       io.writeln(
-        _style.dim(
+        style.dim(
           'skills: freshness check failed ($error) — keeping the last '
           'good index',
         ),
@@ -174,49 +198,49 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// Resolves the `skills:` toggle scopes (issue #1151 — global
   /// [AgentCliConfig.skillToggles] < project `.fah/config.yaml`) against
-  /// [_skills], warns about unknown toggle ids once per distinct name,
-  /// and recomputes [_enabledSkills] + [_skillResolution]. A broken
+  /// [skills], warns about unknown toggle ids once per distinct name,
+  /// and recomputes [cliEnabledSkills] + [skillResolution]. A broken
   /// project section is data, not an exception: the error prints and the
   /// last good project toggles stay in effect (the tools twin,
   /// `readToolsScopeFile`, works the same way).
   Future<void> _resolveSkillAvailability() async {
-    if (!_globalSkillTogglesLoaded) {
-      _globalSkillToggles = Map.of(config.skillToggles);
-      _globalSkillTogglesLoaded = true;
+    if (!globalSkillTogglesLoaded) {
+      globalSkillTogglesSlot = Map.of(config.skillToggles);
+      globalSkillTogglesLoaded = true;
     }
     final project = await _readProjectSkillToggles();
     final resolution = resolveSkillAvailability(
-      skills: _skills,
+      skills: skills,
       scopes: [
-        (SkillToggleScope.global, SkillsConfig(skills: _globalSkillToggles)),
+        (SkillToggleScope.global, SkillsConfig(skills: globalSkillTogglesSlot)),
         if (project != null)
           (SkillToggleScope.project, SkillsConfig(skills: project)),
       ],
     );
-    final fresh = resolution.unknownIds.difference(_warnedSkillToggleIds);
+    final fresh = resolution.unknownIds.difference(warnedSkillToggleIds);
     for (final id in fresh) {
       io.writeln(
-        _style.dim(
+        style.dim(
           'skills: toggle "$id" ignored — no discovered skill has that name',
         ),
       );
     }
     if (fresh.isNotEmpty) {
-      _warnedSkillToggleIds = {..._warnedSkillToggleIds, ...fresh};
+      warnedSkillToggleIds = {...warnedSkillToggleIds, ...fresh};
     }
-    _skillResolution = resolution;
-    _enabledSkills = enabledSkills(_skills, resolution);
+    skillResolution = resolution;
+    cliEnabledSkills = enabledSkills(skills, resolution);
     // gh-1409: republish the operative-pin source set (derived state, P2) —
     // every recompute of the enabled list publishes it, so boot, reload,
     // consent/import and the /skills on|off toggle all keep the agent's
     // pin registry source in lockstep.
-    _agent.operativeSkills = List.of(_enabledSkills);
+    agent.operativeSkills = List.of(cliEnabledSkills);
   }
 
   /// Re-runs agent-type discovery with the current access gate.
   Future<void> _reloadAgents() => discoverAgentsFromRoots(
-    defaultAgentRoots(cwd: _env.cwd, homeDir: config.homeDir),
-    allowedSources: _skillsAllowedSources,
+    defaultAgentRoots(cwd: env.cwd, homeDir: config.homeDir),
+    allowedSources: skillsAllowedSources,
   );
 
   /// The project `skills:` toggles, read through the [ExecutionEnv] —
@@ -230,9 +254,9 @@ extension AgentCliSkillsExt on AgentCli {
     final (read, error) = await _readProjectSkillTogglesFile();
     if (error != null) {
       io.writeln('skills: $error — project scope ignored, keeping last good');
-      return _lastGoodProjectSkillToggles;
+      return lastGoodProjectSkillToggles;
     }
-    if (read != null) _lastGoodProjectSkillToggles = read;
+    if (read != null) lastGoodProjectSkillToggles = read;
     return read;
   }
 
@@ -240,8 +264,8 @@ extension AgentCliSkillsExt on AgentCli {
   /// `(null, null)` when the file or the section is absent, `(null,
   /// message)` when the file/section is broken, else the parsed toggles.
   Future<(Map<String, bool>?, String?)> _readProjectSkillTogglesFile() async {
-    final path = '${_env.cwd}/.fah/config.yaml';
-    final source = (await _env.readTextFile(path)).valueOrNull;
+    final path = '${env.cwd}/.fah/config.yaml';
+    final source = (await env.readTextFile(path)).valueOrNull;
     if (source == null || source.trim().isEmpty) return (null, null);
     final Object? doc;
     try {
@@ -262,13 +286,13 @@ extension AgentCliSkillsExt on AgentCli {
   /// Changes the third-party consent, persists it through the host callback,
   /// and re-discovers skills and agents under the new gate.
   Future<void> _setSkillsAccess(SkillsAccess access) async {
-    _skillsAccess = access;
+    skillsAccess = access;
     config.onSkillsAccessChanged?.call(access);
-    await _reloadSkills();
+    await reloadSkills();
     await _reloadAgents();
     io.writeln(
       'skills access: ${skillsAccessLabel(access)} — '
-      '${_skills.length} skill(s) visible',
+      '${skills.length} skill(s) visible',
     );
   }
 
@@ -292,16 +316,18 @@ extension AgentCliSkillsExt on AgentCli {
   /// again; Allow/Never are persisted by the host.
   ///
   /// Line mode reads answers straight from [lineIterator] (the dispatch loop
-  /// has not started yet, so the guided-flow `_promptLine` routing cannot
+  /// has not started yet, so the guided-flow `promptLine` routing cannot
   /// work here); the TUI uses the regular wizard picker.
-  Future<void> _maybePromptSkillsAccess({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> maybePromptSkillsAccess({
     StreamIterator<String>? lineIterator,
   }) async {
-    if (_skillsAccess != SkillsAccess.ask) return;
-    if (!io.isInteractive || !_thirdPartySkillDirsPresent) return;
+    if (skillsAccess != SkillsAccess.ask) return;
+    if (!io.isInteractive || !thirdPartySkillDirsPresent) return;
     String? choice;
-    if (_useTui && _tuiController != null) {
-      choice = await _pickOption(_skillsAccessQuestion, _skillsAccessOptions);
+    if (useTui && tuiController != null) {
+      choice = await pickOption(_skillsAccessQuestion, _skillsAccessOptions);
     } else if (lineIterator != null) {
       choice = await _promptSkillsAccessLine(lineIterator);
     } else {
@@ -309,7 +335,7 @@ extension AgentCliSkillsExt on AgentCli {
     }
     if (choice == null || choice == 'ask') {
       io.writeln(
-        _style.dim(
+        style.dim(
           'third-party skills stay disabled — change anytime via '
           '/skills access',
         ),
@@ -321,11 +347,11 @@ extension AgentCliSkillsExt on AgentCli {
     );
   }
 
-  /// The line-mode branch of [_maybePromptSkillsAccess]: numbered options
+  /// The line-mode branch of [maybePromptSkillsAccess]: numbered options
   /// read directly from [lines] (same pattern as the `/` line-mode menu).
   /// EOF resolves to "Not now".
   Future<String?> _promptSkillsAccessLine(StreamIterator<String> lines) async {
-    _printFlowOptions(_skillsAccessQuestion, _skillsAccessOptions, null);
+    printFlowOptions(_skillsAccessQuestion, _skillsAccessOptions, null);
     for (;;) {
       io.write('type a number (1-${_skillsAccessOptions.length}): ');
       if (!await lines.moveNext()) return null;
@@ -345,9 +371,11 @@ extension AgentCliSkillsExt on AgentCli {
   /// (argument substitution + shell injections), applies its per-turn tool
   /// grants, then runs it — inline as a user message, or forked into a
   /// subagent when the manifest says `context: fork`.
-  Future<void> _runSkillCommand(String rest) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> runSkillCommand(String rest) async {
     final (name, args) = _parseSkillInvocation(rest);
-    var skill = _enabledSkills
+    var skill = cliEnabledSkills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
         .firstOrNull;
     // gh-1440: on a miss, the resolution (toggled-off report, cold-resolve,
@@ -363,11 +391,11 @@ extension AgentCliSkillsExt on AgentCli {
     final SkillRenderResult rendered;
     try {
       rendered = await renderSkillBody(
-        _env,
+        env,
         skill,
         args: args,
-        sessionId: _session?.cachedId,
-        projectDir: _env.cwd,
+        sessionId: session?.cachedId,
+        projectDir: env.cwd,
         shellExecutionEnabled: !config.skillsDisableShellExecution,
       );
     } on SkillRenderException catch (error) {
@@ -375,13 +403,13 @@ extension AgentCliSkillsExt on AgentCli {
       return;
     }
     for (final note in rendered.notes) {
-      io.writeln(_style.dim('  ${skill.name}: $note'));
+      io.writeln(style.dim('  ${skill.name}: $note'));
     }
     // Claude `allowed-tools`/`disallowed-tools` become per-turn approval
     // grants. Only plain tool names grant; `Bash(git:*)` patterns are
     // reported as discovery notes (see SkillManifest.notes).
-    _approval.clearTurnGrants();
-    _approval.grantForTurn(
+    approval.clearTurnGrants();
+    approval.grantForTurn(
       allow: skill.manifest.plainAllowedTools,
       deny: skill.manifest.disallowedTools,
     );
@@ -390,13 +418,13 @@ extension AgentCliSkillsExt on AgentCli {
       return;
     }
     if (isBusy) {
-      _agent.steer(UserMessage.text(rendered.body));
+      agent.steer(UserMessage.text(rendered.body));
     } else {
       // The grants armed above ARE this run's policy — carry them past the
       // funnel's run-boundary expiry (issue #2268). They expire at the next
       // run boundary: a fork result, job notice, or any other reaction run
       // starts clean.
-      _startRun(rendered.body, carryTurnGrants: true);
+      startRun(rendered.body, carryTurnGrants: true);
     }
   }
 
@@ -406,7 +434,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// task-completion steering; otherwise the result starts a fresh turn so
   /// the main agent can summarize it.
   Future<void> _runForkedSkill(Skill skill, String body) async {
-    final tool = _toolRegistry.lookup(taskToolName);
+    final tool = toolRegistry.lookup(taskToolName);
     if (tool == null) {
       io.writeln(
         'skill ${skill.name}: context: fork requires the task tool '
@@ -453,7 +481,7 @@ extension AgentCliSkillsExt on AgentCli {
   Future<void> _applyForkResult(Skill skill, ToolExecutionResult result) async {
     if (skill.manifest.background) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '  forked into a background subagent — its completion will '
           'arrive as a message',
         ),
@@ -464,7 +492,7 @@ extension AgentCliSkillsExt on AgentCli {
       for (final block in result.content)
         if (block is TextContent) block.text,
     ].join('\n');
-    _startRun(
+    startRun(
       'The skill "${skill.name}" ran in a forked subagent. '
       'Its result:\n\n$text',
     );
@@ -478,7 +506,7 @@ extension AgentCliSkillsExt on AgentCli {
   Future<Skill?> _resolveSkillMiss(String name) async {
     // Discovered but toggled off: name the way back instead of a bare
     // "unknown skill" (the toggle scopes, issue #1151).
-    final disabled = _skills
+    final disabled = skills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
         .firstOrNull;
     if (disabled != null) {
@@ -498,7 +526,7 @@ extension AgentCliSkillsExt on AgentCli {
     // True negative keeps today's exact wording — no new noise (AC4).
     io.writeln(
       'unknown skill: $name'
-      '${_skills.isEmpty ? ' (no skills discovered)' : ''}',
+      '${skills.isEmpty ? ' (no skills discovered)' : ''}',
     );
     return null;
   }
@@ -507,7 +535,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// path and the cold-resolve path must never drift apart (review:
   /// duplicated message with inconsistent word order).
   void _reportDisabledSkill(Skill skill) {
-    final scope = _skillResolution.byName[skill.name]?.scope?.name;
+    final scope = skillResolution.byName[skill.name]?.scope?.name;
     io.writeln(
       'skill ${skill.name} is disabled${scope == null ? '' : ' ($scope)'}'
       ' — enable with /skills on ${skill.name}',
@@ -516,21 +544,21 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// gh-1440 cold-resolve, the `/skill:` miss path: re-runs discovery (full
   /// provenance + manifest parse + toggle resolution through
-  /// [_reloadSkills]) and returns `(enabled, discovered)` post-reload. A
+  /// [reloadSkills]) and returns `(enabled, discovered)` post-reload. A
   /// hit prints the dim refresh warning and the caller renders it exactly
   /// as if indexed; a true miss keeps the caller's exact `unknown skill`
   /// wording (AC4).
   Future<(Skill?, Skill?)> _coldResolveSkill(String name) async {
-    await _reloadSkills();
-    final discovered = _skills
+    await reloadSkills();
+    final discovered = skills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
         .firstOrNull;
-    final enabled = _enabledSkills
+    final enabled = cliEnabledSkills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
         .firstOrNull;
     if (enabled != null) {
       io.writeln(
-        _style.dim(
+        style.dim(
           'skill ${enabled.name} discovered since startup — index refreshed',
         ),
       );
@@ -551,7 +579,8 @@ extension AgentCliSkillsExt on AgentCli {
   /// Dispatch only — each branch body lives in its own CC≤2 helper so every
   /// piece stays under the CRAP ratchet even where only the line-mode paths
   /// are test-covered.
-  Future<void> _skillsSlash(String rest) async {
+  @internal
+  Future<void> skillsSlash(String rest) async {
     final (:sub, :args) = splitSlashArgs(rest);
     switch (sub) {
       case '':
@@ -577,17 +606,17 @@ extension AgentCliSkillsExt on AgentCli {
   /// check runs first so the listing is never staler than the disk (the
   /// same stat-cheap check every prompt composition runs).
   Future<void> _skillsListOrMenu() async {
-    await _checkSkillsFreshness();
+    await checkSkillsFreshness();
     _listSkills();
   }
 
   /// The `/skills reload` branch: re-scan skills + agent types and report.
   Future<void> _skillsReloadSlash() async {
-    await _reloadSkills();
+    await reloadSkills();
     await _reloadAgents();
     io.writeln(
-      'reloaded: ${_skills.length} skill(s), '
-      '${_discoveredAgents.length} discovered agent type(s)',
+      'reloaded: ${skills.length} skill(s), '
+      '${discoveredAgents.length} discovered agent type(s)',
     );
   }
 
@@ -595,12 +624,12 @@ extension AgentCliSkillsExt on AgentCli {
   /// runs DETACHED — the sequential REPL loop awaits each command, so an
   /// awaited line-prompted flow would deadlock on its own answer (guided
   /// provider flows use the same pattern; answers arrive through
-  /// `_pendingPromptAnswer` from the loop's next reads).
+  /// `pendingPromptAnswer` from the loop's next reads).
   Future<void> _skillsAccessEntry(List<String> args) async {
     final bareInteractiveLine =
         args.isEmpty &&
         io.isInteractive &&
-        !(_useTui && _tuiController != null);
+        !(useTui && tuiController != null);
     if (bareInteractiveLine) {
       unawaited(_openSkillsAccessPicker());
       return;
@@ -615,9 +644,9 @@ extension AgentCliSkillsExt on AgentCli {
       // Headless/piped input cannot answer an interactive picker — print
       // the current consent and the way to change it instead.
       if (!io.isInteractive) {
-        io.writeln('skills access: ${skillsAccessLabel(_skillsAccess)}');
+        io.writeln('skills access: ${skillsAccessLabel(skillsAccess)}');
         io.writeln(
-          _style.dim('  change with /skills access ask|granted|denied'),
+          style.dim('  change with /skills access ask|granted|denied'),
         );
         return;
       }
@@ -644,14 +673,14 @@ extension AgentCliSkillsExt on AgentCli {
       ('granted', 'Granted', 'Read Claude/Copilot/Codex skill and agent dirs'),
       ('denied', 'Disabled', "Never read other tools' directories"),
     ];
-    final choice = await _pickOption(
+    final choice = await pickOption(
       title,
       options,
-      initialKey: skillsAccessLabel(_skillsAccess),
+      initialKey: skillsAccessLabel(skillsAccess),
     );
     if (choice == null) return;
     final access = skillsAccessFromLabel(choice);
-    if (access == _skillsAccess) return;
+    if (access == skillsAccess) return;
     await _setSkillsAccess(access);
   }
 
@@ -660,7 +689,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// quirks). Only the SKILL.md file is copied — auxiliary skill files stay
   /// with the original directory.
   Future<void> _importThirdPartySkills() async {
-    final thirdParty = _skills
+    final thirdParty = skills
         .where((s) => skillSourceIsThirdParty(s.source))
         .toList();
     if (thirdParty.isEmpty) {
@@ -670,7 +699,7 @@ extension AgentCliSkillsExt on AgentCli {
       );
       return;
     }
-    final ownNames = _skills
+    final ownNames = skills
         .where((s) => !skillSourceIsThirdParty(s.source))
         .map((s) => s.name.toLowerCase())
         .toSet();
@@ -680,13 +709,13 @@ extension AgentCliSkillsExt on AgentCli {
         io.writeln('  skip ${skill.name} — an own skill with that name exists');
         continue;
       }
-      final text = (await _env.readTextFile(skill.filePath)).valueOrNull;
+      final text = (await env.readTextFile(skill.filePath)).valueOrNull;
       if (text == null) {
         io.writeln('  skip ${skill.name} — cannot read ${skill.filePath}');
         continue;
       }
-      final target = '${_env.cwd}/.fah/skills/${skill.name}/SKILL.md';
-      final writeError = (await _env.writeFile(target, text)).errorOrNull;
+      final target = '${env.cwd}/.fah/skills/${skill.name}/SKILL.md';
+      final writeError = (await env.writeFile(target, text)).errorOrNull;
       if (writeError != null) {
         io.writeln('  failed ${skill.name}: ${writeError.message}');
         continue;
@@ -694,7 +723,7 @@ extension AgentCliSkillsExt on AgentCli {
       imported++;
       io.writeln('  imported ${skill.name} → $target');
     }
-    if (imported > 0) await _reloadSkills();
+    if (imported > 0) await reloadSkills();
   }
 
   /// `/skills` — lists the discovered skills (name, description, location,
@@ -702,8 +731,8 @@ extension AgentCliSkillsExt on AgentCli {
   ///
   /// The description column runs through [_skillListDetail].
   void _listSkills() {
-    if (_skills.isEmpty) {
-      final extra = _skillsAccess == SkillsAccess.granted
+    if (skills.isEmpty) {
+      final extra = skillsAccess == SkillsAccess.granted
           ? ', .claude/skills, .github/skills, .codex/skills'
           : ' — third-party roots disabled, see /skills access';
       io.writeln(
@@ -712,8 +741,8 @@ extension AgentCliSkillsExt on AgentCli {
       return;
     }
     io.writeln('skills:');
-    for (final skill in _skills) {
-      final decision = _skillResolution.byName[skill.name];
+    for (final skill in skills) {
+      final decision = skillResolution.byName[skill.name];
       // Display text: a builtin's model-facing description runs hundreds
       // of chars and would wrap one row over a screenful at 80 columns -
       // cap it so one skill stays one terminal line (issue #1151; the
@@ -727,7 +756,7 @@ extension AgentCliSkillsExt on AgentCli {
         // gh-1440: discovered after the boot scan — the same flag the
         // prompt skills section carries, so the management view agrees
         // with what the model sees.
-        if (_midSessionSkillNames.contains(skill.name.toLowerCase()))
+        if (midSessionSkillNames.contains(skill.name.toLowerCase()))
           'added mid-session',
         // The toggle state rides the dim tail (`; off (project)`) so the
         // line format stays one line per skill (issue #1151).
@@ -736,7 +765,7 @@ extension AgentCliSkillsExt on AgentCli {
       ];
       io.writeln(
         '  ${skill.name} — $detail  '
-        '${_style.dim('${skill.filePath} (${skill.scope.name}, ${skill.source.name}'
+        '${style.dim('${skill.filePath} (${skill.scope.name}, ${skill.source.name}'
         '${flags.isEmpty ? '' : '; ${flags.join(', ')}'})')}',
       );
     }
@@ -744,12 +773,12 @@ extension AgentCliSkillsExt on AgentCli {
     // a shadow note: its absence from the invocation surface is a
     // precedence decision, not a bug (issue #1151).
     for (final builtin in builtinSkills()) {
-      final winner = _skills
+      final winner = skills
           .where((s) => s.name.toLowerCase() == builtin.name.toLowerCase())
           .firstOrNull;
       if (winner == null || winner.source == SkillSource.builtin) continue;
       io.writeln(
-        _style.dim(
+        style.dim(
           '  ${builtin.name}: builtin skill shadowed by '
           '${winner.scope.name} skill',
         ),
@@ -757,9 +786,9 @@ extension AgentCliSkillsExt on AgentCli {
     }
     // A non-empty own-skills list still explains missing third-party skills
     // and shows the way out.
-    if (_skillsAccess != SkillsAccess.granted && _thirdPartySkillDirsPresent) {
+    if (skillsAccess != SkillsAccess.granted && thirdPartySkillDirsPresent) {
       io.writeln(
-        _style.dim(
+        style.dim(
           'Claude/Copilot/Codex skills are disabled — '
           'enable via /skills access granted',
         ),
@@ -788,7 +817,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// availability and recomposes the prompt — same-session effect, no
   /// restart. A failed/unwritable target leaves the live state untouched.
   Future<void> _applySkillToggle(bool enable, String name, String scope) async {
-    final skill = _skills
+    final skill = skills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
         .firstOrNull;
     if (skill == null) {
@@ -797,7 +826,7 @@ extension AgentCliSkillsExt on AgentCli {
     }
     final persisted = switch (scope) {
       'project' => await _mergeSkillsIntoFile(
-        '${_env.cwd}/.fah/config.yaml',
+        '${env.cwd}/.fah/config.yaml',
         skill.name,
         enable,
       ),
@@ -810,7 +839,7 @@ extension AgentCliSkillsExt on AgentCli {
     }
     if (!persisted) return;
     await _resolveSkillAvailability();
-    _applyPromptComposition();
+    applyPromptComposition();
     io.writeln(
       'skills: ${enable ? 'enabled' : 'disabled'} ${skill.name} '
       '(scope: $scope)',
@@ -820,8 +849,8 @@ extension AgentCliSkillsExt on AgentCli {
   /// The global scope is host-owned: the CLI updates its live toggles and
   /// the executable persists them through `onSkillTogglesChanged`.
   Future<bool> _persistGlobalSkillToggle(String name, bool enabled) async {
-    _globalSkillToggles = {..._globalSkillToggles, name: enabled};
-    _globalSkillTogglesLoaded = true;
+    globalSkillTogglesSlot = {...globalSkillTogglesSlot, name: enabled};
+    globalSkillTogglesLoaded = true;
     final hook = config.onSkillTogglesChanged;
     if (hook == null) {
       io.writeln(
@@ -837,7 +866,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// before the first availability resolution, in which case the host
   /// keeps the loaded `skills:` section as-is.
   Map<String, bool>? get globalSkillToggles =>
-      _globalSkillTogglesLoaded ? _globalSkillToggles : null;
+      globalSkillTogglesLoaded ? globalSkillTogglesSlot : null;
 
   /// Parses the existing project file body for a toggle merge. Pure —
   /// no env — so the error branches are unit-testable as a table.
@@ -924,7 +953,7 @@ extension AgentCliSkillsExt on AgentCli {
     );
     final body = (source == null || source.trim().isEmpty)
         ? buffer.toString()
-        : _replaceTopLevelYamlBlock(source, 'skills', buffer.toString());
+        : replaceTopLevelYamlBlock(source, 'skills', buffer.toString());
     return '$body\n';
   }
 
@@ -941,13 +970,13 @@ extension AgentCliSkillsExt on AgentCli {
     String name,
     bool enabled,
   ) async {
-    final source = (await _env.readTextFile(path)).valueOrNull;
+    final source = (await env.readTextFile(path)).valueOrNull;
     final seed = _mergeSeed(path, source);
     if (seed.error != null) {
       io.writeln('skills: cannot merge project scope — ${seed.error}');
       return false;
     }
-    if (await _env.writeFile(
+    if (await env.writeFile(
           path,
           _mergedSkillsBody(seed, source, name, enabled),
         )
@@ -960,11 +989,12 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The settings-hub Skills row and `/settings` summary label: the live
   /// on/off balance.
-  String _skillsStatusLabel() =>
-      '${_enabledSkills.length} of ${_skills.length} skills available';
+  @internal
+  String skillsStatusLabel() =>
+      '${cliEnabledSkills.length} of ${skills.length} skills available';
 
   String _skillsEntryDetail(Skill skill) {
-    final decision = _skillResolution.byName[skill.name];
+    final decision = skillResolution.byName[skill.name];
     if (decision == null) return 'on (default)';
     final where = decision.scope?.name ?? 'default';
     return decision.enabled ? 'on ($where)' : 'off ($where)';
@@ -972,7 +1002,8 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The settings-hub Skills flow: pick a skill, flip it, pick the scope
   /// to persist in — loops until cancelled. Mirrors the Tools flow.
-  Future<void> _skillsSettingsFlow() async {
+  @internal
+  Future<void> skillsSettingsFlow() async {
     for (;;) {
       final pick = await _pickSkillToggle();
       if (pick == null) return;
@@ -994,8 +1025,8 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The skill pick; `Done` and a cancel both resolve to null.
   Future<String?> _pickSkillName() async {
-    final name = await _pickOption('skills — pick a skill', [
-      for (final skill in _skills)
+    final name = await pickOption('skills — pick a skill', [
+      for (final skill in skills)
         (skill.name, skill.name, _skillsEntryDetail(skill)),
       ('done', 'Done', ''),
     ]);
@@ -1010,7 +1041,7 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The enable/disable pick for [name]; null on cancel.
   Future<bool?> _pickSkillEnable(String name) async {
-    final action = await _pickOption('skills — $name', _skillActionOptions);
+    final action = await pickOption('skills — $name', _skillActionOptions);
     return switch (action) {
       'on' => true,
       'off' => false,
@@ -1020,8 +1051,8 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// The scope pick for toggling [name], worded by the chosen action.
   Future<String?> _pickSkillScope(String name, bool enable) =>
-      _pickOption('skills — ${enable ? 'enable' : 'disable'} $name in', [
-        ('project', 'Project', '${_env.cwd}/.fah/config.yaml'),
+      pickOption('skills — ${enable ? 'enable' : 'disable'} $name in', [
+        ('project', 'Project', '${env.cwd}/.fah/config.yaml'),
         ('global', 'Global', '~/.fah/config.yaml'),
       ]);
 }

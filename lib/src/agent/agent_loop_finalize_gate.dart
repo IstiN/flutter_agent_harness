@@ -3,16 +3,25 @@
 /// persist/render the event payload, the strip stash, and the end-of-run
 /// fold that turns the terminal answer's strip into the hidden
 /// `task_ledger` record. Split out of `agent_loop.dart` to keep it under
-/// the repo's 2800-line size gate. Same library (a `part of`), so the
-/// helpers keep their access to the loop's private members.
-part of 'agent_loop.dart';
+/// the repo's 2800-line size gate (a facade library importing the loop
+/// core).
+library;
 
+import 'package:meta/meta.dart';
+import 'dart:async';
+
+import '../types.dart';
+import 'finalize_gate.dart';
+import 'agent_loop.dart';
+
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// One ledger stripped from an assistant message at `MessageEndEvent`
 /// time (gh-1516 review): the parsed ledger plus the original/stripped
 /// message pair. The end-of-run fold matches the TERMINAL message against
 /// this stash — a mid-run strip never satisfies the gate (gh-1412).
-final class _StrippedLedger {
-  _StrippedLedger({
+final class StrippedLedger {
+  StrippedLedger({
     required this.ledger,
     required this.original,
     required this.stripped,
@@ -23,6 +32,8 @@ final class _StrippedLedger {
   final AssistantMessage stripped;
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// The FinalizeGate `MessageEndEvent` interceptor (gh-1516 review): hosts
 /// persist (`_persistIncremental` appends the event's message straight to
 /// the session JSONL) and render (`_onAssistantMessageEnd` flushes the
@@ -32,9 +43,9 @@ final class _StrippedLedger {
 /// stripped at this choke point, BEFORE the event is forwarded, and the
 /// strip is stashed for the end-of-run fold. Non-assistant events,
 /// unstripped messages, and gate-off turns pass through untouched.
-AgentEventSink _finalizeGateStrippingSink(
+AgentEventSink finalizeGateStrippingSink(
   AgentEventSink emit,
-  List<_StrippedLedger> stash,
+  List<StrippedLedger> stash,
   bool Function() gateOn,
 ) {
   return (AgentEvent event) {
@@ -54,7 +65,7 @@ AgentEventSink _finalizeGateStrippingSink(
 /// carries a ledger.
 AssistantMessage? _stripAssistantLedger(
   Message message,
-  List<_StrippedLedger> stash,
+  List<StrippedLedger> stash,
 ) {
   if (message is! AssistantMessage) return null;
   final content = message.content;
@@ -74,16 +85,18 @@ AssistantMessage? _stripAssistantLedger(
   }
   if (ledger == null) return null;
   stash.add(
-    _StrippedLedger(ledger: ledger, original: message, stripped: current),
+    StrippedLedger(ledger: ledger, original: message, stripped: current),
   );
   return current;
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// Applies the FinalizeGate end-of-run fold (gh-1412, gh-1516): emits
 /// [TaskLedgerEvent] for the hidden `task_ledger` record and aligns the
 /// in-memory transcript with what the interceptor already streamed and
 /// persisted. The strip itself happened at `MessageEndEvent` time
-/// ([_finalizeGateStrippingSink]); this fold only decides whether the
+/// ([finalizeGateStrippingSink]); this fold only decides whether the
 /// TERMINAL answer's ledger satisfies the gate (gh-1412: a run must END
 /// on the answer — a mid-run strip, or a run that stopped on tool calls,
 /// never fires) and rewrites `newMessages`/the context copy so the
@@ -94,10 +107,10 @@ AssistantMessage? _stripAssistantLedger(
 /// which calls mutate, so the telemetry's bar is deliberately coarser
 /// than the prompt's model-facing "state-changing commands" wording
 /// (gh-1516 review): no tool calls, nothing to verify, no event.
-Future<void> _emitFinalizeGateFold(
+Future<void> emitFinalizeGateFold(
   List<Message> newMessages,
   List<Message> contextMessages,
-  List<_StrippedLedger> stash,
+  List<StrippedLedger> stash,
   AgentEventSink emit,
 ) async {
   if (newMessages.isEmpty || newMessages.last is! AssistantMessage) return;
@@ -105,7 +118,7 @@ Future<void> _emitFinalizeGateFold(
   // The stash's latest entry for the terminal message decides; earlier
   // entries were mid-run strips — stashed for the transcript, never for
   // the gate.
-  _StrippedLedger? fold;
+  StrippedLedger? fold;
   for (final entry in stash) {
     if (identical(entry.original, terminal)) fold = entry;
   }

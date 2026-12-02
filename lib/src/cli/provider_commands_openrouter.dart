@@ -1,7 +1,28 @@
-part of 'agent_cli.dart';
+/// The OpenRouter provider branch of `/provider`: the browser OAuth flow
+/// (loopback callback + code exchange), the headless OAuth variant, the
+/// API-key flow, and the auth-method choice. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../exceptions.dart';
+import '../model_roles/provider_catalog.dart';
+import '../providers/openrouter_oauth.dart';
+
+import 'custom_providers.dart';
+import 'openrouter_oauth_server.dart';
+import 'provider_flow.dart';
+
+import 'agent_cli.dart';
 
 extension ProviderOpenRouterAuth on AgentCli {
-  Future<OpenRouterOAuthKey> _defaultOpenRouterExchange({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<OpenRouterOAuthKey> defaultOpenRouterExchange({
     required String code,
     required String codeVerifier,
     String? label,
@@ -14,7 +35,9 @@ extension ProviderOpenRouterAuth on AgentCli {
   /// - `/provider openrouter <baseUrl> [token]` — API-key flow.
   ///
   /// Returns true when the command targeted OpenRouter.
-  bool _startOpenRouterArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startOpenRouterArg(List<String> args) {
     if (args.first != 'openrouter') return false;
 
     // Explicit OAuth subcommand.
@@ -36,7 +59,7 @@ extension ProviderOpenRouterAuth on AgentCli {
 
     // No args: show the OAuth vs API-key picker.
     if (args.length == 1) {
-      unawaited(_handleOpenRouterAuthMethodChoice());
+      unawaited(handleOpenRouterAuthMethodChoice());
       return true;
     }
 
@@ -50,16 +73,18 @@ extension ProviderOpenRouterAuth on AgentCli {
   /// store entry — the same chain startup uses) is offered first: opening a
   /// fresh session and running `/provider openrouter` must not force a
   /// re-auth when a stored key works. The sub-flows manage
-  /// [_providerFlowActive] themselves, so this picker releases the gate
+  /// [providerFlowActive] themselves, so this picker releases the gate
   /// before handing off.
-  Future<void> _handleOpenRouterAuthMethodChoice() async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleOpenRouterAuthMethodChoice() async {
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       final spec = providerCatalog['openrouter'];
       final storedKey = spec == null
           ? null
-          : _providerKeyFor(spec, spec.defaultBaseUrl);
+          : providerKeyFor(spec, spec.defaultBaseUrl);
       final choices = [
         if (storedKey != null)
           (
@@ -70,22 +95,22 @@ extension ProviderOpenRouterAuth on AgentCli {
         ('oauth', 'Browser OAuth', 'authorize via openrouter.ai'),
         ('key', 'API key', 'paste your OpenRouter API key'),
       ];
-      final choice = await _pickOption('OpenRouter sign-in method', choices);
+      final choice = await pickOption('OpenRouter sign-in method', choices);
       if (choice == null) {
         io.writeln('OpenRouter setup cancelled');
         return;
       }
       // Release the flow gate so the sub-flow can take its own lock.
-      _providerFlowActive = false;
+      providerFlowActive = false;
       switch (choice) {
         case 'stored':
           // A catalog switch: the previously-active custom entry must stop
           // receiving `/model` memory updates.
-          _activeCustomName = null;
-          await _switchProvider(
+          activeCustomName = null;
+          await switchProvider(
             spec!,
             spec.defaultBaseUrl,
-            _agent.state.model.id,
+            agent.state.model.id,
           );
         case 'oauth':
           await _handleOpenRouterOAuthCommand(headless: false);
@@ -93,8 +118,8 @@ extension ProviderOpenRouterAuth on AgentCli {
           await _runOpenRouterApiKeyFlow();
       }
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -109,14 +134,14 @@ extension ProviderOpenRouterAuth on AgentCli {
       io.writeln('OpenRouter provider not found in catalog');
       return;
     }
-    final key = await _askLine('OpenRouter API key: ', secret: true);
+    final key = await askLine('OpenRouter API key: ', secret: true);
     if (key == null || key.trim().isEmpty) {
       io.writeln('OpenRouter setup cancelled');
       return;
     }
     final registry = config.customProviders;
     final existing = registry != null
-        ? _entryForBaseUrl(registry, spec.defaultBaseUrl)
+        ? entryForBaseUrl(registry, spec.defaultBaseUrl)
         : null;
     if (registry == null || existing != null) {
       // No registry to hold an entry — or an entry already serves the
@@ -124,16 +149,16 @@ extension ProviderOpenRouterAuth on AgentCli {
       // catalog switch stores the key under the endpoint-scoped slot.
       // `/model` memory continues on that entry when it exists; without
       // one this is a plain catalog switch (no entry to record into).
-      _activeCustomName = existing?.name;
-      await _switchProvider(
+      activeCustomName = existing?.name;
+      await switchProvider(
         spec,
         spec.defaultBaseUrl,
-        _agent.state.model.id,
+        agent.state.model.id,
         token: key.trim(),
       );
       return;
     }
-    final name = await _askConnectProviderName(
+    final name = await askConnectProviderName(
       registry.deriveName(spec.defaultBaseUrl),
       sameBaseUrl: spec.defaultBaseUrl,
     );
@@ -141,12 +166,12 @@ extension ProviderOpenRouterAuth on AgentCli {
       io.writeln('OpenRouter setup cancelled');
       return;
     }
-    await _applyCustomProviderSetup(
+    await applyCustomProviderSetup(
       CustomProviderSetup(
         spec: spec,
         baseUrl: spec.defaultBaseUrl,
         name: name,
-        modelId: _agent.state.model.id,
+        modelId: agent.state.model.id,
         token: key.trim(),
       ),
     );
@@ -165,16 +190,16 @@ extension ProviderOpenRouterAuth on AgentCli {
     required bool headless,
     bool noBrowser = false,
   }) async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await _runOpenRouterOAuthCommand(
         headless: headless,
         noBrowser: noBrowser,
       );
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -189,7 +214,7 @@ extension ProviderOpenRouterAuth on AgentCli {
     }
 
     final exchangeFn =
-        config.openRouterOAuthExchangeFn ?? _defaultOpenRouterExchange;
+        config.openRouterOAuthExchangeFn ?? defaultOpenRouterExchange;
 
     OpenRouterOAuthKey? key;
     if (headless) {
@@ -205,7 +230,7 @@ extension ProviderOpenRouterAuth on AgentCli {
 
     if (key == null) return;
 
-    await _applyOpenRouterOAuthKey(spec, key);
+    await applyOpenRouterOAuthKey(spec, key);
   }
 
   /// Headless OAuth: show the URL, ask the user to paste the code, exchange it.
@@ -230,7 +255,7 @@ extension ProviderOpenRouterAuth on AgentCli {
     );
     io.writeln(authUrl.toString());
 
-    final code = await _askLine('authorization code: ');
+    final code = await askLine('authorization code: ');
     if (code == null || code.trim().isEmpty) {
       io.writeln('OpenRouter OAuth cancelled');
       return null;
@@ -262,13 +287,15 @@ extension ProviderOpenRouterAuth on AgentCli {
   /// stale scoped entry from an older manual paste SHADOWING the fresh
   /// OAuth key in every new session — the new window resolved the old,
   /// often revoked, key and looked "logged out".
-  Future<void> _applyOpenRouterOAuthKey(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> applyOpenRouterOAuthKey(
     ProviderSpec spec,
     OpenRouterOAuthKey key,
   ) async {
     io.writeln('OpenRouter authorized');
     final keyName = CustomProviderRegistry.keyNameFor(spec.defaultBaseUrl);
-    await _storeProviderToken(
+    await storeProviderToken(
       spec,
       spec.defaultBaseUrl,
       key.key,
@@ -281,34 +308,34 @@ extension ProviderOpenRouterAuth on AgentCli {
     final registry = config.customProviders;
     String? name;
     if (registry != null) {
-      name = await _askConnectProviderName(
-        _codeMieHostName(spec.defaultBaseUrl),
+      name = await askConnectProviderName(
+        codeMieHostName(spec.defaultBaseUrl),
         sameBaseUrl: spec.defaultBaseUrl,
       );
     }
-    _saveCatalogConnectEntry(spec, name: name);
+    saveCatalogConnectEntry(spec, name: name);
     // already active (not just any openai-completions endpoint).
     final isOpenRouterActive =
-        _activeCustomName == null &&
-        _agent.state.model.provider == spec.name &&
-        _agent.state.model.baseUrl == spec.defaultBaseUrl;
+        activeCustomName == null &&
+        agent.state.model.provider == spec.name &&
+        agent.state.model.baseUrl == spec.defaultBaseUrl;
     if (isOpenRouterActive) {
-      _apiKey = key.key;
-      _explicitToken = true;
-      _streamFunction = _catalogStreamFunction(
+      apiKey = key.key;
+      explicitToken = true;
+      streamFunction = catalogStreamFunction(
         spec.kind,
         key.key,
         // The guard above pinned this to the catalog identity.
         providerName: spec.name,
       );
-      _agent.streamFunction = _streamFunction;
+      agent.streamFunction = streamFunction;
       io.writeln('OpenRouter key updated for current session');
     } else {
       // Switch to OpenRouter so the key is immediately usable.
-      await _switchProvider(
+      await switchProvider(
         spec,
         spec.defaultBaseUrl,
-        _agent.state.model.id,
+        agent.state.model.id,
         token: key.key,
         tokenKeyName: keyName,
       );

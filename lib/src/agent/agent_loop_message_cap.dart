@@ -2,14 +2,41 @@
 /// message-cap heal (learn the cap from the provider's refusal, compact +
 /// coalesce, retry once) and the issue #85 pairing heal's detection
 /// helper plus the [ToolPairingRepairEvent] it emits. Also hosts the
-/// loop's per-attempt body ([_streamAttempt]), its response-stream
+/// loop's per-attempt body ([streamAttempt]), its response-stream
 /// consumer ([_consumeResponseStream]), and the retry/terminal
-/// verdict types both heals resolve to ([_AttemptResult]) — splitting
-/// the attempt body out of `_streamAssistantResponse` keeps every unit
+/// verdict types both heals resolve to ([AttemptResult]) — splitting
+/// the attempt body out of `streamAssistantResponse` keeps every unit
 /// under the CRAP ceiling, and this file keeps `agent_loop.dart` under
-/// the repo's 2800-line size gate. Same library (a `part of`), so the
-/// helpers keep their access to the loop's private members.
-part of 'agent_loop.dart';
+/// the repo's 2800-line size gate (a facade library importing the loop
+/// core).
+library;
+
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:math';
+
+import '../cancel_token.dart';
+import '../compaction/overhead_calibration.dart';
+import '../compaction/record_tag.dart' show TranscriptSeqMap, tagContext;
+import '../compaction/request_snapshot.dart'
+    show RequestRouting, RequestSnapshot;
+import '../compaction/structured/projection.dart' show RecordSeqIndex;
+import '../compaction/soft_window.dart' show softWindowRegime, softWindowSkip;
+import '../compaction/token_estimation.dart' show estimateRequestTokens;
+import '../image_overflow.dart'
+    show classifyImageCapError;
+import '../overflow.dart' show classifyMessageCapError;
+import '../context.dart';
+import '../event_stream.dart';
+import '../model.dart';
+import '../types.dart';
+import 'image_registry.dart';
+import 'message_cap.dart'
+    show coalesceMessagesForCap, kMessageCapDefaultMargin;
+import 'tool_pairing.dart';
+import 'agent_loop.dart';
+import 'agent_loop_image_recovery.dart';
+import 'agent_loop_steering_yield.dart';
 
 /// gh-1680: emergency relief for the message-cap self-heal. Called at most
 /// once per response when the provider refused the request because the
@@ -25,52 +52,6 @@ part of 'agent_loop.dart';
 /// the coalesced payload (then the refusal is terminal).
 typedef MessageCapRelief =
     Future<List<Message>?> Function(List<Message> overCapMessages);
-
-/// Emitted when the outbound request context needed tool-pairing surgery
-/// (issue #85): orphaned tool results dropped, missing results synthesized,
-/// or duplicate ids renamed. Repairs are never silent — [report] carries
-/// the counts and affected ids, and [providerError] is set when the pass
-/// ran in response to a provider pairing error (the self-healing retry).
-final class ToolPairingRepairEvent extends AgentEvent {
-  const ToolPairingRepairEvent({required this.report, this.providerError});
-
-  /// What the repair changed (empty report = detection only).
-  final ToolPairingRepairReport report;
-
-  /// Raw provider error that triggered this pass, when it ran on the
-  /// retry path; null for the pre-request repair.
-  final String? providerError;
-}
-
-/// Emitted when the gh-1680 message-cap self-heal ran: the provider refused
-/// the request because the message ARRAY exceeded its per-request cap
-/// (`array length N exceeds limit M`). The cap was learned per model, the
-/// outbound payload was coalesced (outbound-only — the session JSONL is
-/// byte-identical), and — when the host configured [MessageCapRelief] — a
-/// compaction pass ran before the single retry. Repairs are never silent.
-final class MessageCapRepairEvent extends AgentEvent {
-  const MessageCapRepairEvent({
-    required this.messageCount,
-    this.learnedCap,
-    this.compacted = false,
-    this.providerError,
-  });
-
-  /// The message count that rode the refused request — the number the
-  /// provider's cap refused.
-  final int messageCount;
-
-  /// The cap learned from the refusal text; null when the refusal carried
-  /// no parseable limit (cap-unknown, edge E1).
-  final int? learnedCap;
-
-  /// Whether a host compaction pass ran over the live transcript before
-  /// the retry (the [MessageCapRelief] answered non-null).
-  final bool compacted;
-
-  /// The raw provider error that triggered the heal.
-  final String? providerError;
-}
 
 /// Whether a finished turn needs the one-shot pairing self-heal (issue
 /// #85): a provider pairing 400 on an error stop, before it was used.
@@ -107,11 +88,13 @@ bool _needsImageCapHeal(
     imageRegistryConfig.enabled &&
     classifyImageCapError(finished.errorMessage) != null;
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// The mutable image-cap heal state of one streamed response (issue
 /// #1750): whether the one-shot heal already ran, and the learned cap
 /// the retried request build rides. A second refusal (AC4) surfaces the
 /// error exactly as today — no loop.
-final class _ImageCapHealState {
+final class ImageCapHealState {
   bool healed = false;
 
   /// The cap learned from the first refusal; null until healed.
@@ -150,14 +133,16 @@ final class _ImageCapHealState {
   }
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// The mutable gh-1680 heal state of one streamed response: whether the
 /// one-shot heal already ran, and the coalesce target the next rebuilt
 /// payload rides toward (armed by the heal, null when the cap is
 /// unknown). Mirrors how `reliefUsed`/`pairingHealed` stay loop-local.
-final class _CapHealState {
+final class CapHealState {
   bool healed = false;
 
-  /// The coalesce target for `_buildRequestContext` (learned cap −
+  /// The coalesce target for `buildRequestContext` (learned cap −
   /// margin); null = nothing armed / cap unknown.
   int? coalesceTarget;
 
@@ -197,7 +182,7 @@ final class _CapHealState {
   }
 }
 
-/// One message-cap heal step's outcome (mirrors [_OverWindowGuardStep]'s
+/// One message-cap heal step's outcome (mirrors [OverWindowGuardStep]'s
 /// shape): the relieved context to adopt (null = keep the current one),
 /// the coalesce target to arm for the retried request (null = cap unknown,
 /// nothing to coalesce toward), and the terminal turn for the abort case.
@@ -230,11 +215,11 @@ Future<_MessageCapHealStep> _messageCapHealTurn(
     // one shot below.
     relieved = null;
   }
-  if (_isCancelRequested(cancelToken)) {
+  if (isCancelRequested(cancelToken)) {
     return (
       context: null,
       coalesceTarget: null,
-      terminal: await _abortedTurn(context, config, emit),
+      terminal: await abortedTurn(context, config, emit),
     );
   }
   await emit(
@@ -262,27 +247,33 @@ Future<_MessageCapHealStep> _messageCapHealTurn(
   );
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// One iteration of the response-stream retry loop's outcome: either the
 /// turn to RETURN to the caller, or an instruction to RETRY the loop
 /// with the (possibly adopted) context. The self-heal repairs (gh-1680
 /// cap heal, issue #85 pairing heal) and the over-window guard both
 /// resolve to this shape, so the loop body stays flat (the CRAP ratchet
 /// reads complexity per method — the branching lives in the helpers).
-sealed class _AttemptResult {
-  const _AttemptResult();
+sealed class AttemptResult {
+  const AttemptResult();
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// The terminal turn of the attempt: return it from the loop.
-final class _AttemptReturn extends _AttemptResult {
-  const _AttemptReturn(this.turn);
+final class AttemptReturn extends AttemptResult {
+  const AttemptReturn(this.turn);
 
   final (AssistantMessage, Context) turn;
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// Retry the loop once: adopt [nextContext], updating the cross-attempt
 /// one-shot flags that a heal consumed.
-final class _AttemptRetry extends _AttemptResult {
-  const _AttemptRetry(this.nextContext, {this.reliefUsed, this.pairingHealed});
+final class AttemptRetry extends AttemptResult {
+  const AttemptRetry(this.nextContext, {this.reliefUsed, this.pairingHealed});
 
   final Context nextContext;
 
@@ -300,16 +291,16 @@ final class _AttemptRetry extends _AttemptResult {
 /// host's relief pass), then the issue #85 pairing heal. Returns null
 /// when no heal applied (the caller surfaces the finished turn), else
 /// the retry/terminal instruction to act on. Extracted from
-/// [_streamAttempt] so the branch handling does not ride in the loop.
-Future<_AttemptResult?> _finishedTurnResult(
+/// [streamAttempt] so the branch handling does not ride in the loop.
+Future<AttemptResult?> _finishedTurnResult(
   AssistantMessage finished,
   Context context,
   AgentLoopConfig config,
   AgentEventSink emit,
   CancelToken? cancelToken,
-  _CapHealState capState,
-  _ImageCapHealState imageCapState,
-  _Image413RecoveryState image413State,
+  CapHealState capState,
+  ImageCapHealState imageCapState,
+  Image413RecoveryState image413State,
   bool pairingHealed,
   int refusedCount,
 ) async {
@@ -319,7 +310,7 @@ Future<_AttemptResult?> _finishedTurnResult(
   // at the smaller cap (the drops ride the existing cap-drop notices,
   // never silent). A second refusal surfaces the terminal error (AC4).
   if (imageCapState.healIfNeeded(finished, config)) {
-    return _AttemptRetry(context);
+    return AttemptRetry(context);
   }
   // gh-1934 self-healing ladder: a 413 payload-size refusal means the
   // request's image bytes exceeded the provider's real cap — halve the
@@ -343,9 +334,9 @@ Future<_AttemptResult?> _finishedTurnResult(
     cancelToken,
     refusedCount,
   );
-  if (capHeal.terminal != null) return _AttemptReturn(capHeal.terminal!);
+  if (capHeal.terminal != null) return AttemptReturn(capHeal.terminal!);
   if (capHeal.ran) {
-    return _AttemptRetry(capHeal.context ?? context);
+    return AttemptRetry(capHeal.context ?? context);
   }
   // Self-healing retry (issue #85): a provider pairing 400 means the
   // context was corrupted in a shape this repairer missed. Log the
@@ -359,29 +350,31 @@ Future<_AttemptResult?> _finishedTurnResult(
         providerError: finished.errorMessage,
       ),
     );
-    return _AttemptRetry(context, pairingHealed: true);
+    return AttemptRetry(context, pairingHealed: true);
   }
   return null;
 }
 
-/// One attempt of [_streamAssistantResponse]'s retry loop: builds the
+/// Internal: shared across the agent_loop facade files.
+@internal
+/// One attempt of [streamAssistantResponse]'s retry loop: builds the
 /// request context (pairing repair + armed notes + cap coalesce), runs
 /// the mid-turn over-window guard, streams the response, and applies the
 /// finished-turn self-heals. Returns the turn to surface to the caller,
 /// or a retry instruction for the loop to adopt.
-Future<_AttemptResult> _streamAttempt(
+Future<AttemptResult> streamAttempt(
   Context context,
   AgentLoopConfig config,
   AgentEventSink emit,
   StreamFunction streamFunction,
   CancelToken? cancelToken, {
   required String? misuseNote,
-  required _CapHealState capState,
-  required _ImageCapHealState imageCapState,
-  required _Image413RecoveryState image413State,
+  required CapHealState capState,
+  required ImageCapHealState imageCapState,
+  required Image413RecoveryState image413State,
   required bool reliefUsed,
   required bool pairingHealed,
-  required _StreamProgress progress,
+  required StreamProgress progress,
 }) async {
   // GOAL #2394 (record_tag): the `m<seq>` tags are stamped on a COPY of
   // the transcript BEFORE the request transforms — the tags are message
@@ -389,7 +382,7 @@ Future<_AttemptResult> _streamAttempt(
   // registry) carries them along and no sidecar has to survive it. The
   // transcript itself is never tagged (TUI/exports/search never see it).
   final taggedContext = tagContext(context, config.recordSeqs);
-  final (requestContext, repairReport) = await _buildRequestContext(
+  final (requestContext, repairReport) = await buildRequestContext(
     taggedContext,
     config,
     cancelToken,
@@ -419,7 +412,7 @@ Future<_AttemptResult> _streamAttempt(
   // Mid-turn over-window guard (issue #387): tool outputs can balloon one
   // turn far past the model window. The cheap window check runs
   // SYNCHRONOUSLY and only an actual overflow awaits
-  // [_overWindowGuardTurn] — an unconditional await here yields a
+  // [overWindowGuardTurn] — an unconditional await here yields a
   // microtask on EVERY turn, which reshuffles host event-listener
   // interleaving downstream (issue #1085 CI: the flutter service's
   // persist passes lost the final assistant append). Same shape, no
@@ -444,7 +437,7 @@ Future<_AttemptResult> _streamAttempt(
     tokens,
     guardCalibration,
   )) {
-    final guard = await _overWindowGuardTurn(
+    final guard = await overWindowGuardTurn(
       context,
       requestContext,
       config,
@@ -465,16 +458,16 @@ Future<_AttemptResult> _streamAttempt(
         calibration: guardCalibration,
       ),
     );
-    if (guard.terminal != null) return _AttemptReturn(guard.terminal!);
+    if (guard.terminal != null) return AttemptReturn(guard.terminal!);
     if (guard.retried) {
-      return _AttemptRetry(guard.context, reliefUsed: guard.reliefUsed);
+      return AttemptRetry(guard.context, reliefUsed: guard.reliefUsed);
     }
   }
 
   // gh-1680: refused payload count, captured BEFORE the stream.
   final requestMessageCount = requestContext.messages.length;
 
-  await emit(_captureRequest(config, requestContext));
+  await emit(captureRequest(config, requestContext));
   // GOAL #2394 (AC2): S0 — the request exactly as sent (post-transform),
   // the model that serves it and the tag epoch its ids resolve against.
   // Last send wins; the hand-over call extends this very prefix.
@@ -499,8 +492,8 @@ Future<_AttemptResult> _streamAttempt(
       cancelToken: cancelToken,
     );
   } catch (error) {
-    return _AttemptReturn(
-      await _providerErrorTurn(context, config, emit, error),
+    return AttemptReturn(
+      await providerErrorTurn(context, config, emit, error),
     );
   }
 
@@ -539,15 +532,15 @@ Future<_AttemptResult> _streamAttempt(
       requestMessageCount,
     );
     if (healed != null) return healed;
-    return _AttemptReturn((finished, context));
+    return AttemptReturn((finished, context));
   }
 
   // The provider stream closed without a terminal event (provider bug).
-  return _AttemptReturn((
-    await _finishWithoutStream(
+  return AttemptReturn((
+    await finishWithoutStream(
       context,
       emit,
-      _streamEndedWithoutTerminal(config, streamed.partial),
+      streamEndedWithoutTerminal(config, streamed.partial),
       replaceLast: streamed.addedPartial,
     ),
     context,
@@ -629,7 +622,7 @@ _consumeResponseStream(
   AssistantMessageEventStream response,
   Context context,
   AgentEventSink emit, {
-  _StreamProgress? progress,
+  StreamProgress? progress,
   Future<void> Function()? onDelivered,
 }) async {
   AssistantMessage? partialMessage;
@@ -639,7 +632,7 @@ _consumeResponseStream(
   // host-visible partial snapshot must carry the ids the finalized message
   // will — a rename that lands only on MessageEnd leaves the host's
   // partial snapshots correlating by an id that no longer exists (issue #85).
-  final used = _transcriptToolCallIds(
+  final used = transcriptToolCallIds(
     context.messages,
     context.messages.length,
   );
@@ -655,19 +648,19 @@ _consumeResponseStream(
     progress?.mark();
     switch (event) {
       case StartEvent(:final partial):
-        partialMessage = _stampAgainstUsed(partial, used);
+        partialMessage = stampAgainstUsed(partial, used);
         context.messages.add(partialMessage);
         addedPartial = true;
         await emit(MessageStartEvent(partialMessage));
       case DoneEvent() || ErrorEvent():
         return (
-          finished: await _finishStreamed(context, emit, addedPartial, event),
+          finished: await finishStreamed(context, emit, addedPartial, event),
           partial: partialMessage,
           addedPartial: addedPartial,
         );
       default:
         if (partialMessage != null) {
-          partialMessage = _stampAgainstUsed(event.partial, used);
+          partialMessage = stampAgainstUsed(event.partial, used);
           context.messages[context.messages.length - 1] = partialMessage;
           await emit(
             MessageUpdateEvent(
@@ -682,12 +675,14 @@ _consumeResponseStream(
   return (finished: null, partial: partialMessage, addedPartial: addedPartial);
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// gh-1680: applies the armed cap coalesce to the request payload, when a
 /// target is armed; [target] null = nothing armed, the context rides
 /// verbatim. The null check lives here (not at the call site in
-/// `_buildRequestContext`) so the request-builder's branch count stays
+/// `buildRequestContext`) so the request-builder's branch count stays
 /// under the CRAP ceiling.
-Context _applyMessageCapCoalesce(Context requestContext, int? target) =>
+Context applyMessageCapCoalesceIfSet(Context requestContext, int? target) =>
     target == null
     ? requestContext
     : applyMessageCapCoalesce(requestContext, target);
