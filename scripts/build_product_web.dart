@@ -341,6 +341,33 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
       for (final link in config.headerLinks)
         {'label': link.label, 'url': link.url.toString(), 'icon': link.icon},
     ],
+  // gh-2567: the rail + brand.logoClick ride the emitted profile exactly
+  // like headerLinks — the web runtime reads ONLY this profile, so omitting
+  // them silently reverts the wide layout to the header contract (with no
+  // product navigation at all once a host drops headerLinks for the rail).
+  // Stock defaults stay absent to keep stock profiles byte-stable: `rail`
+  // only when declared (an empty list is a declared product-only rail) and
+  // `brand` only when the logo click is not the stock `chat`.
+  if (config.rail != null)
+    'rail': [
+      for (final entry in config.rail!)
+        switch (entry) {
+          FaProductRailBrand() => {'type': 'brand'},
+          FaProductRailSessionFilters() => {'type': 'sessionFilters'},
+          FaProductRailLink() => {
+            'type': 'link',
+            'label': entry.label,
+            'url': entry.url.toString(),
+            'icon': entry.icon,
+          },
+        },
+    ],
+  if (config.logoClick.kind == FaProductLogoClickKind.none)
+    'brand': const {'logoClick': 'none'},
+  if (config.logoClick.kind == FaProductLogoClickKind.url)
+    'brand': {
+      'logoClick': {'url': config.logoClick.url.toString()},
+    },
   'featureFlags': config.featureFlags.toList()..sort(),
   'driveAliases': config.driveAliases.toList()..sort(),
   'storageSchemaVersion': config.storageSchemaVersion,
