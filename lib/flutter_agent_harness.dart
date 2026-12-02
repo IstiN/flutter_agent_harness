@@ -423,5 +423,6 @@ export 'src/cloud/drive_provider_contract_checks.dart';
 // ── remote drive (gh-2573, v4 JSR-extension seam) ──
 export 'src/drive/drive_config.dart';
 export 'src/drive/drive_provider.dart';
+export 'src/drive/env_local_drive_store.dart';
 export 'src/drive/jsr_drive_bridge.dart';
 export 'src/drive/local_drive_store.dart';

@@ -63,6 +63,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show
         ExecutionEnv,
         FaProductConfig,
+        LocalDriveStore,
         FaProductLogoClickKind,
         FaProductRailBrand,
         FaProductRailLink,
@@ -110,6 +111,7 @@ class WideLayoutShell extends StatefulWidget {
     this.chatReadCursorStore,
     this.networkInboxAdapter,
     this.localChatAdapterFactory,
+    this.driveStore,
   });
 
   final FlutterSessionManager manager;
@@ -146,6 +148,12 @@ class WideLayoutShell extends StatefulWidget {
   /// Optional host/test projection seam. The default reads real live and
   /// persisted sessions; injected sources must preserve that contract.
   final LocalChatListSource Function()? localChatAdapterFactory;
+
+  /// The drive slot's persistent store seam (gh-2573): the controller
+  /// mounts over this [LocalDriveStore] instead of the platform default
+  /// ([resolvePersistentDriveStore] — the app sandbox, IndexedDB-backed
+  /// on web). Tests inject a deterministic store; hosts never do.
+  final Future<LocalDriveStore>? driveStore;
 
   @override
   State<WideLayoutShell> createState() => WideLayoutShellState();
@@ -412,6 +420,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// product scope, null (and the whole slot hidden) for stock Fa.
   /// Internal: shared across the wide_layout_shell facade files.
   DrivePanelController? driveController;
+
+  /// In-flight async creation of [driveController] (the persistent store
+  /// resolves before the controller exists). Internal: shared across the
+  /// wide_layout_shell facade files.
+  Future<void>? driveControllerWarmup;
 
   /// Every launched app stays mounted until its explicit Close action.
   /// Minimizing or opening another app only changes the active presentation;

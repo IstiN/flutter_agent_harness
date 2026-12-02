@@ -17,6 +17,7 @@ import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/drive/drive_panel_controller.dart';
 import 'package:fa/services/drive/drive_provider_factory.dart';
 import 'package:fa/services/drive/drive_file_saver.dart';
+import 'package:fa/services/drive/persistent_drive_store.dart';
 import 'package:fa/services/upload_picker_stub.dart'
     if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
     if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
@@ -55,11 +56,29 @@ extension WideLayoutShellDrive on WideLayoutShellState {
   /// Lazy controller construction from the product scope. Returns null for
   /// products whose drive provider extension is not registered — the
   /// callers hide the slot (BR1/BR2, with the reason logged by the
-  /// factory).
+  /// factory). The persistent store (the sandbox env, IndexedDB snapshot
+  /// on web) resolves BEFORE the controller exists: the panel mounts only
+  /// over the restart-proof substrate, never the memory fallback (the
+  /// gh-2573 review fix — queued offline writes must survive reloads).
   DrivePanelController? ensureDriveController() {
     final existing = driveController;
     if (existing != null) return existing;
+    if (driveControllerWarmup != null) return null; // creation in flight
+    _beginDriveControllerCreation();
+    return null;
+  }
+
+  /// Starts the async creation once; while it resolves the slot renders
+  /// hidden (the same visual state as "provider not registered"), and the
+  /// setState below reveals it when the controller exists.
+  void _beginDriveControllerCreation() {
     final product = ProductConfigScope.of(context);
+    if (!product.driveEnabled) return; // stock Fa — slot stays hidden
+    driveControllerWarmup = _createDriveController(product);
+  }
+
+  Future<void> _createDriveController(FaProductConfig product) async {
+    final store = await (widget.driveStore ?? resolvePersistentDriveStore());
     final controller = createDrivePanelController(
       product,
       // The app's network session token (memory-only per the wire
@@ -68,11 +87,13 @@ extension WideLayoutShellDrive on WideLayoutShellState {
       // 401 surfaces as the typed unauthenticated banner, never silent
       // data loss (AC2).
       credentials: () async => widget.networkSessions?.sessionToken,
+      store: store,
     );
-    if (controller == null) return null;
-    driveController = controller;
+    if (controller == null || !mounted) return;
+    setState(() {
+      driveController = controller;
+    });
     unawaited(controller.refresh());
-    return controller;
   }
 
   /// The center surface for the Drive section (the file list + quota +
@@ -143,16 +164,27 @@ extension WideLayoutShellDrive on WideLayoutShellState {
     if (picker == null) return;
     final files = await picker.pick();
     if (!mounted || files.isEmpty) return;
+    _stageDriveUploads(controller, files);
+  }
+
+  /// Stages every picked file (local-first, persisted outbox); weird names
+  /// fail fast via the harness validation instead of a doomed round trip.
+  void _stageDriveUploads(
+    DrivePanelController controller,
+    List<UploadFile> files,
+  ) {
     for (final file in files) {
-      // Sanitize to a single root-level drive path; weird names fail fast
-      // via the harness validation instead of a doomed round trip (E1).
-      final safeName = file.name.replaceAll(RegExp(r'[/\\]'), '_');
-      try {
-        controller.stageUpload(DrivePaths.join('/', safeName), file.bytes);
-      } on ArgumentError {
-        if (mounted) {
-          showFahErrorSnack(context, context.l10n.driveNameInvalid(safeName));
-        }
+      _stageDriveFile(controller, file);
+    }
+  }
+
+  void _stageDriveFile(DrivePanelController controller, UploadFile file) {
+    final safeName = file.name.replaceAll(RegExp(r'[/\\]'), '_');
+    try {
+      controller.stageUpload(DrivePaths.join('/', safeName), file.bytes);
+    } on ArgumentError {
+      if (mounted) {
+        showFahErrorSnack(context, context.l10n.driveNameInvalid(safeName));
       }
     }
   }

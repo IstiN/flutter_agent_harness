@@ -155,6 +155,34 @@ final class DriveItemMeta {
     final slash = path.lastIndexOf('/');
     return slash <= 0 ? '/$newName' : '${path.substring(0, slash)}/$newName';
   }
+
+  /// Persistence encoding ([LocalDriveStore] tree plane). Modified instants
+  /// travel as ISO-8601; absent optionals are omitted from the map.
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'path': path,
+    'name': name,
+    'isFolder': isFolder,
+    'size': size,
+    'revision': revision,
+    'sha256': ?sha256,
+    'modifiedAt': ?modifiedAt?.toIso8601String(),
+  };
+
+  /// Inverse of [toJson]; a malformed instant reads back as null (the
+  /// header survives, the timestamp is best-effort).
+  static DriveItemMeta fromJson(Map<String, Object?> json) => DriveItemMeta(
+    id: json['id']! as String,
+    path: json['path']! as String,
+    name: json['name']! as String,
+    isFolder: json['isFolder']! as bool,
+    size: json['size']! as int,
+    revision: json['revision']! as String,
+    sha256: json['sha256'] as String?,
+    modifiedAt: json['modifiedAt'] is String
+        ? DateTime.tryParse(json['modifiedAt'] as String)
+        : null,
+  );
 }
 
 /// One page of [RemoteDriveProvider.list].
