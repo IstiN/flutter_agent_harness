@@ -41,9 +41,8 @@ final class EnvLocalDriveStore implements LocalDriveStore {
       '$root/content/${_key(providerId)}/'
       '${_key(fileId)}@${_key(revision)}.bin';
 
-  String _blobPath(String operationId) => '$root/outbox/blobs/${_key(
-    operationId,
-  )}.bin';
+  String _blobPath(String operationId) =>
+      '$root/outbox/blobs/${_key(operationId)}.bin';
 
   String get _indexPath => '$root/outbox/records.jsonl';
 
@@ -80,19 +79,17 @@ final class EnvLocalDriveStore implements LocalDriveStore {
   // ── metadata plane (the tree) ──
 
   @override
-  Future<void> replaceTree(
-    String providerId,
-    List<DriveItemMeta> headers,
-  ) => _writeText(
-    _treePath(providerId),
-    jsonEncode([for (final header in headers) header.toJson()]),
-  );
+  Future<void> replaceTree(String providerId, List<DriveItemMeta> headers) =>
+      _writeText(
+        _treePath(providerId),
+        jsonEncode([for (final header in headers) header.toJson()]),
+      );
 
   @override
   Future<void> putTreeEntry(String providerId, DriveItemMeta header) async {
-    final tree = (await readTree(providerId))
-        .where((existing) => existing.path != header.path)
-        .toList();
+    final tree = (await readTree(
+      providerId,
+    )).where((existing) => existing.path != header.path).toList();
     tree.add(header);
     await replaceTree(providerId, tree);
   }
@@ -158,11 +155,7 @@ final class EnvLocalDriveStore implements LocalDriveStore {
       _removeLogged('$root/content/${_key(providerId)}', recursive: true);
 
   Future<void> _removeLogged(String path, {bool recursive = false}) async {
-    final result = await _env.remove(
-      path,
-      recursive: recursive,
-      force: true,
-    );
+    final result = await _env.remove(path, recursive: recursive, force: true);
     if (result.isErr) _log('remove failed at $path — ${result.errorOrNull}');
   }
 
@@ -202,9 +195,7 @@ final class EnvLocalDriveStore implements LocalDriveStore {
   static (String, String)? _outboxIds(Map<String, Object?> map) {
     final operationId = map['operationId'];
     final path = map['path'];
-    return operationId is String && path is String
-        ? (operationId, path)
-        : null;
+    return operationId is String && path is String ? (operationId, path) : null;
   }
 
   DriveOutboxRecord _withBytes(DriveOutboxRecord record, Uint8List bytes) =>
@@ -267,10 +258,7 @@ final class EnvLocalDriveStore implements LocalDriveStore {
     return records;
   }
 
-  Future<void> _decodeInto(
-    String line,
-    List<DriveOutboxRecord> records,
-  ) async {
+  Future<void> _decodeInto(String line, List<DriveOutboxRecord> records) async {
     if (line.trim().isEmpty) return;
     final record = await _decodeLine(line);
     if (record != null) records.add(record);
@@ -287,7 +275,8 @@ final class EnvLocalDriveStore implements LocalDriveStore {
   Future<void> replaceOutbox(List<DriveOutboxRecord> records) async {
     for (final record in records) {
       final bytes = record.bytes;
-      if (bytes != null) await _writeBytes(_blobPath(record.operationId), bytes);
+      if (bytes != null)
+        await _writeBytes(_blobPath(record.operationId), bytes);
     }
     await _rewriteIndex(records);
   }

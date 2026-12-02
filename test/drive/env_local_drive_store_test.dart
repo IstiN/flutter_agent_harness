@@ -176,7 +176,8 @@ void main() {
     ]);
     await store.writeCursor('prov', 'c1');
     // Corrupt the planes by hand (keys are base64url of the provider id).
-    String key(String raw) => base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
+    String key(String raw) =>
+        base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
     for (final path in [
       'drive/tree/${key('prov')}.json',
       'drive/cursor/${key('prov')}.txt',

@@ -158,11 +158,27 @@ extension WideLayoutShellDrive on WideLayoutShellState {
 
   /// System file picker → local-first staging into the controller outbox.
   Future<void> pickDriveUpload() async {
+    final target = _resolveDriveUploadTarget();
+    if (target == null) return;
+    final files = await target.$2.pick();
+    _stagePickedDriveFiles(target.$1, files);
+  }
+
+  /// The controller + picker pair for an upload, or null when the drive
+  /// slot is absent (no controller / no platform picker — BR1/BR2).
+  (DrivePanelController, UploadPicker)? _resolveDriveUploadTarget() {
     final controller = ensureDriveController();
-    if (controller == null) return;
+    if (controller == null) return null;
     final picker = widget.uploadPicker ?? createUploadPicker();
-    if (picker == null) return;
-    final files = await picker.pick();
+    if (picker == null) return null;
+    return (controller, picker);
+  }
+
+  /// A cancelled picker or a post-pick unmount stages nothing.
+  void _stagePickedDriveFiles(
+    DrivePanelController controller,
+    List<UploadFile> files,
+  ) {
     if (!mounted || files.isEmpty) return;
     _stageDriveUploads(controller, files);
   }

@@ -421,6 +421,119 @@ void main() {
         expect(resolved, 1);
       },
     );
+
+    test('versions parses full entries and passes the file id', () async {
+      final provider = providerWith(
+        (method, args) async => {
+          'versions': [
+            {
+              'revision': 'r9',
+              'size': 42,
+              'modifiedAt': '2026-12-01T10:00:00Z',
+              'sha256': 'deadbeef',
+              'label': 'conflict copy',
+            },
+            {'revision': 'r8'},
+          ],
+        },
+      );
+      final versions = await provider.versions('file-1');
+      expect(lastArgs['id'], 'file-1');
+      expect(versions, hasLength(2));
+      expect(versions.first.revision, 'r9');
+      expect(versions.first.size, 42);
+      expect(versions.first.modifiedAt.year, 2026);
+      expect(versions.first.sha256, 'deadbeef');
+      expect(versions.first.label, 'conflict copy');
+      // Optionals default: size 0, epoch instant, no sha/label.
+      expect(versions.last.size, 0);
+      expect(versions.last.modifiedAt.year, 1970);
+      expect(versions.last.sha256, isNull);
+      expect(versions.last.label, isNull);
+    });
+
+    test('versions malformed payloads → typed invalid responses', () async {
+      final objectProvider = providerWith((method, args) async => 'nope');
+      await expectLater(
+        objectProvider.versions('f1'),
+        throwsA(
+          isA<DriveInvalidResponseError>().having(
+            (error) => error.message,
+            'message',
+            contains('object'),
+          ),
+        ),
+      );
+      final listProvider = providerWith(
+        (method, args) async => {'versions': 'not-a-list'},
+      );
+      await expectLater(
+        listProvider.versions('f1'),
+        throwsA(
+          isA<DriveInvalidResponseError>().having(
+            (error) => error.message,
+            'message',
+            contains('list'),
+          ),
+        ),
+      );
+      final entryProvider = providerWith(
+        (method, args) async => {
+          'versions': ['not-a-map'],
+        },
+      );
+      await expectLater(
+        entryProvider.versions('f1'),
+        throwsA(
+          isA<DriveInvalidResponseError>().having(
+            (error) => error.message,
+            'message',
+            contains('entries'),
+          ),
+        ),
+      );
+      final revisionProvider = providerWith(
+        (method, args) async => {
+          'versions': [
+            {'revision': ''},
+          ],
+        },
+      );
+      await expectLater(
+        revisionProvider.versions('f1'),
+        throwsA(
+          isA<DriveInvalidResponseError>().having(
+            (error) => error.message,
+            'message',
+            contains('revision'),
+          ),
+        ),
+      );
+    });
+
+    test('versions malformed instants fall back to the epoch', () async {
+      final provider = providerWith(
+        (method, args) async => {
+          'versions': [
+            {
+              'revision': 'r1',
+              'size': 'not-an-int',
+              'modifiedAt': 'definitely not a date',
+            },
+          ],
+        },
+      );
+      final versions = await provider.versions('f1');
+      expect(versions.single.size, 0);
+      expect(versions.single.modifiedAt.year, 1970);
+    });
+
+    test('versions rejects an empty id before any call', () async {
+      final provider = providerWith(
+        (method, args) async => {'versions': <Object?>[]},
+      );
+      await expectLater(provider.versions(''), throwsA(isA<ArgumentError>()));
+    });
   });
 
   group('ExampleDriveExtension (the reference provider)', () {

@@ -123,6 +123,54 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('drive panel — grace-readonly banner', (tester) async {
+    final provider = FakeScriptedDriveProvider(limit: 1024 * 1024 * 1024);
+    // Billing grace gates reads too — the banner is the truthful surface.
+    provider.graceReadonly = true;
+    provider.graceReadonlyBlocksReads = true;
+    final controller = await _controller(provider);
+    expect(controller.graceReadonly, isTrue);
+    await _pump(tester, controller);
+    await expectGolden(tester, 'drive_panel_grace');
+    controller.dispose();
+  });
+
+  testWidgets('drive panel — sync-error banner', (tester) async {
+    final provider = FakeScriptedDriveProvider(limit: 1024 * 1024 * 1024);
+    // A malformed backend listing → typed invalid response → the sync
+    // error banner (never an escape, never a silent stale panel).
+    provider.armInvalidListResponse = true;
+    final controller = await _controller(provider);
+    expect(controller.syncError, isNotNull);
+    await _pump(tester, controller);
+    await expectGolden(tester, 'drive_panel_sync_error');
+    controller.dispose();
+  });
+
+  testWidgets('drive panel — delete-conflict banner keeps the row', (
+    tester,
+  ) async {
+    final provider = FakeScriptedDriveProvider(limit: 1024 * 1024 * 1024);
+    final controller = await _controller(provider);
+    await _seed(provider, '/doc.txt', 'server copy');
+    await controller.refresh();
+    // A delete staged with a stale base → 409 → conflict with NO local
+    // bytes — the delete-banner variant (never imply a local copy).
+    provider.offline = true;
+    final entry = controller.entries.single;
+    controller.stageDelete(entry);
+    await tester.pump(const Duration(milliseconds: 1));
+    provider.offline = false;
+    await _seed(provider, '/doc.txt', 'rival server edit', baseRevision: 'r1');
+    await controller.flush();
+    final conflict = controller.entries.single;
+    expect(conflict.state, DriveEntrySyncState.conflict);
+    expect(conflict.localBytes, isNull);
+    await _pump(tester, controller);
+    await expectGolden(tester, 'drive_panel_delete_conflict');
+    controller.dispose();
+  });
+
   testWidgets('drive panel — Russian locale', (tester) async {
     final provider = FakeScriptedDriveProvider(limit: 1024 * 1024 * 1024);
     final controller = await _controller(provider);

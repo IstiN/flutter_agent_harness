@@ -463,7 +463,10 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
   @override
   Future<List<DriveItemVersion>> versions(String id) async {
     if (id.isEmpty) throw ArgumentError.value(id, 'id');
-    final result = await _call('versions', {'id': id});
+    return _parseVersions(await _call('versions', {'id': id}));
+  }
+
+  List<DriveItemVersion> _parseVersions(Object? result) {
     if (result is! Map) {
       throw const DriveInvalidResponseError('versions must return an object');
     }
@@ -471,36 +474,34 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
     if (raw is! List) {
       throw const DriveInvalidResponseError('versions must be a list');
     }
-    return raw
-        .map((entry) {
-          if (entry is! Map) {
-            throw const DriveInvalidResponseError(
-              'versions entries must be objects',
-            );
-          }
-          final version = entry.cast<Object?, Object?>();
-          final revision = version['revision'];
-          if (revision is! String || revision.isEmpty) {
-            throw const DriveInvalidResponseError('versions needs a revision');
-          }
-          final modifiedRaw = version['modifiedAt'];
-          return DriveItemVersion(
-            revision: revision,
-            size: version['size'] is int ? version['size'] as int : 0,
-            modifiedAt: modifiedRaw is String
-                ? DateTime.tryParse(modifiedRaw) ??
-                      DateTime.fromMillisecondsSinceEpoch(0)
-                : DateTime.fromMillisecondsSinceEpoch(0),
-            sha256: version['sha256'] is String
-                ? version['sha256'] as String
-                : null,
-            label: version['label'] is String
-                ? version['label'] as String
-                : null,
-          );
-        })
-        .toList(growable: false);
+    return [for (final entry in raw) _parseVersion(entry)];
   }
+
+  DriveItemVersion _parseVersion(Object? entry) {
+    if (entry is! Map) {
+      throw const DriveInvalidResponseError('versions entries must be objects');
+    }
+    final version = entry.cast<Object?, Object?>();
+    return DriveItemVersion(
+      revision: _requiredRevision(version),
+      size: version['size'] is int ? version['size'] as int : 0,
+      modifiedAt: _parseModifiedAt(version['modifiedAt']),
+      sha256: version['sha256'] is String ? version['sha256'] as String : null,
+      label: version['label'] is String ? version['label'] as String : null,
+    );
+  }
+
+  String _requiredRevision(Map<Object?, Object?> version) {
+    final revision = version['revision'];
+    if (revision is! String || revision.isEmpty) {
+      throw const DriveInvalidResponseError('versions needs a revision');
+    }
+    return revision;
+  }
+
+  DateTime _parseModifiedAt(Object? raw) => raw is String
+      ? DateTime.tryParse(raw) ?? DateTime.fromMillisecondsSinceEpoch(0)
+      : DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   Future<DriveItemMeta> rename(
