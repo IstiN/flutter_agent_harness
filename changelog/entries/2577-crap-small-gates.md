@@ -1,7 +1,7 @@
 ---
 type: fix
 scope: quality
-issue: 2570
+issue: 2577
 ---
 
 - fix(quality): crap4dart 0.32.0 small-gates campaign — the six structural gates
