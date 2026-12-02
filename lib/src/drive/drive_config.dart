@@ -1,0 +1,85 @@
+import 'dart:developer' as developer;
+
+/// The product.json `drive:` block (gh-2573, v4): a JSR-extension provider
+/// reference. The harness never learns any endpoint, URL or payload
+/// contract — those live INSIDE the host's drive-provider extension. The
+/// block carries only `{ provider: "jsr", extensionId, cacheBudgetBytes }`;
+/// the factory resolves [extensionId] through the JSR drive bridge at boot
+/// and hides the whole drive slot (with a logged reason) when the
+/// extension is unknown, untrusted or unavailable.
+///
+/// Parsing follows the gh-2567 profile conventions: malformed entries are
+/// DROPPED with a warning (the drive feature stays hidden), never a
+/// crashed boot.
+final class FaDriveConfig {
+  const FaDriveConfig._(this.extensionId, this.cacheBudgetBytes);
+
+  /// The only provider delivery mechanism the harness ships (v4):
+  /// JSR extensions via the `jsr.ext.drives` bridge.
+  static const jsrProvider = 'jsr';
+
+  /// Default local content-cache budget (the ticket's ≈200 MiB profile
+  /// default). LRU eviction lives in the engine, not the store.
+  static const defaultCacheBudgetBytes = 200 * 1024 * 1024;
+
+  /// The id of the JSR extension that provides the drive
+  /// (`jsr.ext.drives.registerProvider` id). The extension owns its
+  /// provider-specific endpoint configuration — nothing of it leaks into
+  /// product.json.
+  final String extensionId;
+
+  /// Local content-cache budget in bytes (LRU under this ceiling).
+  final int cacheBudgetBytes;
+
+  /// Parse-or-drop: returns null when the block is absent or malformed
+  /// (warning emitted via [onWarning], or logged under `fa.product`).
+  static FaDriveConfig? fromJson(
+    Object? node, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (node == null) return null;
+    if (node is! Map) {
+      warn('product drive must be a map — ignoring the drive feature');
+      return null;
+    }
+    final provider = node['provider'];
+    if (provider != jsrProvider) {
+      warn(
+        'product drive.provider must be "$jsrProvider" '
+        '(got: $provider) — ignoring the drive feature',
+      );
+      return null;
+    }
+    final extensionId = node['extensionId'];
+    if (extensionId is! String ||
+        extensionId.isEmpty ||
+        RegExp(r'[\x00-\x1f\x7f\s]').hasMatch(extensionId)) {
+      warn(
+        'product drive.extensionId must be a non-empty plain id — '
+        'ignoring the drive feature',
+      );
+      return null;
+    }
+    final budgetRaw = node['cacheBudgetBytes'];
+    var budget = defaultCacheBudgetBytes;
+    if (budgetRaw != null) {
+      if (budgetRaw is! int || budgetRaw <= 0) {
+        warn(
+          'product drive.cacheBudgetBytes must be a positive integer — '
+          'the default ($defaultCacheBudgetBytes) stays',
+        );
+      } else {
+        budget = budgetRaw;
+      }
+    }
+    return FaDriveConfig._(extensionId, budget);
+  }
+}

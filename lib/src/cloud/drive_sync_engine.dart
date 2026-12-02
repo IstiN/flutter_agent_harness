@@ -24,7 +24,7 @@ final class DriveSyncEngine {
   }) : now = now ?? (() => DateTime.now().toUtc()),
        operationId = operationId ?? _defaultOperationId;
 
-  final RemoteDriveProvider provider;
+  final DriveSyncProvider provider;
   final DriveSyncStore store;
   final ExecutionEnv env;
   final DriveUtcNow now;

@@ -52,6 +52,7 @@ lib/ui/screens/skills_toggles_section.dart 1
 lib/ui/screens/tools_availability_section.dart 1
 lib/ui/widgets/apps_panel.dart 9
 lib/ui/widgets/code_viewer.dart 1
+lib/ui/widgets/drive_panel.dart 18
 lib/ui/widgets/file_browser.dart 20
 lib/ui/widgets/file_preview.dart 4
 lib/ui/widgets/folder_avatar.dart 2
@@ -69,6 +70,7 @@ lib/ui/widgets/sidebar_sessions_list.dart 7
 lib/ui/widgets/subagent_chat_badge.dart 1
 lib/ui/widgets/wide_layout_shell.dart 9
 lib/ui/widgets/wide_layout_shell_chat_area.dart 1
+lib/ui/widgets/wide_layout_shell_drive.dart 2
 lib/ui/widgets/wide_layout_shell_narrow.dart 6
 lib/ui/widgets/wide_layout_shell_navigation.dart 2
 lib/ui/widgets/wide_layout_shell_presentation_surface.dart 1
@@ -136,6 +138,7 @@ lib/ui/screens/settings_key_dialogs.dart 3
 lib/ui/widgets/apps_panel.dart 1
 lib/ui/widgets/code_viewer.dart 2
 lib/ui/widgets/downloaded_models_quick_start.dart 1
+lib/ui/widgets/drive_panel.dart 7
 lib/ui/widgets/github_account_section.dart 5
 lib/ui/widgets/github_connect_sheet.dart 7
 lib/ui/widgets/image_drop_notice_chip.dart 1

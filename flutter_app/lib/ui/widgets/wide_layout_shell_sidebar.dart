@@ -1,7 +1,5 @@
 import 'dart:async';
 
-
-
 import 'package:fa/ui/screens/app_launcher_screen.dart';
 import 'package:fa/ui/chats/chat_list_panel.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -12,12 +10,14 @@ import 'wide_layout_shell_panels.dart';
 import 'wide_layout_shell_networks.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_narrow.dart';
+
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellSidebar on WideLayoutShellState {
   Color _sidebarSurfaceColor(FahColors colors) =>
       FaDesignTokens.of(context).direction == FaVisualDirection.glass
       ? Colors.transparent
       : colors.panel;
+
   /// Internal: shared across the wide_layout_shell facade files.
   Widget buildSidebar(FahColors colors, {required bool collapsed}) {
     // SelectionContainer.disabled prevents macOS spell-check squiggly
@@ -38,8 +38,11 @@ extension WideLayoutShellSidebar on WideLayoutShellState {
                         networksSurfaceOpen && networksVisible
                             ? buildNetworksSidebar()
                             : buildChatPanel(collapsed: collapsed),
-                      WideShellSection.activity || WideShellSection.apps =>
-                        buildChatPanel(collapsed: collapsed),
+                      WideShellSection.activity ||
+                      WideShellSection.apps ||
+                      WideShellSection.drive => buildChatPanel(
+                        collapsed: collapsed,
+                      ),
                       WideShellSection.devices => buildDevicesPanel(),
                       WideShellSection.local => buildLocalPanel(),
                       WideShellSection.settings => buildSettingsPanel(),
@@ -75,9 +78,7 @@ extension WideLayoutShellSidebar on WideLayoutShellState {
           showFilesTile: true,
           filesRecentFolders: recentChatFolders,
           onProfile: openNarrowProfile,
-          onBack: isNarrow
-              ? null
-              : () => selectSection(WideShellSection.chats),
+          onBack: isNarrow ? null : () => selectSection(WideShellSection.chats),
           onOpenSettings: openSettings,
           registry: widget.registry,
           lastConnectionStore: widget.lastConnectionStore,

@@ -78,6 +78,14 @@ final class NetworkSessionManager extends ChangeNotifier {
   String? _jwt;
   String? _sessionToken;
 
+  /// The live platform/session token (memory-only per the wire contract,
+  /// E7): the same first-party session the platform/member calls carry.
+  /// First-party features that must authenticate as the session — the
+  /// gh-2573 drive seam's [ConnectionCredentials] source, for one — read
+  /// this instead of reaching into any host-bridge key. Null while signed
+  /// out; consumers surface the provider's 401 as a re-auth prompt.
+  String? get sessionToken => _sessionToken;
+
   /// One token-only refresh shared by restore and every account-client
   /// request. No membership sync or live network session is involved.
   Future<String?>? _jwtRefreshInFlight;

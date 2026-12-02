@@ -15,6 +15,8 @@ import 'package:fa/network/device_connector_service.dart';
 import 'package:fa/network/device_dm_session_host.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/drive/drive_panel_controller.dart';
+import 'package:fa/services/upload.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/asr_service.dart';
@@ -24,7 +26,6 @@ import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/project_mount_flow.dart';
 import 'package:fa/services/session_ui_prefs_store.dart';
 import 'package:fa/services/session_names_store.dart';
-import 'package:fa/services/upload.dart';
 
 import 'package:fa/ui/activity/activity_surface.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
@@ -55,6 +56,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show
         ExecutionEnv,
         FaProductConfig,
+        LocalDriveStore,
         FaProductLogoClickKind,
         FaProductRailBrand,
         FaProductRailLink,
@@ -74,6 +76,7 @@ import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_presentation_surface.dart';
 import 'wide_layout_shell_sidebar.dart';
 import 'wide_layout_shell_settings.dart';
+import 'wide_layout_shell_drive.dart';
 
 /// The responsive messenger shell: phones get a conversation list with
 /// Chats / Activity / Apps bottom navigation; wider layouts get a collapsible
@@ -101,6 +104,7 @@ class WideLayoutShell extends StatefulWidget {
     this.chatReadCursorStore,
     this.networkInboxAdapter,
     this.localChatAdapterFactory,
+    this.driveStore,
   });
 
   final FlutterSessionManager manager;
@@ -108,6 +112,7 @@ class WideLayoutShell extends StatefulWidget {
   final LastConnectionStore? lastConnectionStore;
   final SessionNamesStore? sessionNamesStore;
   final LauncherLayoutStore? layoutStore;
+
   /// Internal: shared across the wide_layout_shell facade files.
   final AppsStore? appsStore;
   final UploadPicker? uploadPicker;
@@ -136,6 +141,12 @@ class WideLayoutShell extends StatefulWidget {
   /// Optional host/test projection seam. The default reads real live and
   /// persisted sessions; injected sources must preserve that contract.
   final LocalChatListSource Function()? localChatAdapterFactory;
+
+  /// The drive slot's persistent store seam (gh-2573): the controller
+  /// mounts over this [LocalDriveStore] instead of the platform default
+  /// ([resolvePersistentDriveStore] — the app sandbox, IndexedDB-backed
+  /// on web). Tests inject a deterministic store; hosts never do.
+  final Future<LocalDriveStore>? driveStore;
 
   @override
   State<WideLayoutShell> createState() => WideLayoutShellState();
@@ -314,14 +325,14 @@ Future<List<DeviceChatSession>> _loadDeviceChatSessions(
   return sessions.values.toList(growable: false);
 }
 
-/// Internal: shared across the wide_layout_shell facade files.
-enum WideShellSection { chats, local, devices, activity, apps, settings }
+enum WideShellSection { chats, local, devices, activity, apps, drive, settings }
 
 /// Internal: shared across the wide_layout_shell facade files.
 class WideLayoutShellState extends State<WideLayoutShell>
     with TickerProviderStateMixin {
   /// Internal: shared across the wide_layout_shell facade files.
   static const collapsedSidebarWidth = 96.0;
+
   /// Internal: shared across the wide_layout_shell facade files.
   static const sidebarCollapseDuration = Duration(milliseconds: 200);
 
@@ -356,8 +367,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// (the [FaChatHost] `onFilesPanelChanged` hook). See
   /// [_onChatFilesPanelChanged].
   bool chatFilesPanelActive = false;
+
   /// Internal: shared across the wide_layout_shell facade files.
   WideShellSection section = WideShellSection.chats;
+
   /// Internal: shared across the wide_layout_shell facade files.
   SettingsCategory settingsCategory = SettingsCategory.providersModels;
 
@@ -378,18 +391,43 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// (the wide shell's boot path doesn't) — powers custom titles + rename.
   SessionNamesStore? namesStore;
   SessionNamesStore? _listenedNamesStore;
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final ChatListController chatController;
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final ActivityController activityController;
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final AppLauncherController appLauncherController;
   final TextEditingController activitySearchController =
       TextEditingController();
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final AppsStore appsStore;
+
   /// Internal: shared across the wide_layout_shell facade files.
   MessengerAppPresentation? appPresentation;
+
+  /// The drive slot's controller (gh-2573) — created lazily from the
+  /// product scope, null (and the whole slot hidden) for stock Fa.
+  /// Internal: shared across the wide_layout_shell facade files.
+  DrivePanelController? driveController;
+
+  /// In-flight async creation of [driveController] (the persistent store
+  /// resolves before the controller exists). Internal: shared across the
+  /// wide_layout_shell facade files.
+  Future<void>? driveControllerWarmup;
+
+  /// Internal: mounts the drive slot's controller once its async creation
+  /// lands (the persistent store resolves first — gh-2573). Lives on the
+  /// State — not the facade extension — so the reveal can go through
+  /// setState (protected to the State class).
+  void mountDriveController(DrivePanelController controller) {
+    setState(() {
+      driveController = controller;
+    });
+  }
 
   /// Every launched app stays mounted until its explicit Close action.
   /// Minimizing or opening another app only changes the active presentation;
@@ -422,11 +460,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Internal: shared across the wide_layout_shell facade files.
   ChatListEntry? activeNetworkEntry;
   late bool _networkInboxEnabled;
+
   /// Internal: shared across the wide_layout_shell facade files.
   bool narrowChatRouteVisible = false;
+
   /// Internal: shared across the wide_layout_shell facade files.
   Route<void>? narrowChatRoute;
   bool? _wasNarrow;
+
   /// Internal: shared across the wide_layout_shell facade files.
   bool narrowActivityDetailVisible = false;
 
@@ -497,6 +538,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Lazily built resolver for folders' well-known icon files (cached
   /// per folder in memory).
   FolderIconResolver? _folderIconResolver;
+
   /// Internal: shared across the wide_layout_shell facade files.
   FolderIconResolver get folderIcons =>
       _folderIconResolver ??= FolderIconResolver(widget.manager.env);
@@ -878,6 +920,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   @override
   void dispose() {
+    driveController?.dispose();
     widget.manager.removeListener(_onManagerChanged);
     widget.networkSessions?.removeListener(_onNetworkSessionsChanged);
     unawaited(_deviceConnector?.release());
@@ -986,6 +1029,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
               )
             : buildChatPanel(compact: true),
       WideShellSection.apps => buildAppsArea(),
+      WideShellSection.drive => buildDriveArea(),
       WideShellSection.settings => buildSettingsPanel(),
     };
   }
@@ -1043,9 +1087,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void openActivitySession(String sessionId) {
     setState(() => section = WideShellSection.chats);
     unawaited(
-      isNarrow
-          ? openNarrowLiveSession(sessionId)
-          : openLiveSession(sessionId),
+      isNarrow ? openNarrowLiveSession(sessionId) : openLiveSession(sessionId),
     );
   }
 
@@ -1441,7 +1483,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
           leadingRows: product.hasRail
               ? productRailRows(context, product, stock)
               : const <Widget>[],
-          destinations: product.hasRail ? const [] : stock,
+          destinations: product.hasRail
+              ? driveRailDestinations(product)
+              : [...stock, ...driveRailDestinations(product)],
           settingsLabel: context.l10n.settingsTitle,
           settingsSelected: section == WideShellSection.settings,
           onSettingsTap: () => unawaited(openSettings()),
@@ -1845,7 +1889,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
 /// live TextField/inherited dependents using a disposed controller.
 final class SessionInfoDialogControllerScope extends StatefulWidget {
   /// Internal: shared across the wide_layout_shell facade files.
-  const SessionInfoDialogControllerScope({super.key,
+  const SessionInfoDialogControllerScope({
+    super.key,
     required this.initialText,
     required this.builder,
   });

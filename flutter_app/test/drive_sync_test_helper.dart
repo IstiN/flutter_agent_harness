@@ -75,7 +75,7 @@ Future<DriveSyncController> makeDriveStatusController({
   return controller;
 }
 
-final class NoopDriveProvider implements RemoteDriveProvider {
+final class NoopDriveProvider implements DriveSyncProvider {
   @override
   String get providerId => 'test-drive';
   @override

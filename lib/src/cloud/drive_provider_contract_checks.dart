@@ -14,7 +14,7 @@ final class DriveProviderContractCheck {
 /// a dedicated test account/root: it intentionally creates and deletes files.
 /// Every check is returned so package:test or another runner can assert them.
 Future<List<DriveProviderContractCheck>> runRemoteDriveProviderContract({
-  required RemoteDriveProvider provider,
+  required DriveSyncProvider provider,
   required DriveMountScope scope,
   required bool allowMutations,
   DrivePath? root,

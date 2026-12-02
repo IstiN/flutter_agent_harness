@@ -591,6 +591,12 @@ void main() {
           stuckRounds: 1,
         ),
       ),
+      // Deterministic pending-vs-stop ordering: every wake in this rig is
+      // an EXPLICIT inboxWakeTickForTest — the real 20ms auto-tick can
+      // deliver the just-sent user mail before /chain stop drains the
+      // pending queue, racing the state under test into an empty inbox
+      // (the hostile-env red). Ten minutes: no auto-tick lands in-run.
+      inboxTickInterval: const Duration(minutes: 10),
     );
     final run = cli.run();
     final (id, baseline) = await boot(fake, cli);
