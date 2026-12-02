@@ -147,6 +147,7 @@ final class FaProductConfig {
     this.signInUrl,
     this.channels,
     this.themePicker,
+    this.driveConfig,
   }) : _stock = false;
 
   const FaProductConfig._stock()
@@ -177,6 +178,7 @@ final class FaProductConfig {
       signInUrl = null,
       channels = null,
       themePicker = null,
+      driveConfig = null,
       _stock = true;
 
   /// Default Fa identity. No profile file is required to retain this behavior.
@@ -308,6 +310,19 @@ final class FaProductConfig {
   /// with the `onDeviceModels` feature flag — absent, they stay hidden.
   bool get onDeviceModelsEnabled =>
       _stock || featureFlags.contains('onDeviceModels');
+
+  /// The config-declared generic HTTP drive backend (gh-2573), parsed from
+  /// the profile's `drive:` block. Null when absent or dropped as malformed
+  /// (parse warnings per the gh-2567 conventions).
+  final FaDriveConfig? driveConfig;
+
+  /// The drive UI slot is visible only when the profile BOTH declares a
+  /// usable `drive:` block AND opts in with the `drive` feature flag. Stock
+  /// Fa (no profile) never renders it and never makes a drive network call.
+  bool get driveEnabled =>
+      !_stock &&
+      driveConfig != null &&
+      featureFlags.contains('drive');
 
   final bool _stock;
 
