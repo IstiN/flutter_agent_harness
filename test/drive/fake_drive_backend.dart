@@ -74,13 +74,17 @@ final class FakeDriveBackend {
         (request.method == 'DELETE' && path.startsWith('/upload/'));
     if (authHeader != 'Bearer $token') {
       if (!(isRead && authHeader == null)) {
-        return _json(401, {'error': {'code': 'unauthenticated'}});
+        return _json(401, {
+          'error': {'code': 'unauthenticated'},
+        });
       }
     }
 
     // Grace read-only: reads pass, writes fail (documented billing state).
     if (!isRead && graceReadonly) {
-      return _json(423, {'error': {'code': 'grace_readonly'}});
+      return _json(423, {
+        'error': {'code': 'grace_readonly'},
+      });
     }
 
     if (request.method == 'GET') {
@@ -113,7 +117,9 @@ final class FakeDriveBackend {
       if (idMatch != null) return _delete(idMatch.group(1)!, json);
     }
 
-    return _json(404, {'error': {'code': 'no_such_endpoint'}});
+    return _json(404, {
+      'error': {'code': 'no_such_endpoint'},
+    });
   }
 
   Future<http.StreamedResponse> _list(Uri uri) async {
@@ -152,14 +158,16 @@ final class FakeDriveBackend {
     rows.sort((a, b) => a.path.compareTo(b.path));
     final visible = rows.where((record) {
       if (record.path == folder) return false;
-      if (!record.path.startsWith(
-        folder == '/' ? '/' : '$folder/',
-      )) {
+      if (!record.path.startsWith(folder == '/' ? '/' : '$folder/')) {
         return false;
       }
-      if (recursive) return true;
-      final rest = record.path.substring(folder.length);
-      return !rest.substring(1).contains('/');
+      final rest = record.path.substring(folder == '/' ? 0 : folder.length);
+      final isDirectChild = !rest.substring(1).contains('/');
+      if (record.isFolder) {
+        // folder rows appear only as non-recursive direct children
+        return !recursive && isDirectChild && rest != '/';
+      }
+      return recursive || isDirectChild;
     }).toList();
     final rest = visible.skip(offset).toList();
     final page = limitParam == null ? rest : rest.take(limitParam);
@@ -176,7 +184,9 @@ final class FakeDriveBackend {
   http.StreamedResponse _meta(String id) {
     final record = _byId[id];
     if (record == null) {
-      return _json(404, {'error': {'code': 'not_found'}});
+      return _json(404, {
+        'error': {'code': 'not_found'},
+      });
     }
     return _json(200, record.toJson());
   }
@@ -184,7 +194,9 @@ final class FakeDriveBackend {
   http.StreamedResponse _versions(String id) {
     final record = _byId[id];
     if (record == null) {
-      return _json(404, {'error': {'code': 'not_found'}});
+      return _json(404, {
+        'error': {'code': 'not_found'},
+      });
     }
     return _json(200, {
       'versions': [
@@ -196,7 +208,9 @@ final class FakeDriveBackend {
   Future<http.StreamedResponse> _content(String id, Uri uri) async {
     final record = _byId[id];
     if (record == null) {
-      return _json(404, {'error': {'code': 'not_found'}});
+      return _json(404, {
+        'error': {'code': 'not_found'},
+      });
     }
     final revision = uri.queryParameters['revision'];
     if (revision != null && revision != record.revision) {
@@ -204,11 +218,11 @@ final class FakeDriveBackend {
         (version) => version['revision'] == revision,
       );
       if (historical.isEmpty) {
-        return _json(404, {'error': {'code': 'not_found'}});
+        return _json(404, {
+          'error': {'code': 'not_found'},
+        });
       }
-      final stored = base64Decode(
-        historical.first['bytes64']! as String,
-      );
+      final stored = base64Decode(historical.first['bytes64']! as String);
       return http.StreamedResponse(
         Stream.value(stored),
         200,
@@ -231,15 +245,17 @@ final class FakeDriveBackend {
     final sha256 = json['sha256'] as String?;
     final operationId = json['operationId'] as String?;
     if (path == null || size == null || sha256 == null || operationId == null) {
-      return _json(400, {'error': {'code': 'bad_request'}});
+      return _json(400, {
+        'error': {'code': 'bad_request'},
+      });
     }
     final existing = _byPath[path];
     final baseRevision = json['baseRevision'] as String?;
     if (baseRevision != null && (existing == null)) {
-      return _json(
-        409,
-        {'error': {'code': 'conflict'}, 'currentRevision': null},
-      );
+      return _json(409, {
+        'error': {'code': 'conflict'},
+        'currentRevision': null,
+      });
     }
     if (baseRevision != null && existing!.revision != baseRevision) {
       return _json(409, {
@@ -263,14 +279,13 @@ final class FakeDriveBackend {
     });
   }
 
-  Future<http.StreamedResponse> _putChunk(
-    String path,
-    Uint8List bytes,
-  ) async {
+  Future<http.StreamedResponse> _putChunk(String path, Uint8List bytes) async {
     final sessionId = path.substring('/upload/'.length);
     final session = _sessions[sessionId];
     if (session == null) {
-      return _json(404, {'error': {'code': 'unknown_session'}});
+      return _json(404, {
+        'error': {'code': 'unknown_session'},
+      });
     }
     // Mid-upload quota lapse (IT-3): discard the streamed blob.
     if (quotaLapseAtBytes != null && bytes.length > quotaLapseAtBytes!) {
@@ -278,11 +293,15 @@ final class FakeDriveBackend {
       return _json(402, {'used': usedBytes, 'limit': limit});
     }
     if (bytes.length != session.declaredSize) {
-      return _json(400, {'error': {'code': 'size_mismatch'}});
+      return _json(400, {
+        'error': {'code': 'size_mismatch'},
+      });
     }
     if (_sha256Hex(bytes) != session.declaredSha256) {
       // Server-verified sha256 — the stream lied about its digest.
-      return _json(400, {'error': {'code': 'sha_mismatch'}});
+      return _json(400, {
+        'error': {'code': 'sha_mismatch'},
+      });
     }
     final existing = _byPath[session.path];
     // Idempotency: the same operationId with the same payload commits once.
@@ -290,7 +309,8 @@ final class FakeDriveBackend {
     final isReplay = _committedOperationIds.contains(session.operationId);
     if (isReplay) {
       final record = _byPath[priorOp];
-      if (record == null || _sha256Hex(record.bytes) != session.declaredSha256) {
+      if (record == null ||
+          _sha256Hex(record.bytes) != session.declaredSha256) {
         return _json(409, {
           'error': {'code': 'operation_replayed_with_different_payload'},
         });
@@ -328,7 +348,9 @@ final class FakeDriveBackend {
   http.StreamedResponse _rename(String id, Map<String, Object?> json) {
     final record = _byId[id];
     if (record == null) {
-      return _json(404, {'error': {'code': 'not_found'}});
+      return _json(404, {
+        'error': {'code': 'not_found'},
+      });
     }
     final ifMatch = json['ifMatch'] as String?;
     if (ifMatch != null && ifMatch != record.revision) {
@@ -339,7 +361,9 @@ final class FakeDriveBackend {
     }
     final newPath = json['newPath'] as String?;
     if (newPath == null) {
-      return _json(400, {'error': {'code': 'bad_request'}});
+      return _json(400, {
+        'error': {'code': 'bad_request'},
+      });
     }
     _byPath.remove(record.path);
     final renamed = _Record(
@@ -358,7 +382,9 @@ final class FakeDriveBackend {
   http.StreamedResponse _delete(String id, Map<String, Object?> json) {
     final record = _byId[id];
     if (record == null) {
-      return _json(404, {'error': {'code': 'not_found'}});
+      return _json(404, {
+        'error': {'code': 'not_found'},
+      });
     }
     final baseRevision = json['baseRevision'] as String?;
     if (baseRevision != null && baseRevision != record.revision) {
@@ -383,9 +409,7 @@ final class FakeDriveBackend {
 
   http.StreamedResponse _json(int status, Map<String, Object?>? payload) {
     return http.StreamedResponse(
-      Stream.value(
-        utf8.encode(payload == null ? '' : jsonEncode(payload)),
-      ),
+      Stream.value(utf8.encode(payload == null ? '' : jsonEncode(payload))),
       status,
       headers: {'content-type': 'application/json'},
     );
