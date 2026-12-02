@@ -6,9 +6,9 @@
 /// The store is injected through the shell's `driveStore` seam (the same
 /// injection pattern as `uploadPicker`); this test passes an
 /// [EnvLocalDriveStore] over a [MemoryExecutionEnv] and asserts the
-/// mounted controller exposes exactly that store, plus that a staged
-/// offline upload survives the store being re-read (the restart proof at
-/// the shell level).
+/// mounted controller exposes exactly that store. (The restart proof for
+/// the queued bytes themselves lives at the engine level —
+/// test/drive/env_local_drive_store_test.dart.)
 library;
 
 import 'package:fa/l10n/app_localizations.dart';
