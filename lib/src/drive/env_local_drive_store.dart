@@ -86,18 +86,18 @@ final class EnvLocalDriveStore implements LocalDriveStore {
 
   @override
   Future<void> putTreeEntry(String providerId, DriveItemMeta header) async {
-    final tree = (await readTree(providerId))
-        .where((existing) => existing.path != header.path)
-        .toList();
+    final tree = (await readTree(
+      providerId,
+    )).where((existing) => existing.path != header.path).toList();
     tree.add(header);
     await replaceTree(providerId, tree);
   }
 
   @override
   Future<void> removeTreeEntry(String providerId, String path) async {
-    final tree = (await readTree(providerId))
-        .where((existing) => existing.path != path)
-        .toList();
+    final tree = (await readTree(
+      providerId,
+    )).where((existing) => existing.path != path).toList();
     await replaceTree(providerId, tree);
   }
 

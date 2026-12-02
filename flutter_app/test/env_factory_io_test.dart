@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:fa/sandbox/env_factory_io.dart' as app_env;
 import 'package:fa/sandbox/fs_persistence.dart';
@@ -589,11 +590,15 @@ void main() {
         persistDelay: const Duration(milliseconds: 5),
       );
       final driveStore = EnvLocalDriveStore(env: driveEnv);
+      // Upload ops carry their durable bytes (readOutbox drops an upload
+      // whose blob is missing).
+      final bytes1 = Uint8List.fromList([1, 2, 3]);
       await driveStore.appendOutbox(
-        const DriveOutboxRecord(
+        DriveOutboxRecord(
           operationId: 'op-1',
           kind: DriveOutboxKind.upload,
           path: '/notes.md',
+          bytes: bytes1,
           baseRevision: 'r1',
         ),
       );
@@ -613,10 +618,11 @@ void main() {
       // The drive side queues MORE bytes (the normal interleaving) and
       // saves its own full tree — the agent's /work file was never in it.
       await driveStore.appendOutbox(
-        const DriveOutboxRecord(
+        DriveOutboxRecord(
           operationId: 'op-2',
           kind: DriveOutboxKind.upload,
           path: '/second.txt',
+          bytes: Uint8List.fromList([4, 5]),
           baseRevision: 'r2',
         ),
       );
@@ -653,22 +659,25 @@ void main() {
       final env = await app_env.createPlatformEnv();
       final store = EnvLocalDriveStore(env: env);
       await store.replaceTree('prov', const []);
+      // Upload ops carry their durable bytes (readOutbox drops an upload
+      // whose blob is missing).
       await store.appendOutbox(
-        const DriveOutboxRecord(
+        DriveOutboxRecord(
           operationId: 'op-1',
           kind: DriveOutboxKind.upload,
           path: '/notes.md',
+          bytes: Uint8List.fromList([1, 2, 3]),
           baseRevision: 'r1',
         ),
       );
-      (await env.writeFile('/work/agent.txt', 'kept')).getOrThrow();
+      (await env.writeFile('work/agent.txt', 'kept')).getOrThrow();
 
       // Reload over the same persistence home: a fresh env sees both.
       final freshEnv = LocalExecutionEnv(cwd: appSupport.path);
       final reloaded = EnvLocalDriveStore(env: freshEnv);
       expect((await reloaded.readOutbox()).single.path, '/notes.md');
       expect(
-        (await freshEnv.readTextFile('/work/agent.txt')).getOrThrow(),
+        (await freshEnv.readTextFile('work/agent.txt')).getOrThrow(),
         'kept',
       );
     });
