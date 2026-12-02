@@ -278,6 +278,60 @@
   "driveStatusPermanentError": "Ошибка синхронизации Drive",
   "driveConflictUseRemote": "Взять удалённую",
   "driveConflictKeepLocal": "Оставить локальную",
+  "drivePanelTitle": "Диск",
+  "drivePanelEmpty": "Пока нет файлов — загрузите первый.",
+  "driveUploadAction": "Загрузить файлы",
+  "driveDownloadAction": "Скачать",
+  "driveDeleteAction": "Удалить",
+  "driveOfflineBanner": "Диск недоступен — показано локальное состояние.",
+  "driveRetryAction": "Повторить",
+  "driveUnauthenticatedBanner": "Сессия Диска истекла — войдите снова.",
+  "driveSignInAction": "Войти",
+  "driveQuotaLabel": "Использовано {used} из {limit}",
+  "@driveQuotaLabel": {
+    "placeholders": {
+      "used": {},
+      "limit": {}
+    }
+  },
+  "driveQuotaExceededBanner": "Квота Диска исчерпана — освободите место или смените тариф.",
+  "driveStateUnsynced": "Не синхронизировано",
+  "driveStateConflict": "Конфликт",
+  "driveStateError": "Ошибка",
+  "driveConflictBanner": "Сохранены обе версии — локальная {localSize}, версия сервера {remoteRevision}.",
+  "@driveConflictBanner": {
+    "placeholders": {
+      "localSize": {},
+      "remoteRevision": {}
+    }
+  },
+  "driveConflictDeleteBanner": "Удаление конфликтует с версией сервера {remoteRevision} — «Оставить локально» отменит удаление.",
+  "@driveConflictDeleteBanner": {
+    "placeholders": {
+      "remoteRevision": {}
+    }
+  },
+  "driveGraceReadonlyBanner": "Грейс-период тарифа — Диск только для чтения; загрузки приостановлены до восстановления плана.",
+  "driveSyncErrorBanner": "Проблема синхронизации Диска: {error}",
+  "@driveSyncErrorBanner": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "driveFolderLabel": "Папка",
+  "driveDownloadSaved": "{name} сохранён.",
+  "@driveDownloadSaved": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "driveDownloadFailed": "Не удалось скачать.",
+  "driveNameInvalid": "Нельзя загрузить {name}: недопустимое имя файла.",
+  "@driveNameInvalid": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "filesEmptyFileName": "(пустое имя файла)",
   "filesEmptyFolder": "Пустая папка",
   "filesFilesSection": "Файлы",

@@ -45,7 +45,43 @@ String? desktopHomeDir([Map<String, String>? environment]) {
   return env['HOME'] ?? env['USERPROFILE'];
 }
 
+/// One shared platform env per process (gh-2573 review, thread 1): on web
+/// every live [PersistentWebExecutionEnv] instance persists its own full
+/// tree to the SAME snapshot records, so a second instance overwrites the
+/// first one's post-restore writes. On IO a shared home is the intent too
+/// ("the same persistence home every other app store uses"). The factory
+/// therefore hands out THE process env; callers that need an isolated
+/// instance (tests, an alternate snapshot store) pass explicit parameters.
+Future<ExecutionEnv>? _sharedPlatformEnv;
+
+/// Test isolation for the singleton above: resets the memo so the next
+/// createPlatformEnv() builds a fresh env (tests re-point the persistence
+/// home per test).
+@visibleForTesting
+void resetSharedPlatformEnvForTests() {
+  _sharedPlatformEnv = null;
+}
+
 Future<ExecutionEnv> createPlatformEnv({
+  http.Client? httpClient,
+  // Browser-only conditional-factory seam. Native/stock/mobile deliberately
+  // ignore this value and retain their existing transport.
+  WebShellHttpRelay? webShellRelay,
+  FsSnapshotStore? snapshotStore,
+}) {
+  // Explicit parameters = a caller-managed instance; only the implicit
+  // app-wide call shares the singleton.
+  if (httpClient != null || webShellRelay != null || snapshotStore != null) {
+    return _createIsolatedPlatformEnv(
+      httpClient: httpClient,
+      webShellRelay: webShellRelay,
+      snapshotStore: snapshotStore,
+    );
+  }
+  return _sharedPlatformEnv ??= _createIsolatedPlatformEnv();
+}
+
+Future<ExecutionEnv> _createIsolatedPlatformEnv({
   http.Client? httpClient,
   // Browser-only conditional-factory seam. Native/stock/mobile deliberately
   // ignore this value and retain their existing transport.
