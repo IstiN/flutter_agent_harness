@@ -91,9 +91,9 @@ Iterable<ExecutionEnv> _executionEnvChain(ExecutionEnv env) sync* {
   final seen = <ExecutionEnv>{};
   while (seen.add(current)) {
     yield current;
+    // SandboxedExecutionEnv extends ForwardingFs, so one test covers
+    // both decorator layers.
     if (current is ForwardingFs) {
-      current = current.delegate;
-    } else if (current is SandboxedExecutionEnv) {
       current = current.delegate;
     } else {
       break;
@@ -871,13 +871,16 @@ final class MemoryShell implements Shell, BackgroundShell {
       final arg = ctx.args[i];
       if (arg == '-name' && i + 1 < ctx.args.length) {
         namePattern = ctx.args[++i];
-      } else if (arg == '-type' && i + 1 < ctx.args.length) {
-        type = ctx.args[++i];
-      } else if (arg.startsWith('-')) {
-        return _error('find: unsupported option $arg\n', exitCode: 1);
-      } else {
-        paths.add(arg);
+        continue;
       }
+      if (arg == '-type' && i + 1 < ctx.args.length) {
+        type = ctx.args[++i];
+        continue;
+      }
+      if (arg.startsWith('-')) {
+        return _error('find: unsupported option $arg\n', exitCode: 1);
+      }
+      paths.add(arg);
     }
     if (paths.isEmpty) paths.add('.');
 

@@ -176,10 +176,16 @@ Future<(int, int)> _importSummary({
     );
     emit(faId.$2);
     return (1, 0);
-  } on ForeignFileError catch (error) {
-    emit('warning: skipped ${summary.sourceId}: ${error.message}');
-  } on SessionException catch (error) {
-    emit('warning: skipped ${summary.sourceId}: ${error.message}');
+  } on Object catch (error) {
+    // Both a foreign-file refusal and a session-repo exception skip the
+    // same source with the same warning; anything else stays fatal.
+    switch (error) {
+      case ForeignFileError(:final message):
+      case SessionException(:final message):
+        emit('warning: skipped ${summary.sourceId}: $message');
+      default:
+        rethrow;
+    }
   }
   return (0, 0);
 }

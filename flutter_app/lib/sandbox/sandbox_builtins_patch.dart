@@ -202,12 +202,10 @@ List<DiffOp> _diffWalkOps(
   while (j < ops.length) {
     if (ops[j].kind != DiffOpKind.context) {
       lastChange = j;
-      j++;
     } else if (j - lastChange > 2 * context) {
       break;
-    } else {
-      j++;
     }
+    j++;
   }
   var hunkEnd = lastChange + context + 1;
   if (hunkEnd > ops.length) hunkEnd = ops.length;

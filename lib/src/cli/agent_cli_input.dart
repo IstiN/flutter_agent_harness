@@ -117,33 +117,37 @@ extension AgentCliInput on AgentCli {
   }
 
   /// Settled, non-empty input: a shell command, a skill invocation, a slash
-  /// command, or a prompt for the agent.
+  /// command, or a prompt for the agent. [trimmed] overrides the raw
+  /// [line] for command matching — pass only [line] when the text is
+  /// already settled (e.g. the buffered redispatch). [images] ride only
+  /// the final prompt; command paths never consume them.
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> dispatchInput(
-    String line,
-    String trimmed,
-    List<TuiImageAttachment> images,
-  ) async {
-    if (trimmed.startsWith('!')) {
-      await runShellCommand(trimmed.substring(1));
+    String line, [
+    String? trimmed,
+    List<TuiImageAttachment> images = const [],
+  ]) async {
+    final settled = trimmed ?? line;
+    if (settled.startsWith('!')) {
+      await runShellCommand(settled.substring(1));
       return;
     }
-    if (trimmed.startsWith('/skill:')) {
-      await runSkillCommand(trimmed.substring('/skill:'.length));
+    if (settled.startsWith('/skill:')) {
+      await runSkillCommand(settled.substring('/skill:'.length));
       return;
     }
     // Chat that merely starts with a path-shaped token (issue #1152) is
     // never a command: it skips the dispatcher entirely and falls through
     // to the shared message tail below (viewer routing, run start with the
     // #2268 grant expiry, clipboard-image passthrough).
-    if (trimmed.startsWith('/') && !_isPathLedChat(trimmed)) {
-      await handleCommand(trimmed, images: images);
+    if (settled.startsWith('/') && !_isPathLedChat(settled)) {
+      await handleCommand(settled, images: images);
       return;
     }
     // AC7 (issue #1825): a pasted DAP invite opens the /network join
     // wizard instead of becoming an agent message.
-    if (await tryDapInviteIntercept(trimmed)) return;
+    if (await tryDapInviteIntercept(settled)) return;
     await sendUserMessage(line, images);
   }
 

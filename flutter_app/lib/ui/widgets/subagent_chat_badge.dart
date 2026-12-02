@@ -62,8 +62,11 @@ SubagentFamily? subagentFamilyFor(
       ? controller.localEntryFor(parentId)
       : null;
   // A lone orphan has no family context to show.
-  if (current != null && current.isSubagent && parent == null) {
-    if (children.length < 2) return null;
+  if (current != null &&
+      current.isSubagent &&
+      parent == null &&
+      children.length < 2) {
+    return null;
   }
   return SubagentFamily(parentId: parentId, parent: parent, children: children);
 }

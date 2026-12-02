@@ -430,20 +430,24 @@ final class TracedProviderClient extends http.BaseClient {
         statusCode: ioResponse.statusCode,
       );
       return response;
-    } on SocketException catch (error) {
-      _blameSendFailure(request.url, error.message, connectPhase: false);
-      throw http.ClientException(error.message, request.url);
-    } on HttpException catch (error) {
-      // dart:io's "Connection closed before response" surfaces as
-      // HttpException, not SocketException — same transport-failure class;
-      // the traced client must never leak a dart:io exception type.
-      _blameSendFailure(request.url, error.message, connectPhase: false);
-      throw http.ClientException(error.message, request.url);
     } on http.ClientException catch (error) {
       // IOClient-style wrapped transport failures ("Connection closed
       // while receiving data") are the same transport-failure class.
       _blameSendFailure(request.url, error.message, connectPhase: false);
       rethrow;
+    } on Object catch (error) {
+      // dart:io surfaces the same transport-failure class as both
+      // SocketException (connection reset/refused) and HttpException
+      // ("Connection closed before response") — the traced client must
+      // never leak a dart:io exception type.
+      switch (error) {
+        case SocketException(:final message):
+        case HttpException(:final message):
+          _blameSendFailure(request.url, message, connectPhase: false);
+          throw http.ClientException(message, request.url);
+        default:
+          rethrow;
+      }
     }
   }
 

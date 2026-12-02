@@ -1126,7 +1126,7 @@ List<String> _renderBlockLines(Object? node, {required int keyIndent}) {
   }
   if (node is Map) {
     if (node.isEmpty) return const ['{}'];
-    return _mapLines(node, child, child);
+    return _mapLines(node, child);
   }
   return [renderYamlScalar('$node')];
 }
@@ -1149,11 +1149,11 @@ List<String> _listItemLines(Object? element, String indent) {
 
 /// A mapping's lines: the first entry carries [firstPrefix] (the `- ` of a
 /// list item), the rest [indent]; map/list values continue one level down.
-List<String> _mapLines(Map node, String indent, String firstPrefix) {
+List<String> _mapLines(Map node, String indent, [String? firstPrefix]) {
   final lines = <String>[];
   var first = true;
   for (final entry in node.entries) {
-    final prefix = first ? firstPrefix : indent;
+    final prefix = first ? (firstPrefix ?? indent) : indent;
     first = false;
     final value = entry.value;
     if (value is List || value is Map) {

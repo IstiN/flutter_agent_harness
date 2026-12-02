@@ -805,11 +805,17 @@ final class GitSandboxCommands {
     for (final arg in args) {
       if (arg == '-r') {
         listRemote = true;
-      } else if (arg == '-a') {
+        continue;
+      }
+      if (arg == '-a') {
         listAll = true;
-      } else if (arg == '-d' || arg == '-D') {
+        continue;
+      }
+      if (arg == '-d' || arg == '-D') {
         delete = true;
-      } else if (arg.startsWith('-')) {
+        continue;
+      }
+      if (arg.startsWith('-')) {
         return (
           error: 'git branch: unknown option $arg',
           listRemote: false,
@@ -817,9 +823,8 @@ final class GitSandboxCommands {
           delete: false,
           positional: const <String>[],
         );
-      } else {
-        positional.add(arg);
       }
+      positional.add(arg);
     }
     return (
       error: null,
@@ -1386,9 +1391,8 @@ final class GitSandboxCommands {
   /// The hash `git cat-file` resolves [spec] to: HEAD, a branch name, or
   /// a full object hash.
   GitHash _gitCatFileHash(dart_git.GitRepository repo, String spec) {
-    if (spec == 'HEAD') {
-      return repo.headHash();
-    } else if (repo.branches().contains(spec)) {
+    if (spec == 'HEAD') return repo.headHash();
+    if (repo.branches().contains(spec)) {
       return repo.resolveReferenceName(ReferenceName.branch(spec))!.hash;
     }
     return GitHash(spec);

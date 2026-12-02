@@ -36,17 +36,20 @@ AwkInvocation parseAwkArgs(List<String> args) { // crap:ignore: argv-scan loop s
         );
       }
       fieldSeparator = args[++i];
-    } else if (arg.startsWith('-F')) {
+      continue;
+    }
+    if (arg.startsWith('-F')) {
       fieldSeparator = arg.substring(2);
-    } else if (arg.startsWith('-') && arg != '-') {
+      continue;
+    }
+    if (arg.startsWith('-') && arg != '-') {
       return (
         fieldSeparator: fieldSeparator,
         positionals: positionals,
         error: (message: 'awk: unsupported option $arg\n', exitCode: 2),
       );
-    } else {
-      positionals.add(arg);
     }
+    positionals.add(arg);
   }
   if (fieldSeparator == r'\t') fieldSeparator = '\t';
 

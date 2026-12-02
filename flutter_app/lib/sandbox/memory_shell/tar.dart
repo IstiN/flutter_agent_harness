@@ -13,15 +13,25 @@ import 'paths.dart';
 typedef CommandError = ({String message, int exitCode});
 
 /// The parsed `tar` command line: operation flags, archive, members.
-typedef TarInvocation = ({
-  bool create,
-  bool extract,
-  bool compressed,
-  String? archiveArg,
-  List<String> members,
-  String? changeDir,
-  CommandError? error,
-});
+final class TarInvocation {
+  const TarInvocation({
+    required this.create,
+    required this.extract,
+    required this.compressed,
+    required this.archiveArg,
+    required this.members,
+    required this.changeDir,
+    required this.error,
+  });
+
+  final bool create;
+  final bool extract;
+  final bool compressed;
+  final String? archiveArg;
+  final List<String> members;
+  final String? changeDir;
+  final CommandError? error;
+}
 
 /// Parses the `tar` argument list (pure): old-style `cf` bundling, `-f`,
 /// `-C`, and members.
@@ -42,7 +52,7 @@ TarInvocation parseTarArgs(List<String> args) {
   if (archiveArg == null) {
     return _tarError('tar: no archive file specified (use -f)\n');
   }
-  return (
+  return TarInvocation(
     create: create,
     extract: extract,
     compressed: compressed,
@@ -99,7 +109,7 @@ TarInvocation parseTarArgs(List<String> args) {
   return (changeDir, members);
 }
 
-TarInvocation _tarError(String message) => (
+TarInvocation _tarError(String message) => TarInvocation(
   create: false,
   extract: false,
   compressed: false,
@@ -233,20 +243,25 @@ GzipInvocation parseGzipArgs(List<String> args, {required bool decompress}) {
   for (final arg in args) {
     if (arg == '-d' || arg == '--decompress' || arg == '--uncompress') {
       unpack = true;
-    } else if (arg == '-k' || arg == '--keep') {
+      continue;
+    }
+    if (arg == '-k' || arg == '--keep') {
       keep = true;
-    } else if (RegExp(r'^-[1-9]$').hasMatch(arg)) {
+      continue;
+    }
+    if (RegExp(r'^-[1-9]$').hasMatch(arg)) {
       // Compression level; irrelevant for the in-memory subset.
-    } else if (arg.startsWith('-') && arg != '-') {
+      continue;
+    }
+    if (arg.startsWith('-') && arg != '-') {
       return (
         unpack: unpack,
         keep: keep,
         files: files,
         error: (message: 'gzip: unsupported option $arg\n', exitCode: 1),
       );
-    } else {
-      files.add(arg);
     }
+    files.add(arg);
   }
   return (unpack: unpack, keep: keep, files: files, error: null);
 }

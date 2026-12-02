@@ -66,10 +66,10 @@ bool isProbableOverflowLargeRequest({
   required int requestTokens,
   int? contextWindow,
 }) {
-  if (contextWindow != null && contextWindow > 0) {
-    if (requestTokens >= contextWindow * probableOverflowWindowFraction) {
-      return true;
-    }
+  if (contextWindow != null &&
+      contextWindow > 0 &&
+      requestTokens >= contextWindow * probableOverflowWindowFraction) {
+    return true;
   }
   return requestTokens >= probableOverflowAbsoluteFloorTokens;
 }

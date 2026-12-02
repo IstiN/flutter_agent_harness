@@ -44,12 +44,13 @@ import 'package:fa/services/app_log.dart';
 /// ref-existence check — unknown keys elsewhere in the manifest schema
 /// keep their existing rejection/warning behavior.
 class LocalizedText {
-  const LocalizedText._(
-    this.fallback,
-    this.inline,
-    this.refs,
-    this.contents,
-  );
+  const LocalizedText._(this.fallback, this.inline, this.refs, this.contents);
+
+  /// No localization at all: the scalar alone, everything else empty.
+  const LocalizedText.scalarOnly(this.fallback)
+    : inline = const {},
+      refs = const {},
+      contents = const {};
 
   /// Parses a manifest value pair: the legacy [scalar] (default-locale
   /// fallback) plus the additive [i18n] locale map (`nameI18n` /
@@ -59,7 +60,7 @@ class LocalizedText {
   factory LocalizedText.parse(Object? scalar, [Object? i18n]) {
     final fallback = scalar is String ? scalar : '';
     if (i18n is! Map) {
-      return LocalizedText._(fallback, const {}, const {}, const {});
+      return LocalizedText.scalarOnly(fallback);
     }
     final inline = <String, String>{};
     final refs = <String, String>{};

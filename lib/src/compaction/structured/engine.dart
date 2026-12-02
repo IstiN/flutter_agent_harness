@@ -469,13 +469,13 @@ final class StructuredCompactor {
   /// meaning "no checkpoint work". Returns whether the context settled
   /// at or below the trigger.
   Future<bool> _escalateIfFragile(int trigger, {required bool force}) async {
-    if (!force && maxCheckpointPasses > 0) {
-      final margin = trigger - _requestTokens();
-      if (margin >= 0 && margin < settings.reserveTokens) {
-        if (!await _runCheckpointEscalationPass(trigger, margin)) {
-          return false;
-        }
-      }
+    final margin = trigger - _requestTokens();
+    if (!force &&
+        maxCheckpointPasses > 0 &&
+        margin >= 0 &&
+        margin < settings.reserveTokens &&
+        !await _runCheckpointEscalationPass(trigger, margin)) {
+      return false;
     }
     return _requestTokens() <= trigger;
   }

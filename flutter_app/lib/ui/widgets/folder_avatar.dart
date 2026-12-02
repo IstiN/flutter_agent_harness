@@ -156,9 +156,8 @@ String? defaultHostToMountPath(ExecutionEnv env, String folderId) {
         return '$projectMountSegment/${folderId.substring(root.length + 1)}';
       }
       return null;
-    } else {
-      return null;
     }
+    return null;
   }
 }
 

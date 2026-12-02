@@ -8,7 +8,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter_agent_harness/flutter_agent_harness.dart' hide parsePatch;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    hide parsePatch;
 import 'package:http/http.dart' as http;
 import 'package:yaml/yaml.dart' as yaml;
 
@@ -432,7 +433,10 @@ final class SandboxBuiltins {
           ? ParsedWebShellGet.wget(args, cwd: cwd)
           : ParsedWebShellGet.curl(args, cwd: cwd);
     } on WebShellGetException catch (error) {
-      return SandboxBuiltins.error('${error.program}: ${error.message}\n', error.exitCode);
+      return SandboxBuiltins.error(
+        '${error.program}: ${error.message}\n',
+        error.exitCode,
+      );
     }
     final result = await WebShellGetExecutor(
       relay: webShellRelay!,
@@ -1315,7 +1319,11 @@ final class SandboxBuiltins {
     if (error != null) return (null, error, 0);
     final parsed = int.tryParse(value!);
     if (parsed == null || parsed < 0) {
-      return (null, SandboxBuiltins.error("patch: invalid strip count '$value'\n", 2), 0);
+      return (
+        null,
+        SandboxBuiltins.error("patch: invalid strip count '$value'\n", 2),
+        0,
+      );
     }
     return (parsed, null, arg == '-p' || arg == '--strip' ? 1 : 0);
   }
@@ -1503,35 +1511,38 @@ final class SandboxBuiltins {
     for (final arg in args) {
       if (arg == '-x') {
         reverse = true;
-      } else if (arg.startsWith('-')) {
+        continue;
+      }
+      if (arg.startsWith('-')) {
         return (
           reverse: reverse,
           name: name,
           type: type,
           error: error("dig: unknown option '$arg'\n", 2),
         );
-      } else if (name == null) {
-        name = arg;
-      } else {
-        final upper = arg.toUpperCase();
-        if (!_digTypes.contains(upper)) {
-          return (
-            reverse: reverse,
-            name: name,
-            type: type,
-            error: error("dig: unknown query type '$arg'\n", 2),
-          );
-        }
-        if (type != 'A') {
-          return (
-            reverse: reverse,
-            name: name,
-            type: type,
-            error: error('usage: dig [-x] <host> [TYPE]\n', 2),
-          );
-        }
-        type = upper;
       }
+      if (name == null) {
+        name = arg;
+        continue;
+      }
+      final upper = arg.toUpperCase();
+      if (!_digTypes.contains(upper)) {
+        return (
+          reverse: reverse,
+          name: name,
+          type: type,
+          error: error("dig: unknown query type '$arg'\n", 2),
+        );
+      }
+      if (type != 'A') {
+        return (
+          reverse: reverse,
+          name: name,
+          type: type,
+          error: error('usage: dig [-x] <host> [TYPE]\n', 2),
+        );
+      }
+      type = upper;
     }
     if (name == null) {
       return (
@@ -2387,10 +2398,16 @@ final class SandboxBuiltins {
     for (final arg in files) {
       final read = await reader(arg);
       if (read == null) {
-        return SandboxBuiltins.error('$name: $arg: No such file or directory\n', 1);
+        return SandboxBuiltins.error(
+          '$name: $arg: No such file or directory\n',
+          1,
+        );
       }
       if (!toStdout && !arg.endsWith(suffix)) {
-        return SandboxBuiltins.error('$name: $arg: unknown suffix -- ignored\n', 1);
+        return SandboxBuiltins.error(
+          '$name: $arg: unknown suffix -- ignored\n',
+          1,
+        );
       }
       final error = await decompressEmit(
         name,
@@ -2536,14 +2553,15 @@ final class SandboxBuiltins {
     for (final arg in args) {
       if (arg == '-b' || arg == '-t' || arg == '--binary' || arg == '--text') {
         // Binary/text mode is a no-op in the sandbox (no CRLF translation).
-      } else if (arg.startsWith('-') && arg != '-') {
+        continue;
+      }
+      if (arg.startsWith('-') && arg != '-') {
         return (
           const [],
           error("$name: invalid option -- '${arg.substring(1)}'\n", 2),
         );
-      } else {
-        paths.add(arg);
       }
+      paths.add(arg);
     }
     if (paths.isEmpty) paths.add('-');
     return (paths, null);
@@ -2599,17 +2617,20 @@ final class SandboxBuiltins {
       final arg = args[i];
       if (arg == '-d' && i + 1 < args.length) {
         destDir = args[++i];
-      } else if (arg == '-q' || arg == '-o') {
+        continue;
+      }
+      if (arg == '-q' || arg == '-o') {
         // Quiet/overwrite are the defaults in this subset.
-      } else if (arg.startsWith('-') && arg != '-') {
+        continue;
+      }
+      if (arg.startsWith('-') && arg != '-') {
         return (
           destDir: destDir,
           archives: archives,
           error: error('unzip: unsupported option $arg\n', 1),
         );
-      } else {
-        archives.add(arg);
       }
+      archives.add(arg);
     }
     return (destDir: destDir, archives: archives, error: null);
   }

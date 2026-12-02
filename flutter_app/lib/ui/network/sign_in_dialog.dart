@@ -62,6 +62,12 @@ class _SignInDialogState extends State<SignInDialog> {
   String? _busyProvider;
   bool _devBusy = false;
 
+  /// Single mutation point of [_devBusy]: held across the dev-mode
+  /// sign-in flight so both submit buttons disable together.
+  void _setDevBusy(bool busy) {
+    _devBusy = busy;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -96,12 +102,15 @@ class _SignInDialogState extends State<SignInDialog> {
     try {
       await widget.manager.signInWithProvider(provider);
       if (mounted) Navigator.of(context).pop();
-    } on FaNetworkException catch (e) {
-      _fail(e.message);
-    } on AuthFlowException catch (e) {
-      _fail(e.message);
     } on Object catch (e) {
-      _fail('$e');
+      // Both a transport failure and an auth-flow rejection surface the
+      // same inline error; anything else shows its toString.
+      final message = switch (e) {
+        FaNetworkException(:final message) => message,
+        AuthFlowException(:final message) => message,
+        _ => '$e',
+      };
+      _fail(message);
     }
   }
 
@@ -110,7 +119,7 @@ class _SignInDialogState extends State<SignInDialog> {
     final password = _passwordController.text;
     if (login.isEmpty || password.isEmpty) return;
     setState(() {
-      _devBusy = true;
+      _setDevBusy(true);
       _error = null;
     });
     try {
@@ -128,7 +137,7 @@ class _SignInDialogState extends State<SignInDialog> {
     setState(() {
       _error = message;
       if (dev) {
-        _devBusy = false;
+        _setDevBusy(false);
       } else {
         _busyProvider = null;
       }

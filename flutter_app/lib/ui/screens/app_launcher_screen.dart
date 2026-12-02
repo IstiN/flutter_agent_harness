@@ -458,7 +458,8 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
       if (center <= 0.3) return true;
       setState(() => _folderHoverKey = null);
       return false;
-    } else if (center <= 0.2) {
+    }
+    if (center <= 0.2) {
       // Center band: arm folder intent only after a dwell — see dartdoc
       // on [_onDragHover].
       if (_folderDwellKey != targetKey) _startFolderDwell(targetKey);
