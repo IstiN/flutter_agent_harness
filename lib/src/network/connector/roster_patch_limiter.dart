@@ -34,6 +34,7 @@ import 'dart:math' show Random, min;
 
 import '../../session/session_catalog.dart' show sessionCatalogRosterPageSize;
 import 'device_api.dart';
+import 'dm_trace.dart';
 import 'presence_engine.dart'
     show
         ConnectorClock,
@@ -102,6 +103,7 @@ final class RosterPatchLimiter {
     double Function()? jitterFraction,
     ConnectorClock? clock,
     ConnectorTimers? timers,
+    this.traceSide,
     this.onLog,
   }) : _jitter = jitterFraction ?? Random().nextDouble,
        _clock = clock ?? const SystemClock(),
@@ -128,9 +130,17 @@ final class RosterPatchLimiter {
   /// Soft diagnostics sink (null = drop); never receives secrets.
   final void Function(String message)? onLog;
 
+  /// The `side=` label of the `roster_publish` trace line (the owning
+  /// host's; null = `daemon`).
+  final String? traceSide;
+
   final double Function() _jitter;
   final ConnectorClock _clock;
   final ConnectorTimers _timers;
+
+  /// The component's `[dm-trace]` formatter (docs/dm-tracing.md) on the
+  /// limiter's own clock.
+  late final _trace = DmTrace(now: _clock.now);
 
   final _pendingAgents = <String, DeviceRosterAgent>{};
   final _pendingSessions = <String, DeviceRosterSession>{};
@@ -245,12 +255,36 @@ final class RosterPatchLimiter {
           sessions: pages[i].sessions,
         );
         _throttleStreak = 0;
+        _tracePublish(pages[i]);
       } on Object catch (error) {
         _mergeBack(pages, i);
         return _onPatchRefused(error);
       }
     }
     return true;
+  }
+
+  /// The `roster_publish` trace line (`seq` = the PATCH number, the page's
+  /// session/agent counts, `fp` = the session-id fingerprint) — one line
+  /// per PATCH that the server accepted, so duplicate or reordered rows on
+  /// the phone line up with what this device actually published (a repeat
+  /// `fp` is a republish of the same rows; `seq` gaps are refused/failed
+  /// PATCHes).
+  void _tracePublish(RosterPatchPage page) {
+    final ids = page.sessions.map((session) => session.id);
+    onLog?.call(
+      _trace.line(
+        DmHop.rosterPublish,
+        msgId: '',
+        fields: {
+          'side': traceSide ?? 'daemon',
+          'seq': _patchCount,
+          'sessions': page.sessions.length,
+          'agents': page.agents.length,
+          'fp': rosterFingerprint(ids),
+        },
+      ),
+    );
   }
 
   /// A refused PATCH: the refused remainder is already merged back under
@@ -356,4 +390,16 @@ final class RosterPatchPage {
 
   /// Session rows of this page.
   final List<DeviceRosterSession> sessions;
+}
+
+/// Short stable fingerprint of a published session-id set (FNV-1a, 32-bit
+/// hex, order-insensitive) for the `roster_publish` trace line — compares
+/// two PATCHes without logging the ids themselves.
+String rosterFingerprint(Iterable<String> ids) {
+  final sorted = ids.toList()..sort();
+  var hash = 0x811c9dc5;
+  for (final byte in sorted.join(',').codeUnits) {
+    hash = ((hash ^ byte) * 0x01000193) & 0xffffffff;
+  }
+  return hash.toRadixString(16).padLeft(8, '0');
 }

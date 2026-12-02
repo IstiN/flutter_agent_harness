@@ -54,6 +54,13 @@ void main() {
     fail('DM condition not met within 2s');
   }
 
+  /// Distinct frame ids — a constant factory would make a sent DM's msgId
+  /// ambiguous with the ack/presence ids the connector also mints.
+  String Function() counter() {
+    var n = 0;
+    return () => 'frame-${++n}';
+  }
+
   NetworkEnvelope rosterWithDmPub(String deviceId, String dmPub) =>
       NetworkEnvelope(
         kind: NetworkEnvelopeKind.roster,
@@ -80,11 +87,13 @@ void main() {
 
   test('sendDmToAgent seals with minted msgId and roster dmPub', () async {
     final remote = await EnvelopeCodec.newX25519KeyPair();
+    final log = <String>[];
     final (service, manager, _, transport, _) = await fixture.buildService(
       httpClient: http(),
       tokenStore: fixture.enrolledTokens(),
       userIdProvider: () async => 'user-1',
       idFactory: () => 'dm-frame-1',
+      onLog: log.add,
     );
     addTearDown(service.dispose);
     await service.start();
@@ -109,6 +118,7 @@ void main() {
     await waitFor(
       () => service.currentRosterFrames.single.msgId == 'roster-dm-patch',
     );
+    log.clear();
 
     final msgId = await service.sendDmToAgent(
       deviceId: 'remote-dev',
@@ -118,6 +128,14 @@ void main() {
     );
 
     expect(msgId, 'dm-frame-1');
+    // docs/dm-tracing.md `send`: minted id + agent@device-prefix + the
+    // target session — routing metadata only, never the text.
+    final sendLine = fixture.dmTrace(log, 'send').single.group(0)!;
+    expect(
+      sendLine.substring(sendLine.indexOf('msgId=')),
+      'msgId=dm-frame-1 side=app addr=goal@remote-d session=session-offline',
+    );
+    expect(log.any((line) => line.contains('hello remote')), isFalse);
     await waitFor(
       () => transport.sockets.first.sent.any(
         (frame) => frame.kind == NetworkEnvelopeKind.mail,
@@ -157,10 +175,12 @@ void main() {
     'same-account CLI reply with a foreign id is delivered, not echo-dropped',
     () async {
       final agent = await EnvelopeCodec.newX25519KeyPair();
+      final log = <String>[];
       final (service, manager, _, transport, _) = await fixture.buildService(
         httpClient: http(),
         tokenStore: fixture.enrolledTokens(),
         userIdProvider: () async => 'user-1',
+        onLog: log.add,
       );
       addTearDown(service.dispose);
       await manager.wallet.createIfMissing();
@@ -220,8 +240,87 @@ void main() {
       expect(received.single.msgId, replyId);
       expect(received.single.ciphertext, ciphertext);
       expect(rejections, isEmpty);
+      // The stack's own hops reach the app log through the same seam:
+      // `frame_rx` for the reply (sender prefix + kind) and `ack_tx` once
+      // the sink completed (docs/dm-tracing.md).
+      final frameRx = fixture.dmTrace(log, 'frame_rx').single.group(1)!;
+      // `side=app` is the tag the app passes into the stack (traceSide).
+      expect(frameRx, startsWith('msgId=$replyId side=app '));
+      expect(frameRx, contains(' from=user '));
+      expect(frameRx, contains(' kind=mail'));
+      final ackTx = fixture.dmTrace(log, 'ack_tx').single.group(1)!;
+      expect(ackTx, startsWith('msgId=$replyId side=app '));
+      expect(ackTx, contains(' via=live'));
+      expect(fixture.dmTrace(log, 'echo_drop'), isEmpty);
     },
   );
+
+  test("the relay's echo of a just-sent DM is traced echo_drop own_echo and "
+      'acked, its frame_tx traced first', () async {
+    final remote = await EnvelopeCodec.newX25519KeyPair();
+    final log = <String>[];
+    final (service, _, _, transport, _) = await fixture.buildService(
+      httpClient: http(),
+      tokenStore: fixture.enrolledTokens(),
+      userIdProvider: () async => 'user-1',
+      idFactory: counter(),
+      onLog: log.add,
+    );
+    addTearDown(service.dispose);
+    await service.start();
+    await fixture.pumpUntilOnline(service);
+    transport.sockets.first.serverSends(
+      rosterWithDmPub('remote-dev', remote.pub),
+    );
+    await waitFor(() => service.currentRosterFrames.isNotEmpty);
+
+    final msgId = await service.sendDmToAgent(
+      deviceId: 'remote-dev',
+      agentName: 'goal',
+      text: 'hello remote',
+    );
+    await waitFor(
+      () => transport.sockets.first.sent.any(
+        (frame) => frame.kind == NetworkEnvelopeKind.mail,
+      ),
+    );
+    final sent = transport.sockets.first.sent.singleWhere(
+      (frame) => frame.kind == NetworkEnvelopeKind.mail,
+    );
+    // `send` (the app) precedes `frame_tx` (the stack) for the same id.
+    final hopOrder = log
+        .where((line) => line.contains('msgId=$msgId '))
+        .map((line) => RegExp(r'hop=(\S+)').firstMatch(line)!.group(1)!)
+        .toList();
+    expect(hopOrder.first, 'send');
+    expect(hopOrder, containsAllInOrder(['send', 'frame_tx']));
+    // (hello/ack/first-presence frames get their own frame_tx lines)
+    final frameTx = fixture
+        .dmTrace(log, 'frame_tx')
+        .map((match) => match.group(1)!)
+        .singleWhere((line) => line.startsWith('msgId=$msgId '));
+    expect(frameTx, startsWith('msgId=$msgId side=app '));
+    expect(frameTx, contains('kind=mail'));
+    expect(frameTx, contains('bytes='));
+    expect(frameTx, contains('linkAgeMs='));
+    log.clear();
+
+    // The relay fans the sender's own frame back to every device of the
+    // account: the id minted here marks it as our echo.
+    transport.sockets.first.serverSends(sent);
+    await waitFor(() => fixture.dmTrace(log, 'ack_tx').isNotEmpty);
+    final echoDrop = fixture.dmTrace(log, 'echo_drop').single.group(1)!;
+    expect(echoDrop, startsWith('msgId=$msgId side=app '));
+    expect(echoDrop, endsWith('reason=own_echo'));
+    expect(log, anyElement(contains('own reply echo (own DM echo)')));
+    final ackTx = fixture.dmTrace(log, 'ack_tx').single.group(1)!;
+    expect(ackTx, startsWith('msgId=$msgId side=app '));
+    expect(ackTx, contains(' via=live'));
+    expect(
+      fixture.dmTrace(log, 'frame_rx').single.group(1),
+      startsWith('msgId=$msgId '),
+    );
+  });
 
   for (final route in <({String label, String sender, String recipient})>[
     (

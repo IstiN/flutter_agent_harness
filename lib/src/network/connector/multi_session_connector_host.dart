@@ -29,6 +29,7 @@ import 'device_dm.dart';
 import 'dm_wake_target.dart';
 import 'device_dm_keys.dart';
 import 'device_registry.dart';
+import 'dm_trace.dart';
 import 'envelope.dart';
 import 'machine_connector.dart';
 import 'offline_outbox.dart';
@@ -65,6 +66,7 @@ final class MultiSessionConnectorHost {
     this.catalogPollTimerFactory,
     this.idFactory = defaultIdFactory,
     this.wakeLauncher,
+    this.traceSide,
     this.onLog,
     DeviceDmKeyStore? dmKeyStore,
     this.outbox,
@@ -76,6 +78,7 @@ final class MultiSessionConnectorHost {
          client: rosterClient,
          debounce: rosterDebounce,
          minInterval: rosterMinInterval,
+         traceSide: traceSide,
          onLog: onLog,
        );
 
@@ -99,9 +102,18 @@ final class MultiSessionConnectorHost {
   final PeriodicTimerFactory? catalogPollTimerFactory;
   final IdFactory idFactory;
   CliNetworkSessionWakeLauncher? wakeLauncher;
+
+  /// The `side=` label of every `[dm-trace]` line this host and the
+  /// connector stack it builds emit (docs/dm-tracing.md): the daemon sets
+  /// `daemon` once here; null = `daemon`.
+  final String? traceSide;
   final void Function(String line)? onLog;
   final DeviceDmKeyProvider _dmKeys;
   final OutboxStore? outbox;
+
+  /// The component's `[dm-trace]` formatter (docs/dm-tracing.md): one
+  /// instance, every host-level hop line goes through it.
+  final _trace = DmTrace();
 
   MachineConnector? _connector;
   DeviceRegistry? _registry;
@@ -232,12 +244,26 @@ final class MultiSessionConnectorHost {
     if (text.trim().isEmpty) {
       throw StateError('network DM reply text must not be empty');
     }
-    return sendDeviceDmReply(
+    final watch = Stopwatch()..start();
+    final msgId = await sendDeviceDmReply(
       connector: connector,
       keys: _dmKeys,
       route: route,
       reply: text,
     );
+    // The `send_rpc` trace line (msgId, recipient device prefix, session,
+    // seal + enqueue ms) — the outbound hop where the msgId is minted;
+    // frame_tx / outbox_* then follow under the same id (docs/dm-tracing.md).
+    _traceLine(
+      DmHop.sendRpc,
+      msgId: msgId,
+      fields: {
+        'addr': dmTraceAddressPrefix(route.replyRecipient, length: 12),
+        'session': callerSessionId ?? route.sessionId,
+        'ms': watch.elapsedMilliseconds,
+      },
+    );
+    return msgId;
   }
 
   /// Reloads the local session catalog and publishes either a full snapshot
@@ -512,6 +538,7 @@ final class MultiSessionConnectorHost {
       deviceId: device.deviceId,
       deviceToken: device.deviceToken,
       idFactory: idFactory,
+      traceSide: traceSide,
       onLog: onLog,
     );
     final dmCodec = DeviceDmCodec(keys: _dmKeys, deviceId: device.deviceId);
@@ -521,6 +548,7 @@ final class MultiSessionConnectorHost {
       outbox: outbox ?? MemoryOutboxStore(),
       decodeMail: _decodeDmMail,
       idFactory: idFactory,
+      traceSide: traceSide,
       onLog: onLog,
     );
     connector.presence.sessionMetadata = _presenceSessionMetadata;
@@ -633,12 +661,25 @@ final class MultiSessionConnectorHost {
       );
       throw StateError('network DM queued / not listening; left unacked');
     }
+    final watch = Stopwatch()..start();
     await target.session.dmSink!(
       CliNetworkDm(
         mail: mail,
         senderLabel: _senderLabel(envelope.from ?? ''),
         replyAddress: route.toAddress(),
       ),
+    );
+    // The `inbox_write` trace line (session, sink ms) — the session
+    // confirmed its mailbox write (the daemon's dmSink is the loopback round
+    // trip to the CLI session, bounded by its delivery-ack wait); the ack
+    // follows.
+    _traceLine(
+      DmHop.inboxWrite,
+      msgId: mail.msgId,
+      fields: {
+        'session': target.session.sessionId,
+        'ms': watch.elapsedMilliseconds,
+      },
     );
     await sendDeviceDmReply(
       connector: connector,
@@ -658,7 +699,7 @@ final class MultiSessionConnectorHost {
     );
     final launcher = wakeLauncher;
     if (target == null || launcher == null) return false;
-    await _launchWakeOnce(launcher, target);
+    await _launchWakeOnce(launcher, target, msgId: mail.msgId);
     await sendDeviceDmReply(
       connector: _connector!,
       keys: _dmKeys,
@@ -685,16 +726,56 @@ final class MultiSessionConnectorHost {
 
   Future<void> _launchWakeOnce(
     CliNetworkSessionWakeLauncher launcher,
-    SessionCatalogEntry target,
-  ) async {
+    SessionCatalogEntry target, {
+    required String msgId,
+  }) async {
     if (!_wakingSessions.add(target.id)) return;
     try {
-      await launcher(cwd: target.cwd, sessionId: target.id);
+      final error = await launcher(cwd: target.cwd, sessionId: target.id);
+      // The `wake_launch` trace line (`target` = the woken session id,
+      // `rc` 0 ok / 1 refused, plus the failure class — the launcher's
+      // message may carry a path, so only its class is traced).
+      _traceLine(
+        DmHop.wakeLaunch,
+        msgId: msgId,
+        fields: {
+          'target': target.id,
+          'rc': error == null ? 0 : 1,
+          if (error != null) 'reason': _wakeFailureClass(error),
+        },
+      );
     } on Object {
       onLog?.call('shared connector wake launcher failed for ${target.id}');
+      _traceLine(
+        DmHop.wakeLaunch,
+        msgId: msgId,
+        fields: {'target': target.id, 'rc': 1, 'reason': 'threw'},
+      );
     } finally {
       _wakingSessions.remove(target.id);
     }
+  }
+
+  /// One `[dm-trace]` line through the `onLog` seam, tagged with the
+  /// host's [traceSide] (docs/dm-tracing.md).
+  void _traceLine(
+    DmHop hop, {
+    String msgId = '',
+    Map<String, Object?> fields = const {},
+  }) {
+    onLog?.call(
+      _trace.line(
+        hop,
+        msgId: msgId,
+        fields: {'side': traceSide ?? 'daemon', ...fields},
+      ),
+    );
+  }
+
+  static String _wakeFailureClass(String error) {
+    if (error.startsWith('working directory')) return 'cwd_missing';
+    if (error.startsWith('shell exec failed')) return 'exec_failed';
+    return 'error';
   }
 
   Map<String, ConnectorSessionMetadata> _presenceSessionMetadata() {

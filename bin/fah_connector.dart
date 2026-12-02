@@ -29,6 +29,14 @@ Future<int> _runConnectorDaemon(List<String> args) async {
     }
   }
   final home = _homeDir();
+  // docs/dm-tracing.md: every daemon diagnostic and `[dm-trace]` line lands
+  // in ~/.fah/logs/connector.log (append-only, best-effort — before this the
+  // daemon passed NO onLog and discarded them all). stderr mirroring is
+  // opt-in through FA_CONNECTOR_STDERR_LOGS.
+  final log = ConnectorFileLog(
+    logPath: '$home/.fah/logs/connector.log',
+    mirrorToStderr: envFlagOn(Platform.environment['FA_CONNECTOR_STDERR_LOGS']),
+  );
   final store = FileNetworkCredentialStore(home);
   final device = await store.readDevice();
   if (device == null) {
@@ -70,6 +78,8 @@ Future<int> _runConnectorDaemon(List<String> args) async {
           sessionName: sessionName,
           wakeExecutable: wakeExecutable(),
         ),
+    traceSide: 'daemon',
+    onLog: log.write,
   );
   final done = Completer<void>();
   void requestShutdown() {
@@ -87,6 +97,10 @@ Future<int> _runConnectorDaemon(List<String> args) async {
     stdout.writeln(
       'fa connector listening on 127.0.0.1:${server.boundPort} '
       '(pid=$pid device=${device.deviceId})',
+    );
+    log.write(
+      'fa connector listening on 127.0.0.1:${server.boundPort} '
+      '(pid=$pid device=${_devicePrefix(device.deviceId)})',
     );
     final sigInt = ProcessSignal.sigint.watch().listen(
       (_) => requestShutdown(),
@@ -106,9 +120,15 @@ Future<int> _runConnectorDaemon(List<String> args) async {
       // Best-effort cleanup.
     }
     await lock.close().catchError((Object _) {});
+    await log.close();
   }
   return 0;
 }
+
+/// Routing-metadata-only device prefix for the daemon log (never the full
+/// id — same rule as the `[dm-trace]` lines).
+String _devicePrefix(String deviceId) =>
+    deviceId.length <= 8 ? deviceId : deviceId.substring(0, 8);
 
 Future<int> _connectorDaemonStatus() async {
   final stateFile = connectorDaemonStateFile(_homeDir());

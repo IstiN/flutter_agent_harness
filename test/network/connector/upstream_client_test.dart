@@ -3,6 +3,7 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_agent_harness/src/network/connector/device_api.dart';
 import 'package:flutter_agent_harness/src/network/connector/envelope.dart';
@@ -51,10 +52,14 @@ final class FakeSocket implements ConnectorSocket {
 /// device and closed this dial).
 final class FakeCloseCodeSocket extends FakeSocket
     implements ConnectorCloseInfo {
-  FakeCloseCodeSocket(this.closeCode);
+  FakeCloseCodeSocket(this.closeCode, [this.closeReason]);
 
   @override
   final int? closeCode;
+
+  /// The peer's close reason text (`dart:io`'s `WebSocket.closeReason`).
+  @override
+  final String? closeReason;
 }
 
 final class FakeTransport implements ConnectorTransport {
@@ -969,6 +974,268 @@ void main() {
           await stopAndDispose(link.client);
         },
       );
+    });
+  });
+
+  group('[dm-trace] link + frame lines (docs/dm-tracing.md)', () {
+    late FakeConnectorClock clock;
+    late FakeConnectorTimers timers;
+    late List<String> logs;
+
+    setUp(() {
+      clock = FakeConnectorClock();
+      timers = FakeConnectorTimers(clock);
+      logs = <String>[];
+    });
+
+    ConnectorUpstreamClient build(
+      FakeTransport transport, {
+      String? dialReason,
+      String? traceSide,
+    }) => ConnectorUpstreamClient(
+      url: Uri.parse('wss://network.fa1.dev/ws'),
+      transport: transport,
+      ticketProvider: () async => 't-1',
+      deviceId: 'macbook',
+      deviceToken: 'tok-1',
+      backoff: (attempt) => const Duration(seconds: 4),
+      jitterFraction: () => 0.0,
+      clock: clock,
+      timers: timers,
+      dialReason: dialReason,
+      traceSide: traceSide,
+      onLog: logs.add,
+    );
+
+    /// Dials, answers the hello, returns the live socket.
+    Future<FakeSocket> connect(
+      FakeTransport transport,
+      ConnectorUpstreamClient client, {
+      FakeSocket? socket,
+    }) async {
+      final live = socket ?? FakeSocket();
+      transport.next = live;
+      await client.start();
+      await pump();
+      live.receive(helloOk(live.sent.single.msgId));
+      await pump();
+      return live;
+    }
+
+    NetworkEnvelope mail(String id) => NetworkEnvelope(
+      kind: NetworkEnvelopeKind.mail,
+      msgId: id,
+      network: 'net-personal',
+      channel: 'dm:user:u-1:beta@dev-1',
+      from: 'beta@dev-1',
+      to: 'user:u-1',
+      ts: '2026-11-24T12:00:00.000Z',
+      ciphertext: 'c-$id',
+    );
+
+    Iterable<String> hop(String name, [String? msgId]) => logs.where(
+      (line) =>
+          line.contains('hop=$name ') &&
+          (msgId == null || line.contains('msgId=$msgId ')),
+    );
+
+    test('upstream_open carries the hello size and the ladder position; '
+        'frame_tx names mail (bytes, linkAgeMs) and the ack (ref); ack_rx '
+        'carries the RTT', () async {
+      final transport = FakeTransport();
+      final client = build(transport);
+      await connect(transport, client);
+      final socket = transport.lastSocket!;
+
+      final hello = socket.sent.single;
+      final helloBytes = utf8.encode(jsonEncode(hello.toJson())).length;
+      final open = hop('upstream_open').single;
+      expect(
+        open,
+        startsWith('[dm-trace] 2026-11-24T12:00:00.000Z hop=upstream_open '),
+      );
+      expect(open, contains('side=daemon'));
+      expect(open, contains('attempt=0'));
+      expect(open, contains('afterMs=0'));
+      expect(open, contains('helloBytes=$helloBytes'));
+      expect(open, isNot(contains('backoffMs=')));
+      expect(open, isNot(contains('reason=')));
+      // The hello itself was traced at write time — the relay's read-limit
+      // post-mortem needs the size even when the handshake never completes.
+      final helloTx = hop('frame_tx', hello.msgId).single;
+      expect(helloTx, contains('kind=hello'));
+      expect(helloTx, contains('bytes=$helloBytes'));
+      expect(helloTx, isNot(contains('linkAgeMs=')));
+
+      await timers.elapse(const Duration(milliseconds: 120));
+      await client.send(mail('m-1'));
+      final tx = hop('frame_tx', 'm-1').single;
+      expect(tx, contains('side=daemon'));
+      expect(tx, contains('kind=mail'));
+      expect(
+        tx,
+        contains(
+          'bytes=${utf8.encode(jsonEncode(socket.sent.last.toJson())).length}',
+        ),
+      );
+      expect(tx, contains('linkAgeMs=120'));
+      expect(tx, isNot(contains('ref=')));
+      expect(tx, isNot(contains('c-m-1')), reason: 'never the payload');
+
+      client.acknowledge('dm-in-1');
+      await pump();
+      final ackFrame = socket.sent.last;
+      expect(ackFrame.kind, NetworkEnvelopeKind.ack);
+      final ackTx = hop('frame_tx', ackFrame.msgId).single;
+      expect(ackTx, contains('kind=ack'));
+      expect(ackTx, contains('ref=dm-in-1'));
+
+      // The relay acks m-1 7 ms after it left.
+      await timers.elapse(const Duration(milliseconds: 7));
+      socket.receive(
+        NetworkEnvelope(
+          kind: NetworkEnvelopeKind.ack,
+          msgId: 'relay-ack-1',
+          refId: 'm-1',
+          ts: '2026-11-24T12:00:00.000Z',
+        ),
+      );
+      await pump();
+      expect(hop('ack_rx', 'm-1').single, contains('rttMs=7'));
+      expect(hop('ack_rx', 'relay-ack-1'), isEmpty);
+
+      await client.stop();
+      client.dispose();
+      final stop = hop('upstream_close').single;
+      expect(stop, contains('who=client'));
+      expect(stop, contains('reason=stop'));
+      expect(stop, contains('durationMs=127'));
+    });
+
+    test('a first presence frame per link is traced with its session count; '
+        'the heartbeat repeat is silent', () async {
+      final transport = FakeTransport();
+      final client = build(transport);
+      await connect(transport, client);
+      NetworkEnvelope presence(String id, int sessions) => NetworkEnvelope(
+        kind: NetworkEnvelopeKind.presence,
+        msgId: id,
+        ts: '2026-11-24T12:00:00.000Z',
+        payload: {
+          'machine': 'online',
+          'sessions': [
+            for (var i = 0; i < sessions; i++) {'id': 's-$i'},
+          ],
+        },
+      );
+      await client.send(presence('p-1', 12));
+      await client.send(presence('p-2', 12));
+      final presenceLines = logs.where(
+        (line) =>
+            line.contains('hop=frame_tx ') && line.contains('kind=presence'),
+      );
+      expect(presenceLines, hasLength(1));
+      expect(presenceLines.single, contains('msgId=p-1'));
+      expect(presenceLines.single, contains('sessions=12'));
+      expect(presenceLines.single, contains(RegExp(r'bytes=\d+')));
+      // Non-DM control frames stay out of the trace.
+      await client.send(
+        NetworkEnvelope(
+          kind: NetworkEnvelopeKind.ping,
+          msgId: 'ping-1',
+          ts: '2026-11-24T12:00:00.000Z',
+        ),
+      );
+      expect(hop('frame_tx', 'ping-1'), isEmpty);
+      await client.stop();
+      client.dispose();
+    });
+
+    test(
+      'server drop: upstream_close who=server with the close code + reason '
+      'text and durationMs; the reopen names attempt/afterMs/backoffMs',
+      () async {
+        final transport = FakeTransport();
+        final client = build(transport);
+        final socket = FakeCloseCodeSocket(
+          duplicateDialCloseCode,
+          'duplicate device connection',
+        );
+        await connect(transport, client, socket: socket);
+        await timers.elapse(const Duration(seconds: 30));
+        socket.drop();
+        await pump();
+        final close = hop('upstream_close').single;
+        expect(close, contains('who=server'));
+        expect(close, contains('code=$duplicateDialCloseCode'));
+        expect(
+          close,
+          contains('reason=duplicate_device_connection'),
+          reason: "the peer's close reason text, whitespace-flattened",
+        );
+        expect(close, contains('durationMs=300'));
+
+        // The duplicate-dial floor (5 s) beats the 2 s ladder step.
+        transport.next = FakeSocket();
+        await timers.elapse(const Duration(seconds: 5));
+        await pump();
+        final resumed = transport.lastSocket!;
+        final hello = resumed.sent.firstWhere(
+          (frame) => frame.kind == NetworkEnvelopeKind.hello,
+        );
+        resumed.receive(helloOk(hello.msgId));
+        await pump();
+        final reopen = hop('upstream_open').last;
+        expect(reopen, contains('attempt=1'));
+        expect(reopen, contains('afterMs=500'));
+        expect(reopen, contains('backoffMs=500'));
+        expect(hop('upstream_open'), hasLength(2));
+        await client.stop();
+        client.dispose();
+      },
+    );
+
+    test('the relay closing under our hello is who=server handshake_dropped; '
+        'a one-shot roster read names its link reason=one_shot_fallback and '
+        'its side', () async {
+      final transport = FakeTransport();
+      final client = build(
+        transport,
+        dialReason: 'one_shot_fallback',
+        traceSide: 'cli',
+      );
+      final socket = FakeCloseCodeSocket(1009, 'message too big');
+      transport.next = socket;
+      await client.start();
+      await pump();
+      expect(socket.sent.single.kind, NetworkEnvelopeKind.hello);
+      socket.drop();
+      await pump();
+      final close = hop('upstream_close').single;
+      expect(close, contains('who=server'));
+      expect(close, contains('reason=message_too_big'));
+      expect(close, contains('code=1009'));
+      expect(close, isNot(contains('durationMs=')));
+      expect(hop('upstream_open'), isEmpty, reason: 'never connected');
+
+      // The retry (the 4 s ladder step, zero jitter) reconnects and names
+      // the throwaway link.
+      transport.next = FakeSocket();
+      await timers.elapse(const Duration(seconds: 4));
+      await pump();
+      final resumed = transport.lastSocket!;
+      final hello = resumed.sent.single;
+      resumed.receive(helloOk(hello.msgId));
+      await pump();
+      final open = hop('upstream_open').single;
+      expect(open, contains('reason=one_shot_fallback'));
+      expect(open, contains('side=cli'));
+      expect(open, contains('attempt=1'));
+      expect(open, contains('backoffMs=200'));
+      expect(open, contains('afterMs=4000'));
+      await client.stop();
+      client.dispose();
+      expect(hop('upstream_close').last, contains('side=cli'));
     });
   });
 }

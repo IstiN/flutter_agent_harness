@@ -38,6 +38,7 @@ docs must be listed in this index (pinned by
 - [docs/compaction.md](compaction.md) — compaction policy (AutoCompactor, branch summaries)
 - [docs/memory-churn.md](memory-churn.md) — long-term memory policy: durable facts, supersede, churn pitfalls
 - [docs/dap.md](dap.md) — DAP hub (debug adapters, fa_network bridging caveats §14)
+- [docs/dm-tracing.md](dm-tracing.md) — `[dm-trace]` end-to-end Device-DM tracing: hop tables (daemon/cli/app/relay), grep recipe, first-run findings
 - [docs/cubes.md](cubes.md) — fa_cube sandbox profiles
 - [docs/redaction.md](redaction.md) — layered secret redaction
 - [docs/hep.md](hep.md) — HEP v1 harness event protocol

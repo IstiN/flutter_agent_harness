@@ -297,7 +297,17 @@ final class AgentCliIoState {
   /// AC6: the sessions-container size memo — boot starts the walk
   /// unawaited; /stats awaits the same future (never recomputes).
   Future<ContainerSizeStats?>? containerSizeFuture;
+
+  /// `[dm-trace]` bookkeeping (docs/dm-tracing.md): the wire msgIds of
+  /// network DMs the idle inbox probe already reported as `inbox_pickup` —
+  /// the 2 s tick re-reads a pending DM until the wake policy admits a run,
+  /// and only the FIRST observation is a line. Bounded (FIFO) at
+  /// [dmPickupSeenCapacity].
+  final dmPickupSeen = <String>{};
 }
+
+/// Capacity of the `inbox_pickup` first-observation set.
+const int dmPickupSeenCapacity = 64;
 
 /// Ring capacity: the incident's log hole spanned ~100 lifecycle lines
 /// over minutes; 500 keeps a healthy post-mortem margin without

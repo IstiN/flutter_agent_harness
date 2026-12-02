@@ -1,5 +1,30 @@
 part of 'agent_cli.dart';
 
+/// The session side's `[dm-trace]` formatter (docs/dm-tracing.md): one
+/// instance for the library, every session-side hop line (`side=cli`) goes
+/// through [AgentCliDmTrace._logDmTrace] into fa.log.
+final _dmTrace = DmTrace();
+
+extension AgentCliDmTrace on AgentCli {
+  /// One `[dm-trace]` line into fa.log through the CLI's diagnostic logger
+  /// (`messaging` category): `side=cli session=<short session id>` ride
+  /// every line so the daemon's and the relay's lines join on the msgId.
+  void _logDmTrace(DmHop hop, String msgId, Map<String, Object?> fields) {
+    _logDiagnostic(
+      _dmTrace.line(
+        hop,
+        msgId: msgId,
+        fields: {'side': 'cli', 'session': _logSid, ...fields},
+      ),
+      category: LogCategory.messaging,
+    );
+  }
+
+  /// `ageMs` since a fabric message's ISO `sentAt` (the DM's wire `ts` for
+  /// network mail); null when unparseable.
+  int? _dmAgeMs(String sentAt) => _dmTrace.ageMs(DateTime.tryParse(sentAt));
+}
+
 /// Best-effort device-network presence: an unavailable relay must never
 /// block or fail a local coding session. No exception text is printed here
 /// because transport errors may contain the single-use-ticket dial URL.
@@ -79,10 +104,15 @@ Future<void> _sendNetworkDmReply(
     );
   }
   try {
-    await (sender as CliNetworkDmReplySender).sendNetworkDmReply(
+    final watch = Stopwatch()..start();
+    final msgId = await (sender as CliNetworkDmReplySender).sendNetworkDmReply(
       address: address,
       text: text,
     );
+    // The session's half of `send_rpc` (the daemon's half names the minted
+    // id and the recipient in connector.log): here the loopback RPC's own
+    // round trip, so a slow or timed-out send is attributable per side.
+    cli._logDmTrace(DmHop.sendRpc, msgId, {'ms': watch.elapsedMilliseconds});
   } on FormatException catch (error) {
     throw StateError(error.message);
   }

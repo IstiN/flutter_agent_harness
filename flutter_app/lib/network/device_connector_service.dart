@@ -25,6 +25,7 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:cryptography/cryptography.dart';
 import 'package:fa_ui/fa_ui.dart' show KeychainStore;
@@ -43,6 +44,8 @@ import 'package:flutter_agent_harness/src/network/connector/device_dm_keys.dart'
 // ignore: implementation_imports
 import 'package:flutter_agent_harness/src/network/connector/device_registry.dart';
 // ignore: implementation_imports
+import 'package:flutter_agent_harness/src/network/connector/dm_trace.dart';
+// ignore: implementation_imports
 import 'package:flutter_agent_harness/src/network/connector/envelope.dart';
 // ignore: implementation_imports
 import 'package:flutter_agent_harness/src/network/connector/machine_connector.dart';
@@ -60,6 +63,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:flutter_agent_harness/io.dart'
     hide DeviceRosterAgent, DeviceRosterSession;
 
+import 'connector_close_trace.dart';
 import 'device_dm_session_host.dart';
 import 'device_name.dart';
 import 'device_outbox_store.dart';
@@ -424,7 +428,9 @@ class DeviceConnectorService {
   /// injectable: [chatSessionSource] (default legacy network memberships),
   /// [tokenStore] (default keychain), [outbox] (default a [FileOutboxStore]
   /// under the app support directory), [transport] (default the dart:io
-  /// [IoConnectorTransport]), [idFactory] and [onLog] for tests.
+  /// [IoConnectorTransport]), [idFactory], [onLog] and [appLifecycleState]
+  /// (the host binding's latest lifecycle state — the `who` of a traced
+  /// link loss) for tests and hosts.
   DeviceConnectorService({
     required this.sessionManager,
     DeviceChatSessionSource? chatSessionSource,
@@ -438,6 +444,7 @@ class DeviceConnectorService {
     this.deviceNamePrompt,
     this.idFactory = defaultIdFactory,
     this.onLog,
+    this.appLifecycleState,
     this.rosterDebounce = const Duration(milliseconds: 500),
     bool? mobileQueueOnly,
   }) : _mobileQueueOnly =
@@ -498,6 +505,109 @@ class DeviceConnectorService {
   /// Soft diagnostics sink (null = drop). Never carries tokens.
   void Function(String message)? onLog;
 
+  /// The host's latest [AppLifecycleState] (null in headless hosts and
+  /// tests). A link that dies while the app is paused/hidden/detached was
+  /// suspended by the OS — traced `who=client reason=backgrounded`, the
+  /// attribution the connector stack cannot make on its own.
+  final AppLifecycleState? Function()? appLifecycleState;
+
+  /// Formats this service's `[dm-trace]` lines (docs/dm-tracing.md): the
+  /// `send`, `status`, `roster_publish` and `upstream_close` hops, every
+  /// one tagged `side=app` so the phone log joins the CLI daemon's and the
+  /// relay's (`hop=relay`) on the same msgId; the SDK connector stack's
+  /// own hops (`frame_rx`, `echo_drop`, `ack_tx`, `frame_tx`,
+  /// `upstream_open`) arrive through the same [onLog] seam. Routing
+  /// metadata only — never payload text, keys or tokens.
+  final DmTrace _dmTrace = DmTrace();
+  var _rosterPublishSeq = 0;
+
+  void _trace(
+    DmHop hop, {
+    required String msgId,
+    Map<String, Object?> fields = const {},
+  }) {
+    final log = onLog;
+    if (log == null) return;
+    log(_dmTrace.line(hop, msgId: msgId, fields: {'side': 'app', ...fields}));
+  }
+
+  /// The end of one device socket (docs/dm-tracing.md `upstream_close`):
+  /// `who=client` when the stack itself closed it or the OS had suspended
+  /// the app; `who=server` when the peer's close frame arrived (its
+  /// `code`/`reason`); `who=upstream` when the connection vanished with no
+  /// close frame in a foreground app — neither end closed, something
+  /// between did. `durationMs` is the link's lifetime.
+  void _onSocketEnded(SocketEnd end) {
+    final lifecycle = appLifecycleState?.call();
+    final backgrounded =
+        lifecycle == AppLifecycleState.paused ||
+        lifecycle == AppLifecycleState.hidden ||
+        lifecycle == AppLifecycleState.detached;
+    final who = end.closeRequested || backgrounded
+        ? 'client'
+        : end.code != null
+        ? 'server'
+        : 'upstream';
+    final error = end.error;
+    // The peer's close reason when its frame carried one, else the end
+    // cause this side observed.
+    final reason = end.reason?.isNotEmpty == true
+        ? end.reason!
+        : error != null
+        ? '$error'
+        : switch ((end.closeRequested, backgrounded, end.code)) {
+            (true, _, _) => 'stop',
+            (false, true, _) => 'backgrounded',
+            (false, false, null) => 'no_close_frame',
+            _ => 'close_frame',
+          };
+    _trace(
+      DmHop.upstreamClose,
+      msgId: '',
+      fields: {
+        // Distinguishes this line from the stack's own `upstream_close`
+        // (no src): both are kept — this one knows the app lifecycle.
+        'src': 'lifecycle',
+        'who': who,
+        'code': end.code,
+        'reason': reason,
+        'durationMs': end.durationMs,
+        'attempt': _connector?.upstream.attempts,
+        if (lifecycle != null) 'lifecycle': lifecycle.name,
+      },
+    );
+  }
+
+  /// First 8 chars of a device id — the routing-metadata prefix trace
+  /// lines carry instead of the whole id (the stack's own
+  /// `dmTraceAddressPrefix` length, so the logs read alike).
+  static String _devicePrefix(String deviceId) =>
+      deviceId.length <= 8 ? deviceId : deviceId.substring(0, 8);
+
+  /// The DM chat's `status` hop (docs/dm-tracing.md): the model-level
+  /// transition of an outbound DM bubble — `queued` (the pending clock,
+  /// from the send until the peer CLI's receipt) or `accepted` (the peer's
+  /// `accepted, awaiting steering` receipt landed). [receipt] names the
+  /// peer receipt that caused it; [sentAt] yields `ageMs` since the send.
+  void traceDmStatus({
+    required String msgId,
+    required String status,
+    required DateTime? sentAt,
+    String? receipt,
+    bool correlated = true,
+  }) {
+    _trace(
+      DmHop.status,
+      msgId: msgId,
+      fields: {
+        'status': status,
+        'ageMs': _dmTrace.ageMs(sentAt),
+        'receipt': ?receipt,
+        if (!correlated) 'correlated': 0,
+      },
+    );
+  }
+
   DeviceCredentials? _credentials;
   DeviceInfo? _ownDevice;
   MachineConnector? _connector;
@@ -511,6 +621,7 @@ class DeviceConnectorService {
   // REST roster projection state. The server merges by agent name/session
   // id, so deltas are accumulated by the same keys during the debounce.
   Timer? _rosterTimer;
+  var _pendingRosterRetract = false;
   final _pendingRosterAgents = <String, DeviceRosterAgent>{};
   final _pendingRosterSessions = <String, DeviceRosterSession>{};
   var _observedSessions = <String, DeviceChatSession>{};
@@ -778,16 +889,30 @@ class DeviceConnectorService {
       channel: channel,
       from: 'user:$userId',
       to: address,
-      ciphertextFor: (frameId) => hubSealFanet1(
-        senderDhKeyPair: userKeyPair,
-        recipientDhPubkey: SimplePublicKey(
-          base64Decode(target.dmPub),
-          type: KeyPairType.x25519,
-        ),
-        frameId: frameId,
-        aadTarget: channel,
-        plaintext: plaintext,
-      ),
+      // The connector mints the msgId right before sealing — the earliest
+      // moment it exists, so this `send` hop (docs/dm-tracing.md) precedes
+      // the stack's outbox/`frame_tx` lines for the same id. Routing
+      // metadata only: agent@device-prefix and the target session id.
+      ciphertextFor: (frameId) {
+        _trace(
+          DmHop.send,
+          msgId: frameId,
+          fields: {
+            'addr': '$agentName@${_devicePrefix(deviceId)}',
+            'session': sessionId?.isEmpty == true ? null : sessionId,
+          },
+        );
+        return hubSealFanet1(
+          senderDhKeyPair: userKeyPair,
+          recipientDhPubkey: SimplePublicKey(
+            base64Decode(target.dmPub),
+            type: KeyPairType.x25519,
+          ),
+          frameId: frameId,
+          aadTarget: channel,
+          plaintext: plaintext,
+        );
+      },
     );
   }
 
@@ -1161,7 +1286,15 @@ class DeviceConnectorService {
 
     final upstream = ConnectorUpstreamClient(
       url: _deviceWsUrl(),
-      transport: _transport,
+      // Every socket's end is one `upstream_close` trace line with the
+      // close status the IO transport saw — see [_onSocketEnded].
+      transport: ConnectorCloseTracingTransport(
+        _transport,
+        onClosed: _onSocketEnded,
+      ),
+      // The stack's own trace lines reach the app log through `onLog`;
+      // `side=app` joins them with the app's lines and the relay's.
+      traceSide: 'app',
       ticketProvider: () => _mintTicket(),
       deviceId: credentials.deviceId,
       deviceToken: credentials.deviceToken,
@@ -1194,6 +1327,7 @@ class DeviceConnectorService {
       leases: () async => sessionManager.sessions.keys.toSet(),
       decodeMail: (envelope) => _decodeDmMail(dmCodec, envelope),
       idFactory: idFactory,
+      traceSide: 'app',
       onLog: onLog,
     );
     // Presence heartbeats and REST patches share the complete persisted
@@ -1799,7 +1933,10 @@ class DeviceConnectorService {
     );
   }
 
-  void _queueRoster(_RosterProjection projection) {
+  /// Queues [projection] for the next flushed PATCH; [retracting] marks the
+  /// sign-out retraction so its `roster_publish` trace line says so.
+  void _queueRoster(_RosterProjection projection, {bool retracting = false}) {
+    if (retracting) _pendingRosterRetract = true;
     for (final agent in projection.agents) {
       _pendingRosterAgents[agent.name] = agent;
       _knownAgentNames.add(agent.name);
@@ -1812,7 +1949,13 @@ class DeviceConnectorService {
     _rosterTimer = Timer(rosterDebounce, _flushRoster);
   }
 
+  /// Serializes ONE roster merge patch after [rosterDebounce] coalescing;
+  /// a large projection is split into [sessionCatalogRosterPageSize] batches
+  /// (agents ride the first). [total] is the whole projection's session
+  /// count — what the `roster_publish` trace line reports per batch.
   void _flushRoster() {
+    final retracting = _pendingRosterRetract;
+    _pendingRosterRetract = false;
     _rosterTimer?.cancel();
     _rosterTimer = null;
     if (_pendingRosterAgents.isEmpty && _pendingRosterSessions.isEmpty) return;
@@ -1835,9 +1978,18 @@ class DeviceConnectorService {
     // sequential merge patches rather than truncating it to a live/recent
     // subset; agents ride only the first request.
     const batchSize = sessionCatalogRosterPageSize;
+    final total = sessions.length;
+    final batches = sessions.isEmpty ? 1 : (total + batchSize - 1) ~/ batchSize;
     if (sessions.isEmpty) {
       _rosterWrites = _rosterWrites.then(
-        (_) => _writeRoster(deviceId, agents, const []),
+        (_) => _writeRoster(
+          deviceId,
+          agents,
+          const [],
+          total: total,
+          batches: batches,
+          retracting: retracting,
+        ),
       );
       return;
     }
@@ -1845,7 +1997,14 @@ class DeviceConnectorService {
       final end = (start + batchSize).clamp(0, sessions.length);
       final batch = sessions.sublist(start, end);
       _rosterWrites = _rosterWrites.then(
-        (_) => _writeRoster(deviceId, start == 0 ? agents : const [], batch),
+        (_) => _writeRoster(
+          deviceId,
+          start == 0 ? agents : const [],
+          batch,
+          total: total,
+          batches: batches,
+          retracting: retracting,
+        ),
       );
     }
   }
@@ -1853,8 +2012,11 @@ class DeviceConnectorService {
   Future<void> _writeRoster(
     String deviceId,
     List<DeviceRosterAgent> agents,
-    List<DeviceRosterSession> sessions,
-  ) async {
+    List<DeviceRosterSession> sessions, {
+    required int total,
+    required int batches,
+    required bool retracting,
+  }) async {
     try {
       final client = await sessionManager.accountClient();
       if (client == null) {
@@ -1867,6 +2029,21 @@ class DeviceConnectorService {
         sessions: sessions,
       );
       onLog?.call('device roster published: ${sessions.length} sessions');
+      // docs/dm-tracing.md `roster_publish`: one line per merged PATCH —
+      // `seq` counts this process's publishes, `sessions`/`batches` size
+      // the whole projection (a reconnect republishes all of it).
+      _trace(
+        DmHop.rosterPublish,
+        msgId: '',
+        fields: {
+          'seq': ++_rosterPublishSeq,
+          'sessions': total,
+          'batches': batches,
+          'patched': sessions.length,
+          if (agents.isNotEmpty) 'agents': agents.length,
+          if (retracting) 'retract': 1,
+        },
+      );
     } on Object catch (error) {
       onLog?.call('device roster publish skipped: $error');
     }
@@ -1889,6 +2066,7 @@ class DeviceConnectorService {
         agentState: 'offline',
         extraAgentNames: _knownAgentNames,
       ),
+      retracting: true,
     );
     _flushRoster();
     await _rosterWrites;
@@ -1905,6 +2083,7 @@ class DeviceConnectorService {
     _sessionProjectionRevision++;
     _rosterTimer?.cancel();
     _rosterTimer = null;
+    _pendingRosterRetract = false;
     _pendingRosterAgents.clear();
     _pendingRosterSessions.clear();
     _observedSessions = {};

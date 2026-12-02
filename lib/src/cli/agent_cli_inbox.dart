@@ -46,6 +46,17 @@ extension AgentCliMessagingFlow on AgentCli {
     final queued = await _subagentManager.drainMessages(
       _subagentManager.selfId,
     );
+    // `run_deliver` (docs/dm-tracing.md): every drained network DM enters
+    // the run here — `ageMs` since the phone sent it is the whole inbound
+    // latency in one number.
+    for (final message in queued) {
+      final msgId = networkDmMsgIdOfSender(message.fromId);
+      if (msgId != null) {
+        _logDmTrace(DmHop.runDeliver, msgId, {
+          'ageMs': _dmAgeMs(message.sentAt),
+        });
+      }
+    }
     // A delivered `user`-kind message IS real user input: it resets the
     // inbox-wake streak exactly like a typed line would. Without this, an
     // attach-driven workflow (terminal open, every message sent from the
@@ -391,6 +402,7 @@ extension AgentCliMessagingFlow on AgentCli {
     final pending = await _subagentManager.pendingInbox(
       _subagentManager.selfId,
     );
+    _traceDmPickup(pending);
     final pluginPending = await _anyPluginInboxPending();
     if (pending.isEmpty && !pluginPending) return;
     final decision = _inboxWakePolicy.wakeDecisionFor(
@@ -402,6 +414,21 @@ extension AgentCliMessagingFlow on AgentCli {
       return;
     }
     await _startWakeupRun(decision, pending);
+  }
+
+  /// `inbox_pickup` (docs/dm-tracing.md): the idle probe's FIRST
+  /// observation of each pending network DM, `ageMs` since it was sent —
+  /// repeated ticks over the same pending mail are silent.
+  void _traceDmPickup(List<AgentMessage> pending) {
+    final seen = _ioState.dmPickupSeen;
+    for (final message in pending) {
+      final msgId = networkDmMsgIdOfSender(message.fromId);
+      if (msgId == null || !seen.add(msgId)) continue;
+      if (seen.length > dmPickupSeenCapacity) seen.remove(seen.first);
+      _logDmTrace(DmHop.inboxPickup, msgId, {
+        'ageMs': _dmAgeMs(message.sentAt),
+      });
+    }
   }
 
   /// The allowed-wake arm of [_wakeOnInboxMail] (CRAP refactor, behavior

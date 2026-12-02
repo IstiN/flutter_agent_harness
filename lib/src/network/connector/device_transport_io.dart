@@ -88,6 +88,11 @@ final class WebSocketDuplex implements ConnectorTextDuplex, ConnectorCloseInfo {
   /// null before that or when none did (abnormal drop).
   @override
   int? get closeCode => socket.closeCode;
+
+  /// `dart:io`'s close reason text (same lifecycle as [closeCode]; null
+  /// when the close frame carried none or no close frame arrived).
+  @override
+  String? get closeReason => socket.closeReason;
 }
 
 /// The [ConnectorSocket] adapter over a [ConnectorTextDuplex]: decodes
@@ -131,6 +136,11 @@ final class ConnectorSocketAdapter
   /// the close frame was processed.
   @override
   int? get closeCode => peerCloseCodeOf(_duplex);
+
+  /// The peer's close reason when the duplex can see one, forwarded like
+  /// [closeCode].
+  @override
+  String? get closeReason => peerCloseReasonOf(_duplex);
 
   @override
   Future<void> send(NetworkEnvelope envelope) async {

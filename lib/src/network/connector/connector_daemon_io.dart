@@ -565,6 +565,7 @@ NetworkPresenceController directCliNetworkPresence({
   required NetworkCredentialStore store,
   SessionCatalogStore? catalogStore,
   ConnectorTransport transport = const IoConnectorTransport(),
+  void Function(String line)? onLog,
 }) => NetworkPresenceController(
   catalogStore: catalogStore,
   device: device,
@@ -574,6 +575,10 @@ NetworkPresenceController directCliNetworkPresence({
   transport: transport,
   rosterClient: devices,
   dmKeyStore: store,
+  // The connector stack's `onLog` seam: the one-shot roster read routes
+  // its `[dm-trace]` lines (notably `upstream_open reason=one_shot_fallback`)
+  // into the same connector.log the daemon writes.
+  onLog: onLog,
 );
 
 /// The device-roster read behind every `fa network` command surface — the
@@ -585,6 +590,7 @@ Future<List<NetworkDeviceRow>> readCliNetworkRoster({
   required DeviceEnrollmentClient devices,
   required String baseUrl,
   required File stateFile,
+  void Function(String line)? onLog,
 }) async {
   final device = await store.readDevice();
   if (device == null) {
@@ -598,6 +604,7 @@ Future<List<NetworkDeviceRow>> readCliNetworkRoster({
       baseUrl: baseUrl,
       devices: devices,
       store: store,
+      onLog: onLog,
     ),
   );
 }

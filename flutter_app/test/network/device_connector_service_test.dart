@@ -12,6 +12,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:fa/network/device_connector_service.dart';
 import 'package:fa/network/device_dm_session_host.dart';
@@ -62,11 +63,35 @@ final class MemoryDeviceTokenStore implements DeviceTokenStore {
 }
 
 /// A fake upstream socket: auto-answers hello_ok for the handshake,
-/// hands the test [serverSends] for passthrough assertions.
-final class FakeUpstreamSocket implements ConnectorSocket {
+/// hands the test [serverSends] for passthrough assertions. [closeCode]
+/// plays `dart:io`'s `WebSocket.closeCode` — set by the peer's close frame
+/// before the frames stream completes, null when none arrived.
+final class FakeUpstreamSocket implements ConnectorSocket, ConnectorCloseInfo {
   final _frames = StreamController<NetworkEnvelope>.broadcast();
   final sent = <NetworkEnvelope>[];
   var closed = false;
+
+  @override
+  int? closeCode;
+
+  /// `dart:io`'s `WebSocket.closeReason` — the peer's close-frame reason.
+  @override
+  String? closeReason;
+
+  /// The peer ends the socket: a close frame ([code], [reason]) when
+  /// given, a vanished connection otherwise.
+  void serverCloses({int? code}) {
+    closeCode = code;
+    closed = true;
+    unawaited(_frames.close());
+  }
+
+  /// The transport fails under the client (no close frame, an error).
+  void transportFails() {
+    closed = true;
+    _frames.addError(StateError('SocketException: connection reset'));
+    unawaited(_frames.close());
+  }
 
   @override
   Stream<NetworkEnvelope> get frames => _frames.stream;
@@ -154,6 +179,8 @@ buildService({
   IdFactory idFactory = defaultIdFactory,
   Duration rosterDebounce = const Duration(milliseconds: 500),
   bool? mobileQueueOnly,
+  void Function(String line)? onLog,
+  AppLifecycleState? Function()? appLifecycleState,
 }) async {
   final manager = await _manager(
     httpClient: httpClient,
@@ -176,9 +203,24 @@ buildService({
     idFactory: idFactory,
     rosterDebounce: rosterDebounce,
     mobileQueueOnly: mobileQueueOnly,
+    // Wired BEFORE start: the connector stack captures the sink at dial.
+    onLog: onLog,
+    appLifecycleState: appLifecycleState,
   );
   return (service, manager, httpClient, usedTransport, usedTokens);
 }
+
+/// The `[dm-trace]` lines of a captured log (docs/dm-tracing.md), with
+/// the timestamp wildcarded so tests match fields, not the clock.
+Iterable<RegExpMatch> dmTrace(List<String> log, String hop) => log
+    .map(
+      RegExp(
+        r'^\[dm-trace\] \S+ hop='
+        '$hop'
+        r'\b ?(.*)$',
+      ).firstMatch,
+    )
+    .nonNulls;
 
 Future<void> pumpUntilOnline(DeviceConnectorService service) => service
     .phaseStream
@@ -288,6 +330,159 @@ void main() {
       http.requests.where((r) => r.url.path == '/api/devices/enroll'),
       isEmpty,
     );
+  });
+
+  test('traceDmStatus emits the status hop through onLog with ageMs since '
+      'the send', () async {
+    final log = <String>[];
+    final (service, _, _, _, _) = await buildService(
+      jwt: null,
+      httpClient: httpClient,
+      onLog: log.add,
+    );
+    addTearDown(service.dispose);
+
+    service.traceDmStatus(
+      msgId: 'dm-1',
+      status: 'accepted',
+      sentAt: DateTime.now().toUtc().subtract(const Duration(seconds: 3)),
+      receipt: 'accepted',
+    );
+    service.traceDmStatus(msgId: 'dm-2', status: 'queued', sentAt: null);
+
+    expect(log.map((line) => line.substring(line.indexOf('msgId='))), [
+      matches(
+        RegExp(
+          r'^msgId=dm-1 side=app status=accepted ageMs=\d+ receipt=accepted$',
+        ),
+      ),
+      'msgId=dm-2 side=app status=queued',
+    ]);
+    final ageMs = int.parse(
+      RegExp(r'ageMs=(\d+)').firstMatch(log.first)!.group(1)!,
+    );
+    expect(ageMs, greaterThanOrEqualTo(2900));
+  });
+
+  group('dm-trace upstream_close: one line per socket end, side=app', () {
+    Future<(DeviceConnectorService, FakeTransport, List<String>)> online({
+      AppLifecycleState? Function()? appLifecycleState,
+    }) async {
+      final log = <String>[];
+      final (service, _, _, transport, _) = await buildService(
+        httpClient: httpClient,
+        tokenStore: enrolledTokens(),
+        onLog: log.add,
+        appLifecycleState: appLifecycleState,
+      );
+      addTearDown(service.dispose);
+      await service.start();
+      await pumpUntilOnline(service);
+      return (service, transport, log);
+    }
+
+    /// The app's own (`src=lifecycle`) `upstream_close` line, as fields —
+    /// the stack's own close line (no src) is filtered out.
+    Iterable<String> lifecycleCloseLines(List<String> log) =>
+        dmTrace(log, 'upstream_close')
+            .map((match) => match.group(1)!)
+            .where((line) => line.startsWith('side=app src=lifecycle '));
+
+    Future<Map<String, String>> closeFields(List<String> log) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (lifecycleCloseLines(log).isEmpty) {
+        if (DateTime.now().isAfter(deadline)) fail('no upstream_close line');
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final line = lifecycleCloseLines(log).first;
+      return {
+        for (final pair in line.split(' ').skip(2))
+          pair.substring(0, pair.indexOf('=')): pair.substring(
+            pair.indexOf('=') + 1,
+          ),
+      };
+    }
+
+    test(
+      "the peer's close frame → who=server with its code and reason",
+      () async {
+        final (_, transport, log) = await online();
+        transport.sockets.single
+          ..closeReason = 'duplicate device connection'
+          ..serverCloses(code: 4001);
+        final fields = await closeFields(log);
+        expect(fields['durationMs'], matches(RegExp(r'^\d+$')));
+        expect(fields['attempt'], matches(RegExp(r'^\d+$')));
+        expect(fields, {
+          'who': 'server',
+          'code': '4001',
+          'reason': 'duplicate_device_connection',
+          'durationMs': fields['durationMs'],
+          'attempt': fields['attempt'],
+        });
+        // The decoration is transparent to the stack: its duplicate-dial
+        // floor still reads the code through the wrapped socket.
+        expect(log, anyElement(contains('duplicate device connection (4001)')));
+      },
+    );
+
+    test('a connection that vanished with no close frame in a foreground '
+        'app → who=upstream reason=no_close_frame, no code', () async {
+      final (_, transport, log) = await online(
+        appLifecycleState: () => AppLifecycleState.resumed,
+      );
+      transport.sockets.single.serverCloses();
+      final fields = await closeFields(log);
+      expect(fields['durationMs'], matches(RegExp(r'^\d+$')));
+      expect(fields['attempt'], matches(RegExp(r'^\d+$')));
+      expect(fields, {
+        'who': 'upstream',
+        'reason': 'no_close_frame',
+        'durationMs': fields['durationMs'],
+        'attempt': fields['attempt'],
+        'lifecycle': 'resumed',
+      });
+    });
+
+    test('a transport error names the error and keeps who=upstream', () async {
+      final (_, transport, log) = await online();
+      transport.sockets.single.transportFails();
+      final fields = await closeFields(log);
+      expect(fields['who'], 'upstream');
+      expect(fields, isNot(contains('code')));
+      expect(fields['reason'], 'Bad_state:_SocketException:_connection_reset');
+    });
+
+    test('the OS suspended the app → who=client reason=backgrounded', () async {
+      final (_, transport, log) = await online(
+        appLifecycleState: () => AppLifecycleState.paused,
+      );
+      transport.sockets.single.serverCloses();
+      final fields = await closeFields(log);
+      expect(fields['who'], 'client');
+      expect(fields['reason'], 'backgrounded');
+      expect(fields['lifecycle'], 'paused');
+      expect(fields, isNot(contains('code')));
+    });
+
+    test(
+      "the stack's own upstream_open reaches the app log tagged side=app",
+      () async {
+        final (_, _, log) = await online();
+        final open = dmTrace(log, 'upstream_open').first.group(1)!;
+        expect(open, startsWith('side=app '));
+        expect(open, contains('attempt='));
+        expect(open, contains('afterMs='));
+      },
+    );
+
+    test('an explicit stop → who=client reason=stop', () async {
+      final (service, _, log) = await online();
+      await service.stop();
+      final fields = await closeFields(log);
+      expect(fields['who'], 'client');
+      expect(fields['reason'], 'stop');
+    });
   });
 
   test('start enrolls, persists credentials, dials with the ticket and '
@@ -728,6 +923,54 @@ void main() {
           },
         ],
       });
+    });
+
+    test('every merged roster PATCH emits one dm-trace roster_publish line '
+        'with seq and the session count', () async {
+      final http = FakeHttpClient()
+        ..respond(200, body: '{"ticket":"tk-trace"}')
+        ..respond(200, body: '{"patched":"dev-1"}')
+        ..respond(200, body: '{"patched":"dev-1"}')
+        ..respond(200, body: '{"patched":"dev-1"}');
+      final log = <String>[];
+      final (service, manager, _, _, _) = await buildService(
+        httpClient: http,
+        tokenStore: enrolledTokens(),
+        rosterDebounce: debounce,
+        onLog: log.add,
+      );
+      addTearDown(service.dispose);
+      putSession(manager, http, 'session-1', notify: false);
+      await service.start();
+      await pumpUntilOnline(service);
+      await Future<void>.delayed(settle);
+      putSession(manager, http, 'session-2');
+      await Future<void>.delayed(settle);
+
+      final lines = dmTrace(
+        log,
+        'roster_publish',
+      ).map((match) => match.group(1)).toList();
+      // Link-level hop: no msgId. `seq` counts this process's publishes,
+      // `sessions` is the projection the PATCH carried (the second one is
+      // a one-session merge patch), `patched` its batch size.
+      expect(lines, [
+        'side=app seq=1 sessions=1 batches=1 patched=1 agents=1',
+        'side=app seq=2 sessions=1 batches=1 patched=1 agents=1',
+      ]);
+      expect(log.where((line) => line.startsWith('device roster published:')), [
+        'device roster published: 1 sessions',
+        'device roster published: 1 sessions',
+      ]);
+      // Sign-out retracts the WHOLE projection — flagged, so a reader does
+      // not mistake it for a republish.
+      await service.stop();
+      expect(
+        dmTrace(log, 'roster_publish').last.group(1),
+        startsWith(
+          'side=app seq=3 sessions=2 batches=1 patched=2 agents=1 retract=1',
+        ),
+      );
     });
 
     test(
