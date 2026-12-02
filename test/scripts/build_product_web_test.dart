@@ -700,6 +700,143 @@ void main() {
       ]);
     },
   );
+
+  test('gh-2567: staged runtime emits the rail in declaration order and '
+      'brand.logoClick', () async {
+    final json = _profile()
+      ..['rail'] = [
+        {'type': 'brand'},
+        {
+          'type': 'link',
+          'label': 'Pricing',
+          'url': ' https://www.example.com/models ',
+          'icon': 'open_in_new',
+        },
+        {'type': 'link', 'label': 'Unsafe', 'url': 'javascript:alert(1)'},
+        {'type': 'link', 'label': 'Docs', 'url': 'https://example.com/docs'},
+        {'type': 'bogus'},
+        {'type': 'sessionFilters'},
+      ]
+      ..['brand'] = {
+        'logoClick': {'url': 'https://www.example.com/home'},
+      };
+    profile.writeAsStringSync(jsonEncode(json));
+    final output = '${temp.path}/rail-web';
+    await buildProductWeb(
+      profilePath: profile.path,
+      assetsPath: assets.path,
+      outputPath: output,
+      builder: (path) async => _fixtureShell(Directory(path)),
+    );
+
+    final runtime = _emittedRuntimeProfile(output);
+    expect(runtime['rail'], [
+      {'type': 'brand'},
+      {
+        'type': 'link',
+        'label': 'Pricing',
+        'url': 'https://www.example.com/models',
+        'icon': 'open_in_new',
+      },
+      {
+        'type': 'link',
+        'label': 'Docs',
+        'url': 'https://example.com/docs',
+        'icon': null,
+      },
+      {'type': 'sessionFilters'},
+    ]);
+    expect(runtime['brand'], {
+      'logoClick': {'url': 'https://www.example.com/home'},
+    });
+    final staged =
+        jsonDecode(File('$output/product_config.json').readAsStringSync())
+            as Map<String, Object?>;
+    expect(staged['rail'], runtime['rail']);
+    expect(staged['brand'], runtime['brand']);
+
+    final runtimeConfig = FaProductConfig.fromJson(runtime);
+    expect(runtimeConfig.hasRail, isTrue);
+    expect(runtimeConfig.railHasBrand, isTrue);
+    expect(runtimeConfig.railHasSessionFilters, isTrue);
+    expect(runtimeConfig.railLinks.map((link) => link.label), [
+      'Pricing',
+      'Docs',
+    ]);
+    expect(runtimeConfig.railLinks.first.icon, 'open_in_new');
+    expect(runtimeConfig.logoClick.kind, FaProductLogoClickKind.url);
+    expect(
+      runtimeConfig.logoClick.url.toString(),
+      'https://www.example.com/home',
+    );
+  });
+
+  test('gh-2567: brand.logoClick "none" rides the emitted profile', () async {
+    final json = _profile()..['brand'] = {'logoClick': 'none'};
+    profile.writeAsStringSync(jsonEncode(json));
+    final output = '${temp.path}/logo-none-web';
+    await buildProductWeb(
+      profilePath: profile.path,
+      assetsPath: assets.path,
+      outputPath: output,
+      builder: (path) async => _fixtureShell(Directory(path)),
+    );
+
+    final runtime = _emittedRuntimeProfile(output);
+    expect(runtime['brand'], {'logoClick': 'none'});
+    expect(
+      FaProductConfig.fromJson(runtime).logoClick.kind,
+      FaProductLogoClickKind.none,
+    );
+  });
+
+  test(
+    'gh-2567: stock defaults stay absent from the emitted profile',
+    () async {
+      // No rail and the stock `chat` logo click: no new keys, so stock
+      // profiles stay byte-stable.
+      final stockOutput = '${temp.path}/stock-web';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: stockOutput,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final stock = _emittedRuntimeProfile(stockOutput);
+      expect(stock.containsKey('rail'), isFalse);
+      expect(stock.containsKey('brand'), isFalse);
+
+      // An explicit stock `chat` logo click parses as the default and is not
+      // re-emitted; a declared EMPTY rail is (a product-only rail).
+      final json = _profile()
+        ..['rail'] = <Object?>[]
+        ..['brand'] = {'logoClick': 'chat'};
+      profile.writeAsStringSync(jsonEncode(json));
+      final explicitOutput = '${temp.path}/explicit-stock-web';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: explicitOutput,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final explicit = _emittedRuntimeProfile(explicitOutput);
+      expect(explicit['rail'], isEmpty);
+      expect(explicit.containsKey('brand'), isFalse);
+      final runtimeConfig = FaProductConfig.fromJson(explicit);
+      expect(runtimeConfig.hasRail, isTrue);
+      expect(runtimeConfig.logoClick.kind, FaProductLogoClickKind.chat);
+    },
+  );
+}
+
+/// The runtime profile the staged `product_config.js` publishes on
+/// `window.__faProductProfile` — the ONLY profile the web app reads.
+Map<String, Object?> _emittedRuntimeProfile(String output) {
+  final script = File('$output/product_config.js').readAsStringSync();
+  final encoded = RegExp(
+    r'window.__faProductProfile = (.*);',
+  ).firstMatch(script)!.group(1)!;
+  return jsonDecode(encoded) as Map<String, Object?>;
 }
 
 Map<String, Object?> _profile({
