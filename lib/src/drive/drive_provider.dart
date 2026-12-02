@@ -1,22 +1,116 @@
 import 'dart:async';
 
-/// The product-agnostic remote drive seam (gh-2573).
+/// The product-agnostic remote drive seam (gh-2573, v4).
 ///
-/// The harness owns the interface, the config-driven HTTP backend type and
-/// the UI slots; host products supply implementations through pure
-/// `product.json` configuration (`drive:` block) against the documented
-/// endpoint contract — zero Dart code per product. Custom Dart provider
-/// implementations stay OUT of the harness: a host needing code forks the
-/// harness.
+/// The harness owns the INTERFACE, the local-first engine, the UI slots and
+/// the JSR provider bridge — NOT any backend wire contract. Providers are
+/// JSR extensions: a host's connector registers itself through
+/// `jsr.ext.drives.registerProvider` (see `JsrDriveBridge`), `product.json →
+/// drive:` carries only `{ provider: "jsr", extensionId, cacheBudgetBytes }`
+/// and every provider-specific endpoint, URL or payload contract lives
+/// INSIDE the extension, never in the harness.
 ///
-/// Auth reuses the app's existing first-party session token (the same token
-/// platform/chat calls carry) via the injected token provider — no new
-/// credential flows.
+/// Credentials flow through [ConnectionCredentials]: a provider sees only
+/// the token of the connection it serves — never other connections'
+/// tokens and never the session store itself.
 ///
 /// Error taxonomy is typed, never stringly: callers branch on the sealed
 /// [DriveProviderError] subtypes to drive truthful UI states (conflict keeps
 /// BOTH versions, quota shows used/limit, unauthenticated prompts re-login,
 /// offline/unreachable renders offline state with retry).
+
+/// Per-connection credential source (v4 BR4). A provider receives ONLY
+/// the token of the connection it serves — resolved by the host (the JSR
+/// bridge grants `capabilities.credentials = ["connection"]` scopes per
+/// extension), never the session store itself.
+typedef ConnectionCredentials = Future<String?> Function();
+
+/// What a provider can do (v4 capability flags). The engine branches on
+/// these instead of probing: `changes(cursor)` delta sync only when
+/// [supportsChanges], versions/rename UI affordances only when the
+/// matching flag is set, and the upload flow follows [uploadStyle].
+final class DriveProviderCapabilities {
+  const DriveProviderCapabilities({
+    this.supportsChanges = false,
+    this.supportsVersions = false,
+    this.supportsRename = false,
+    this.uploadStyle = DriveUploadStyle.serverRelay,
+  });
+
+  /// The provider implements `changes(cursor)` delta sync; false = the
+  /// engine full re-lists (paginated) on every sync.
+  final bool supportsChanges;
+
+  /// The provider exposes historical revisions (`versions`).
+  final bool supportsVersions;
+
+  /// The provider supports renames/moves (`rename`).
+  final bool supportsRename;
+
+  /// How bytes cross on upload.
+  final DriveUploadStyle uploadStyle;
+
+  /// A JSON-ish map form for bridge descriptors (`{"changes": true, …}`).
+  static DriveProviderCapabilities fromDescriptor(Object? node) {
+    final map = node is Map ? node.cast<Object?, Object?>() : null;
+    return DriveProviderCapabilities(
+      supportsChanges: map?['changes'] == true,
+      supportsVersions: map?['versions'] == true,
+      supportsRename: map?['rename'] == true,
+      uploadStyle: map?['uploadStyle'] == 'urlThenPut'
+          ? DriveUploadStyle.urlThenPut
+          : map?['uploadStyle'] == 'resumable'
+          ? DriveUploadStyle.resumable
+          : DriveUploadStyle.serverRelay,
+    );
+  }
+}
+
+/// How upload bytes cross to the provider (v4 `uploadStyle` flag).
+enum DriveUploadStyle {
+  /// Host relays the body server-side (the harness streams through the
+  /// opened upload session).
+  serverRelay,
+
+  /// Resumable chunked session.
+  resumable,
+
+  /// Provider returns a URL; the client PUTs bytes there directly.
+  urlThenPut,
+}
+
+/// One delta-sync change from [RemoteDriveProvider.changes].
+final class DriveChangeEntry {
+  const DriveChangeEntry({required this.op, required this.header});
+
+  final DriveChangeOp op;
+
+  /// The current item header. For [DriveChangeOp.delete] only `id` and
+  /// `path` are meaningful; other fields may be defaults.
+  final DriveItemMeta meta;
+}
+
+/// The delta-sync operation kind.
+enum DriveChangeOp { upsert, delete }
+
+/// One page of [RemoteDriveProvider.changes]: apply the entries in order,
+/// then continue from [nextCursor] while [hasMore]. An opaque cursor that
+/// the provider no longer accepts surfaces as [DriveStaleCursorError] —
+/// the engine drops it and full re-lists (never silently skips changes).
+final class DriveChangeBatch {
+  const DriveChangeBatch({
+    required this.entries,
+    this.nextCursor,
+    this.hasMore = false,
+  });
+
+  final List<DriveChangeEntry> entries;
+
+  /// Pass to the next `changes()` call; null when the provider has no
+  /// newer cursor yet.
+  final String? nextCursor;
+  final bool hasMore;
+}
 
 /// One file/folder entry as the backend reports it.
 final class DriveItemMeta {
@@ -158,20 +252,35 @@ abstract interface class DriveUploadHandle {
   Future<void> abort();
 }
 
-/// The generic remote drive seam. Implementations ship IN the harness only
-/// for config-declared backends ([HttpRemoteDriveProvider]); hosts never
-/// write Dart.
+/// The generic remote drive seam. The harness ships NO product-facing
+/// implementation in `lib/`: providers are JSR extensions registered
+/// through the [JsrDriveBridge] (`jsr.ext.drives.registerProvider`) — the
+/// adapter there turns a validated registration into this interface.
+/// Test/reference implementations live in the reference example-drive
+/// extension and the test tree only.
 abstract interface class RemoteDriveProvider {
   String get providerId;
 
+  /// What this provider supports (v4 capability flags). The engine
+  /// branches on the flags instead of probing.
+  DriveProviderCapabilities get capabilities;
+
   /// Lists [folderPath] (`/` = root). Pagination is FIXED by the harness:
-  /// `limit` + [offset] (one way — no cursor dialects).
+  /// `limit` + [offset] (one way — no cursor dialects); the engine pages
+  /// until `hasMore` is false, so no page cap can truncate the tree.
   Future<DriveListResult> list(
     String folderPath, {
     bool recursive = false,
     int? limit,
     int offset = 0,
   });
+
+  /// Delta sync (v4 MetadataSync): the entries that changed since
+  /// [cursor], in order. Only meaningful when
+  /// [DriveProviderCapabilities.supportsChanges]. A cursor the provider
+  /// no longer accepts throws [DriveStaleCursorError] — the caller drops
+  /// the stored cursor and full re-lists.
+  Future<DriveChangeBatch> changes(String cursor);
 
   /// Opens a server-relay upload for [intent]; stream the body through the
   /// returned handle.
@@ -266,6 +375,14 @@ final class DriveTransientError extends DriveProviderError {
 
 final class DriveInvalidResponseError extends DriveProviderError {
   const DriveInvalidResponseError(super.message);
+}
+
+/// The stored delta-sync cursor is no longer valid (server-side expiry or
+/// retention trim). The engine answers it with a paginated full re-list —
+/// never silent change loss. This is a sync-protocol signal, not a UI
+/// error state.
+final class DriveStaleCursorError extends DriveProviderError {
+  const DriveStaleCursorError([super.message = 'stale changes cursor']);
 }
 
 /// Harness-side path validation mirroring the backend limits (E1): long
