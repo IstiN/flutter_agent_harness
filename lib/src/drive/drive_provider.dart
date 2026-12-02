@@ -291,9 +291,7 @@ abstract final class DrivePaths {
     if (path.length > 1 && path.endsWith('/')) {
       throw ArgumentError.value(path, 'path', 'trailing slash');
     }
-    final segments = path == '/'
-        ? <String>[]
-        : path.substring(1).split('/');
+    final segments = path == '/' ? <String>[] : path.substring(1).split('/');
     if (path != '/' && segments.length > maxDepth) {
       throw ArgumentError('path exceeds $maxDepth segments');
     }
