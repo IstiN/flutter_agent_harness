@@ -8,7 +8,6 @@ import 'package:fa/apps/apps_store.dart';
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
-import 'package:fa/ui/widgets/drive_panel.dart';
 import 'package:fa/network/device_display.dart';
 import 'package:fa/network/network_mode.dart';
 import 'package:fa/network/network_session_manager.dart';
@@ -16,13 +15,8 @@ import 'package:fa/network/device_connector_service.dart';
 import 'package:fa/network/device_dm_session_host.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/services/agent_service.dart';
-import 'package:fa/services/drive/drive_file_saver.dart';
 import 'package:fa/services/drive/drive_panel_controller.dart';
-import 'package:fa/services/drive/drive_provider_factory.dart';
 import 'package:fa/services/upload.dart';
-import 'package:fa/services/upload_picker_stub.dart'
-    if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
-    if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/asr_service.dart';
@@ -32,7 +26,6 @@ import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/project_mount_flow.dart';
 import 'package:fa/services/session_ui_prefs_store.dart';
 import 'package:fa/services/session_names_store.dart';
-import 'package:fa/services/upload.dart';
 
 import 'package:fa/ui/activity/activity_surface.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
