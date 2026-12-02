@@ -61,6 +61,7 @@ export 'src/cli/cli_config.dart'
         loadCliConfig,
         loadProjectCompactionEngine,
         loadProjectCompactionTuning,
+        compactionTuningEnvOverride,
         loadProjectContextWindowCap,
         resolveContextWindowCap,
         loadProjectLoggingSection,
@@ -160,6 +161,7 @@ export 'src/compaction/token_estimation.dart';
 export 'src/compaction/bench_trigger.dart';
 export 'src/compaction/emergency_relief.dart';
 export 'src/compaction/tuning.dart';
+export 'src/compaction/tuning_env.dart';
 export 'src/compaction/working_set.dart';
 export 'src/compaction/working_set_snapshot.dart';
 export 'src/compaction/working_set_store.dart';
