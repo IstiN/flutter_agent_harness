@@ -197,6 +197,60 @@ syncing, synced, conflict, planInactive, quotaExceeded,
 providerReauthRequired and permanentError to Files/Recent surfaces. Stock Files
 has no cloud row or action.
 
+### Remote drive panel (gh-2573)
+
+A first-party drive backend for branded products, independent of the
+gh-2364 engine. A profile opts in with BOTH the `drive` feature flag and a
+parseable `drive:` block; without either, the app ships zero drive UI and
+zero endpoints (stock goldens unchanged). The block carries ONLY the JSR
+extension reference — the harness never learns any endpoint, URL or
+payload contract; those live inside the host's drive-provider extension.
+
+```json
+{
+  "featureFlags": ["drive"],
+  "drive": {
+    "provider": "jsr",
+    "extensionId": "example-drive",
+    "cacheBudgetBytes": 209715200
+  }
+}
+```
+
+- `provider` is `"jsr"` — providers are JSR extensions registered through
+  the harness-owned bridge (`jsr.ext.drives.registerProvider`) after the
+  user grants the `drive` capability at trust time. The bridge validates
+  every registration and every returned payload shape; a buggy or hostile
+  extension surfaces as typed errors, never a crash. Duplicate
+  registrations resolve last-wins-with-a-warning; unregistering on
+  extension unload removes the provider.
+- `extensionId` selects the provider at boot. Unknown, untrusted or
+  unavailable extensions DISABLE the drive feature with a logged reason —
+  there is no implicit fallback backend.
+- `cacheBudgetBytes` caps the local content cache (LRU under the budget);
+  the default is ≈200 MiB.
+- The provider interface is capability-split: `list(prefix, {recursive,
+  limit, offset})` pagination is harness-fixed; `changes(cursor) →
+  {entries[{op, header}], nextCursor, hasMore}` delta sync runs when the
+  extension declares `changes: true` (a stale cursor → paginated full
+  re-list), otherwise the engine always full re-lists. Write ops are
+  `openUpload/download/rename/delete` gated by the extension's declared
+  flags (`versions`, `rename`, `uploadStyle`).
+- Credentials are per-connection (`ConnectionCredentials`): an extension
+  sees only the token of the connection it serves — never the session
+  store, never other connections' tokens.
+- The app panel (`DrivePanel`, mounted from the wide shell's rail) is
+  local-first: the tree is served from the persistent `LocalDriveStore`
+  (instant, offline), staged bytes and the FIFO outbox survive restarts,
+  replay keeps stable operation ids (dedupe), and every row carries a
+  truthful sync chip (unsynced/syncing/synced) — never "saved to cloud"
+  before the commit lands. A 409 keeps BOTH versions until Keep local or
+  Use remote resolves the row. Downloads go through the native save
+  dialog (browser download on web). Drive calls carry the app's network
+  session token — the same first-party session the platform/member calls
+  authenticate with; without a session the provider's 401 surfaces as a
+  re-auth banner — no silent data loss.
+
 ## Cloud JSONL sessions
 
 `CloudSessionRepo` decorates the existing `SessionRepo`; local create/open/fork/

@@ -25,6 +25,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_drive.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_navigation.dart';
 import 'wide_layout_shell_chat_area.dart';
@@ -782,6 +783,15 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
         ),
       ),
       WideShellSection.apps => buildAppsArea(),
+      // Drive owns the full center column (the rail-selected slot); the
+      // sidebar keeps the chat list so a session stays one tap away.
+      WideShellSection.drive => SafeArea(
+        key: const ValueKey('wideDuoDriveSafeArea'),
+        top: false,
+        bottom: false,
+        left: false,
+        child: buildDriveArea(),
+      ),
       // Settings owns its floating Duo rail just like the standalone route.
       // Insetting here as well would move Back one rail-width to the left.
       WideShellSection.settings => SafeArea(

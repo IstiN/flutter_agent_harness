@@ -375,7 +375,7 @@ final class DriveResult<T> {
 
 /// Transport seam for external products. No stock implementation is selected
 /// implicitly; hosts register providers explicitly against their own account.
-abstract interface class RemoteDriveProvider {
+abstract interface class DriveSyncProvider {
   String get providerId;
   DriveCapabilities get capabilities;
 

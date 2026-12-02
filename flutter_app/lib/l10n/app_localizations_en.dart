@@ -793,6 +793,88 @@ class AppLocalizationsEn extends AppLocalizations {
   String get driveConflictKeepLocal => 'Keep local';
 
   @override
+  String get drivePanelTitle => 'Drive';
+
+  @override
+  String get drivePanelEmpty => 'No files yet — upload the first one.';
+
+  @override
+  String get driveUploadAction => 'Upload files';
+
+  @override
+  String get driveDownloadAction => 'Download';
+
+  @override
+  String get driveDeleteAction => 'Delete';
+
+  @override
+  String get driveOfflineBanner =>
+      'Drive is unreachable — showing the local state.';
+
+  @override
+  String get driveRetryAction => 'Retry';
+
+  @override
+  String get driveUnauthenticatedBanner =>
+      'Drive session expired — sign in again.';
+
+  @override
+  String get driveSignInAction => 'Sign in';
+
+  @override
+  String driveQuotaLabel(Object used, Object limit) {
+    return '$used of $limit used';
+  }
+
+  @override
+  String get driveQuotaExceededBanner =>
+      'Drive quota exceeded — free up space or change the plan.';
+
+  @override
+  String get driveStateUnsynced => 'Unsynced';
+
+  @override
+  String get driveStateConflict => 'Conflict';
+
+  @override
+  String get driveStateError => 'Error';
+
+  @override
+  String driveConflictBanner(Object localSize, Object remoteRevision) {
+    return 'Both versions kept — local $localSize, server revision $remoteRevision.';
+  }
+
+  @override
+  String driveConflictDeleteBanner(Object remoteRevision) {
+    return 'Delete conflicts with server revision $remoteRevision — keep local drops the delete.';
+  }
+
+  @override
+  String get driveGraceReadonlyBanner =>
+      'Billing grace period — Drive is read-only; uploads pause until the plan is restored.';
+
+  @override
+  String driveSyncErrorBanner(Object error) {
+    return 'Drive sync problem: $error';
+  }
+
+  @override
+  String get driveFolderLabel => 'Folder';
+
+  @override
+  String driveDownloadSaved(Object name) {
+    return '$name saved.';
+  }
+
+  @override
+  String get driveDownloadFailed => 'Download failed.';
+
+  @override
+  String driveNameInvalid(Object name) {
+    return 'Cannot upload $name: invalid file name.';
+  }
+
+  @override
   String get filesEmptyFileName => '(empty file name)';
 
   @override
