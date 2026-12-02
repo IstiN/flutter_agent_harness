@@ -13,6 +13,11 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 /// offline uploads and the tree survive reloads instead of evaporating
 /// with the process.
 ///
+/// The env is the process-wide shared instance (see `createPlatformEnv`):
+/// a second live web env would persist its own tree over the same
+/// IndexedDB records and stomp both the drive planes and the agent's
+/// files/sessions — the factory hands out one writer per process.
+///
 /// Memoized per process: every drive controller shares one store.
 Future<LocalDriveStore>? _persistentStore;
 

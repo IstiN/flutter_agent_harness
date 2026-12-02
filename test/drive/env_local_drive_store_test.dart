@@ -188,6 +188,58 @@ void main() {
     expect(await revived.readTree('prov'), isEmpty);
   });
 
+  /// Valid JSON with the WRONG shape (gh-2573 review, thread 2): an
+  /// object instead of a list, entries that are not drive records,
+  /// records with missing/mis-typed fields — all throw TypeError, not
+  /// FormatException. The doc promise is "the panel must boot", so these
+  /// read back as empty too (malformed entries dropped), never throw.
+  test('wrong-shape tree files read back as empty, never throw', () async {
+    final store = EnvLocalDriveStore(env: env);
+    String key(String raw) =>
+        base64Url.encode(utf8.encode(raw)).replaceAll('=', '');
+    final treePath = 'drive/tree/${key('prov')}.json';
+    const shapes = <String>[
+      '{}', // an object, not a list
+      '[1, 2, 3]', // a list of non-maps
+      '[{"nope": true}]', // a record without any known field
+      '[{"id": null, "path": 4}]', // mis-typed record fields
+      '["a", {}, null]', // mixed junk
+    ];
+    for (final shape in shapes) {
+      await env.writeFile(treePath, shape);
+      final revived = EnvLocalDriveStore(env: env);
+      expect(
+        await revived.readTree('prov'),
+        isEmpty,
+        reason: 'tree shape "$shape" must not crash the boot',
+      );
+    }
+  });
+
+  /// A mis-typed OPTIONAL field in the outbox index skips the line (the
+  /// same shape-tolerance contract, writes plane).
+  test('wrong-shape outbox index lines are skipped, never throw', () async {
+    final store = EnvLocalDriveStore(env: env);
+    await store.appendOutbox(
+      const DriveOutboxRecord(
+        operationId: 'op-ok',
+        kind: DriveOutboxKind.delete,
+        path: '/gone.txt',
+        fileId: 'id-9',
+      ),
+    );
+    final indexPath = 'drive/outbox/records.jsonl';
+    final good = await env.readTextFile(indexPath);
+    await env.writeFile(
+      indexPath,
+      '${good.getOrThrow()}\n{"operationId":"op-x","path":"/y","baseRevision":42}',
+    );
+    final revived = EnvLocalDriveStore(env: env);
+    final ops = await revived.readOutbox();
+    expect(ops, hasLength(1));
+    expect(ops.single.operationId, 'op-ok');
+  });
+
   /// Tree/content/outbox keys are opaque server strings (ids, revisions,
   /// operation ids) — they must not collide through path encoding.
   test('opaque ids encode collision-free', () async {

@@ -86,18 +86,18 @@ final class EnvLocalDriveStore implements LocalDriveStore {
 
   @override
   Future<void> putTreeEntry(String providerId, DriveItemMeta header) async {
-    final tree = (await readTree(
-      providerId,
-    )).where((existing) => existing.path != header.path).toList();
+    final tree = (await readTree(providerId))
+        .where((existing) => existing.path != header.path)
+        .toList();
     tree.add(header);
     await replaceTree(providerId, tree);
   }
 
   @override
   Future<void> removeTreeEntry(String providerId, String path) async {
-    final tree = (await readTree(
-      providerId,
-    )).where((existing) => existing.path != path).toList();
+    final tree = (await readTree(providerId))
+        .where((existing) => existing.path != path)
+        .toList();
     await replaceTree(providerId, tree);
   }
 
@@ -105,17 +105,34 @@ final class EnvLocalDriveStore implements LocalDriveStore {
   Future<List<DriveItemMeta>> readTree(String providerId) async {
     final text = await _readText(_treePath(providerId));
     if (text == null) return const [];
+    // Shape-tolerant decode (gh-2573 review): valid JSON with the wrong
+    // shape — an object instead of a list, entries that are not records,
+    // records with missing/mis-typed fields — throws TypeError, not
+    // FormatException. The doc promise is "the panel must boot", so
+    // malformed entries are dropped (mirroring the outbox index's
+    // null-tolerant decode) and a wrong-shape file reads back as empty.
     try {
-      final decoded = jsonDecode(text) as List<Object?>;
-      return decoded
-          .cast<Map<String, Object?>>()
-          .map(DriveItemMeta.fromJson)
-          .toList(growable: false);
+      final decoded = jsonDecode(text);
+      if (decoded is! List) return const [];
+      final metas = <DriveItemMeta>[];
+      for (final entry in decoded) {
+        if (entry is! Map) continue;
+        try {
+          metas.add(DriveItemMeta.fromJson(entry.cast<String, Object?>()));
+        } on FormatException {
+          continue;
+        } on TypeError {
+          continue;
+        }
+      }
+      return List.unmodifiable(metas);
     } on FormatException {
-      developer.log(
-        'drive store: corrupt tree at ${_treePath(providerId)} — reads '
-        'back as empty',
-        name: 'fa.drive',
+      _log('corrupt tree at ${_treePath(providerId)} — reads back as empty');
+      return const [];
+    } on TypeError {
+      _log(
+        'wrong-shape tree at ${_treePath(providerId)} — reads back as '
+        'empty',
       );
       return const [];
     }
@@ -239,6 +256,11 @@ final class EnvLocalDriveStore implements LocalDriveStore {
       return _recordFromJson(jsonDecode(line));
     } on FormatException {
       _log('outbox index: corrupt line skipped');
+      return null;
+    } on TypeError {
+      // A wrong-typed field (e.g. "baseRevision": 42) throws TypeError,
+      // not FormatException — skip the line like any other corrupt one.
+      _log('outbox index: wrong-shape line skipped');
       return null;
     }
   }

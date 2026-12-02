@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:fa/sandbox/env_factory_io.dart' as app_env;
+import 'package:fa/sandbox/fs_persistence.dart';
 import 'package:fa/sandbox/persistent_web_env.dart';
 import 'package:fa/sandbox/wasm_shell.dart';
 import 'package:fa/services/app_log.dart';
@@ -522,6 +523,154 @@ void main() {
       final dapDir = Directory('${documents.path}/fah_sandbox/.dap');
       expect(dapDir.existsSync(), isTrue);
       expect(excluded, [dapDir.path]);
+    });
+  });
+
+  group('createPlatformEnv process singleton (gh-2573 review: one writer)', () {
+    late Directory appSupport;
+
+    setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      app_env.resetSharedPlatformEnvForTests();
+      appSupport = Directory.systemTemp.createTempSync('fah_shared_env_');
+      PathProviderPlatform.instance = _FakePathProviderPlatform(appSupport);
+    });
+
+    tearDown(() {
+      if (appSupport.existsSync()) appSupport.deleteSync(recursive: true);
+    });
+
+    test(
+      'two calls return the SAME instance — a single envelope writer',
+      () async {
+        final a = await app_env.createPlatformEnv();
+        final b = await app_env.createPlatformEnv();
+        expect(
+          identical(a, b),
+          isTrue,
+          reason:
+              'every live PersistentWebExecutionEnv instance persists its own '
+              'tree over the same snapshot records (envelope + session '
+              'records) — a second instance stomps the first one\'s '
+              'post-restore writes: drive planes, agent files, chat sessions. '
+              'The factory must hand out the process env, not a fresh one.',
+        );
+      },
+    );
+
+    test('explicit parameters still build an isolated instance', () async {
+      final shared = await app_env.createPlatformEnv();
+      final isolated = await app_env.createPlatformEnv(
+        snapshotStore: InMemoryFsSnapshotStore(),
+      );
+      expect(
+        identical(shared, isolated),
+        isFalse,
+        reason:
+            'a caller that passes its own snapshot store wants a '
+            'caller-managed env, not the shared singleton',
+      );
+    });
+
+    test('two live instances over one snapshot store stomp each other — '
+        'the documented failure the singleton prevents', () async {
+      // Characterization of the substrate's multi-writer hazard: two
+      // PersistentWebExecutionEnv instances over ONE store each persist
+      // their OWN tree — the instance that flushes last erases the other
+      // side's post-restore, non-session writes. This is why the factory
+      // shares one env; if you came here to make two instances safe,
+      // don't — keep the singleton.
+      final store = InMemoryFsSnapshotStore();
+
+      // The drive side boots and stages upload bytes.
+      final driveEnv = await PersistentWebExecutionEnv.restore(
+        MemoryExecutionEnv(cwd: '/'),
+        store,
+        persistDelay: const Duration(milliseconds: 5),
+      );
+      final driveStore = EnvLocalDriveStore(env: driveEnv);
+      await driveStore.appendOutbox(
+        const DriveOutboxRecord(
+          operationId: 'op-1',
+          kind: DriveOutboxKind.upload,
+          path: '/notes.md',
+          baseRevision: 'r1',
+        ),
+      );
+      await driveEnv.flush();
+
+      // The agent side boots (restores the drive envelope) and writes a
+      // work file + a newer session transcript.
+      final agentEnv = await PersistentWebExecutionEnv.restore(
+        MemoryExecutionEnv(cwd: '/'),
+        store,
+        persistDelay: const Duration(milliseconds: 5),
+      );
+      await agentEnv.writeFile('/work/output.txt', 'agent work');
+      await agentEnv.writeFile('/sessions/c1.jsonl', 'v2 transcript');
+      await agentEnv.flush();
+
+      // The drive side queues MORE bytes (the normal interleaving) and
+      // saves its own full tree — the agent's /work file was never in it.
+      await driveStore.appendOutbox(
+        const DriveOutboxRecord(
+          operationId: 'op-2',
+          kind: DriveOutboxKind.upload,
+          path: '/second.txt',
+          baseRevision: 'r2',
+        ),
+      );
+      await driveEnv.flush();
+
+      // Reload: the drive planes survive (the last flush was the drive
+      // side's), but the agent's non-session work file is GONE — the
+      // exact data loss the single-writer factory prevents.
+      final reloaded = await PersistentWebExecutionEnv.restore(
+        MemoryExecutionEnv(cwd: '/'),
+        store,
+        persistDelay: const Duration(milliseconds: 5),
+      );
+      final reloadedStore = EnvLocalDriveStore(env: reloaded);
+      final ops = await reloadedStore.readOutbox();
+      expect(
+        ops.map((r) => r.operationId),
+        containsAll(['op-1', 'op-2']),
+        reason: 'the drive side staged both ops',
+      );
+      final work = await reloaded.readTextFile('/work/output.txt');
+      expect(
+        work.isErr,
+        isTrue,
+        reason:
+            'two live instances stomp: the drive env\'s full-tree '
+            'save erased the agent\'s post-restore file (the singleton '
+            'factory prevents this in the shipped app)',
+      );
+    });
+
+    test('the shipped composition: drive planes and agent writes through '
+        'the ONE shared env both survive a reload', () async {
+      final env = await app_env.createPlatformEnv();
+      final store = EnvLocalDriveStore(env: env);
+      await store.replaceTree('prov', const []);
+      await store.appendOutbox(
+        const DriveOutboxRecord(
+          operationId: 'op-1',
+          kind: DriveOutboxKind.upload,
+          path: '/notes.md',
+          baseRevision: 'r1',
+        ),
+      );
+      (await env.writeFile('/work/agent.txt', 'kept')).getOrThrow();
+
+      // Reload over the same persistence home: a fresh env sees both.
+      final freshEnv = LocalExecutionEnv(cwd: appSupport.path);
+      final reloaded = EnvLocalDriveStore(env: freshEnv);
+      expect((await reloaded.readOutbox()).single.path, '/notes.md');
+      expect(
+        (await freshEnv.readTextFile('/work/agent.txt')).getOrThrow(),
+        'kept',
+      );
     });
   });
 }
