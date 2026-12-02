@@ -638,11 +638,7 @@ final class ConfigService {
         for (final (scope, path, text) in [
           (ProviderQueueScope.project, projectConfigPath, projectText),
           if (globalText != null)
-            (
-              ProviderQueueScope.user,
-              globalConfigPath ?? '',
-              globalText,
-            ),
+            (ProviderQueueScope.user, globalConfigPath ?? '', globalText),
         ])
           ?_queueScopeFromFile(scope, path, text),
       ],
@@ -691,7 +687,8 @@ final class ConfigService {
   /// next one.
   bool _entryServes(ProviderQueueEntry entry) {
     final env = environment ?? const <String, String>{};
-    final keyEnv = entry.apiKeyEnv ??
+    final keyEnv =
+        entry.apiKeyEnv ??
         (entry.providerType == 'chatgpt-codex'
             ? chatGptOAuthCredentialsEnvName
             : null);

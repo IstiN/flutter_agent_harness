@@ -4,6 +4,7 @@
 /// honest against `cli_config.dart` (which the pure core cannot import).
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_agent_harness/src/cli/cli_config.dart';
@@ -1691,6 +1692,46 @@ void main() {
       );
     });
 
+    test('an FA_PROVIDERS_QUEUE env queue names its scope and the active '
+        'entry block (the env branch of the shared scope chain)', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: {
+          'FA_PROVIDERS_QUEUE': jsonEncode([
+            {
+              'provider_type': 'zai',
+              'provider_config': {
+                'model': 'glm-5.3-flash',
+                'apiKeyEnv': 'ZAI_KEY',
+                'compaction': {'softRatio': 0.4},
+              },
+            },
+          ]),
+          'ZAI_KEY': 'key-one',
+        },
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.scope, 'queue');
+      expect(result.display, '0.4');
+      expect(result.file, 'FA_PROVIDERS_QUEUE env');
+    });
+
+    test(
+      'a malformed FA_PROVIDERS_QUEUE fails get the way it fails boot',
+      () async {
+        final envService = ConfigService(
+          env: env,
+          homeDir: '/home',
+          environment: const {'FA_PROVIDERS_QUEUE': '[{not json'},
+        );
+        await expectLater(
+          envService.get('compaction.softRatio'),
+          throwsConfigException,
+        );
+      },
+    );
+
     test('the handOver knobs print their resolved numeric defaults '
         '(gh-2582 review r2: stable stdout for value parsers)', () async {
       expect(
@@ -1703,24 +1744,28 @@ void main() {
       );
     });
 
-    test('project/global/file precedence unchanged without env and queue',
-        () async {
-      await env.writeFile(
-        _globalConfig,
-        '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
-      );
-      final result = await service.get('compaction.softRatio');
-      expect(result.scope, 'global');
-      expect(result.display, '0.9');
-    });
+    test(
+      'project/global/file precedence unchanged without env and queue',
+      () async {
+        await env.writeFile(
+          _globalConfig,
+          '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
+        );
+        final result = await service.get('compaction.softRatio');
+        expect(result.scope, 'global');
+        expect(result.display, '0.9');
+      },
+    );
 
-    test('an unset knob reports the default layer with the default text',
-        () async {
-      final result = await service.get('compaction.softRatio');
-      expect(result.found, isTrue);
-      expect(result.scope, 'default');
-      expect(result.display, contains('default'));
-    });
+    test(
+      'an unset knob reports the default layer with the default text',
+      () async {
+        final result = await service.get('compaction.softRatio');
+        expect(result.found, isTrue);
+        expect(result.scope, 'default');
+        expect(result.display, contains('default'));
+      },
+    );
 
     test('the six knobs map to their env vars', () async {
       final envService = ConfigService(
@@ -1731,7 +1776,10 @@ void main() {
           'FA_COMPACTION__HANDOVER__MAX_TOKENS': '4096',
         },
       );
-      expect((await envService.get('compaction.keepRecentTokens')).scope, 'env');
+      expect(
+        (await envService.get('compaction.keepRecentTokens')).scope,
+        'env',
+      );
       expect(
         (await envService.get('compaction.keepRecentTokens')).display,
         '30000',
@@ -1750,7 +1798,9 @@ void main() {
       final report = await envService.check();
       expect(report.ok, isFalse);
       expect(
-        report.errors.any((e) => e.message.contains('FA_COMPACTION__SOFT_RATIO')),
+        report.errors.any(
+          (e) => e.message.contains('FA_COMPACTION__SOFT_RATIO'),
+        ),
         isTrue,
       );
     });

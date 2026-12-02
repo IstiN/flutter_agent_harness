@@ -118,87 +118,95 @@ void main() {
     expect(io.out.toString(), contains('zai'));
   });
 
-  test('get compaction.softRatio names the winning layer (gh-2582 AC3)',
-      () async {
-    final code = await runConfigServiceCommand(
-      const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
-      io: io,
-      env: env,
-      homeDir: '/home',
-      environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
-    );
-    expect(code, 0);
-    final out = io.out.toString();
-    expect(out, contains('0.3'));
-    expect(out, contains('env'));
-    expect(out, contains('FA_COMPACTION__SOFT_RATIO'));
-  });
-
-  test('get compaction.softRatio reports the default layer when silent',
-      () async {
-    final code = await runConfigServiceCommand(
-      const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
-      io: io,
-      env: env,
-      homeDir: '/home',
-    );
-    expect(code, 0);
-    expect(io.out.toString(), contains('default'));
-  });
+  test(
+    'get compaction.softRatio names the winning layer (gh-2582 AC3)',
+    () async {
+      final code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
+      );
+      expect(code, 0);
+      final out = io.out.toString();
+      expect(out, contains('0.3'));
+      expect(out, contains('env'));
+      expect(out, contains('FA_COMPACTION__SOFT_RATIO'));
+    },
+  );
 
   test(
-      'compaction knob get: stdout carries the bare value, stderr the '
-      'source — in EVERY layer (gh-2582 review r2: one machine contract)',
-      () async {
-    // env win
-    var code = await runConfigServiceCommand(
-      const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
-      io: io,
-      env: env,
-      homeDir: '/home',
-      environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
-    );
-    expect(code, 0);
-    expect(io.stdoutBuf.toString(), '0.3\n');
-    expect(
-      io.stderrBuf.toString(),
-      contains('— source: env (FA_COMPACTION__SOFT_RATIO)'),
-    );
-    expect(io.stdoutBuf.toString(), isNot(contains('source')));
+    'get compaction.softRatio reports the default layer when silent',
+    () async {
+      final code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+      );
+      expect(code, 0);
+      expect(io.out.toString(), contains('default'));
+    },
+  );
 
-    // project-file win — the layer names itself on stderr too
-    io.out.clear();
-    io.stdoutBuf.clear();
-    io.stderrBuf.clear();
-    await env.writeFile('/work/.fah/config.yaml', 'compaction:\n  softRatio: 0.8\n');
-    code = await runConfigServiceCommand(
-      const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
-      io: io,
-      env: env,
-      homeDir: '/home',
-    );
-    expect(code, 0);
-    expect(io.stdoutBuf.toString(), '0.8\n');
-    expect(
-      io.stderrBuf.toString(),
-      contains('— source: project (/work/.fah/config.yaml)'),
-    );
+  test(
+    'compaction knob get: stdout carries the bare value, stderr the '
+    'source — in EVERY layer (gh-2582 review r2: one machine contract)',
+    () async {
+      // env win
+      var code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
+      );
+      expect(code, 0);
+      expect(io.stdoutBuf.toString(), '0.3\n');
+      expect(
+        io.stderrBuf.toString(),
+        contains('— source: env (FA_COMPACTION__SOFT_RATIO)'),
+      );
+      expect(io.stdoutBuf.toString(), isNot(contains('source')));
 
-    // default layer — a stable token on stdout, the layer on stderr
-    io.out.clear();
-    io.stdoutBuf.clear();
-    io.stderrBuf.clear();
-    await env.writeFile('/work/.fah/config.yaml', 'provider: zai\n');
-    code = await runConfigServiceCommand(
-      const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
-      io: io,
-      env: env,
-      homeDir: '/home',
-    );
-    expect(code, 0);
-    expect(io.stdoutBuf.toString(), 'default\n');
-    expect(io.stderrBuf.toString(), contains('— source: default'));
-  });
+      // project-file win — the layer names itself on stderr too
+      io.out.clear();
+      io.stdoutBuf.clear();
+      io.stderrBuf.clear();
+      await env.writeFile(
+        '/work/.fah/config.yaml',
+        'compaction:\n  softRatio: 0.8\n',
+      );
+      code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+      );
+      expect(code, 0);
+      expect(io.stdoutBuf.toString(), '0.8\n');
+      expect(
+        io.stderrBuf.toString(),
+        contains('— source: project (/work/.fah/config.yaml)'),
+      );
+
+      // default layer — a stable token on stdout, the layer on stderr
+      io.out.clear();
+      io.stdoutBuf.clear();
+      io.stderrBuf.clear();
+      await env.writeFile('/work/.fah/config.yaml', 'provider: zai\n');
+      code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+      );
+      expect(code, 0);
+      expect(io.stdoutBuf.toString(), 'default\n');
+      expect(io.stderrBuf.toString(), contains('— source: default'));
+    },
+  );
 
   test('non-compaction keys keep the single-line bare output', () async {
     await env.writeFile('/home/.fah/config.yaml', 'provider: zai\n');
