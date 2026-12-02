@@ -21,7 +21,59 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
   bool offline = false;
   bool authExpired = false;
   bool graceReadonly = false;
+
+  /// When true, reads (list/changes/quota/download) ALSO throw the grace
+  /// error — models backends that gate the whole API during grace.
+  bool graceReadonlyBlocksReads = false;
   int limit;
+
+  /// Delta-sync simulation: when true the fake declares supportsChanges
+  /// and answers changes(cursor) from the in-memory tree.
+  bool deltaSync = false;
+
+  /// When set, the NEXT changes(cursor) throws DriveStaleCursorError once
+  /// (server cursor retention trim) and the flag resets.
+  bool armStaleCursor = false;
+
+  /// When > 0, list() honors the paging contract (limit/offset/hasMore)
+  /// with this page size — exercises the engine's pagination loop.
+  int? pagingPageSize;
+
+  /// When set, the NEXT upload commit throws an UNTYPED (non-DriveProvider)
+  /// exception — models the poison-pill path the outbox FIFO must survive.
+  bool armUntypedCommitThrow = false;
+  int untypedCommitThrows = 0;
+
+  /// When set, the NEXT list() throws DriveInvalidResponseError (malformed
+  /// payload) once — models a broken backend payload on refresh.
+  bool armInvalidListResponse = false;
+
+  int _changesGeneration = 0;
+
+  @override
+  DriveProviderCapabilities get capabilities => DriveProviderCapabilities(
+    supportsChanges: deltaSync,
+    supportsVersions: true,
+    supportsRename: true,
+  );
+
+  @override
+  Future<DriveChangeBatch> changes(String cursor) async {
+    _guard(true);
+    if (armStaleCursor) {
+      armStaleCursor = false;
+      throw const DriveStaleCursorError();
+    }
+    _changesGeneration += 1;
+    return DriveChangeBatch(
+      entries: [
+        for (final file in _files.values)
+          DriveChangeEntry(op: DriveChangeOp.upsert, header: file.meta()),
+      ],
+      nextCursor: 'gen-$_changesGeneration',
+      hasMore: false,
+    );
+  }
 
   final Map<String, _FakeFile> _files = {};
   final Set<String> _committedOps = {};
@@ -41,7 +93,8 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
 
   Iterable<String> get paths => _files.keys;
 
-  bool hasOperationId(String operationId) => _committedOps.contains(operationId);
+  bool hasOperationId(String operationId) =>
+      _committedOps.contains(operationId);
 
   Uint8List bytesOf(String path) => _files[path]!.bytes;
 
@@ -53,10 +106,23 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
     int offset = 0,
   }) async {
     _guard(true);
+    if (armInvalidListResponse) {
+      armInvalidListResponse = false;
+      throw const DriveInvalidResponseError('items is not a list');
+    }
     final items = [
       for (final file in _files.values)
         if (recursive || _isDirectChild(folderPath, file.path)) file.meta(),
     ];
+    final pageSize = pagingPageSize;
+    if (pageSize != null) {
+      final page = items.skip(offset).take(pageSize).toList(growable: false);
+      return DriveListResult(
+        items: page,
+        hasMore: offset + page.length < items.length,
+        total: items.length,
+      );
+    }
     return DriveListResult(
       items: items.skip(offset).toList(),
       hasMore: false,
@@ -75,8 +141,7 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
     _guard(false);
     final existing = _files[intent.path];
     if (intent.baseRevision != null) {
-      if (existing == null ||
-          existing.revision != intent.baseRevision) {
+      if (existing == null || existing.revision != intent.baseRevision) {
         throw DriveConflictError(existing?.revision ?? '');
       }
     }
@@ -166,6 +231,9 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
     if (authExpired) throw const DriveUnauthenticatedError();
     if (offline) throw const DriveTransientError(null, 'offline');
     if (!read && graceReadonly) throw const DriveGraceReadonlyError();
+    if (read && graceReadonly && graceReadonlyBlocksReads) {
+      throw const DriveGraceReadonlyError();
+    }
   }
 
   DriveItemMeta _commit(DriveUploadIntent intent, Uint8List bytes) {
@@ -230,6 +298,13 @@ final class _FakeUploadHandle implements DriveUploadHandle {
     if (sha256.convert(bytes).toString() != _intent.sha256) {
       throw const DriveInvalidResponseError('sha mismatch');
     }
+    if (_provider.armUntypedCommitThrow) {
+      _provider.armUntypedCommitThrow = false;
+      _provider.untypedCommitThrows += 1;
+      // Deliberately NOT a DriveProviderError: the poison-pill shape the
+      // flush loop must survive without wedging the FIFO.
+      throw FormatException('commit returned garbage');
+    }
     return _provider._commit(_intent, bytes);
   }
 
@@ -238,11 +313,7 @@ final class _FakeUploadHandle implements DriveUploadHandle {
 }
 
 final class _FakeFile {
-  _FakeFile({
-    required this.id,
-    required this.path,
-    required this.bytes,
-  });
+  _FakeFile({required this.id, required this.path, required this.bytes});
 
   final String id;
   String path;
@@ -263,5 +334,4 @@ final class _FakeFile {
 }
 
 /// Helper for tests building staged content.
-Uint8List fakeDriveBytes(String text) =>
-    Uint8List.fromList(utf8.encode(text));
+Uint8List fakeDriveBytes(String text) => Uint8List.fromList(utf8.encode(text));

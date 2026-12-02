@@ -326,6 +326,19 @@
       "remoteRevision": {}
     }
   },
+  "driveConflictDeleteBanner": "Delete conflicts with server revision {remoteRevision} — keep local drops the delete.",
+  "@driveConflictDeleteBanner": {
+    "placeholders": {
+      "remoteRevision": {}
+    }
+  },
+  "driveGraceReadonlyBanner": "Billing grace period — Drive is read-only; uploads pause until the plan is restored.",
+  "driveSyncErrorBanner": "Drive sync problem: {error}",
+  "@driveSyncErrorBanner": {
+    "placeholders": {
+      "error": {}
+    }
+  },
   "driveFolderLabel": "Folder",
   "driveDownloadSaved": "{name} saved.",
   "@driveDownloadSaved": {

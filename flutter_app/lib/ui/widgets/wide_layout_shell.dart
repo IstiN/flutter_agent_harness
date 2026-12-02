@@ -117,6 +117,7 @@ class WideLayoutShell extends StatefulWidget {
   final LastConnectionStore? lastConnectionStore;
   final SessionNamesStore? sessionNamesStore;
   final LauncherLayoutStore? layoutStore;
+
   /// Internal: shared across the wide_layout_shell facade files.
   final AppsStore? appsStore;
   final UploadPicker? uploadPicker;
@@ -330,6 +331,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     with TickerProviderStateMixin {
   /// Internal: shared across the wide_layout_shell facade files.
   static const collapsedSidebarWidth = 96.0;
+
   /// Internal: shared across the wide_layout_shell facade files.
   static const sidebarCollapseDuration = Duration(milliseconds: 200);
 
@@ -364,8 +366,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// (the [FaChatHost] `onFilesPanelChanged` hook). See
   /// [_onChatFilesPanelChanged].
   bool chatFilesPanelActive = false;
+
   /// Internal: shared across the wide_layout_shell facade files.
   WideShellSection section = WideShellSection.chats;
+
   /// Internal: shared across the wide_layout_shell facade files.
   SettingsCategory settingsCategory = SettingsCategory.providersModels;
 
@@ -386,16 +390,21 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// (the wide shell's boot path doesn't) — powers custom titles + rename.
   SessionNamesStore? namesStore;
   SessionNamesStore? _listenedNamesStore;
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final ChatListController chatController;
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final ActivityController activityController;
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final AppLauncherController appLauncherController;
   final TextEditingController activitySearchController =
       TextEditingController();
+
   /// Internal: shared across the wide_layout_shell facade files.
   late final AppsStore appsStore;
+
   /// Internal: shared across the wide_layout_shell facade files.
   MessengerAppPresentation? appPresentation;
 
@@ -435,11 +444,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Internal: shared across the wide_layout_shell facade files.
   ChatListEntry? activeNetworkEntry;
   late bool _networkInboxEnabled;
+
   /// Internal: shared across the wide_layout_shell facade files.
   bool narrowChatRouteVisible = false;
+
   /// Internal: shared across the wide_layout_shell facade files.
   Route<void>? narrowChatRoute;
   bool? _wasNarrow;
+
   /// Internal: shared across the wide_layout_shell facade files.
   bool narrowActivityDetailVisible = false;
 
@@ -510,6 +522,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Lazily built resolver for folders' well-known icon files (cached
   /// per folder in memory).
   FolderIconResolver? _folderIconResolver;
+
   /// Internal: shared across the wide_layout_shell facade files.
   FolderIconResolver get folderIcons =>
       _folderIconResolver ??= FolderIconResolver(widget.manager.env);
@@ -1058,9 +1071,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void openActivitySession(String sessionId) {
     setState(() => section = WideShellSection.chats);
     unawaited(
-      isNarrow
-          ? openNarrowLiveSession(sessionId)
-          : openLiveSession(sessionId),
+      isNarrow ? openNarrowLiveSession(sessionId) : openLiveSession(sessionId),
     );
   }
 
@@ -1457,8 +1468,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
               ? productRailRows(context, product, stock)
               : const <Widget>[],
           destinations: product.hasRail
-              ? _driveRailDestinations(product)
-              : [...stock, ..._driveRailDestinations(product)],
+              ? driveRailDestinations(product)
+              : [...stock, ...driveRailDestinations(product)],
           settingsLabel: context.l10n.settingsTitle,
           settingsSelected: section == WideShellSection.settings,
           onSettingsTap: () => unawaited(openSettings()),
@@ -1862,7 +1873,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
 /// live TextField/inherited dependents using a disposed controller.
 final class SessionInfoDialogControllerScope extends StatefulWidget {
   /// Internal: shared across the wide_layout_shell facade files.
-  const SessionInfoDialogControllerScope({super.key,
+  const SessionInfoDialogControllerScope({
+    super.key,
     required this.initialText,
     required this.builder,
   });

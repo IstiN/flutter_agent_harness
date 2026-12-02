@@ -305,6 +305,19 @@
       "remoteRevision": {}
     }
   },
+  "driveConflictDeleteBanner": "Удаление конфликтует с версией сервера {remoteRevision} — «Оставить локально» отменит удаление.",
+  "@driveConflictDeleteBanner": {
+    "placeholders": {
+      "remoteRevision": {}
+    }
+  },
+  "driveGraceReadonlyBanner": "Грейс-период тарифа — Диск только для чтения; загрузки приостановлены до восстановления плана.",
+  "driveSyncErrorBanner": "Проблема синхронизации Диска: {error}",
+  "@driveSyncErrorBanner": {
+    "placeholders": {
+      "error": {}
+    }
+  },
   "driveFolderLabel": "Папка",
   "driveDownloadSaved": "{name} сохранён.",
   "@driveDownloadSaved": {

@@ -94,12 +94,11 @@ final class FixtureHttpDriveConfig {
 ///   transient.
 final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   HttpRemoteDriveProvider({
-    required FixtureHttpDriveConfig config,
+    required this._config,
     required this._client,
-    ConnectionCredentials tokenProvider = _noCredentials,
+    this._tokenProvider = _noCredentials,
     this.providerId = 'http-fixture',
-  }) : _config = config,
-       _tokenProvider = tokenProvider;
+  });
 
   static Future<String?> _noCredentials() async => null;
 
@@ -111,12 +110,11 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   final String providerId;
 
   @override
-  DriveProviderCapabilities get capabilities =>
-      const DriveProviderCapabilities(
-        supportsChanges: false,
-        supportsVersions: true,
-        supportsRename: true,
-      );
+  DriveProviderCapabilities get capabilities => const DriveProviderCapabilities(
+    supportsChanges: false,
+    supportsVersions: true,
+    supportsRename: true,
+  );
 
   /// The scripted backend has no delta endpoint — the engine's
   /// `supportsChanges: false` branch (paginated full re-list) is the only
@@ -160,7 +158,9 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   @override
   Future<DriveItemMeta> meta(String id) async {
     _requireId(id);
-    final response = await _get(_url(_config.paths['meta']!, segments: {'id': id}));
+    final response = await _get(
+      _url(_config.paths['meta']!, segments: {'id': id}),
+    );
     return _parseItem(_decodeJsonObject(response), context: 'meta');
   }
 
@@ -285,7 +285,10 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   Future<void> delete(String id, {String? baseRevision}) async {
     _requireId(id);
     final request =
-        http.Request('DELETE', _url(_config.paths['delete']!, segments: {'id': id}))
+        http.Request(
+            'DELETE',
+            _url(_config.paths['delete']!, segments: {'id': id}),
+          )
           ..headers['content-type'] = 'application/json'
           ..bodyBytes = utf8.encode(
             jsonEncode({'baseRevision': ?baseRevision}),
@@ -295,8 +298,8 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
 
   // ── plumbing ──
 
-  /// Resolved field-name lookup: profile override, else the harness default.
-  String _f(String logicalName) => _config.fieldNames[logicalName];
+  /// Resolved field-name lookup: override, else the harness default.
+  String _f(String logicalName) => _config[logicalName];
 
   String? _stringOr(Map<Object?, Object?> map, String logicalName) {
     final value = map[_f(logicalName)];

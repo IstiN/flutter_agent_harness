@@ -1598,6 +1598,24 @@ abstract class AppLocalizations {
   /// **'Both versions kept — local {localSize}, server revision {remoteRevision}.'**
   String driveConflictBanner(Object localSize, Object remoteRevision);
 
+  /// No description provided for @driveConflictDeleteBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete conflicts with server revision {remoteRevision} — keep local drops the delete.'**
+  String driveConflictDeleteBanner(Object remoteRevision);
+
+  /// No description provided for @driveGraceReadonlyBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Billing grace period — Drive is read-only; uploads pause until the plan is restored.'**
+  String get driveGraceReadonlyBanner;
+
+  /// No description provided for @driveSyncErrorBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive sync problem: {error}'**
+  String driveSyncErrorBanner(Object error);
+
   /// No description provided for @driveFolderLabel.
   ///
   /// In en, this message translates to:

@@ -2,18 +2,42 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'wide_layout_shell.dart';
+// Library split out of wide_layout_shell.dart (partless transition,
+// gh #2546): the drive UI slot (gh-2573) — everything the shell mounts
+// when the product profile enables the drive feature. Stock Fa (no
+// `drive:` block, no `drive` flag) never reaches any of it — zero drive
+// UI, zero network calls (AC6). Members crossing the facade boundary
+// (driveRailDestinations / buildDriveArea / buildDriveSidebarBody) are
+// promoted; the rest stay library-private.
 
-/// The drive UI slot (gh-2573): everything the shell mounts when the
-/// product profile enables the drive feature. Stock Fa (no `drive:` block,
-/// no `drive` flag) never reaches any of it — zero drive UI, zero network
-/// calls (AC6).
-extension _WideLayoutShellDrive on _WideLayoutShellState {
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/drive/drive_panel_controller.dart';
+import 'package:fa/services/drive/drive_provider_factory.dart';
+import 'package:fa/services/drive/drive_file_saver.dart';
+import 'package:fa/services/upload_picker_stub.dart'
+    if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
+    if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
+import 'package:fa/ui/widgets/drive_panel.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'product_brand.dart';
+
+import 'messenger_nav_rail.dart';
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_settings.dart';
+
+/// Internal: shared across the wide_layout_shell facade files.
+extension WideLayoutShellDrive on WideLayoutShellState {
   /// The wide-rail Drive destination — appended only when the product
   /// enables the feature (hidden entirely otherwise). The narrow dock is
   /// untouched: the slot is a wide-surface rail row, exactly like the
   /// gh-2567 product rail slots.
-  List<MessengerRailDestination> _driveRailDestinations(
+  List<MessengerRailDestination> driveRailDestinations(
     FaProductConfig product,
   ) {
     if (!product.driveEnabled) return const [];
@@ -22,28 +46,31 @@ extension _WideLayoutShellDrive on _WideLayoutShellState {
         rowKey: const ValueKey('messengerPrimaryNav-drive'),
         icon: Icons.folder_shared_outlined,
         label: context.l10n.drivePanelTitle,
-        selected: _section == _WideShellSection.drive,
-        onTap: (_) => _selectSection(_WideShellSection.drive),
+        selected: section == WideShellSection.drive,
+        onTap: (_) => selectSection(WideShellSection.drive),
       ),
     ];
   }
 
   /// Lazy controller construction from the product scope. Returns null for
-  /// products without a usable drive config — the callers hide the slot.
-  DrivePanelController? _ensureDriveController() {
-    if (_driveController != null) return _driveController;
+  /// products whose drive provider extension is not registered — the
+  /// callers hide the slot (BR1/BR2, with the reason logged by the
+  /// factory).
+  DrivePanelController? ensureDriveController() {
+    final existing = driveController;
+    if (existing != null) return existing;
     final product = ProductConfigScope.of(context);
     final controller = createDrivePanelController(
       product,
-      // The app's existing first-party session token (the same one the
-      // platform/chat calls carry — the host-bridge key, memory-only per
-      // issue #2391). Null without a host session → the backend's 401
-      // surfaces as the typed unauthenticated banner, never silent data
-      // loss (AC2).
-      tokenProvider: () async => widget.registry?.keyFor('host'),
+      // The app's network session token (memory-only per the wire
+      // contract, E7): the same first-party session the platform/member
+      // calls authenticate with. Null while signed out → the provider's
+      // 401 surfaces as the typed unauthenticated banner, never silent
+      // data loss (AC2).
+      credentials: () async => widget.networkSessions?.sessionToken,
     );
     if (controller == null) return null;
-    _driveController = controller;
+    driveController = controller;
     unawaited(controller.refresh());
     return controller;
   }
@@ -51,24 +78,24 @@ extension _WideLayoutShellDrive on _WideLayoutShellState {
   /// The center surface for the Drive section (the file list + quota +
   /// banners). A disabled product never renders it: the rail row that
   /// selects the section does not exist.
-  Widget _buildDriveArea() {
-    final controller = _ensureDriveController();
+  Widget buildDriveArea() {
+    final controller = ensureDriveController();
     if (controller == null) return const SizedBox.shrink();
     return DrivePanel(
       key: const ValueKey('drivePanel'),
       controller: controller,
       topPadding: 12,
-      onUpload: () => unawaited(_pickDriveUpload()),
+      onUpload: () => unawaited(pickDriveUpload()),
       onDownloaded: (name, bytes) =>
-          _saveDriveDownload(name, bytes).then((_) => true),
-      onSignIn: () => unawaited(_openSettings()),
+          saveDriveDownload(name, bytes).then((_) => true),
+      onSignIn: () => unawaited(openSettings()),
     );
   }
 
   /// The sidebar body for the Drive section: quota summary + the sync-state
   /// legend (truthful chips only — never "saved to cloud" before commit).
-  Widget _buildDriveSidebarBody(double topPadding) {
-    final controller = _ensureDriveController();
+  Widget buildDriveSidebarBody(double topPadding) {
+    final controller = ensureDriveController();
     if (controller == null) return const SizedBox.shrink();
     final colors = FahColors.of(context);
     return ListView(
@@ -78,8 +105,8 @@ extension _WideLayoutShellDrive on _WideLayoutShellState {
         if (controller.quota != null)
           Text(
             context.l10n.driveQuotaLabel(
-              _driveFormatSize(controller.quota!.used),
-              _driveFormatSize(controller.quota!.limit),
+              driveFormatSize(controller.quota!.used),
+              driveFormatSize(controller.quota!.limit),
             ),
             style: TextStyle(color: colors.dim, fontSize: 11.5),
           ),
@@ -109,8 +136,8 @@ extension _WideLayoutShellDrive on _WideLayoutShellState {
   }
 
   /// System file picker → local-first staging into the controller outbox.
-  Future<void> _pickDriveUpload() async {
-    final controller = _ensureDriveController();
+  Future<void> pickDriveUpload() async {
+    final controller = ensureDriveController();
     if (controller == null) return;
     final picker = widget.uploadPicker ?? createUploadPicker();
     if (picker == null) return;
@@ -132,7 +159,7 @@ extension _WideLayoutShellDrive on _WideLayoutShellState {
 
   /// Persist downloaded bytes (native save dialog / browser download) and
   /// confirm truthfully — the snack only reports what already happened.
-  Future<void> _saveDriveDownload(String name, Uint8List bytes) async {
+  Future<void> saveDriveDownload(String name, Uint8List bytes) async {
     final saved = await saveDriveFile(name, bytes);
     if (!mounted) return;
     if (saved) {
@@ -141,7 +168,8 @@ extension _WideLayoutShellDrive on _WideLayoutShellState {
   }
 }
 
-String _driveFormatSize(int bytes) {
+/// Internal: shared across the wide_layout_shell facade files.
+String driveFormatSize(int bytes) {
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
   return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';

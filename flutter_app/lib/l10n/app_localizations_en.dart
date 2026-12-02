@@ -845,6 +845,20 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String driveConflictDeleteBanner(Object remoteRevision) {
+    return 'Delete conflicts with server revision $remoteRevision — keep local drops the delete.';
+  }
+
+  @override
+  String get driveGraceReadonlyBanner =>
+      'Billing grace period — Drive is read-only; uploads pause until the plan is restored.';
+
+  @override
+  String driveSyncErrorBanner(Object error) {
+    return 'Drive sync problem: $error';
+  }
+
+  @override
   String get driveFolderLabel => 'Folder';
 
   @override

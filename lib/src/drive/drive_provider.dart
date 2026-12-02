@@ -87,7 +87,7 @@ final class DriveChangeEntry {
 
   /// The current item header. For [DriveChangeOp.delete] only `id` and
   /// `path` are meaningful; other fields may be defaults.
-  final DriveItemMeta meta;
+  final DriveItemMeta header;
 }
 
 /// The delta-sync operation kind.
@@ -396,6 +396,14 @@ abstract final class DrivePaths {
 
   /// Validates an absolute POSIX drive path.
   static void validate(String path) {
+    _validateShape(path);
+    _validateSegments(path);
+  }
+
+  /// Whole-path checks: absolute POSIX, no separators/control characters,
+  /// byte budget, no trailing slash. (Kept small — the CRAP ratchet pins
+  /// every function under the 12.0 line, gh-2573 rework.)
+  static void _validateShape(String path) {
     if (path.isEmpty || !path.startsWith('/')) {
       throw ArgumentError.value(path, 'path', 'must be absolute POSIX');
     }
@@ -408,6 +416,11 @@ abstract final class DrivePaths {
     if (path.length > 1 && path.endsWith('/')) {
       throw ArgumentError.value(path, 'path', 'trailing slash');
     }
+  }
+
+  /// Per-segment checks: depth ceiling, no empty/dotted segments, segment
+  /// byte budget.
+  static void _validateSegments(String path) {
     final segments = path == '/' ? <String>[] : path.substring(1).split('/');
     if (path != '/' && segments.length > maxDepth) {
       throw ArgumentError('path exceeds $maxDepth segments');

@@ -93,11 +93,20 @@ void main() {
     test('the documented example parses through FaDriveConfig.fromJson', () {
       final doc = File('docs/product-cloud.md').readAsStringSync();
       final block = _extractDriveBlock(doc);
-      expect(block, isNotNull, reason: 'docs/product-cloud.md lost its '
-          'drive example — fix the doc or this conformance test');
+      expect(
+        block,
+        isNotNull,
+        reason:
+            'docs/product-cloud.md lost its '
+            'drive example — fix the doc or this conformance test',
+      );
       final warnings = <String>[];
       final config = FaDriveConfig.fromJson(block, onWarning: warnings.add);
-      expect(warnings, isEmpty, reason: 'a documented example must parse clean');
+      expect(
+        warnings,
+        isEmpty,
+        reason: 'a documented example must parse clean',
+      );
       expect(config, isNotNull);
       expect(config!.extensionId, isNotEmpty);
     });
@@ -119,7 +128,12 @@ void main() {
     });
 
     test('flag without drive block keeps the feature hidden', () {
-      expect(_profile({'featureFlags': ['drive']}).driveEnabled, isFalse);
+      expect(
+        _profile({
+          'featureFlags': ['drive'],
+        }).driveEnabled,
+        isFalse,
+      );
     });
 
     test('drive block without flag keeps the feature hidden', () {

@@ -29,6 +29,7 @@ void main() {
         const DriveTooLargeError(1024),
         const DriveTransientError(503),
         const DriveInvalidResponseError('bad payload'),
+        const DriveStaleCursorError(),
       ];
       for (final error in errors) {
         expect(error.message, isNotEmpty);
@@ -47,6 +48,7 @@ void main() {
         DriveTooLargeError() => 'tooLarge',
         DriveTransientError() => 'transient',
         DriveInvalidResponseError() => 'invalid',
+        DriveStaleCursorError() => 'staleCursor',
       };
       expect(kind, 'grace');
     });
@@ -142,6 +144,13 @@ void main() {
 final class _InlineProvider implements RemoteDriveProvider {
   @override
   String get providerId => 'inline';
+
+  @override
+  DriveProviderCapabilities get capabilities =>
+      const DriveProviderCapabilities(supportsChanges: false);
+
+  @override
+  Future<DriveChangeBatch> changes(String cursor) => throw UnimplementedError();
 
   @override
   Future<DriveListResult> list(

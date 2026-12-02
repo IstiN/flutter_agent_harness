@@ -25,6 +25,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_drive.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_navigation.dart';
 import 'wide_layout_shell_chat_area.dart';
@@ -32,7 +33,6 @@ import 'wide_layout_shell_sidebar.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_presentation_surface.dart';
 import 'wide_layout_shell_panels.dart';
-
 
 /// Shell chrome and wide-body presentation: scaffold + bottom nav, the
 /// narrow body and its navigation, the animated wide geometry/sidebar/
@@ -319,8 +319,7 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
   ) {
     final sidebarWidthNow =
         sidebarWidth +
-        (WideLayoutShellState.collapsedSidebarWidth - sidebarWidth) *
-            progress;
+        (WideLayoutShellState.collapsedSidebarWidth - sidebarWidth) * progress;
     final contentCollapsed = progress >= .5;
     // The glass card keeps 8pt floating margins on the window edges
     // (top, bottom, right) — the content must live INSIDE them,
@@ -356,8 +355,7 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
     // BOTH sides: 8pt card margin + 8pt gutter put its right edge
     // 16pt inside the sidebar's right edge (owner call: the open
     // panel's toggle must not hug the panel edge).
-    final duoCollapsed =
-        FaDuoControlRail.isActive(context) && sidebarCollapsed;
+    final duoCollapsed = FaDuoControlRail.isActive(context) && sidebarCollapsed;
     final toggleLeft = duoCollapsed
         // glassSidebarPanel excludes the card's 8pt trailing margin;
         // center in that VISIBLE 88pt pane, not the 96pt layout slot.
@@ -590,7 +588,10 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
   /// card's padding band and the gutter; the drag
   /// contract (delta → clamp → persist on settle) is
   /// untouched.
-  Widget _buildWidePaneResizeHandle(double railLeading, double sidebarPaneWidth) {
+  Widget _buildWidePaneResizeHandle(
+    double railLeading,
+    double sidebarPaneWidth,
+  ) {
     return Positioned(
       left: railLeading + sidebarPaneWidth - 16,
       top: 0,
@@ -734,9 +735,7 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
       onQuickApps: () => unawaited(showQuickApps()),
       // A root phone Apps destination has no Back-to-Chats chrome. Desktop
       // docked and Full presentations always expose the same return action.
-      onBack: isNarrow
-          ? null
-          : () => unawaited(backToChatsFromPresentedApp()),
+      onBack: isNarrow ? null : () => unawaited(backToChatsFromPresentedApp()),
     );
   }
 

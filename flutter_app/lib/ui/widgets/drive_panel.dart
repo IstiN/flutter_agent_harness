@@ -102,6 +102,20 @@ final class _DrivePanelView extends StatelessWidget {
             actionLabel: l10n.driveSignInAction,
             onAction: onSignIn,
           ),
+        if (controller.graceReadonly)
+          _DriveBanner(
+            key: const ValueKey('driveGraceBanner'),
+            icon: Icons.hourglass_top_rounded,
+            text: l10n.driveGraceReadonlyBanner,
+            colors: colors,
+          ),
+        if (controller.syncError != null && !controller.offline)
+          _DriveBanner(
+            key: const ValueKey('driveSyncErrorBanner'),
+            icon: Icons.sync_problem_outlined,
+            text: l10n.driveSyncErrorBanner(controller.syncError!),
+            colors: colors,
+          ),
         if (controller.quotaExceeded)
           _DriveBanner(
             key: const ValueKey('driveQuotaBanner'),
@@ -420,10 +434,15 @@ final class _DriveConflictRow extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              l10n.driveConflictBanner(
-                _formatSize(entry.localBytes?.length ?? entry.size),
-                entry.conflictRemoteRevision ?? '',
-              ),
+              entry.localBytes == null
+                  // a conflicted DELETE has no local copy — never imply one
+                  ? l10n.driveConflictDeleteBanner(
+                      entry.conflictRemoteRevision ?? '',
+                    )
+                  : l10n.driveConflictBanner(
+                      _formatSize(entry.localBytes!.length),
+                      entry.conflictRemoteRevision ?? '',
+                    ),
               style: TextStyle(color: colors.dim, fontSize: 11.5),
             ),
             const SizedBox(height: 10),

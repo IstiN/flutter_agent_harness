@@ -58,7 +58,9 @@ final class DrivePanelEntry {
   /// The revision the local content corresponds to (last synced base).
   final String? baseRevision;
 
-  /// Local bytes awaiting commit (unsynced/conflict local copy).
+  /// Local bytes awaiting commit (unsynced/conflict local copy). Null on a
+  /// delete conflict — nothing was staged (the row was synced); the row is
+  /// resolvable via the remote copy (keep = drop the delete).
   final Uint8List? localBytes;
 
   /// The server's current revision in a conflict (the OTHER version).
@@ -89,55 +91,79 @@ final class DrivePanelEntry {
   );
 }
 
-/// One queued outbox operation. [operationId] is stable across replays —
-/// the backend deduplicates it, so a flaky transport never duplicates
-/// bytes (AC3).
-@immutable
-final class DriveOutboxOp {
-  const DriveOutboxOp({
-    required this.operationId,
-    required this.kind,
-    required this.path,
-    this.bytes,
-    this.baseRevision,
-  });
-
-  final String operationId;
-  final DriveOutboxKind kind;
-  final String path;
-  final Uint8List? bytes;
-  final String? baseRevision;
-}
-
-enum DriveOutboxKind { upload, delete }
-
-/// Local-first controller behind the drive panel UI slot (gh-2573).
+/// Local-first controller behind the drive panel UI slot (gh-2573 v4).
 ///
-/// Writes land in the local cache (this controller's entries) + a FIFO
-/// outbox first, then replay through the provider when online — offline
-/// work survives reconnects in order, duplicate replays deduplicate by
-/// operation id, conflicts keep both versions. Sync states are truthful:
-/// `synced` only after the server committed.
+/// Three planes, all through the injected [LocalDriveStore] (persistent —
+/// IndexedDB on web, files on desktop; the memory store is the reference):
+///
+/// - **metadata**: the tree is served from the store (instant, offline
+///   browsing), then delta-synced in the background via
+///   `changes(cursor)` when the provider declares `supportsChanges`, else
+///   full re-listed with harness-fixed pagination (no page cap can
+///   truncate the tree).
+/// - **content**: bodies are cached under a budget after download; a cache
+///   hit serves offline.
+/// - **writes**: land in the local cache + a persistent FIFO outbox first,
+///   then replay through the provider when online — offline work survives
+///   restarts in order, duplicate replays deduplicate by operation id,
+///   conflicts keep both versions.
+///
+/// Sync states are truthful: `synced` only after the server committed;
+/// every typed provider error maps to a visible state (offline,
+/// unauthenticated, grace-readonly, sync-error banner) — none escapes as
+/// an unhandled exception, and the outbox FIFO can never wedge on a
+/// poison op.
 final class DrivePanelController extends ChangeNotifier {
-  DrivePanelController({required this._provider});
+  DrivePanelController({
+    required RemoteDriveProvider provider,
+    LocalDriveStore? store,
+    int? cacheBudgetBytes,
+  }) : _provider = provider,
+       _store = store ?? MemoryLocalDriveStore() {
+    _cache = DriveContentCache(
+      store: _store,
+      budgetBytes: cacheBudgetBytes ?? FaDriveConfig.defaultCacheBudgetBytes,
+    );
+    _ready = _bootstrap();
+  }
 
-  RemoteDriveProvider get provider => _provider;
+  /// One [LocalDriveStore] shared by the metadata/content/outbox/cursor
+  /// planes; defaults to the in-memory reference implementation.
   final RemoteDriveProvider _provider;
+  final LocalDriveStore _store;
+  late final DriveContentCache _cache;
+
+  /// Completes when the persistent planes (tree, outbox, cursor) are
+  /// loaded; every sync awaits it so a restart starts consistent.
+  Future<void> get ready => _ready;
+  late Future<void> _ready;
 
   final List<DrivePanelEntry> _entries = [];
-  final List<DriveOutboxOp> _outbox = [];
+  final List<DriveOutboxRecord> _outbox = [];
+  String? _cursor;
   DriveQuota? _quota;
   bool _loading = false;
   bool _offline = false;
   bool _unauthenticated = false;
+  bool _graceReadonly = false;
   bool _quotaExceeded = false;
+  String? _syncError;
   bool _flushing = false;
   bool _disposed = false;
+
+  /// Full re-list page size (harness-fixed pagination; the engine pages
+  /// until `hasMore` is false — nothing truncates the tree at a cap).
+  static const _pageSize = 200;
+
+  RemoteDriveProvider get provider => _provider;
+  LocalDriveStore get store => _store;
 
   /// Server-reported quota; null until the first successful fetch.
   DriveQuota? get quota => _quota;
 
   /// True after a quotaExceeded surfaced (quota bar + 402-style state).
+  /// Cleared by any healthy `quota()` read or a committed upload — the
+  /// banner is a state, not a life sentence (AC5).
   bool get quotaExceeded => _quotaExceeded;
 
   /// True after the backend was unreachable (offline-state UI + retry).
@@ -146,6 +172,15 @@ final class DrivePanelController extends ChangeNotifier {
   /// True after the session token expired (re-login prompt; local data
   /// untouched).
   bool get unauthenticated => _unauthenticated;
+
+  /// True while the provider is in billing grace: reads work, writes are
+  /// rejected server-side. Surfaced as a visible plan-state banner — the
+  /// exception never escapes (AC9 truthful UI).
+  bool get graceReadonly => _graceReadonly;
+
+  /// The last non-transient sync problem surfaced as a banner (malformed
+  /// payload, vanished root…) — null when the last sync was clean.
+  String? get syncError => _syncError;
 
   bool get loading => _loading;
 
@@ -172,57 +207,194 @@ final class DrivePanelController extends ChangeNotifier {
       })
       .toList();
 
-  DriveOutboxOp? peekOutbox() => _outbox.isEmpty ? null : _outbox.first;
+  DriveOutboxRecord? peekOutbox() => _outbox.isEmpty ? null : _outbox.first;
 
-  // ── reads ──
+  // ── persistent-plane bootstrap (instant/offline browsing) ──
+
+  Future<void> _bootstrap() async {
+    if (_disposed) return;
+    _outbox.addAll(await _store.readOutbox());
+    _cursor = await _store.readCursor(_provider.providerId);
+    final tree = await _store.readTree(_provider.providerId);
+    final rows = <String, DrivePanelEntry>{
+      for (final header in tree)
+        header.path: DrivePanelEntry(
+          path: header.path,
+          name: header.name,
+          isFolder: header.isFolder,
+          state: DriveEntrySyncState.synced,
+          id: header.id,
+          size: header.size,
+          baseRevision: header.revision,
+        ),
+    };
+    for (final record in _outbox) {
+      if (record.kind != DriveOutboxKind.upload) continue;
+      rows[record.path] = DrivePanelEntry(
+        path: record.path,
+        name: record.path.substring(record.path.lastIndexOf('/') + 1),
+        isFolder: false,
+        state: DriveEntrySyncState.unsynced,
+        size: record.bytes?.length ?? 0,
+        localBytes: record.bytes,
+        baseRevision: record.baseRevision,
+      );
+    }
+    _entries
+      ..clear()
+      ..addAll(rows.values.toList()..sort(_byPath));
+    _notify();
+  }
+
+  static int _byPath(DrivePanelEntry a, DrivePanelEntry b) =>
+      a.path.compareTo(b.path);
+
+  // ── reads (delta-sync, paginated full re-list) ──
 
   Future<void> refresh() async {
     if (_disposed) return;
+    await _ready;
     _loading = true;
     _notify();
     try {
-      final page = await _provider.list('/', recursive: true, limit: 500);
-      _mergeServerPage(page);
+      if (_provider.capabilities.supportsChanges && _cursor != null) {
+        try {
+          await _deltaSync(_cursor!);
+        } on DriveStaleCursorError {
+          // The provider no longer accepts the cursor: drop it and answer
+          // with a full re-list (never silent change loss).
+          _cursor = null;
+          await _store.clearCursor(_provider.providerId);
+          await _fullSync();
+        }
+      } else {
+        await _fullSync();
+        if (_provider.capabilities.supportsChanges) {
+          await _adoptInitialCursor();
+        }
+      }
       _offline = false;
       _unauthenticated = false;
-      unawaited(_refreshQuota());
+      await _refreshQuota();
     } on DriveTransientError {
       _offline = true;
     } on DriveUnauthenticatedError {
       _unauthenticated = true;
+    } on DriveGraceReadonlyError {
+      _graceReadonly = true;
+    } on DriveProviderError catch (error) {
+      // Invalid payloads, vanished roots… surface as a banner — never an
+      // unhandled async escape from an unawaited refresh (AC9).
+      _syncError = error.message;
     } finally {
       _loading = false;
       _notify();
     }
   }
 
-  Future<void> _refreshQuota() async {
-    try {
-      _quota = await _provider.quota();
-    } on DriveQuotaExceededError catch (error) {
-      _quota = DriveQuota(used: error.used, limit: error.limit);
-      _quotaExceeded = true;
-    } on DriveProviderError {
-      // quota display is best-effort; the panel state stays authoritative
+  /// Delta-sync from [cursor]: applies change batches in order until the
+  /// provider reports no more. Stale cursors surface as
+  /// [DriveStaleCursorError] (the caller full re-lists).
+  Future<void> _deltaSync(String cursor) async {
+    var batch = await _provider.changes(cursor);
+    for (;;) {
+      await _applyChangeBatch(batch);
+      _cursor = batch.nextCursor;
+      if (_cursor != null) {
+        await _store.writeCursor(_provider.providerId, _cursor!);
+      }
+      if (!batch.hasMore || batch.nextCursor == null) break;
+      batch = await _provider.changes(batch.nextCursor!);
+    }
+  }
+
+  /// First delta handshake: `changes('')` adopts the provider's fresh
+  /// cursor after a full re-list.
+  Future<void> _adoptInitialCursor() async {
+    if (_disposed) return;
+    final batch = await _provider.changes('');
+    await _applyChangeBatch(batch);
+    _cursor = batch.nextCursor;
+    if (_cursor != null) {
+      await _store.writeCursor(_provider.providerId, _cursor!);
+    }
+  }
+
+  Future<void> _applyChangeBatch(DriveChangeBatch batch) async {
+    for (final change in batch.entries) {
+      final header = change.header;
+      switch (change.op) {
+        case DriveChangeOp.upsert:
+          await _store.putTreeEntry(_provider.providerId, header);
+          final index = _entries.indexWhere(
+            (entry) => entry.path == header.path,
+          );
+          if (index >= 0 &&
+              (_entries[index].state == DriveEntrySyncState.unsynced ||
+                  _entries[index].state == DriveEntrySyncState.conflict ||
+                  _entries[index].state == DriveEntrySyncState.syncing)) {
+            continue; // local-first rows outrank the server snapshot
+          }
+          _upsertLocal(
+            DrivePanelEntry(
+              path: header.path,
+              name: header.name,
+              isFolder: header.isFolder,
+              state: DriveEntrySyncState.synced,
+              id: header.id,
+              size: header.size,
+              baseRevision: header.revision,
+            ),
+          );
+        case DriveChangeOp.delete:
+          await _store.removeTreeEntry(_provider.providerId, header.path);
+          final index = _entries.indexWhere(
+            (entry) => entry.path == header.path,
+          );
+          if (index >= 0 &&
+              _entries[index].state == DriveEntrySyncState.synced) {
+            _entries.removeAt(index);
+          }
+      }
     }
     _notify();
   }
 
-  void _mergeServerPage(DriveListResult page) {
-    final remoteById = {for (final item in page.items) item.path: item};
+  /// Full re-list with harness-fixed pagination — pages until `hasMore`
+  /// is false, so no page cap can truncate the tree (v4 §Denial/bloat).
+  Future<void> _fullSync() async {
+    final items = <DriveItemMeta>[];
+    var offset = 0;
+    for (;;) {
+      final page = await _provider.list(
+        '/',
+        recursive: true,
+        limit: _pageSize,
+        offset: offset,
+      );
+      items.addAll(page.items);
+      if (!page.hasMore || page.items.isEmpty) break;
+      offset += page.items.length;
+    }
+    _mergeServerItems(items);
+    await _store.replaceTree(_provider.providerId, items);
+  }
+
+  void _mergeServerItems(List<DriveItemMeta> items) {
+    final remoteByPath = {for (final item in items) item.path: item};
     final merged = <DrivePanelEntry>[];
     for (final entry in _entries) {
+      final remote = remoteByPath.remove(entry.path);
       if (entry.state == DriveEntrySyncState.unsynced ||
-          entry.state == DriveEntrySyncState.conflict) {
-        // local-first rows outrank the server listing until resolved
+          entry.state == DriveEntrySyncState.conflict ||
+          entry.state == DriveEntrySyncState.syncing ||
+          entry.state == DriveEntrySyncState.error) {
+        // local-first rows outrank the server listing until resolved; an
+        // error row keeps its truth until the next successful op rewrites it
         merged.add(entry);
         continue;
       }
-      final remote = remoteById.remove(entry.path);
       if (remote == null) {
-        if (entry.state == DriveEntrySyncState.syncing) {
-          merged.add(entry);
-        }
         // vanished remotely and not ours-pending: drop the row
         continue;
       }
@@ -238,7 +410,7 @@ final class DrivePanelController extends ChangeNotifier {
         ),
       );
     }
-    for (final remote in remoteById.values) {
+    for (final remote in remoteByPath.values) {
       merged.add(
         DrivePanelEntry(
           path: remote.path,
@@ -251,15 +423,30 @@ final class DrivePanelController extends ChangeNotifier {
         ),
       );
     }
-    merged.sort((a, b) => a.path.compareTo(b.path));
+    merged.sort(_byPath);
     _entries
       ..clear()
       ..addAll(merged);
   }
 
+  Future<void> _refreshQuota() async {
+    try {
+      _quota = await _provider.quota();
+      // A healthy quota read clears the sticky flag (AC5 truthful states).
+      _quotaExceeded = false;
+    } on DriveQuotaExceededError catch (error) {
+      _quota = DriveQuota(used: error.used, limit: error.limit);
+      _quotaExceeded = true;
+    } on DriveProviderError {
+      // quota display is best-effort; the panel state stays authoritative
+    }
+    _notify();
+  }
+
   // ── local-first writes ──
 
-  /// Stages [bytes] at [path] locally and queues the upload (offline-safe).
+  /// Stages [bytes] at [path] locally and queues the upload (offline-safe,
+  /// persisted through the store outbox — restarts keep the queue).
   /// Returns immediately after the local commit; the server sees it when
   /// the outbox replays.
   void stageUpload(String path, Uint8List bytes) {
@@ -270,6 +457,13 @@ final class DrivePanelController extends ChangeNotifier {
         .where((entry) => entry.path == path)
         .map((entry) => entry.baseRevision)
         .firstOrNull;
+    final record = DriveOutboxRecord(
+      operationId: _nextOperationId(path),
+      kind: DriveOutboxKind.upload,
+      path: path,
+      bytes: bytes,
+      baseRevision: existingBase,
+    );
     _upsertLocal(
       DrivePanelEntry(
         path: path,
@@ -285,15 +479,8 @@ final class DrivePanelController extends ChangeNotifier {
         baseRevision: existingBase,
       ),
     );
-    _outbox.add(
-      DriveOutboxOp(
-        operationId: _nextOperationId(path),
-        kind: DriveOutboxKind.upload,
-        path: path,
-        bytes: bytes,
-        baseRevision: existingBase,
-      ),
-    );
+    _outbox.add(record);
+    _store.appendOutbox(record);
     _notify();
     unawaited(flush());
   }
@@ -301,14 +488,15 @@ final class DrivePanelController extends ChangeNotifier {
   /// Queues a local-first delete of an existing entry.
   void stageDelete(DrivePanelEntry entry) {
     if (entry.id == null) return;
-    _outbox.add(
-      DriveOutboxOp(
-        operationId: _nextOperationId('del-${entry.path}'),
-        kind: DriveOutboxKind.delete,
-        path: entry.path,
-        baseRevision: entry.baseRevision,
-      ),
+    final record = DriveOutboxRecord(
+      operationId: _nextOperationId('del-${entry.path}'),
+      kind: DriveOutboxKind.delete,
+      path: entry.path,
+      fileId: entry.id,
+      baseRevision: entry.baseRevision,
     );
+    _outbox.add(record);
+    _store.appendOutbox(record);
     _notify();
     unawaited(flush());
   }
@@ -330,7 +518,7 @@ final class DrivePanelController extends ChangeNotifier {
     } else {
       _entries[index] = entry;
     }
-    _entries.sort((a, b) => a.path.compareTo(b.path));
+    _entries.sort(_byPath);
   }
 
   @override
@@ -347,6 +535,8 @@ final class DrivePanelController extends ChangeNotifier {
 
   /// Replays the outbox FIFO against the provider. Stops at the first
   /// transient failure (offline) — queued ops stay for the next flush.
+  /// ANY throw (typed or not) pops the op: the FIFO can never wedge on a
+  /// poison op (⚠️ outbox FIFO head-of-line blocking).
   Future<void> flush() async {
     if (_flushing || _disposed) return;
     _flushing = true;
@@ -357,16 +547,16 @@ final class DrivePanelController extends ChangeNotifier {
         _markOp(op, DriveEntrySyncState.syncing);
         try {
           await _applyOp(op);
-          _outbox.removeAt(0);
+          _popOp(op);
         } on DriveTransientError {
           _offline = true;
           _markOp(op, DriveEntrySyncState.unsynced);
           break;
         } on DriveConflictError catch (error) {
-          _outbox.removeAt(0);
+          _popOp(op);
           _markConflict(op, error.currentRevision);
         } on DriveQuotaExceededError catch (error) {
-          _outbox.removeAt(0);
+          _popOp(op);
           _quotaExceeded = true;
           _quota = DriveQuota(used: error.used, limit: error.limit);
           _markOp(op, DriveEntrySyncState.error, errorKind: 'quotaExceeded');
@@ -375,7 +565,13 @@ final class DrivePanelController extends ChangeNotifier {
           _markOp(op, DriveEntrySyncState.unsynced);
           break;
         } on DriveProviderError catch (error) {
-          _outbox.removeAt(0);
+          _popOp(op);
+          _markOp(op, DriveEntrySyncState.error, errorKind: error.message);
+        } on Object catch (error) {
+          // Last-resort guard: an untyped throw (a buggy provider, a raw
+          // decode crash) must never leave the head op wedged in `syncing`
+          // blocking every queued op behind it.
+          _popOp(op);
           _markOp(op, DriveEntrySyncState.error, errorKind: '$error');
         }
         _notify();
@@ -386,7 +582,12 @@ final class DrivePanelController extends ChangeNotifier {
     }
   }
 
-  Future<void> _applyOp(DriveOutboxOp op) async {
+  void _popOp(DriveOutboxRecord op) {
+    _outbox.removeWhere((queued) => queued.operationId == op.operationId);
+    _store.removeOutboxRecord(op.operationId);
+  }
+
+  Future<void> _applyOp(DriveOutboxRecord op) async {
     switch (op.kind) {
       case DriveOutboxKind.upload:
         final bytes = op.bytes!;
@@ -410,15 +611,30 @@ final class DrivePanelController extends ChangeNotifier {
             baseRevision: committed.revision,
           ),
         );
+        await _store.putTreeEntry(_provider.providerId, committed);
+        // A committed write proves the quota state moved (AC5): clear the
+        // sticky banner the moment the replay succeeds.
+        _quotaExceeded = false;
       case DriveOutboxKind.delete:
-        final entry = _entries.firstWhere((entry) => entry.path == op.path);
-        await _provider.delete(entry.id!, baseRevision: op.baseRevision);
+        final fileId = op.fileId ?? _idForPath(op.path);
+        if (fileId == null) {
+          // The row vanished underneath the queued delete: nothing left
+          // to delete here — drop the op (typed skip, never StateError).
+          return;
+        }
+        await _provider.delete(fileId, baseRevision: op.baseRevision);
         _entries.removeWhere((entry) => entry.path == op.path);
+        await _store.removeTreeEntry(_provider.providerId, op.path);
     }
   }
 
+  String? _idForPath(String path) => _entries
+      .where((entry) => entry.path == path)
+      .map((entry) => entry.id)
+      .firstOrNull;
+
   void _markOp(
-    DriveOutboxOp op,
+    DriveOutboxRecord op,
     DriveEntrySyncState state, {
     String? errorKind,
   }) {
@@ -430,9 +646,28 @@ final class DrivePanelController extends ChangeNotifier {
 
   /// Conflict: keep BOTH versions. The row switches to the conflict state
   /// carrying the remote revision; the local bytes stay staged (AC4).
-  void _markConflict(DriveOutboxOp op, String currentRevision) {
+  /// A conflicted DELETE carries no local bytes — the local intent was the
+  /// deletion; keep-local means dropping it (the remote file stays).
+  void _markConflict(DriveOutboxRecord op, String currentRevision) {
     final index = _entries.indexWhere((entry) => entry.path == op.path);
-    if (index < 0) return;
+    if (index < 0) {
+      // The row vanished (concurrent resolution): materialize the
+      // conflict row from the op so BOTH versions stay visible (AC4).
+      _upsertLocal(
+        DrivePanelEntry(
+          path: op.path,
+          name: op.path.substring(op.path.lastIndexOf('/') + 1),
+          isFolder: false,
+          state: DriveEntrySyncState.conflict,
+          id: op.fileId,
+          size: op.bytes?.length ?? 0,
+          baseRevision: op.baseRevision,
+          localBytes: op.bytes,
+          conflictRemoteRevision: currentRevision,
+        ),
+      );
+      return;
+    }
     final entry = _entries[index];
     _entries[index] = DrivePanelEntry(
       path: entry.path,
@@ -440,29 +675,39 @@ final class DrivePanelController extends ChangeNotifier {
       isFolder: entry.isFolder,
       state: DriveEntrySyncState.conflict,
       id: entry.id,
-      size: entry.size,
+      size: entry.localBytes?.length ?? entry.size,
       baseRevision: entry.baseRevision,
       localBytes: entry.localBytes,
       conflictRemoteRevision: currentRevision,
     );
   }
 
-  // ── downloads ──
+  // ── downloads (content plane) ──
 
-  /// Fetches the committed bytes for [entry] through the provider. Typed
-  /// failures surface as the controller's truthful states (offline /
-  /// unauthenticated) and return null — never a crash, never a fake file.
+  /// Returns the committed bytes for [entry]: the local content cache
+  /// first (a hit serves offline), then the provider; downloaded bytes
+  /// re-cache under the budget. Typed failures surface as the controller's
+  /// truthful states and return null — never a crash, never a fake file.
   Future<Uint8List?> downloadFile(DrivePanelEntry entry) async {
     final id = entry.id;
     if (id == null) return entry.localBytes;
+    final revision = entry.baseRevision;
+    if (revision != null) {
+      final cached = await _cache.get(_provider.providerId, id, revision);
+      if (cached != null) return cached;
+    }
     try {
       final builder = BytesBuilder();
       await for (final chunk in _provider.download(id)) {
         builder.add(chunk);
       }
+      final bytes = builder.takeBytes();
       _offline = false;
       _unauthenticated = false;
-      return builder.takeBytes();
+      if (revision != null) {
+        await _cache.put(_provider.providerId, id, revision, bytes);
+      }
+      return bytes;
     } on DriveTransientError {
       _offline = true;
     } on DriveUnauthenticatedError {
@@ -476,12 +721,31 @@ final class DrivePanelController extends ChangeNotifier {
 
   // ── conflict resolution ──
 
-  /// Keep local: re-queue the upload with the server's CURRENT revision as
-  /// base (ours wins, remote history keeps its copy via versions).
+  /// Keep local: an upload conflict re-queues the staged bytes with the
+  /// server's CURRENT revision as base (ours wins, remote history keeps
+  /// its copy via versions). A DELETE conflict has no local bytes —
+  /// keep-local means dropping the deletion: the remote file stays and
+  /// the row resolves synced (💡 the button must never be a silent no-op).
   void resolveConflictKeepLocal(DrivePanelEntry entry) {
     if (entry.state != DriveEntrySyncState.conflict) return;
     final bytes = entry.localBytes;
-    if (bytes == null) return;
+    if (bytes == null) {
+      final revision = entry.conflictRemoteRevision;
+      if (revision == null) return;
+      _upsertLocal(
+        DrivePanelEntry(
+          path: entry.path,
+          name: entry.name,
+          isFolder: entry.isFolder,
+          state: DriveEntrySyncState.synced,
+          id: entry.id,
+          size: entry.size,
+          baseRevision: revision,
+        ),
+      );
+      _notify();
+      return;
+    }
     _entries.removeWhere((existing) => existing.path == entry.path);
     _upsertLocal(
       DrivePanelEntry(
@@ -495,15 +759,15 @@ final class DrivePanelController extends ChangeNotifier {
         baseRevision: entry.conflictRemoteRevision,
       ),
     );
-    _outbox.add(
-      DriveOutboxOp(
-        operationId: _nextOperationId('resolve-${entry.path}'),
-        kind: DriveOutboxKind.upload,
-        path: entry.path,
-        bytes: bytes,
-        baseRevision: entry.conflictRemoteRevision,
-      ),
+    final record = DriveOutboxRecord(
+      operationId: _nextOperationId('resolve-${entry.path}'),
+      kind: DriveOutboxKind.upload,
+      path: entry.path,
+      bytes: bytes,
+      baseRevision: entry.conflictRemoteRevision,
     );
+    _outbox.add(record);
+    _store.appendOutbox(record);
     _notify();
     unawaited(flush());
   }

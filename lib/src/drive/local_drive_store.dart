@@ -46,11 +46,7 @@ abstract interface class LocalDriveStore {
   );
 
   /// Evicts one cached content entry (LRU victim).
-  Future<void> removeContent(
-    String providerId,
-    String fileId,
-    String revision,
-  );
+  Future<void> removeContent(String providerId, String fileId, String revision);
 
   /// Evicts the whole content plane for [providerId] (provider switch,
   /// credential reset).
@@ -93,6 +89,7 @@ final class DriveOutboxRecord {
     required this.path,
     this.bytes,
     this.baseRevision,
+    this.fileId,
   });
 
   final String operationId;
@@ -107,13 +104,9 @@ final class DriveOutboxRecord {
   /// Conditional-write base revision (the conflict guard).
   final String? baseRevision;
 
-  DriveOutboxRecord withBytes(Uint8List bytes) => DriveOutboxRecord(
-    operationId: operationId,
-    kind: kind,
-    path: path,
-    bytes: bytes,
-    baseRevision: baseRevision,
-  );
+  /// The provider item id (deletes) — the replay targets the id even when
+  /// the panel row has already vanished.
+  final String? fileId;
 }
 
 /// The outbox operation kind.
@@ -129,10 +122,11 @@ final class MemoryLocalDriveStore implements LocalDriveStore {
   final Map<String, String> _cursors = {};
 
   @override
-  Future<void> replaceTree(String providerId, List<DriveItemMeta> headers) async {
-    _trees[providerId] = {
-      for (final header in headers) header.path: header,
-    };
+  Future<void> replaceTree(
+    String providerId,
+    List<DriveItemMeta> headers,
+  ) async {
+    _trees[providerId] = {for (final header in headers) header.path: header};
   }
 
   @override
@@ -165,8 +159,7 @@ final class MemoryLocalDriveStore implements LocalDriveStore {
     String providerId,
     String fileId,
     String revision,
-  ) async =>
-      _content[providerId]?['$fileId@$revision'];
+  ) async => _content[providerId]?['$fileId@$revision'];
 
   @override
   Future<void> removeContent(

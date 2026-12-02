@@ -2,47 +2,84 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:http/http.dart' as http;
+import 'dart:developer' as developer;
 
-import '../platform_http_client.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
 import 'drive_panel_controller.dart';
 
-/// Builds the config-declared drive provider from a parsed product profile
-/// (gh-2573). Returns null for stock Fa / profiles without a usable
-/// `drive:` block — zero drive UI, zero new network calls (AC6).
+/// The app-level JSR drive bridge (gh-2573 v4). Host connectors register
+/// through `JsrDriveBridge.registerProvider` at extension trust time; the
+/// harness's reference `example-drive` extension (zero-network,
+/// in-memory) registers itself HERE so the documented product example
+/// works out of the box and tests have a live provider — the shape every
+/// real connector copies.
+final JsrDriveBridge appDriveBridge = _buildAppDriveBridge();
+
+JsrDriveBridge _buildAppDriveBridge() {
+  final bridge = JsrDriveBridge();
+  ExampleDriveExtension().register(bridge);
+  return bridge;
+}
+
+/// Resolves the product's drive provider by [FaDriveConfig.extensionId]
+/// through the JSR drive bridge (gh-2573 v4). Returns null — and the drive
+/// slot stays hidden — when the configured extension is unknown,
+/// untrusted or unavailable (BR1/BR2): there is NO implicit fallback
+/// backend; a logged reason explains the disable.
 ///
-/// [tokenProvider] supplies the app's existing first-party session token
-/// (the same one platform/chat calls carry); it stays injectable so hosts
-/// can wire their session store and tests can fake it.
-HttpRemoteDriveProvider? createDriveProvider(
+/// [credentials] is the per-connection token source ([ConnectionCredentials]):
+/// the provider sees only the token of the connection it serves.
+RemoteDriveProvider? createDriveProvider(
   FaProductConfig productConfig, {
-  required Future<String?> Function() tokenProvider,
-  http.Client? client,
+  required Future<String?> Function() credentials,
+  JsrDriveBridge? driveBridge,
 }) {
   final config = productConfig.driveConfig;
   if (config == null) return null;
-  return HttpRemoteDriveProvider(
-    config: config,
-    client: client ?? createPlatformHttpClient(),
-    tokenProvider: tokenProvider,
+  final registration = (driveBridge ?? appDriveBridge).resolve(
+    config.extensionId,
+  );
+  if (registration == null) {
+    developer.log(
+      'drive provider "${config.extensionId}" is not registered through '
+      'the JSR drive bridge — the drive slot stays disabled (BR1/BR2)',
+      name: 'fa.product',
+      level: 900,
+    );
+    return null;
+  }
+  return JsrBridgeRemoteDriveProvider(
+    registration: registration,
+    credentials: credentials,
   );
 }
 
 /// Builds the drive panel controller for a product, or null when the
-/// drive feature is absent (stock Fa) — the app shell checks
-/// [FaProductConfig.driveEnabled] before mounting the slot.
+/// drive feature is absent (stock Fa) or its provider extension is not
+/// registered — the app shell checks [FaProductConfig.driveEnabled] and
+/// hides the slot on null.
+///
+/// [store] injects the persistent [LocalDriveStore] (IndexedDB on web,
+/// files on desktop); null defaults to the in-memory reference store.
+/// The content-cache budget comes from the product profile
+/// (`drive.cacheBudgetBytes`, ≈200 MiB default).
 DrivePanelController? createDrivePanelController(
   FaProductConfig productConfig, {
-  required Future<String?> Function() tokenProvider,
-  http.Client? client,
+  required Future<String?> Function() credentials,
+  JsrDriveBridge? driveBridge,
+  LocalDriveStore? store,
 }) {
   if (!productConfig.driveEnabled) return null;
   final provider = createDriveProvider(
     productConfig,
-    tokenProvider: tokenProvider,
-    client: client,
+    credentials: credentials,
+    driveBridge: driveBridge,
   );
   if (provider == null) return null;
-  return DrivePanelController(provider: provider);
+  return DrivePanelController(
+    provider: provider,
+    store: store,
+    cacheBudgetBytes: productConfig.driveConfig?.cacheBudgetBytes,
+  );
 }

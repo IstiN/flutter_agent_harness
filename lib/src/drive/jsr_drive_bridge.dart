@@ -41,61 +41,17 @@ final class JsrDriveBridge {
     required Object? descriptor,
     required Future<Object?> Function(String method, Object? args) invoke,
   }) {
-    String? warn(String problem) {
-      developer.log(
-        'jsr.ext.drives.registerProvider rejected from "$extensionId": '
-        '$problem',
-        name: 'fa.ext.drives',
-        level: 900,
-      );
-      return null;
+    if (extensionId.isEmpty) {
+      return _reject(extensionId, 'empty extension id');
     }
-
-    if (extensionId.isEmpty) return warn('empty extension id');
-    if (descriptor is! Map) return warn('descriptor must be a map');
-    final map = descriptor.cast<Object?, Object?>();
-    final id = map['id'];
-    if (id is! String || id.isEmpty || RegExp(r'[\s\x00-\x1f]').hasMatch(id)) {
-      return warn('id must be a non-empty plain string');
-    }
+    final problems = _validateProviderDescriptor(descriptor);
+    if (problems != null) return _reject(extensionId, problems);
+    final map = (descriptor! as Map).cast<Object?, Object?>();
+    final id = map['id'] as String;
     final capabilities = DriveProviderCapabilities.fromDescriptor(
       map['capabilities'],
     );
-    final methods = map['methods'];
-    if (methods != null && methods is! Map) {
-      return warn('methods must be a map of method names');
-    }
-    final known = methods is Map
-        ? methods.keys
-              .whereType<String>()
-              .toSet()
-        : <String>{};
-    const requiredMethods = ['list', 'quota'];
-    for (final method in requiredMethods) {
-      if (!known.contains(method)) {
-        return warn('missing required method "$method"');
-      }
-    }
-    const optionalMethods = [
-      'changes',
-      'meta',
-      'versions',
-      'rename',
-      'delete',
-      'download',
-      'openUpload',
-      'uploadChunk',
-      'commitUpload',
-      'abortUpload',
-    ];
-    for (final name in known) {
-      if (!optionalMethods.contains(name) && !requiredMethods.contains(name)) {
-        return warn('unknown method "$name"');
-      }
-    }
-    if (capabilities.supportsChanges && !known.contains('changes')) {
-      return warn('capabilities.changes requires the "changes" method');
-    }
+    final known = _knownMethods(map['methods']);
     final previous = _byProviderId[id];
     if (previous != null) {
       developer.log(
@@ -115,6 +71,78 @@ final class JsrDriveBridge {
     );
     _extensionOwners[extensionId] = id;
     return id;
+  }
+
+  /// Logs a registration rejection and returns null (the caller's shape).
+  String? _reject(String extensionId, String problem) {
+    developer.log(
+      'jsr.ext.drives.registerProvider rejected from "$extensionId": '
+      '$problem',
+      name: 'fa.ext.drives',
+      level: 900,
+    );
+    return null;
+  }
+
+  /// Shape validation of `{id, capabilities?, methods?}`: null when valid,
+  /// else the rejection reason.
+  String? _validateProviderDescriptor(Object? descriptor) {
+    if (descriptor is! Map) return 'descriptor must be a map';
+    final map = descriptor.cast<Object?, Object?>();
+    final id = map['id'];
+    if (id is! String || id.isEmpty || RegExp(r'[\s\x00-\x1f]').hasMatch(id)) {
+      return 'id must be a non-empty plain string';
+    }
+    final known = _knownMethods(map['methods']);
+    if (map['methods'] != null && known.isEmpty) {
+      return 'methods must be a map/list of method names';
+    }
+    final methodProblems = _validateKnownMethods(known);
+    if (methodProblems != null) return methodProblems;
+    final capabilities = DriveProviderCapabilities.fromDescriptor(
+      map['capabilities'],
+    );
+    if (capabilities.supportsChanges && !known.contains('changes')) {
+      return 'capabilities.changes requires the "changes" method';
+    }
+    return null;
+  }
+
+  /// Required-method presence + no unknown names; null when clean.
+  String? _validateKnownMethods(Set<String> known) {
+    for (final method in _requiredMethods) {
+      if (!known.contains(method)) {
+        return 'missing required method "$method"';
+      }
+    }
+    for (final name in known) {
+      if (!_optionalMethods.contains(name) &&
+          !_requiredMethods.contains(name)) {
+        return 'unknown method "$name"';
+      }
+    }
+    return null;
+  }
+
+  static const _requiredMethods = ['list', 'quota'];
+  static const _optionalMethods = [
+    'changes',
+    'meta',
+    'versions',
+    'rename',
+    'delete',
+    'download',
+    'openUpload',
+    'uploadChunk',
+    'commitUpload',
+    'abortUpload',
+  ];
+
+  /// The declared method names, from a map (name → handle) or a list.
+  static Set<String> _knownMethods(Object? methods) {
+    if (methods is Map) return methods.keys.whereType<String>().toSet();
+    if (methods is List) return methods.whereType<String>().toSet();
+    return <String>{};
   }
 
   /// Unregisters everything an extension registered (unload).
@@ -168,30 +196,33 @@ final class JsrDriveProviderRegistration {
 /// errors even when a capability flag claimed support.
 final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
   JsrBridgeRemoteDriveProvider({
-    required JsrDriveProviderRegistration registration,
-    ConnectionCredentials credentials = _noCredentials,
-  }) : _registration = registration,
-       _credentials = credentials;
+    required this.registration,
+    this.credentials = _noCredentials,
+  });
 
-  final JsrDriveProviderRegistration _registration;
-  final ConnectionCredentials _credentials;
+  /// The validated registration this adapter wraps.
+  final JsrDriveProviderRegistration registration;
+  final ConnectionCredentials credentials;
 
   static Future<String?> _noCredentials() async => null;
 
   @override
-  String get providerId => _registration.providerId;
+  String get providerId => registration.providerId;
 
   @override
-  DriveProviderCapabilities get capabilities => _registration.capabilities;
+  DriveProviderCapabilities get capabilities => registration.capabilities;
 
   /// The extension-visible token for THIS connection only (BR4): the
   /// registration carries the owner id; the host resolves which connection
   /// it belongs to. The bridge itself never touches other connections.
   Future<Object?> _call(String method, Object? args) async {
-    final uploadFlow = method == 'uploadChunk' || method == 'commitUpload' ||
+    final uploadFlow =
+        method == 'uploadChunk' ||
+        method == 'commitUpload' ||
         method == 'abortUpload';
-    final allowed = _registration.methods.contains(method) ||
-        (uploadFlow && _registration.methods.contains('openUpload'));
+    final allowed =
+        registration.methods.contains(method) ||
+        (uploadFlow && registration.methods.contains('openUpload'));
     if (!allowed) {
       throw DriveInvalidResponseError(
         'provider "$providerId" does not implement "$method"',
@@ -199,7 +230,7 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
     }
     Object? result;
     try {
-      result = await _registration.invoke(method, args);
+      result = await registration.invoke(method, args);
     } on DriveProviderError {
       rethrow;
     } catch (error) {
@@ -215,13 +246,21 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
   }
 
   DriveProviderError _errorFromEnvelope(Map<Object?, Object?> envelope) {
+    final error = _errorFromKnownCode(envelope);
+    if (error != null) return error;
+    return DriveInvalidResponseError('${envelope['code'] ?? envelope}');
+  }
+
+  /// The known in-band error codes → typed errors; null when the code is
+  /// unrecognized (the caller falls back to invalid-response).
+  DriveProviderError? _errorFromKnownCode(Map<Object?, Object?> envelope) {
     switch (envelope['code']) {
       case 'conflict':
         return DriveConflictError('${envelope['currentRevision'] ?? ''}');
       case 'quotaExceeded':
         return DriveQuotaExceededError(
-          envelope['used'] is int ? envelope['used'] as int : 0,
-          envelope['limit'] is int ? envelope['limit'] as int : 0,
+          _intOr(envelope, 'used'),
+          _intOr(envelope, 'limit'),
         );
       case 'graceReadonly':
         return const DriveGraceReadonlyError();
@@ -230,52 +269,58 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
       case 'unauthenticated':
         return const DriveUnauthenticatedError();
       case 'fileTooLarge':
-        return DriveTooLargeError(
-          envelope['maxBytes'] is int ? envelope['maxBytes'] as int : null,
-        );
+        return DriveTooLargeError(_intOrNull(envelope, 'maxBytes'));
       case 'staleCursor':
         return const DriveStaleCursorError();
       case 'retryable':
-        return DriveTransientError(
-          envelope['status'] is int ? envelope['status'] as int : null,
-        );
+        return DriveTransientError(_intOrNull(envelope, 'status'));
       default:
-        return DriveInvalidResponseError('${envelope['code'] ?? envelope}');
+        return null;
     }
   }
+
+  static int _intOr(Map<Object?, Object?> envelope, String key) =>
+      _intOrNull(envelope, key) ?? 0;
+
+  static int? _intOrNull(Map<Object?, Object?> envelope, String key) =>
+      envelope[key] is int ? envelope[key] as int : null;
 
   DriveItemMeta _parseItem(Object? raw, {required String context}) {
     if (raw is! Map) {
       throw DriveInvalidResponseError('$context must be an object');
     }
     final item = raw.cast<Object?, Object?>();
-    final id = item['id'];
-    final path = item['path'];
-    final revision = item['revision'];
-    if (id is! String || id.isEmpty) {
-      throw DriveInvalidResponseError('$context needs a non-empty id');
-    }
-    if (path is! String || path.isEmpty) {
-      throw DriveInvalidResponseError('$context needs a non-empty path');
-    }
-    if (revision is! String || revision.isEmpty) {
-      throw DriveInvalidResponseError('$context needs a revision');
-    }
+    final id = _requiredString(item, 'id', context);
+    final path = _requiredString(item, 'path', context);
+    final revision = _requiredString(item, 'revision', context);
     final name = item['name'];
     final size = item['size'];
-    final isFolder = item['isFolder'];
     final sha256 = item['sha256'];
     final modifiedRaw = item['modifiedAt'];
     return DriveItemMeta(
       id: id,
       path: path,
       name: name is String && name.isNotEmpty ? name : _baseName(path),
-      isFolder: isFolder == true,
+      isFolder: item['isFolder'] == true,
       size: size is int ? size : 0,
       revision: revision,
       sha256: sha256 is String && sha256.isNotEmpty ? sha256 : null,
       modifiedAt: modifiedRaw is String ? DateTime.tryParse(modifiedRaw) : null,
     );
+  }
+
+  /// A required non-empty string field of a bridge payload; typed invalid
+  /// response when absent (BR5 — malformed payloads never escape raw).
+  String _requiredString(
+    Map<Object?, Object?> map,
+    String key,
+    String context,
+  ) {
+    final value = map[key];
+    if (value is! String || value.isEmpty) {
+      throw DriveInvalidResponseError('$context needs a non-empty "$key"');
+    }
+    return value;
   }
 
   @override
@@ -331,11 +376,18 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
       final op = entry['op'];
       final isDelete = op == 'delete';
       if (!isDelete && op != 'upsert') {
-        throw DriveInvalidResponseError('changes.entries op must be '
-            'upsert|delete (got: $op)');
+        throw DriveInvalidResponseError(
+          'changes.entries op must be '
+          'upsert|delete (got: $op)',
+        );
       }
       final header = _parseItem(entry['header'], context: 'changes.header');
-      entries.add(DriveChangeEntry(op: isDelete ? DriveChangeOp.delete : DriveChangeOp.upsert, header: header));
+      entries.add(
+        DriveChangeEntry(
+          op: isDelete ? DriveChangeOp.delete : DriveChangeOp.upsert,
+          header: header,
+        ),
+      );
     }
     final nextCursor = map['nextCursor'];
     return DriveChangeBatch(
@@ -359,9 +411,7 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
     if (result is! Map) {
       throw const DriveInvalidResponseError('openUpload must return an object');
     }
-    final uploadId = result is Map
-        ? (result.cast<Object?, Object?>())['uploadId']
-        : null;
+    final uploadId = (result.cast<Object?, Object?>())['uploadId'];
     if (uploadId is! String || uploadId.isEmpty) {
       throw const DriveInvalidResponseError(
         'openUpload needs a non-empty uploadId',
@@ -379,10 +429,7 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
   Stream<List<int>> download(String id, {String? revision}) async* {
     if (id.isEmpty) throw ArgumentError.value(id, 'id');
     final result = await _call('download', {'id': id, 'revision': ?revision});
-    final bytes = _decodeBase64Payload(
-      result,
-      context: 'download',
-    );
+    final bytes = _decodeBase64Payload(result, context: 'download');
     if (bytes.isEmpty) return;
     yield bytes;
   }
@@ -420,37 +467,39 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
     if (result is! Map) {
       throw const DriveInvalidResponseError('versions must return an object');
     }
-    final raw = result is Map
-        ? (result.cast<Object?, Object?>())['versions']
-        : null;
+    final raw = (result.cast<Object?, Object?>())['versions'];
     if (raw is! List) {
       throw const DriveInvalidResponseError('versions must be a list');
     }
-    return raw.map((entry) {
-      if (entry is! Map) {
-        throw const DriveInvalidResponseError(
-          'versions entries must be objects',
-        );
-      }
-      final version = entry.cast<Object?, Object?>();
-      final revision = version['revision'];
-      if (revision is! String || revision.isEmpty) {
-        throw const DriveInvalidResponseError('versions needs a revision');
-      }
-      final modifiedRaw = version['modifiedAt'];
-      return DriveItemVersion(
-        revision: revision,
-        size: version['size'] is int ? version['size'] as int : 0,
-        modifiedAt: modifiedRaw is String
-            ? DateTime.tryParse(modifiedRaw) ??
-                  DateTime.fromMillisecondsSinceEpoch(0)
-            : DateTime.fromMillisecondsSinceEpoch(0),
-        sha256: version['sha256'] is String
-            ? version['sha256'] as String
-            : null,
-        label: version['label'] is String ? version['label'] as String : null,
-      );
-    }).toList(growable: false);
+    return raw
+        .map((entry) {
+          if (entry is! Map) {
+            throw const DriveInvalidResponseError(
+              'versions entries must be objects',
+            );
+          }
+          final version = entry.cast<Object?, Object?>();
+          final revision = version['revision'];
+          if (revision is! String || revision.isEmpty) {
+            throw const DriveInvalidResponseError('versions needs a revision');
+          }
+          final modifiedRaw = version['modifiedAt'];
+          return DriveItemVersion(
+            revision: revision,
+            size: version['size'] is int ? version['size'] as int : 0,
+            modifiedAt: modifiedRaw is String
+                ? DateTime.tryParse(modifiedRaw) ??
+                      DateTime.fromMillisecondsSinceEpoch(0)
+                : DateTime.fromMillisecondsSinceEpoch(0),
+            sha256: version['sha256'] is String
+                ? version['sha256'] as String
+                : null,
+            label: version['label'] is String
+                ? version['label'] as String
+                : null,
+          );
+        })
+        .toList(growable: false);
   }
 
   @override
@@ -494,7 +543,7 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
 
   /// The connection-scoped token the bridge resolves for the owning
   /// extension (BR4). Never the session store itself.
-  Future<String?> connectionToken() => _credentials();
+  Future<String?> connectionToken() => credentials();
 }
 
 /// One open upload session into a JSR provider: the body crosses as
@@ -549,96 +598,138 @@ final class ExampleDriveExtension {
 
   final Map<String, DriveItemMeta> _tree = {};
   final Map<String, Uint8List> _bodies = {};
-  final Map<String, Map<String, Uint8List>> _uploadSessions = {};
+  final Map<String, Map<String, Object?>> _uploadSessions = {};
   final List<String> _uploadOrder = [];
   int _revisionCounter = 0;
-  String? _cursor;
 
   /// Registers into [bridge]; returns the provider id.
   String register(JsrDriveBridge bridge) => bridge.registerProvider(
-        extensionId: extensionId,
-        descriptor: {
-          'id': extensionId,
-          'capabilities': {
-            'changes': true,
-            'versions': false,
-            'rename': false,
-          },
-          'methods': [
-            'list',
-            'changes',
-            'meta',
-            'quota',
-            'download',
-            'openUpload',
-          ],
-        },
-        invoke: _invoke,
-      )!;
+    extensionId: extensionId,
+    descriptor: {
+      'id': extensionId,
+      'capabilities': {'changes': true, 'versions': false, 'rename': false},
+      'methods': ['list', 'changes', 'meta', 'quota', 'download', 'openUpload'],
+    },
+    invoke: _invoke,
+  )!;
 
   Future<Object?> _invoke(String method, Object? args) async {
     final map = args is Map ? args.cast<Object?, Object?>() : const {};
+    final readAnswer = _readInvoke(method, map);
+    if (readAnswer != null) return readAnswer;
+    final writeAnswer = _writeInvoke(method, map);
+    if (writeAnswer != null) return writeAnswer;
+    return {
+      'error': {'code': 'invalidMethod'},
+    };
+  }
+
+  /// The read plane: list / changes / meta / download / quota. Null when
+  /// [method] is not a read method.
+  Map<String, Object?>? _readInvoke(String method, Map<Object?, Object?> map) {
     switch (method) {
       case 'list':
-        final path = map['path'] is String ? map['path'] as String : '/';
-        final offset = map['offset'] is int ? map['offset'] as int : 0;
-        final limitRaw = map['limit'];
-        final limit = limitRaw is int && limitRaw > 0 ? limitRaw : 100;
-        final prefix = path == '/' ? '/' : '$path/';
-        final matches = _tree.values
+        return _listInvoke(map);
+      case 'changes':
+        return _changesInvoke(map);
+      case 'meta':
+        return _metaInvoke(map);
+      case 'download':
+        return _downloadInvoke(map);
+      case 'quota':
+        return {'used': _bodies.length * 1024, 'limit': 10 * 1024 * 1024};
+      default:
+        return null;
+    }
+  }
+
+  /// The write plane: the upload session flow + delete. Null when
+  /// [method] is not a write method.
+  Map<String, Object?>? _writeInvoke(String method, Map<Object?, Object?> map) {
+    switch (method) {
+      case 'openUpload':
+      case 'uploadChunk':
+      case 'commitUpload':
+      case 'abortUpload':
+        return _uploadInvoke(method, map);
+      case 'delete':
+        return _deleteInvoke(map);
+      default:
+        return null;
+    }
+  }
+
+  Map<String, Object?> _metaInvoke(Map<Object?, Object?> map) {
+    final id = map['id'];
+    final item = _tree[id];
+    if (item == null) {
+      return {
+        'error': {'code': 'notFound', 'id': id},
+      };
+    }
+    return _itemJson(item);
+  }
+
+  Map<String, Object?> _downloadInvoke(Map<Object?, Object?> map) {
+    final id = map['id'];
+    final item = _tree[id];
+    if (item == null) {
+      return {
+        'error': {'code': 'notFound', 'id': id},
+      };
+    }
+    final body = _bodies[item.id];
+    return {'base64': body == null ? '' : base64Encode(body)};
+  }
+
+  Map<String, Object?> _listInvoke(Map<Object?, Object?> map) {
+    final path = map['path'] is String ? map['path'] as String : '/';
+    final offset = map['offset'] is int ? map['offset'] as int : 0;
+    final limitRaw = map['limit'];
+    final limit = limitRaw is int && limitRaw > 0 ? limitRaw : 100;
+    final prefix = path == '/' ? '/' : '$path/';
+    final matches =
+        _tree.values
             .where((item) => item.path != path && item.path.startsWith(prefix))
             .toList()
           ..sort((a, b) => a.path.compareTo(b.path));
-        final page = matches.skip(offset).take(limit).toList(growable: false);
-        return {
-          'items': [
-            for (final item in page) _itemJson(item),
-          ],
-          'hasMore': offset + page.length < matches.length,
-          'total': matches.length,
-        };
-      case 'changes':
-        final cursorRaw = map['cursor'];
-        // The reference keeps ONE cursor generation (revision-counter
-        // stamps); any other non-empty cursor is stale by definition —
-        // the engine answers a stale signal with a full re-list.
-        final stamp = 'rev-$_revisionCounter';
-        final cursor = cursorRaw is String ? cursorRaw : '';
-        if (cursor.isNotEmpty && cursor != stamp) {
-          return {
-            'error': {'code': 'staleCursor'},
-          };
-        }
-        return {
-          'entries': [
-            for (final item in _tree.values)
-              {'op': 'upsert', 'header': _itemJson(item)},
-          ],
-          'nextCursor': stamp,
-          'hasMore': false,
-        };
-      case 'meta':
-        final item = _tree[map['id']];
-        if (item == null) {
-          return {
-            'error': {'code': 'notFound', 'id': map['id']},
-          };
-        }
-        return _itemJson(item);
-      case 'quota':
-        return {'used': _bodies.length * 1024, 'limit': 10 * 1024 * 1024};
-      case 'download':
-        final item = _tree[map['id']];
-        if (item == null) {
-          return {
-            'error': {'code': 'notFound', 'id': map['id']},
-          };
-        }
-        final body = _bodies[item.id];
-        return {'base64': body == null ? '' : base64Encode(body)};
+    final page = matches.skip(offset).take(limit).toList(growable: false);
+    return {
+      'items': [for (final item in page) _itemJson(item)],
+      'hasMore': offset + page.length < matches.length,
+      'total': matches.length,
+    };
+  }
+
+  Map<String, Object?> _changesInvoke(Map<Object?, Object?> map) {
+    // The reference keeps ONE cursor generation (revision-counter stamps);
+    // any other non-empty cursor is stale by definition — the engine
+    // answers a stale signal with a full re-list.
+    final stamp = 'rev-$_revisionCounter';
+    final cursorRaw = map['cursor'];
+    final cursor = cursorRaw is String ? cursorRaw : '';
+    if (cursor.isNotEmpty && cursor != stamp) {
+      return {
+        'error': {'code': 'staleCursor'},
+      };
+    }
+    return {
+      'entries': [
+        for (final item in _tree.values)
+          {'op': 'upsert', 'header': _itemJson(item)},
+      ],
+      'nextCursor': stamp,
+      'hasMore': false,
+    };
+  }
+
+  Map<String, Object?> _uploadInvoke(String method, Map<Object?, Object?> map) {
+    switch (method) {
       case 'openUpload':
         final uploadId = 'up-${_uploadOrder.length + 1}';
-        _uploadSessions[uploadId] = {};
+        _uploadSessions[uploadId] = {
+          'path': map['path'] is String ? map['path'] as String : '/file.bin',
+        };
         _uploadOrder.add(uploadId);
         return {'uploadId': uploadId};
       case 'uploadChunk':
@@ -651,43 +742,51 @@ final class ExampleDriveExtension {
         session['chunk'] = base64Decode(map['base64'] as String? ?? '');
         return {'ok': true};
       case 'commitUpload':
-        final uploadId = map['uploadId'];
-        final session = _uploadSessions.remove(uploadId);
-        if (session == null) {
-          return {
-            'error': {'code': 'retryable', 'status': 400},
-          };
-        }
-        return _commitBytes(session['chunk'] ?? Uint8List(0));
-      case 'abortUpload':
+        return _commitInvoke(map['uploadId']);
+      default: // abortUpload
         _uploadSessions.remove(map['uploadId']);
         return {'ok': true};
-      case 'delete':
-        final id = map['id'];
-        final item = _tree.remove(id);
-        if (item == null) {
-          return {
-            'error': {'code': 'notFound', 'id': id},
-          };
-        }
-        _bodies.remove(id);
-        _revisionCounter += 1;
-        return {'ok': true};
-      default:
-        return {
-          'error': {'code': 'invalidMethod'},
-        };
     }
   }
 
-  DriveItemMeta _commitBytes(Uint8List bytes) {
+  Map<String, Object?> _commitInvoke(Object? uploadId) {
+    final session = _uploadSessions.remove(uploadId);
+    if (session == null) {
+      return {
+        'error': {'code': 'retryable', 'status': 400},
+      };
+    }
+    final chunk = session['chunk'];
+    final path = session['path'];
+    return _itemJson(
+      _commitBytes(
+        chunk is Uint8List ? chunk : Uint8List(0),
+        path is String ? path : '/file.bin',
+      ),
+    );
+  }
+
+  Map<String, Object?> _deleteInvoke(Map<Object?, Object?> map) {
+    final id = map['id'];
+    final item = _tree.remove(id);
+    if (item == null) {
+      return {
+        'error': {'code': 'notFound', 'id': id},
+      };
+    }
+    _bodies.remove(id);
     _revisionCounter += 1;
-    final id = 'example-${_revisionCounter}';
+    return {'ok': true};
+  }
+
+  DriveItemMeta _commitBytes(Uint8List bytes, String path) {
+    _revisionCounter += 1;
+    final id = 'example-$_revisionCounter';
     final now = DateTime.fromMillisecondsSinceEpoch(1700000000000);
     final header = DriveItemMeta(
       id: id,
-      path: '/$id.bin',
-      name: '$id.bin',
+      path: path,
+      name: _baseName(path),
       isFolder: false,
       size: bytes.length,
       revision: 'rev-$_revisionCounter',
@@ -703,7 +802,7 @@ final class ExampleDriveExtension {
   /// method; the reference provider's tree starts empty).
   void seed(String path, String text) {
     _revisionCounter += 1;
-    final id = 'seed-${_revisionCounter}';
+    final id = 'seed-$_revisionCounter';
     final header = DriveItemMeta(
       id: id,
       path: path,

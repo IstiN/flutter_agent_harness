@@ -14,11 +14,11 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_drive.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_presentation.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
-
 
 /// Shell-owned sidebar panels kept separate from navigation and chrome.
 extension WideLayoutShellPanels on WideLayoutShellState {
@@ -221,9 +221,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
       builder: (context, _) => AppsDirectoryPanel(
         controller: appLauncherController,
         appsStore: appsStore,
-        runningApps: [
-          for (final presentation in runningApps) presentation.app,
-        ],
+        runningApps: [for (final presentation in runningApps) presentation.app],
         activeAppId: appPresentation?.app.id,
         env: widget.manager.env,
         showSearch: false,
@@ -277,8 +275,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
         networkManager: widget.networkSessions,
         iconResolver: folderIcons,
         localOnly: section == WideShellSection.local,
-        networkOnly:
-            section == WideShellSection.chats && networksSurfaceOpen,
+        networkOnly: section == WideShellSection.chats && networksSurfaceOpen,
         localSessionIds: localSessionIds,
         onOpen: openCollapsedChatEntry,
       ),
@@ -292,8 +289,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
       controller: chatController,
       compact: compact,
       selectedFolderId: localFolderId,
-      onSelectFolder: (folderId) =>
-          updateShell(() => localFolderId = folderId),
+      onSelectFolder: (folderId) => updateShell(() => localFolderId = folderId),
       selectedSessionId: selectedSessionId,
       onOpenSession: (entry) => unawaited(openLocalEntry(entry)),
       onNew: FaDuoControlRail.isActive(context)

@@ -18,7 +18,7 @@ void main() {
   setUp(() {
     backend = FakeDriveBackend();
     provider = HttpRemoteDriveProvider(
-      config: FixtureHttpDriveConfig.fromJson(_driveBlock())!,
+      config: FixtureHttpDriveConfig.fromJson(_driveBlock()),
       client: backend.client(),
       tokenProvider: () async {
         final header = backend.authExpired
@@ -313,7 +313,7 @@ void main() {
 
   test('unreachable backend → DriveTransientError (E5)', () async {
     final offlineProvider = HttpRemoteDriveProvider(
-      config: FixtureHttpDriveConfig.fromJson(_driveBlock())!,
+      config: FixtureHttpDriveConfig.fromJson(_driveBlock()),
       client: _ThrowingClient(),
       tokenProvider: () async => 'tok',
     );
@@ -332,7 +332,7 @@ void main() {
             'limit': 'bytes_max',
           },
         ),
-      )!,
+      ),
       client: _RenamingClient(backend),
       tokenProvider: () async => backend.token,
     );
@@ -347,7 +347,7 @@ void main() {
     'grace_readonly error code (any status) maps to graceReadonly',
     () async {
       final provider3 = HttpRemoteDriveProvider(
-        config: FixtureHttpDriveConfig.fromJson(_driveBlock())!,
+        config: FixtureHttpDriveConfig.fromJson(_driveBlock()),
         client: _GraceClient(),
         tokenProvider: () async => 'tok',
       );

@@ -847,6 +847,20 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String driveConflictDeleteBanner(Object remoteRevision) {
+    return 'Удаление конфликтует с версией сервера $remoteRevision — «Оставить локально» отменит удаление.';
+  }
+
+  @override
+  String get driveGraceReadonlyBanner =>
+      'Грейс-период тарифа — Диск только для чтения; загрузки приостановлены до восстановления плана.';
+
+  @override
+  String driveSyncErrorBanner(Object error) {
+    return 'Проблема синхронизации Диска: $error';
+  }
+
+  @override
   String get driveFolderLabel => 'Папка';
 
   @override
