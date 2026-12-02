@@ -872,7 +872,10 @@ const sharedSettingMetadata = <SharedSetting, _SettingMeta>{
         'FA_PROVIDERS_QUEUE env scope is read-only on every surface.',
   ),
   SharedSetting.agentMode: _SettingMeta(
-    cliRef: '_openModePicker',
+    // W4-x (#2546) promoted the private `_openModePicker` to the public
+    // `openModePicker` (agent_cli_pickers.dart) — the pin follows the
+    // sanctioned rename.
+    cliRef: 'openModePicker',
     appRef: null, // exempted — modes are CLI-only (see above).
     yamlKeys: ['mode'],
     description: 'Agent mode preset (code / ask / plan …).',

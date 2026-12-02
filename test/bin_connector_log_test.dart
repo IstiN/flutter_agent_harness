@@ -188,23 +188,44 @@ void main() {
   });
 
   group('wiring guards (bin/fah*.dart)', () {
+    // W2-2 (#2546) converted the bin/ `part` files to real libraries
+    // imported by the entry, so the source collection follows the
+    // sanctioned executable-library shape (bin_main_wiring_reg_test.dart):
+    // fah.dart plus the transitive `part`/`import`/`export` closure over
+    // `fah_*.dart` bin libraries. `bin/fah_hub_plugin.dart` stays out —
+    // the roster guard below pins it as its own surface.
     String executableSource() {
-      final primary = File('bin/fah.dart').readAsStringSync();
-      final buffer = StringBuffer(primary);
-      for (final match in RegExp(
-        "^part '(fah_[^']+\\.dart)';",
-        multiLine: true,
-      ).allMatches(primary)) {
-        buffer.write('\n${File('bin/${match[1]}').readAsStringSync()}');
+      final buffer = StringBuffer();
+      final seen = <String>{};
+      void visit(String name) {
+        if (!seen.add(name)) return;
+        final source = File('bin/$name').readAsStringSync();
+        buffer.write('\n$source');
+        for (final match in RegExp(
+          "^(?:part|import|export) '(fah_[^']+\\.dart)';",
+          multiLine: true,
+        ).allMatches(source)) {
+          final next = match[1]!;
+          if (next != 'fah_hub_plugin.dart') visit(next);
+        }
       }
+      visit('fah.dart');
       return buffer.toString();
     }
 
-    test('the executable library imports the standalone log library', () {
-      expect(
-        File('bin/fah.dart').readAsStringSync(),
-        contains("import 'fah_connector_log.dart';"),
-      );
+    test('the executable consumers import the standalone log library', () {
+      // Partless W2-2: the parent library no longer imports the log lib
+      // itself — the standalone consumers do (fah_hub_plugin.dart's
+      // import is pinned in the roster guard below).
+      for (final file in ['bin/fah_connector.dart', 'bin/fah_network.dart']) {
+        expect(
+          File(file).readAsStringSync(),
+          contains("import 'fah_connector_log.dart';"),
+          reason: file,
+        );
+      }
+      // The closure includes bin/fah_connector_log.dart itself, so the
+      // construction stays pinned no matter which library declares it.
       expect(executableSource(), contains('ConnectorFileLog('));
     });
 

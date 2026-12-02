@@ -5,20 +5,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-// dart:io side (host VMs only; the web build never imports this file —
-// wasm_run pulls dart:ffi): the low-disk probe for the job log ceiling.
-import 'package:flutter_agent_harness/io.dart' show diskFreeBytes;
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:wasm_run/wasm_run.dart';
 
-import 'package:fa/sandbox/glob_expand.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/sandbox/sandbox_builtins.dart';
 import 'package:fa/sandbox/sandbox_host_paths.dart';
@@ -31,15 +26,15 @@ import 'package:fa/sandbox/shell_script.dart';
 import 'package:fa/sandbox/python_http_bridge.dart';
 import 'package:fa/sandbox/wasm_shell_builtins.dart';
 import 'package:fa/sandbox/wasm_shell_git.dart';
-import 'package:fa/sandbox/wasm_shell_ssh.dart';
+import 'wasm_shell_cat.dart';
+import 'wasm_shell_cmds.dart';
+import 'wasm_shell_grep.dart';
+import 'wasm_shell_paths.dart';
+import 'wasm_shell_stage_io.dart';
+import 'wasm_shell_stages.dart';
+import 'wasm_shell_tier4.dart';
+export 'wasm_shell_stages.dart' show StageResult;
 
-part 'wasm_shell_cat.dart';
-part 'wasm_shell_cmds.dart';
-part 'wasm_shell_grep.dart';
-part 'wasm_shell_paths.dart';
-part 'wasm_shell_stage_io.dart';
-part 'wasm_shell_stages.dart';
-part 'wasm_shell_tier4.dart';
 
 /// Normalized builtin handler of `_builtinRoutes` (#1713 route table).
 typedef _BuiltinRoute =
@@ -105,9 +100,9 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     http.Client? httpClient,
     this.moduleLoader,
     Map<String, WasmModule>? lazyModuleCache,
-  }) : _httpClient = httpClient ?? http.Client(),
+  }) : httpClient = httpClient ?? http.Client(),
        _lazyModules = lazyModuleCache ?? <String, WasmModule>{},
-       _currentDir = workingDirectory ?? '/' {
+       currentDir = workingDirectory ?? '/' {
     _sweepStalePipeDirs();
   }
 
@@ -195,7 +190,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   SandboxHostRoot? _hostRoot;
   bool _hostRootReady = false;
 
-  SandboxHostRoot? get _sandboxHostRoot {
+  SandboxHostRoot? get sandboxHostRoot {
     if (!_hostRootReady) {
       _hostRootReady = true;
       final host = sandboxHostPath;
@@ -216,7 +211,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   /// everywhere (gh-1224).
   final Map<String, WasmModule> _lazyModules;
 
-  final http.Client _httpClient;
+  final http.Client httpClient;
 
   bool _pythonStdlibReady = false;
 
@@ -271,36 +266,36 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
 
   /// Current working directory of the shell, mutated by the `cd` builtin.
   /// Initialized from [workingDirectory] and persisted across [exec] calls.
-  String _currentDir;
+  String currentDir;
 
   /// Variables set by the `export` builtin, persisted across [exec] calls and
   /// visible to later WASM commands and builtins.
-  final Map<String, String> _shellEnv = <String, String>{};
+  final Map<String, String> shellEnv = <String, String>{};
 
   late final GitSandboxCommands _git = GitSandboxCommands(this);
 
   /// Host path for a sandbox-absolute path (public surface for git commands).
   @override
-  String hostPathOf(String sandboxPath) => _hostPath(sandboxPath);
+  String hostPathOf(String sandboxPath) => hostPath(sandboxPath);
 
   /// Resolves a sandbox path against [cwd] (public surface for git commands).
   String resolveSandboxPathFor(String path, String cwd) =>
-      _resolveSandboxPath(path, cwd);
+      resolveSandboxPath(path, cwd);
 
   /// Current working directory of the shell (public surface for git commands).
   @override
-  String get shellCwd => _currentDir;
+  String get shellCwd => currentDir;
 
   /// HTTP client used by network builtins (public surface for git commands).
   @override
-  http.Client get shellHttpClient => _httpClient;
+  http.Client get shellHttpClient => httpClient;
 
   /// Runs a sandbox command (public surface for git commands, e.g. tar).
   @override
   Future<Result<StageResult, ExecutionError>> runSandboxCommand(
     String command,
     List<String> args,
-  ) => _runCommand(
+  ) => runCommand(
     command: command,
     args: args,
     options: null,
@@ -372,7 +367,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   static const Set<String> _builtinCommands = mobileBuiltinCommands;
 
   /// Whether [command] can be resolved to a WASM applet or a builtin.
-  bool _isCommandAvailable(String command) {
+  bool isCommandAvailable(String command) {
     return _coreutilsApplets.contains(command) ||
         mobileModuleCommands.contains(command) ||
         _builtinCommands.contains(command);
@@ -384,7 +379,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     if (_coreutilsApplets.contains(command)) {
       return (module: coreutils, argv: [command]);
     }
-    return _resolveRegistered(command) ?? (module: coreutils, argv: [command]);
+    return resolveRegistered(command) ?? (module: coreutils, argv: [command]);
   }
 
   /// Whether [command] runs the CPython stage (stdlib extraction and the
@@ -425,45 +420,45 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   /// (`[`/`test`, `pip`/`pip3`, `xz`/`unxz`, …) get their own entries.
   /// `(s, st, o, src)` = shell, stage, options, inputSource.
   static final Map<String, _BuiltinRoute> _builtinRoutes = {
-    'cat': (s, st, o, src) => s._catBuiltin(st, o, src),
-    'curl': (s, st, o, src) => s._curlBuiltin(st, o, src),
-    'wget': (s, st, o, src) => s._wgetBuiltin(st, o),
+    'cat': (s, st, o, src) => s.catBuiltin(st, o, src),
+    'curl': (s, st, o, src) => s.curlBuiltin(st, o, src),
+    'wget': (s, st, o, src) => s.wgetBuiltin(st, o),
     'git': (s, st, o, src) => s._gitBuiltin(st, o),
-    'jq': (s, st, o, src) => s._jqBuiltin(st, o, src),
-    'yq': (s, st, o, src) => s._yqBuiltin(st, o, src),
-    'env': (s, st, o, src) => s._envBuiltin(st, o),
-    'test': (s, st, o, src) => s._testBuiltin(st),
-    '[': (s, st, o, src) => s._testBuiltin(st),
-    'which': (s, st, o, src) => s._whichBuiltin(st),
-    'command': (s, st, o, src) => s._commandBuiltin(st),
-    'whoami': (s, st, o, src) => s._whoamiBuiltin(),
-    'xargs': (s, st, o, src) => s._xargsBuiltin(st, o, src),
-    'tr': (s, st, o, src) => s._trBuiltin(st, src),
-    'cd': (s, st, o, src) => s._cdBuiltin(st, o),
-    'pwd': (s, st, o, src) => s._pwdBuiltin(o),
-    'export': (s, st, o, src) => s._exportBuiltin(st),
-    'unset': (s, st, o, src) => s._unsetBuiltin(st),
-    'grep': (s, st, o, src) => s._grepBuiltin(st, o, src),
-    'du': (s, st, o, src) => s._duBuiltin(st, o),
-    'stat': (s, st, o, src) => s._statBuiltin(st, o),
-    'tac': (s, st, o, src) => s._tacBuiltin(st, o, src),
-    'expr': (s, st, o, src) => s._exprBuiltin(st),
-    'id': (s, st, o, src) => s._idBuiltin(st),
-    'relpath': (s, st, o, src) => s._relpathBuiltin(st, o),
-    'diff': (s, st, o, src) => s._diffBuiltin(st, o, src),
-    'patch': (s, st, o, src) => s._patchBuiltin(st, o, src),
-    'nslookup': (s, st, o, src) => s._nslookupBuiltin(st, o),
-    'dig': (s, st, o, src) => s._digBuiltin(st, o),
-    'whois': (s, st, o, src) => s._whoisBuiltin(st, o),
-    'ssh': (s, st, o, src) => s._sshBuiltin(st, o, src),
-    'scp': (s, st, o, src) => s._scpBuiltin(st, o),
-    'sftp': (s, st, o, src) => s._sftpBuiltin(st, o, src),
-    'tree': (s, st, o, src) => s._treeBuiltin(st, o),
-    'file': (s, st, o, src) => s._fileBuiltin(st, o),
-    'xz': (s, st, o, src) => s._xzBuiltin(st, o, decompress: false),
-    'unxz': (s, st, o, src) => s._xzBuiltin(st, o, decompress: true),
-    'bzip2': (s, st, o, src) => s._bzip2Builtin(st, o, decompress: false),
-    'bunzip2': (s, st, o, src) => s._bzip2Builtin(st, o, decompress: true),
+    'jq': (s, st, o, src) => s.jqBuiltin(st, o, src),
+    'yq': (s, st, o, src) => s.yqBuiltin(st, o, src),
+    'env': (s, st, o, src) => s.envBuiltin(st, o),
+    'test': (s, st, o, src) => s.testBuiltin(st),
+    '[': (s, st, o, src) => s.testBuiltin(st),
+    'which': (s, st, o, src) => s.whichBuiltin(st),
+    'command': (s, st, o, src) => s.commandBuiltin(st),
+    'whoami': (s, st, o, src) => s.whoamiBuiltin(),
+    'xargs': (s, st, o, src) => s.xargsBuiltin(st, o, src),
+    'tr': (s, st, o, src) => s.trBuiltin(st, src),
+    'cd': (s, st, o, src) => s.cdBuiltin(st, o),
+    'pwd': (s, st, o, src) => s.pwdBuiltin(o),
+    'export': (s, st, o, src) => s.exportBuiltin(st),
+    'unset': (s, st, o, src) => s.unsetBuiltin(st),
+    'grep': (s, st, o, src) => s.grepBuiltin(st, o, src),
+    'du': (s, st, o, src) => s.duBuiltin(st, o),
+    'stat': (s, st, o, src) => s.statBuiltin(st, o),
+    'tac': (s, st, o, src) => s.tacBuiltin(st, o, src),
+    'expr': (s, st, o, src) => s.exprBuiltin(st),
+    'id': (s, st, o, src) => s.idBuiltin(st),
+    'relpath': (s, st, o, src) => s.relpathBuiltin(st, o),
+    'diff': (s, st, o, src) => s.diffBuiltin(st, o, src),
+    'patch': (s, st, o, src) => s.patchBuiltin(st, o, src),
+    'nslookup': (s, st, o, src) => s.nslookupBuiltin(st, o),
+    'dig': (s, st, o, src) => s.digBuiltin(st, o),
+    'whois': (s, st, o, src) => s.whoisBuiltin(st, o),
+    'ssh': (s, st, o, src) => s.sshBuiltin(st, o, src),
+    'scp': (s, st, o, src) => s.scpBuiltin(st, o),
+    'sftp': (s, st, o, src) => s.sftpBuiltin(st, o, src),
+    'tree': (s, st, o, src) => s.treeBuiltin(st, o),
+    'file': (s, st, o, src) => s.fileBuiltin(st, o),
+    'xz': (s, st, o, src) => s.xzBuiltin(st, o, decompress: false),
+    'unxz': (s, st, o, src) => s.xzBuiltin(st, o, decompress: true),
+    'bzip2': (s, st, o, src) => s.bzip2Builtin(st, o, decompress: false),
+    'bunzip2': (s, st, o, src) => s.bzip2Builtin(st, o, decompress: true),
     'pip': (s, st, o, src) => s._pipBuiltin(st, o),
     'pip3': (s, st, o, src) => s._pipBuiltin(st, o),
   };
@@ -486,10 +481,10 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     final result = await handler(this, stage, options, inputSource);
     final data = result.valueOrNull;
     if (data != null) {
-      // WASM stages call this through _subscribeStdout. Dart builtins do
-      // not, so emit their stream here; _writeStageStdout still owns the
+      // WASM stages call this through subscribeStdout. Dart builtins do
+      // not, so emit their stream here; writeStageStdout still owns the
       // single accumulated stdout and command-substitution feed.
-      if (data.stdout.isNotEmpty && !_capture.isActive) {
+      if (data.stdout.isNotEmpty && !capture.isActive) {
         options?.onStdout?.call(utf8.decode(data.stdout, allowMalformed: true));
       }
     }
@@ -497,7 +492,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   }
 
   /// Runs either a builtin command or a WASM stage with stdin/source handling.
-  Future<Result<StageResult, ExecutionError>> _runCommand({
+  Future<Result<StageResult, ExecutionError>> runCommand({
     required String command,
     required List<String> args,
     required ShellExecOptions? options,
@@ -516,7 +511,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     // MemoryShell does, not fall through to coreutils.wasm with an
     // unrecognized argv[0] (silent empty output). The registry sets are the
     // same truth `which` advertises, so execution and `which` now agree.
-    if (!_isCommandAvailable(command)) {
+    if (!isCommandAvailable(command)) {
       return Ok(
         StageResult(
           stdout: const [],
@@ -542,19 +537,19 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     // coreutils.wasm applet cannot). Plain cats keep the applet path so
     // the host-cwd argument projection below keeps applying.
     if (command == 'cat' &&
-        await _catNeedsPointerSeam(args, options, inputSource)) {
+        await catNeedsPointerSeam(args, options, inputSource)) {
       return _runBuiltin(
         stage: Stage(command: command, args: args),
         options: options,
         inputSource: inputSource,
       );
     }
-    final cwd = _effectiveCwd(options);
-    final cwdArgs = _rewriteRelativeArgs(command, args, cwd);
+    final cwd = effectiveCwd(options);
+    final cwdArgs = rewriteRelativeArgs(command, args, cwd);
     final effectiveArgs = inputSource != null && command != 'rg'
         ? [...cwdArgs, inputSource]
         : cwdArgs;
-    return _runStage(
+    return runStage(
       command: command,
       args: effectiveArgs,
       options: options,
@@ -584,15 +579,15 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
 
     // One output accumulator per exec: pipelines APPEND to it (POSIX — the
     // output of `echo a; echo b` is both lines, not the last one).
-    _lastStdout = '';
-    _lastStderr = '';
-    final result = await runShellScript(script, _scriptRunner, options);
+    lastStdout = '';
+    lastStderr = '';
+    final result = await runShellScript(script, scriptRunner, options);
     if (result.isErr) return Err(result.errorOrNull!);
 
     return Ok(
       ShellExecResult(
-        stdout: _lastStdout ?? '',
-        stderr: _lastStderr ?? '',
+        stdout: lastStdout ?? '',
+        stderr: lastStderr ?? '',
         exitCode: result.valueOrNull!,
       ),
     );
@@ -609,7 +604,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     ShellExecOptions? options,
   }) async {
     final token = options?.cancelToken;
-    final cancelled = _cancelledJobError(token);
+    final cancelled = cancelledJobError(token);
     if (cancelled != null) {
       return Err(cancelled);
     }
@@ -635,16 +630,16 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
             jobLogRedactor: options?.jobLogRedactor,
           );
     // A host-less shell (unit embeddings) already receives a physical log
-    // path. _hostPath's guest-root stripping is valid only with a sandbox
+    // path. hostPath's guest-root stripping is valid only with a sandbox
     // root (or an actual mount) to project into.
     final hostLogPath = hasMount || (sandboxHostPath?.isNotEmpty ?? false)
-        ? _hostPath(logPath)
+        ? hostPath(logPath)
         : logPath;
-    final prep = await _buildJobLog(id, hostLogPath, jobOptions);
+    final prep = await buildJobLog(id, hostLogPath, jobOptions);
     if (prep.isErr) return Err(prep.errorOrNull!);
     final (:ceiling, :logFile) = prep.valueOrNull!;
     return Ok(
-      _wireJob(
+      wireJob(
         command,
         id: id,
         logPath: logPath,
@@ -660,7 +655,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   /// `File.openWrite` under a try/catch is false safety — the open starts
   /// eagerly but its failure is async and unowned, so open-class errors
   /// (missing dir, permissions, ENOSPC) escaped to the zone mid-job.
-  Future<Result<io.RandomAccessFile, ExecutionError>> _openJobLog(
+  Future<Result<io.RandomAccessFile, ExecutionError>> openJobLog(
     String logPath,
   ) async {
     try {
@@ -682,7 +677,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   /// (RandomAccessFile allows one op at a time) and consumes write errors.
   /// [ceiling] is built by the caller before the log opens; [options] still
   /// carries the exec side (cwd/env/timeout) into the job-local run.
-  SandboxShellJob _wireJob(
+  SandboxShellJob wireJob(
     String command, {
     required String id,
     required String logPath,
@@ -761,43 +756,47 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       qjs: qjs,
       sqlite3: sqlite3,
       lua: lua,
-      workingDirectory: _currentDir,
+      workingDirectory: currentDir,
       sandboxHostPath: sandboxHostPath,
       projectMount: projectMount,
-      httpClient: _httpClient,
+      httpClient: httpClient,
       moduleLoader: moduleLoader,
       lazyModuleCache: _lazyModules,
     );
-    clone._shellEnv.addAll(_shellEnv);
+    clone.shellEnv.addAll(shellEnv);
     return clone;
   }
 
   /// Script interpreter callbacks (control flow + command substitution are
   /// implemented once in `shell_script.dart` and shared with MemoryShell).
-  late final ShellScriptRunner _scriptRunner = ShellScriptRunner(
+  late final ShellScriptRunner scriptRunner = ShellScriptRunner(
     runPipeline: (pipeline, options, depth) async {
-      final result = await _runPipeline(pipeline, options, depth);
+      final result = await runPipeline(pipeline, options, depth);
       if (result.isErr) return Err(result.errorOrNull!);
       return Ok(result.valueOrNull!.exitCode);
     },
-    environment: _effectiveEnv,
-    setVariable: (name, value) => _shellEnv[name] = value,
-    capture: _capture,
+    environment: effectiveEnv,
+    setVariable: (name, value) => shellEnv[name] = value,
+    capture: capture,
     saveOutputs: () =>
-        ShellOutputSnapshot(stdout: _lastStdout, stderr: _lastStderr),
+        ShellOutputSnapshot(stdout: lastStdout, stderr: lastStderr),
     restoreOutputs: (snapshot) {
-      _lastStdout = snapshot.stdout;
-      _lastStderr = snapshot.stderr;
+      lastStdout = snapshot.stdout;
+      lastStderr = snapshot.stderr;
     },
     allowFdDuplication: true,
   );
 
-  final ShellOutputCapture _capture = ShellOutputCapture();
+/// Internal: shared across the wasm_shell facade files.
+  final ShellOutputCapture capture = ShellOutputCapture();
 
-  String? _lastStdout;
-  String? _lastStderr;
+/// Internal: shared across the wasm_shell facade files.
+  String? lastStdout;
+/// Internal: shared across the wasm_shell facade files.
+  String? lastStderr;
 
-  Future<Result<ShellExecResult, ExecutionError>> _runPipeline(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<ShellExecResult, ExecutionError>> runPipeline(
     Pipeline pipeline,
     ShellExecOptions? options, [
     int depth = 0,
@@ -813,7 +812,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     String? previousOutputFile;
     try {
       for (var i = 0; i < pipeline.stages.length; i++) {
-        final outcome = await _runPipelineStage(
+        final outcome = await runPipelineStage(
           pipeline.stages[i],
           index: i,
           isLast: i == pipeline.stages.length - 1,
@@ -829,9 +828,9 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
         previousOutputFile = '$pipeDir/pipe_$i';
       }
     } finally {
-      await _cleanup(tempFiles);
+      await cleanup(tempFiles);
       try {
-        final dir = io.Directory(_hostPath(pipeDir));
+        final dir = io.Directory(hostPath(pipeDir));
         if (await dir.exists()) await dir.delete(recursive: true);
       } on Object {
         // ignore cleanup failures
@@ -840,19 +839,19 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
 
     return Ok(
       ShellExecResult(
-        stdout: _lastStdout ?? '',
-        stderr: _lastStderr ?? '',
-        exitCode: _lastStageExitCode ?? 0,
+        stdout: lastStdout ?? '',
+        stderr: lastStderr ?? '',
+        exitCode: lastStageExitCode ?? 0,
       ),
     );
   }
 
-  /// Monotonic discriminator for per-execution pipe dirs (see _runPipeline).
+  /// Monotonic discriminator for per-execution pipe dirs (see runPipeline).
   int _pipeSeq = 0;
 
   /// Expands and runs one pipeline stage, then stores its output into its
   /// redirect target, the accumulator, or the execution's pipe file.
-  Future<Result<StageResult, ExecutionError>> _runPipelineStage(
+  Future<Result<StageResult, ExecutionError>> runPipelineStage(
     Stage stage, {
     required int index,
     required bool isLast,
@@ -867,14 +866,14 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     // are visible, then pathname-expand unquoted glob words against the
     // sandbox fs (gh-1393 WS-1: bash-identical globbing — no match keeps
     // the literal word).
-    final expansion = await _expandStage(stage, options, depth);
+    final expansion = await expandStage(stage, options, depth);
     if (expansion.isErr) {
       return Err(expansion.errorOrNull!);
     }
     final expandedStage = expansion.valueOrNull!;
 
     final redirects = collectStageRedirects(expandedStage.redirects);
-    final input = await _stageInputSource(
+    final input = await stageInputSource(
       redirects,
       inputSource,
       index,
@@ -883,7 +882,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       pipeDir,
     );
 
-    final result = await _runCommand(
+    final result = await runCommand(
       command: expandedStage.command,
       args: expandedStage.args,
       options: options,
@@ -895,9 +894,9 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       return Err(result.errorOrNull!);
     }
     final data = result.valueOrNull!;
-    _lastStageExitCode = data.exitCode;
+    lastStageExitCode = data.exitCode;
 
-    return _finishStage(
+    return finishStage(
       data: data,
       redirects: redirects,
       index: index,
@@ -910,7 +909,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
 
   /// Strips the host sandbox root from error text so messages speak the
   /// sandbox paths the agent used (issue #1156 E4).
-  String _sanitizeSandboxText(String text) {
+  String sanitizeSandboxText(String text) {
     final host = sandboxHostPath;
     if (host == null || host.isEmpty) return text;
     var sanitized = text.replaceAll(host, '');
@@ -922,9 +921,11 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     return sanitized;
   }
 
-  int? _lastStageExitCode;
+/// Internal: shared across the wasm_shell facade files.
+  int? lastStageExitCode;
 
-  Future<Result<StageResult, ExecutionError>> _runStage({
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> runStage({
     required String command,
     required List<String> args,
     required ShellExecOptions? options,
@@ -936,11 +937,11 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       // Issue #640: a failed lazy compile of an interpreter must degrade to
       // a normal failed command (exit 1 + stderr), never crash the host.
       final message = loaded.errorOrNull!;
-      _lastStageExitCode = 1;
+      lastStageExitCode = 1;
       return Ok(
         StageResult(
           stdout: const [],
-          stderr: utf8.encode('${_sanitizeSandboxText(message)}\n'),
+          stderr: utf8.encode('${sanitizeSandboxText(message)}\n'),
           exitCode: 1,
         ),
       );
@@ -950,7 +951,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
 
     final env = await _stageEnv(command, options);
     if (env.isErr) return Err(env.errorOrNull!);
-    final built = await _buildStageInstance(
+    final built = await buildStageInstance(
       module: module,
       command: command,
       argv: argv,
@@ -964,7 +965,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       return Err(
         ExecutionError(
           error.code,
-          _sanitizeSandboxText(error.message),
+          sanitizeSandboxText(error.message),
           cause: error.cause,
         ),
       );
@@ -977,15 +978,15 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     final noiseFilter = _isPythonCommand(command)
         ? WasiPythonNoiseFilter()
         : null;
-    final io = _StageIo();
-    final stdoutSub = _subscribeStdout(
+    final io = StageIo();
+    final stdoutSub = subscribeStdout(
       instance,
       io,
       bridge,
       options?.onStdout,
       captureStdout,
     );
-    final stderrSub = _subscribeStderr(
+    final stderrSub = subscribeStderr(
       instance,
       io,
       options?.onStderr,
@@ -996,7 +997,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     // the drain's quiet window only covers streams that can still emit.
     if (stdoutSub == null) io.stdoutDone = true;
     if (stderrSub == null) io.stderrDone = true;
-    final run = await _runWasiStart(
+    final run = await runWasiStart(
       instance,
       io,
       bridge,
@@ -1022,7 +1023,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       return Err(
         ExecutionError(
           error.code,
-          _sanitizeSandboxText(error.message),
+          sanitizeSandboxText(error.message),
           cause: error.cause,
           stdout: _tailCapture(
             utf8.decode(io.stdoutBuffer, allowMalformed: true),
@@ -1033,7 +1034,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
         ),
       );
     }
-    _lastStageExitCode = outcome.valueOrNull!;
+    lastStageExitCode = outcome.valueOrNull!;
 
     // The python noise filter holds back a trailing partial line — flush
     // whatever survives into the captured stderr once the run settled.
@@ -1046,7 +1047,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       StageResult(
         stdout: io.stdoutBuffer,
         stderr: io.stderrBuffer,
-        exitCode: _lastStageExitCode ?? 0,
+        exitCode: lastStageExitCode ?? 0,
       ),
     );
   }
@@ -1067,7 +1068,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     String command,
     ShellExecOptions? options,
   ) async {
-    if (!_isPythonCommand(command)) return Ok(_effectiveEnv(options));
+    if (!_isPythonCommand(command)) return Ok(effectiveEnv(options));
     try {
       await _ensurePythonStdlib();
     } on Object catch (e) {
@@ -1078,7 +1079,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
         ),
       );
     }
-    final env = _effectiveEnv(options);
+    final env = effectiveEnv(options);
     // Let the interpreter import pip-installed wheels (an explicit user
     // PYTHONPATH, e.g. via `export`, wins).
     env.putIfAbsent('PYTHONPATH', () => _pythonSitePackages);
@@ -1096,7 +1097,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     return enabled
         ? FaHttpBridge(
             sandboxRoot: sandboxHostPath!,
-            httpClient: _httpClient,
+            httpClient: httpClient,
             // gh-1444 AC3: bridged python requests that die on the
             // transport are logged, not just folded into the OSError.
             logFailure: (line) => AppLog.i('bridge', line),
@@ -1113,7 +1114,8 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   static const Duration _drainQuiet = Duration(milliseconds: 40);
   static const Duration _drainBudget = Duration(seconds: 2);
 
-  Future<void> _drainStageStdio(_StageIo io) async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<void> drainStageStdio(StageIo io) async {
     if (io.stdoutDone && io.stderrDone) return;
     final sw = Stopwatch()..start();
     var stableFor = Duration.zero;
@@ -1197,7 +1199,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       );
     }
     final pip = SandboxPipBuiltins(
-      httpClient: _httpClient,
+      httpClient: httpClient,
       sitePackagesPath: _pythonSitePackages,
       writeBinaryFile: _pipWriteBinary,
       listDirectory: _pipListDirectory,
@@ -1205,17 +1207,17 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
       removeFile: _pipRemoveFile,
       removeDirectory: _pipRemoveDirectory,
     );
-    return _builtinOk(await pip.run(stage.args, timeout: options?.timeout));
+    return builtinOk(await pip.run(stage.args, timeout: options?.timeout));
   }
 
   Future<void> _pipWriteBinary(String path, List<int> bytes) async {
-    final file = _hostFile(path);
+    final file = hostFile(path);
     await file.parent.create(recursive: true);
     await file.writeAsBytes(bytes);
   }
 
   Future<List<SandboxDirEntry>?> _pipListDirectory(String path) async {
-    final dir = io.Directory(_hostPath(path));
+    final dir = io.Directory(hostPath(path));
     if (!await dir.exists()) return null;
     final entries = <SandboxDirEntry>[];
     await for (final entity in dir.list(followLinks: false)) {
@@ -1228,18 +1230,18 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   }
 
   Future<String?> _pipReadTextFile(String path) async {
-    final file = _hostFile(path);
+    final file = hostFile(path);
     if (!await file.exists()) return null;
     return file.readAsString();
   }
 
   Future<void> _pipRemoveFile(String path) async {
-    final file = _hostFile(path);
+    final file = hostFile(path);
     if (await file.exists()) await file.delete();
   }
 
   Future<void> _pipRemoveDirectory(String path) async {
-    final dir = io.Directory(_hostPath(path));
+    final dir = io.Directory(hostPath(path));
     if (await dir.exists()) await dir.delete(recursive: true);
   }
 }

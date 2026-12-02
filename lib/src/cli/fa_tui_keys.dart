@@ -1,16 +1,27 @@
-part of 'fa_tui.dart';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'tui_editor.dart';
+import 'tui_prompt.dart';
+
+
+import 'fa_tui.dart';
+
 
 extension FaTuiModelKeys on FaTuiModel {
-  UiUpdate _handleKey(KeyMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleKey(KeyMsg msg) {
     // Hub overlay: a full-screen modal owns every key while open (before
     // prompt/menu so the overlay is not shortcut through those zones).
-    if (hub != null) return _handleHubKey(msg);
+    if (hub != null) return handleHubKey(msg);
 
     // Prompt mode: route keys to the interactive prompt zone.
     if (prompt != null) return _handlePromptKey(msg);
 
     // Picker mode: arrows navigate, enter/tab select, esc closes.
-    if (menuOpen && menuModelMode) return _handlePickerKey(msg);
+    if (menuOpen && menuModelMode) return handlePickerKey(msg);
 
     // Slash/menu mode: arrows navigate, enter/tab accept, esc closes, and
     // typing keeps editing so `/models` can be typed in full. Path
@@ -18,10 +29,10 @@ extension FaTuiModelKeys on FaTuiModel {
     // submitting (issue #275 review).
     if (menuOpen) {
       if (menuTokenStart > 0) {
-        final pathKey = _handlePathMenuKey(msg);
+        final pathKey = handlePathMenuKey(msg);
         if (pathKey != null) return pathKey;
       } else {
-        return _handleSlashMenuKey(msg);
+        return handleSlashMenuKey(msg);
       }
     }
 
@@ -36,10 +47,10 @@ extension FaTuiModelKeys on FaTuiModel {
   /// Normal-mode control keys (submit/steer/newline/interrupt/abort); null
   /// when the key belongs to another cluster.
   UiUpdate? _handleControlKey(KeyMsg msg) {
-    return _handlePasteImageKey(msg) ??
+    return handlePasteImageKey(msg) ??
         _handleSubmitKeys(msg) ??
         _handleQueueKeys(msg) ??
-        _handleInterruptKeys(msg);
+        handleInterruptKeys(msg);
   }
 
   /// Normal-mode submit keys (enter/ctrl+s) and the newline-insertion
@@ -56,15 +67,15 @@ extension FaTuiModelKeys on FaTuiModel {
           final pending = inputText.trim();
           var model = this;
           if (pending.isNotEmpty) {
-            final (enqueued, _) = model._enqueue(pending, steer: true);
+            final (enqueued, _) = model.enqueue(pending, steer: true);
             model = enqueued;
           }
-          return model._steerAll(includePending: false);
+          return model.steerAll(includePending: false);
         }
         // Ctrl+S always submits, regardless of terminal Shift+Enter support.
         final text = inputText.trim();
         if (text.isEmpty) return (this, null);
-        return _submit(text);
+        return submit(text);
       case 'ctrl+o':
       case 'ctrl+j':
       case 'shift+enter':
@@ -108,9 +119,9 @@ extension FaTuiModelKeys on FaTuiModel {
         !line.startsWith('!')) {
       // While a run streams, plain messages queue up (kimi-cli); slash
       // and bang commands execute immediately via the normal path.
-      return _enqueue(line);
+      return enqueue(line);
     }
-    return _submit(line);
+    return submit(line);
   }
 
   /// Normal-mode history scroll keys; null when the key belongs to another
@@ -163,7 +174,7 @@ extension FaTuiModelKeys on FaTuiModel {
           null,
         );
       }
-      return (_scrolledTo(scrollOffset - 1), null);
+      return (scrolledTo(scrollOffset - 1), null);
     }
     return (this, null);
   }
@@ -204,7 +215,7 @@ extension FaTuiModelKeys on FaTuiModel {
           );
         }
         if (inputText.isEmpty) {
-          return (_scrolledTo(scrollOffset + 1), null);
+          return (scrolledTo(scrollOffset + 1), null);
         }
         return (this, null);
       default:
@@ -220,12 +231,12 @@ extension FaTuiModelKeys on FaTuiModel {
     switch (msg.key) {
       case 'pgup':
         return (
-          _scrolledTo(scrollOffset - _viewportHeight, pageGesture: true),
+          scrolledTo(scrollOffset - viewportHeight, pageGesture: true),
           null,
         );
       case 'pgdown':
         return (
-          _scrolledTo(scrollOffset + _viewportHeight, pageGesture: true),
+          scrolledTo(scrollOffset + viewportHeight, pageGesture: true),
           null,
         );
       default:
@@ -238,7 +249,7 @@ extension FaTuiModelKeys on FaTuiModel {
   /// key — the cluster below owns it.
   UiUpdate? _handleJumpLiveKey(KeyMsg msg) {
     if (msg.key != 'end' || inputText.isNotEmpty) return null;
-    return (_jumpToLive(), null);
+    return (jumpToLive(), null);
   }
 
   /// Normal-mode cursor motion keys; null when the key belongs to another
@@ -253,7 +264,7 @@ extension FaTuiModelKeys on FaTuiModel {
     // overlay (issue #275) — moving off a token closes it, moving onto
     // one opens it.
     final (navModel, navCmd) = result;
-    return (_updateMenuForInput(navModel as FaTuiModel), navCmd);
+    return (updateMenuForEditedInput(navModel as FaTuiModel), navCmd);
   }
 
   /// Normal-mode left/right arrow keys; null when the key belongs to
@@ -277,9 +288,9 @@ extension FaTuiModelKeys on FaTuiModel {
   UiUpdate? _handleWordNavKey(KeyMsg msg) {
     switch (msg.key) {
       case 'alt+left':
-        return (copyWith(cursor: _wordStartBefore(inputText, cursor)), null);
+        return (copyWith(cursor: wordStartBefore(inputText, cursor)), null);
       case 'alt+right':
-        return (copyWith(cursor: _wordEndAfter(inputText, cursor)), null);
+        return (copyWith(cursor: wordEndAfter(inputText, cursor)), null);
       default:
         return null;
     }
@@ -308,7 +319,7 @@ extension FaTuiModelKeys on FaTuiModel {
         _handleKillKey(msg) ??
         _handleReadlineKey(msg) ??
         _handleDeleteKey(msg) ??
-        _handleCharInsertKey(msg);
+        handleCharInsertKey(msg);
     // Any real edit exits history browsing (the recalled entry becomes the
     // new draft).
     if (historyIndex == -1) return result;
@@ -325,7 +336,7 @@ extension FaTuiModelKeys on FaTuiModel {
       case 'backspace':
         if (cursor == 0 || inputText.isEmpty) return (this, null);
         return (
-          _updateMenuForInput(copyWith(editor: editor.backspace())),
+          updateMenuForEditedInput(copyWith(editor: editor.backspace())),
           null,
         );
       default:
@@ -343,13 +354,13 @@ extension FaTuiModelKeys on FaTuiModel {
         // unix-line-discard — also what most terminals send for Cmd+Backspace).
         if (cursor == 0) return (this, null);
         return (
-          _updateMenuForInput(copyWith(editor: editor.killToLineStart())),
+          updateMenuForEditedInput(copyWith(editor: editor.killToLineStart())),
           null,
         );
       case 'ctrl+w':
         if (cursor == 0) return (this, null);
         return (
-          _updateMenuForInput(copyWith(editor: editor.killWordBefore())),
+          updateMenuForEditedInput(copyWith(editor: editor.killWordBefore())),
           null,
         );
       default:
@@ -378,7 +389,7 @@ extension FaTuiModelKeys on FaTuiModel {
       default:
         return null;
     }
-    return (_updateMenuForInput(copyWith(editor: edited)), null);
+    return (updateMenuForEditedInput(copyWith(editor: edited)), null);
   }
 
   /// Normal-mode forward delete; null when the key belongs to another
@@ -388,7 +399,7 @@ extension FaTuiModelKeys on FaTuiModel {
       case 'delete':
         if (cursor >= inputText.length) return (this, null);
         return (
-          _updateMenuForInput(copyWith(editor: editor.deleteForward())),
+          updateMenuForEditedInput(copyWith(editor: editor.deleteForward())),
           null,
         );
       default:
@@ -412,10 +423,10 @@ extension FaTuiModelKeys on FaTuiModel {
       if (reader == null || prompt == null) return (this, null);
       // The terminal's bracketed paste of this same gesture already landed (or
       // the clipboard read is still in flight): one gesture, one insertion.
-      if (_pasteboardProbeInFlight()) return (this, null);
+      if (pasteboardProbeInFlight()) return (this, null);
       final armed = copyWith();
       final gestureMs = nowFn().millisecondsSinceEpoch;
-      armed._pasteboardProbeFiredAtMs = gestureMs;
+      armed.pasteboardProbeFiredAtMs = gestureMs;
       return (
         armed,
         () async => PromptClipboardTextMsg(await reader(), gestureMs),
@@ -425,8 +436,8 @@ extension FaTuiModelKeys on FaTuiModel {
     if (key == null) return (this, null);
     final (state: next, resolved: answer) = handleTuiPromptKey(prompt!, key);
     if (answer != null) {
-      _promptCompleter?.complete(answer);
-      _promptCompleter = null;
+      promptCompleter?.complete(answer);
+      promptCompleter = null;
       return (copyWith(clearPrompt: true), null);
     }
     return (copyWith(prompt: next), null);
@@ -449,7 +460,7 @@ extension FaTuiModelKeys on FaTuiModel {
       'esc' => const PromptEscape(),
       'tab' => const PromptTab(),
       'backspace' => const PromptBackspace(),
-      _ => _promptNavKey(msg) ?? _promptChar(msg),
+      _ => _promptNavKey(msg) ?? promptChar(msg),
     };
   }
 

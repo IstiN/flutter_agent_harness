@@ -2,7 +2,12 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:fa/apps/dynamic_messages.dart';
+import 'package:fa/services/project_mount_env.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'agent_service.dart';
 
 /// Subagent observe/send surface of [AgentService] (the settings
 /// Agents section) plus the dynamic-messages host factory and the
@@ -13,13 +18,13 @@ part of 'agent_service.dart';
 extension AgentServiceSubagents on AgentService {
   /// The session's retained-subagent registry (null before the agent is
   /// built). The settings Agents section renders the live tree from it.
-  SubagentManager? get subagentManager => _subagentManager;
+  SubagentManager? get subagentManager => subagentManagerValue;
 
   /// Test-only injection: the lightweight constructor (pre-built agent)
   /// never builds the messaging fabric, so widget tests that exercise
   /// subagent surfaces (badge, task list) install a bare manager here.
   @visibleForTesting
-  set subagentManager(SubagentManager? manager) => _subagentManager = manager;
+  set subagentManager(SubagentManager? manager) => subagentManagerValue = manager;
 
   /// Reads the last [tail] messages of subagent [id]'s session as
   /// `(role, text)` pairs (settings Agents section → observe). Empty when
@@ -28,7 +33,7 @@ extension AgentServiceSubagents on AgentService {
     String id, {
     int tail = 20,
   }) async {
-    final handle = _subagentManager?[id];
+    final handle = subagentManagerValue?[id];
     if (handle == null) return const [];
     try {
       return await _observeSubagentSessionTail(handle, tail);
@@ -46,7 +51,7 @@ extension AgentServiceSubagents on AgentService {
   ) async {
     final exists = await env.fileInfo(handle.sessionId);
     if (exists.valueOrNull == null) return const [];
-    final session = await _repo.open(_subagentSessionMetadata(handle));
+    final session = await repo.open(subagentSessionMetadata(handle));
     return AgentService.tailMessagePairs(
       await session.buildContextMessages(),
       tail,
@@ -57,17 +62,17 @@ extension AgentServiceSubagents on AgentService {
   /// send): appends to the child session and marks it resumed. Falls back to
   /// the sibling pending-queue when the session is unavailable.
   Future<void> sendToSubagent(String id, String message) async {
-    final handle = _subagentManager?[id];
+    final handle = subagentManagerValue?[id];
     if (handle == null) {
       throw StateError('no subagent "$id"');
     }
     AgentService.ensureSendableSubagent(handle, id);
     try {
-      final session = await _repo.open(_subagentSessionMetadata(handle));
+      final session = await repo.open(subagentSessionMetadata(handle));
       await session.appendMessage(UserMessage.text(message));
     } on Object {
       // Fall back to the sibling pending queue when the session is gone.
-      await _subagentManager!.enqueueMessage(
+      await subagentManagerValue!.enqueueMessage(
         id,
         SubagentMessage(
           fromId: 'parent',
@@ -77,12 +82,13 @@ extension AgentServiceSubagents on AgentService {
       );
       return;
     }
-    await _subagentManager!.update(id, status: SubagentStatus.running);
+    await subagentManagerValue!.update(id, status: SubagentStatus.running);
   }
 
   /// The child-transcript metadata both observe and send open the session
   /// with (epoch creation time; the path IS the session id).
-  SessionMetadata _subagentSessionMetadata(SubagentHandle handle) {
+  /// Internal: shared across the agent_service facade files.
+  SessionMetadata subagentSessionMetadata(SubagentHandle handle) {
     return SessionMetadata(
       id: handle.sessionId,
       createdAt: DateTime.fromMillisecondsSinceEpoch(0),
@@ -91,13 +97,14 @@ extension AgentServiceSubagents on AgentService {
     );
   }
 
-  DynamicMessagesService _buildDynamicMessages() => DynamicMessagesService(
+  /// Internal: shared across the agent_service facade files.
+  DynamicMessagesService buildDynamicMessages() => DynamicMessagesService(
     env: env,
     sendText: sendText,
-    sessionIdOf: () => _sessionId,
-    sessionFileOf: () => _sessionFile,
-    mediaGatewayOf: () => _mediaGateway,
-    videoReaderOf: () => _videoReader,
+    sessionIdOf: () => sessionId,
+    sessionFileOf: () => sessionFile,
+    mediaGatewayOf: () => mediaGatewayValue,
+    videoReaderOf: () => videoReaderValue,
     hostSecretsOf: hostSecrets,
     llmHandlerOf: () => completeOnce,
     asrTranscriberOf: resolveAsrTranscriber,

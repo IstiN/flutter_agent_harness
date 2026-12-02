@@ -1,7 +1,32 @@
 // The CLI IO surface, split out of `agent_cli.dart` to keep that file
-// under the repo's 2800-line size gate. Same library (a `part of`), so
-// the adapters stay library-private while every part file sees them.
-part of 'agent_cli.dart';
+// under the repo's 2800-line size gate (a facade library importing
+// `agent_cli.dart`).
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../agent/image_recovery.dart'
+    show imageRecoveryFailedText, imageRecoveryNotice, imageRecoveryNoticeText;
+import '../agent/image_registry.dart'
+    show imageCapLearnedNotice, imageDropReportNotice;
+import '../plugins/plugin.dart';
+import '../providers/payload_stall.dart'
+    show payloadStallAdvice, payloadStallAdviceLine;
+import '../providers/copilot_oauth.dart' show copilotProviderCardNotice;
+import '../providers/provider_common.dart' show textOnlyImageDropNotice;
+import '../providers/stream_trace.dart';
+import '../providers/transient_retry_stream.dart';
+import '../skills/operative_pins.dart' show operativePinNotice;
+import '../task/deliverables.dart' show deliverableDurabilityLog;
+import '../task/delivery_slo.dart' show deliverySloSink;
+import 'agent_cli.dart';
+import 'key_event.dart';
+import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
+import 'prompt_templates.dart' show defaultAgentMode;
+import 'tui_repl.dart' show TuiStyle;
+import 'tui_theme.dart' show tuiAccent2Soft, tuiAccentSoft;
 
 /// Terminal IO abstracted for testability.
 ///
@@ -52,8 +77,8 @@ String defaultAgentCliSystemPrompt(String cwd) =>
     defaultAgentMode(cwd).systemPrompt;
 
 /// Adapts [CliIO] to the [PluginIO] surface exposed to plugins.
-final class _PluginIO implements PluginIO {
-  _PluginIO(this._io);
+final class CliPluginIO implements PluginIO {
+  CliPluginIO(this._io);
 
   final CliIO _io;
 
@@ -67,11 +92,13 @@ final class _PluginIO implements PluginIO {
 /// Wraps another [CliIO] and routes [write]/[writeln] into the active
 /// [FaTuiController] output history while it is running. Input and interrupt
 /// streams are delegated unchanged.
-final class _TuiCliIO implements CliIO {
-  _TuiCliIO(this._delegate);
+final class TuiCliIO implements CliIO {
+  TuiCliIO(this._delegate);
 
   final CliIO _delegate;
-  FaTuiController? _tui;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  FaTuiController? tui;
 
   @override
   Stream<String> get lines => _delegate.lines;
@@ -96,7 +123,7 @@ final class _TuiCliIO implements CliIO {
 
   @override
   void write(String text) {
-    final tui = _tui;
+    final tui = this.tui;
     if (tui != null) {
       // StreamTrace render mark (diagnostic, no-op unless active): text
       // and thinking deltas both reach the screen through this seam in
@@ -113,7 +140,7 @@ final class _TuiCliIO implements CliIO {
 
   @override
   void writeln(String text) {
-    final tui = _tui;
+    final tui = this.tui;
     if (tui != null) {
       tui.sendOutput(text, newline: true);
     } else {
@@ -125,8 +152,10 @@ final class _TuiCliIO implements CliIO {
 /// Minimal ANSI styling helper. When [enabled] is false all methods return
 /// the input unchanged, which keeps tests deterministic and avoids escape
 /// sequences in headless / piped output.
-final class _Style implements TuiStyle {
-  _Style({required this.enabled});
+/// Internal: shared across the agent_cli facade files.
+@internal
+final class Style implements TuiStyle {
+  Style({required this.enabled});
   final bool enabled;
 
   String _wrap(String text, String code) =>
@@ -156,22 +185,21 @@ final class _Style implements TuiStyle {
 }
 
 /// Run-notice wiring for [AgentCli], split from agent_cli.dart to keep it
-/// under the repo's 2800-line size gate. Same library (a `part of`), so
-/// the extension sees the class's private members.
+/// under the repo's 2800-line size gate.
 extension AgentCliRunNotices on AgentCli {
   /// Test hook: wires the run notices without a full [AgentCli.run] (the
   /// size-gate split moved them beyond a plain unit test's reach).
   void wireRunNoticesForTesting() {
-    _wireTransientRetryNotice();
-    _wireCopilotProviderCard();
-    _wireImageDropNotice();
+    wireTransientRetryNotice();
+    wireCopilotProviderCard();
+    wireImageDropNotice();
     _wireImageCapLearnedNotice();
     _wireImageRecoveryNotice();
     _wireTextOnlyImageDropNotice();
-    _wirePayloadStallAdvice();
-    _wireDeliverySloNotice();
-    _wireDeliverableDurabilityLog();
-    _wireOperativePinNotice();
+    wirePayloadStallAdvice();
+    wireDeliverySloNotice();
+    wireDeliverableDurabilityLog();
+    wireOperativePinNotice();
   }
 
   /// Transient network retry visibility (the Wi-Fi-switch case): the
@@ -182,11 +210,13 @@ extension AgentCliRunNotices on AgentCli {
   /// `rate limited` instead of `connection lost` and appends the hidden
   /// `429_retry` record to the session JSONL — the post-mortem surface
   /// that shows a quota blip was absorbed instead of killing the trial.
-  void _wireTransientRetryNotice() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wireTransientRetryNotice() {
     // gh-2476: the per-attempt facts (elapsed + pooled-connection reuse)
     // land immediately before each transport notice — the handler below
     // consumes them when it stamps the `net_retry` record.
-    transientRetryAttemptFacts = (facts) => _netRetryAttemptFacts = facts;
+    transientRetryAttemptFacts = (facts) => netRetryAttemptFacts = facts;
     transientRetryNotice = (attempt, maxAttempts, delay, reason) {
       // A zero delay is not a retry schedule — it's the connect-stall
       // janitor reporting an abandoned attempt that answered late
@@ -203,13 +233,13 @@ extension AgentCliRunNotices on AgentCli {
       final rateLimited = matchesRateLimitWording(reason);
       final line = _shortNoticeLine(reason);
       io.writeln(
-        _style.dim(
+        style.dim(
           '${rateLimited ? '[net] rate limited' : '[net] connection lost'} '
           '($line)$retryTail',
         ),
       );
-      _logDiagnostic(
-        'transient retry sid=$_logSid attempt=${attempt + 1}/$maxAttempts '
+      logDiagnostic(
+        'transient retry sid=$logSid attempt=${attempt + 1}/$maxAttempts '
         'reason=$line',
       );
       if (rateLimited) {
@@ -219,7 +249,7 @@ extension AgentCliRunNotices on AgentCli {
         // per-attempt record — the post-mortem surface was rate-limit-only,
         // so "what did the provider say per attempt" was unanswerable for
         // plain connection failures.
-        _recordNetRetry(attempt, maxAttempts, delay, reason);
+        recordNetRetry(attempt, maxAttempts, delay, reason);
       }
     };
   }
@@ -237,10 +267,12 @@ extension AgentCliRunNotices on AgentCli {
   /// exchange's geo-restriction family surfaces LOUD — bold transcript
   /// line + fa.log entry. The 2026-11-19 incident's 403 existed only as a
   /// raw fa.log line; the user never saw why Copilot died.
-  void _wireCopilotProviderCard() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wireCopilotProviderCard() {
     copilotProviderCardNotice = (card) {
-      io.writeln(_style.bold('[copilot] $card'));
-      _logDiagnostic('copilot card sid=$_logSid ${_shortNoticeLine(card)}');
+      io.writeln(style.bold('[copilot] $card'));
+      logDiagnostic('copilot card sid=$logSid ${_shortNoticeLine(card)}');
     };
   }
 
@@ -254,7 +286,7 @@ extension AgentCliRunNotices on AgentCli {
     Duration delay,
     String reason,
   ) {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     unawaited(
       session
@@ -282,7 +314,7 @@ extension AgentCliRunNotices on AgentCli {
           )
           .then((_) {})
           .catchError((Object error) {
-            _logDiagnostic('429_retry persist failed sid=$_logSid: $error');
+            logDiagnostic('429_retry persist failed sid=$logSid: $error');
           }),
     );
   }
@@ -298,16 +330,18 @@ extension AgentCliRunNotices on AgentCli {
   /// pooled-connection reuse, ticket.md:18) ride from the ladder's facts
   /// seam, consumed on read so a facts-less notice (a mid-answer resume)
   /// never stamps a stale replay's facts.
-  void _recordNetRetry(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void recordNetRetry(
     int attempt,
     int maxAttempts,
     Duration delay,
     String reason,
   ) {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
-    final facts = _netRetryAttemptFacts;
-    _netRetryAttemptFacts = null;
+    final facts = netRetryAttemptFacts;
+    netRetryAttemptFacts = null;
     unawaited(
       session
           .appendCustomEntry(
@@ -330,7 +364,7 @@ extension AgentCliRunNotices on AgentCli {
           )
           .then((_) {})
           .catchError((Object error) {
-            _logDiagnostic('net_retry persist failed sid=$_logSid: $error');
+            logDiagnostic('net_retry persist failed sid=$logSid: $error');
           }),
     );
   }
@@ -340,18 +374,20 @@ extension AgentCliRunNotices on AgentCli {
   /// the transcript shows ONE latched, aggregated notice per meaningful
   /// drop-situation change — the same dropped set on later requests is
   /// silence, a change or a recovery is one updated line.
-  void _wireImageDropNotice() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wireImageDropNotice() {
     imageDropReportNotice = (report) {
       for (final drop in report.drops) {
-        _logDiagnostic(
-          'image registry drop sid=$_logSid index=${drop.index} '
+        logDiagnostic(
+          'image registry drop sid=$logSid index=${drop.index} '
           'key=${drop.keyPreview}${drop.fromCurrentMessage ? ' (current)' : ''}',
         );
       }
       final view = imageDropUx.observe(report);
       if (view == null) return;
       final line = '[images] ${view.line}';
-      io.writeln(view.prominent ? _style.bold(line) : _style.dim(line));
+      io.writeln(view.prominent ? style.bold(line) : style.dim(line));
     };
   }
 
@@ -359,11 +395,13 @@ extension AgentCliRunNotices on AgentCli {
   /// advice line per stalled payload instead of endless silent retries —
   /// the dim `[net]` transcript line + fa.log entry, same as the other
   /// net notices.
-  void _wirePayloadStallAdvice() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wirePayloadStallAdvice() {
     payloadStallAdvice = (bytes, fingerprint) {
-      io.writeln(_style.dim('[net] ${payloadStallAdviceLine(bytes)}'));
-      _logDiagnostic(
-        'payload stall advice sid=$_logSid bytes=$bytes fp=$fingerprint',
+      io.writeln(style.dim('[net] ${payloadStallAdviceLine(bytes)}'));
+      logDiagnostic(
+        'payload stall advice sid=$logSid bytes=$bytes fp=$fingerprint',
       );
     };
   }
@@ -374,12 +412,12 @@ extension AgentCliRunNotices on AgentCli {
   void _wireImageCapLearnedNotice() {
     imageCapLearnedNotice = (modelId, cap) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '[images] provider refused: too many images for $modelId — '
           'cap learned: $cap; re-sending with fewer images',
         ),
       );
-      _logDiagnostic('image cap learned sid=$_logSid model=$modelId cap=$cap');
+      logDiagnostic('image cap learned sid=$logSid model=$modelId cap=$cap');
     };
   }
 
@@ -392,23 +430,23 @@ extension AgentCliRunNotices on AgentCli {
     imageRecoveryNotice = (event) {
       if (event.failed) {
         final line = imageRecoveryFailedText(event.providerError ?? 'unknown');
-        io.writeln(_style.dim(line));
-        _logDiagnostic(
-          'image 413 recovery failed sid=$_logSid '
+        io.writeln(style.dim(line));
+        logDiagnostic(
+          'image 413 recovery failed sid=$logSid '
           'error=${event.providerError}',
         );
         return;
       }
       io.writeln(
-        _style.dim(
+        style.dim(
           imageRecoveryNoticeText(
             dropped: event.dropped,
             stripped: event.stripped,
           ),
         ),
       );
-      _logDiagnostic(
-        'image 413 recovery pass=${event.pass} sid=$_logSid '
+      logDiagnostic(
+        'image 413 recovery pass=${event.pass} sid=$logSid '
         'dropped=${event.dropped} stripped=${event.stripped}',
       );
     };
@@ -417,10 +455,12 @@ extension AgentCliRunNotices on AgentCli {
   /// Skill-pin notice visibility (gh-1409 P4/P5/P6 "never silent"):
   /// budget drops, lifecycle supersedes/drops, and AC3 repairs get the
   /// same dim transcript line + fa.log entry as the image drops.
-  void _wireOperativePinNotice() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wireOperativePinNotice() {
     operativePinNotice = (notice) {
-      io.writeln(_style.dim('[skills] $notice'));
-      _logDiagnostic('operative pin sid=$_logSid $notice');
+      io.writeln(style.dim('[skills] $notice'));
+      logDiagnostic('operative pin sid=$logSid $notice');
     };
   }
 
@@ -430,11 +470,11 @@ extension AgentCliRunNotices on AgentCli {
   void _wireTextOnlyImageDropNotice() {
     textOnlyImageDropNotice = (dropped) {
       io.writeln(
-        _style.dim(
+        style.dim(
           '[images] $dropped image(s) dropped — model declared text-only',
         ),
       );
-      _logDiagnostic('text-only image drop sid=$_logSid count=$dropped');
+      logDiagnostic('text-only image drop sid=$logSid count=$dropped');
     };
   }
 
@@ -442,10 +482,12 @@ extension AgentCliRunNotices on AgentCli {
   /// lands in fa.log; a BREACH additionally surfaces as a dim transcript
   /// line (stderr in headless mode, where writeln routes) naming the
   /// stalled stage — no silent queues.
-  void _wireDeliverySloNotice() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wireDeliverySloNotice() {
     deliverySloSink = (line) {
-      _logDiagnostic('delivery slo sid=$_logSid $line');
-      if (line.contains('BREACH')) io.writeln(_style.dim(line));
+      logDiagnostic('delivery slo sid=$logSid $line');
+      if (line.contains('BREACH')) io.writeln(style.dim(line));
     };
   }
 
@@ -453,10 +495,12 @@ extension AgentCliRunNotices on AgentCli {
   /// dropped best-effort artifact row lands in fa.log AND surfaces as a
   /// dim transcript line — the degradation is otherwise only discovered
   /// when a post-resume pointer fails to resolve.
-  void _wireDeliverableDurabilityLog() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wireDeliverableDurabilityLog() {
     deliverableDurabilityLog = (line) {
-      _logDiagnostic('deliverable durability sid=$_logSid $line');
-      io.writeln(_style.dim(line));
+      logDiagnostic('deliverable durability sid=$logSid $line');
+      io.writeln(style.dim(line));
     };
   }
 }

@@ -75,23 +75,34 @@ void main() {
   });
 
   // Sanity: the helper's home compiles against the executable's own
-  // imports (bin/fah.dart imports it).
+  // imports (the executable library imports it).
   //
   // gh-1232: bin/fah.dart was split into bin/ part files; the pin
-  // resolution call moved into one of them (fah_runapp.dart). The
-  // import stays pinned to the primary file, the call site to the
-  // executable library as a whole (primary + its part files) — the
-  // same guard-update mechanism bin_main_wiring_reg_test documents.
-  test('fah.dart still imports the helper (wiring guard companion)', () {
-    final fah = File('bin/fah.dart').readAsStringSync();
-    expect(fah, contains("import 'fah_boot_restore.dart';"));
-    final library = StringBuffer(fah);
-    for (final match in RegExp(
-      "^part '(fah_[^']+\\.dart)';",
-      multiLine: true,
-    ).allMatches(fah)) {
-      library.write('\n${File('bin/${match[1]}').readAsStringSync()}');
+  // resolution call moved into one of them (fah_runapp.dart). W2-2
+  // (#2546) then converted the parts partless — real bin libraries now,
+  // imported (not declared) by the entry: the import is pinned to the
+  // executable library as a whole (the primary file plus the transitive
+  // `fah_*.dart` import closure — fah_runapp.dart carries the import
+  // today), and so is the call site — the same guard-update mechanism
+  // bin_main_wiring_reg_test documents.
+  test('the executable library still imports the helper (wiring guard '
+      'companion)', () {
+    final library = StringBuffer();
+    final seen = <String>{};
+    void visit(String name) {
+      if (!seen.add(name)) return;
+      final source = File('bin/$name').readAsStringSync();
+      library.write('\n$source');
+      for (final match in RegExp(
+        "^(?:part|import|export) '(fah_[^']+\\.dart)';",
+        multiLine: true,
+      ).allMatches(source)) {
+        visit(match[1]!);
+      }
     }
-    expect(library.toString(), contains('resolveBootFolderPin('));
+    visit('fah.dart');
+    final source = library.toString();
+    expect(source, contains("import 'fah_boot_restore.dart';"));
+    expect(source, contains('resolveBootFolderPin('));
   });
 }

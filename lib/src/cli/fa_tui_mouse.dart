@@ -2,21 +2,35 @@
 // release routing over the per-frame [TuiHitRegionRegistry], the composer
 // click→caret mapping, and the `/mouse` slash command.
 //
-// Lives in a part file to keep fa_tui.dart under the line gate; the state
-// it drives (`_hitRegions`, `_mouseRouter`, `_mouseHintShown`) is declared
+// Standalone library split out to keep fa_tui.dart under the line gate; the state
+// it drives (`hitRegions`, `mouseRouter`, `mouseHintShown`) is declared
 // on [FaTuiModel] itself — extensions cannot add fields.
-part of 'fa_tui.dart';
 
-extension _TuiMouseRegions on FaTuiModel {
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'package:characters/characters.dart';
+import 'tui_hit_regions.dart';
+import 'tui_text_width.dart'
+    show tuiTextWidth;
+
+
+import 'fa_tui.dart';
+
+
+/// Internal: shared across the fa_tui facade files.
+extension TuiMouseRegions on FaTuiModel {
   /// Click: remember the press point — activation happens on RELEASE
   /// (press-to-release model, standard SGR 1002 button semantics). The
   /// composer caret is the exception: X10 (modes 9/1000) reports presses
   /// only, so mousedown already homes the caret; the SGR release then
   /// re-activates idempotently.
-  UiUpdate _handleMouseClick(MouseClickMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleMouseClick(MouseClickMsg msg) {
     if (!mouseCapture) return (this, null);
-    _mouseRouter.pressAt(msg.mouse.x, msg.mouse.y);
-    final region = _hitRegions.hitTest(msg.mouse.x, msg.mouse.y);
+    mouseRouter.pressAt(msg.mouse.x, msg.mouse.y);
+    final region = hitRegions.hitTest(msg.mouse.x, msg.mouse.y);
     if (region != null && region.kind == TuiRegionKind.composer) {
       return _activateRegion(region, msg.mouse.x, msg.mouse.y);
     }
@@ -26,21 +40,25 @@ extension _TuiMouseRegions on FaTuiModel {
   /// Motion while pressed: past the drag threshold the gesture becomes a
   /// drag and its release activates nothing (E1 — a drag with capture on
   /// is the user attempting a selection).
-  UiUpdate _handleMouseMotion(MouseMotionMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleMouseMotion(MouseMotionMsg msg) {
     if (!mouseCapture) return (this, null);
-    _mouseRouter.motionTo(msg.mouse.x, msg.mouse.y);
+    mouseRouter.motionTo(msg.mouse.x, msg.mouse.y);
     return (this, null);
   }
 
   /// Release: [TuiMouseRouter.releaseAt] classifies the gesture and
   /// hit-tests the release point (topmost region wins); a click on a
   /// region routes to [_activateRegion].
-  UiUpdate _handleMouseRelease(MouseReleaseMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleMouseRelease(MouseReleaseMsg msg) {
     if (!mouseCapture) return (this, null);
-    final gesture = _mouseRouter.releaseAt(
+    final gesture = mouseRouter.releaseAt(
       msg.mouse.x,
       msg.mouse.y,
-      _hitRegions,
+      hitRegions,
     );
     if (gesture is! MouseClickGesture) return (this, null);
     return _activateRegion(gesture.region, msg.mouse.x, msg.mouse.y);
@@ -60,8 +78,8 @@ extension _TuiMouseRegions on FaTuiModel {
         // take the SAME handler keyboard-Enter uses (a plain slash menu
         // has no picker id, so the picker path would silently no-op).
         final selected = copyWith(menuSelected: index);
-        if (!menuModelMode) return selected._acceptSlashMenuItem();
-        return selected._acceptPickerAt(index);
+        if (!menuModelMode) return selected.acceptSlashMenuItem();
+        return selected.acceptPickerAt(index);
       case TuiRegionKind.queueRow:
         final index = region.index;
         if (index < 0 || index >= queue.length) return (this, null);
@@ -70,7 +88,7 @@ extension _TuiMouseRegions on FaTuiModel {
       case TuiRegionKind.jumpLive:
         // The held-mode jump chip (gh-1439): the counter row IS the
         // on-screen re-engage affordance — one click returns to live.
-        return (_jumpToLive(), null);
+        return (jumpToLive(), null);
       case TuiRegionKind.scrollback:
         return (this, null);
     }
@@ -85,9 +103,9 @@ extension _TuiMouseRegions on FaTuiModel {
   int _caretForComposerClick(int clickRow, int clickCol) {
     // Band mode (#806): the gutter owns its leading columns on every
     // composer row — clicks in the gutter clamp to the row's first cell,
-    // chunks wrap at the content width. [_activeGutterWidth] stands down
+    // chunks wrap at the content width. [activeGutterWidth] stands down
     // under 4 columns, where the painter drops the cue too.
-    final gutter = _activeGutterWidth;
+    final gutter = activeGutterWidth;
     final content = termWidth - gutter;
     final width = content < 1 ? 1 : content;
     final col = gutter > 0
@@ -130,7 +148,9 @@ extension _TuiMouseRegions on FaTuiModel {
   /// `/mouse` flips; an explicit arg must parse. OFF prints the
   /// keyboard-degrade hint once per session (E4). Null when [text] is
   /// not the /mouse command.
-  FaTuiUpdate? _handleMouseCommand(String text) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiUpdate? handleMouseCommand(String text) {
     const cmd = '/mouse';
     if (text != cmd && !text.startsWith('$cmd ')) return null;
     final arg = text == cmd ? '' : text.substring(cmd.length + 1).trim();
@@ -139,13 +159,13 @@ extension _TuiMouseRegions on FaTuiModel {
       case 'on':
         return (copyWith(mouseCapture: true, inputText: '', cursor: 0), null);
       case 'off':
-        final hint = _mouseHintShown
+        final hint = mouseHintShown
             ? null
             : 'mouse capture off — wheel and clicks disabled; /mouse to '
                   're-enable';
-        _mouseHintShown = true;
+        mouseHintShown = true;
         return (
-          (hint == null ? this : _appendServiceLine(_dim(hint))).copyWith(
+          (hint == null ? this : appendServiceLine(faTuiDim(hint))).copyWith(
             mouseCapture: false,
             inputText: '',
             cursor: 0,
@@ -154,8 +174,8 @@ extension _TuiMouseRegions on FaTuiModel {
         );
       default:
         return (
-          _appendServiceLine(
-            _dim('usage: /mouse [on|off]'),
+          appendServiceLine(
+            faTuiDim('usage: /mouse [on|off]'),
           ).copyWith(inputText: '', cursor: 0),
           null,
         );

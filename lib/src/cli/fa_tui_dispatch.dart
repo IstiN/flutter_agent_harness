@@ -1,4 +1,12 @@
-part of 'fa_tui.dart';
+import 'dart:async';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'composer_overlay.dart';
+import '../viewport/follow_mode.dart';
+
+import 'fa_tui.dart';
 
 extension FaTuiModelDispatch on FaTuiModel {
   /// Arms the one-shot minute-boundary repaint for the scheduled-follow-ups
@@ -6,7 +14,9 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// (`ScheduledMessageQueue.formatDelay`), so waking at the next wall-clock
   /// minute boundary is exact — no sub-minute waste, no timers while nothing
   /// is scheduled, and the "due now" flip appears within a minute.
-  Cmd _scheduleScheduledTick() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  Cmd scheduleScheduledTick() {
     final nowMs = nowFn().millisecondsSinceEpoch;
     final delayMs = 60000 - (nowMs % 60000);
     return () async {
@@ -15,16 +25,18 @@ extension FaTuiModelDispatch on FaTuiModel {
     };
   }
 
-  /// Scheduled/waiting dispatch group ([_updateWithHeartbeat] prefix):
+  /// Scheduled/waiting dispatch group ([updateWithHeartbeat] prefix):
   /// host-pushed count/ETA updates, the minute-boundary tick, the job
   /// board and the waiting row. Returns `null` when [msg] belongs to a
   /// later group.
-  UiUpdate? _updateScheduled(Msg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate? updateScheduled(Msg msg) {
     if (msg is ScheduledStatusMsg) return _handleScheduledStatus(msg);
     if (msg is ScheduledTickMsg) return _handleScheduledTick();
     if (msg is JobBoardMsg) return _handleJobBoard(msg);
-    if (msg is SubagentBoardMsg) return _handleSubagentBoard(msg);
-    if (msg is WaitingStatusMsg) return _handleWaitingStatus(msg);
+    if (msg is SubagentBoardMsg) return handleSubagentBoard(msg);
+    if (msg is WaitingStatusMsg) return handleWaitingStatus(msg);
     return null;
   }
 
@@ -42,7 +54,7 @@ extension FaTuiModelDispatch on FaTuiModel {
         !scheduledTickPending) {
       return (
         next.copyWith(scheduledTickPending: true),
-        _scheduleScheduledTick(),
+        scheduleScheduledTick(),
       );
     }
     return (next, null);
@@ -70,11 +82,13 @@ extension FaTuiModelDispatch on FaTuiModel {
     }
     return (
       next.copyWith(scheduledTickPending: true),
-      _scheduleScheduledTick(),
+      scheduleScheduledTick(),
     );
   }
 
-  UiUpdate _handleDrainQueue(DrainQueueMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleDrainQueue(DrainQueueMsg msg) {
     // The host drains queued messages as separate turns after the run
     // settles; echo them into the history as they are handed out. Flush
     // order is queue order (AC2).
@@ -84,7 +98,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     var lines = outputLines;
     var echoCut = 0;
     for (final message in queued) {
-      final (appended, cut) = _echoAppend(lines, message.text);
+      final (appended, cut) = echoAppend(lines, message.text);
       lines = appended;
       echoCut += cut;
     }
@@ -94,11 +108,11 @@ extension FaTuiModelDispatch on FaTuiModel {
       // Echo-time head trims shift every anchored index (#827 review): the
       // sticky pin from the running turn survives the drain. The boot
       // anchor dissolves either way.
-      stickyIndex: _stickyShiftedBy(echoCut),
+      stickyIndex: stickyShiftedBy(echoCut),
       bootAnchorLine: 0,
     );
     final next = cleared.copyWith(
-      scrollOffset: cleared._followAnchor(cleared._wrappedLines()),
+      scrollOffset: cleared.followAnchor(cleared.wrappedLines()),
       follow: const FollowMode.live(),
       heldAnchorLine: -1,
     );
@@ -106,14 +120,16 @@ extension FaTuiModelDispatch on FaTuiModel {
   }
 
   /// Picker dispatch: atomic open + the gh-1049 reveal hook (extracted so
-  /// `_updateAfterExitCheck` stays under the CRAP complexity threshold).
+  /// `updateAfterExitCheck` stays under the CRAP complexity threshold).
   UiUpdate? _handlePickerMsg(Msg msg) {
     if (msg is OpenPickerMsg) return _handleOpenPicker(msg);
-    if (msg is _RevealPickerRowsMsg) return _handleRevealPickerRows();
+    if (msg is RevealPickerRowsMsg) return _handleRevealPickerRows();
     return null;
   }
 
-  UiUpdate _handleClearQueue() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleClearQueue() {
     if (queue.isEmpty) return (this, null);
     return (copyWith(queue: const []), null);
   }
@@ -123,19 +139,21 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// message branch is exercisable headlessly.
   @visibleForTesting
   FaTuiModel setInputTextForTest(String text) {
-    final (model, _) = update(_SetInputTextMsg(text));
+    final (model, _) = update(SetInputTextMsg(text));
     return model as FaTuiModel;
   }
 
-  UiUpdate _updateAfterExitCheck(Msg msg) {
-    if (msg is _ModelsRefreshMsg) return _handleModelsRefresh();
-    if (msg is _ThemeChangedMsg) return _handleThemeChanged();
-    if (msg is _OpenModelMenuMsg) return _handleOpenModelMenu();
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate updateAfterExitCheck(Msg msg) {
+    if (msg is ModelsRefreshMsg) return _handleModelsRefresh();
+    if (msg is ThemeChangedMsg) return _handleThemeChanged();
+    if (msg is OpenModelMenuMsg) return _handleOpenModelMenu();
     if (_handlePickerMsg(msg) case final picker?) return picker;
-    if (_handleHostStateMsg(msg) case final host?) return host;
-    if (msg is _QuitRequestedMsg) return (this, () => quit());
-    if (msg is ThemeSwappedMsg) return _handleThemeSwapped();
-    if (msg is PasteboardResultMsg) return _handlePasteboardResult(msg);
+    if (handleHostStateMsg(msg) case final host?) return host;
+    if (msg is QuitRequestedMsg) return (this, () => quit());
+    if (msg is ThemeSwappedMsg) return handleThemeSwapped();
+    if (msg is PasteboardResultMsg) return handlePasteboardResult(msg);
     return _handleTerminalMsg(msg);
   }
 
@@ -144,24 +162,24 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// #830 review): the contract says "any other key/input", and a paste
   /// between two presses must never turn press 2 into an exit.
   UiUpdate _handleTerminalMsg(Msg msg) {
-    if (msg is WindowSizeMsg) return _handleWindowSize(msg);
+    if (msg is WindowSizeMsg) return handleWindowSize(msg);
     if (msg is MouseClickMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseClick(msg));
+      return withFreshCtrlCWindow(msg, () => handleMouseClick(msg));
     }
     if (msg is MouseMotionMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseMotion(msg));
+      return withFreshCtrlCWindow(msg, () => handleMouseMotion(msg));
     }
     if (msg is MouseReleaseMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseRelease(msg));
+      return withFreshCtrlCWindow(msg, () => handleMouseRelease(msg));
     }
     if (msg is MouseWheelMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handleMouseWheel(msg));
+      return withFreshCtrlCWindow(msg, () => handleMouseWheel(msg));
     }
     if (msg is PasteMsg) {
-      return _withFreshCtrlCWindow(msg, () => _handlePaste(msg));
+      return withFreshCtrlCWindow(msg, () => handlePaste(msg));
     }
     if (msg is PromptClipboardTextMsg) {
-      return _handlePromptClipboardText(msg);
+      return handlePromptClipboardText(msg);
     }
     return _handleKeyMsg(msg);
   }
@@ -175,13 +193,13 @@ extension FaTuiModelDispatch on FaTuiModel {
     if (msg is KeyPressMsg &&
         msg.keyEvent.code == KeyCode.rune &&
         msg.keyEvent.text.length > 1) {
-      return _withFreshCtrlCWindow(msg, () => _handleMultiCharRunes(msg));
+      return withFreshCtrlCWindow(msg, () => _handleMultiCharRunes(msg));
     }
 
     if (msg is KeyMsg) {
-      return _withFreshCtrlCWindow(
+      return withFreshCtrlCWindow(
         msg,
-        () => _handleKey(msg),
+        () => handleKey(msg),
         keepWindow: msg.key == 'ctrl+c',
       );
     }
@@ -192,7 +210,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     // Only refresh while the model picker is actually open — the message
     // also arrives when the slash menu (or no menu) is up and must not
     // clobber its items.
-    if (_modelPickerOpen) return _refreshedModelMenu();
+    if (modelPickerOpen) return _refreshedModelMenu();
     return (this, null);
   }
 
@@ -202,11 +220,11 @@ extension FaTuiModelDispatch on FaTuiModel {
   /// boundary — never a torn frame (E1).
   UiUpdate _handleThemeChanged() {
     final copy = copyWith(menuSelected: menuSelected);
-    copy._wrapCache = _WrapCache();
+    copy.wrapCache = WrapCache();
     // The sticky echo caches formatted rows keyed on width+content —
     // both unchanged by a theme switch — so drop it explicitly or the
     // pinned lines keep the old palette until the next submit.
-    copy._stickyFmtSource = null;
+    copy.stickyFmtSource = null;
     return (copy, null);
   }
 
@@ -240,7 +258,7 @@ extension FaTuiModelDispatch on FaTuiModel {
   }
 
   UiUpdate _handleOpenPicker(OpenPickerMsg msg) {
-    final reveal = _pickerRevealOpen(msg);
+    final reveal = pickerRevealOpen(msg);
     if (reveal != null) return reveal;
     return (
       copyWith(
@@ -260,10 +278,12 @@ extension FaTuiModelDispatch on FaTuiModel {
     );
   }
 
-  Cmd _schedulePickerReveal(int delayMs) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  Cmd schedulePickerReveal(int delayMs) {
     return () async {
       await Future<void>.delayed(Duration(milliseconds: delayMs));
-      return const _RevealPickerRowsMsg();
+      return const RevealPickerRowsMsg();
     };
   }
 
@@ -282,7 +302,7 @@ extension FaTuiModelDispatch on FaTuiModel {
     final model = copyWith(menuItems: all.take(revealed).toList());
     // The row set is complete after this leg — nothing left to schedule.
     if (revealed >= all.length) return (model, null);
-    return (model, _pickerRevealNextCmd());
+    return (model, pickerRevealNextCmd());
   }
 
   UiUpdate _handleMultiCharRunes(KeyPressMsg msg) {
@@ -298,6 +318,8 @@ extension FaTuiModelDispatch on FaTuiModel {
     return (current, lastCmd);
   }
 
-  FaTuiModel _updateMenuForInput(FaTuiModel model) =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FaTuiModel updateMenuForEditedInput(FaTuiModel model) =>
       updateMenuForInput(model, callbacks);
 }

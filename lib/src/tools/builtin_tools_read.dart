@@ -1,5 +1,35 @@
-/// The `read` tool ([readFileTool]) and its text pipeline: trailing-selector mapping, offset/limit windows, head truncation with continuation notices, hashline numbering/snapshot recording, and multi-range rendering. Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// The `read` tool ([readFileTool]) and its text pipeline: trailing-selector mapping, offset/limit windows, head truncation with continuation notices, hashline numbering/snapshot recording, and multi-range rendering. Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../agent/image_registry.dart' show imageRegistryConfig;
+import '../approval/approval.dart';
+import '../cancel_token.dart';
+import '../env/execution_env.dart';
+import '../hashline/hashline.dart';
+import '../model.dart';
+import '../prompts/prompts.g.dart';
+import '../skills/builtin_skills.dart';
+import '../skills/skill_pointer.dart';
+import '../types.dart';
+
+import 'builtin_tools.dart';
+import 'builtin_tools_image.dart';
+import 'builtin_tools_read_archive.dart';
+import 'builtin_tools_read_sqlite.dart';
+import 'builtin_tools_truncate.dart';
+import 'builtin_tools_write_edit.dart';
+import 'inspect_image.dart';
+import 'misuse_policy.dart';
+import 'read_selector.dart';
+import 'sqlite/sqlite_reader.dart';
 
 // ---------------------------------------------------------------------------
 // read (ported from pi's tools/read.ts, with image support; extended with
@@ -180,7 +210,7 @@ AgentTool readFileTool(
         sqlite,
         cancelToken,
       );
-      if (extended != null) return _withNotice(extended, windowNotice);
+      if (extended != null) return withNotice(extended, windowNotice);
 
       final path = split.path;
       // Built-in skills (issue #1151): builtin:// paths resolve from the
@@ -201,7 +231,7 @@ AgentTool readFileTool(
           );
           switch (followed) {
             case SkillPointerResolved(:final text):
-              return _withNotice(
+              return withNotice(
                 await _readTextContent(
                   env,
                   store,
@@ -235,7 +265,7 @@ AgentTool readFileTool(
             cancelToken: cancelToken,
           );
           if (imageResult != null) {
-            return _withNotice(imageResult, windowNotice);
+            return withNotice(imageResult, windowNotice);
           }
           // gh-1985 C1: a video extension routes the bytes natively — to a
           // video-capable chat model (VideoContent rides), else to the
@@ -253,7 +283,7 @@ AgentTool readFileTool(
             cancelToken: cancelToken,
           );
           if (videoResult != null) {
-            return _withNotice(videoResult, windowNotice);
+            return withNotice(videoResult, windowNotice);
           }
           // Audio/video files (gh-1984 AC10): an honest note naming the
           // tool/slot/host instead of a bare fall-through. The gate keeps
@@ -262,7 +292,7 @@ AgentTool readFileTool(
               ? _mediaFileNote(path, transcribeAvailable: transcribeAvailable)
               : null;
           if (mediaNote != null) {
-            return _withNotice(
+            return withNotice(
               ToolExecutionResult(content: [TextContent(text: mediaNote)]),
               windowNotice,
             );
@@ -270,7 +300,7 @@ AgentTool readFileTool(
         }
       }
 
-      return _withNotice(
+      return withNotice(
         await _readTextContent(
           env,
           store,
@@ -304,9 +334,9 @@ Future<ToolExecutionResult?> _readExtendedTarget(
   final rawPathIsLiteral =
       split.sel == null && splitPathAndSel(rawPath).sel != null;
   if (rawPathIsLiteral) return null;
-  final archiveResult = await _tryReadArchive(env, rawPath, cancelToken);
+  final archiveResult = await tryReadArchive(env, rawPath, cancelToken);
   if (archiveResult != null) return archiveResult;
-  final sqliteResult = await _tryReadSqlite(env, rawPath, sqlite);
+  final sqliteResult = await tryReadSqlite(env, rawPath, sqlite);
   if (sqliteResult != null) cancelToken?.throwIfCancelled();
   return sqliteResult;
 }
@@ -331,15 +361,15 @@ Future<ToolExecutionResult?> _readImageResult(
   void Function(Usage usage)? onImageUsage,
   CancelToken? cancelToken,
 }) async {
-  final format = _detectImageFormat(bytes);
-  if (format == null || !_supportedImageFormats.contains(format)) return null;
+  final format = readDetectImageFormat(bytes);
+  if (format == null || !readSupportedImageFormats.contains(format)) return null;
   if (parsed is! ReadSelectorNone) {
     throw StateError(
       'Line selectors (:N, :A-B, :raw) apply to text files; '
       "'$path' is an image.",
     );
   }
-  final processed = _processImage(bytes, format);
+  final processed = readProcessImage(bytes, format);
   final currentModel = model?.call();
   final chatModelSeesImages =
       currentModel == null || currentModel.input.contains('image');
@@ -373,7 +403,7 @@ Future<ToolExecutionResult?> _readImageResult(
 /// the boot-published `imageRegistryConfig.autoInspect` global.
 Future<ToolExecutionResult> _routeNonVisionImage(
   String path,
-  _InlineImageResult processed, {
+  ReadInlineImageResult processed, {
   Future<InspectImageConfig?> Function()? vision,
   bool Function()? autoInspect,
   void Function(Usage usage)? onImageUsage,
@@ -414,7 +444,7 @@ String _nonVisionGuidance(InspectImageConfig? visionConfig) {
 /// inline description with the attribution marker, and the AC6 degrades.
 Future<ToolExecutionResult> _autoRouteVisionDescription(
   String path,
-  _InlineImageResult processed,
+  ReadInlineImageResult processed,
   InspectImageConfig visionConfig, {
   void Function(Usage usage)? onImageUsage,
   CancelToken? cancelToken,
@@ -485,7 +515,7 @@ Future<ToolExecutionResult> _autoRouteVisionDescription(
 /// substitute an explicit placeholder at request time — unchanged).
 ToolExecutionResult _omittedImageResult(
   String path,
-  _InlineImageResult processed, {
+  ReadInlineImageResult processed, {
   required String extra,
 }) {
   return ToolExecutionResult(
@@ -757,7 +787,7 @@ const _videoExtensions = [
 /// `formatDimensionNote`, and `getNonVisionImageNote`).
 String _imageNoteHeader(
   String path,
-  _InlineImageResult processed,
+  ReadInlineImageResult processed,
   Model? Function()? model,
 ) {
   final note = StringBuffer()
@@ -843,7 +873,7 @@ Future<ToolExecutionResult> _readTextContent(
     return ToolExecutionResult.text(beyondEofNote);
   }
 
-  final formatted = _selectAndTruncate(
+  final formatted = selectAndTruncate(
     allLines: allLines,
     entityLabel: 'file',
     offset: window.offset,
@@ -878,7 +908,7 @@ Future<ToolExecutionResult> _readMultiRangeText(
   bool raw,
   bool hashlineMode,
 ) async {
-  final multi = _formatMultiRange(
+  final multi = formatMultiRange(
     allLines: allLines,
     ranges: parsed.ranges,
     raw: raw,
@@ -938,7 +968,7 @@ Future<String> _withHashlineHeader(
   HashlineSnapshotStore store,
   String path,
   String rawContent,
-  _SelectedText formatted,
+  SelectedText formatted,
   bool raw,
   bool hashlineMode,
 ) async {
@@ -977,10 +1007,13 @@ Future<String> _recordHashlineSnapshot(
   return store.record(canonical, normalized, seenLines);
 }
 
-/// The result of [_selectAndTruncate]: the rendered text plus the window of
+/// The result of [selectAndTruncate]: the rendered text plus the window of
 /// lines actually displayed (for hashline seen-line recording).
-final class _SelectedText {
-  const _SelectedText({
+///
+/// Internal: shared across the builtin_tools facade files.
+@internal
+final class SelectedText {
+  const SelectedText({
     required this.text,
     required this.startLineDisplay,
     required this.displayedLines,
@@ -1008,7 +1041,9 @@ final class _SelectedText {
 ///   display mode).
 /// - [path] enables the `sed` continuation hint for local files; pass null
 ///   for archive members (a snippet is shown instead, like omp).
-_SelectedText _selectAndTruncate({
+/// Internal: shared across the builtin_tools facade files.
+@internal
+SelectedText selectAndTruncate({
   required List<String> allLines,
   required String entityLabel,
   int? offset,
@@ -1030,7 +1065,7 @@ _SelectedText _selectAndTruncate({
   final displayContent = numbered
       ? formatNumberedLines(selectedContent, startLineDisplay)
       : selectedContent;
-  final truncation = _truncateHead(displayContent);
+  final truncation = truncateHead(displayContent);
   final outputText = _selectedOutputText(
     allLines: allLines,
     entityLabel: entityLabel,
@@ -1041,7 +1076,7 @@ _SelectedText _selectAndTruncate({
     path: path,
     truncation: truncation,
   );
-  return _SelectedText(
+  return SelectedText(
     text: outputText,
     startLineDisplay: startLineDisplay,
     displayedLines: truncation.outputLines,
@@ -1092,7 +1127,7 @@ String _selectedOutputText({
   required int? userLimitedLines,
   required bool raw,
   required String? path,
-  required _Truncation truncation,
+  required Truncation truncation,
 }) {
   if (truncation.firstLineExceedsLimit) {
     return _firstLineExceedsOutput(
@@ -1127,14 +1162,14 @@ String _selectedOutputText({
 String _truncatedNoticeOutput(
   int startLineDisplay,
   int totalFileLines,
-  _Truncation truncation,
+  Truncation truncation,
   bool raw,
 ) {
   final endLineDisplay = startLineDisplay + truncation.outputLines - 1;
   final nextOffset = endLineDisplay + 1;
   var outputText = truncation.content;
   if (!raw) {
-    if (truncation.truncatedBy == _TruncatedBy.lines) {
+    if (truncation.truncatedBy == TruncatedBy.lines) {
       outputText +=
           '\n\n[Showing lines $startLineDisplay-$endLineDisplay of '
           '$totalFileLines. Use offset=$nextOffset to continue.]';
@@ -1162,7 +1197,7 @@ String _firstLineExceedsOutput(
     return _bytePrefixSnippet(line, defaultToolMaxBytes);
   }
   return '[Line $startLineDisplay is '
-      '${formatToolSize(_byteLength(line))}, exceeds '
+      '${formatToolSize(byteLength(line))}, exceeds '
       '${formatToolSize(defaultToolMaxBytes)} limit. Use bash: '
       "sed -n '${startLineDisplay}p' $path | "
       'head -c $defaultToolMaxBytes]';
@@ -1188,7 +1223,9 @@ String _bytePrefixSnippet(String line, int maxBytes) {
 /// ranges past EOF surface as `[… skipped]` notices so the model can correct
 /// the next call. No leading/trailing context is added — multi-range callers
 /// always specify exact bounds.
-({String text, List<int> seenLines}) _formatMultiRange({
+/// Internal: shared across the builtin_tools facade files.
+@internal
+({String text, List<int> seenLines}) formatMultiRange({
   required List<String> allLines,
   required List<LineRange> ranges,
   required bool raw,
@@ -1209,7 +1246,7 @@ String _bytePrefixSnippet(String line, int maxBytes) {
   );
 
   var output = blocks.join('\n\n…\n\n');
-  final truncation = _truncateHead(output);
+  final truncation = truncateHead(output);
   output = truncation.content;
 
   final seenLines = hashlineMode && !raw
@@ -1236,7 +1273,7 @@ String _bytePrefixSnippet(String line, int maxBytes) {
   return (text: output, seenLines: seenLines);
 }
 
-/// Per-range blocks for [_formatMultiRange]: each in-bounds range emits one
+/// Per-range blocks for [formatMultiRange]: each in-bounds range emits one
 /// block (numbered in hashline mode), and ranges past EOF surface as
 /// `[… skipped]` notices. No leading/trailing context is added —
 /// multi-range callers always specify exact bounds.
@@ -1314,7 +1351,9 @@ List<int> _multiRangeSeenLines({
 /// Converts a single-range selector to the offset/limit pair used by archive
 /// directory listings (omp's `selToOffsetLimit`): returns the FIRST range
 /// only — multi-range callers must branch before calling this.
-({int? offset, int? limit}) _selToOffsetLimit(ReadSelector sel) {
+/// Internal: shared across the builtin_tools facade files.
+@internal
+({int? offset, int? limit}) selToOffsetLimit(ReadSelector sel) {
   if (sel is ReadSelectorLines) {
     final first = sel.ranges.first;
     return (

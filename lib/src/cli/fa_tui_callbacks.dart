@@ -1,8 +1,20 @@
 /// The host-supplied callback surface ([FaTuiCallbacks]) — split out of
 /// `fa_tui.dart` to keep it under the repo's 2800-line size gate (the
-/// gh-1575 `readClipboardText` wiring pushed the file over; same library,
-/// a `part of`, so no public API moves and importers see no change).
-part of 'fa_tui.dart';
+/// gh-1575 `readClipboardText` wiring pushed the file over; a standalone
+/// library now, re-exported from `fa_tui.dart` — importers see no change).
+library;
+
+import 'dart:async';
+
+
+import 'agent_hub_tui.dart';
+import 'tui_status_line.dart'
+    show StatusLineSnapshot, TuiStatusLine;
+import 'tui_repl.dart' show MenuItem;
+import 'paste_image.dart';
+import 'sigint_action.dart';
+
+import 'fa_tui.dart';
 
 /// Host callbacks supplied by [AgentCli] to the dart_tui REPL.
 final class FaTuiCallbacks {

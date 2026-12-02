@@ -1,10 +1,22 @@
-// gh-2507: the end-of-run headless compaction — compact on exit. A `part
-// of` so it sees the library-private AgentCli surface (same layout as
-// `agent_cli_headless_exit.dart`).
-part of 'agent_cli.dart';
+// gh-2507: the end-of-run headless compaction — compact on exit. Formerly
+// a `part of` so it saw the library-private AgentCli surface (same layout
+// as `agent_cli_headless_exit.dart`) — a facade library importing
+// `agent_cli.dart`, so the extension reaches the class's public/@internal
+// surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../cancel_token.dart';
+import '../compaction/context_notices.dart';
+import '../compaction/newest_user_turn.dart';
+import '../compaction/token_estimation.dart';
+
+import 'agent_cli.dart';
+import 'headless_config.dart';
 
 /// The exit-compaction pass of a headless run (gh-2507): [AgentCli.runHeadless]
-/// calls [_compactOnHeadlessExit] after the background-job drain and before
+/// calls [compactOnHeadlessExit] after the background-job drain and before
 /// the session seal, so a cached factory session (dev → rework → review
 /// legs over the SAME session file) resumes with minimal cold-start
 /// tokens instead of riding the full raw history of every previous leg.
@@ -23,8 +35,10 @@ extension AgentCliExitCompaction on AgentCli {
   /// exits exactly as it would have — a dead summarizer must never flip
   /// a finished run's verdict, and the next resume simply re-reads the
   /// raw history (today's behavior).
-  Future<void> _compactOnHeadlessExit() async {
-    final messages = _agent.state.messages;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> compactOnHeadlessExit() async {
+    final messages = agent.state.messages;
     // The floor measures FOLDABLE history: the newest real user turn — at
     // exit that is the original assignment — never folds (the gh-241
     // rule every bounding tier shares), so its tokens are not history the
@@ -42,22 +56,22 @@ extension AgentCliExitCompaction on AgentCli {
     // headless_config_test; the reason rides the diagnostic log (the line
     // the A/B measurement reads).
     final skip = compactOnExitSkipReason(
-      hasSession: _session != null,
+      hasSession: this.session != null,
       compactOnExit: config.headless.compactOnExit,
-      compactionEnabled: _effectiveCompactionSettings.enabled,
-      abortRequested: _runAbortRequested,
+      compactionEnabled: effectiveCompactionSettings.enabled,
+      abortRequested: runAbortRequested,
       messageCount: foldable.length,
       estimatedTokens: estimateContextTokens(foldable).tokens,
     );
     if (skip != null) {
-      _logDiagnostic('exit-compaction skipped sid=$_logSid: $skip');
+      logDiagnostic('exit-compaction skipped sid=$logSid: $skip');
       return;
     }
     // Unreachable in practice (skip == null implies hasSession), kept
     // for the non-null promotion the pass body reads `session` through.
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
-    final tokensBefore = _liveRequestTokens();
+    final tokensBefore = liveRequestTokens();
     // Best-effort covers the WHOLE pass's session I/O (gh-2507 review):
     // the snapshot read below and the persisted notice at the bottom sit
     // inside the same guard as the compaction call — any exit-pass
@@ -67,20 +81,20 @@ extension AgentCliExitCompaction on AgentCli {
       // gh-2423 C3: the hide snapshot the post-hide notice counts
       // against.
       final knownHiddenRanges = hiddenRangeIdsIn(await session.getEntries());
-      _pushBusyPhase('Compacting context…');
+      pushBusyPhase('Compacting context…');
       final ({bool reportedPass, int donePasses}) outcome;
       try {
         // One bounded pass, forced past the trigger's own under-target
         // re-check (the floor is the gate — the trigger was never the
         // point). The label keeps the pass distinguishable in the
         // compaction diagnostics from a mid-run auto fold.
-        outcome = await _runAutoCompact(
+        outcome = await runAutoCompact(
           '[compacted-on-exit]',
           force: true,
           mergedHandOver: false,
         );
       } finally {
-        _pushBusyPhase('');
+        pushBusyPhase('');
       }
       if (!outcome.reportedPass) {
         // 0 passes = the engine folded nothing (the session was already
@@ -89,13 +103,13 @@ extension AgentCliExitCompaction on AgentCli {
         // or a failed one: no checkpoint landed, and the in-memory trim
         // (if any) dies with the process — honest dim line, raw session.
         final quiet = outcome.donePasses == 0;
-        _logDiagnostic(
-          'exit-compaction ${quiet ? 'no-op' : 'failed'} sid=$_logSid '
+        logDiagnostic(
+          'exit-compaction ${quiet ? 'no-op' : 'failed'} sid=$logSid '
           'passes=${outcome.donePasses}',
         );
         if (!quiet) {
           io.writeln(
-            _style.dim(
+            style.dim(
               'exit compaction failed — no checkpoint landed; the session '
               'stays raw and the next resume re-reads the full history',
             ),
@@ -103,9 +117,9 @@ extension AgentCliExitCompaction on AgentCli {
         }
         return;
       }
-      final after = _liveRequestTokens();
-      _logDiagnostic(
-        'exit-compaction done sid=$_logSid tokens≈$after (estimate; '
+      final after = liveRequestTokens();
+      logDiagnostic(
+        'exit-compaction done sid=$logSid tokens≈$after (estimate; '
         'was ≈$tokensBefore)',
       );
       // The honest record: PERSISTED at the leaf (no next request exists
@@ -115,7 +129,7 @@ extension AgentCliExitCompaction on AgentCli {
       // harness's basis, and that the working set is pinned. The append
       // rides the same guard — a failed notice write is an exit-pass
       // failure like any other.
-      await _emitPostHideNotice(
+      await emitPostHideNotice(
         knownHiddenRanges: knownHiddenRanges,
         tokensBefore: tokensBefore,
         tokensNow: after,
@@ -125,11 +139,11 @@ extension AgentCliExitCompaction on AgentCli {
     } on CancelledException {
       // The user stopped the exit window; the turn already settled and
       // reported its outcome — the session stays raw, honestly.
-      _logDiagnostic('exit-compaction cancelled sid=$_logSid');
+      logDiagnostic('exit-compaction cancelled sid=$logSid');
     } on Object catch (error) {
-      _logDiagnostic('exit-compaction failed sid=$_logSid: $error');
+      logDiagnostic('exit-compaction failed sid=$logSid: $error');
       io.writeln(
-        _style.dim(
+        style.dim(
           'exit compaction failed: $error — the session stays raw; '
           'the next resume re-reads the full history',
         ),

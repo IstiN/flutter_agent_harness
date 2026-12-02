@@ -7,7 +7,19 @@
 // to the 2800-line guard as its pre-existing size allows. Same library,
 // so private members resolve; the backing fields stay in the class body.
 
-part of 'agent_service.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'app_log.dart';
+
+import 'package:fa/sandbox/env_factory.dart';
+import 'package:fa/services/skills_toggles_store.dart';
+import 'agent_service.dart';
+
 
 /// Fingerprints of the pre-#1151 seeded skill copies this cleanup
 /// retires: the old seeder wrote these files on every launch, so they
@@ -81,7 +93,8 @@ Future<void> _retireSeededCopy(
   }
 }
 
-Future<void> _seedBundledSkills(ExecutionEnv env) async {
+/// Internal: shared across the agent_service facade files.
+Future<void> seedBundledSkills(ExecutionEnv env) async {
   for (final entry in _staleBundledSeedFingerprints.entries) {
     await _retireSeededCopy(env, entry.key, entry.value.contains);
   }
@@ -145,7 +158,8 @@ Future<void> seedBuiltinSkillPointers(ExecutionEnv env) async {
 /// Returns the composed prompt suffix AND the enabled skills (gh-1409:
 /// hosts republish them onto the agent so the operative-pin registry
 /// rebuilds from the same list the prompt index renders).
-Future<(String, List<Skill>)> _discoverPromptSuffix(
+/// Internal: shared across the agent_service facade files.
+Future<(String, List<Skill>)> discoverPromptSuffix(
   ExecutionEnv env,
   SkillsAccess access, {
   String? homeDir,
@@ -193,7 +207,7 @@ Future<(String, List<Skill>)> _discoverPromptSuffix(
 extension AgentServiceSkills on AgentService {
   /// Whether the skill [name] is enabled — the per-skill toggles
   /// ([SkillsTogglesStore]) default every unmentioned skill ON.
-  bool isSkillEnabled(String name) => _skillToggles[name] ?? true;
+  bool isSkillEnabled(String name) => skillToggles[name] ?? true;
 
   /// Switches one skill's availability (the settings "Built-in skills"
   /// rows): persists the choice when a store is wired (fire-and-forget),
@@ -203,25 +217,25 @@ extension AgentServiceSkills on AgentService {
   /// they record the choice but skip the re-discovery.
   Future<void> setSkillToggle(String name, bool enabled) async {
     if (isSkillEnabled(name) == enabled) return;
-    _skillToggles = {..._skillToggles, name: enabled};
-    _skillTogglesGeneration++;
-    _notify();
-    final store = _skillTogglesStore;
-    if (store != null) unawaited(store.save(_skillToggles));
-    final config = _config;
+    skillToggles = {...skillToggles, name: enabled};
+    skillTogglesGeneration++;
+    notify();
+    final store = skillTogglesStore;
+    if (store != null) unawaited(store.save(skillToggles));
+    final config = this.config;
     if (config == null) return;
-    final generation = _skillTogglesGeneration;
-    final (suffix, pinSkills) = await _discoverPromptSuffix(
+    final generation = skillTogglesGeneration;
+    final (suffix, pinSkills) = await discoverPromptSuffix(
       env,
-      _skillsAccess,
-      homeDir: _skillsHomeDir ?? desktopHomeDir(),
-      skillToggles: _skillToggles,
+      skillsAccessValue,
+      homeDir: skillsHomeDir ?? desktopHomeDir(),
+      skillToggles: skillToggles,
     );
     // A newer toggle change made while discovery ran wins — don't clobber.
-    if (generation != _skillTogglesGeneration) return;
-    _promptSuffix = suffix;
+    if (generation != skillTogglesGeneration) return;
+    promptSuffix = suffix;
     // gh-1409: republish the operative-pin source set (derived state, P2).
-    _agent.operativeSkills = pinSkills;
-    _agent.state.systemPrompt = _composeSystemPrompt(config);
+    agent.operativeSkills = pinSkills;
+    agent.state.systemPrompt = composeSystemPrompt(config);
   }
 }

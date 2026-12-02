@@ -1,11 +1,17 @@
 /// The diagnostic-log members of [AgentCli]: the fa.log writer
-/// (`_logDiagnostic`/`_appendDiagnosticLog`), the short session id for log
-/// lines (`_logSid`) and the log path resolver (`_diagnosticLogPath`).
+/// (`logDiagnostic`/`_appendDiagnosticLog`), the short session id for log
+/// lines (`logSid`) and the log path resolver (`_diagnosticLogPath`).
 /// Split out of `agent_cli.dart` to keep that file under the repo's
-/// 2800-line size gate. Same library (a `part of`), so the extension sees
-/// the class's private members; the `_diagnosticLogDirEnsured` field stays
-/// on the class — extensions hold no fields.
-part of 'agent_cli.dart';
+/// 2800-line size gate (a facade library importing `agent_cli.dart`).
+library;
+
+import 'package:meta/meta.dart';
+
+import '../env/execution_env.dart';
+import '../logging/log_settings.dart';
+import '../session/record_quarantine.dart';
+import 'agent_cli.dart';
+import 'agent_cli_io_gauges.dart';
 
 /// Diagnostic-log members of [AgentCli].
 extension AgentCliDiagLog on AgentCli {
@@ -18,12 +24,14 @@ extension AgentCliDiagLog on AgentCli {
   /// any work is queued, and the rendered line carries the level tag
   /// (fa.log keeps its shape and destination beyond the level tags).
   ///
-  /// gh-2097: the append rides the serialized `_diagLogChain` — a burst
+  /// gh-2097: the append rides the serialized `diagLogChain` — a burst
   /// of diagnostics lands complete and in order, never racing itself on
   /// the same file, and exit paths drain the chain so nothing is dropped
   /// (the old unawaited fire-and-forget lost rapid bursts at process
   /// exit).
-  void _logDiagnostic(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void logDiagnostic(
     String message, {
     LogLevel level = LogLevel.info,
     LogCategory category = LogCategory.lifecycle,
@@ -31,7 +39,7 @@ extension AgentCliDiagLog on AgentCli {
     final path = _diagnosticLogPath;
     if (path == null) return;
     if (!config.logging.filePasses(level, category)) return;
-    _diagLogChain = _diagLogChain
+    diagLogChain = diagLogChain
         .then(
           (_) => _appendDiagnosticLog(
             path,
@@ -53,7 +61,7 @@ extension AgentCliDiagLog on AgentCli {
   /// also dumps the in-memory ring to stderr, so exit never loses the
   /// buffered post-mortem either.
   Future<void> flushDiagnosticLog() async {
-    await _diagLogChain;
+    await diagLogChain;
     _dumpDiagRingToStderr(exitDrain: true);
   }
 
@@ -65,7 +73,7 @@ extension AgentCliDiagLog on AgentCli {
     String message, {
     LogLevel level = LogLevel.info,
     LogCategory category = LogCategory.lifecycle,
-  }) => _logDiagnostic(message, level: level, category: category);
+  }) => logDiagnostic(message, level: level, category: category);
 
   /// gh-2178: wires the quarantine report onto the CLI notice channel —
   /// the same line rides fa.log at warn level (the diagnostics file
@@ -74,21 +82,23 @@ extension AgentCliDiagLog on AgentCli {
   void wireQuarantineNotice(void Function(String message) onNotice) {
     SessionQuarantine.onQuarantined = (line) {
       onNotice(line);
-      _logDiagnostic(line, level: LogLevel.warn);
+      logDiagnostic(line, level: LogLevel.warn);
     };
   }
 
   /// Short session id for diagnostic log lines: parallel fa processes share
   /// one fa.log, so every lifecycle line names its session (post-mortem
   /// "who held the busy row" starts here).
-  String get _logSid {
-    final id = _session?.cachedId;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String get logSid {
+    final id = session?.cachedId;
     if (id == null || id.isEmpty) return '-';
     return id.length <= 8 ? id : id.substring(0, 8);
   }
 
   /// Appends one rendered line to [path], creating the log directory on
-  /// first use. Isolated from [_logDiagnostic] so the public entry point
+  /// first use. Isolated from [logDiagnostic] so the public entry point
   /// stays small.
   ///
   /// Issue #2117: the line is REDACTED (every rendered line, every sink)
@@ -106,7 +116,7 @@ extension AgentCliDiagLog on AgentCli {
     final line = settings.format == null
         ? '${DateTime.now().toIso8601String()} ${level.name} $safe\n'
         : '${settings.format!.render(
-            LogEvent(time: DateTime.now(), elapsed: DateTime.now().difference(_loggingBoot), sid: _logSid, level: level, category: category, message: safe),
+            LogEvent(time: DateTime.now(), elapsed: DateTime.now().difference(loggingBoot), sid: logSid, level: level, category: category, message: safe),
             timeFormat: settings.timeFormat,
           )}\n';
     // Issue #2248 AC4: the append is BOUNDED (the same session-IO knob) —
@@ -115,9 +125,9 @@ extension AgentCliDiagLog on AgentCli {
     // of stalling the whole diagnostic chain behind it.
     Result<void, FileError> result;
     try {
-      if (!_diagnosticLogDirEnsured) {
-        _diagnosticLogDirEnsured = true;
-        await _env.createDir('${config.homeDir}/.fah/logs', recursive: true);
+      if (!diagnosticLogDirEnsured) {
+        diagnosticLogDirEnsured = true;
+        await env.createDir('${config.homeDir}/.fah/logs', recursive: true);
         await _rotateDiagnosticLogIfOversized(path);
       }
       result = await _boundedLogAppend(path, line);
@@ -125,7 +135,7 @@ extension AgentCliDiagLog on AgentCli {
       result = Err(FileError(FileErrorCode.unknown, '$error'));
     }
     if (result.isOk) {
-      if (_ioState.diagFailing) await _recoverDiagSink(path);
+      if (ioState.diagFailing) await _recoverDiagSink(path);
       return;
     }
     _noteDiagSinkFailure(path, result.errorOrNull!);
@@ -139,7 +149,7 @@ extension AgentCliDiagLog on AgentCli {
   /// the exact class this PR eliminates). A timeout surfaces as an Err
   /// flush result instead of awaiting forever.
   Future<Result<void, FileError>> _boundedLogAppend(String path, String line) =>
-      _env
+      env
           .appendFile(path, line)
           .timeout(
             config.sessionIoTimeout,
@@ -155,7 +165,7 @@ extension AgentCliDiagLog on AgentCli {
   /// stderr fallback (the file sink is the thing that is down); the boot
   /// line family keeps the failure greppable.
   void _noteDiagSinkFailure(String path, FileError error) {
-    final state = _ioState;
+    final state = ioState;
     if (!state.diagFailing) {
       state.diagFailing = true;
       state.diagFirstErrno = diagSinkErrnoLabel(error);
@@ -174,7 +184,7 @@ extension AgentCliDiagLog on AgentCli {
 
   /// AC4: bounded in-memory ring (last [diagSinkRingCapacity] lines).
   void _bufferDiagLine(String line) {
-    final ring = _ioState.diagRing;
+    final ring = ioState.diagRing;
     ring.add(line);
     if (ring.length > diagSinkRingCapacity) {
       ring.removeAt(0);
@@ -190,7 +200,7 @@ extension AgentCliDiagLog on AgentCli {
   /// the append chain on a fail→ok→hang fs). Awaited inside the append
   /// chain, so the flush lines never race the live appends that follow.
   Future<void> _recoverDiagSink(String path) async {
-    final state = _ioState;
+    final state = ioState;
     final buffered = List<String>.of(state.diagRing);
     state.diagRing.clear();
     var flushed = 0;
@@ -224,7 +234,7 @@ extension AgentCliDiagLog on AgentCli {
   /// [flushDiagnosticLog] so a process that dies while the sink is down
   /// prints what it buffered instead of losing it.
   void _dumpDiagRingToStderr({required bool exitDrain}) {
-    final state = _ioState;
+    final state = ioState;
     if (!state.diagFailing && state.diagRing.isEmpty) return;
     for (final line in state.diagRing) {
       _diagFallback(line.trimRight());
@@ -258,12 +268,12 @@ extension AgentCliDiagLog on AgentCli {
   /// unsupported (CwdOverrideEnv forwards the capability only when the
   /// delegate has it) falls back to truncating in place.
   Future<void> _rotateDiagnosticLogIfOversized(String path) async {
-    final info = await _env.fileInfo(path);
+    final info = await env.fileInfo(path);
     final size = info.valueOrNull?.size ?? 0;
     if (size <= AgentCli.diagnosticLogMaxBytes) return;
-    final renamed = await _env.renamePath(path, '$path.1');
+    final renamed = await env.renamePath(path, '$path.1');
     if (renamed.isOk) return;
-    await _env.writeFile(path, '');
+    await env.writeFile(path, '');
   }
 
   /// Path of the diagnostic log file under `~/.fah/logs/fa.log`. Null

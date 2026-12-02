@@ -4,13 +4,19 @@
 // The expr evaluator, per-stage stdio state, stage result record and the
 // redirect-write error all moved here verbatim — same library scope.
 
-part of 'wasm_shell.dart';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
 
 /// Precedence-climbing evaluator for `expr` integer arithmetic:
 /// `*`/`/`/`%` bind tighter than `+`/`-`, comparisons loosest. Throws
 /// [FormatException] with GNU-expr-shaped messages on malformed input.
-final class _ExprEvaluator {
-  _ExprEvaluator(this._args);
+final class ExprEvaluator {
+  ExprEvaluator(this._args);
 
   final List<String> _args;
   var _pos = 0;
@@ -106,7 +112,7 @@ final class _ExprEvaluator {
 
 /// Mutable stdio state for one running WASM stage: captured bytes, the
 /// first callback failure, and derived flags for outcome resolution.
-final class _StageIo {
+final class StageIo {
   final stdoutBuffer = <int>[];
   final stderrBuffer = <int>[];
   ExecutionError? callbackError;
@@ -154,8 +160,8 @@ final class StageResult {
 /// A redirect-target write failure, already sanitized to sandbox terms:
 /// [message] is the full stderr line in sh's shape (`sh: /ro_dir/f.txt:
 /// Permission denied`) and never contains a host path.
-final class _RedirectWriteError implements Exception {
-  _RedirectWriteError(this.sandboxPath, String sanitized) {
+final class RedirectWriteError implements Exception {
+  RedirectWriteError(this.sandboxPath, String sanitized) {
     // The OS short phrase (`Permission denied`) when present, else the
     // whole sanitized message.
     final phrase = RegExp('OS Error: ([^,]+)').firstMatch(sanitized)?.group(1);

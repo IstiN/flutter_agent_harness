@@ -1,10 +1,7 @@
 import 'dart:async';
 
-import 'package:firebase_core/firebase_core.dart';
-import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/services/settings_env.dart';
@@ -13,22 +10,15 @@ import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa_ui/fa_ui.dart' as faui;
 
 import 'package:fa/services/agent_service.dart';
-import 'package:fa/apps/apps_store.dart';
 import 'package:fa/services/analytics.dart';
-import 'package:fa/services/app_log.dart';
 import 'package:fa/services/aiin_connect_flow.dart';
 import 'package:fa/services/chatgpt_oauth_flow.dart';
-import 'package:fa/services/chat_text_store.dart';
 import 'package:fa/services/copilot_connect_flow.dart';
 import 'package:fa/services/codemie_sso_flow.dart';
-import 'package:fa/services/github_account_store.dart';
-import 'package:fa/services/image_preview_store.dart';
 import 'package:fa/ui/widgets/github_account_section.dart';
 import 'package:fa/ui/widgets/fah_wallpaper.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
-import 'package:fa/ui/widgets/provider_selection_list.dart';
 import 'package:fa/ui/widgets/store_get_banner.dart';
-import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/widgets/approval_ui.dart';
 import 'package:fa/services/keychain_store.dart';
 import 'package:fa/services/last_connection.dart';
@@ -36,15 +26,10 @@ import 'package:fa/services/ondevice_config_store.dart';
 import 'package:fa/services/quota_store.dart';
 import 'package:fa/services/launcher_layout_store.dart';
 import 'package:fa/services/openrouter_oauth_coordinator.dart';
-import 'package:fa/services/openrouter_oauth_links_stub.dart'
-    if (dart.library.html) 'package:fa/services/openrouter_oauth_links_web.dart';
 import 'package:fa/services/media_models_store.dart';
-import 'package:fa/services/compaction_engine_loader.dart';
-import 'package:fa/services/providers_queue_loader.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/session_keys_store.dart';
 import 'package:fa/services/skills_access_store.dart';
-import 'package:fa/ui/screens/settings_key_dialogs.dart';
 import 'package:fa/ui/screens/context_window_settings.dart';
 import 'package:fa/ui/screens/settings_navigation.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
@@ -52,24 +37,13 @@ import 'package:fa/ui/screens/skills_toggles_section.dart';
 import 'package:fa/ui/screens/tools_availability_section.dart';
 import 'package:fa/ui/screens/redaction_section.dart';
 import 'package:fa/services/task_models_store.dart';
-import 'package:fa/services/theme_controller.dart';
-import 'package:fa/services/theme_pack_store.dart';
-import 'package:fa/services/upload.dart';
-import 'package:fa/services/theme_packs.dart';
-import 'package:fa/services/upload_picker_stub.dart'
-    if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
-    if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
 import 'package:fa/transformers_js/transformers_js_cache_section.dart';
 import 'package:fa/transformers_js/transformers_js_service.dart';
 import 'package:fa/transformers_js/transformers_js_types.dart';
 import 'package:fa/ui/screens/dap_settings_page.dart';
-import 'package:fa/ui/screens/media_slot_picker_page.dart';
 import 'package:fa/services/mobile/mobile_services.dart';
-import 'package:fa/ui/screens/mobile_consent_screen.dart';
 import 'package:fa/ui/screens/models_settings_page.dart';
-import 'package:fa/ui/screens/onboarding_screen.dart';
 import 'package:fa/services/project_mount_env.dart' show SessionCwd;
-import 'package:url_launcher/url_launcher.dart';
 import 'package:fa/ui/screens/provider_editor_page.dart';
 import 'package:fa/ui/screens/providers_section.dart';
 import 'package:fa/webllm/webllm_cache_section.dart';
@@ -79,17 +53,37 @@ import 'package:fa/ui/widgets/wide_layout_shell.dart';
 
 import 'endpoint_models_controller.dart';
 
+import 'settings_sections.dart';
+import 'settings_flows.dart';
+import 'settings_keys_section.dart';
+import 'settings_home_sections.dart';
+
 export 'package:fa_ui/fa_ui.dart'
     show ProviderPreset, ModelIdAutocompleteField, OpenRouterOAuthButton;
-part 'settings_sections.dart';
-part 'settings_flows.dart';
-part 'settings_web_llm.dart';
-part 'settings_keys_section.dart';
-part 'settings_home_sections.dart';
+export 'settings_sections.dart'
+    show
+        ThemeModeSection,
+        ImagePreviewsSection,
+        VisualDirectionSection,
+        ThemePacksSection,
+        ChatTextSection,
+        CompactionSection,
+        CliOnlySettingsSection,
+        ProviderQueueSection;
+export 'settings_keys_section.dart' show KeysSection, MediaModelsSection;
+export 'settings_home_sections.dart'
+    show
+        HomeGridSection,
+        ResetAppsSection,
+        SkillsAccessSection,
+        OnboardingReplaySection,
+        MobileAutomationSection,
+        DebugLogsSection;
 
+/// Internal: shared across the settings facade files.
 /// Shared Fa dialog chrome for the few confirmations that remain Material
 /// dialogs. The layout, actions, focus and route results stay unchanged.
-RoundedSuperellipseBorder _settingsDialogShape(BuildContext context) {
+RoundedSuperellipseBorder settingsDialogShape(BuildContext context) {
   final tokens = faui.FaDesignTokens.of(context);
   return RoundedSuperellipseBorder(
     borderRadius: BorderRadius.circular(tokens.radiusLg),
@@ -196,56 +190,70 @@ class AgentSettingsForm extends StatefulWidget {
   final ModelsEndpointFetcher? modelsFetcher;
 
   @override
-  State<AgentSettingsForm> createState() => _AgentSettingsFormState();
+  State<AgentSettingsForm> createState() => AgentSettingsFormState();
 }
 
-class _AgentSettingsFormState extends State<AgentSettingsForm> {
+/// Internal: shared across the settings facade files.
+class AgentSettingsFormState extends State<AgentSettingsForm> {
+/// Internal: shared across the settings facade files.
   /// The picker selection: a built-in [ProviderPreset] or a user-added
   /// [CustomProvider].
-  late Object _selection;
-  late String _lastDefaultModel;
+  late Object selection;
+/// Internal: shared across the settings facade files.
+  late String lastDefaultModel;
 
+/// Internal: shared across the settings facade files.
   /// Provider-first flow: the user picks a provider from the list, then the
   /// configuration fields appear. Starts as `true` (list only) when no
   /// provider is pre-selected; `false` when restoring a connection or a
   /// preset is forced.
-  var _showProviderListOnly = true;
+  var showProviderListOnly = true;
 
-  late final ProviderRegistry _registry;
-  late final TextEditingController _keyController;
-  late final TextEditingController _modelController;
-  late final TextEditingController _urlController;
+/// Internal: shared across the settings facade files.
+  late final ProviderRegistry registry;
+/// Internal: shared across the settings facade files.
+  late final TextEditingController keyController;
+/// Internal: shared across the settings facade files.
+  late final TextEditingController modelController;
+/// Internal: shared across the settings facade files.
+  late final TextEditingController urlController;
 
+/// Internal: shared across the settings facade files.
   /// Selected on-device model (only meaningful for [ProviderPreset.webllm]).
-  WebLlmModelPreset _webllmModel = webLlmModelPresets.first;
+  WebLlmModelPreset webllmModel = webLlmModelPresets.first;
 
+/// Internal: shared across the settings facade files.
   /// Selected on-device model (only meaningful for
   /// [ProviderPreset.transformersJs]).
-  TransformersJsModelPreset _transformersJsModel =
+  TransformersJsModelPreset transformersJsModel =
       transformersJsModelPresets.first;
 
+/// Internal: shared across the settings facade files.
   /// Web-ness of the platform (overridable for tests — see
   /// [AgentSettingsForm.isWeb]).
-  late final bool _isWeb = widget.isWeb ?? kIsWeb;
+  late final bool isWeb = widget.isWeb ?? kIsWeb;
 
   /// Engine-init progress while the on-device model downloads/compiles.
   double? _loadFraction;
   String? _loadStatus;
 
+/// Internal: shared across the settings facade files.
   /// Note shown when the last connection's on-device model is no longer
   /// cached/installed (the provider stays pre-selected; the model falls back
   /// to the default preset). Cleared when the user changes the selection.
-  String? _staleModelNote;
+  String? staleModelNote;
 
+/// Internal: shared across the settings facade files.
   /// Platform-appropriate OpenRouter OAuth callback URL. `null` on desktop
   /// (a localhost server is started lazily by the coordinator).
-  String? _oauthCallbackUrl;
+  String? oauthCallbackUrl;
 
+/// Internal: shared across the settings facade files.
   /// The endpoint model quick-select (fetched list, limits, provenance,
   /// debounce + stale guard) — extracted into its own controller.
-  late EndpointModelsController _models;
+  late EndpointModelsController models;
 
-  /// Whether [_models] exists yet: initState registers [_onModelIdChanged]
+  /// Whether [models] exists yet: initState registers [_onModelIdChanged]
   /// on the model field BEFORE the controller is constructed (the
   /// last-connection prefill at the top of initState edits the field and
   /// fires the listener synchronously), so the listener must not touch the
@@ -253,40 +261,45 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
   /// LateInitializationError mid-prefill (CI: setup_prefill/setup_golden).
   bool _modelsReady = false;
 
+/// Internal: shared across the settings facade files.
   /// The model field's focus node (drives the quick-select overlay).
-  final FocusNode _modelFocusNode = FocusNode();
+  final FocusNode modelFocusNode = FocusNode();
 
-  bool _loading = false;
-  String? _error;
+/// Internal: shared across the settings facade files.
+  bool loading = false;
+/// Internal: shared across the settings facade files.
+  String? error;
 
+/// Internal: shared across the settings facade files.
   /// Whether the hosted model accepts image input (the "vision" checkbox).
   /// Initialized from the [modelIdSuggestsVision] heuristic and re-derived
   /// on every model-id edit until the user toggles it manually.
-  bool _vision = false;
-  bool _visionOverridden = false;
+  bool vision = false;
+/// Internal: shared across the settings facade files.
+  bool visionOverridden = false;
 
   @override
   void initState() {
     super.initState();
-    _registry = widget.registry ?? ProviderRegistry.inMemory();
-    _registry.addListener(_onRegistryChanged);
+    registry = widget.registry ?? ProviderRegistry.inMemory();
+    registry.addListener(_onRegistryChanged);
     final initialUrl = settingsEnv(
       'BASE_URL',
       ProviderPreset.openrouter.baseUrl!,
     );
     final preset = ProviderPreset.fromBaseUrl(initialUrl);
-    _selection = preset;
+    selection = preset;
     // The key starts empty: the value depends on the selected provider
     // (env/saved-keys for hosted presets, the registry/keychain for saved
     // custom providers) and is filled after the initial selection lands.
-    _keyController = TextEditingController(text: '');
-    _lastDefaultModel = _presetDefaultModel(preset);
-    _modelController = TextEditingController(
-      text: settingsEnv('MODEL_ID', _presetDefaultModel(preset)),
+    keyController = TextEditingController(text: '');
+    lastDefaultModel = presetDefaultModel(preset);
+    modelController = TextEditingController(
+      text: settingsEnv('MODEL_ID', presetDefaultModel(preset)),
     );
-    _vision = modelIdSuggestsVision(_modelController.text);
-    _modelController.addListener(_onModelIdChanged);
-    _urlController = TextEditingController(text: initialUrl);
+    vision = modelIdSuggestsVision(modelController.text);
+    modelController.addListener(_onModelIdChanged);
+    urlController = TextEditingController(text: initialUrl);
     // The last connection wins over the env-based defaults.
     final forcedProvider = widget.initialProvider;
     if (forcedProvider != null) _applyPreset(forcedProvider);
@@ -295,43 +308,43 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
     // When restoring a connection, skip the provider-only step — the
     // provider is already known, show the config fields directly.
     if (connection != null || forcedProvider != null) {
-      _showProviderListOnly = false;
+      showProviderListOnly = false;
     }
     // Fill the key field according to the final selection (hosted preset →
     // env/saved-keys; custom provider → registry).
-    if (_selection is ProviderPreset) {
-      _keyController.text = _prefillKeyForPreset(_selection as ProviderPreset);
-    } else if (_selection is CustomProvider) {
-      _keyController.text =
-          _registry.keyFor((_selection as CustomProvider).id) ?? '';
+    if (selection is ProviderPreset) {
+      keyController.text = prefillKeyForPreset(selection as ProviderPreset);
+    } else if (selection is CustomProvider) {
+      keyController.text =
+          registry.keyFor((selection as CustomProvider).id) ?? '';
     }
     // The endpoint's model list feeds the model field's quick select;
     // endpoint/key edits refetch (debounced).
-    _models = EndpointModelsController(
+    models = EndpointModelsController(
       mutate: (fn) {
         if (mounted) setState(fn);
       },
-      baseUrl: () => _urlController.text,
-      apiKey: () => _keyController.text,
+      baseUrl: () => urlController.text,
+      apiKey: () => keyController.text,
       identityKind: () => _selectionKind,
-      fetchEnabled: () => !_isOnDevice && !_isTransformersJs,
+      fetchEnabled: () => !isOnDevice && !isTransformersJs,
       overrideFetcher: () => widget.modelsFetcher,
     );
-    _urlController.addListener(_models.schedule);
-    _keyController.addListener(_models.schedule);
-    _models.schedule();
+    urlController.addListener(models.schedule);
+    keyController.addListener(models.schedule);
+    models.schedule();
     _modelsReady = true;
-    _oauthCallbackUrl = OpenRouterOAuthCoordinator.instance.platformCallbackUrl;
+    oauthCallbackUrl = OpenRouterOAuthCoordinator.instance.platformCallbackUrl;
   }
 
   /// The selected registry entry's persisted identity ([CustomProvider.kind],
   /// saved by the connect flow) — the dispatch hint prefers it over URL
   /// matching. Null for hosted presets and free-typed endpoints.
   String? get _selectionKind =>
-      _selection is CustomProvider ? (_selection as CustomProvider).kind : null;
+      selection is CustomProvider ? (selection as CustomProvider).kind : null;
 
   void _onModelIdChanged() {
-    if (_visionOverridden) return;
+    if (visionOverridden) return;
     // The endpoint's reported modalities win over every heuristic (gh-2466):
     // the AIN gateway lists ids the name matcher cannot see
     // (`mistralai/mistral-large-4-0` is text+image), and custom providers
@@ -339,51 +352,54 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
     // all. A reported image modality checks the box; a reported text-only
     // list unchecks it; an unreported id keeps the hosted-preset heuristic.
     final reported = _modelsReady
-        ? _models.inputModalities[_modelController.text]
+        ? models.inputModalities[modelController.text]
         : null;
     if (reported != null) {
       final endpointSays = reported.contains('image');
-      if (endpointSays != _vision) setState(() => _vision = endpointSays);
+      if (endpointSays != vision) setState(() => vision = endpointSays);
       return;
     }
     // Only auto-check vision for hosted presets (OpenRouter, Ollama, Gemini)
     // — custom providers like CodeMie have their own models that may not
     // support vision, and the heuristic would falsely enable it.
-    if (_selection is! ProviderPreset) return;
-    final suggested = modelIdSuggestsVision(_modelController.text);
-    if (suggested != _vision) setState(() => _vision = suggested);
+    if (selection is! ProviderPreset) return;
+    final suggested = modelIdSuggestsVision(modelController.text);
+    if (suggested != vision) setState(() => vision = suggested);
   }
 
   @override
   void dispose() {
-    _models.dispose();
-    _modelFocusNode.dispose();
-    _registry.removeListener(_onRegistryChanged);
-    _keyController.dispose();
-    _modelController.dispose();
-    _urlController.dispose();
+    models.dispose();
+    modelFocusNode.dispose();
+    registry.removeListener(_onRegistryChanged);
+    keyController.dispose();
+    modelController.dispose();
+    urlController.dispose();
     super.dispose();
   }
 
-  bool get _isOnDevice => _selection == ProviderPreset.webllm;
+/// Internal: shared across the settings facade files.
+  bool get isOnDevice => selection == ProviderPreset.webllm;
 
-  bool get _isTransformersJs => _selection == ProviderPreset.transformersJs;
+/// Internal: shared across the settings facade files.
+  bool get isTransformersJs => selection == ProviderPreset.transformersJs;
 
-  bool get _hasEditableBaseUrl =>
-      _selection is CustomProvider || _selection == ProviderPreset.custom;
+/// Internal: shared across the settings facade files.
+  bool get hasEditableBaseUrl =>
+      selection is CustomProvider || selection == ProviderPreset.custom;
 
   /// Keeps the picker consistent when providers are edited or deleted: a
   /// deleted selection falls back to OpenRouter; an edited one tracks the
   /// registry's instance.
   void _onRegistryChanged() {
     if (!mounted) return;
-    final selection = _selection;
+    final selection = this.selection;
     if (selection is! CustomProvider) {
       setState(() {});
       return;
     }
     CustomProvider? match;
-    for (final provider in _registry.providers) {
+    for (final provider in registry.providers) {
       if (provider.id == selection.id) {
         match = provider;
         break;
@@ -391,20 +407,21 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
     }
     setState(() {
       if (match != null) {
-        _selection = match;
+        this.selection = match;
       } else {
         _applyPreset(ProviderPreset.openrouter);
         // The deleted provider's key must not linger next to a different
         // endpoint.
-        _keyController.clear();
+        keyController.clear();
       }
     });
   }
 
+/// Internal: shared across the settings facade files.
   /// The default model of [preset]: the registry's saved preset-model
   /// override when there is one, the preset's built-in default otherwise.
-  String _presetDefaultModel(ProviderPreset preset) =>
-      _registry.presetModelOverride(preset.name) ?? preset.defaultModel;
+  String presetDefaultModel(ProviderPreset preset) =>
+      registry.presetModelOverride(preset.name) ?? preset.defaultModel;
 
   /// The env-var name whose value (env → saved-keys → .env) prefills the key
   /// field for a hosted preset. Returns empty string for the blank-slate
@@ -415,47 +432,49 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
     _ => '',
   };
 
+/// Internal: shared across the settings facade files.
   /// Resolves the key value to prefill for a hosted [preset]: env-var →
   /// saved-keys store → .env → empty. For [ProviderPreset.custom] and
   /// on-device presets returns empty string (no key or keyless).
-  String _prefillKeyForPreset(ProviderPreset preset) {
+  String prefillKeyForPreset(ProviderPreset preset) {
     final envName = _envVarNameForPreset(preset);
     if (envName.isEmpty) return '';
     return settingsKeyEnv(envName, widget.keysStore);
   }
 
   void _applyPreset(ProviderPreset preset) {
-    _selection = preset;
-    _visionOverridden = false;
+    selection = preset;
+    visionOverridden = false;
     final baseUrl = preset.baseUrl;
     if (baseUrl != null) {
-      _urlController.text = baseUrl;
+      urlController.text = baseUrl;
     }
     // Follow the preset's default model only while the user has not typed
     // a custom one (still empty or equal to the previous default).
-    final defaultModel = _presetDefaultModel(preset);
-    final current = _modelController.text.trim();
-    if (current.isEmpty || current == _lastDefaultModel) {
-      _modelController.text = defaultModel;
+    final defaultModel = presetDefaultModel(preset);
+    final current = modelController.text.trim();
+    if (current.isEmpty || current == lastDefaultModel) {
+      modelController.text = defaultModel;
     }
 
-    _lastDefaultModel = defaultModel;
-    _staleModelNote = null;
-    _error = null;
-    _keyController.text = _prefillKeyForPreset(preset);
+    lastDefaultModel = defaultModel;
+    staleModelNote = null;
+    error = null;
+    keyController.text = prefillKeyForPreset(preset);
   }
 
-  void _applyCustomProvider(CustomProvider provider) {
-    _selection = provider;
-    _visionOverridden = false;
-    _urlController.text = provider.baseUrl;
-    _modelController.text = provider.modelId;
-    _keyController.text = _registry.keyFor(provider.id) ?? '';
-    _lastDefaultModel = provider.modelId;
-    _staleModelNote = null;
-    _error = null;
+/// Internal: shared across the settings facade files.
+  void applyCustomProvider(CustomProvider provider) {
+    selection = provider;
+    visionOverridden = false;
+    urlController.text = provider.baseUrl;
+    modelController.text = provider.modelId;
+    keyController.text = registry.keyFor(provider.id) ?? '';
+    lastDefaultModel = provider.modelId;
+    staleModelNote = null;
+    error = null;
     // Selecting a provider reveals its config fields (provider-first flow).
-    _showProviderListOnly = false;
+    showProviderListOnly = false;
   }
 
   /// Pre-selects the provider/model of the last successful connection (see
@@ -464,42 +483,45 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
   /// re-selected so its edit/delete affordances appear); on-device kinds
   /// pre-select the provider and model preset, then verify asynchronously
   /// that the weights are still cached/installed — a model removed meanwhile
-  /// falls back to the default preset with a note ([_staleModelNote]).
+  /// falls back to the default preset with a note ([staleModelNote]).
   void _applyLastConnection(LastConnection connection) {
     switch (connection.providerKind) {
       case webLlmProviderKind:
-        _applyWebLlmLastConnection(connection);
+        applyWebLlmLastConnection(connection);
       case transformersJsProviderKind:
-        _applyTransformersJsLastConnection(connection);
+        applyTransformersJsLastConnection(connection);
       default:
-        _applyHostedLastConnection(connection);
+        applyHostedLastConnection(connection);
     }
   }
 
-  void _selectProvider(Object value) {
+/// Internal: shared across the settings facade files.
+  void selectProvider(Object value) {
     setState(() {
       switch (value) {
         case ProviderPreset preset:
           _applyPreset(preset);
         case CustomProvider provider:
-          _applyCustomProvider(provider);
+          applyCustomProvider(provider);
       }
       // Provider-first flow: selecting a provider reveals the config fields.
-      _showProviderListOnly = false;
+      showProviderListOnly = false;
     });
   }
 
+/// Internal: shared across the settings facade files.
   /// Captures the OpenRouter OAuth authorization code automatically.
   ///
   /// On desktop this starts a localhost callback server, rewrites the
   /// `callback_url`, and waits for the redirect. On mobile it waits for a
   /// `fah://oauth/openrouter` deep link; on web it waits for a `postMessage`
   /// from `https://fa1.dev/oauth/openrouter.html`.
-  Future<String?> _captureOAuthCallback(Uri authUrl) async {
+  Future<String?> captureOAuthCallback(Uri authUrl) async {
     return OpenRouterOAuthCoordinator.instance.capture(authUrl);
   }
 
-  Future<void> _addProvider() async {
+/// Internal: shared across the settings facade files.
+  Future<void> addProvider() async {
     AppAnalytics.instance.screenOpened('provider_editor');
     final result = await Navigator.of(context).push<ProviderEditorResult>(
       MaterialPageRoute(
@@ -510,20 +532,21 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
       ),
     );
     if (result == null || result.deleted) return;
-    final provider = await _registry.add(
+    final provider = await registry.add(
       name: result.name,
       baseUrl: result.baseUrl,
       modelId: result.modelId,
     );
     if (result.apiKey.isNotEmpty) {
-      _registry.rememberKey(provider.id, result.apiKey);
+      registry.rememberKey(provider.id, result.apiKey);
     }
-    setState(() => _applyCustomProvider(provider));
+    setState(() => applyCustomProvider(provider));
     AppAnalytics.instance.providerSaved('add');
   }
 
-  Future<void> _editProvider([CustomProvider? provider]) async {
-    final target = provider ?? _selection;
+/// Internal: shared across the settings facade files.
+  Future<void> editProvider([CustomProvider? provider]) async {
+    final target = provider ?? selection;
     if (target is! CustomProvider) return;
     AppAnalytics.instance.screenOpened('provider_editor');
     final result = await Navigator.of(context).push<ProviderEditorResult>(
@@ -531,8 +554,8 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
         builder: (_) => ProviderEditorPage(
           title: context.l10n.settingsEditProviderTitle,
           initial: target,
-          hasSavedKey: (_registry.keyFor(target.id) ?? '').isNotEmpty,
-          registry: _registry,
+          hasSavedKey: (registry.keyFor(target.id) ?? '').isNotEmpty,
+          registry: registry,
           modelsFetcher: widget.modelsFetcher,
         ),
       ),
@@ -540,7 +563,7 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
     if (result == null) return;
     if (result.deleted) {
       // _onRegistryChanged resets the selection to OpenRouter.
-      await _registry.remove(target.id);
+      await registry.remove(target.id);
       AppAnalytics.instance.providerSaved('delete');
       return;
     }
@@ -555,36 +578,38 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
       requiresKey: target.requiresKey,
       kind: target.kind,
     );
-    await _registry.update(updated);
+    await registry.update(updated);
     if (result.apiKey.isNotEmpty) {
-      _registry.rememberKey(updated.id, result.apiKey);
+      registry.rememberKey(updated.id, result.apiKey);
     }
-    setState(() => _applyCustomProvider(updated));
+    setState(() => applyCustomProvider(updated));
     AppAnalytics.instance.providerSaved('edit');
   }
 
-  Future<void> _connect() async {
-    if (_isOnDevice) {
+/// Internal: shared across the settings facade files.
+  Future<void> connect() async {
+    if (isOnDevice) {
       return _connectWebLlm();
     }
-    if (_isTransformersJs) {
+    if (isTransformersJs) {
       return _connectTransformersJs();
     }
-    return _connectHosted();
+    return connectHosted();
   }
 
+/// Internal: shared across the settings facade files.
   /// The part-file helpers' setState bridge (gh-1848 tier-4): setState is
   /// protected — calling it from the settings_flows extension members
   /// would flag invalid_use_of_protected_member, so they route through
   /// this in-class forwarder.
-  void _formSetState(VoidCallback fn) => setState(fn);
+  void formSetState(VoidCallback fn) => setState(fn);
 
   /// On-device connect: downloads/compiles the selected model (showing
   /// engine-init progress in the form) before handing over to [onConnect].
   /// The engine is a singleton, so the stream function reuses this warm
   /// instance — the first chat turn does not pay the load again.
   Future<void> _connectWebLlm() async {
-    final preset = _webllmModel;
+    final preset = webllmModel;
     final service = widget.webLlmEngine ?? createWebLlmService();
     _beginModelLoad();
     StreamSubscription<WebLlmProgress>? progressSub;
@@ -602,8 +627,8 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
   /// stale error).
   void _beginModelLoad() {
     setState(() {
-      _loading = true;
-      _error = null;
+      loading = true;
+      error = null;
       _loadFraction = null;
       _loadStatus = null;
     });
@@ -642,7 +667,7 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
 
   void _showLoadError(Object e) {
     if (mounted) {
-      setState(() => _error = e is StateError ? e.message : e.toString());
+      setState(() => error = e is StateError ? e.message : e.toString());
     }
   }
 
@@ -653,7 +678,7 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
     unawaited(progressSub?.cancel());
     if (mounted) {
       setState(() {
-        _loading = false;
+        loading = false;
         _loadFraction = null;
         _loadStatus = null;
       });
@@ -666,12 +691,12 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
   /// this warm instance — the first chat turn does not pay the load again.
   /// No HuggingFace token: the ONNX repos are public.
   Future<void> _connectTransformersJs() async {
-    final preset = _transformersJsModel;
+    final preset = transformersJsModel;
     final service =
         widget.transformersJsEngine ?? createTransformersJsService();
     setState(() {
-      _loading = true;
-      _error = null;
+      loading = true;
+      error = null;
       _loadFraction = null;
       _loadStatus = null;
     });
@@ -702,14 +727,14 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
       );
     } catch (e) {
       if (mounted) {
-        setState(() => _error = e is StateError ? e.message : e.toString());
+        setState(() => error = e is StateError ? e.message : e.toString());
       }
     } finally {
       // See _connectWebLlm: not awaited on purpose.
       unawaited(progressSub?.cancel());
       if (mounted) {
         setState(() {
-          _loading = false;
+          loading = false;
           _loadFraction = null;
           _loadStatus = null;
         });
@@ -720,35 +745,36 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final selection = _selection;
-    final corsNote = _corsNoteFor(selection);
+    final selection = this.selection;
+    final corsNote = corsNoteFor(selection);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        ..._buildProviderHeader(),
-        if (!_showProviderListOnly) ...[
-          _buildProviderConfigFields(theme, selection, corsNote),
-          ..._buildConfigNotes(theme, corsNote),
+        ...buildProviderHeader(),
+        if (!showProviderListOnly) ...[
+          buildProviderConfigFields(theme, selection, corsNote),
+          ...buildConfigNotes(theme, corsNote),
         ],
         const SizedBox(height: 16),
-        if (_error != null) _buildErrorText(theme),
-        _buildConnectButton(theme),
+        if (error != null) buildErrorText(theme),
+        buildConnectButton(theme),
       ],
     );
   }
 
+/// Internal: shared across the settings facade files.
   /// The on-device (WebLLM) replacement for the key/model/URL fields: a
   /// model picker over [webLlmModelPresets], the offline/WebGPU note, and —
   /// while a load is in flight — the engine-init progress bar.
-  Widget _buildWebLlmFields(ThemeData theme) {
+  Widget buildWebLlmFields(ThemeData theme) {
     final tokens = faui.FaDesignTokens.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsDropdown<WebLlmModelPreset>(
-          itemKey: ValueKey<WebLlmModelPreset>(_webllmModel),
-          value: _webllmModel,
+          itemKey: ValueKey<WebLlmModelPreset>(webllmModel),
+          value: webllmModel,
           labelText: context.l10n.settingsOnDeviceModelLabel,
           items: [
             for (final preset in webLlmModelPresets)
@@ -764,21 +790,21 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
                     ),
                     const SizedBox(width: 8),
                     if (preset.isCoder) ...[
-                      const _CoderBadge(),
+                      const CoderBadge(),
                       const SizedBox(width: 4),
                     ],
-                    const _ToolsBadge(),
+                    const ToolsBadge(),
                   ],
                 ),
               ),
           ],
-          onChanged: _loading
+          onChanged: loading
               ? null
               : (preset) {
                   if (preset == null) return;
                   setState(() {
-                    _webllmModel = preset;
-                    _staleModelNote = null;
+                    webllmModel = preset;
+                    staleModelNote = null;
                   });
                 },
         ),
@@ -796,7 +822,7 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
             ),
           ],
         ),
-        if (_loading) ...[
+        if (loading) ...[
           const SizedBox(height: 12),
           LinearProgressIndicator(value: _loadFraction),
           const SizedBox(height: 4),
@@ -813,18 +839,19 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
     );
   }
 
+/// Internal: shared across the settings facade files.
   /// The on-device (transformers.js) replacement for the key/model/URL
   /// fields: a model picker over [transformersJsModelPresets], the
   /// offline/WebGPU note, and — while a load is in flight — the download
   /// progress bar. No token field: the ONNX repos are public.
-  Widget _buildTransformersJsFields(ThemeData theme) {
+  Widget buildTransformersJsFields(ThemeData theme) {
     final tokens = faui.FaDesignTokens.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingsDropdown<TransformersJsModelPreset>(
-          itemKey: ValueKey<TransformersJsModelPreset>(_transformersJsModel),
-          value: _transformersJsModel,
+          itemKey: ValueKey<TransformersJsModelPreset>(transformersJsModel),
+          value: transformersJsModel,
           labelText: context.l10n.settingsOnDeviceModelLabel,
           items: [
             for (final preset in transformersJsModelPresets)
@@ -840,21 +867,21 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
                     ),
                     const SizedBox(width: 8),
                     if (preset.supportsVision) ...[
-                      const _VisionBadge(),
+                      const VisionBadge(),
                       const SizedBox(width: 4),
                     ],
-                    const _ToolsBadge(),
+                    const ToolsBadge(),
                   ],
                 ),
               ),
           ],
-          onChanged: _loading
+          onChanged: loading
               ? null
               : (preset) {
                   if (preset == null) return;
                   setState(() {
-                    _transformersJsModel = preset;
-                    _staleModelNote = null;
+                    transformersJsModel = preset;
+                    staleModelNote = null;
                   });
                 },
         ),
@@ -872,7 +899,7 @@ class _AgentSettingsFormState extends State<AgentSettingsForm> {
             ),
           ],
         ),
-        if (_loading) ...[
+        if (loading) ...[
           const SizedBox(height: 12),
           LinearProgressIndicator(value: _loadFraction),
           const SizedBox(height: 4),
@@ -976,10 +1003,11 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback? onBack;
 
   @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
+  State<SettingsScreen> createState() => SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+/// Internal: shared across the settings facade files.
+class SettingsScreenState extends State<SettingsScreen> {
   final ScrollController _scrollController = ScrollController();
   SettingsCategory? _selectedCategory;
 
@@ -1140,7 +1168,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     defaultTargetPlatform ==
                                         TargetPlatform.macOS,
                               ),
-                            ..._noServiceHint(context, service),
+                            ...noServiceHint(context, service),
                             SettingsGroup(
                               label: context.l10n.settingsProvidersSectionTitle,
                               children: [
@@ -1513,7 +1541,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     const gap = SizedBox(height: 16);
     return switch (category) {
       SettingsCategory.providersModels => [
-        ..._noServiceHint(context, service),
+        ...noServiceHint(context, service),
         SettingsGroup(
           label: context.l10n.settingsProvidersSectionTitle,
           children: [_providersSection(context, service, onDeviceConfig)],
@@ -1638,10 +1666,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     };
   }
 
+/// Internal: shared across the settings facade files.
   /// The shared fallback for connect flows when the host passed no
   /// last-connection store: an in-memory one keeps the flow shape without
   /// persisting anything.
-  LastConnectionStore _fallbackConnectionStore() =>
+  LastConnectionStore fallbackConnectionStore() =>
       widget.lastConnectionStore ?? LastConnectionStore.inMemory();
 
   /// Re-authentication dispatch for SSO-backed providers in the editor
@@ -1659,9 +1688,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final registry = widget.registry;
     if (registry == null) return false;
     if (isAiinBaseUrl(provider.baseUrl)) {
-      return _reauthenticateAiin(context, registry, service, provider);
+      return reauthenticateAiin(context, registry, service, provider);
     }
-    return _reauthenticateOther(context, registry, service, provider);
+    return reauthenticateOther(context, registry, service, provider);
   }
 
   /// The providers block with every sign-in/connect wiring (issue #702:
@@ -1688,36 +1717,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
       openRouterOAuthCallbackUrl:
           OpenRouterOAuthCoordinator.instance.platformCallbackUrl,
       openRouterOAuthCapture: OpenRouterOAuthCoordinator.instance.capture,
-      onCodeMieSso: () => _runConnectFlow(
+      onCodeMieSso: () => runConnectFlow(
         (registry) => runCodemieSsoFlow(
           context: context,
           registry: registry,
           service: service,
-          lastConnectionStore: _fallbackConnectionStore(),
+          lastConnectionStore: fallbackConnectionStore(),
         ),
       ),
-      onChatGptOAuth: () => _runConnectFlow(
+      onChatGptOAuth: () => runConnectFlow(
         (registry) => runChatGptOAuthFlow(
           context: context,
           registry: registry,
           service: service,
-          lastConnectionStore: _fallbackConnectionStore(),
+          lastConnectionStore: fallbackConnectionStore(),
         ),
       ),
-      onAiinConnect: () => _runConnectFlow(
+      onAiinConnect: () => runConnectFlow(
         (registry) => runAiinConnectFlow(
           context: context,
           registry: registry,
           service: service,
-          lastConnectionStore: _fallbackConnectionStore(),
+          lastConnectionStore: fallbackConnectionStore(),
         ),
       ),
-      onCopilotConnect: () => _runConnectFlow(
+      onCopilotConnect: () => runConnectFlow(
         (registry) => runCopilotConnectFlow(
           context: context,
           registry: registry,
           service: service,
-          lastConnectionStore: _fallbackConnectionStore(),
+          lastConnectionStore: fallbackConnectionStore(),
         ),
       ),
       onProviderReauthenticate: (ctx, provider) =>
@@ -1760,7 +1789,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return [
       SettingsGroup(
         children: [
-          _ModelsRow(
+          ModelsRow(
             onTap: () {
               // pushFaPage: a centered dialog on wide canvases
               // (desktop/tablet), a full-screen page on the phone.

@@ -8,17 +8,15 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:diffutil_dart/diffutil.dart' as diffutil;
-import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart' hide parsePatch;
 import 'package:http/http.dart' as http;
 import 'package:yaml/yaml.dart' as yaml;
 
 import 'bridge_errors.dart';
+import 'sandbox_builtins_args.dart';
+import 'sandbox_builtins_filetype.dart';
+import 'sandbox_builtins_patch.dart';
 import 'web_shell_http.dart';
-
-part 'sandbox_builtins_filetype.dart';
-part 'sandbox_builtins_args.dart';
-part 'sandbox_builtins_patch.dart';
 
 /// Reads a text file from the shell's filesystem. Returns `null` when the
 /// file does not exist. The path is the verbatim command argument; the
@@ -268,7 +266,8 @@ final class SandboxBuiltins {
     );
   }
 
-  static SandboxBuiltinResult _error(String message, int exitCode) {
+  /// Internal: shared across the sandbox_builtins facade files.
+  static SandboxBuiltinResult error(String message, int exitCode) {
     return SandboxBuiltinResult(
       stdout: const [],
       stderr: utf8.encode(message),
@@ -359,21 +358,21 @@ final class SandboxBuiltins {
     }
     final parsed = parseCurlArgs(args);
     if (parsed.url == null) {
-      return _error('curl: no URL specified\n', 2);
+      return error('curl: no URL specified\n', 2);
     }
 
     Uri uri;
     try {
       uri = Uri.parse(parsed.url!);
     } on FormatException {
-      return _error('curl: invalid URL\n', 3);
+      return error('curl: invalid URL\n', 3);
     }
 
     final (bodyBytes, bodyError) = await _curlBody(
       parsed.dataArgs,
       stdinBytes: stdinBytes,
     );
-    if (bodyError != null) return _error(bodyError, 26);
+    if (bodyError != null) return error(bodyError, 26);
 
     final request = _curlRequest(parsed, uri, bodyBytes);
 
@@ -433,7 +432,7 @@ final class SandboxBuiltins {
           ? ParsedWebShellGet.wget(args, cwd: cwd)
           : ParsedWebShellGet.curl(args, cwd: cwd);
     } on WebShellGetException catch (error) {
-      return _error('${error.program}: ${error.message}\n', error.exitCode);
+      return SandboxBuiltins.error('${error.program}: ${error.message}\n', error.exitCode);
     }
     final result = await WebShellGetExecutor(
       relay: webShellRelay!,
@@ -491,7 +490,7 @@ final class SandboxBuiltins {
         rid: rid,
       );
       _logFailure(line);
-      return (_error('curl: (28) Operation timed out\n$line\n', 28), null);
+      return (error('curl: (28) Operation timed out\n$line\n', 28), null);
     } on Object catch (e) {
       // Includes connection failures and browser CORS rejections. Exactly
       // ONE attempt is made — never an automatic retry of a non-idempotent
@@ -503,7 +502,7 @@ final class SandboxBuiltins {
         rid: rid,
       );
       _logFailure(line);
-      return (_error('curl: (7) $line\n', 7), null);
+      return (error('curl: (7) $line\n', 7), null);
     }
   }
 
@@ -542,7 +541,7 @@ final class SandboxBuiltins {
       stderrLines.add(line);
     }
     final quotaError = quotaExceeded
-        ? _error(
+        ? error(
             'curl: (63) response body exceeds the sandbox limit: received '
             '${builder.length} bytes, cap is $maxCurlResponseBytes\n',
             63,
@@ -649,7 +648,7 @@ final class SandboxBuiltins {
     required Uri url,
     required int bodyLength,
   }) {
-    final variables = _curlWriteOutVariables(
+    final variables = curlWriteOutVariables(
       statusCode: statusCode,
       headers: headers,
       url: url,
@@ -657,7 +656,7 @@ final class SandboxBuiltins {
     );
     final out = StringBuffer();
     for (var i = 0; i < template.length; i++) {
-      i += _curlWriteOutToken(out, template, i, variables);
+      i += curlWriteOutToken(out, template, i, variables);
     }
     return out.toString();
   }
@@ -670,7 +669,7 @@ final class SandboxBuiltins {
   static List<String> curlArgsFromWget(List<String> args) {
     final curlArgs = <String>[];
     for (var i = 0; i < args.length; i++) {
-      i += _wgetApplyArg(curlArgs, args, i);
+      i += wgetApplyArg(curlArgs, args, i);
     }
     return curlArgs;
   }
@@ -828,7 +827,7 @@ final class SandboxBuiltins {
       if (expand && (value == '-' || value == '@-') && stdinBytes != null) {
         segments.add(stdinBytes);
       } else if (expand && value.startsWith('@')) {
-        final error = await _curlBodyFileSegment(
+        final error = await curlBodyFileSegment(
           segments,
           value.substring(1),
           readBinaryFile,
@@ -838,7 +837,7 @@ final class SandboxBuiltins {
         segments.add(utf8.encode(value));
       }
     }
-    return _curlBodyCapped(segments.toBytes());
+    return curlBodyCapped(segments.toBytes());
   }
 
   // ---------------------------------------------------------------------------
@@ -896,9 +895,9 @@ final class SandboxBuiltins {
       parsed.positional.length > 1 ? parsed.positional[1] : null,
     );
     if (filter == null) {
-      return _error('$name: missing filter\n', 2);
+      return error('$name: missing filter\n', 2);
     }
-    final (content, inputError) = await _jsonFilterInput(
+    final (content, inputError) = await jsonFilterInput(
       name,
       inputFile,
       stdin,
@@ -907,10 +906,10 @@ final class SandboxBuiltins {
     if (inputError != null) return inputError;
     final doc = parse(content!);
     if (doc.error != null) {
-      return _error(doc.error!, 5);
+      return error(doc.error!, 5);
     }
     final results = applyJqFilter(doc.value, filter);
-    final output = _renderJsonFilterOutput(results, parsed);
+    final output = renderJsonFilterOutput(results, parsed);
     return _ok(utf8.encode(output.isNotEmpty ? '$output\n' : ''));
   }
 
@@ -955,17 +954,17 @@ final class SandboxBuiltins {
 
     final oldContent = await readOperand(oldOperand);
     if (oldContent == null) {
-      return _error('diff: $oldOperand: No such file or directory\n', 2);
+      return error('diff: $oldOperand: No such file or directory\n', 2);
     }
     final newContent = await readOperand(newOperand);
     if (newContent == null) {
-      return _error('diff: $newOperand: No such file or directory\n', 2);
+      return error('diff: $newOperand: No such file or directory\n', 2);
     }
 
-    final oldDoc = _LineDoc(oldContent);
-    final newDoc = _LineDoc(newContent);
-    final ops = _diffOps(oldDoc.tokens, newDoc.tokens);
-    final differ = ops.any((op) => op.kind != _DiffOpKind.context);
+    final oldDoc = LineDoc(oldContent);
+    final newDoc = LineDoc(newContent);
+    final ops = diffOps(oldDoc.tokens, newDoc.tokens);
+    final differ = ops.any((op) => op.kind != DiffOpKind.context);
     if (!differ) return _ok(const []);
     if (d.brief) {
       return SandboxBuiltinResult(
@@ -976,7 +975,7 @@ final class SandboxBuiltins {
     }
     return SandboxBuiltinResult(
       stdout: utf8.encode(
-        _formatUnified(
+        formatUnified(
           ops,
           oldDoc.tokens,
           newDoc.tokens,
@@ -1038,13 +1037,13 @@ final class SandboxBuiltins {
             i,
           );
           if (value < 0) {
-            d.error = _error("diff: invalid context length '$raw'\n", 2);
+            d.error = error("diff: invalid context length '$raw'\n", 2);
             return extra;
           }
           d.context = value;
           return extra; // The rest of the arg is the number.
         default:
-          d.error = _error("diff: invalid option -- '${arg[j]}'\n", 2);
+          d.error = error("diff: invalid option -- '${arg[j]}'\n", 2);
           return 0;
       }
     }
@@ -1071,7 +1070,7 @@ final class SandboxBuiltins {
       i++;
     }
     if (d.error == null && d.operands.length != 2) {
-      d.error = _error('diff: expected two file operands\n', 2);
+      d.error = error('diff: expected two file operands\n', 2);
     }
     return d;
   }
@@ -1088,7 +1087,7 @@ final class SandboxBuiltins {
   /// gh-1848 tier 3 split: input loading ([_patchLoadText]), input
   /// validation ([_patchValidateInputs]) and the per-file apply loop
   /// ([_patchApplyAll], one file per [_patchApplyFile] over
-  /// [_patchTargetName]/[_patchLoadDoc]/_applyHunks/_patchWriteResult).
+  /// [_patchTargetName]/[_patchLoadDoc]/applyHunks/_patchWriteResult).
   Future<SandboxBuiltinResult> patch(List<String> args, {String? stdin}) async {
     final (error, parsed) = parsePatchArgs(args);
     if (parsed == null) return error!;
@@ -1097,7 +1096,7 @@ final class SandboxBuiltins {
     final (loadError, patchText) = await _patchLoadText(patchFile, stdin);
     if (loadError != null) return loadError;
 
-    final files = _parsePatch(patchText);
+    final files = parsePatch(patchText);
     final validateError = _patchValidateInputs(files, target);
     if (validateError != null) return validateError;
 
@@ -1126,7 +1125,7 @@ final class SandboxBuiltins {
     }
     final read = await readTextFile(patchFile);
     if (read == null) {
-      return (_error('patch: $patchFile: No such file or directory\n', 2), '');
+      return (error('patch: $patchFile: No such file or directory\n', 2), '');
     }
     return (null, read);
   }
@@ -1134,17 +1133,17 @@ final class SandboxBuiltins {
   /// Rejects malformed patch input, an empty patch, and a target operand
   /// combined with a multi-file patch (the target would be ambiguous).
   static SandboxBuiltinResult? _patchValidateInputs(
-    List<_PatchFile>? files,
+    List<PatchFile>? files,
     String? target,
   ) {
     if (files == null) {
-      return _error('patch: malformed patch input\n', 2);
+      return error('patch: malformed patch input\n', 2);
     }
     if (files.isEmpty) {
-      return _error('patch: no patch found in input\n', 2);
+      return error('patch: no patch found in input\n', 2);
     }
     if (target != null && files.length > 1) {
-      return _error(
+      return error(
         'patch: patch contains multiple files; omit the target operand\n',
         2,
       );
@@ -1158,7 +1157,7 @@ final class SandboxBuiltins {
   /// mark the run [failed] and continue; unrecoverable ones come back as
   /// [fatal] and abort.
   Future<(SandboxBuiltinResult?, String, String, bool)> _patchApplyAll(
-    List<_PatchFile> files,
+    List<PatchFile> files,
     String? target,
     int strip,
   ) async {
@@ -1185,7 +1184,7 @@ final class SandboxBuiltins {
   /// stripping to an empty name, missing file) and whether this file
   /// failed recoverably — never a partially patched write.
   Future<(SandboxBuiltinResult?, bool)> _patchApplyFile(
-    _PatchFile file,
+    PatchFile file,
     String? target,
     int strip,
     StringBuffer out,
@@ -1199,7 +1198,7 @@ final class SandboxBuiltins {
       err.write(failureLine);
       return (null, true);
     }
-    final applied = _applyHunks(doc!, file.hunks);
+    final applied = applyHunks(doc!, file.hunks);
     if (applied.failures.isNotEmpty) {
       for (final hunkNumber in applied.failures) {
         err.write('patch: Hunk #$hunkNumber FAILED in $name\n');
@@ -1215,16 +1214,16 @@ final class SandboxBuiltins {
   /// components). The unsupported delete marker and an empty stripped
   /// name are terminal errors.
   static (SandboxBuiltinResult?, String) _patchTargetName(
-    _PatchFile file,
+    PatchFile file,
     String? target,
     int strip,
   ) {
     if (file.deletesFile) {
-      return (_error('patch: deleting files is not supported\n', 2), '');
+      return (error('patch: deleting files is not supported\n', 2), '');
     }
-    final name = target ?? _stripPath(file.targetName, strip);
+    final name = target ?? stripPath(file.targetName, strip);
     if (name.isEmpty) {
-      return (_error('patch: empty file name after -p stripping\n', 2), '');
+      return (error('patch: empty file name after -p stripping\n', 2), '');
     }
     return (null, name);
   }
@@ -1233,25 +1232,25 @@ final class SandboxBuiltins {
   /// an existing file must be readable. The "already exists" case is NOT
   /// terminal — it comes back as [failureLine] so the run is marked
   /// failed and the next file proceeds (GNU patch semantics).
-  Future<(SandboxBuiltinResult?, String?, _LineDoc?)> _patchLoadDoc(
+  Future<(SandboxBuiltinResult?, String?, LineDoc?)> _patchLoadDoc(
     String name,
-    _PatchFile file,
+    PatchFile file,
   ) async {
     if (file.createsFile) {
       if (await readTextFile(name) != null) {
         return (null, 'patch: $name: already exists\n', null);
       }
-      return (null, null, _LineDoc(''));
+      return (null, null, LineDoc(''));
     }
     final content = await readTextFile(name);
     if (content == null) {
       return (
-        _error('patch: $name: No such file or directory\n', 2),
+        error('patch: $name: No such file or directory\n', 2),
         null,
         null,
       );
     }
-    return (null, null, _LineDoc(content));
+    return (null, null, LineDoc(content));
   }
 
   /// Writes the patched content and logs `patching file <name>` on stdout.
@@ -1263,7 +1262,7 @@ final class SandboxBuiltins {
     out.write('patching file $name\n');
     await writeBinaryFile(
       name,
-      utf8.encode(_joinLines(applied.lines, applied.trailingNewline)),
+      utf8.encode(joinLines(applied.lines, applied.trailingNewline)),
     );
   }
 
@@ -1286,7 +1285,7 @@ final class SandboxBuiltins {
       if (next == null) {
         return (
           null,
-          _error('patch: option requires an argument -- $optchar\n', 2),
+          error('patch: option requires an argument -- $optchar\n', 2),
         );
       }
       return (next, null);
@@ -1294,13 +1293,13 @@ final class SandboxBuiltins {
     if (arg.startsWith(short) && !arg.startsWith('--')) {
       return (arg.substring(short.length), null);
     }
-    return (null, _error("patch: unrecognized option '$arg'\n", 2));
+    return (null, error("patch: unrecognized option '$arg'\n", 2));
   }
 
   /// The `-p`/`--strip` flag: resolves its value and validates it as a
   /// non-negative integer. Returns the strip level, the usage error, and
   /// the extra operand consumed (1 only for the bare `-p`/`--strip` form).
-  static (int?, SandboxBuiltinResult?, int) _patchStripFlag(
+  static (int?, SandboxBuiltinResult?, int) patchStripFlag(
     List<String> args,
     int i,
   ) {
@@ -1316,7 +1315,7 @@ final class SandboxBuiltins {
     if (error != null) return (null, error, 0);
     final parsed = int.tryParse(value!);
     if (parsed == null || parsed < 0) {
-      return (null, _error("patch: invalid strip count '$value'\n", 2), 0);
+      return (null, SandboxBuiltins.error("patch: invalid strip count '$value'\n", 2), 0);
     }
     return (parsed, null, arg == '-p' || arg == '--strip' ? 1 : 0);
   }
@@ -1324,7 +1323,7 @@ final class SandboxBuiltins {
   /// The `-i`/`--input` flag. Returns the patch file path, the usage
   /// error, and the extra operand consumed (1 only for the bare
   /// `-i`/`--input` form).
-  static (String?, SandboxBuiltinResult?, int) _patchInputFlag(
+  static (String?, SandboxBuiltinResult?, int) patchInputFlag(
     List<String> args,
     int i,
   ) {
@@ -1351,14 +1350,14 @@ final class SandboxBuiltins {
     ({int strip, String? patchFile, String? target})?,
   )
   parsePatchArgs(List<String> args) {
-    final state = _PatchParseState();
+    final state = PatchParseState();
     var i = 0;
     while (i < args.length && state.error == null) {
-      i += 1 + _patchApplyArg(state, args, i);
+      i += 1 + patchApplyArg(state, args, i);
     }
     if (state.error != null) return (state.error, null);
     if (state.positional.length > 2) {
-      return (_error('patch: too many file arguments\n', 2), null);
+      return (error('patch: too many file arguments\n', 2), null);
     }
     if (state.positional.length > 1) state.patchFile ??= state.positional[1];
     return (
@@ -1388,10 +1387,10 @@ final class SandboxBuiltins {
     try {
       result = await _dns(ptrName, 'PTR', timeout);
     } on Object catch (e) {
-      return _error('nslookup: $e\n', 1);
+      return error('nslookup: $e\n', 1);
     }
     if (result.answers.isEmpty) {
-      return _error("server can't find $host: NXDOMAIN\n", 1);
+      return error("server can't find $host: NXDOMAIN\n", 1);
     }
     out
       ..writeln('Server:  ${result.resolver}')
@@ -1421,10 +1420,10 @@ final class SandboxBuiltins {
         answers.addAll(result.answers);
       }
     } on Object catch (e) {
-      return _error('nslookup: $e\n', 1);
+      return error('nslookup: $e\n', 1);
     }
     if (answers.isEmpty) {
-      return _error(
+      return error(
         "server can't find $host: ${nxdomain ? 'NXDOMAIN' : 'NOERROR'}\n",
         1,
       );
@@ -1455,7 +1454,7 @@ final class SandboxBuiltins {
     Duration? timeout,
   }) async {
     if (args.length != 1) {
-      return _error('usage: nslookup <host>\n', 2);
+      return error('usage: nslookup <host>\n', 2);
     }
     final host = args.first;
     final ptrName = ipv4PtrName(host);
@@ -1509,7 +1508,7 @@ final class SandboxBuiltins {
           reverse: reverse,
           name: name,
           type: type,
-          error: _error("dig: unknown option '$arg'\n", 2),
+          error: error("dig: unknown option '$arg'\n", 2),
         );
       } else if (name == null) {
         name = arg;
@@ -1520,7 +1519,7 @@ final class SandboxBuiltins {
             reverse: reverse,
             name: name,
             type: type,
-            error: _error("dig: unknown query type '$arg'\n", 2),
+            error: error("dig: unknown query type '$arg'\n", 2),
           );
         }
         if (type != 'A') {
@@ -1528,7 +1527,7 @@ final class SandboxBuiltins {
             reverse: reverse,
             name: name,
             type: type,
-            error: _error('usage: dig [-x] <host> [TYPE]\n', 2),
+            error: error('usage: dig [-x] <host> [TYPE]\n', 2),
           );
         }
         type = upper;
@@ -1539,7 +1538,7 @@ final class SandboxBuiltins {
         reverse: reverse,
         name: name,
         type: type,
-        error: _error('usage: dig [-x] <host> [TYPE]\n', 2),
+        error: error('usage: dig [-x] <host> [TYPE]\n', 2),
       );
     }
     if (reverse) {
@@ -1549,7 +1548,7 @@ final class SandboxBuiltins {
           reverse: reverse,
           name: name,
           type: type,
-          error: _error('dig: -x expects an IPv4 address\n', 2),
+          error: error('dig: -x expects an IPv4 address\n', 2),
         );
       }
       name = ptrName;
@@ -1582,7 +1581,7 @@ final class SandboxBuiltins {
     try {
       result = await _dns(name, type, timeout);
     } on Object catch (e) {
-      return _error(';; communications error: $e\n', 1);
+      return error(';; communications error: $e\n', 1);
     }
     final out = StringBuffer()
       ..writeln(';; status: ${_dnsStatusName(result.status)}')
@@ -1615,7 +1614,7 @@ final class SandboxBuiltins {
     Duration? timeout,
   }) async {
     if (args.length != 1) {
-      return _error('usage: whois <domain|ip>\n', 2);
+      return error('usage: whois <domain|ip>\n', 2);
     }
     final target = args.first;
     final connector = whoisConnector;
@@ -1637,7 +1636,7 @@ final class SandboxBuiltins {
     try {
       iana = await connector(ianaQuery, 'whois.iana.org');
     } on Object catch (e) {
-      return _error('whois: whois.iana.org: $e\n', 1);
+      return error('whois: whois.iana.org: $e\n', 1);
     }
     final refer = _whoisReferral(iana);
     if (refer == null) return _ok(utf8.encode(_terminated(iana)));
@@ -1665,22 +1664,22 @@ final class SandboxBuiltins {
           .get(uri, headers: {'Accept': 'application/rdap+json'})
           .timeout(timeout ?? const Duration(seconds: 30));
     } on TimeoutException {
-      return _error('whois: rdap.org: operation timed out\n', 1);
+      return error('whois: rdap.org: operation timed out\n', 1);
     } on Object catch (e) {
       // Includes connection failures and browser CORS rejections.
-      return _error('whois: rdap.org: $e\n', 1);
+      return error('whois: rdap.org: $e\n', 1);
     }
     if (response.statusCode == 404) {
-      return _error('whois: $target: not found\n', 1);
+      return error('whois: $target: not found\n', 1);
     }
     if (response.statusCode != 200) {
-      return _error('whois: rdap.org: HTTP ${response.statusCode}\n', 1);
+      return error('whois: rdap.org: HTTP ${response.statusCode}\n', 1);
     }
     final Object? doc;
     try {
       doc = jsonDecode(response.body);
     } on FormatException {
-      return _error('whois: rdap.org: malformed JSON response\n', 1);
+      return error('whois: rdap.org: malformed JSON response\n', 1);
     }
     return _ok(utf8.encode(_rdapSummary(doc)));
   }
@@ -1706,7 +1705,7 @@ final class SandboxBuiltins {
       'name': name,
       'type': type,
     });
-    final response = await _dohFetch(client, uri, timeout);
+    final response = await dohFetch(client, uri, timeout);
     if (response.statusCode != 200) {
       throw FormatException(
         'DNS-over-HTTPS query failed: HTTP ${response.statusCode}',
@@ -1716,7 +1715,7 @@ final class SandboxBuiltins {
     if (doc is! Map<String, dynamic>) {
       throw const FormatException('malformed DNS-over-HTTPS response');
     }
-    final answers = _dohAnswers(doc['Answer']);
+    final answers = dohAnswers(doc['Answer']);
     final status = doc['Status'];
     return SandboxDnsResult(
       status: status is int ? status : 0,
@@ -1883,7 +1882,7 @@ final class SandboxBuiltins {
   /// Extracts the display name (`fn`) from an RDAP entity's vCard, falling
   /// back to the entity handle.
   static String? _rdapEntityName(Map<String, dynamic> entity) =>
-      _rdapVcardName(entity) ?? _rdapEntityHandle(entity);
+      rdapVcardName(entity) ?? rdapEntityHandle(entity);
 
   static String _rdapRoleName(Object? role) {
     const names = {
@@ -2030,14 +2029,14 @@ final class SandboxBuiltins {
   ) {
     if (arg == '-L') {
       if (i + 1 >= args.length) {
-        return (null, 0, _error('tree: Missing argument to -L option.\n', 2));
+        return (null, 0, error('tree: Missing argument to -L option.\n', 2));
       }
       final depth = int.tryParse(args[i + 1]);
       if (depth == null || depth < 1) {
         return (
           null,
           1,
-          _error('tree: Invalid level, must be greater than 0.\n', 2),
+          error('tree: Invalid level, must be greater than 0.\n', 2),
         );
       }
       return (depth, 1, null);
@@ -2047,7 +2046,7 @@ final class SandboxBuiltins {
       return (
         null,
         0,
-        _error('tree: Invalid level, must be greater than 0.\n', 2),
+        error('tree: Invalid level, must be greater than 0.\n', 2),
       );
     }
     return (depth, 0, null);
@@ -2082,11 +2081,11 @@ final class SandboxBuiltins {
           i += extra;
         }
       } else if (arg.startsWith('-') && arg != '-') {
-        early = _error("tree: Invalid option - '${arg.substring(1)}'\n", 2);
+        early = error("tree: Invalid option - '${arg.substring(1)}'\n", 2);
       } else if (root == null) {
         root = arg;
       } else {
-        early = _error('tree: too many arguments\n', 2);
+        early = error('tree: too many arguments\n', 2);
       }
     }
     return (
@@ -2152,7 +2151,7 @@ final class SandboxBuiltins {
   Future<SandboxBuiltinResult> tree(List<String> args) async {
     final lister = listDirectory;
     if (lister == null) {
-      return _error('tree: not supported by this shell\n', 2);
+      return error('tree: not supported by this shell\n', 2);
     }
     final t = parseTreeArgs(args);
     if (t.early != null) return t.early!;
@@ -2175,7 +2174,7 @@ final class SandboxBuiltins {
       // A file root prints itself and counts as one file (like real tree).
       final reader = readBinaryFile;
       if (reader == null || await reader(target) == null) {
-        return _error('tree: $target: No such file or directory\n', 1);
+        return error('tree: $target: No such file or directory\n', 1);
       }
       files++;
     }
@@ -2202,17 +2201,17 @@ final class SandboxBuiltins {
   Future<SandboxBuiltinResult> file(List<String> args) async {
     final reader = readBinaryFile;
     if (reader == null) {
-      return _error('file: not supported by this shell\n', 2);
+      return error('file: not supported by this shell\n', 2);
     }
     final paths = <String>[];
     for (final arg in args) {
       if (arg.startsWith('-') && arg != '-') {
-        return _error("file: invalid option -- '${arg.substring(1)}'\n", 2);
+        return error("file: invalid option -- '${arg.substring(1)}'\n", 2);
       }
       paths.add(arg);
     }
     if (paths.isEmpty) {
-      return _error('usage: file file...\n', 2);
+      return error('usage: file file...\n', 2);
     }
     final out = StringBuffer();
     var failed = false;
@@ -2223,7 +2222,7 @@ final class SandboxBuiltins {
         failed = true;
         continue;
       }
-      out.writeln('$path: ${_describeBytes(bytes)}');
+      out.writeln('$path: ${describeBytes(bytes)}');
     }
     return SandboxBuiltinResult(
       stdout: utf8.encode(out.toString()),
@@ -2256,7 +2255,7 @@ final class SandboxBuiltins {
       decompress: decompress,
       suffix: '.xz',
       decode: (bytes) {
-        _requireMagic(bytes, const [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
+        requireMagic(bytes, const [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]);
         return XZDecoder().decodeBytes(bytes);
       },
     );
@@ -2275,7 +2274,7 @@ final class SandboxBuiltins {
       decompress: decompress,
       suffix: '.bz2',
       decode: (bytes) {
-        _requireMagic(bytes, 'BZh'.codeUnits);
+        requireMagic(bytes, 'BZh'.codeUnits);
         return BZip2Decoder().decodeBytes(bytes);
       },
     );
@@ -2300,7 +2299,7 @@ final class SandboxBuiltins {
         case 'c':
           c = true;
         default:
-          return (d, k, c, _error('$name: unsupported option -${arg[j]}\n', 2));
+          return (d, k, c, error('$name: unsupported option -${arg[j]}\n', 2));
       }
     }
     return (d, k, c, null);
@@ -2323,11 +2322,11 @@ final class SandboxBuiltins {
     var toStdout = false;
     final files = <String>[];
     for (final arg in args) {
-      if (_isDecompressUnpackFlag(arg)) {
+      if (isDecompressUnpackFlag(arg)) {
         unpack = true;
-      } else if (_isDecompressKeepFlag(arg)) {
+      } else if (isDecompressKeepFlag(arg)) {
         keep = true;
-      } else if (_isDecompressStdoutFlag(arg)) {
+      } else if (isDecompressStdoutFlag(arg)) {
         toStdout = true;
       } else if (arg.startsWith('-') && arg != '-') {
         // Bundled short flags (-dc, -dk, ...).
@@ -2366,7 +2365,7 @@ final class SandboxBuiltins {
   }) async {
     final reader = readBinaryFile;
     if (reader == null) {
-      return _error('$name: not supported by this shell\n', 2);
+      return error('$name: not supported by this shell\n', 2);
     }
     final parsed = _parseDecompressArgs(name, args);
     if (parsed.error != null) return parsed.error!;
@@ -2375,25 +2374,25 @@ final class SandboxBuiltins {
     final toStdout = parsed.toStdout;
     final files = parsed.files;
     if (!unpack) {
-      return _error(
+      return error(
         '$name: compression is not supported in this sandbox, '
         'use $name -d to decompress\n',
         2,
       );
     }
     if (files.isEmpty) {
-      return _error('$name: missing operand\n', 1);
+      return error('$name: missing operand\n', 1);
     }
     final stdout = <int>[];
     for (final arg in files) {
       final read = await reader(arg);
       if (read == null) {
-        return _error('$name: $arg: No such file or directory\n', 1);
+        return SandboxBuiltins.error('$name: $arg: No such file or directory\n', 1);
       }
       if (!toStdout && !arg.endsWith(suffix)) {
-        return _error('$name: $arg: unknown suffix -- ignored\n', 1);
+        return SandboxBuiltins.error('$name: $arg: unknown suffix -- ignored\n', 1);
       }
-      final error = await _decompressEmit(
+      final error = await decompressEmit(
         name,
         read,
         arg,
@@ -2417,7 +2416,7 @@ final class SandboxBuiltins {
   /// Resolves a `-w`/`--wrap`/`--wrap=`/`-wN` flag. Returns the columns
   /// string (null for the bare `-w`/`--wrap` form) and whether the next
   /// argument was consumed, or null when [arg] is not a wrap flag.
-  static (String?, bool)? _base64WrapFlag(String arg) {
+  static (String?, bool)? base64WrapFlag(String arg) {
     if (arg == '-w' || arg == '--wrap') return (null, true);
     if (arg.startsWith('--wrap='))
       return (arg.substring('--wrap='.length), false);
@@ -2434,7 +2433,7 @@ final class SandboxBuiltins {
   static Base64Args parseBase64Args(List<String> args) {
     final b = Base64Args();
     for (var i = 0; i < args.length; i++) {
-      i += _base64ApplyArg(b, args, i);
+      i += base64ApplyArg(b, args, i);
       if (b.error != null) return b;
     }
     return b;
@@ -2442,10 +2441,10 @@ final class SandboxBuiltins {
 
   /// Parses a `-w` column count; records the usage error on [b] for a
   /// negative or non-numeric width (matching GNU base64's message).
-  static int _base64WrapValue(String columns, Base64Args b) {
+  static int base64WrapValue(String columns, Base64Args b) {
     final wrap = int.tryParse(columns) ?? -1;
     if (wrap < 0) {
-      b.error = _error("base64: invalid wrap size: '$columns'\n", 2);
+      b.error = error("base64: invalid wrap size: '$columns'\n", 2);
     }
     return wrap;
   }
@@ -2481,11 +2480,11 @@ final class SandboxBuiltins {
     if (b.inputFile != null && b.inputFile != '-') {
       final reader = readBinaryFile;
       if (reader == null) {
-        return _error('base64: not supported by this shell\n', 2);
+        return error('base64: not supported by this shell\n', 2);
       }
       final read = await reader(b.inputFile!);
       if (read == null) {
-        return _error('base64: ${b.inputFile}: No such file or directory\n', 1);
+        return error('base64: ${b.inputFile}: No such file or directory\n', 1);
       }
       input = read;
     } else {
@@ -2500,7 +2499,7 @@ final class SandboxBuiltins {
       try {
         decoded = base64Decode(text);
       } on FormatException {
-        return _error('base64: invalid input\n', 1);
+        return error('base64: invalid input\n', 1);
       }
       return _ok(decoded);
     }
@@ -2540,7 +2539,7 @@ final class SandboxBuiltins {
       } else if (arg.startsWith('-') && arg != '-') {
         return (
           const [],
-          _error("$name: invalid option -- '${arg.substring(1)}'\n", 2),
+          error("$name: invalid option -- '${arg.substring(1)}'\n", 2),
         );
       } else {
         paths.add(arg);
@@ -2567,7 +2566,7 @@ final class SandboxBuiltins {
 
     final reader = readBinaryFile;
     if (reader == null) {
-      return _error('$name: not supported by this shell\n', 2);
+      return SandboxBuiltins.error('$name: not supported by this shell\n', 2);
     }
     final out = StringBuffer();
     final err = StringBuffer();
@@ -2606,7 +2605,7 @@ final class SandboxBuiltins {
         return (
           destDir: destDir,
           archives: archives,
-          error: _error('unzip: unsupported option $arg\n', 1),
+          error: error('unzip: unsupported option $arg\n', 1),
         );
       } else {
         archives.add(arg);
@@ -2643,17 +2642,17 @@ final class SandboxBuiltins {
   Future<SandboxBuiltinResult> unzip(List<String> args) async {
     final reader = readBinaryFile;
     if (reader == null) {
-      return _error('unzip: not supported by this shell\n', 1);
+      return error('unzip: not supported by this shell\n', 1);
     }
     final u = parseUnzipArgs(args);
     if (u.error != null) return u.error!;
     if (u.archives.isEmpty) {
-      return _error('unzip: missing archive operand\n', 1);
+      return error('unzip: missing archive operand\n', 1);
     }
     for (final arg in u.archives) {
       final bytes = await reader(arg);
       if (bytes == null) {
-        return _error(
+        return error(
           'unzip: cannot find or open $arg, $arg.zip or $arg.ZIP\n',
           1,
         );
@@ -2662,7 +2661,7 @@ final class SandboxBuiltins {
       try {
         archive = ZipDecoder().decodeBytes(bytes);
       } on Object {
-        return _error('unzip: $arg: not in zip format\n', 1);
+        return error('unzip: $arg: not in zip format\n', 1);
       }
       await _extractZip(
         archive,

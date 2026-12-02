@@ -2,7 +2,22 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+
+import 'package:fa_ui/fa_ui.dart'
+    show
+        FaChatExpandControl,
+        FaChatMessage,
+        FaChatService;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'chat_compaction_rows.dart';
+
+
+import 'agent_service.dart';
+import 'agent_service_transcript.dart';
+
 
 /// Windowed-history internals of [AgentService] (issue #135): the
 /// paging/jump/view helpers BEHIND the [FaChatService] history
@@ -13,7 +28,7 @@ extension AgentServiceHistory on AgentService {
   /// The windowed storage when the open session was opened windowed
   /// (issue #135); null for full-open sessions — no paging surface.
   WindowedSessionStorage? get _windowed {
-    final storage = _session?.getStorage();
+    final storage = session?.getStorage();
     return storage is WindowedSessionStorage ? storage : null;
   }
 
@@ -23,10 +38,10 @@ extension AgentServiceHistory on AgentService {
   /// fallback on the full-open index) and projects them into chat rows.
   /// Returns null when the range cannot be resolved — the control shows
   /// its explicit unavailable note (E2, never a dead button).
-  Future<List<FaChatMessage>?> _expandCompactionRange(
+  Future<List<FaChatMessage>?> expandCompactionRangeResolver(
     FaChatExpandControl control,
   ) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return null;
     final ids = await _resolveControlRecordIds(session, control);
     if (ids == null || ids.isEmpty) return null;
@@ -59,9 +74,9 @@ extension AgentServiceHistory on AgentService {
     final rows = await session.projectPathForChat(records);
     final messages = chatRowsToFaChatMessages(
       rows,
-      ordinaryRow: _toChatMessage,
+      ordinaryRow: toChatMessage,
     );
-    _revealedHistoryRows[controlKey(control)] = messages;
+    revealedHistoryRows[controlKey(control)] = messages;
     // DATA-driven revealed state (gh-2554): flip the control's payload so
     // the label survives transcript rebuilds (the row's element shifts
     // when rows insert above it).
@@ -84,7 +99,7 @@ extension AgentServiceHistory on AgentService {
         content: row.content,
         data: (row.data as FaChatExpandControl).withRevealed(),
       );
-      _notify();
+      notify();
     }
     return messages;
   }
@@ -135,9 +150,9 @@ extension AgentServiceHistory on AgentService {
   /// re-accumulates records the residency cap evicted — transcript and
   /// ledger stay bounded by the same cache the storage enforces. The
   /// banners re-derive "more above/below" from the storage counts.
-  Future<void> _syncViewToWindow(WindowedSessionStorage windowed) async {
+  Future<void> syncViewToWindow(WindowedSessionStorage windowed) async {
     final branch = await windowed.currentBranch();
-    if (branch.isNotEmpty) _viewBranch = branch;
+    if (branch.isNotEmpty) viewBranch = branch;
   }
 
   int? _positionalRow(String messageId) {
@@ -153,7 +168,7 @@ extension AgentServiceHistory on AgentService {
   /// definition (that is why the full open won), so the prefix
   /// projection that finds the row costs nothing.
   Future<bool> _jumpLoadedRecord(String recordId) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return false;
     try {
       final branch = await session.getBranch();
@@ -170,30 +185,30 @@ extension AgentServiceHistory on AgentService {
   }
 
   /// The AC6 byte-offset seek: hit id → window re-center → view sync.
-  Future<bool> _jumpToRecord(
+  Future<bool> jumpToRecord(
     WindowedSessionStorage windowed,
     String recordId,
   ) async {
-    if (_loadingHistory || isStreaming) return false;
-    final gen = _loadGeneration;
-    _loadingHistory = true;
-    _notify();
+    if (loadingHistory || isStreaming) return false;
+    final gen = loadGeneration;
+    loadingHistory = true;
+    notify();
     try {
       final branch = await windowed.jumpToRecord(recordId);
-      if (branch.isEmpty || gen != _loadGeneration) return false;
-      await _syncViewToWindow(windowed);
-      await _applyViewBranch();
-      if (gen != _loadGeneration) return false;
-      await _refreshHistoryAboveAfterWindowMove(windowed, gen);
-      if (gen != _loadGeneration) return false;
-      _historyLoadError = null;
+      if (branch.isEmpty || gen != loadGeneration) return false;
+      await syncViewToWindow(windowed);
+      await applyViewBranch();
+      if (gen != loadGeneration) return false;
+      await refreshHistoryAboveAfterWindowMove(windowed, gen);
+      if (gen != loadGeneration) return false;
+      historyLoadErrorValue = null;
       return true;
     } on Object catch (e) {
-      _historyLoadError = e is StateError ? e.message : e.toString();
+      historyLoadErrorValue = e is StateError ? e.message : e.toString();
       return false;
     } finally {
-      _loadingHistory = false;
-      _notify();
+      loadingHistory = false;
+      notify();
     }
   }
 
@@ -210,7 +225,7 @@ extension AgentServiceHistory on AgentService {
   Future<void> _refreshHistoryAbove() async {
     final windowed = _windowed;
     if (windowed == null) return;
-    final gen = _loadGeneration;
+    final gen = loadGeneration;
     // Best-effort: this runs unawaited (background banner count), so a
     // read failure here would escape as an unhandled zone error. A
     // failed count just leaves the count null - the banner renders
@@ -226,10 +241,10 @@ extension AgentServiceHistory on AgentService {
     } on Object {
       return;
     }
-    if (gen != _loadGeneration) return;
-    if (_historyAboveCount != count || windowed.cachedTotalRecords != null) {
-      _historyAboveCount = count;
-      _notify();
+    if (gen != loadGeneration) return;
+    if (historyAboveCountValue != count || windowed.cachedTotalRecords != null) {
+      historyAboveCountValue = count;
+      notify();
     }
   }
 
@@ -237,7 +252,7 @@ extension AgentServiceHistory on AgentService {
   /// not turn into a whole-file newline scan merely to label the button:
   /// until an exact count was explicitly requested, `null` means "more"
   /// and the storage's bounded edge flag tells us when the top is reached.
-  Future<void> _refreshHistoryAboveAfterWindowMove(
+  Future<void> refreshHistoryAboveAfterWindowMove(
     WindowedSessionStorage windowed,
     int gen,
   ) async {
@@ -246,9 +261,9 @@ extension AgentServiceHistory on AgentService {
       return;
     }
     final count = windowed.hasOlder ? null : 0;
-    if (gen != _loadGeneration || _historyAboveCount == count) return;
-    _historyAboveCount = count;
-    _notify();
+    if (gen != loadGeneration || historyAboveCountValue == count) return;
+    historyAboveCountValue = count;
+    notify();
   }
 
   /// Rebuilds the visible transcript rows and the trajectory ledger
@@ -260,20 +275,20 @@ extension AgentServiceHistory on AgentService {
   /// gh-2554: the rows project through [Session.projectPathForChat], so
   /// compaction-engine records render as their system cards/controls
   /// here too — the windowed view matches the full-open view.
-  Future<void> _applyViewBranch() async {
-    final session = _session;
-    final branch = _viewBranch;
+  Future<void> applyViewBranch() async {
+    final session = this.session;
+    final branch = viewBranch;
     if (session == null || branch == null) return;
     final projected = await session.projectPathForChat(branch);
     messages
       ..clear()
       ..addAll(
-        _spliceRevealedHistory(
-          chatRowsToFaChatMessages(projected, ordinaryRow: _toChatMessage),
+        spliceRevealedHistory(
+          chatRowsToFaChatMessages(projected, ordinaryRow: toChatMessage),
         ),
       );
-    await _rebuildTrajectory(records: branch);
-    _notify();
+    await rebuildTrajectory(records: branch);
+    notify();
   }
 
   /// Rebuilds the agent context, the visible transcript, and the ledger
@@ -283,26 +298,26 @@ extension AgentServiceHistory on AgentService {
   ///
   /// gh-2554: the transcript builds from the presentation rows —
   /// compaction cards/controls replace the raw marker user bubbles.
-  Future<void> _reprojectLoadedWindow(Session session) async {
+  Future<void> reprojectLoadedWindow(Session session) async {
     final context = await session.buildContext();
     final rows = await session.buildChatTranscriptRows();
     // Full-open external reload — same stale-anchor reset as [loadSession]
     // (issue #1332): disk records still carry generation-time usage.
     final projected = resetLoadedUsageAnchors(context.messages);
-    _agent.state.messages = projected;
-    _persistedCount = projected.length;
+    agent.state.messages = projected;
+    persistedCount = projected.length;
     messages
       ..clear()
-      ..addAll(chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage));
-    await _rebuildTrajectory();
-    _notify();
+      ..addAll(chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage));
+    await rebuildTrajectory();
+    notify();
   }
 
   /// Resolves one compacted row's hidden records (issue #385 F4): reads
   /// them by id from the session file and projects bounded previews; a
   /// failed read degrades EVERY id to an explicit "not captured"
   /// placeholder instead of erroring the drill-in.
-  Future<List<TrajectoryHiddenRecordPreview>> _hiddenRecordsResolver(
+  Future<List<TrajectoryHiddenRecordPreview>> hiddenRecordsResolver(
     SessionChunkReader reader,
     TrajectoryCompactedRecord record,
   ) async {
@@ -332,22 +347,22 @@ extension AgentServiceHistory on AgentService {
   /// [AgentService.loadNewerHistory], issue #1159): jump-to-tail, flush
   /// the in-flight persist, reproject, re-append live rows, refresh the
   /// banner counts. Returns false — after surfacing the failure in
-  /// [_historyLoadError] — when a step failed or the load generation
+  /// [historyLoadErrorValue] — when a step failed or the load generation
   /// moved mid-flight (stale work must never land); success clears any
-  /// stale [_historyLoadError].
-  Future<bool> _jumpNewerHistory(
+  /// stale [historyLoadErrorValue].
+  Future<bool> jumpNewerHistory(
     WindowedSessionStorage windowed,
     int gen,
   ) async {
     try {
       if (!await _jumpAndFlushPersist(windowed, gen)) return false;
       if (!await _applyJumpedTailView(windowed, gen)) return false;
-      _historyLoadError = null;
-      _notify();
+      historyLoadErrorValue = null;
+      notify();
       return true;
     } on Object catch (e) {
-      _historyLoadError = _historyErrorText(e);
-      _notify();
+      historyLoadErrorValue = _historyErrorText(e);
+      notify();
       return false;
     }
   }
@@ -364,15 +379,15 @@ extension AgentServiceHistory on AgentService {
     int gen,
   ) async {
     await windowed.jumpToTail();
-    if (gen != _loadGeneration) return false;
-    final pass = _persistPass;
+    if (gen != loadGeneration) return false;
+    final pass = persistPass;
     if (pass == null) return true;
     try {
       await pass;
     } on Object {
       // Ignored: the next persist pass retries.
     }
-    return gen == _loadGeneration;
+    return gen == loadGeneration;
   }
 
   /// Re-centers the view on the jumped-to-tail window: reproject the
@@ -383,10 +398,10 @@ extension AgentServiceHistory on AgentService {
     WindowedSessionStorage windowed,
     int gen,
   ) async {
-    await _syncViewToWindow(windowed);
-    if (gen != _loadGeneration) return false;
-    await _applyViewBranch();
-    if (gen != _loadGeneration) return false;
+    await syncViewToWindow(windowed);
+    if (gen != loadGeneration) return false;
+    await applyViewBranch();
+    if (gen != loadGeneration) return false;
     // Live rows the projection cannot know — in-flight tool activity
     // tiles and the streaming assistant/thinking bubbles are plain rows
     // in [messages], not records yet. Re-read AFTER the rebuild
@@ -395,21 +410,21 @@ extension AgentServiceHistory on AgentService {
     // a duplicate (review -FbK). There is no await between the rebuild
     // and this capture, so the fields are read atomically with the
     // projection snapshot. The contains-check and the empty-bubble
-    // guard mirror _finalizeAssistant's own invariants.
+    // guard mirror finalizeAssistant's own invariants.
     messages.addAll(_liveTranscriptRows().toList());
-    await _refreshHistoryAboveAfterWindowMove(windowed, gen);
-    return gen == _loadGeneration;
+    await refreshHistoryAboveAfterWindowMove(windowed, gen);
+    return gen == loadGeneration;
   }
 
   /// Live rows the projection cannot know: in-flight tool activity
   /// tiles and the streaming assistant/thinking bubbles, minus rows
   /// already visible. The empty-bubble guard mirrors
-  /// _finalizeAssistant's own invariant.
+  /// finalizeAssistant's own invariant.
   Iterable<FahChatMessage> _liveTranscriptRows() {
     return [
-      ..._inFlightToolRows.map((e) => e.row),
-      if (_currentThinkingMessage case final t?) t,
-      if (_currentAssistantMessage case final a?
+      ...inFlightToolRows.map((e) => e.row),
+      if (currentThinkingMessage case final t?) t,
+      if (currentAssistantMessage case final a?
           when a.content.trim().isNotEmpty)
         a,
     ].where((row) => !messages.contains(row));
@@ -419,7 +434,7 @@ extension AgentServiceHistory on AgentService {
   /// [AgentService.jumpToMessage]): positional row keys resolve against
   /// the loaded transcript bounds, record ids via the loaded-record
   /// lookup.
-  Future<bool> _jumpLoadedTranscript(String messageId) async {
+  Future<bool> jumpLoadedTranscript(String messageId) async {
     final index = _positionalRow(messageId);
     if (index == null) return _jumpLoadedRecord(messageId);
     return index >= 0 && index < messages.length;
@@ -428,38 +443,38 @@ extension AgentServiceHistory on AgentService {
   /// Positional `msg-<index>` jump with history paging (issue #135 AC6,
   /// the `msg-` branch of [AgentService.jumpToMessage]): pages older
   /// history in until the target row is loaded. Mid-run taps
-  /// ([_loadingHistory]/isStreaming) resolve against what is already
+  /// ([loadingHistory]/isStreaming) resolve against what is already
   /// loaded instead of paging.
-  Future<bool> _jumpPositional(
+  Future<bool> jumpPositional(
     WindowedSessionStorage windowed,
     String messageId,
   ) async {
     final index = _positionalRow(messageId);
     if (index == null) return false;
-    if (_loadingHistory || isStreaming) return index < messages.length;
+    if (loadingHistory || isStreaming) return index < messages.length;
     return _pageUntilRowVisible(windowed, index);
   }
 
   /// Runs the bounded page-older crawl with the history-banner error
-  /// bookkeeping (a failed page surfaces in [_historyLoadError]).
+  /// bookkeeping (a failed page surfaces in [historyLoadErrorValue]).
   Future<bool> _pageUntilRowVisible(
     WindowedSessionStorage windowed,
     int index,
   ) async {
-    final gen = _loadGeneration;
-    _loadingHistory = true;
-    _notify();
+    final gen = loadGeneration;
+    loadingHistory = true;
+    notify();
     try {
       return await _crawlOlderForRow(windowed, gen, index);
     } on Object catch (e) {
-      _historyLoadError = _historyErrorText(e);
+      historyLoadErrorValue = _historyErrorText(e);
       // Messages still reflect the last successful page-in (a page-in
       // and its visibility update have no await between them), so the
       // visibility answer is the crawl's own partial result.
       return index < messages.length;
     } finally {
-      _loadingHistory = false;
-      _notify();
+      loadingHistory = false;
+      notify();
     }
   }
 
@@ -474,8 +489,8 @@ extension AgentServiceHistory on AgentService {
     for (var pass = 0; !reached && pass < 100 && windowed.hasOlder; pass++) {
       final joined = await windowed.loadOlder();
       if (_olderPageSpent(joined, gen)) break;
-      await _syncViewToWindow(windowed);
-      await _applyViewBranch();
+      await syncViewToWindow(windowed);
+      await applyViewBranch();
       reached = index < messages.length;
     }
     return reached;
@@ -484,5 +499,5 @@ extension AgentServiceHistory on AgentService {
   /// Whether the crawl must stop: history ended (an empty join) or a
   /// newer load owns the state.
   bool _olderPageSpent(List<dynamic> joined, int gen) =>
-      joined.isEmpty || gen != _loadGeneration;
+      joined.isEmpty || gen != loadGeneration;
 }

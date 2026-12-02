@@ -1,16 +1,29 @@
 /// The roles-mode key-name preservation helper and the secure-store token
 /// write — split out of `provider_commands.dart` to keep it under the
-/// repo's 2800-line size gate. Same library (a `part of`), so the extension
-/// sees the class's private members.
-part of 'agent_cli.dart';
+/// repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../model_roles/model_roles.dart';
+
+import 'agent_cli.dart';
+import 'custom_providers.dart';
 
 /// Implementation members of [AgentCli] for provider key names/storage.
-extension on AgentCli {
+/// Key-resolution helpers of [AgentCli] for provider/model (re)binding:
+/// the roles-chain key name and the scoped non-default key lookup used by
+/// the model-switch pins. (Naming only: an unnamed extension is
+/// library-private and cannot cross the partless boundary.)
+extension AgentCliProviderKeys on AgentCli {
   /// The secure-store key name to keep on a roles-chain pin for
   /// ([provider], [baseUrl]): the current default chain entry for the same
   /// endpoint wins, then the saved custom-provider entry's keyName. Null
   /// when neither knows a scoped key (catalog env names resolve then).
-  String? _rolesKeyNameFor(String provider, String? baseUrl) {
+  @internal
+  String? rolesKeyNameFor(String provider, String? baseUrl) {
     final resolver = config.modelRolesResolver;
     if (resolver == null) return null;
     final refs =
@@ -41,7 +54,8 @@ extension on AgentCli {
   /// env-first, works in CI without a secure store). Empty when the host
   /// exposes no environment values. Rings beyond `_9` need the startup
   /// roles resolution, which enumerates the whole environment.
-  List<ApiKeyCredential> _envKeyStackFor(String keyName) {
+  @internal
+  List<ApiKeyCredential> envKeyStackFor(String keyName) {
     final read = config.envVarValue;
     if (read == null) return const [];
     final secrets = <String, String>{
@@ -57,11 +71,12 @@ extension on AgentCli {
 
   /// Seeds [resolver] with the env ring of a pinned chain entry's
   /// [keyName] — `FA_KEY_COPILOT_<NAME>` + `_2`, … (see
-  /// [_envKeyStackFor]) — so the chain resolves (and rotates) without a
+  /// [envKeyStackFor]) — so the chain resolves (and rotates) without a
   /// secure store. No-op when [keyName] is null.
-  void _seedEnvKeyStack(ModelRolesResolver resolver, String? keyName) {
+  @internal
+  void seedEnvKeyStack(ModelRolesResolver resolver, String? keyName) {
     if (keyName == null) return;
-    for (final credential in _envKeyStackFor(keyName)) {
+    for (final credential in envKeyStackFor(keyName)) {
       resolver.addSecret(credential.name, credential.value);
     }
   }
@@ -73,7 +88,8 @@ extension on AgentCli {
   /// unknown providers. Used ONLY by the model-switch pins: the roles
   /// resolver must bind the endpoint's OWN key, never the catalog env name
   /// (the "no usable chain entry: set OPENAI_API_KEY" bug).
-  String? _scopedKeyNameForNonDefault(String provider, String? baseUrl) {
+  @internal
+  String? scopedKeyNameForNonDefault(String provider, String? baseUrl) {
     if (baseUrl == null) return null;
     final spec = catalogProvider(provider);
     if (spec != null && baseUrl == spec.defaultBaseUrl) return null;
@@ -87,7 +103,8 @@ extension on AgentCli {
   /// their own), defaulting to the endpoint-scoped name for [baseUrl] —
   /// NOT the spec's shared env name, so a key for one endpoint can never be
   /// picked up by another (the stale-OPENAI_API_KEY-on-kimi footgun).
-  Future<String?> _storeProviderToken(
+  @internal
+  Future<String?> storeProviderToken(
     ProviderSpec spec,
     String baseUrl,
     String token, {

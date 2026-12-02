@@ -1,8 +1,16 @@
 /// Hot theme swap (issue #276) — split out of `fa_tui.dart` to keep it
-/// under the repo's 2800-line size gate. Same library (a `part of`), so
-/// the extension sees FaTuiModel's private members (`_wrapCache`,
-/// `_stickyFmtRows`).
-part of 'fa_tui.dart';
+/// under the repo's 2800-line size gate. Standalone library; the shared
+/// model members (`wrapCache`, `stickyFmtRows`) are @internal on
+/// FaTuiModel.
+library;
+
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'tui_theme.dart';
+
+import 'fa_tui.dart';
 
 /// Hot theme swap (issue #276): repaints every frame with the new
 /// [TuiTheme.current] palette — wrap and sticky caches are dropped so no
@@ -17,12 +25,14 @@ extension FaTuiThemeSwap on FaTuiModel {
   /// diff then repaints every content row with the new colors. Frame-atomic
   /// in practice: palette reads happen between frames on the single update
   /// loop, so no torn half-themed frame is emitted.
-  UiUpdate _handleThemeSwapped() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleThemeSwapped() {
     final next = copyWith()
-      .._wrapCache = _WrapCache()
-      .._stickyFmtRows = const []
-      .._stickyFmtSource = null
-      .._stickyFmtWidth = null;
+      ..wrapCache = WrapCache()
+      ..stickyFmtRows = const []
+      ..stickyFmtSource = null
+      ..stickyFmtWidth = null;
     return (next, null);
   }
 
@@ -32,7 +42,9 @@ extension FaTuiThemeSwap on FaTuiModel {
   /// `tui.theme`), the reply re-resolves the palette — a light terminal
   /// upgrades the boot default to `ohmypi-light` right after the first
   /// frame; dark keeps it (no swap, no repaint).
-  UiUpdate _handleBackgroundProbe(BackgroundColorMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleBackgroundProbe(BackgroundColorMsg msg) {
     final controller = FaThemeController.instance;
     controller.measuredTerminalBg = RgbColor(
       (msg.rgb >> 16) & 0xff,
@@ -40,7 +52,7 @@ extension FaTuiThemeSwap on FaTuiModel {
       msg.rgb & 0xff,
     );
     if (!controller.reapplyAutoLightDark()) return (this, null);
-    return _handleThemeSwapped();
+    return handleThemeSwapped();
   }
 }
 
@@ -48,5 +60,5 @@ extension FaTuiThemeSwapController on FaTuiController {
   /// Hot theme swap (issue #276): the `/theme` handler already flipped
   /// [TuiTheme.current]; this repaints every row with the new palette and
   /// drops the wrap/sticky caches so no old-colored rows survive.
-  void applyTheme() => _send(const ThemeSwappedMsg());
+  void applyTheme() => send(const ThemeSwappedMsg());
 }

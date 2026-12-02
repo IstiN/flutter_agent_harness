@@ -1,7 +1,56 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http; // the auto-update probe client
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+import 'package:flutter_agent_harness/src/cli/ansi_markdown.dart';
+import 'package:flutter_agent_harness/src/cli/boot_update.dart';
+import 'package:flutter_agent_harness/src/cli/ext_cli.dart';
+import 'package:flutter_agent_harness/src/cli/jsr_cli.dart';
+import 'package:flutter_agent_harness/src/cli/session_tree.dart';
+import 'package:flutter_agent_harness/src/cli/session_repair_command.dart';
+import 'package:flutter_agent_harness/src/cli/session_slim_command.dart';
+import 'package:flutter_agent_harness/src/cli/session_clean_command.dart';
+import 'package:flutter_agent_harness/src/cli/tui_key_hints.dart';
+import 'package:flutter_agent_harness/src/hub/dap_secret_redaction.dart';
+// The ONLY place the core CLI imports the hub client package: downstream
+// forks that want a different or no hub client patch this import and the
+// 'hub' case in `builtInPlugin`.
+import 'package:fa_hub_client/fa_hub_client.dart'
+    show
+        HubConfig,
+        HubPlugin,
+        defaultDapConfigFile,
+        envClientSecret,
+        envMasterSecret,
+        persistDapConfig,
+        readDapConfig,
+        resolveDapSettings;
+import 'fah_dap_command.dart';
+import 'fah_hub_plugin.dart';
+import 'fah_hub_serve.dart';
+import 'package:flutter_agent_harness/src/hub/hub_boot_credential.dart';
+import 'self_manage.dart';
+import 'serve_bridge.dart';
+import 'fah_boot_restore.dart';
+import 'fah_herdr_spawn.dart';
+import 'package:flutter_agent_harness/src/cli/provider_export.dart';
+import 'fah_util.dart';
+import 'fah_io.dart';
+import 'fah_import.dart';
+import 'fah_trajectory.dart';
+import 'fah_network.dart';
+import 'fah_connector.dart';
+import 'fah_model.dart';
+import 'fah_wire_host.dart';
 
-Future<void> _runApp(List<String> args) async {
-  final packageVersion = _packageVersion();
+
+/// Internal: shared across the fah facade files.
+@internal
+Future<void> runApp(List<String> args) async {
+  final packageVersion = fahPackageVersion();
   // The Copilot PAT-mode user-agent carries the real fa version + OS
   // (`copilot/<version> (<os>) term/unknown`) — lib/ stays pure Dart, so
   // the host installs the identity at startup.
@@ -9,14 +58,14 @@ Future<void> _runApp(List<String> args) async {
     version: packageVersion,
     os: Platform.operatingSystem,
   );
-  _applyProviderFilterEnv();
-  _applyCodeMieClientEnv();
+  applyProviderFilterEnv();
+  applyCodeMieClientEnv();
   // Platform-aware chord display (issue #809): Option/Cmd labels on macOS.
   tuiKeyHintDarwin = Platform.isMacOS;
   // Device-network management has no model/provider dependency. Intercept
   // before prompt/provider resolution so headless login needs only its JWT.
   if (args.isNotEmpty && args.first == 'network') {
-    exit(await _runNetworkCommand(args.sublist(1)));
+    exit(await runNetworkCommand(args.sublist(1)));
   }
   // `fa serve [--a2a|--bridge] [--port N] [--token T]` — the parser does
   // not know the serve forms, so they are intercepted before CliArgs
@@ -32,7 +81,7 @@ Future<void> _runApp(List<String> args) async {
   try {
     wireServe = splitWireServeArgs(args);
   } on FormatException catch (error) {
-    _fail(
+    fail(
       'usage: fa wire-serve [--port N] [--stdio] [--token T]\n'
       '${error.message}',
     );
@@ -53,12 +102,12 @@ Future<void> _runApp(List<String> args) async {
   // `fa connector run|status|stop [--port N]` — single-per-machine Machine
   // Connector daemon (docs/fa_network_connector.md §3 / §10).
   if (args.isNotEmpty && args.first == 'connector') {
-    exit(await _runConnectorCommand(args.sublist(1)));
+    exit(await runConnectorCommand(args.sublist(1)));
   }
   final serveMarkerCount =
       (serve.serveA2a ? 1 : 0) + (serve.serveBridge ? 1 : 0);
   if (serveMarkerCount != 1 && args.contains('serve')) {
-    _fail(
+    fail(
       'usage: fa serve --a2a [--port N] [--token T] | '
       'fa serve --bridge [--port N] [--token T]',
     );
@@ -69,8 +118,8 @@ Future<void> _runApp(List<String> args) async {
     parsed = switch (parseCliArgs(
       wireServe.wireServe ? wireServe.cliArgs : serve.cliArgs,
     )) {
-      CliArgsHelp() => _exitWithUsage(packageVersion),
-      CliArgsVersion(:final output) => _exitWithVersion(
+      CliArgsHelp() => exitWithUsage(packageVersion),
+      CliArgsVersion(:final output) => exitWithVersion(
         packageVersion,
         output: output,
       ),
@@ -101,7 +150,7 @@ Future<void> _runApp(List<String> args) async {
     // `--deadline 1893456000000`) passes there and throws here, at
     // `SessionDeadline.setEpochMs`. Keep this catch; it defends that one
     // narrow path.
-    _fail('invalid --timer/--deadline: ${error.message}');
+    fail('invalid --timer/--deadline: ${error.message}');
   }
 
   // Quick self-management commands, intercepted before prompt resolution:
@@ -120,7 +169,7 @@ Future<void> _runApp(List<String> args) async {
   // resolution so the verb words never become a prompt.
   final trajectory = parsed.trajectory;
   if (trajectory != null) {
-    exit(await _runTrajectoryCommand(trajectory, parsed));
+    exit(await runTrajectoryCommand(trajectory, parsed));
   }
 
   // `fa import --harness=... --all|--session=x` — cross-harness session
@@ -129,7 +178,7 @@ Future<void> _runApp(List<String> args) async {
   // model call during import (GOAL F8).
   final importCommand = parsed.importCmd;
   if (importCommand != null) {
-    exit(await _runImportCommand(importCommand, parsed));
+    exit(await runImportCommand(importCommand, parsed));
   }
 
   // `fa ext <verb> ...` — headless JS extension management, intercepted
@@ -140,10 +189,10 @@ Future<void> _runApp(List<String> args) async {
     exit(
       await runExtCliCommand(
         ext,
-        io: _TerminalCliIO(headless: true),
+        io: TerminalCliIO(headless: true),
         env: extEnv,
         projectDir: extEnv.cwd,
-        userDir: _homeDir(),
+        userDir: homeDir(),
       ),
     );
   }
@@ -178,11 +227,11 @@ Future<void> _runApp(List<String> args) async {
   // surgery on a bloated session file, also without booting the agent.
   final sessionList = parsed.sessionList;
   if (sessionList != null) {
-    final io = _TerminalCliIO(headless: true);
+    final io = TerminalCliIO(headless: true);
     final listEnv = LocalExecutionEnv(
       cwd: parsed.cwd ?? Directory.current.path,
     );
-    final sessionRoot = parsed.sessionRoot ?? _defaultSessionRoot();
+    final sessionRoot = parsed.sessionRoot ?? defaultSessionRoot();
     // One presence store shared by the repair and clean verbs (gh-1746
     // review: the wiring must not drift between the branches).
     final sessionPresenceStore = FileSessionPresenceStore(
@@ -206,7 +255,7 @@ Future<void> _runApp(List<String> args) async {
         return loadCliConfig(cleanHome).sessions?.retention ??
             const SessionRetentionConfig();
       } on ConfigException catch (error) {
-        _fail('invalid ~/.fah/config.yaml: ${error.message}');
+        fail('invalid ~/.fah/config.yaml: ${error.message}');
       }
     }
 
@@ -244,7 +293,7 @@ Future<void> _runApp(List<String> args) async {
       // pass. Progress rides stderr; SIGINT cancels into a partial
       // report (exit 130) instead of a silent hang.
       exit(
-        await _runSessionInfoVerb(
+        await runSessionInfoVerb(
           io: io,
           env: listEnv,
           sessionRoot: sessionRoot,
@@ -290,14 +339,14 @@ Future<void> _runApp(List<String> args) async {
   // bootstrap failure fatal instead.
   try {
     await applyBootstrapIfPresent(
-      io: _TerminalCliIO(headless: parsed.isHeadless),
+      io: TerminalCliIO(headless: parsed.isHeadless),
       env: LocalExecutionEnv(cwd: parsed.cwd ?? Directory.current.path),
       projectDir: parsed.cwd ?? Directory.current.path,
-      userDir: _homeDir(),
-      strict: _envTruthy('FA_EXT_BOOTSTRAP_STRICT'),
+      userDir: homeDir(),
+      strict: envTruthy('FA_EXT_BOOTSTRAP_STRICT'),
     );
   } on Object catch (error) {
-    _fail('ext bootstrap failed: $error');
+    fail('ext bootstrap failed: $error');
   }
 
   // Headless prompt resolution: --prompt-file read as UTF-8 verbatim
@@ -313,7 +362,7 @@ Future<void> _runApp(List<String> args) async {
       positionals: parsed.positionals,
     );
   } on CliArgsException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
 
   // `fa config check|path|get|set` runs BEFORE loadCliConfig: check must
@@ -325,7 +374,7 @@ Future<void> _runApp(List<String> args) async {
     exit(
       await runConfigServiceCommand(
         earlyConfigCmd,
-        io: _TerminalCliIO(headless: true),
+        io: TerminalCliIO(headless: true),
         env: LocalExecutionEnv(cwd: Directory.current.path),
         homeDir: homeDirectory(),
       ),
@@ -334,7 +383,7 @@ Future<void> _runApp(List<String> args) async {
 
   final home = homeDirectory();
   if (home == null || home.isEmpty) {
-    _fail('cannot resolve home directory; pass --session-root');
+    fail('cannot resolve home directory; pass --session-root');
   }
   // gh-1572 rework: mutable — the onUserConfigFileChanged hook re-syncs
   // it after every sanctioned settings-hub write to ~/.fah/config.yaml,
@@ -344,7 +393,7 @@ Future<void> _runApp(List<String> args) async {
   try {
     saved = loadCliConfig(home);
   } on ConfigException catch (error) {
-    _fail('invalid ~/.fah/config.yaml: ${error.message}');
+    fail('invalid ~/.fah/config.yaml: ${error.message}');
   }
   // Provider watchdog overrides (`providerTimeouts:` section): process-wide,
   // read by the adapters' connect/idle watchdogs on every request. The
@@ -356,7 +405,7 @@ Future<void> _runApp(List<String> args) async {
       Platform.environment['FA_PROVIDER_TIMEOUT_SECONDS'],
     );
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
   // Per-provider+model capability overrides (`models.overrides`, gh-1426):
   // process-wide, consulted by every model build (roles chains, the legacy
@@ -471,7 +520,7 @@ Future<void> _runApp(List<String> args) async {
     exit(
       await runProviderExportCommand(
         configCmd,
-        io: _TerminalCliIO(headless: true),
+        io: TerminalCliIO(headless: true),
         env: LocalExecutionEnv(cwd: Directory.current.path),
         entries: saved.customProviders,
         secureRead: exportKeys.read,
@@ -488,7 +537,7 @@ Future<void> _runApp(List<String> args) async {
     exit(
       await runProviderCredentialExportCommand(
         providerCmd,
-        io: _TerminalCliIO(headless: true),
+        io: TerminalCliIO(headless: true),
         entries: saved.customProviders,
         secureRead: exportKeys.read,
       ),
@@ -503,7 +552,7 @@ Future<void> _runApp(List<String> args) async {
       env: Platform.environment,
     );
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
   final effective = cliStartup.args;
   var provider = cliStartup.provider;
@@ -545,7 +594,7 @@ Future<void> _runApp(List<String> args) async {
   }
 
   final cwd = effective.cwd ?? Directory.current.path;
-  final sessionRoot = effective.sessionRoot ?? _defaultSessionRoot();
+  final sessionRoot = effective.sessionRoot ?? defaultSessionRoot();
   // The execution env shared by the CLI config (tools, session storage),
   // the presence store (live-session heartbeats) and the per-folder model
   // state IO. Mutable cwd: a resumed session re-points it (see _loadSession).
@@ -647,7 +696,7 @@ Future<void> _runApp(List<String> args) async {
               ),
           thinkingLevel: faPreconfig?.thinkingLevel,
         )
-      : _buildModel(
+      : buildModel(
           effective,
           input: faPreconfig?.input,
           thinkingLevel: faPreconfig?.thinkingLevel,
@@ -680,7 +729,7 @@ Future<void> _runApp(List<String> args) async {
       homeDir: home,
     );
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
 
   // Compaction engine (issue #148, default flip #287): `--compaction-engine`
@@ -707,7 +756,7 @@ Future<void> _runApp(List<String> args) async {
       projectCap: loadProjectContextWindowCap(cwd),
     );
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
 
   // Judge budget knob (issue #541): user-level `compaction.
@@ -764,7 +813,7 @@ Future<void> _runApp(List<String> args) async {
       queueResolution = queue;
     }
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
 
   // Platform secure storage (macOS Keychain / Secret Service / Windows
@@ -878,7 +927,7 @@ Future<void> _runApp(List<String> args) async {
       baseDir: cwd,
     );
   } on ConfigException catch (error) {
-    _fail('invalid ~/.fah/config.yaml: ${error.message}');
+    fail('invalid ~/.fah/config.yaml: ${error.message}');
   }
 
   // --system-prompt[-file]: a per-invocation system prompt override that
@@ -896,7 +945,7 @@ Future<void> _runApp(List<String> args) async {
         source: '--system-prompt-file',
       );
     } on ConfigException catch (error) {
-      _fail(error.message);
+      fail(error.message);
     }
   }
 
@@ -982,7 +1031,7 @@ Future<void> _runApp(List<String> args) async {
       // misconfiguration that cannot be recovered in-session — keep the
       // loud boot failure. (The no-usable-entry shapes are all
       // UnusableRoleChainException now and degrade above.)
-      _fail('invalid model roles config: ${error.message}');
+      fail('invalid model roles config: ${error.message}');
     }
   }
   // Provider queue runtime (gh-1781): built right after the roles resolver
@@ -1008,7 +1057,7 @@ Future<void> _runApp(List<String> args) async {
       );
       queueNotices.addAll(queueResolution.notices);
     } on ConfigException catch (error) {
-      _fail(error.message);
+      fail(error.message);
     }
   }
   late final String apiKey;
@@ -1036,7 +1085,7 @@ Future<void> _runApp(List<String> args) async {
             queueResolved: queueRuntime != null,
           );
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
 
   // gh-1781 (I6): an active queue owns the boot model identity when the
@@ -1092,7 +1141,7 @@ Future<void> _runApp(List<String> args) async {
           isTruthyEnvValue(Platform.environment['FA_DEBUG_KEYS']),
     );
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
   // The projectContext budget (issue #1761): user-level `projectContext:`
   // section only — a global resource knob, not a repo-traveling one.
@@ -1170,7 +1219,7 @@ Future<void> _runApp(List<String> args) async {
     mainApiKey: liveMainApiKey,
     flagConfig: (modelId, flagBaseUrl) => InspectImageConfig(
       modelId: modelId,
-      apiKey: _resolveApiKey('vision', keyCache, fallback: liveMainApiKey()),
+      apiKey: resolveApiKey('vision', keyCache, fallback: liveMainApiKey()),
       baseUrl: flagBaseUrl,
     ),
   )();
@@ -1193,7 +1242,7 @@ Future<void> _runApp(List<String> args) async {
         mainApiKey: liveMainApiKey,
         flagConfig: (modelId, flagBaseUrl) => TranscribeAudioConfig(
           modelId: modelId,
-          apiKey: _resolveApiKey(
+          apiKey: resolveApiKey(
             'transcribe',
             keyCache,
             fallback: liveMainApiKey(),
@@ -1239,7 +1288,7 @@ Future<void> _runApp(List<String> args) async {
     redactor: redactor,
     redactionPipeline: redactionPipeline,
   );
-  final resolved = await _resolvePlugins(
+  final resolved = await resolvePlugins(
     effective,
     cliEnv,
     hubPlugin,
@@ -1261,15 +1310,15 @@ Future<void> _runApp(List<String> args) async {
 
   // Signal-driven headless exits live in fah_util.dart; give that seam
   // the same idempotent cleanup as the normal branch finally blocks.
-  _fahPluginTeardown = teardownPlugins;
+  fahPluginTeardown = teardownPlugins;
 
-  // gh-1895 review: every _fail that runs AFTER plugin resolution must
+  // gh-1895 review: every fail that runs AFTER plugin resolution must
   // remove the runtime plaintext-key overlay before the usage exit — the
   // next boot's guard sweep would reclaim it eventually, but the overlay
   // must not linger on disk for the whole gap.
   Future<Never> failAfterPlugins(String message) async {
     await teardownPlugins();
-    _fail(message);
+    fail(message);
   }
 
   if (!const {'code', 'architect', 'review'}.contains(effective.mode)) {
@@ -1281,12 +1330,12 @@ Future<void> _runApp(List<String> args) async {
     ...effective.promptTemplateDirs,
   ];
 
-  final terminalIo = _TerminalCliIO(headless: headlessPrompt != null);
+  final terminalIo = TerminalCliIO(headless: headlessPrompt != null);
   // wire-serve (issue #1103): the io is a SILENT sink — every rendered
   // line dies there, so nothing TUI-shaped can ever reach the protocol
   // stream (the one stdout line is the startup line, written by the
   // transport, outside the CLI). Diagnostics keep stderr via writeln.
-  CliIO io = wireServe.wireServe ? _WireServeSilentCliIO() : terminalIo;
+  CliIO io = wireServe.wireServe ? WireServeSilentCliIO() : terminalIo;
   // --log-file (issue #91): tee the rendered session trace into a file so
   // a parent CLI's stdout capture cannot swallow it. The sink is a sync
   // RandomAccessFile — unbuffered, so `tail -f` streams the trace live and
@@ -1344,7 +1393,7 @@ Future<void> _runApp(List<String> args) async {
     // on the adapter KIND (copilot/dial ride an openai-completions api
     // name without the openai-completions stream path).
     if (preconfig.thinkingLevel != null &&
-        _thinkingUnwiredAdapterKinds.contains(preconfig.spec.kind)) {
+        thinkingUnwiredAdapterKinds.contains(preconfig.spec.kind)) {
       io.writeln(
         'note: the ${preconfig.spec.kind} adapter is not wired to the '
         'config-carried thinkingLevel — the declared level is carried '
@@ -1374,7 +1423,7 @@ Future<void> _runApp(List<String> args) async {
   // (E4) — a pin the resolver dropped or overrode is never silent at
   // boot. Roles-chain models carry the same notes on the Model; the
   // /model-edit status surface renders them there.
-  _printCapabilityBootNotes(model, io.writeln);
+  printCapabilityBootNotes(model, io.writeln);
   // The provider-queue boot notes: winning scope + shadowed scopes —
   // the loud handover, never a silent degrade (issue #418).
   for (final notice in queueNotices) {
@@ -1396,14 +1445,14 @@ Future<void> _runApp(List<String> args) async {
   // endpoint also accepts cross-machine fabric mail (issue #27 phase 3):
   // inbound faMail envelopes deposit into this project's file inboxes.
   if (serve.serveA2a) {
-    final port = _serveFlagInt(args, '--port', 8300);
-    final token = _serveFlagStr(args, '--token');
-    final projectFabric = _projectMessagingRepository(
+    final port = serveFlagInt(args, '--port', 8300);
+    final token = serveFlagStr(args, '--token');
+    final projectFabric = projectMessagingRepository(
       env: cliEnv,
       sessionRoot: sessionRoot,
       homeDir: home,
     );
-    await _serveA2a(
+    await serveA2a(
       model: model,
       provider: provider,
       apiKey: apiKey,
@@ -1419,10 +1468,10 @@ Future<void> _runApp(List<String> args) async {
   // browser bridge over this project's messaging fabric. The token comes
   // from --token or `.fah/bridge/token` (mint-if-absent, mode 0600).
   if (serve.serveBridge) {
-    final port = _serveFlagInt(args, '--port', bridgeDefaultPort);
-    final tokenFlag = _serveFlagStr(args, '--token');
+    final port = serveFlagInt(args, '--port', bridgeDefaultPort);
+    final tokenFlag = serveFlagStr(args, '--token');
     await runBridgeServer(
-      messaging: _projectMessagingRepository(
+      messaging: projectMessagingRepository(
         env: cliEnv,
         sessionRoot: sessionRoot,
         homeDir: home,
@@ -1493,7 +1542,7 @@ Future<void> _runApp(List<String> args) async {
 
   // The loopback browser-bridge handle: shared by `/browser connect` and
   // the browser tools' controller (the controller resolves lazily).
-  final bridgeHandle = _FaBrowserBridgeHandle(
+  final bridgeHandle = FaBrowserBridgeHandle(
     env: cliEnv,
     sessionRoot: sessionRoot,
     homeDir: home,
@@ -1519,7 +1568,7 @@ Future<void> _runApp(List<String> args) async {
       headlessPrompt != null && parsed.outputFormat == 'stream-json';
   final hep = eventsMode
       ? HepWriter(
-          emit: _writeHepLine,
+          emit: writeHepLine,
           fahVersion: packageVersion,
           toolArgs: parsed.output == 'events=full'
               ? HepToolArgs.full
@@ -1528,7 +1577,7 @@ Future<void> _runApp(List<String> args) async {
         )
       : null;
   final streamJson = streamJsonMode
-      ? StreamJsonWriter(emit: _writeStreamJsonLine)
+      ? StreamJsonWriter(emit: writeStreamJsonLine)
       : null;
   final attachedImages = <ImageContent>[];
   final attachReferences = <String>[];
@@ -1538,8 +1587,8 @@ Future<void> _runApp(List<String> args) async {
       await failAfterPlugins('--attach: no such file: $attachment');
     }
     final bytes = file.readAsBytesSync();
-    final mime = _sniffMime(bytes);
-    if (mime == _unknownAttachMime) {
+    final mime = sniffMime(bytes);
+    if (mime == unknownAttachMime) {
       // Not an image (magic-byte sniff missed): pass through as a path
       // reference — the same marker positional file-as-prompt uses — so
       // the agent opens it with its tools instead of a provider-rejected
@@ -1633,11 +1682,11 @@ Future<void> _runApp(List<String> args) async {
 
   // Plugin/extension wiring failures (the E6/E7 extension guards over
   // .fah/packages.yaml) are user-config errors: they ride the friendly
-  // _fail channel like every other boot-path ConfigException — never the
+  // fail channel like every other boot-path ConfigException — never the
   // zone crash handler (review #1390: duplicate plugin tool ids were
   // landing as "fa crashed" + a crash.log append).
-  final networkPresence = await _restoreNetworkPresence(
-    sessionRoot: effective.sessionRoot ?? _defaultSessionRoot(),
+  final networkPresence = await restoreNetworkPresence(
+    sessionRoot: effective.sessionRoot ?? defaultSessionRoot(),
   );
   try {
     cli = AgentCli(
@@ -1854,7 +1903,7 @@ Future<void> _runApp(List<String> args) async {
         agentCapabilities: saved.fabric?.capabilities ?? const [],
         // Wake-gating knobs (issue #2226): the `messaging:` section.
         messaging: saved.messaging,
-        machineName: _localMachineName(),
+        machineName: localMachineName(),
         promptTemplateDirs: promptTemplateDirs,
         initialMode: effective.mode!,
         systemPrompt: flagSystemPrompt,
@@ -1904,7 +1953,7 @@ Future<void> _runApp(List<String> args) async {
         tuiTheme: saved.tuiTheme,
         // TTSR stream rules: user config (~/.fah/config.yaml `ttsr:`) merged
         // with project rules (.fah/rules.yaml), project first.
-        ttsr: _resolveTtsr(saved, cwd),
+        ttsr: resolveTtsr(saved, cwd),
         // Project-level .fah/config.yaml memory: wins over the user one.
         memoryConfig: loadProjectMemoryConfig(cwd) ?? saved.memory,
         // The saved cube default (the `cube:` section): the settings-hub
@@ -2036,10 +2085,10 @@ Future<void> _runApp(List<String> args) async {
         // in the alternate screen the terminal has no native scrollback, so
         // without capture two-finger scroll does nothing). FA_TUI_MOUSE=0
         // opts out for always-on native select-to-copy.
-        tuiMouseCapture: _envNotFalsy('FA_TUI_MOUSE'),
+        tuiMouseCapture: envNotFalsy('FA_TUI_MOUSE'),
         // DEC 2026 synchronized output: auto-detect by default; FA_TUI_SYNC
         // forces it on (terminals without DECRQM answers) or off (fallback).
-        tuiSyncOutput: _envTristate('FA_TUI_SYNC'),
+        tuiSyncOutput: envTristate('FA_TUI_SYNC'),
         // The omp band composer (#806): on unless `tui.classic: true` pins
         // the legacy chrome byte-identically.
         tuiClassic: saved.tuiClassic,
@@ -2243,7 +2292,7 @@ Future<void> _runApp(List<String> args) async {
         // settle future, which headless never starts, so the run future
         // itself is the honest wait: abort lands, the partial transcript
         // persists, the HEP writer emits `cancelled`, THEN exit 130.
-        _gracefulHeadlessExit(terminalIo.fireInterrupt);
+        gracefulHeadlessExit(terminalIo.fireInterrupt);
     }
   });
   // Backend supervisors send SIGTERM (issue #155): route it through the
@@ -2255,18 +2304,18 @@ Future<void> _runApp(List<String> args) async {
   // masquerades as a user Ctrl+C).
   if (headlessPrompt != null) {
     ProcessSignal.sigterm.watch().listen((_) {
-      if (_sigtermSeen) exit(143);
-      _sigtermSeen = true;
-      _gracefulHeadlessExit(terminalIo.fireInterrupt, signal: 'SIGTERM');
+      if (sigtermSeen) exit(143);
+      sigtermSeen = true;
+      gracefulHeadlessExit(terminalIo.fireInterrupt, signal: 'SIGTERM');
     });
   }
 
   // `fa wire-serve` (issue #1103): headless Agent Wire Protocol v1
-  // server. SIGINT/SIGTERM: both route through _gracefulHeadlessExit,
+  // server. SIGINT/SIGTERM: both route through gracefulHeadlessExit,
   // whose fireInterrupt aborts any in-flight run and whose
-  // _wireServeSettle call ends the transport — runWireServe's finally
+  // wireServeSettle call ends the transport — runWireServe's finally
   // persists, and this branch's `exit(code)` continuation (registered
-  // before _gracefulHeadlessExit's) wins the race: a graceful server
+  // before gracefulHeadlessExit's) wins the race: a graceful server
   // shutdown is a success, exit 0 (143 on a second SIGTERM, the usual
   // supervisor escalation).
   if (wireServe.wireServe) {
@@ -2274,11 +2323,11 @@ Future<void> _runApp(List<String> args) async {
     final sigtermSub = ProcessSignal.sigterm.watch().listen((_) {
       if (sigtermSeen) exit(143);
       sigtermSeen = true;
-      _gracefulHeadlessExit(terminalIo.fireInterrupt, signal: 'SIGTERM');
+      gracefulHeadlessExit(terminalIo.fireInterrupt, signal: 'SIGTERM');
     });
     final int code;
     try {
-      code = await (_headlessRun = _runWireServeHost(
+      code = await (headlessRun = runWireServeHost(
         cli: cli,
         wireServe: wireServe,
         terminalIo: terminalIo,
@@ -2294,7 +2343,7 @@ Future<void> _runApp(List<String> args) async {
   }
 
   if (headlessPrompt != null) {
-    _headlessRun = cli.runHeadless(
+    headlessRun = cli.runHeadless(
       attachReferences.isEmpty
           ? headlessPrompt
           // Non-image --attach files pass through as path references
@@ -2307,7 +2356,7 @@ Future<void> _runApp(List<String> args) async {
     );
     final int code;
     try {
-      code = (await _headlessRun)!;
+      code = (await headlessRun)!;
     } finally {
       await sigintSub.cancel();
       await drainStdoutLines();

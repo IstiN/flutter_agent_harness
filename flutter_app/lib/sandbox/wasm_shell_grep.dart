@@ -7,10 +7,20 @@
 // parser (grep_args.dart): one parse backs the WASI rg path, the Dart-grep
 // fallback and the web MemoryShell.
 
-part of 'wasm_shell.dart';
+import 'dart:async';
+import 'dart:convert';
 
-extension _WasiShellGrep on WasiSandboxShell {
-  Future<Result<StageResult, ExecutionError>> _grepBuiltin(
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'package:fa/sandbox/shell_parser.dart';
+import 'package:fa/sandbox/wasm_shell_builtins.dart';
+import 'wasm_shell.dart';
+import 'wasm_shell_paths.dart';
+
+/// Internal: shared across the wasm_shell facade files.
+extension WasiShellGrep on WasiSandboxShell {
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> grepBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
@@ -49,14 +59,14 @@ extension _WasiShellGrep on WasiSandboxShell {
         ),
       );
     }
-    final files = _grepInputFiles(parsed, inputSource, _effectiveCwd(options));
+    final files = _grepInputFiles(parsed, inputSource, effectiveCwd(options));
 
     // `--include=`/`--exclude=` ride rg's `-g` glob filters (bash parity:
     // traversal already covers rg's defaults via --no-ignore --hidden).
     // The pattern rides `-e` (position-safe) and the argv is built by the
     // SHARED parser (grep_args.dart), so the flags the field evidence broke
     // on (`-rl`, `--include=`, `\|`) translate exactly once for both shells.
-    final rgResult = await _runStage(
+    final rgResult = await runStage(
       command: 'rg',
       args: [
         ...parsed.flags,
@@ -93,6 +103,6 @@ extension _WasiShellGrep on WasiSandboxShell {
   ) {
     final files = List<String>.of(parsed.files);
     if (files.isEmpty && inputSource != null) files.add(inputSource);
-    return [for (final file in files) _maybeRewritePath('rg', file, cwd)];
+    return [for (final file in files) maybeRewritePath('rg', file, cwd)];
   }
 }

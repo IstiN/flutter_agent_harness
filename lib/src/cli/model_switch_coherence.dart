@@ -5,7 +5,7 @@
 /// - **G1 (switch gate)** — [parseTypedModelTarget] resolves a typed or
 ///   picked `provider/model` entry to a same-provider model switch, a
 ///   whole-triple cross-provider switch, or a refusal. The same-provider
-///   reuse shape (the `_switchModel` construction sites keeping
+///   reuse shape (the `switchModel` construction sites keeping
 ///   `provider: current.provider`) is never applied to a cross-provider
 ///   pick: the cross-provider branch routes through the provider-switch
 ///   flow or refuses, naming the missing provider and the repair command.

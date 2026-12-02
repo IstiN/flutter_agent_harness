@@ -1,4 +1,19 @@
-part of 'fa_tui.dart';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'tui_hit_regions.dart';
+import 'tui_prompt.dart';
+import 'tui_status_line.dart'
+    show StatusLineRoleKey, kStatusLineRoles, statusLineStyle;
+import 'tui_theme.dart';
+import 'tui_text_width.dart'
+    show tuiFitWidth, tuiPadRight, tuiTextWidth;
+import 'sigint_action.dart';
+
+
+import 'fa_tui.dart';
+
 
 /// The optional sections' wanted row counts
 /// ([FaTuiModel._optionalSectionWants]): one carrier per frame-plan pass
@@ -26,14 +41,17 @@ class _SectionWants {
 }
 
 /// FaTuiModel's composer layout — split out of `fa_tui.dart` to keep it
-/// under the repo's 2800-line size gate. Same library (a `part of`), so
+/// under the repo's 2800-line size gate. Standalone library now, so
 /// the extension sees the model's private members (issue #467).
 
-extension _TuiComposerLayout on FaTuiModel {
+/// Internal: shared across the fa_tui facade files.
+extension TuiComposerLayout on FaTuiModel {
   /// The band composer attachment (#806): the host supplies a snapshot
   /// builder + the status-line engine unless the `tui.classic` kill
   /// switch pinned the legacy chrome.
-  bool get _bandAttached =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  bool get bandAttached =>
       callbacks.statusSnapshot != null && callbacks.statusLineEngine != null;
 
   /// The input block's height in PHYSICAL rows: the text soft-wraps to the
@@ -51,7 +69,9 @@ extension _TuiComposerLayout on FaTuiModel {
   /// math and smears the frame on every repaint.
   /// Truncates [text] to the terminal width in terminal cells (not UTF-16
   /// units) so wide characters cannot push chrome rows past the width.
-  String _fitWidth(String text, [int? maxWidth]) =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  String fitWidth(String text, [int? maxWidth]) =>
       tuiFitWidth(text, maxWidth ?? termWidth);
 
   /// The per-frame layout plan (issue #496): how many rows of every
@@ -85,7 +105,7 @@ extension _TuiComposerLayout on FaTuiModel {
     const bandMandatory =
         1 /* progress indicator */ +
         1 /* top status band (always owns its row — omp verticalChrome: 1) */;
-    return _bandAttached && prompt == null ? bandMandatory : legacyMandatory;
+    return bandAttached && prompt == null ? bandMandatory : legacyMandatory;
   }
 
   /// The optional sections' wanted row counts, in consumption order
@@ -97,11 +117,11 @@ extension _TuiComposerLayout on FaTuiModel {
   _SectionWants _optionalSectionWants(int width) => _SectionWants(
     subagents: subagentBoardRows.length,
     board: jobBoardLines.length,
-    waiting: _waitingRowLines().length,
+    waiting: modelWaitingRowLines().length,
     scheduled: scheduledCount > 0 ? 1 : 0,
     chips: attachments.isEmpty ? 0 : attachments.length + 1,
     queue: queue.isEmpty ? 0 : queue.length + 2,
-    sticky: _stickyArmed ? _formattedStickyRows(width).length : 0,
+    sticky: stickyArmed ? formattedStickyRows(width).length : 0,
   );
 
   /// The queue block's progressive yield: the hint row drops first, then
@@ -113,7 +133,9 @@ extension _TuiComposerLayout on FaTuiModel {
     take >= wanted,
   );
 
-  _FramePlan _framePlanFor(int width, int height) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  FramePlan framePlanFor(int width, int height) {
     final inPrompt = prompt != null;
     final mandatory = _mandatoryChromeRows;
     // The scroll-progress indicator row ALWAYS paints — the percent rule
@@ -135,7 +157,7 @@ extension _TuiComposerLayout on FaTuiModel {
         mandatory -
         (inPrompt ? 1 : 0) /* the input zone's bottom rule never paints */ +
         (busy ? 1 : 0) +
-        _menuReservedLines +
+        menuReservedLines +
         promptH +
         inputVisible;
     final wants = _optionalSectionWants(width);
@@ -193,16 +215,16 @@ extension _TuiComposerLayout on FaTuiModel {
     // any event interleaving — and needs no recursion: both candidate
     // heights are already in scope here.
     if (sticky > 0) {
-      final endRow = _echoEndRow();
+      final endRow = echoEndRow();
       // An empty wrap cache carries no geometry to dedupe against — the
       // transcript keeps the echo.
       if (endRow < 0) {
         sticky = 0;
       } else {
-        final wrapped = _wrappedLines();
+        final wrapped = wrappedLines();
         final history = historyNoSticky - sticky;
         // The window top view() will paint, mirrored with THIS plan's
-        // history — the real _scrollBottom reads _viewportHeight, which
+        // history — the real scrollBottom reads viewportHeight, which
         // is this very plan, so calling it here would recurse. Since
         // #1348 the follow anchor IS the live edge (the #827 turn-start
         // park is gone), so the only park above the bottom is the
@@ -215,7 +237,7 @@ extension _TuiComposerLayout on FaTuiModel {
       }
     }
     consumable -= sticky;
-    return _FramePlan(
+    return FramePlan(
       subagents: subagents,
       board: board,
       waiting: waiting,
@@ -256,7 +278,7 @@ extension _TuiComposerLayout on FaTuiModel {
   int _liveEdgeReserve(int optionalWanted, int budget) {
     const liveEdgeRows = 4;
     if (optionalWanted < budget || budget <= 0) return 0;
-    if (_wrappedLines().isEmpty) return 0;
+    if (wrappedLines().isEmpty) return 0;
     return liveEdgeRows > budget ? budget : liveEdgeRows;
   }
 
@@ -271,19 +293,23 @@ extension _TuiComposerLayout on FaTuiModel {
   }
 
   int _viewportHeightFor(int width, int height) =>
-      _framePlanFor(width, height).history;
+      framePlanFor(width, height).history;
 
-  int get _viewportHeight => _viewportHeightFor(termWidth, termHeight);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int get viewportHeight => _viewportHeightFor(termWidth, termHeight);
 
   /// The sticky user echo pinned to the top while a run streams and the
   /// echo itself has scrolled out of view (Copilot-style, issue #496:
   /// paints only the plan's visible rows — yields whole when squeezed).
-  int _writeStickyEcho(StringBuffer b, int visible) {
-    // The pin-vs-transcript decision is the frame plan's ([_framePlanFor]):
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int writeStickyEcho(StringBuffer b, int visible) {
+    // The pin-vs-transcript decision is the frame plan's ([framePlanFor]):
     // [visible] (plan.sticky) is already zero when the transcript window
     // owns the echo.
     if (visible <= 0) return 0;
-    final rows = _formattedStickyRows(termWidth);
+    final rows = formattedStickyRows(termWidth);
     final count = visible < rows.length ? visible : rows.length;
     for (var i = 0; i < count; i++) {
       b.writeln(rows[i]);
@@ -301,9 +327,11 @@ extension _TuiComposerLayout on FaTuiModel {
   /// While the double-press Ctrl+C window is armed (issue #830), the dim
   /// `press ctrl+c again to exit` hint replaces the status line; the next
   /// keypress disarms and the status returns.
-  String _statusRow() => ctrlCArmed
-      ? _dim(tuiPadRight(kCtrlCExitHint, termWidth))
-      : _dim(
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  String statusRow() => ctrlCArmed
+      ? faTuiDim(tuiPadRight(kCtrlCExitHint, termWidth))
+      : faTuiDim(
           tuiPadRight(
             tuiFitWidth(callbacks.statusLine(), termWidth),
             termWidth,
@@ -315,7 +343,7 @@ extension _TuiComposerLayout on FaTuiModel {
   /// Pad after the cut — a truncated wide grapheme can leave the row
   /// short, and stale cells survive on the right of a short row.
   void _writeBeltRow(StringBuffer b, String raw) {
-    b.writeln(_dim(tuiPadRight(tuiFitWidth(raw, termWidth), termWidth)));
+    b.writeln(faTuiDim(tuiPadRight(tuiFitWidth(raw, termWidth), termWidth)));
   }
 
   /// One rendered span: the role style through the write-time seam, the
@@ -375,7 +403,9 @@ extension _TuiComposerLayout on FaTuiModel {
   /// `verticalChrome: 1`) even when the engine has nothing to render.
   /// Colors flow through [statusLineStyle]/[kStatusLineRoles] at write
   /// time; width math runs on the raw strings (rule #279 E1).
-  int _writeStatusBand(StringBuffer b) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int writeStatusBand(StringBuffer b) {
     final snapshot = callbacks.statusSnapshot!();
     final engine = callbacks.statusLineEngine!;
     final spans = engine.renderSpans(snapshot, termWidth);
@@ -437,12 +467,14 @@ extension _TuiComposerLayout on FaTuiModel {
   /// window's last). Returns the cursor's input line index INSIDE THE
   /// WINDOW and the screen column for the cursor home. Registers the
   /// composer hit-region (issue #278): click = caret move.
-  CursorCell _writeInputLines(StringBuffer b, int baseRow, _FramePlan plan) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  CursorCell writeInputLines(StringBuffer b, int baseRow, FramePlan plan) {
     final (rows, cursorRow, cursorCol) = _wrappedInput();
     final start = plan.inputOffset.clamp(0, rows.length);
     final end = (plan.inputOffset + plan.input).clamp(start, rows.length);
     final visible = rows.sublist(start, end);
-    _hitRegions.add(
+    hitRegions.add(
       TuiHitRegion(
         x: 0,
         y: baseRow,
@@ -453,12 +485,12 @@ extension _TuiComposerLayout on FaTuiModel {
     );
     for (var i = 0; i < visible.length; i++) {
       if (i > 0) b.writeln();
-      if (_activeGutterWidth > 0) {
+      if (activeGutterWidth > 0) {
         // omp band.ts renderRow: the gutter rides every composer row —
         // the border-colored `╰─ ` cue on the first, a plain indent on
         // the continuations (omp `gutter.continuation`).
         b.write(
-          i == 0 ? _borderMuted(_composerGutter) : ' ' * _activeGutterWidth,
+          i == 0 ? faTuiBorderMuted(faTuiComposerGutter) : ' ' * activeGutterWidth,
         );
       }
       b.write(visible[i]);
@@ -467,7 +499,7 @@ extension _TuiComposerLayout on FaTuiModel {
     // the band frame ENDS at the input (the band is above), so no
     // trailing row — an over-painted frame would crop from the top and
     // desync the hit-region rows from the painted ones.
-    if (!_bandAttached) b.writeln();
+    if (!bandAttached) b.writeln();
     final inWindow = cursorRow - start;
     return (inWindow < 0 ? 0 : inWindow, cursorCol);
   }
@@ -477,9 +509,11 @@ extension _TuiComposerLayout on FaTuiModel {
   /// under 4 columns the band degrades to full-width rows. The painter,
   /// the wrap width, the caret home and the click mapping all read this
   /// ONE value so they can never disagree.
-  int get _activeGutterWidth =>
-      (_bandAttached && termWidth >= _composerGutterWidth + 1)
-      ? _composerGutterWidth
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int get activeGutterWidth =>
+      (bandAttached && termWidth >= faTuiComposerGutterWidth + 1)
+      ? faTuiComposerGutterWidth
       : 0;
 
   /// The wrap width for the composer's input text: band mode wraps at the
@@ -488,7 +522,7 @@ extension _TuiComposerLayout on FaTuiModel {
   /// share it so the row count the budget pays for and the rows the
   /// painter writes can never disagree.
   int get _lineWrapWidth {
-    final gutter = _activeGutterWidth;
+    final gutter = activeGutterWidth;
     final content = termWidth - gutter;
     return content < 1 ? 1 : content;
   }
@@ -577,15 +611,17 @@ extension _TuiComposerLayout on FaTuiModel {
 }
 
 /// The visible row counts of one frame's optional sections (issue #496).
-/// Produced by [_framePlanFor]; consumed by the budget getter AND the
+/// Produced by [framePlanFor]; consumed by the budget getter AND the
 /// painters so they can never disagree again. [history] is the viewport
 /// window; [queue] counts visible queued ROWS — [queueHeader] renders the
 /// `queued (N)` badge (it yields last within the block, so a squeezed
 /// frame can show the badge alone), [queueHint] the edit hint; the rest
 /// are plain visible line counts, already yielded to fit the physical
 /// screen.
-final class _FramePlan {
-  const _FramePlan({
+/// Internal: shared across the fa_tui facade files.
+@internal
+final class FramePlan {
+  const FramePlan({
     required this.subagents,
     required this.board,
     required this.waiting,

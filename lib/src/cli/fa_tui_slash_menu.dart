@@ -1,14 +1,23 @@
 // The slash-menu key cluster (file-length gate, PR #831): the
 // FaTuiModel menu-mode key handlers extracted verbatim from fa_tui.dart.
-// Same library via `part`, so the private members they touch stay
-// private; zero API surface change.
+// Standalone library now: the members it touches are `@internal`; zero
+// API surface change.
 
-part of 'fa_tui.dart';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+
+
+import 'fa_tui.dart';
+
 
 extension FaTuiModelSlashMenu on FaTuiModel {
   /// Slash/menu mode: arrows navigate, enter/tab accept, esc closes, and
   /// typing keeps editing the input so `/models` can be typed in full.
-  UiUpdate _handleSlashMenuKey(KeyMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleSlashMenuKey(KeyMsg msg) {
     return _handleSlashMenuNavKey(msg) ??
         _handleSlashMenuAcceptKey(msg) ??
         _handleSlashMenuEditKey(msg);
@@ -16,10 +25,12 @@ extension FaTuiModelSlashMenu on FaTuiModel {
 
   /// Path-completion overlay keys: Tab accepts, arrows navigate, esc
   /// closes; everything else falls through (Enter SUBMITS, editing edits).
-  UiUpdate? _handlePathMenuKey(KeyMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate? handlePathMenuKey(KeyMsg msg) {
     switch (msg.key) {
       case 'tab':
-        return _acceptSlashMenuItem();
+        return acceptSlashMenuItem();
       case 'esc':
         return (copyWith(menuOpen: false, menuTokenStart: -1), null);
       case 'up':
@@ -60,7 +71,7 @@ extension FaTuiModelSlashMenu on FaTuiModel {
     switch (msg.key) {
       case 'enter':
       case 'tab':
-        return _acceptSlashMenuItem();
+        return acceptSlashMenuItem();
       default:
         return null;
     }
@@ -72,7 +83,7 @@ extension FaTuiModelSlashMenu on FaTuiModel {
   /// (ctrl+s → text 's'), and the catch-all insert below would otherwise
   /// type that letter into the typed prefix exactly while the menu is open
   /// (gh-1805: `/memory` picked after a Ctrl+S submit landed as `/smemory`).
-  /// Same guard as the other insert surfaces (_handleCharInsertKey,
+  /// Same guard as the other insert surfaces (handleCharInsertKey,
   /// _pickerTypeFilter); shift is deliberately not blocked so shifted
   /// letters still type.
   UiUpdate _handleSlashMenuEditKey(KeyMsg msg) {
@@ -80,17 +91,17 @@ extension FaTuiModelSlashMenu on FaTuiModel {
       case 'backspace':
         if (cursor > 0 && inputText.isNotEmpty) {
           return (
-            _updateMenuForInput(copyWith(editor: editor.backspace())),
+            updateMenuForEditedInput(copyWith(editor: editor.backspace())),
             null,
           );
         }
         return (this, null);
       default:
-        if (FaTuiModel._isCommandKeystroke(msg.key)) return (this, null);
+        if (FaTuiModel.isCommandKeystroke(msg.key)) return (this, null);
         final text = msg.keyEvent.text;
         if (text.isNotEmpty && text.length == 1) {
           return (
-            _updateMenuForInput(copyWith(editor: editor.insert(text))),
+            updateMenuForEditedInput(copyWith(editor: editor.insert(text))),
             null,
           );
         }
@@ -101,7 +112,9 @@ extension FaTuiModelSlashMenu on FaTuiModel {
   /// Slash-menu accept (enter/tab): fills the input with the picked command,
   /// or switches into the models picker, or submits picker-opening commands
   /// (/sessions, /mode, /approval) immediately.
-  UiUpdate _acceptSlashMenuItem() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate acceptSlashMenuItem() {
     if (menuItems.isEmpty) return (this, null);
     final item = menuItems[menuSelected];
     if (item.key == '/model' || item.key == '/models') {

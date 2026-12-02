@@ -1,14 +1,29 @@
 /// Steering members of [AgentCli], split from agent_cli.dart to keep it
-/// under the repo's 2800-line size gate. Same library (a `part of`), so the
-/// extension sees the class's private members.
-part of 'agent_cli.dart';
+/// under the repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
 
-/// One mid-run steering delivery in flight: the queued message, the
-/// session record it was persisted under, and its panel. Consumed by
-/// identity everywhere (the boundary merge, the in-flight persist patch,
-/// and the leftover settle's identity zip — issue #2249 AC3), so
-/// same-text steers never lose their consumed markers.
-
+import 'agent_cli.dart';
+import '../logging/log_level.dart';
+import '../session/session_io_health.dart';
+import 'headless_prompt.dart';
+import '../session/session_repo.dart';
+import '../types.dart';
+import '../session/session_tree.dart';
+import 'tui_theme.dart';
+import 'paste_image.dart';
+import 'tui_helpers.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'package:meta/meta.dart';
+import '../agent/agent.dart';
+import 'agent_hub_panel.dart';
+import '../context.dart';
+import '../providers/provider_common.dart' show messagesContainImages;
+import '../providers/provider_tuning.dart'
+    show describeRunIdleWindow, stallNoticeThreshold;
+import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
 final class PendingSteering {
   PendingSteering({
     required this.message,
@@ -59,13 +74,15 @@ extension AgentCliSteering on AgentCli {
   /// transcript all carry the SAME (bounded) object, and the queued
   /// object identity the delivery matcher relies on holds. The idle
   /// branch lets the run's own intake seam guard it.
-  Future<void> _steerResolved(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> steerResolved(
     String trimmed, {
     List<TuiImageAttachment> images = const [],
   }) async {
     final resolved = resolveInteractiveFileReference(trimmed);
     if (resolved != trimmed) {
-      io.writeln(_style.dim('[file] attached to steered message'));
+      io.writeln(style.dim('[file] attached to steered message'));
     }
     // The message text carries the mail-parity attribution (the model is
     // told where the text came from); the panel body stays human-plain.
@@ -89,7 +106,7 @@ extension AgentCliSteering on AgentCli {
       // run's heartbeat has been silent past the stale threshold (the
       // wedged-consumer case). Either way the text is persisted NOW.
       final wedged = _runLooksWedged();
-      final panel = _hubAddPanel(
+      final panel = hubAddPanel(
         kind: DeferredPanelKind.steering,
         from: 'you',
         body: resolved,
@@ -99,7 +116,7 @@ extension AgentCliSteering on AgentCli {
         // Issue #488 AC1a: the warning names the queue — the owner sees
         // HOW MUCH is saved, not just a per-message nudge; the stall
         // copy stays classifier-driven (#514): /restart + esc recovery.
-        final queued = _pendingSteering.length + 1;
+        final queued = pendingSteering.length + 1;
         io.writeln(
           tuiWarning(
             _stallBannerLine(
@@ -107,7 +124,7 @@ extension AgentCliSteering on AgentCli {
               budgetOffer: hasOutstandingBudgetOffer,
               // Issue #2119 AC3: same context-aware levers as the
               // watchdog banner — the transcript is the signal.
-              hasImages: messagesContainImages(_agent.state.messages),
+              hasImages: messagesContainImages(agent.state.messages),
             ),
           ),
         );
@@ -122,49 +139,53 @@ extension AgentCliSteering on AgentCli {
       // wedged warning above already counted this accept, a rapid second
       // steer mid-spill may briefly under-count, and the #488 crash
       // recovery still sees every accepted steer via the session record.
-      final spillGuard = _agent.userMessageGuard;
+      final spillGuard = agent.userMessageGuard;
       final delivered = spillGuard == null
           ? message
           : await spillGuard(message);
-      _pendingSteering.add(
+      pendingSteering.add(
         PendingSteering(message: delivered, recordId: null, panel: panel),
       );
       unawaited(_persistSteeringAccepted(delivered, panel));
-      _agent.steer(delivered);
+      agent.steer(delivered);
       return;
     }
     // Idle steering (issue #437 AC4, mail parity): the steer STARTS the
     // turn itself instead of queueing into a consumerless run — the
     // attributed text becomes the wake prompt, delivered at once.
-    final panel = _hubAddPanel(
+    final panel = hubAddPanel(
       kind: DeferredPanelKind.steering,
       from: 'you',
       body: resolved,
       state: DeferredPanelState.pending,
     );
     unawaited(_persistIdleSteering(message, panel));
-    _startRun(attributed);
+    startRun(attributed);
   }
 
   /// Steers every queued TUI message into the running agent.
-  Future<void> _steerTuiMessages(List<String> messages) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> steerTuiMessages(List<String> messages) async {
     for (final message in messages) {
-      await _steerResolved(message);
+      await steerResolved(message);
     }
   }
 
   /// Drains queued messages one-by-one as separate turns (kimi-cli
   /// semantics) — the loop itself is [drainQueueRounds]; an Esc abort
   /// discards the queue instead of starting new work.
-  Future<void> _drainTuiQueue(FaTuiController controller) => drainQueueRounds(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> drainTuiQueue(FaTuiController controller) => drainQueueRounds(
     drain: controller.drainQueue,
     runRound: (queued) => runQueuedTurns(
       queued: queued,
-      handle: _handleLine,
-      settled: () => _settled,
-      abortRequested: () => _abortRequested,
+      handle: handleLine,
+      settled: () => settled,
+      abortRequested: () => abortRequested,
     ),
-    abortRequested: () => _abortRequested,
+    abortRequested: () => abortRequested,
     onDropped: (dropped) {
       io.writeln('queued message(s) dropped:');
       for (final text in dropped) {
@@ -177,7 +198,9 @@ extension AgentCliSteering on AgentCli {
   /// One dim transcript note per drift the [TermiosGuard] cleared (issue
   /// #735): names the flags a child re-enabled — the trail that says
   /// WHICH tool corrupted the tty.
-  void _noteTermiosDrift(List<String> drifted) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void noteTermiosDrift(List<String> drifted) {
     io.writeln(
       tuiDim(
         'tty: ${drifted.join(', ')} re-enabled by a child process — '
@@ -195,7 +218,7 @@ extension AgentCliSteering on AgentCli {
     String? recordId;
     Object? persistError;
     try {
-      final session = _session;
+      final session = this.session;
       if (session != null) {
         recordId = await session.appendCustomEntry(
           customType: steeringRecordType,
@@ -206,7 +229,7 @@ extension AgentCliSteering on AgentCli {
       recordId = null;
       persistError = error;
     }
-    await _steeringDelivered(message, recordId, panel);
+    await steeringDelivered(message, recordId, panel);
     if (persistError != null) {
       // Issue #2249 AC1: the run itself still carries the text, but the
       // steering RECORD (crash-recovery attribution) is lost — say so
@@ -232,11 +255,11 @@ extension AgentCliSteering on AgentCli {
   /// the derived window is floored at `runIdleTimeout`, so a tight
   /// `providerTimeouts.streamIdleTimeoutMs` can never pull it earlier.)
   bool _runLooksWedged() {
-    final last = _lastAgentEventAt;
+    final last = lastAgentEventAt;
     if (last == null) return false;
     final threshold = stallNoticeThreshold(
       noticeCeiling: config.steeringStaleAfter,
-      window: _agent.runIdleWindow.window,
+      window: agent.runIdleWindow.window,
     );
     return DateTime.now().difference(last) > threshold;
   }
@@ -258,7 +281,7 @@ extension AgentCliSteering on AgentCli {
     String? recordId;
     Object? persistError;
     try {
-      final session = _session;
+      final session = this.session;
       if (session != null) {
         recordId = await session.appendCustomEntry(
           customType: steeringRecordType,
@@ -269,7 +292,7 @@ extension AgentCliSteering on AgentCli {
       recordId = null;
       persistError = error;
     }
-    final index = _pendingSteering.indexWhere(
+    final index = pendingSteering.indexWhere(
       (entry) => identical(entry.message, message),
     );
     if (index < 0) {
@@ -277,21 +300,21 @@ extension AgentCliSteering on AgentCli {
       // settle): the record landed — close it with the consumed marker
       // here, or a crash re-delivers an already-run text (#2249 AC3).
       final id = recordId;
-      final session = _session;
+      final session = this.session;
       if (id != null && session != null) {
         await _writeSteeringConsumed(session, id);
       }
       _announceSteeringNotSaved(persistError);
       return;
     }
-    if (_agent.state.messages.contains(message)) {
+    if (agent.state.messages.contains(message)) {
       // Already merged (the boundary beat the write): honest delivery.
-      final entry = _pendingSteering.removeAt(index);
-      await _steeringDelivered(entry.message, recordId, entry.panel);
+      final entry = pendingSteering.removeAt(index);
+      await steeringDelivered(entry.message, recordId, entry.panel);
       _announceSteeringNotSaved(persistError);
       return;
     }
-    _pendingSteering[index] = PendingSteering(
+    pendingSteering[index] = PendingSteering(
       message: message,
       recordId: recordId,
       panel: panel,
@@ -325,7 +348,9 @@ extension AgentCliSteering on AgentCli {
   /// resolution, which writes the marker. A FAILED re-attempt prints the
   /// same warning the accept did (review digest parity) unless the
   /// caller announces the outcome itself.
-  Future<String?> _retrySteeringPersist(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> retrySteeringPersist(
     PendingSteering entry, {
     bool announceFailure = true,
   }) async {
@@ -333,7 +358,7 @@ extension AgentCliSteering on AgentCli {
     if (id != null) return id;
     if (entry.persistError == null) return null;
     try {
-      final session = _session;
+      final session = this.session;
       if (session == null) return null;
       return await session.appendCustomEntry(
         customType: steeringRecordType,
@@ -354,15 +379,17 @@ extension AgentCliSteering on AgentCli {
 
   /// Marks one steering delivery: panel `delivered`, transition notice,
   /// consumed marker referencing the accept-time record id.
-  Future<void> _steeringDelivered(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> steeringDelivered(
     UserMessage message,
     String? recordId,
     DeferredPanel panel,
   ) async {
     panel.state = DeferredPanelState.delivered;
-    io.writeln(_style.dim(deferredPanelTransitionLine(panel)));
+    io.writeln(style.dim(deferredPanelTransitionLine(panel)));
     final id = recordId;
-    final session = _session;
+    final session = this.session;
     if (id == null || session == null) return;
     await _writeSteeringConsumed(session, id);
   }
@@ -395,10 +422,10 @@ extension AgentCliSteering on AgentCli {
   /// Prints exactly what was discarded — a silent drop is
   /// indistinguishable from a lost message.
   void _printDroppedSteering(List<String> texts) {
-    io.writeln(_style.dim('dropped steering message(s) after interrupt:'));
+    io.writeln(style.dim('dropped steering message(s) after interrupt:'));
     for (final text in texts) {
       final elided = text.length <= 80 ? text : '${text.substring(0, 80)}…';
-      io.writeln(_style.dim('  • ${elided.replaceAll('\n', ' ')}'));
+      io.writeln(style.dim('  • ${elided.replaceAll('\n', ' ')}'));
     }
   }
 
@@ -407,17 +434,19 @@ extension AgentCliSteering on AgentCli {
   /// the run was interrupted). Running keeps "typed but never answered"
   /// from happening; dropping prints exactly what was discarded — a silent
   /// drop is indistinguishable from a lost message.
-  Future<void> _settleLeftoverSteering() async {
-    if (_exited || !_agent.hasSteering) return;
-    final drained = _agent.drainSteeringQueue();
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> settleLeftoverSteering() async {
+    if (exited || !agent.hasSteering) return;
+    final drained = agent.drainSteeringQueue();
     final texts = [
       for (final message in drained)
         if (message is UserMessage) _steerMessageText(message),
     ].where((text) => text.trim().isNotEmpty).toList();
     if (texts.isEmpty) return;
     final entries = _reconcileSettledEntries(drained);
-    _pendingSteering.removeWhere(entries.contains);
-    if (!_abortRequested) {
+    pendingSteering.removeWhere(entries.contains);
+    if (!abortRequested) {
       if (isBusy) {
         // A competing submit/mail/scheduled run started before the
         // settle ran: the drained texts have no carrier left — loud
@@ -426,22 +455,22 @@ extension AgentCliSteering on AgentCli {
         return;
       }
       io.writeln(
-        _style.dim(
+        style.dim(
           'steering arrived after the last checkpoint — running '
           '${texts.length} message(s) now',
         ),
       );
       // Start the follow-up run BEFORE any await (review round 1): the
       // per-entry persist retries below yield the event loop, and a run
-      // started in that window would make _startRun's busy guard refuse
+      // started in that window would make startRun's busy guard refuse
       // with the texts already consumed. Drain → start is synchronous;
       // the retries ride the fresh run.
-      _startRun(texts.join('\n'));
+      startRun(texts.join('\n'));
       for (final entry in entries) {
         // Bounded persist re-attempt (issue #2249 AC1): a failed accept
         // append gets exactly one fresh append per delivery attempt.
-        final recordId = await _retrySteeringPersist(entry);
-        unawaited(_steeringDelivered(entry.message, recordId, entry.panel));
+        final recordId = await retrySteeringPersist(entry);
+        unawaited(steeringDelivered(entry.message, recordId, entry.panel));
       }
       return;
     }
@@ -463,7 +492,7 @@ extension AgentCliSteering on AgentCli {
       final text = _steerMessageText(message);
       textSlots[text] = (textSlots[text] ?? 0) + 1;
     }
-    final pool = List<PendingSteering>.of(_pendingSteering);
+    final pool = List<PendingSteering>.of(pendingSteering);
     final entries = <PendingSteering>[];
     for (final message in drainedUserMessages) {
       final index = pool.indexWhere(
@@ -494,13 +523,13 @@ extension AgentCliSteering on AgentCli {
     List<PendingSteering> entries,
     List<String> texts,
   ) async {
-    final session = _session;
+    final session = this.session;
     for (final entry in entries) {
       entry.panel.state = DeferredPanelState.aborted;
-      io.writeln(_style.dim(deferredPanelTransitionLine(entry.panel)));
+      io.writeln(style.dim(deferredPanelTransitionLine(entry.panel)));
       // The drop's own lost-print below announces a failed retry — the
       // helper's warning would double-print the same error.
-      final recordId = await _retrySteeringPersist(
+      final recordId = await retrySteeringPersist(
         entry,
         announceFailure: false,
       );
@@ -538,7 +567,7 @@ extension AgentCliSteering on AgentCli {
     bool budgetOffer = false,
     bool hasImages = true,
   }) {
-    final last = _lastAgentEventAt;
+    final last = lastAgentEventAt;
     final seconds = last == null
         ? 0
         : DateTime.now().difference(last).inSeconds;
@@ -546,7 +575,7 @@ extension AgentCliSteering on AgentCli {
     // gh-1617 AC5: a configured window wider than the floor governs the
     // run — the banner names it and its source so a wide patience never
     // reads as a hang. Unset config appends nothing (byte-for-byte, AC3).
-    final window = _agent.runIdleWindow;
+    final window = agent.runIdleWindow;
     final windowNote = window.raised
         ? ' (${describeRunIdleWindow(window.window, window.source)} — '
               'the run keeps waiting)'
@@ -562,24 +591,24 @@ extension AgentCliSteering on AgentCli {
       window: window.window,
     );
     final ioFailure = stallIsSessionIo(
-      last: SessionIoHealth.lastFailure(_session?.cachedId ?? ''),
+      last: SessionIoHealth.lastFailure(session?.cachedId ?? ''),
       now: DateTime.now(),
       window: threshold,
     );
     if (ioFailure) {
-      final raw = SessionIoHealth.lastFailure(_session?.cachedId ?? '')!.error;
+      final raw = SessionIoHealth.lastFailure(session?.cachedId ?? '')!.error;
       // Issue #2249 AC4: even under a session-IO failure the banner must
       // not claim a save the failing fs refused — the ONE counting feed
       // + clause builder state the queue's real persistence state
       // (landed record ids are real; failed or in-flight appends read
       // NOT saved, with the raw error when one is known).
       final counts = steeringSaveCounts(
-        _pendingSteering.map(
+        pendingSteering.map(
           (entry) =>
               (recordId: entry.recordId, persistError: entry.persistError),
         ),
       );
-      final savedNote = _pendingSteering.isEmpty
+      final savedNote = pendingSteering.isEmpty
           ? ''
           : '${steeringSaveClause(saved: counts.saved, unsaved: counts.unsaved, error: counts.firstError)}; ';
       return '⚠ session IO failing: $raw — $savedNote'
@@ -628,18 +657,20 @@ extension AgentCliSteering on AgentCli {
   /// Pushes the stall state to every consumer (issue #514 AC1): the busy
   /// row gets [FaTuiController.setRunStalled], the transcript gets the
   /// banner once per stall EPISODE (edge — not per watchdog tick).
-  void _setRunStalled(bool stalled) {
-    if (stalled == _runStalledPushed) return;
-    _runStalledPushed = stalled;
-    _tuiController?.setRunStalled(stalled);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void setRunStalled(bool stalled) {
+    if (stalled == runStalledPushed) return;
+    runStalledPushed = stalled;
+    tuiController?.setRunStalled(stalled);
     if (stalled) {
-      final queued = _pendingSteering.length;
+      final queued = pendingSteering.length;
       final line = _stallBannerLine(
         queued: queued,
         budgetOffer: hasOutstandingBudgetOffer,
         // Issue #2119 AC3: the image levers render only when the session
         // context actually carries images — the transcript is the signal.
-        hasImages: messagesContainImages(_agent.state.messages),
+        hasImages: messagesContainImages(agent.state.messages),
       );
       // Issue #2117: the banner obeys the console log dial — the queued
       // variant is warn-level (still visible at the default), the
@@ -647,8 +678,8 @@ extension AgentCliSteering on AgentCli {
       // default, shown from `--log-level info` or `/log info`; headless
       // defaults stay unfiltered). Panel/busy pushes above are unaffected.
       final level = queued > 0 ? LogLevel.warn : LogLevel.info;
-      if (_consolePasses(level, LogCategory.lifecycle)) {
-        io.writeln(queued > 0 ? tuiWarning(line) : _style.dim(line));
+      if (consolePasses(level, LogCategory.lifecycle)) {
+        io.writeln(queued > 0 ? tuiWarning(line) : style.dim(line));
       }
     }
   }
@@ -660,19 +691,21 @@ extension AgentCliSteering on AgentCli {
   /// a late boundary merge still consumes them (delivered-after-stall
   /// is honest recovery), and the persisted record keeps the message
   /// recoverable across restarts.
-  void _checkPendingSteeringHealth() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void checkPendingSteeringHealth() {
     if (!isBusy) {
-      _setRunStalled(false);
+      setRunStalled(false);
       return;
     }
     final wedged = _runLooksWedged();
-    _setRunStalled(wedged);
-    if (_pendingSteering.isEmpty || !wedged) return;
+    setRunStalled(wedged);
+    if (pendingSteering.isEmpty || !wedged) return;
     var flipped = 0;
-    for (final entry in _pendingSteering) {
+    for (final entry in pendingSteering) {
       if (entry.panel.state == DeferredPanelState.pending) {
         entry.panel.state = DeferredPanelState.dead;
-        io.writeln(_style.dim(deferredPanelTransitionLine(entry.panel)));
+        io.writeln(style.dim(deferredPanelTransitionLine(entry.panel)));
         flipped++;
       }
     }
@@ -684,7 +717,7 @@ extension AgentCliSteering on AgentCli {
       // byte-identical, a failed or still-unresolved append reads NOT
       // saved with the raw fs error.
       final counts = steeringSaveCounts(
-        _pendingSteering.map(
+        pendingSteering.map(
           (entry) =>
               (recordId: entry.recordId, persistError: entry.persistError),
         ),
@@ -707,7 +740,7 @@ extension AgentCliSteering on AgentCli {
   /// ride it; a no-steering stall just gets its run back).
   void _restartRun() {
     if (!isBusy) {
-      io.writeln(_style.dim('agent is idle — nothing to restart'));
+      io.writeln(style.dim('agent is idle — nothing to restart'));
       return;
     }
     io.writeln(
@@ -716,10 +749,10 @@ extension AgentCliSteering on AgentCli {
         'into the fresh turn',
       ),
     );
-    // NOT _abortRequested=true: that drops the queued steering (the
+    // NOT abortRequested=true: that drops the queued steering (the
     // settle's loud-drop branch), which would lose exactly the message
     // the user is trying to recover.
-    _agent.abort();
+    agent.abort();
   }
 
   /// Scans a loaded session for persisted-but-unconsumed steering
@@ -737,7 +770,7 @@ extension AgentCliSteering on AgentCli {
       // records are side-leaves and drop out on a restart (exactly the
       // crash-recovery case). The Jsonl repo's raw file scan sees them
       // all; other repo implementations degrade to no recovery.
-      final records = await (_repo as JsonlSessionRepo).readCustomRecordsOfType(
+      final records = await (repo as JsonlSessionRepo).readCustomRecordsOfType(
         await session.getMetadata(),
         {steeringRecordType, steeringConsumedType},
       );
@@ -765,23 +798,25 @@ extension AgentCliSteering on AgentCli {
   ///
   /// The scan is fire-and-forget (off the load critical path), so a
   /// `/resume` session switch can land mid-scan: publishing A's results
-  /// into B's `_recoveredSteering` would deliver A's steering into B's
+  /// into B's `recoveredSteering` would deliver A's steering into B's
   /// run and write A's `steering_consumed` markers into B's file. The
   /// identity check drops stale results; the empty-scan branch clears a
   /// previous session's leftover instead of leaving it reachable.
-  Future<void> _queueRecoveredSteering(Session session) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> queueRecoveredSteering(Session session) async {
     final recovered = await _recoverSessionSteering(session);
-    if (!identical(session, _session)) return; // switched away mid-scan
+    if (!identical(session, session)) return; // switched away mid-scan
     if (recovered.isEmpty) {
-      _recoveredSteering = null;
+      recoveredSteering = null;
       return;
     }
-    _recoveredSteering = [
+    recoveredSteering = [
       for (final item in recovered)
         (
           recordId: item.recordId,
           text: item.text,
-          panel: _hubAddPanel(
+          panel: hubAddPanel(
             kind: DeferredPanelKind.steering,
             from: 'you',
             body: item.text.startsWith(steeringAttributionPrefix)
@@ -798,27 +833,29 @@ extension AgentCliSteering on AgentCli {
   /// The texts are delivered INSIDE the run prompt (attributed); the
   /// records are consumed at wake START, so a crash mid-run cannot
   /// re-deliver them (exactly-once by record id, issue #437 E1).
-  void _wakeOnRecoveredSteering() {
-    final recovered = _recoveredSteering;
-    final session = _session;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void wakeOnRecoveredSteering() {
+    final recovered = recoveredSteering;
+    final session = this.session;
     if (recovered == null ||
         session == null ||
-        _exited ||
+        exited ||
         isBusy ||
-        _steeringWakeRunning ||
-        _sessionLoadsInFlight > 0) {
+        steeringWakeRunning ||
+        sessionLoadsInFlight > 0) {
       return;
     }
-    _recoveredSteering = null;
-    _steeringWakeRunning = true;
+    recoveredSteering = null;
+    steeringWakeRunning = true;
     io.writeln(
-      _style.dim(
+      style.dim(
         '[btw] recovered ${recovered.length} undelivered steering '
         'message(s) from the previous session — running them now',
       ),
     );
     unawaited(_consumeRecoveredSteering(session, recovered));
-    _startRun(
+    startRun(
       '<system-notice>\n'
       '${recovered.length} steering message(s) you were sent in the '
       'previous session were saved but never delivered (the session '
@@ -827,7 +864,7 @@ extension AgentCliSteering on AgentCli {
       '</system-notice>\n'
       '${[for (final item in recovered) item.text].join('\n')}',
     );
-    unawaited(_settled.whenComplete(() => _steeringWakeRunning = false));
+    unawaited(settled.whenComplete(() => steeringWakeRunning = false));
   }
 
   /// Marks recovered records consumed (wake-start) and flips their
@@ -838,7 +875,7 @@ extension AgentCliSteering on AgentCli {
   ) async {
     for (final item in recovered) {
       item.panel.state = DeferredPanelState.delivered;
-      io.writeln(_style.dim(deferredPanelTransitionLine(item.panel)));
+      io.writeln(style.dim(deferredPanelTransitionLine(item.panel)));
       try {
         await session.appendCustomEntry(
           customType: steeringConsumedType,
@@ -850,33 +887,33 @@ extension AgentCliSteering on AgentCli {
     }
   }
 
-  /// Test seam: queues a steer through the same `_steerResolved` path
+  /// Test seam: queues a steer through the same `steerResolved` path
   /// mid-run input takes (panel join + agent steer queue). With the
   /// intake spill guard installed (issue #1760) the returned future must
   /// be awaited before queue-state assertions — the guard's spill write
   /// is async.
   @visibleForTesting
-  Future<void> steerForTest(String text) => _steerResolved(text);
+  Future<void> steerForTest(String text) => steerResolved(text);
 
   /// Test seam: steers with clipboard chips through the same
-  /// `_steerResolved` path a busy composer submit takes (issue #276).
+  /// `steerResolved` path a busy composer submit takes (issue #276).
   @visibleForTesting
   Future<void> steerImagesForTest(
     String text,
     List<TuiImageAttachment> images,
-  ) => _steerResolved(text, images: images);
+  ) => steerResolved(text, images: images);
 
   /// Test seam: the run-settle steering resolution (leftover run or loud
   /// drop) so driver tests can exercise both branches deterministically
   /// instead of racing the real settle window.
   @visibleForTesting
-  Future<void> settleLeftoverSteeringForTest() => _settleLeftoverSteering();
+  Future<void> settleLeftoverSteeringForTest() => settleLeftoverSteering();
 
   /// Test seam: the wedge watchdog (a pending steering panel flips to
   /// `dead` only when the run's heartbeat is stale) so tests don't wait
   /// for the 2s inbox tick (issue #437 E4).
   @visibleForTesting
-  void checkPendingSteeringHealthForTest() => _checkPendingSteeringHealth();
+  void checkPendingSteeringHealthForTest() => checkPendingSteeringHealth();
 
   /// Test seam: the stall banner text for a given shape (issue #2119 AC3
   /// variant coverage — the integration harness cannot put image blocks
@@ -895,10 +932,13 @@ extension AgentCliSteering on AgentCli {
   /// Test seam: the shared stall classifier state (issue #514 AC1) —
   /// `true` iff the watchdog currently pushes the run as stalled.
   @visibleForTesting
-  bool get runStalledForTest => _runStalledPushed;
+  bool get runStalledForTest => runStalledPushed;
 
   /// Test seam: the `/restart` affordance so tests don't route through
-  /// the slash-command parser.
-  @visibleForTesting
+  /// the slash-command parser. Internal: also the production `/restart`
+  /// target (commands.dart) since agent_cli_steering became a facade
+  /// library — the @visibleForTesting would be a permanent
+  /// invalid_use_of_visible_for_testing_member there.
+  @internal
   void restartRunForTest() => _restartRun();
 }

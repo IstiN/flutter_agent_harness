@@ -3,10 +3,26 @@
 /// (existence check, `beforeToolCall` hook, abort checks), executor relay,
 /// result finalization, and the model-visible error-result builders, plus
 /// the private result carriers they share. Split out of `agent_loop.dart`
-/// to keep it under the repo's 2800-line size gate (same library — a
-/// `part of` — so the moved functions see the loop's private core).
-part of 'agent_loop.dart';
+/// to keep it under the repo's 2800-line size gate (a facade library
+/// importing the loop core).
+library;
 
+import 'package:meta/meta.dart';
+import 'dart:async';
+
+import '../cancel_token.dart';
+import '../context.dart';
+import '../exceptions.dart';
+import '../types.dart';
+import 'agent_tool.dart';
+import 'stuck_tool.dart';
+import 'foreground_call_budget.dart';
+import 'agent_loop.dart';
+import 'agent_loop_stuck_supervision.dart';
+import 'agent_loop_foreground_budget.dart';
+
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// Fails all tool calls from an assistant message that was truncated by the
 /// output token limit. Streamed tool-call arguments are finalized with a
 /// best-effort JSON salvage parser, so a truncated message can yield tool
@@ -14,7 +30,7 @@ part of 'agent_loop.dart';
 /// safe to execute; report each as an error so the model can re-issue them.
 ///
 /// Port of pi's `failToolCallsFromTruncatedMessage`.
-Future<_ExecutedToolCallBatch> _failToolCallsFromTruncatedMessage(
+Future<ExecutedToolCallBatch> failToolCallsFromTruncatedMessage(
   List<ToolCall> toolCalls,
   AgentEventSink emit, {
   AgentLoopConfig? config,
@@ -46,15 +62,17 @@ Future<_ExecutedToolCallBatch> _failToolCallsFromTruncatedMessage(
     await _emitToolExecutionEnd(finalized, emit);
     messages.add(await _emitToolResultMessage(finalized, emit));
   }
-  return _ExecutedToolCallBatch(messages, terminate: false);
+  return ExecutedToolCallBatch(messages, terminate: false);
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// Executes the tool calls of one assistant message. Port of pi's
 /// `executeToolCalls`, including the per-tool `executionMode` override: if
 /// any called tool is an [AgentTool] with
 /// [AgentTool.executionMode] == [ToolExecutionMode.sequential], the whole
 /// batch runs sequentially (pi semantics).
-Future<_ExecutedToolCallBatch> _executeToolCalls(
+Future<ExecutedToolCallBatch> executeToolCalls(
   Context context,
   AssistantMessage assistantMessage,
   List<ToolCall> toolCalls,
@@ -107,7 +125,7 @@ Future<_ExecutedToolCallBatch> _executeToolCalls(
         );
 }
 
-Future<_ExecutedToolCallBatch> _executeToolCallsSequential(
+Future<ExecutedToolCallBatch> _executeToolCallsSequential(
   Context context,
   AssistantMessage assistantMessage,
   List<ToolCall> toolCalls,
@@ -167,13 +185,13 @@ Future<_ExecutedToolCallBatch> _executeToolCallsSequential(
     if (cancelToken != null && cancelToken.isCancelled) break;
   }
 
-  return _ExecutedToolCallBatch(
+  return ExecutedToolCallBatch(
     messages,
     terminate: _shouldTerminateToolBatch(finalizedCalls),
   );
 }
 
-Future<_ExecutedToolCallBatch> _executeToolCallsParallel(
+Future<ExecutedToolCallBatch> _executeToolCallsParallel(
   Context context,
   AssistantMessage assistantMessage,
   List<ToolCall> toolCalls,
@@ -242,7 +260,7 @@ Future<_ExecutedToolCallBatch> _executeToolCallsParallel(
     messages.add(await _emitToolResultMessage(finalized, emit));
   }
 
-  return _ExecutedToolCallBatch(
+  return ExecutedToolCallBatch(
     messages,
     terminate: _shouldTerminateToolBatch(finalizedCalls),
   );
@@ -421,9 +439,9 @@ Future<_ExecutedToolCallOutcome> _executePreparedToolCall(
   // Issue #1786: the foreground budget supervises every call the stuck
   // supervisor's exclusion list does not exempt (human-blocking tools,
   // subagents) — it is the unconditional outer bound, on by default.
-  final budgetApplies = _budgetAppliesTo(toolCall.name, stuckTool);
+  final budgetApplies = budgetAppliesTo(toolCall.name, stuckTool);
   final execution = supervised || budgetApplies
-      ? _superviseToolExecution(
+      ? superviseToolExecution(
           toolCall: toolCall,
           run: run,
           runToken: cancelToken,
@@ -665,8 +683,10 @@ Future<ToolResultMessage> _emitToolResultMessage(
   return message;
 }
 
-final class _ExecutedToolCallBatch {
-  const _ExecutedToolCallBatch(this.messages, {required this.terminate});
+/// Internal: shared across the agent_loop facade files.
+@internal
+final class ExecutedToolCallBatch {
+  const ExecutedToolCallBatch(this.messages, {required this.terminate});
 
   final List<ToolResultMessage> messages;
   final bool terminate;

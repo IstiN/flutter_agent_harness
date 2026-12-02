@@ -1,10 +1,28 @@
-part of 'agent_cli.dart';
+/// The settings-hub Images flow of [AgentCli] (issue #395): the image
+/// registry kill switch and the per-request caps. Split out of
+/// `settings_flow.dart` for the repo's 2800-line size gate. A facade
+/// library importing `agent_cli.dart`, so the extension reaches the
+/// class's public/@internal surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../agent/image_registry.dart'
+    show ImageRegistryConfig, imageRegistryConfig;
+import '../env/execution_env.dart';
+
+import 'agent_cli.dart';
+import 'cli_config.dart';
+import 'provider_flow.dart';
 
 extension ImagesFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for the image
   /// registry (issue #395): the kill-switch state (what `registry: false`
   /// means — byte-identical legacy requests) and the per-request caps.
-  String _imagesStatusLabel() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String imagesStatusLabel() {
     final cfg = imageRegistryConfig;
     return '${cfg.enabled ? 'on' : 'off · legacy request shape'} · '
         'cap ${cfg.maxPerRequest} · '
@@ -22,8 +40,8 @@ extension ImagesFlow on AgentCli {
   /// what's live is what's on disk). Loops until cancelled or `done`.
   Future<void> startImagesFlow() async {
     for (;;) {
-      final picked = await _pickOption(_imagesSectionKey, _imagesMenuOptions());
-      if (picked == null || picked == _menuDoneKey) return;
+      final picked = await pickOption(imagesSectionKey, _imagesMenuOptions());
+      if (picked == null || picked == menuDoneKey) return;
       await _applyImagesPick(picked);
     }
   }
@@ -35,7 +53,7 @@ extension ImagesFlow on AgentCli {
     switch (picked) {
       case 'registry':
         await _writeImagesKey(const [
-          _imagesSectionKey,
+          imagesSectionKey,
           'registry',
         ], '${!imageRegistryConfig.enabled}');
       case 'maxPerRequest':
@@ -55,7 +73,7 @@ extension ImagesFlow on AgentCli {
         'Toggle registry (kill switch)',
         cfg.enabled
             ? 'on → off (byte-identical legacy requests)'
-            : _toggleDirectionOn,
+            : toggleDirectionOn,
       ),
       (
         'maxPerRequest',
@@ -68,7 +86,7 @@ extension ImagesFlow on AgentCli {
         '~${(cfg.maxBytesPerRequest / (1024 * 1024)).toStringAsFixed(0)}MB '
             'of base64 per request',
       ),
-      (_menuDoneKey, _menuDoneLabel, ''),
+      (menuDoneKey, menuDoneLabel, ''),
     ];
   }
 
@@ -79,11 +97,11 @@ extension ImagesFlow on AgentCli {
   /// is written (AC4).
   Future<void> _askImagesCap() async {
     final current = imageRegistryConfig.maxPerRequest;
-    final answer = await _askLine("per-request cap (empty keeps '$current'): ");
+    final answer = await askLine("per-request cap (empty keeps '$current'): ");
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
-    await _writeImagesKey(const [_imagesSectionKey, 'maxPerRequest'], value);
+    await _writeImagesKey(const [imagesSectionKey, 'maxPerRequest'], value);
   }
 
   /// The per-request image byte budget prompt (issue #1916): a plain
@@ -91,14 +109,14 @@ extension ImagesFlow on AgentCli {
   Future<void> _askImagesByteCap() async {
     final current = imageRegistryConfig.maxBytesPerRequest;
     final currentMb = (current / (1024 * 1024)).toStringAsFixed(0);
-    final answer = await _askLine(
+    final answer = await askLine(
       "per-request image budget in bytes (empty keeps '$current, ~$currentMb MB'): ",
     );
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
     await _writeImagesKey(const [
-      _imagesSectionKey,
+      imagesSectionKey,
       'maxBytesPerRequest',
     ], value);
   }
@@ -107,11 +125,11 @@ extension ImagesFlow on AgentCli {
   /// validated with the real boot parser first, then reload-after-write
   /// republishes the global the request build consults.
   Future<void> _writeImagesKey(List<String> segments, String value) async {
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('images: no user config on this host — not saved');
       return;
     }
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       segments,
       value,
       projectScope: false,
@@ -124,9 +142,9 @@ extension ImagesFlow on AgentCli {
   /// re-parsed from the saved file, so the next request build applies
   /// exactly what's on disk and a concurrent editor's values survive.
   Future<void> _reloadImageRegistry() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) return;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         final doc = loadYaml(value);
         imageRegistryConfig =

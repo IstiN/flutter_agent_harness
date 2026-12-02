@@ -1,21 +1,37 @@
 /// Shared REPL/TUI prompt helpers used by the provider/key setup flows.
 ///
-/// Kept in a separate `part` so [provider_commands.dart] stays under the
-/// repo's 2800-line file-size gate.
-part of 'agent_cli.dart';
+/// Kept in a separate library so [provider_commands.dart] stays under the
+/// repo's 2800-line file-size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
 
-extension on AgentCli {
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import 'agent_cli.dart';
+import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
+import 'provider_flow.dart';
+import 'tui_prompt.dart';
+import 'tui_repl.dart';
+
+
+/// Internal: shared across the agent_cli facade files.
+extension AgentCliFlowPrompts on AgentCli {
   /// The flow's free-form questions: a TUI text prompt when the controller
   /// is up (masked input for secrets), a plain line prompt otherwise.
-  Future<String?> _askLine(String question, {bool secret = false}) async {
-    final tui = _tuiController;
-    if (_useTui && tui != null) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> askLine(String question, {bool secret = false}) async {
+    final tui = tuiController;
+    if (useTui && tui != null) {
       return _askLineTui(tui, question, secret);
     }
-    return _promptLine(question);
+    return promptLine(question);
   }
 
-  /// The TUI branch of [_askLine].
+  /// The TUI branch of [askLine].
   Future<String?> _askLineTui(
     FaTuiController tui,
     String question,
@@ -26,7 +42,7 @@ extension on AgentCli {
       defaultValue: _extractDefault(question),
       secret: secret,
     );
-    final result = await _openHerdrPrompt(tui, spec);
+    final result = await openHerdrPrompt(tui, spec);
     return result is TextPromptAnswer ? result.value : null;
   }
 
@@ -39,19 +55,21 @@ extension on AgentCli {
   /// Resolves to `null` on cancel (Ctrl-C interrupt or input shutdown),
   /// which the flow maps to "setup cancelled". Answers buffered while no
   /// prompt was pending (piped input) are drained synchronously.
-  Future<String?> _promptLine(String question) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> promptLine(String question) async {
     // Guided flows run sequentially (one command at a time); complete a
     // stray pending prompt defensively as cancelled.
-    final stray = _pendingPromptAnswer;
+    final stray = pendingPromptAnswer;
     if (stray != null && !stray.isCompleted) stray.complete(null);
     // Assign before writing/checking: the input gate routes lines to this
     // completer from here on, so an answer arriving mid-setup can no
     // longer fall between the buffer check and the assignment (deadlock).
     final pending = Completer<String?>();
-    _pendingPromptAnswer = pending;
+    pendingPromptAnswer = pending;
     io.write(question);
-    if (_promptLineBuffer.isNotEmpty) {
-      final buffered = _promptLineBuffer.removeAt(0);
+    if (promptLineBuffer.isNotEmpty) {
+      final buffered = promptLineBuffer.removeAt(0);
       // Piped lines are not echoed by the terminal; keep the transcript
       // readable like the interactively typed answers.
       io.writeln(buffered);
@@ -62,8 +80,8 @@ extension on AgentCli {
     });
     final line = await pending.future;
     await interruptSub.cancel();
-    if (identical(_pendingPromptAnswer, pending)) {
-      _pendingPromptAnswer = null;
+    if (identical(pendingPromptAnswer, pending)) {
+      pendingPromptAnswer = null;
     }
     // The answer replaced the prompt line; keep output tidy.
     if (line != null) io.writeln('');
@@ -71,24 +89,27 @@ extension on AgentCli {
   }
 
   /// The flow's multiple-choice questions: a TUI menu when the controller
-  /// is up (answer arrives via `_tuiPickerSelected` / cancel via
-  /// `_tuiPickerCancelled`), a numbered list plus line prompt otherwise.
-  Future<String?> _pickOption(
+  /// is up (answer arrives via `tuiPickerSelected` / cancel via
+  /// `tuiPickerCancelled`), a numbered list plus line prompt otherwise.
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String?> pickOption(
     String title,
     List<FlowOption> options, {
     String? initialKey,
   }) async {
-    final controller = _tuiController;
-    if (_useTui && controller != null) {
+    final controller = tuiController;
+    if (useTui && controller != null) {
       return _pickOptionTui(controller, title, options, initialKey: initialKey);
     }
-    _printFlowOptions(title, options, initialKey);
+    printFlowOptions(title, options, initialKey);
     return _promptOptionNumber(options);
   }
 
-  /// The line-mode option list of [_pickOption]: the numbered options with
+  /// The line-mode option list of [pickOption]: the numbered options with
   /// descriptions and a `(current)` marker on [initialKey].
-  void _printFlowOptions(
+  @internal
+  void printFlowOptions(
     String title,
     List<FlowOption> options,
     String? initialKey,
@@ -102,11 +123,11 @@ extension on AgentCli {
     }
   }
 
-  /// The line-mode answer loop of [_pickOption]: re-prompts until a valid
+  /// The line-mode answer loop of [pickOption]: re-prompts until a valid
   /// 1-based number arrives; null on cancel.
   Future<String?> _promptOptionNumber(List<FlowOption> options) async {
     for (;;) {
-      final answer = await _promptLine('type a number: ');
+      final answer = await promptLine('type a number: ');
       if (answer == null) return null;
       final number = int.tryParse(answer.trim());
       if (number != null && number >= 1 && number <= options.length) {
@@ -119,7 +140,7 @@ extension on AgentCli {
     }
   }
 
-  /// The TUI variant of [_pickOption]: opens the menu on the controller
+  /// The TUI variant of [pickOption]: opens the menu on the controller
   /// and resolves with the picked key (or null on cancel). A stray pending
   /// picker answer is completed defensively as cancelled.
   Future<String?> _pickOptionTui(
@@ -139,10 +160,10 @@ extension on AgentCli {
   /// Installs a fresh wizard-picker answer completer; a stray pending one is
   /// completed defensively as cancelled.
   Completer<String?> _replaceWizardPickerAnswer() {
-    final stray = _wizardPickerAnswer;
+    final stray = wizardPickerAnswer;
     if (stray?.isCompleted == false) stray!.complete(null);
     final pending = Completer<String?>();
-    _wizardPickerAnswer = pending;
+    wizardPickerAnswer = pending;
     return pending;
   }
 }

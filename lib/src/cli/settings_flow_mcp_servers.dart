@@ -1,14 +1,34 @@
-part of 'agent_cli.dart';
+/// The settings-hub MCP-servers flow of [AgentCli] (issue #396): the
+/// live `mcp:` section editor — status labels, the add/edit/delete
+/// wizard, and the surgical validated write shared with the config-sync
+/// re-sync hook. Split out of `settings_flow.dart` for the repo's
+/// 2800-line size gate. A facade library importing `agent_cli.dart`, so
+/// the extension reaches the class's public/@internal surface with no
+/// other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../env/execution_env.dart';
+import '../exceptions.dart';
+import '../mcp/mcp_client.dart';
+import '../mcp/mcp_config.dart';
+import '../mcp/mcp_manager.dart';
+
+import 'agent_cli.dart';
 
 extension McpServersFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for MCP: the
   /// live per-server connection counts when a manager runs this session,
   /// otherwise an honest inactive/not-configured state.
-  String _mcpStatusLabel() {
-    final manager = _mcp.manager;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String mcpStatusLabel() {
+    final manager = mcp.manager;
     final section = manager?.config ?? config.mcpConfig?.config;
     if (section == null || section.servers.isEmpty) {
-      return manager == null ? _notConfiguredLabel : '0 servers · live';
+      return manager == null ? notConfiguredLabel : '0 servers · live';
     }
     var connected = 0;
     for (final state in manager?.states.values ?? const <McpServerState>[]) {
@@ -34,7 +54,7 @@ extension McpServersFlow on AgentCli {
   /// touched servers reconnect; without one the note defers to the next
   /// boot (AC3). Loops until cancelled or done.
   Future<void> startMcpServersFlow() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) {
       io.writeln('mcp: no user config on this host — not saved');
       return;
@@ -50,13 +70,13 @@ extension McpServersFlow on AgentCli {
   Future<bool> _mcpMenuRound(String path) async {
     final current = await _readMcpSection(path);
     if (current == null) return false;
-    final picked = await _pickOption('mcp servers — $path', [
+    final picked = await pickOption('mcp servers — $path', [
       for (final server in current.servers.values)
         ('server:${server.name}', server.name, _mcpServerDescription(server)),
       ('add', 'Add a server', 'stdio (command) or remote (url)'),
-      (_menuDoneKey, _menuDoneLabel, ''),
+      (menuDoneKey, menuDoneLabel, ''),
     ]);
-    if (picked == null || picked == _menuDoneKey) return false;
+    if (picked == null || picked == menuDoneKey) return false;
     if (picked == 'add') {
       await _mcpAddAction(path);
       return true;
@@ -69,7 +89,7 @@ extension McpServersFlow on AgentCli {
   /// status (connecting/connected/failed) when a manager runs this
   /// session, or the honest inactive marker when it does not.
   String _mcpServerDescription(McpServerConfig server) {
-    final manager = _mcp.manager;
+    final manager = mcp.manager;
     final detail = switch (server) {
       McpStdioServerConfig(:final command, :final args) =>
         'stdio · $command${args.isEmpty ? '' : ' ${args.join(' ')}'}',
@@ -92,10 +112,10 @@ extension McpServersFlow on AgentCli {
     for (;;) {
       final current = await _readMcpSection(path);
       final server = current?.servers[name];
-      final manager = _mcp.manager;
+      final manager = mcp.manager;
       final state = manager?.states[name];
       if (server == null) return;
-      final action = await _pickOption(
+      final action = await pickOption(
         'mcp server $name',
         _mcpServerMenuOptions(name, server, manager, state),
       );
@@ -123,9 +143,9 @@ extension McpServersFlow on AgentCli {
     (
       'edit',
       'Edit',
-      '${server is McpStdioServerConfig ? _mcpKindStdio : _mcpKindRemote} fields',
+      '${server is McpStdioServerConfig ? mcpKindStdio : mcpKindRemote} fields',
     ),
-    (_mcpServerActionDelete, 'Delete', 'remove from the section (confirm)'),
+    (mcpServerActionDelete, 'Delete', 'remove from the section (confirm)'),
     ('back', 'Back', ''),
   ];
 
@@ -172,7 +192,7 @@ extension McpServersFlow on AgentCli {
   /// Reconnect stops just this server's loop and starts a fresh one;
   /// the other servers keep their connections.
   Future<void> _mcpReconnectAction(String name) async {
-    await _mcp.manager!.restartServer(name);
+    await mcp.manager!.restartServer(name);
     io.writeln('mcp: "$name" reconnecting');
   }
 
@@ -202,7 +222,7 @@ extension McpServersFlow on AgentCli {
       server.name,
       expectPresent: false,
       write: (fresh) async {
-        await _writeMcpSection(
+        await writeMcpSection(
           path,
           McpConfig(
             servers: {...fresh.servers, server.name: server},
@@ -217,24 +237,24 @@ extension McpServersFlow on AgentCli {
   /// The add wizard: kind → name → fields. Returns null on cancel, an
   /// empty name, or a body the user aborted (reported).
   Future<McpServerConfig?> _mcpPromptNewServer() async {
-    final kind = await _pickOption('add server — kind', [
+    final kind = await pickOption('add server — kind', [
       (
-        _mcpKindStdio,
-        _mcpKindStdio,
+        mcpKindStdio,
+        mcpKindStdio,
         'spawns a local command (process-capable hosts)',
       ),
       (
-        _mcpKindRemote,
-        _mcpKindRemote,
+        mcpKindRemote,
+        mcpKindRemote,
         'HTTP endpoint (streamable-http or sse)',
       ),
     ]);
     if (kind == null) return null;
-    final name = (await _askLine('server name: '))?.trim() ?? '';
+    final name = (await askLine('server name: '))?.trim() ?? '';
     if (name.isEmpty) return null;
     return _promptMcpServerBody(
       name,
-      kind == _mcpKindStdio
+      kind == mcpKindStdio
           ? const McpStdioServerConfig(name: '', command: '')
           : const McpHttpServerConfig(name: '', url: ''),
     );
@@ -275,7 +295,7 @@ extension McpServersFlow on AgentCli {
       server.name,
       expectPresent: true,
       write: (fresh) async {
-        await _writeMcpSection(
+        await writeMcpSection(
           path,
           McpConfig(
             servers: {...fresh.servers, server.name: next},
@@ -290,14 +310,14 @@ extension McpServersFlow on AgentCli {
   /// The delete branch: confirm, then reload-before-write (E3). Deleting
   /// the last server leaves a valid empty `servers: {}` section.
   Future<void> _mcpDeleteAction(String path, String name) async {
-    final sure = (await _askLine("remove server '$name'? (y/N): "))?.trim();
+    final sure = (await askLine("remove server '$name'? (y/N): "))?.trim();
     if (sure?.toLowerCase() != 'y') return;
     await _mcpWriteFresh(
       path,
       name,
       expectPresent: true,
       write: (fresh) async {
-        await _writeMcpSection(
+        await writeMcpSection(
           path,
           McpConfig(
             servers: {
@@ -360,7 +380,7 @@ extension McpServersFlow on AgentCli {
     final url = await _askMcpRequired('url', current.url);
     if (url == null) return null;
     final transportAnswer =
-        (await _askLine(
+        (await askLine(
           "transport (streamable-http or sse, empty keeps "
           "'${current.transport.label}'): ",
         ))?.trim() ??
@@ -397,8 +417,8 @@ extension McpServersFlow on AgentCli {
   /// an empty answer keeps the seed; on add an empty answer cancels.
   Future<String?> _askMcpRequired(String label, String seed) async {
     final answer = seed.isEmpty
-        ? await _askLine('$label: ')
-        : await _askLine("$label (empty keeps '$seed'): ");
+        ? await askLine('$label: ')
+        : await askLine("$label (empty keeps '$seed'): ");
     final trimmed = answer?.trim() ?? '';
     if (trimmed.isEmpty) return seed.isEmpty ? null : seed;
     return trimmed;
@@ -408,8 +428,8 @@ extension McpServersFlow on AgentCli {
   /// (usually empty = none). Never cancels.
   Future<String> _askMcpOptional(String label, String seed) async =>
       (seed.isEmpty
-          ? await _askLine('$label (empty = none): ')
-          : await _askLine("$label (empty keeps '$seed'): ")) ??
+          ? await askLine('$label (empty = none): ')
+          : await askLine("$label (empty keeps '$seed'): ")) ??
       '';
 
   /// The comma-separated pieces of [answer] (trimmed, empties dropped).
@@ -430,8 +450,8 @@ extension McpServersFlow on AgentCli {
       for (final entry in seed.entries) '${entry.key}=${entry.value}',
     ].join(', ');
     final answer = rendered.isEmpty
-        ? await _askLine('$label (KEY=VALUE comma-separated, empty = none): ')
-        : await _askLine("$label (empty keeps '$rendered', '-' clears): ");
+        ? await askLine('$label (KEY=VALUE comma-separated, empty = none): ')
+        : await askLine("$label (empty keeps '$rendered', '-' clears): ");
     final trimmed = answer?.trim() ?? '';
     if (trimmed.isEmpty) return seed;
     if (trimmed == '-') return const {};
@@ -476,7 +496,7 @@ extension McpServersFlow on AgentCli {
   /// edits from a half-parsed section and never writes over one (AC4).
   Future<McpConfig?> _readMcpSection(String path) async {
     final String source;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         source = value;
       case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -499,7 +519,7 @@ extension McpServersFlow on AgentCli {
   /// Reads [path] for the surgical `mcp:` write: the file's text, `''`
   /// when absent, or null (reason printed) when unreadable.
   Future<String?> _readMcpSourceForWrite(String path) async {
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         return value;
       case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -515,14 +535,16 @@ extension McpServersFlow on AgentCli {
   /// the write (AC4), then the same section diff applied to the live
   /// manager — only touched servers reconnect (AC3). Returns true when
   /// written.
-  Future<bool> _writeMcpSection(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> writeMcpSection(
     String path,
     McpConfig next, {
     required McpConfig before,
   }) async {
     final source = await _readMcpSourceForWrite(path);
     if (source == null) return false;
-    final edited = _replaceTopLevelYamlBlock(source, 'mcp', next.toYaml());
+    final edited = replaceTopLevelYamlBlock(source, 'mcp', next.toYaml());
     // Never persist a file the next boot would reject.
     final doc = loadYaml(edited);
     final node = doc is YamlMap ? doc['mcp'] : null;
@@ -532,7 +554,7 @@ extension McpServersFlow on AgentCli {
       io.writeln('mcp: not saved: $error');
       return false;
     }
-    if (await _env.writeFile(path, edited) is Err) {
+    if (await env.writeFile(path, edited) is Err) {
       io.writeln('mcp: could not write $path');
       return false;
     }
@@ -542,8 +564,8 @@ extension McpServersFlow on AgentCli {
     // is never assigned by the CLI host, so the persist overlay resolves
     // to the boot snapshot's section and without the re-sync a server
     // add/edit/delete was re-rendered over at the next persist).
-    if (path == _userConfigPath()) await _notifyUserConfigFileChanged();
-    final manager = _mcp.manager;
+    if (path == userConfigPath()) await notifyUserConfigFileChanged();
+    final manager = mcp.manager;
     if (manager == null) {
       io.writeln(
         'mcp saved → $path (applies at next boot — no live MCP manager '

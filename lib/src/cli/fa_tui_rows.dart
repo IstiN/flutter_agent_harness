@@ -2,11 +2,23 @@
 // scroll hints + footer hint), the busy/queue block, and the scheduled
 // follow-ups indicator.
 //
-// Lives in a part file to keep fa_tui.dart under the line gate (same
+// Standalone library split out to keep fa_tui.dart under the line gate (same
 // pattern as composer_overlay.dart / fa_tui_mouse.dart); the render state
-// (`_hitRegions`, model fields) is declared on [FaTuiModel] itself —
+// (`hitRegions`, model fields) is declared on [FaTuiModel] itself —
 // extensions cannot add fields.
-part of 'fa_tui.dart';
+
+import 'package:meta/meta.dart';
+
+import 'tui_hit_regions.dart';
+import 'tui_theme.dart';
+import 'model_picker_table.dart' show modelPickerFooterHint;
+import 'tui_repl.dart' show MenuItem, stripAnsi;
+import 'tui_text_width.dart'
+    show tuiFitWidth, tuiPadRight, tuiTextWidth;
+import '../messaging/scheduled_messages.dart' show ScheduledMessageQueue;
+import 'tui_key_hints.dart';
+
+import 'fa_tui.dart';
 
 /// Busy-row fixed cells (issue #365): the row used to reflow on every
 /// power-of-ten second (digit growth) and on the 180 s quiet-threshold
@@ -32,28 +44,32 @@ String _formatBusyElapsed(int seconds) {
   return '${hours}h${minutes.toString().padLeft(2, '0')}m';
 }
 
-extension _TuiRowRenderers on FaTuiModel {
+/// Internal: shared across the fa_tui facade files.
+@internal
+extension TuiRowRenderers on FaTuiModel {
   /// The visible window of menu items, with the scroll-more hint rows when
   /// the list overflows above or below. Every item row registers a
   /// [TuiRegionKind.menuRow] hit-region carrying the item's ORIGINAL
   /// index ([menuSelected] addresses the unwindowed list); a models-family
   /// picker adds the one-line footer hint under the table.
-  int _writeMenuItems(StringBuffer b, int baseRow) {
-    final (start, end) = _menuWindow();
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int writeMenuItems(StringBuffer b, int baseRow) {
+    final (start, end) = menuWindow();
     var row = baseRow;
     var lastGroup = '';
     if (start > 0) {
-      b.writeln(_dim('  ↑ more'));
+      b.writeln(faTuiDim('  ↑ more'));
       row++;
     }
     for (var i = start; i < end; i++) {
       final group = menuItems[i].group;
       if (group.isNotEmpty && group != lastGroup) {
-        b.writeln(_dim('  ── $group ──'));
+        b.writeln(faTuiDim('  ── $group ──'));
         lastGroup = group;
       }
       b.writeln(_menuItemRow(menuItems[i], i == menuSelected));
-      _hitRegions.add(
+      hitRegions.add(
         TuiHitRegion(
           x: 0,
           y: row,
@@ -66,11 +82,11 @@ extension _TuiRowRenderers on FaTuiModel {
       row++;
     }
     if (end < menuItems.length) {
-      b.writeln(_dim('  ↓ more'));
+      b.writeln(faTuiDim('  ↓ more'));
       row++;
     }
-    if (_modelPickerFamilyOpen) {
-      b.writeln(_dim(' $modelPickerFooterHint'));
+    if (modelPickerFamilyOpen) {
+      b.writeln(faTuiDim(' $modelPickerFooterHint'));
       row++;
     }
     return row - baseRow;
@@ -78,7 +94,9 @@ extension _TuiRowRenderers on FaTuiModel {
 
   /// True while the models picker (or its two-step provider page) is open —
   /// the only pickers that carry the footer hint row.
-  bool get _modelPickerFamilyOpen =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  bool get modelPickerFamilyOpen =>
       menuOpen &&
       menuModelMode &&
       (pickerId == 'models' || pickerId == 'modelProvider');
@@ -93,18 +111,18 @@ extension _TuiRowRenderers on FaTuiModel {
     // counting the escape bytes as cells over-measured every fuzzy-matched
     // row ~3× and elided it to a few visible chars (issue #595).
     final plain = stripAnsi(full);
-    final prefix = selected ? '${_accent('▸')} ' : '  ';
+    final prefix = selected ? '${faTuiAccent('▸')} ' : '  ';
     if (tuiTextWidth(plain) <= termWidth - 2) {
       if (selected) {
-        return '$prefix${_rearmSelection(item.label)}${_dim(desc)}';
+        return '$prefix${_rearmSelection(item.label)}${faTuiDim(desc)}';
       }
-      return '$prefix${item.label}${_dim(desc)}';
+      return '$prefix${item.label}${faTuiDim(desc)}';
     }
     // Truncated rows render stripped: fitting the styled string cut
     // mid-escape, leaking SGR into the rest of the line. The fitted text is
     // plain SGR-free, so wrap it in the selection accent first (gh-671) —
     // a long selected label keeps the selection cue too.
-    final fitted = _fitWidth(plain, termWidth - 2);
+    final fitted = fitWidth(plain, termWidth - 2);
     if (selected) return '$prefix${_rearmSelection(fitted)}';
     return '$prefix$fitted';
   }
@@ -135,7 +153,9 @@ extension _TuiRowRenderers on FaTuiModel {
   /// Always paints exactly [height] rows — [height] is the frame plan's
   /// [history] (issue #496: the sticky echo's rows left the budget, so
   /// window + echo + chrome sums to the physical height exactly).
-  int _writeHistoryRows(
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int writeHistoryRows(
     StringBuffer b,
     int height,
     List<String> wrapped,
@@ -154,7 +174,7 @@ extension _TuiRowRenderers on FaTuiModel {
   /// bottom edge (the detached percent rule). ONE computation for both
   /// directions — the two indicators can never drift apart.
   FoldAccount _foldAccount(List<String> wrapped, int offset) {
-    final bottom = _scrollBottom(wrapped);
+    final bottom = scrollBottom(wrapped);
     return (
       offset.clamp(0, wrapped.length),
       (bottom - offset).clamp(0, wrapped.length),
@@ -178,14 +198,16 @@ extension _TuiRowRenderers on FaTuiModel {
   /// shifting its tail slice by one (issue #827 wave-14). A textless rule
   /// is chrome (`────…`) to every grammar that already strips the
   /// separator — and cannot leak counts to shoulder-surfers.
-  int _writeScrollIndicator(StringBuffer b, List<String> wrapped, int offset) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int writeScrollIndicator(StringBuffer b, List<String> wrapped, int offset) {
     final (above, below) = _foldAccount(wrapped, offset);
     if (followTail && above > 0 && offset < wrapped.length) {
       // A window that shows no rows (zero-height history) announces
       // nothing — the budget rule yields the row, never the prompt row.
-      b.writeln(_dim('─' * termWidth));
+      b.writeln(faTuiDim('─' * termWidth));
     } else if (!followTail && below > 0) {
-      final bottom = _scrollBottom(wrapped);
+      final bottom = scrollBottom(wrapped);
       final scrollPercent = bottom == 0
           ? 100
           : ((offset / bottom) * 100).round().clamp(0, 100);
@@ -206,9 +228,9 @@ extension _TuiRowRenderers on FaTuiModel {
       final leftWidth = (termWidth - progressWidth) ~/ 2;
       final rightWidth = termWidth - progressWidth - leftWidth;
       b.writeln(
-        _dim('─' * (leftWidth < 0 ? 0 : leftWidth)) +
-            _accent2Plain('$progressText$counterText') +
-            _dim('─' * (rightWidth < 0 ? 0 : rightWidth)),
+        faTuiDim('─' * (leftWidth < 0 ? 0 : leftWidth)) +
+            faTuiAccent2Plain('$progressText$counterText') +
+            faTuiDim('─' * (rightWidth < 0 ? 0 : rightWidth)),
       );
     } else {
       // The row is always reserved (progressH): skipping the blank row
@@ -235,7 +257,7 @@ extension _TuiRowRenderers on FaTuiModel {
     if (menuOpen && menuModelMode) {
       // An interactive host picker is open: the run is blocked on the
       // user's choice, not working.
-      return _dim(tuiPadRight('waiting for your selection…', termWidth));
+      return faTuiDim(tuiPadRight('waiting for your selection…', termWidth));
     }
     final elapsedSeconds = busyStartedAtMs < 0
         ? 0
@@ -262,10 +284,12 @@ extension _TuiRowRenderers on FaTuiModel {
       elapsedSeconds,
     ).padLeft(_busyElapsedCells);
     final plain = '$labelCell $elapsedCell${suffix.isEmpty ? '' : ' $suffix'}';
-    return _dim(tuiPadRight(tuiFitWidth(plain, termWidth), termWidth));
+    return faTuiDim(tuiPadRight(tuiFitWidth(plain, termWidth), termWidth));
   }
 
-  int _writeBusyAndQueue(StringBuffer b, int baseRow, _FramePlan plan) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int writeBusyAndQueue(StringBuffer b, int baseRow, FramePlan plan) {
     var row = baseRow;
     // Scheduled follow-ups sit ON TOP of the working row (issue #115) and
     // stay visible while idle — a pending reminder is exactly what the user
@@ -276,7 +300,7 @@ extension _TuiRowRenderers on FaTuiModel {
     }
     row = _writeJobBoard(b, row, plan);
     row = _writeWaitingRows(b, row, plan);
-    row = _writeSubagentBoard(b, row, plan);
+    row = writeSubagentBoard(b, row, plan);
     row = _writeBusyRow(b, row);
     row = _writeQueueRows(b, row, plan);
     row = _writeAttachmentChips(b, row, plan);
@@ -287,8 +311,8 @@ extension _TuiRowRenderers on FaTuiModel {
     // with the legacy prompt zone (whose budget still charges the rule),
     // so only a band COMPOSER frame retires it. Classic keeps it
     // byte-identically.
-    if (!(_bandAttached && prompt == null)) {
-      b.writeln(_dim('─' * termWidth));
+    if (!(bandAttached && prompt == null)) {
+      b.writeln(faTuiDim('─' * termWidth));
       row++;
     }
     return row - baseRow;
@@ -298,20 +322,20 @@ extension _TuiRowRenderers on FaTuiModel {
   /// live rows, clipped per frame at the live width (resize-safe). Paints
   /// only the plan's visible rows (issue #496 yield order: the board is
   /// the most dispensable section).
-  int _writeJobBoard(StringBuffer b, int row, _FramePlan plan) {
+  int _writeJobBoard(StringBuffer b, int row, FramePlan plan) {
     for (final line in _visibleBoardLines(plan)) {
-      b.writeln(_dim(_clipToWidth(line)));
+      b.writeln(faTuiDim(clipToWidth(line)));
       row++;
     }
     return row;
   }
 
   /// The board rows one frame paints — exactly [plan.board] of them, the
-  /// count the budget paid for (single-source with `_framePlanFor`). When
+  /// count the budget paid for (single-source with `framePlanFor`). When
   /// the plan clips a non-empty board (issue #479 AC5) the summary line
   /// and the NEWEST live rows keep the region and one explicit
   /// `… +N more` tail row reports the hidden count — never a silent drop.
-  List<String> _visibleBoardLines(_FramePlan plan) {
+  List<String> _visibleBoardLines(FramePlan plan) {
     final lines = jobBoardLines;
     if (plan.board >= lines.length) return lines;
     if (plan.board <= 0) return const [];
@@ -326,9 +350,9 @@ extension _TuiRowRenderers on FaTuiModel {
   /// The visible-waiting row (issue #450): WHAT the agent waits for,
   /// while idle. The busy row owns the screen while working — the waiting
   /// row yields to it (E3) and re-renders on the next waiter change.
-  int _writeWaitingRows(StringBuffer b, int row, _FramePlan plan) {
-    for (final line in _waitingRowLines().take(plan.waiting)) {
-      b.writeln(_dim(_clipToWidth(line)));
+  int _writeWaitingRows(StringBuffer b, int row, FramePlan plan) {
+    for (final line in modelWaitingRowLines().take(plan.waiting)) {
+      b.writeln(faTuiDim(clipToWidth(line)));
       row++;
     }
     return row;
@@ -347,15 +371,15 @@ extension _TuiRowRenderers on FaTuiModel {
   /// the "your typing is not lost" contract (AC2). Under a squeezed frame
   /// (issue #496) the block yields progressively — the hint row first,
   /// then the OLDEST queued rows; the header + newest rows stay.
-  int _writeQueueRows(StringBuffer b, int row, _FramePlan plan) {
+  int _writeQueueRows(StringBuffer b, int row, FramePlan plan) {
     if (!plan.queueHeader) return row;
-    b.writeln(_dim('⏵ queued (${queue.length})'));
+    b.writeln(faTuiDim('⏵ queued (${queue.length})'));
     row++;
     final first = queue.length - plan.queue;
     for (var q = first < 0 ? 0 : first; q < queue.length; q++) {
       final flat = queue[q].text.replaceAll('\n', ' ');
-      b.writeln(_dim(_clipToWidth('${_queueBadge(queue[q].steer)}$flat')));
-      _hitRegions.add(
+      b.writeln(faTuiDim(clipToWidth('${_queueBadge(queue[q].steer)}$flat')));
+      hitRegions.add(
         TuiHitRegion(
           x: 0,
           y: row,
@@ -371,7 +395,7 @@ extension _TuiRowRenderers on FaTuiModel {
       // keyHint grammar (issue #809): chords come from the registry, the
       // theme emitter (tuiDim) owns styling + NO_COLOR.
       b.writeln(
-        _dim(
+        faTuiDim(
           tuiKeyHintRow([
             hintAction('queue.pop', 'edit'),
             hintAction('queue.delete', 'delete'),
@@ -384,14 +408,14 @@ extension _TuiRowRenderers on FaTuiModel {
   }
 
   /// Attachment chips send with the user's next message.
-  int _writeAttachmentChips(StringBuffer b, int row, _FramePlan plan) {
+  int _writeAttachmentChips(StringBuffer b, int row, FramePlan plan) {
     if (plan.chips <= 0) return row;
     for (final attachment in attachments.take(plan.chips)) {
-      b.writeln(_accent2Plain(attachment.chip));
+      b.writeln(faTuiAccent2Plain(attachment.chip));
       row++;
     }
     if (plan.chips > attachments.length) {
-      b.writeln(_dim('chips send with your next message'));
+      b.writeln(faTuiDim('chips send with your next message'));
     }
     return row;
   }
@@ -404,7 +428,9 @@ extension _TuiRowRenderers on FaTuiModel {
   /// (resize-safe). CELL-aware (issue #479 AC6): [tuiFitWidth] measures
   /// grapheme clusters — the old UTF-16 count let a CJK line render past
   /// the width and soft-wrap the chrome out of the row grid.
-  String _clipToWidth(String line) => tuiFitWidth(line, termWidth - 2);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  String clipToWidth(String line) => tuiFitWidth(line, termWidth - 2);
 
   /// The scheduled follow-ups indicator line (one dim row): count + the
   /// nearest ETA, styled after the busy row so it reads as one family.
@@ -416,7 +442,7 @@ extension _TuiRowRenderers on FaTuiModel {
         ? ' · due now'
         : ' · next in '
               '${ScheduledMessageQueue.formatDelay(Duration(milliseconds: scheduledNextDueMs - now))}';
-    return _dim('⏰ $scheduledCount scheduled$eta');
+    return faTuiDim('⏰ $scheduledCount scheduled$eta');
   }
 
   /// The visible-waiting rows (issue #450): headline row
@@ -424,7 +450,9 @@ extension _TuiRowRenderers on FaTuiModel {
   /// glyph resolves through the symbol table, gh-1446 AC8) plus capped
   /// detail rows and the restart-honesty note; empty while busy or with
   /// no waiters. The pure builder `waitingRowLines` holds the logic.
-  List<String> _waitingRowLines() => waitingRowLines(
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  List<String> modelWaitingRowLines() => waitingRowLines(
     busy: busy,
     waitingJobs: waitingJobs,
     waitingTimers: waitingTimers,
@@ -436,7 +464,9 @@ extension _TuiRowRenderers on FaTuiModel {
   /// The visible-waiting push (issue #450): replaces the waiter aggregate;
   /// while a timer countdown is on screen, arms the shared minute-boundary
   /// tick (one chain — [scheduledTickPending] guards it).
-  UiUpdate _handleWaitingStatus(WaitingStatusMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleWaitingStatus(WaitingStatusMsg msg) {
     final next = copyWith(
       waitingJobs: msg.jobs,
       waitingTimers: msg.timers,
@@ -446,7 +476,7 @@ extension _TuiRowRenderers on FaTuiModel {
     if (next.waitingTimers.isNotEmpty && !scheduledTickPending) {
       return (
         next.copyWith(scheduledTickPending: true),
-        _scheduleScheduledTick(),
+        scheduleScheduledTick(),
       );
     }
     return (next, null);
@@ -508,7 +538,7 @@ String _waitingHeadLine(
           : ' · ${timers.length} timers · next wake in $eta',
     );
   }
-  return _dim(head.toString());
+  return faTuiDim(head.toString());
 }
 
 /// Detail rows exist only when a count hides something (>1 of a kind);
@@ -527,17 +557,17 @@ List<String> _waitingDetailLines(
             '${t.preview.replaceAll(RegExp(r'\s+'), ' ').trim()} · due in ${etaOf(t.dueMs)}',
       ),
   ];
-  return [for (final detail in details.take(2)) _dim('  $detail')];
+  return [for (final detail in details.take(2)) faTuiDim('  $detail')];
 }
 
 /// The restart-honesty note: waiters lost to the previous run's exit.
 String _waitingLostLine(int lost) {
   final noun = 'background job${lost == 1 ? '' : 's'}';
   final verb = lost == 1 ? 'was' : 'were';
-  return _dim('$lost $noun from the previous run $verb lost');
+  return faTuiDim('$lost $noun from the previous run $verb lost');
 }
 
 /// The surfaced registry-lock failure (issue #2266 AC2): a manifest
 /// mutation skipped at the queued-wait bound is never silent — the named
 /// text rides the row until the next successful mutation clears it.
-String _waitingNoticeLine(String notice) => _dim('⚠ $notice');
+String _waitingNoticeLine(String notice) => faTuiDim('⚠ $notice');

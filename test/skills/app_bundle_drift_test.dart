@@ -88,18 +88,20 @@ void main() {
     }
   });
 
-  test('AgentService._seedBundledSkills no longer seeds any bundled skill', () {
+  test('AgentService.seedBundledSkills no longer seeds any bundled skill', () {
     // gh-1164 Part A: the last bundled skill (js-apps) moved into the
     // package builtins, so the seeder has nothing left to seed — it only
     // retires the stale seeded copies. Guard the retirement: the source
     // must not grow a bundled-seeding map again (rootBundle.loadString
     // of an assets/skills path), and any skill re-added under
     // flutter_app/assets/skills/ must come back through the drift rules
-    // in the tests above.
+    // in the tests above. (W5-1b promoted the private
+    // `_seedBundledSkills` part member to the top-level
+    // `seedBundledSkills` — the pin follows the sanctioned rename.)
     final source = File(
       'flutter_app/lib/services/agent_service_skills.dart',
     ).readAsStringSync();
-    final decl = source.indexOf('Future<void> _seedBundledSkills');
+    final decl = source.indexOf('Future<void> seedBundledSkills');
     expect(decl, greaterThanOrEqualTo(0), reason: 'seeder missing');
     final bodyEnd = source.indexOf('\n}\n', decl);
     expect(bodyEnd, greaterThan(decl), reason: 'seeder body missing');

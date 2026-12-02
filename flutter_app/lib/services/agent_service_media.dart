@@ -2,32 +2,41 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/media_tools.dart';
+import 'package:fa/services/video_tool.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'agent_service.dart';
+import 'agent_service_connection_guard.dart';
 
 /// Media surface of [AgentService]: the gateway/video-reader accessors
 /// behind the `jsr.fa.media.*` bridges, the ASR transcriber
 /// resolution, and the plain-image send path. The [FaChatService]
 /// attachment overrides and the private gateway fields stay on the
-/// class; notifications route through `_notify()` (`notifyListeners`
+/// class; notifications route through `notify()` (`notifyListeners`
 /// is @protected, callable only inside the class).
 extension AgentServiceMedia on AgentService {
   /// Whether the active provider accepts inline image content: hosted
   /// providers do; the on-device text-only backends (WebLLM,
   /// transformers.js) get file paths only, never [ImageContent].
   bool get inlinesImageAttachments =>
-      !AgentService._isOnDeviceKind(providerKind);
+      !AgentService.isOnDeviceKind(providerKind);
 
   /// Media generation gateway shared by the `generate_image` / `speak` /
   /// `generate_music` / `generate_video` tools and exposed for the
   /// `jsr.fa.media.*` bridge.
   /// `null` for services constructed around a pre-constructed [Agent]
   /// (tests).
-  MediaGateway? get mediaGateway => _mediaGateway;
+  MediaGateway? get mediaGateway => mediaGatewayValue;
 
   /// Video reader behind the `read_video` tool, exposed for the
   /// `jsr.fa.media.readVideo` bridge. `null` for services constructed
   /// around a pre-constructed [Agent] (tests).
-  VideoReader? get videoReader => _videoReader;
+  VideoReader? get videoReader => videoReaderValue;
 
   /// Derives the ASR transcriber for jsr bridges (the media_models.json
   /// `transcription` slot, falling back to the active provider); null when
@@ -35,11 +44,11 @@ extension AgentServiceMedia on AgentService {
   /// then answers with an actionable error. Shared by the app view and the
   /// dynamic-message widgets (issue #102 AC6).
   Future<AsrTranscriber?> resolveAsrTranscriber() async {
-    final gateway = _mediaGateway;
+    final gateway = mediaGatewayValue;
     if (gateway != null) return whisperTranscriberForGateway(gateway);
-    final config = _config;
+    final config = this.config;
     return whisperTranscriberFor(
-      providerKind: _providerKind,
+      providerKind: providerKindValue,
       baseUrl: config?.baseUrl ?? '',
       apiKey: config?.apiKey ?? '',
     );
@@ -51,22 +60,22 @@ extension AgentServiceMedia on AgentService {
     required String mimeType,
     String text = '',
   }) async {
-    _clearError();
-    final rowProblem = _liveConnectionRowProblem();
+    clearError();
+    final rowProblem = liveConnectionRowProblem();
     if (rowProblem != null) {
       error = rowProblem;
-      _notify();
+      notify();
       return;
     }
     final message = UserMessage(
       content: _imageMessageContent(text, bytes, mimeType),
       timestamp: DateTime.now(),
     );
-    if (_agent.state.isStreaming) {
+    if (agent.state.isStreaming) {
       _steerImageMessage(message, text);
       return;
     }
-    _runWithTimeout(() => _agent.promptMessage(message));
+    runWithTimeout(() => agent.promptMessage(message));
   }
 
   /// The message blocks: the optional caption then the image.
@@ -82,8 +91,8 @@ extension AgentServiceMedia on AgentService {
   /// The streaming-time path: steer the running prompt with the image
   /// message and record a placeholder steering label.
   void _steerImageMessage(UserMessage message, String text) {
-    _agent.steer(message);
+    agent.steer(message);
     pendingSteerTexts.add(text.isEmpty ? '[image]' : text);
-    _notify();
+    notify();
   }
 }

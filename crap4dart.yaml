@@ -93,6 +93,13 @@ gates:
   loc:
     enabled: true
     max_lines: 2800
+    # #2546 (W0-2): measure a library + its part files as ONE unit — the
+    # loophole where an aggregate is 13x over the limit while every file
+    # is individually green is what the partless transition
+    # (docs/agents/partless-transition/) exists to close. The 6 known
+    # families are recorded in .crap-baseline.json; entries ONLY DOWN,
+    # a family's entry disappears when its last part directive dies.
+    is_aggregate_parts: true
     exclude:
       - '**.g.dart'
       - '**.freezed.dart'

@@ -2,7 +2,33 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'settings.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa_ui/fa_ui.dart' as faui;
+
+import 'package:fa/services/analytics.dart';
+import 'package:fa/services/chat_text_store.dart';
+import 'package:fa/services/image_preview_store.dart';
+import 'package:fa/services/media_models_store.dart';
+import 'package:fa/services/compaction_engine_loader.dart';
+import 'package:fa/services/providers_queue_loader.dart';
+import 'package:fa/services/provider_registry.dart';
+import 'package:fa/ui/screens/settings_tiles.dart';
+import 'package:fa/services/theme_controller.dart';
+import 'package:fa/services/theme_pack_store.dart';
+import 'package:fa/services/upload.dart';
+import 'package:fa/services/theme_packs.dart';
+import 'package:fa/services/upload_picker_stub.dart'
+    if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
+    if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
+import 'package:fa/ui/screens/media_slot_picker_page.dart';
+import 'package:url_launcher/url_launcher.dart';
+
 
 /// One aligned label for a control inside a grouped settings card.
 class _SettingsControlLabel extends StatelessWidget {
@@ -1170,12 +1196,13 @@ class _QueueEntryTile extends StatelessWidget {
   }
 }
 
+/// Internal: shared across the settings facade files.
 /// The small "tools via prompt" chip shown next to every preset in the
 /// on-device (WebLLM) model picker: tool calling works for all presets
 /// through the harness's prompt-tools wrapper (fenced `tool_call` blocks),
 /// not the engine's native function calling.
-class _ToolsBadge extends StatelessWidget {
-  const _ToolsBadge();
+class ToolsBadge extends StatelessWidget {
+  const ToolsBadge({super.key});
 
   @override
   Widget build(BuildContext context) {

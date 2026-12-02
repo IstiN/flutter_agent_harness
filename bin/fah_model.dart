@@ -1,25 +1,41 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+import 'package:yaml/yaml.dart' as yaml;
+// The ONLY place the core CLI imports the hub client package: downstream
+// forks that want a different or no hub client patch this import and the
+// 'hub' case in `builtInPlugin`.
+import 'package:fa_hub_client/fa_hub_client.dart' show HubPlugin;
+import 'fah_hub_plugin.dart';
+import 'hub_fabric_repository.dart';
+import 'fah_util.dart';
 
 /// The adapter KINDS whose stream path does not read the model-carried
 /// `thinkingLevel` (issue #734 E1 boot note). gh-1426 wired the
 /// openai-completions family (openai-completions/minimax/zai/aiin),
 /// google, and anthropic; dial/copilot/chatgpt-codex keep their own
 /// options and still carry-but-never-send a declared level.
-const _thinkingUnwiredAdapterKinds = {'dial', 'copilot', 'chatgpt-codex'};
+@internal
+const thinkingUnwiredAdapterKinds = {'dial', 'copilot', 'chatgpt-codex'};
 
 /// The capability resolver's loud notes for the booted model (gh-1426):
 /// gate drops (E3), endpoint divergences (E1), catalog-miss warnings (E4)
 /// — a pin the resolver dropped or overrode is never silent at boot.
 /// Roles-chain models carry the same notes on the Model; the /model-edit
-/// status surface renders them there. (Own function so the `_runApp`
+/// status surface renders them there. (Own function so the `runApp`
 /// census stays byte-stable — see crap4dart.yaml's baseline contract.)
-void _printCapabilityBootNotes(Model model, void Function(String) write) {
+@internal
+void printCapabilityBootNotes(Model model, void Function(String) write) {
   for (final note in model.capabilityNotes) {
     write('note: $note');
   }
 }
 
-Model _buildModel(
+/// Internal: shared across the fah facade files.
+@internal
+Model buildModel(
   CliArgs args, {
   List<String>? input,
   String? thinkingLevel,
@@ -42,7 +58,8 @@ Model _buildModel(
 /// the settings-hub DAP / Hub flow reads its snapshot through. When
 /// [fabricDeliversMail] is set the hub-backed messaging repository owns
 /// hub mail delivery and the plugin host registers no separate inbox.
-FahPlugin? _builtInPlugin(
+@internal
+FahPlugin? builtInPlugin(
   String name,
   HubPlugin hubPlugin, {
   required bool fabricDeliversMail,
@@ -74,16 +91,17 @@ List<TtsrRule>? _loadProjectTtsrRules(String cwd) {
     final doc = yaml.loadYaml(file.readAsStringSync());
     return TtsrConfig.rulesFromYaml(doc, sourcePath: '.fah/rules.yaml');
   } on ConfigException catch (error) {
-    _fail('invalid .fah/rules.yaml: ${error.message}');
+    fail('invalid .fah/rules.yaml: ${error.message}');
   } on Object catch (error) {
-    _fail('failed to parse .fah/rules.yaml: $error');
+    fail('failed to parse .fah/rules.yaml: $error');
   }
 }
 
 /// Merges user-level TTSR config (`~/.fah/config.yaml`) with project rules:
 /// project rules register first and win name clashes (the manager dedupes
 /// by name, first wins). Settings come from the user config.
-TtsrConfig? _resolveTtsr(CliConfig saved, String cwd) {
+@internal
+TtsrConfig? resolveTtsr(CliConfig saved, String cwd) {
   final projectRules = _loadProjectTtsrRules(cwd) ?? const <TtsrRule>[];
   final user = saved.ttsr;
   if (projectRules.isEmpty) return user;
@@ -100,6 +118,8 @@ TtsrConfig? _resolveTtsr(CliConfig saved, String cwd) {
 /// `fabric.hub` kill switch not off (issue #304 E6), the returned
 /// [HubFabricRepository] becomes the messaging fabric's hub layer
 /// (issue #27) and the plugin host skips its separate inbox.
+/// Internal: shared across the fah facade files.
+@internal
 Future<
   ({
     List<FahPlugin> plugins,
@@ -108,7 +128,7 @@ Future<
     HubPluginHost? hubHost,
   })
 >
-_resolvePlugins(
+resolvePlugins(
   CliArgs args,
   ExecutionEnv env,
   HubPlugin hubPlugin,
@@ -121,7 +141,7 @@ _resolvePlugins(
   try {
     config = await loadPackagesConfig(env);
   } on ConfigException catch (error) {
-    _fail(error.message);
+    fail(error.message);
   }
   final enabled = resolveEnabledPlugins(args.plugins, config);
   // gh-1825: the hub layer no longer requires DAP_MASTER_SECRET —
@@ -146,7 +166,7 @@ _resolvePlugins(
   final plugins = <FahPlugin>[];
   HubPluginHost? hubHost;
   for (final name in enabled) {
-    final plugin = _builtInPlugin(
+    final plugin = builtInPlugin(
       name,
       hubPlugin,
       fabricDeliversMail: hubFabric != null,
@@ -154,7 +174,7 @@ _resolvePlugins(
       secretRedactor: secretRedactor,
       redactionPipeline: redactionPipeline,
     );
-    if (plugin == null) _fail('unknown plugin: $name');
+    if (plugin == null) fail('unknown plugin: $name');
     if (plugin is HubPluginHost) hubHost = plugin;
     plugins.add(plugin);
   }

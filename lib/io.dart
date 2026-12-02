@@ -5,7 +5,11 @@
 /// that is allowed to touch `dart:io`.
 library;
 
-export 'src/cli/cli_config.dart';
+export 'src/cli/cli_config.dart'
+    // #2546 W1-1: promoted save-merge helpers (@internal, used by the
+    // now-separate config_save_merge.dart library) must not leak into
+    // this barrel's public API.
+    hide atomicConfigWrite, mergeWithOnDisk, serializedConfigWrite;
 export 'src/cli/aiin_connect_server.dart';
 export 'src/cli/chatgpt_oauth_server.dart';
 export 'src/cli/codemie_sso_server.dart';

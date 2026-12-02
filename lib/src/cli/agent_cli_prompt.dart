@@ -1,59 +1,82 @@
-// Prompt composition for the terminal CLI core (part of agent_cli.dart,
-// extracted under the issue #679 line cap): the system-prompt assembly
+// Prompt composition for the terminal CLI core (a facade library importing
+// `agent_cli.dart`; extracted under the issue #679 line cap): the system-prompt assembly
 // from the active mode's base prompt (or the explicit override) plus the
 // project-context and skills sections (pi/kimi-style: appended after the
 // base prompt). Per-instance fields stay on [AgentCli] — extensions
 // cannot add fields.
-part of 'agent_cli.dart';
+library;
+
+import 'dart:async';
+import 'package:meta/meta.dart';
+import '../skills/skills.dart';
+import '../prompts/prompts.g.dart'
+    show
+        cliMessagingSectionPrompt,
+        cliPiModePrompt,
+        finalizeGateContractPrompt,
+        recallHygienePrompt,
+        workingSetPrompt,
+        contextHygienePrompt,
+        pinnedSteeringPrompt;
+import '../prompts/project_context.dart';
+import '../compaction/compaction.dart';
+import 'cli_config.dart';
+import '../memory_config.dart';
+
+import 'agent_cli.dart';
 
 extension AgentCliPromptComposition on AgentCli {
   /// Whether the pi benchmark mode is active for this session (issue
   /// #679): the executable resolves flag > env > config (AC3) and passes
   /// the result via [AgentCliConfig.agentMode].
-  bool get _piActive => config.agentMode == 'pi';
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool get piActive => config.agentMode == 'pi';
 
   /// Rebuilds the agent's system prompt from the active mode (or the
   /// explicit override) plus the project-context and skills sections
   /// (pi/kimi-style: appended after the base prompt).
-  void _applyPromptComposition() {
-    if (_piActive) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void applyPromptComposition() {
+    if (piActive) {
       // pi mode (issue #679): the bare benchmark profile — the generated
       // `mode_pi` template (identity, 4 tool docs, safety rules) plus the
       // project-context section (AGENTS.md — pi loads it, parity). NO
       // skills, memory, messaging, MCP, or ext sections. Late-arriving
       // MCP tool docs are stripped by the pi override in
       // refilterMcpTools, so recomposing here stays bare.
-      _agent.state.systemPrompt = _mcp.composePrompt(
+      agent.state.systemPrompt = mcp.composePrompt(
         _withFinalizeGate(cliPiModePrompt),
-        contextSection: formatProjectContext(_context),
+        contextSection: formatProjectContext(context),
         skillsSection: '',
       );
       return;
     }
-    _agent.state.systemPrompt = _mcp.composePrompt(
+    agent.state.systemPrompt = mcp.composePrompt(
       _withFinalizeGate(
         config.systemPrompt ??
             _withContextIncludes(
-              _withRecallContract(_currentMode.systemPrompt),
+              _withRecallContract(currentMode.systemPrompt),
             ),
       ),
-      contextSection: formatProjectContext(_context),
+      contextSection: formatProjectContext(context),
       skillsSection: formatSkillsForPrompt(
-        _enabledSkills,
-        touchedPaths: _touchedPaths,
-        cwd: _env.cwd,
+        cliEnabledSkills,
+        touchedPaths: touchedPaths,
+        cwd: env.cwd,
         // gh-1440 freshness disclosure: the stamp is the LAST SCAN's
         // wall-clock (not "now"), so an unchanged fingerprint renders a
         // byte-identical section (AC1); genuinely new entries carry the
         // mid-session flag; the knob-off mode swaps the stamp for the
         // staleness footer (AC7).
-        scannedAt: _skillsScannedAt,
-        midSessionNames: _midSessionSkillNames,
+        scannedAt: skillsScannedAt,
+        midSessionNames: midSessionSkillNames,
         liveRediscovery: config.skillsLiveRediscovery,
       ),
-      memorySection: _memorySection,
+      memorySection: memorySection,
       messagingSection: _messagingSection(),
-      extSection: _ext.promptSection,
+      extSection: ext.promptSection,
     );
   }
 
@@ -92,7 +115,7 @@ extension AgentCliPromptComposition on AgentCli {
   /// suite pins that equality; the caller applies this only to the mode
   /// prompt).
   String _withRecallContract(String base) =>
-      _effectiveCompactionEngine() != CompactionEngine.structured
+      effectiveCompactionEngine() != CompactionEngine.structured
       ? base
       : '$base\n\n$recallHygienePrompt';
 
@@ -100,11 +123,11 @@ extension AgentCliPromptComposition on AgentCli {
   /// the fabric + how discovery/addressing work. Empty until the session
   /// (and thus the mailbox prefix) exists.
   String _messagingSection() {
-    final prefix = _subagentManager.mailboxPrefix;
-    if (_subagentManager.messaging == null || prefix.isEmpty) return '';
+    final prefix = subagentManager.mailboxPrefix;
+    if (subagentManager.messaging == null || prefix.isEmpty) return '';
     return cliMessagingSectionPrompt.replaceAll(
       '{{mailbox}}',
-      _subagentManager.mailboxOf(_subagentManager.selfId),
+      subagentManager.mailboxOf(subagentManager.selfId),
     );
   }
 
@@ -112,8 +135,8 @@ extension AgentCliPromptComposition on AgentCli {
   /// the user-level one — the same merge as boot). Re-read on every
   /// memory operation by the controller's configSource; a broken file
   /// keeps the last good config (the controller swallows source errors).
-  MemoryConfig? _liveMemoryConfig() {
-    final project = loadProjectMemoryConfig(_env.cwd);
+  MemoryConfig? liveMemoryConfig() {
+    final project = loadProjectMemoryConfig(env.cwd);
     if (project != null) return project;
     final home = config.homeDir;
     return home == null ? null : loadCliConfig(home).memory;
@@ -121,10 +144,12 @@ extension AgentCliPromptComposition on AgentCli {
 
   /// Re-reads the `<memory>` section from the memory stores and recomposes
   /// the prompt when it changed.
-  Future<void> _refreshMemorySection() async {
-    final section = await _memory.formatPromptSection();
-    if (section == _memorySection) return;
-    _memorySection = section;
-    _applyPromptComposition();
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> refreshMemorySection() async {
+    final section = await memory.formatPromptSection();
+    if (section == memorySection) return;
+    memorySection = section;
+    applyPromptComposition();
   }
 }

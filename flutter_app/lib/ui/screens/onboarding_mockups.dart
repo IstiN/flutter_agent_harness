@@ -1,12 +1,19 @@
-part of 'onboarding_screen.dart';
+import 'package:flutter/material.dart';
+
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/ui/widgets/fa_mark.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa_ui/fa_ui.dart' as faui;
+
+import 'onboarding_screen.dart';
 
 // Mockup widgets for the onboarding pages (chat bubbles, the Focus Timer
 // card, app tiles, the My Apps widgets) — split out to keep
 // onboarding_screen.dart under the repo's 2800-line file limit.
 
 /// The lavender user chat bubble from the reference.
-class _UserBubble extends StatelessWidget {
-  const _UserBubble({required this.wide});
+class UserBubble extends StatelessWidget {
+  const UserBubble({super.key, required this.wide});
   final bool wide;
 
   @override
@@ -26,7 +33,7 @@ class _UserBubble extends StatelessWidget {
                 // Theme-following surface, not the hardcoded lavender:
                 // with the ink token the label reads white-on-white in
                 // dark mode (gh-2131 dark-theme pass).
-                color: _onbCard(context),
+                color: onbCard(context),
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Column(
@@ -37,7 +44,7 @@ class _UserBubble extends StatelessWidget {
                     l10n.onboardingMockupFocusRequest,
                     style: TextStyle(
                       fontSize: 13,
-                      color: _onbInk(context),
+                      color: onbInk(context),
                       height: 1.35,
                     ),
                   ),
@@ -51,14 +58,14 @@ class _UserBubble extends StatelessWidget {
                             : l10n.onboardingMockupTimeMorning,
                         style: TextStyle(
                           fontSize: 10,
-                          color: _onbGrayLight(context),
+                          color: onbGrayLight(context),
                         ),
                       ),
                       const SizedBox(width: 4),
                       Icon(
                         Icons.done_all,
                         size: 12,
-                        color: _onbPrimary(context),
+                        color: onbPrimary(context),
                       ),
                     ],
                   ),
@@ -73,15 +80,15 @@ class _UserBubble extends StatelessWidget {
 }
 
 /// Fa "typing" response: brand avatar + title + typing dots in a light bubble.
-class _TypingBubble extends StatelessWidget {
-  const _TypingBubble();
+class TypingBubble extends StatelessWidget {
+  const TypingBubble({super.key});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: _onbCard(context),
+        color: onbCard(context),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Column(
@@ -98,7 +105,7 @@ class _TypingBubble extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
-                    color: _onbInk(context),
+                    color: onbInk(context),
                   ),
                 ),
               ),
@@ -140,32 +147,32 @@ class _FaAvatar extends StatelessWidget {
 }
 
 /// Chat input mockup: "+ Ask anything…" and a blue send button.
-class _ChatInput extends StatelessWidget {
-  const _ChatInput();
+class ChatInput extends StatelessWidget {
+  const ChatInput({super.key});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: _onbCard(context),
+        color: onbCard(context),
         borderRadius: BorderRadius.circular(24),
       ),
       child: Row(
         children: [
-          Icon(Icons.add, size: 18, color: _onbGrayLight(context)),
+          Icon(Icons.add, size: 18, color: onbGrayLight(context)),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               context.l10n.onboardingMockupAskAnything,
-              style: TextStyle(fontSize: 12.5, color: _onbGrayLight(context)),
+              style: TextStyle(fontSize: 12.5, color: onbGrayLight(context)),
             ),
           ),
           Container(
             width: 30,
             height: 30,
             decoration: BoxDecoration(
-              color: _onbPrimary(context),
+              color: onbPrimary(context),
               shape: BoxShape.circle,
             ),
             child: const Icon(
@@ -181,8 +188,8 @@ class _ChatInput extends StatelessWidget {
 }
 
 /// The dark Focus Timer card.
-class _FocusCard extends StatelessWidget {
-  const _FocusCard();
+class FocusCard extends StatelessWidget {
+  const FocusCard({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -190,7 +197,7 @@ class _FocusCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: _kNavy,
+        color: kNavy,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Column(
@@ -322,7 +329,8 @@ class _FocusRing extends StatelessWidget {
 // App tiles (iOS-style icons)
 // ---------------------------------------------------------------------------
 
-enum _AppKind {
+/// Internal: shared across the onboarding facade files.
+enum AppKind {
   calendar,
   notes,
   utilities,
@@ -336,16 +344,18 @@ enum _AppKind {
   createWithFa,
 }
 
-class _AppTile extends StatelessWidget {
-  const _AppTile(
+/// Internal: shared across the onboarding facade files.
+class AppTile extends StatelessWidget {
+  const AppTile(
     this.kind,
     this.label, {
+    super.key,
     this.badge,
     this.size = 48,
     this.mutedBadge = false,
   });
 
-  final _AppKind kind;
+  final AppKind kind;
   final String label;
   final String? badge;
   final double size;
@@ -365,7 +375,7 @@ class _AppTile extends StatelessWidget {
           decoration: BoxDecoration(
             color: _tileBg,
             borderRadius: BorderRadius.circular(size * 0.28),
-            boxShadow: _kCardShadow,
+            boxShadow: kCardShadow,
           ),
           child: Center(child: _glyph(size / 48)),
         ),
@@ -378,7 +388,7 @@ class _AppTile extends StatelessWidget {
                     width: 16,
                     height: 16,
                     decoration: BoxDecoration(
-                      color: _onbPrimary(context),
+                      color: onbPrimary(context),
                       shape: BoxShape.circle,
                     ),
                     child: const Center(
@@ -400,7 +410,7 @@ class _AppTile extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: mutedBadge
                           ? const Color(0xFF9AA0B4)
-                          : _onbPrimary(context),
+                          : onbPrimary(context),
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
@@ -428,7 +438,7 @@ class _AppTile extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 9.5,
-              color: _onbGray(context),
+              color: onbGray(context),
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -438,30 +448,30 @@ class _AppTile extends StatelessWidget {
   }
 
   Color get _tileBg => switch (kind) {
-    _AppKind.files => const Color(0xFF2F7CF6),
-    _AppKind.calculator => const Color(0xFF1B1D2A),
-    _AppKind.focusTimer => _kNavy,
-    _AppKind.settings => const Color(0xFFEEF0F5),
-    _AppKind.addApp || _AppKind.createWithFa => const Color(0xFFF3F4F8),
-    _AppKind.habitGarden => const Color(0xFFE8F9F1),
+    AppKind.files => const Color(0xFF2F7CF6),
+    AppKind.calculator => const Color(0xFF1B1D2A),
+    AppKind.focusTimer => kNavy,
+    AppKind.settings => const Color(0xFFEEF0F5),
+    AppKind.addApp || AppKind.createWithFa => const Color(0xFFF3F4F8),
+    AppKind.habitGarden => const Color(0xFFE8F9F1),
     _ => Colors.white,
   };
 
   /// Per-kind mock glyphs (gh-1848 tier-4 split): a static route table —
   /// the #558 route-dispatch pattern, so the switch arms' loop/ternary
   /// complexity moves into small named builders.
-  static final Map<_AppKind, Widget Function(double)> _glyphBuilders = {
-    _AppKind.calendar: _calendarGlyph,
-    _AppKind.notes: _notesGlyph,
-    _AppKind.utilities: _utilitiesGlyph,
-    _AppKind.files: _filesGlyph,
-    _AppKind.calculator: _calculatorGlyph,
-    _AppKind.maps: _mapsGlyph,
-    _AppKind.focusTimer: _focusTimerGlyph,
-    _AppKind.settings: _settingsGlyph,
-    _AppKind.addApp: _addAppGlyph,
-    _AppKind.createWithFa: _addAppGlyph,
-    _AppKind.habitGarden: _habitGardenGlyph,
+  static final Map<AppKind, Widget Function(double)> _glyphBuilders = {
+    AppKind.calendar: _calendarGlyph,
+    AppKind.notes: _notesGlyph,
+    AppKind.utilities: _utilitiesGlyph,
+    AppKind.files: _filesGlyph,
+    AppKind.calculator: _calculatorGlyph,
+    AppKind.maps: _mapsGlyph,
+    AppKind.focusTimer: _focusTimerGlyph,
+    AppKind.settings: _settingsGlyph,
+    AppKind.addApp: _addAppGlyph,
+    AppKind.createWithFa: _addAppGlyph,
+    AppKind.habitGarden: _habitGardenGlyph,
   };
 
   Widget _glyph(double s) => _glyphBuilders[kind]!(s);
@@ -583,13 +593,14 @@ class _AppTile extends StatelessWidget {
       Icon(Icons.eco, size: 22 * s, color: const Color(0xFF10B981));
 }
 
-class _FlowCard extends StatelessWidget {
-  const _FlowCard();
+/// Internal: shared across the onboarding facade files.
+class FlowCard extends StatelessWidget {
+  const FlowCard({super.key});
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return _card(
+    return card(
       context,
       padding: const EdgeInsets.all(14),
       child: Row(
@@ -601,7 +612,7 @@ class _FlowCard extends StatelessWidget {
               color: Color(0xFFE3F7EE),
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.check, size: 18, color: _kGreen),
+            child: const Icon(Icons.check, size: 18, color: kGreen),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -613,7 +624,7 @@ class _FlowCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
-                    color: _onbInk(context),
+                    color: onbInk(context),
                     height: 1.3,
                   ),
                 ),
@@ -623,7 +634,7 @@ class _FlowCard extends StatelessWidget {
                     Icon(
                       Icons.timer_outlined,
                       size: 13,
-                      color: _onbGray(context),
+                      color: onbGray(context),
                     ),
                     const SizedBox(width: 5),
                     Flexible(
@@ -635,14 +646,14 @@ class _FlowCard extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: _onbInk(context),
+                                color: onbInk(context),
                               ),
                             ),
                             TextSpan(
                               text: '  ·  ${l10n.onboardingNoAccessNeeded}',
                               style: TextStyle(
                                 fontSize: 11,
-                                color: _kGreen,
+                                color: kGreen,
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -663,8 +674,8 @@ class _FlowCard extends StatelessWidget {
 }
 
 /// Desktop page-3 flow: request pill → arrow → app pill (like the reference).
-class _FlowDiagram extends StatelessWidget {
-  const _FlowDiagram();
+class FlowDiagram extends StatelessWidget {
+  const FlowDiagram({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -672,12 +683,12 @@ class _FlowDiagram extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: _card(
+          child: card(
             context,
             padding: const EdgeInsets.all(12),
             child: Row(
               children: [
-                Icon(Icons.auto_awesome, size: 16, color: _onbPrimary(context)),
+                Icon(Icons.auto_awesome, size: 16, color: onbPrimary(context)),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -685,7 +696,7 @@ class _FlowDiagram extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
-                      color: _onbInk(context),
+                      color: onbInk(context),
                       height: 1.3,
                     ),
                   ),
@@ -699,11 +710,11 @@ class _FlowDiagram extends StatelessWidget {
           child: Icon(
             Icons.arrow_forward,
             size: 18,
-            color: _onbGrayLight(context),
+            color: onbGrayLight(context),
           ),
         ),
         Expanded(
-          child: _card(
+          child: card(
             context,
             padding: const EdgeInsets.all(12),
             child: Row(
@@ -711,7 +722,7 @@ class _FlowDiagram extends StatelessWidget {
                 Icon(
                   Icons.timer_outlined,
                   size: 16,
-                  color: _onbPrimary(context),
+                  color: onbPrimary(context),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -723,21 +734,21 @@ class _FlowDiagram extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: _onbInk(context),
+                          color: onbInk(context),
                         ),
                       ),
                       Text(
                         l10n.onboardingNoAccessNeededCaption,
                         style: TextStyle(
                           fontSize: 10,
-                          color: _kGreen,
+                          color: kGreen,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
                   ),
                 ),
-                Icon(Icons.check_circle, size: 16, color: _kGreen),
+                Icon(Icons.check_circle, size: 16, color: kGreen),
               ],
             ),
           ),
@@ -747,8 +758,10 @@ class _FlowDiagram extends StatelessWidget {
   }
 }
 
-class _PermCard extends StatelessWidget {
-  const _PermCard({
+/// Internal: shared across the onboarding facade files.
+class PermCard extends StatelessWidget {
+  const PermCard({
+    super.key,
     required this.icon,
     required this.tint,
     required this.tintBg,
@@ -779,7 +792,7 @@ class _PermCard extends StatelessWidget {
     final askPill = Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: _onbSelBg(context),
+        color: onbSelBg(context),
         borderRadius: BorderRadius.circular(5),
       ),
       child: Text(
@@ -787,7 +800,7 @@ class _PermCard extends StatelessWidget {
         style: TextStyle(
           fontSize: 9.5,
           fontWeight: FontWeight.w600,
-          color: _onbPrimary(context),
+          color: onbPrimary(context),
         ),
       ),
     );
@@ -795,7 +808,7 @@ class _PermCard extends StatelessWidget {
       width: 62,
       height: 32,
       decoration: BoxDecoration(
-        color: _onbSelBg(context),
+        color: onbSelBg(context),
         borderRadius: BorderRadius.circular(8),
       ),
       child: Center(
@@ -804,7 +817,7 @@ class _PermCard extends StatelessWidget {
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w600,
-            color: _onbPrimary(context),
+            color: onbPrimary(context),
           ),
         ),
       ),
@@ -824,14 +837,14 @@ class _PermCard extends StatelessWidget {
           style: TextStyle(
             fontSize: 11.5,
             fontWeight: FontWeight.w500,
-            color: _onbGray(context),
+            color: onbGray(context),
           ),
         ),
       ),
     );
 
     if (vertical) {
-      return _card(
+      return card(
         context,
         padding: const EdgeInsets.all(14),
         child: Column(
@@ -845,7 +858,7 @@ class _PermCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: _onbInk(context),
+                color: onbInk(context),
               ),
             ),
             const SizedBox(height: 4),
@@ -853,7 +866,7 @@ class _PermCard extends StatelessWidget {
               desc,
               style: TextStyle(
                 fontSize: 11,
-                color: _onbGray(context),
+                color: onbGray(context),
                 height: 1.35,
               ),
             ),
@@ -871,7 +884,7 @@ class _PermCard extends StatelessWidget {
         ),
       );
     }
-    return _card(
+    return card(
       context,
       padding: const EdgeInsets.all(12),
       child: Row(
@@ -888,7 +901,7 @@ class _PermCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w700,
-                    color: _onbInk(context),
+                    color: onbInk(context),
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -896,7 +909,7 @@ class _PermCard extends StatelessWidget {
                   desc,
                   style: TextStyle(
                     fontSize: 11.5,
-                    color: _onbGray(context),
+                    color: onbGray(context),
                     height: 1.35,
                   ),
                 ),
@@ -914,8 +927,8 @@ class _PermCard extends StatelessWidget {
 }
 
 /// Right "What you'll get" panel (desktop page 3).
-class _WhatYouGet extends StatelessWidget {
-  const _WhatYouGet();
+class WhatYouGet extends StatelessWidget {
+  const WhatYouGet({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -929,11 +942,11 @@ class _WhatYouGet extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: _onbGray(context),
+            color: onbGray(context),
           ),
         ),
         const SizedBox(height: 10),
-        _card(
+        card(
           context,
           padding: const EdgeInsets.all(16),
           child: Row(
@@ -946,13 +959,13 @@ class _WhatYouGet extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 26,
                       fontWeight: FontWeight.w800,
-                      color: _onbInk(context),
+                      color: onbInk(context),
                       letterSpacing: -0.5,
                     ),
                   ),
                   Text(
                     l10n.onboardingFocus,
-                    style: TextStyle(fontSize: 11, color: _onbGray(context)),
+                    style: TextStyle(fontSize: 11, color: onbGray(context)),
                   ),
                 ],
               ),
@@ -961,7 +974,7 @@ class _WhatYouGet extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: _onbPrimary(context),
+                  color: onbPrimary(context),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
@@ -979,7 +992,7 @@ class _WhatYouGet extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: FontWeight.w600,
-            color: _onbGray(context),
+            color: onbGray(context),
           ),
         ),
         const SizedBox(height: 10),
@@ -987,15 +1000,15 @@ class _WhatYouGet extends StatelessWidget {
           spacing: 8,
           runSpacing: 8,
           children: [
-            _mini(_AppKind.calendar), _mini(_AppKind.files),
-            _mini(_AppKind.notes), _mini(_AppKind.maps),
-            _mini(_AppKind.calculator), _mini(_AppKind.focusTimer),
+            _mini(AppKind.calendar), _mini(AppKind.files),
+            _mini(AppKind.notes), _mini(AppKind.maps),
+            _mini(AppKind.calculator), _mini(AppKind.focusTimer),
             // Weather chip.
             Container(
               width: 56,
               height: 32,
               decoration: BoxDecoration(
-                gradient: _onbAccentGradient(context),
+                gradient: onbAccentGradient(context),
                 borderRadius: BorderRadius.circular(9),
               ),
               child: const Center(
@@ -1015,26 +1028,26 @@ class _WhatYouGet extends StatelessWidget {
     );
   }
 
-  Widget _mini(_AppKind kind) {
+  Widget _mini(AppKind kind) {
     return SizedBox(
       width: 32,
       height: 32,
       child: FittedBox(
         fit: BoxFit.scaleDown,
-        child: _AppTile(kind, '', size: 32),
+        child: AppTile(kind, '', size: 32),
       ),
     );
   }
 }
 
 /// Bottom "My Apps" mini panel (mobile page 3).
-class _MyAppsMini extends StatelessWidget {
-  const _MyAppsMini();
+class MyAppsMini extends StatelessWidget {
+  const MyAppsMini({super.key});
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return _card(
+    return card(
       context,
       padding: const EdgeInsets.all(12),
       child: Row(
@@ -1045,7 +1058,7 @@ class _MyAppsMini extends StatelessWidget {
             height: 104,
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: _kNavy,
+              color: kNavy,
               borderRadius: BorderRadius.circular(14),
             ),
             child: Column(
@@ -1078,17 +1091,17 @@ class _MyAppsMini extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: _onbInk(context),
+                        color: onbInk(context),
                       ),
                     ),
                     const Spacer(),
-                    Icon(Icons.tune, size: 11, color: _onbGrayLight(context)),
+                    Icon(Icons.tune, size: 11, color: onbGrayLight(context)),
                     const SizedBox(width: 3),
                     Text(
                       l10n.onboardingMockupCustomize,
                       style: TextStyle(
                         fontSize: 9,
-                        color: _onbGrayLight(context),
+                        color: onbGrayLight(context),
                       ),
                     ),
                   ],
@@ -1099,19 +1112,19 @@ class _MyAppsMini extends StatelessWidget {
                   runSpacing: 6,
                   children: [
                     for (final k in const [
-                      _AppKind.calendar,
-                      _AppKind.files,
-                      _AppKind.notes,
-                      _AppKind.maps,
-                      _AppKind.calculator,
-                      _AppKind.settings,
-                      _AppKind.utilities,
-                      _AppKind.addApp,
+                      AppKind.calendar,
+                      AppKind.files,
+                      AppKind.notes,
+                      AppKind.maps,
+                      AppKind.calculator,
+                      AppKind.settings,
+                      AppKind.utilities,
+                      AppKind.addApp,
                     ])
                       SizedBox(
                         width: 24,
                         height: 24,
-                        child: FittedBox(child: _AppTile(k, '', size: 24)),
+                        child: FittedBox(child: AppTile(k, '', size: 24)),
                       ),
                   ],
                 ),
@@ -1124,8 +1137,9 @@ class _MyAppsMini extends StatelessWidget {
   }
 }
 
-class _CreatedColumn extends StatelessWidget {
-  const _CreatedColumn();
+/// Internal: shared across the onboarding facade files.
+class CreatedColumn extends StatelessWidget {
+  const CreatedColumn({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -1161,7 +1175,7 @@ class _TimelineCard extends StatelessWidget {
         l10n.onboardingTimelineFaDeliveredDesc,
       ),
     ];
-    return _card(
+    return card(
       context,
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1179,13 +1193,13 @@ class _TimelineCard extends StatelessWidget {
                     // Recessed theme surface (gh-2131 dark-theme pass).
                     color: i == 1
                         ? faui.FaDesignTokens.of(context).surface2
-                        : _onbSelBg(context),
+                        : onbSelBg(context),
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
                     entries[i].$1,
                     size: 16,
-                    color: i == 1 ? _onbGray(context) : _onbPrimary(context),
+                    color: i == 1 ? onbGray(context) : onbPrimary(context),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1198,7 +1212,7 @@ class _TimelineCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
-                          color: _onbInk(context),
+                          color: onbInk(context),
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -1206,7 +1220,7 @@ class _TimelineCard extends StatelessWidget {
                         entries[i].$3,
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: _onbGray(context),
+                          color: onbGray(context),
                           height: 1.35,
                         ),
                       ),
@@ -1216,7 +1230,7 @@ class _TimelineCard extends StatelessWidget {
                 const SizedBox(width: 8),
                 Text(
                   l10n.onboardingMockupJustNow,
-                  style: TextStyle(fontSize: 10, color: _onbGrayLight(context)),
+                  style: TextStyle(fontSize: 10, color: onbGrayLight(context)),
                 ),
               ],
             ),
@@ -1227,13 +1241,14 @@ class _TimelineCard extends StatelessWidget {
   }
 }
 
-class _CreatedCard extends StatelessWidget {
-  const _CreatedCard();
+/// Internal: shared across the onboarding facade files.
+class CreatedCard extends StatelessWidget {
+  const CreatedCard({super.key});
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return _card(
+    return card(
       context,
       padding: const EdgeInsets.all(12),
       child: Column(
@@ -1245,13 +1260,13 @@ class _CreatedCard extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: _onbSelBg(context),
+                  color: onbSelBg(context),
                   borderRadius: BorderRadius.circular(11),
                 ),
                 child: Icon(
                   Icons.event_available,
                   size: 20,
-                  color: _onbPrimary(context),
+                  color: onbPrimary(context),
                 ),
               ),
               const SizedBox(width: 12),
@@ -1264,20 +1279,20 @@ class _CreatedCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 14.5,
                         fontWeight: FontWeight.w700,
-                        color: _onbInk(context),
+                        color: onbInk(context),
                       ),
                     ),
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        Icon(Icons.circle, size: 6, color: _kGreen),
+                        Icon(Icons.circle, size: 6, color: kGreen),
                         SizedBox(width: 5),
                         Text(
                           l10n.onboardingCompleted,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: _kGreen,
+                            color: kGreen,
                           ),
                         ),
                       ],
@@ -1304,7 +1319,7 @@ class _CreatedCard extends StatelessWidget {
                     l10n.onboardingMockupFocusRequest,
                     style: TextStyle(
                       fontSize: 12,
-                      color: _onbInk(context),
+                      color: onbInk(context),
                       height: 1.35,
                     ),
                   ),
@@ -1315,9 +1330,9 @@ class _CreatedCard extends StatelessWidget {
                   height: 22,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: _kGreen, width: 1.5),
+                    border: Border.all(color: kGreen, width: 1.5),
                   ),
-                  child: const Icon(Icons.check, size: 12, color: _kGreen),
+                  child: const Icon(Icons.check, size: 12, color: kGreen),
                 ),
               ],
             ),
@@ -1328,19 +1343,19 @@ class _CreatedCard extends StatelessWidget {
             height: 40,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: _onbPrimary(context), width: 1.2),
+              border: Border.all(color: onbPrimary(context), width: 1.2),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.open_in_new, size: 14, color: _onbPrimary(context)),
+                Icon(Icons.open_in_new, size: 14, color: onbPrimary(context)),
                 SizedBox(width: 6),
                 Text(
                   l10n.onboardingOpenFocusTimer,
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
-                    color: _onbPrimary(context),
+                    color: onbPrimary(context),
                   ),
                 ),
               ],
@@ -1362,7 +1377,7 @@ class _NavyAppCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: _kNavy,
+        color: kNavy,
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
@@ -1418,8 +1433,9 @@ class _NavyAppCard extends StatelessWidget {
   }
 }
 
-class _MyAppsPanel extends StatelessWidget {
-  const _MyAppsPanel({this.compact = false});
+/// Internal: shared across the onboarding facade files.
+class MyAppsPanel extends StatelessWidget {
+  const MyAppsPanel({super.key, this.compact = false});
 
   final bool compact;
 
@@ -1427,7 +1443,7 @@ class _MyAppsPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final tileSize = compact ? 44.0 : 48.0;
-    return _card(
+    return card(
       context,
       padding: EdgeInsets.all(compact ? 12 : 16),
       child: Column(
@@ -1441,17 +1457,17 @@ class _MyAppsPanel extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 14,
                   fontWeight: FontWeight.w700,
-                  color: _onbInk(context),
+                  color: onbInk(context),
                 ),
               ),
               const Spacer(),
-              Icon(Icons.tune, size: 14, color: _onbGrayLight(context)),
+              Icon(Icons.tune, size: 14, color: onbGrayLight(context)),
               const SizedBox(width: 4),
               Text(
                 l10n.onboardingMockupCustomize,
                 style: TextStyle(
                   fontSize: 11,
-                  color: _onbGray(context),
+                  color: onbGray(context),
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -1474,47 +1490,47 @@ class _MyAppsPanel extends StatelessWidget {
             spacing: 4,
             runSpacing: compact ? 8 : 12,
             children: [
-              _AppTile(
-                _AppKind.calendar,
+              AppTile(
+                AppKind.calendar,
                 l10n.onboardingPermissionCalendar,
                 size: tileSize,
               ),
-              _AppTile(_AppKind.files, l10n.filesPanelTitle, size: tileSize),
-              _AppTile(
-                _AppKind.notes,
+              AppTile(AppKind.files, l10n.filesPanelTitle, size: tileSize),
+              AppTile(
+                AppKind.notes,
                 l10n.onboardingMockupNotes,
                 size: tileSize,
               ),
-              _AppTile(
-                _AppKind.maps,
+              AppTile(
+                AppKind.maps,
                 l10n.onboardingMockupMaps,
                 size: tileSize,
               ),
-              _AppTile(
-                _AppKind.utilities,
+              AppTile(
+                AppKind.utilities,
                 l10n.onboardingMockupUtilities,
                 size: tileSize,
               ),
-              _AppTile(
-                _AppKind.calculator,
+              AppTile(
+                AppKind.calculator,
                 l10n.onboardingMockupCalculator,
                 size: tileSize,
               ),
-              _AppTile(_AppKind.settings, l10n.settingsTitle, size: tileSize),
-              _AppTile(
-                _AppKind.focusTimer,
+              AppTile(AppKind.settings, l10n.settingsTitle, size: tileSize),
+              AppTile(
+                AppKind.focusTimer,
                 l10n.onboardingMockupFocusTimer,
                 size: tileSize,
               ),
-              _AppTile(
-                _AppKind.habitGarden,
+              AppTile(
+                AppKind.habitGarden,
                 l10n.onboardingMockupHabitGarden,
                 badge: l10n.onboardingMockupBadgeDemo,
                 mutedBadge: true,
                 size: tileSize,
               ),
-              _AppTile(
-                _AppKind.createWithFa,
+              AppTile(
+                AppKind.createWithFa,
                 l10n.onboardingMockupCreateWithFa(
                   ProductConfigScope.of(context).displayName,
                 ),
@@ -1537,7 +1553,7 @@ class _FocusWidget extends StatelessWidget {
       height: 120,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: _kNavy,
+        color: kNavy,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -1576,7 +1592,7 @@ class _WeatherWidget extends StatelessWidget {
       height: 120,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        gradient: _onbAccentGradient(context),
+        gradient: onbAccentGradient(context),
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -1641,9 +1657,9 @@ class _UpcomingWidget extends StatelessWidget {
       height: 120,
       padding: const EdgeInsets.all(9),
       decoration: BoxDecoration(
-        color: _onbCard(context),
+        color: onbCard(context),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: _onbBorder(context)),
+        border: Border.all(color: onbBorder(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1653,7 +1669,7 @@ class _UpcomingWidget extends StatelessWidget {
             style: TextStyle(
               fontSize: 9,
               fontWeight: FontWeight.w700,
-              color: _onbGray(context),
+              color: onbGray(context),
             ),
           ),
           const SizedBox(height: 6),
@@ -1679,7 +1695,7 @@ class _UpcomingWidget extends StatelessWidget {
                           style: TextStyle(
                             fontSize: 8.5,
                             fontWeight: FontWeight.w600,
-                            color: _onbInk(context),
+                            color: onbInk(context),
                           ),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1687,7 +1703,7 @@ class _UpcomingWidget extends StatelessWidget {
                           time,
                           style: TextStyle(
                             fontSize: 7.5,
-                            color: _onbGrayLight(context),
+                            color: onbGrayLight(context),
                           ),
                         ),
                       ],
@@ -1702,8 +1718,9 @@ class _UpcomingWidget extends StatelessWidget {
   }
 }
 
-class _Suggestions extends StatelessWidget {
-  const _Suggestions({required this.wide});
+/// Internal: shared across the onboarding facade files.
+class Suggestions extends StatelessWidget {
+  const Suggestions({super.key, required this.wide});
   final bool wide;
 
   @override
@@ -1735,9 +1752,9 @@ class _Suggestions extends StatelessWidget {
             // Theme-following surface: the hardcoded white pill rendered
             // the ink token's white label invisible in dark mode (gh-2131
             // dark-theme pass).
-            color: _onbCard(context),
+            color: onbCard(context),
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: _onbBorder(context)),
+            border: Border.all(color: onbBorder(context)),
           ),
           child: Row(
             children: [
@@ -1749,7 +1766,7 @@ class _Suggestions extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: _onbInk(context),
+                    color: onbInk(context),
                     height: 1.25,
                   ),
                 ),
