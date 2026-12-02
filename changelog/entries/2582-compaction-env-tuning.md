@@ -16,8 +16,10 @@ scope: compaction
   naming the variable and the accepted range, every set variable is named in the boot
   diagnostics. Precedence: queue entry block > env > project file > global file >
   `forWindow` curve (`models.overrides` unchanged). Provenance: `/compaction` prints
-  the effective knobs + winning layer, `fa config get compaction.<knob>` names its
-  source (`queue`/`env`/`project`/`global`/`default`), `fa config check` lists the
-  env-sourced keys (a bad value is a check error). The env channel is declared
-  `cliOnlySettings` (apps have no process env; the queue block reaches them through
-  the shared resolver).
+  the effective knobs + winning layer, `fa config get compaction.<knob>` prints the
+  bare value on stdout and names its source on stderr
+  (`queue`/`env`/`project`/`global`/`default`), `fa config check` lists the
+  env-sourced keys (a bad value is a check error). Both channels are CLI/host-only:
+  the env channel is declared `cliOnlySettings` — apps have no process env and no
+  queue-driven serving path, so they honor the `compaction:` yaml section (the same
+  knobs) only.

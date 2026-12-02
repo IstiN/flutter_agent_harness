@@ -73,18 +73,18 @@ Future<int> _get(ConfigService service, CliIO io, String key) async {
     io.writeln('not set: $key');
     return 1;
   }
-  // gh-2582 AC3: the compaction provenance layers name their channel —
-  // the file layers keep the bare-value output the scripting agents
-  // parse.
-  final provenanceLayer =
-      result.scope == 'env' ||
-      result.scope == 'queue' ||
-      result.scope == 'default';
-  if (provenanceLayer) {
+  // gh-2582 review r2 (the machine contract): the compaction knob path
+  // splits channels — stdout (`write`) carries the bare effective value
+  // in every layer, stderr (`writeln`) names the winning layer. In
+  // headless mode `TerminalCliIO` routes write→stdout / writeln→stderr,
+  // so a value parser pipes stdout untouched and the provenance rides
+  // the diagnostic channel. Other keys keep the legacy single line.
+  if (key == 'compaction' || key.startsWith('compaction.')) {
+    io.write('${result.display ?? ''}\n');
     final channel = result.file == null
         ? result.scope!
         : '${result.scope} (${result.file})';
-    io.writeln('${result.display} — source: $channel');
+    io.writeln('— source: $channel');
     return 0;
   }
   io.writeln(result.display ?? '');

@@ -1604,11 +1604,103 @@ void main() {
       final envService = ConfigService(
         env: env,
         homeDir: '/home',
-        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.5'},
+        // The entry's key resolves — a servable queue (gh-2582 review r2:
+        // the reported entry is the SERVED one; the keyless case is the
+        // skip test below).
+        environment: const {
+          'ZAI_KEY': 'key-one',
+          'FA_COMPACTION__SOFT_RATIO': '0.5',
+        },
       );
       final result = await envService.get('compaction.softRatio');
       expect(result.scope, 'queue');
       expect(result.display, '0.3');
+    });
+
+    test('the bare compaction key resolves the section — no crash '
+        '(gh-2582 review r2: the RangeError on segments[1])', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
+      );
+      final result = await service.get('compaction');
+      expect(result.found, isTrue);
+      expect(result.scope, 'global');
+      expect(result.display, contains('0.9'));
+    });
+
+    test('the bare compaction key with no section anywhere stays a clean '
+        'not-set (the guard must not crash the file walk either)', () async {
+      final result = await service.get('compaction');
+      expect(result.found, isFalse);
+    });
+
+    test('a keyless head entry is skipped — the SERVED entry names the '
+        'layer (gh-2582 review r2: head vs active-entry drift)', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.5\n'
+        '      apiKeyEnv: ZAI_TWO_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.5\n',
+      );
+      // The head's key env is absent (rotated out); only the second
+      // entry serves. The env override must lose to the active entry's
+      // wholesale block.
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {
+          'ZAI_TWO_KEY': 'key-two',
+          'FA_COMPACTION__SOFT_RATIO': '0.7',
+        },
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.scope, 'queue');
+      expect(result.display, '0.5');
+    });
+
+    test('a ref entry in a file queue fails get the way it fails boot '
+        '(gh-2582 review r2: get must not succeed on a queue the boot '
+        'rejects)', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'customProviders:\n'
+        '  - name: kimi_me\n'
+        '    apiType: openai-completions\n'
+        '    baseUrl: https://kimi.test/v1\n'
+        '    modelId: kimi-k2\n'
+        '    keyName: KIMI_API_KEY\n'
+        'providersQueue:\n'
+        '  - ref: kimi_me\n',
+      );
+      await expectLater(
+        service.get('compaction.softRatio'),
+        throwsConfigException,
+      );
+    });
+
+    test('the handOver knobs print their resolved numeric defaults '
+        '(gh-2582 review r2: stable stdout for value parsers)', () async {
+      expect(
+        (await service.get('compaction.handOver.maxTokens')).display,
+        '8192',
+      );
+      expect(
+        (await service.get('compaction.handOver.hysteresisTurns')).display,
+        '3',
+      );
     });
 
     test('project/global/file precedence unchanged without env and queue',

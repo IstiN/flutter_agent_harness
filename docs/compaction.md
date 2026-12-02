@@ -85,7 +85,9 @@ Precedence for a run:
 
 The Flutter app host reads the same tuning keys through the shared host
 wiring (`resolveCompactionHostWiring`) — the yaml section applies there
-too; the env channel below is CLI/host-only (apps have no process env).
+too. The two channels below are CLI/host-only today (apps have no
+process env and no queue-driven serving path): the app honors the
+`compaction:` yaml section only.
 
 ## The env + queue channels (gh-2582)
 
@@ -94,9 +96,11 @@ lower soft line) are variable edits, not PRs. Two channels carry the
 same six tuning knobs the yaml section drives:
 
 **1. The provider-queue entry block** — the tuning follows the model,
-like the entry's `contextWindow` does. `FA_PROVIDERS_QUEUE` env (or a
-`providersQueue:` yaml section) accepts a `compaction` block per
-`provider_config`:
+like the entry's `contextWindow` does (CLI/host-only today: the app's
+settings editor round-trips the block, but no app serving path applies
+it — the app honors the `compaction:` yaml section). `FA_PROVIDERS_QUEUE`
+env (or a `providersQueue:` yaml section) accepts a `compaction` block
+per `provider_config`:
 
 ```json
 [
@@ -137,16 +141,20 @@ listed by `fa config check`.
 `FA_COMPACTION__*` env (per knob) > project file > global file >
 `forWindow` curve. `models.overrides` keeps its own layer for
 window/maxTokens — unchanged. The provenance surfaces print the winning
-layer: `/compaction` (one row per knob), `fa config get
-compaction.softRatio` (`— source: env (FA_COMPACTION__SOFT_RATIO)` /
-`queue` / `project` / `global` / `default`), and `fa config check`
-lists the env-sourced keys.
+layer: `/compaction` (one row per knob) and `fa config check` (the
+env-sourced keys listed). `fa config get compaction.<knob>` splits the
+channels — stdout carries the bare effective value in every layer (the
+`default` layers print a stable token: `default`, or the knob's resolved
+numeric default for the handOver knobs), stderr names the winning layer:
+`— source: env (FA_COMPACTION__SOFT_RATIO)` / `queue
+(FA_PROVIDERS_QUEUE env)` / `project (<path>)` / `global (<path>)` /
+`default`.
 
 **AC5 — the 2026-12-02 experiment with zero repo changes:** the window
-AND the soft line from `ENV_VAR_DEV_QUEUE` alone:
+AND the soft line from `FA_PROVIDERS_QUEUE` alone:
 
 ```sh
-ENV_VAR_DEV_QUEUE='[{"provider_type":"zai","provider_config":{"model":"glm-5.3-flash","contextWindow":700000,"apiKeyEnv":"ZAI_API_KEY","compaction":{"softRatio":0.3}}}]'
+FA_PROVIDERS_QUEUE='[{"provider_type":"zai","provider_config":{"model":"glm-5.3-flash","contextWindow":700000,"apiKeyEnv":"ZAI_API_KEY","compaction":{"softRatio":0.3}}}]'
 ```
 
 or, without a queue: `FA_COMPACTION__SOFT_RATIO=0.3`. No PR, no

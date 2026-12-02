@@ -748,7 +748,14 @@ class AgentCli {
           compactionEngine:
               config.liveCompactionEngine ?? config.compactionEngine,
           // gh-2098: children ride the same `compaction:` trigger tuning
-          // the main agent's gate applies.
+          // the main agent's gate applies. Deliberate snapshot (gh-2582
+          // review r2): the effective tuning is evaluated ONCE here —
+          // children spawned after a mid-session queue failover keep the
+          // entry active at construction. Children are short-lived and
+          // [TaskExecutor.compactionTuning] is a plain value field (not
+          // the closure seam `heartbeatMinutes` is), so liveness here
+          // would be a cross-executor refactor; the main session's
+          // consumers read `effectiveCompactionTuning` live.
           compactionTuning: config.effectiveCompactionTuning,
           // Issue #862: the `agent.misuseBreaker` switch covers children.
           misuseBreaker: config.misuseBreaker,

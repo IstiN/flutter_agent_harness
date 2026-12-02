@@ -221,8 +221,9 @@ const cliOnlySettings = <SharedSetting>{
   SharedSetting.autoUpdate,
   // The FA_COMPACTION__* channel (gh-2582) reads the host process
   // environment — the app has no process env by design (the parity rule:
-  // no env on app hosts), and the queue-entry block it sits beside
-  // reaches the app through the shared resolver anyway.
+  // no env on app hosts). The queue-entry block beside it is CLI/host-only
+  // too (no app serving path applies it); the app tunes compaction through
+  // the `compaction:` yaml section.
   SharedSetting.compactionEnvTuning,
 };
 
@@ -321,9 +322,9 @@ const cliOnlyJustifications = <SharedSetting, String>{
       'Configure it in the CLI.',
   SharedSetting.compactionEnvTuning:
       'The FA_COMPACTION__* overrides (gh-2582) ride the host process '
-      'environment — app hosts have no process env by design. Use the '
-      'compaction: yaml section (the same knobs) or the provider-queue '
-      'entry block instead.',
+      'environment — app hosts have no process env by design, and the '
+      'queue-entry block is CLI/host-only too. Use the compaction: '
+      'yaml section (the same knobs) instead.',
 };
 
 /// Top-level yaml keys that are intentionally NOT interactive settings on

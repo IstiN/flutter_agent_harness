@@ -46,6 +46,7 @@ import '../mcp/mcp_config.dart';
 import '../memory_config.dart';
 import '../power_config.dart';
 import '../prompts/project_context.dart' show ProjectContextConfig;
+import '../providers/chatgpt_oauth.dart' show chatGptOAuthCredentialsEnvName;
 import '../skills/skill_availability.dart';
 import '../model_roles/model_roles.dart';
 import '../redact/redaction_types.dart';
@@ -512,19 +513,19 @@ final class ConfigService {
   ) async {
     final knob = _compactionKnobOf(segments);
     if (knob == null) return null;
-    final head = await _queueHeadEntry();
-    final headTuning = head?.$2.compaction;
+    final active = await _queueActiveEntry();
+    final activeTuning = active?.$2.compaction;
     // The block wins WHOLESALE (gh-2582): a present, non-empty block owns
     // every knob — an unset knob stays on the default curve, it does not
     // fall through to the file/env layers authored for another model.
-    if (headTuning != null && headTuning.isNotEmpty) {
-      final value = _knobValue(headTuning, knob);
+    if (activeTuning != null && activeTuning.isNotEmpty) {
+      final value = _knobValue(activeTuning, knob);
       return ConfigGetResult(
         key: key,
         found: true,
         display: value != null ? _display(value) : knobDefaults[knob]!,
         scope: 'queue',
-        file: head!.$1,
+        file: active!.$1,
       );
     }
     final envVar = knobEnvVars[knob]!;
@@ -559,9 +560,15 @@ final class ConfigService {
 
   /// The tuning-knob path of a `compaction.*` key (`softRatio`,
   /// `handOver.maxTokens`, …), or null when the key is not one of the
-  /// six knobs.
+  /// six knobs — or not a knob key at all (the bare `compaction` top
+  /// level walks the files like every other section; gh-2582 review r2:
+  /// `segments.length < 2` must return null, never index `segments[1]`).
   static String? _compactionKnobOf(List<String> segments) {
-    if (segments.first != 'compaction' || segments.length > 3) return null;
+    if (segments.first != 'compaction' ||
+        segments.length < 2 ||
+        segments.length > 3) {
+      return null;
+    }
     final knob = segments.length == 2
         ? segments[1]
         : '${segments[1]}.${segments[2]}';
@@ -577,13 +584,17 @@ final class ConfigService {
     'handOver.hysteresisTurns': faCompactionHandOverHysteresisEnvVar,
   };
 
+  // gh-2582 review r2: the DEFAULT layer's stdout stays machine-readable
+  // — a stable token per knob (the window-derived curves have no static
+  // numeric answer; the handOver knobs do). The winning layer rides
+  // stderr (`— source: default`).
   static const knobDefaults = <String, String>{
-    'softRatio': 'default (the hard line − 5% of the window)',
-    'triggerRatio': 'default (the forWindow reserve curve)',
-    'reserveTokens': 'default (the forWindow reserve curve)',
-    'keepRecentTokens': 'default (the forWindow keep curve)',
-    'handOver.maxTokens': 'default (8192, the adapter budget)',
-    'handOver.hysteresisTurns': 'default (3 turns)',
+    'softRatio': 'default',
+    'triggerRatio': 'default',
+    'reserveTokens': 'default',
+    'keepRecentTokens': 'default',
+    'handOver.maxTokens': '8192',
+    'handOver.hysteresisTurns': '3',
   };
 
   static Object? _knobValue(CompactionTuning? tuning, String knob) =>
@@ -597,73 +608,98 @@ final class ConfigService {
         _ => null,
       };
 
-  /// The resolved queue's head entry + its source label, or null. The
-  /// same scope chain the boot resolves: `FA_PROVIDERS_QUEUE` env >
-  /// project `providersQueue:` > user `providersQueue:` (refs resolve
-  /// against the user file's `customProviders:`). A queue that fails to
-  /// parse here falls through — `check` reports the file errors.
-  Future<(String, ProviderQueueEntry)?> _queueHeadEntry() async {
+  /// The resolved queue's SERVED (first non-skipped) entry + a source
+  /// label, or null. The scope chain is the boot's own
+  /// [resolveProviderQueueScopes] machinery (`FA_PROVIDERS_QUEUE` env >
+  /// project `providersQueue:` > user one — gh-2582 review r2: never a
+  /// second, drifting hand-rolled chain), and the entry is the chain's
+  /// first SERVING one — the same keyless skip [collectKeyStack] applies
+  /// at chain build, over the process environment (env wins; a
+  /// secure-store-only key is beyond this static surface), so `get`
+  /// names the entry `/compaction`'s `activeEntry` serves, not a dead
+  /// keyless head. A present-but-invalid queue throws the boot's
+  /// [ConfigException]: a ref entry in a yaml queue aborts boot (file
+  /// scopes resolve no refs), so `get` must not succeed on it either.
+  Future<(String, ProviderQueueEntry)?> _queueActiveEntry() async {
     final envText = environment?['FA_PROVIDERS_QUEUE'];
-    if (envText != null && envText.trim().isNotEmpty) {
-      try {
-        final parsed = parseProviderQueueEnv(envText);
-        if (parsed.entries.isNotEmpty) {
-          return ('FA_PROVIDERS_QUEUE env', parsed.entries.first);
-        }
-      } on ConfigException {
-        return null;
-      }
-      return null;
-    }
     final globalText = globalConfigPath == null
         ? null
         : await _readTextOrNull(globalConfigPath!);
-    final sources = <(String, String)>[
-      ('project .fah/config.yaml', projectConfigPath),
-      if (globalText != null)
-        ('user ~/.fah/config.yaml', globalConfigPath ?? ''),
+    final projectText = await _readTextOrNull(projectConfigPath);
+    final inputs = <ProviderQueueScopeInput>[
+      ProviderQueueScopeInput(
+        scope: ProviderQueueScope.env,
+        isPresent: envText != null && envText.trim().isNotEmpty,
+        parse: envText == null || envText.trim().isEmpty
+            ? null
+            : parseProviderQueueEnv(envText),
+      ),
+      ...[
+        for (final (scope, path, text) in [
+          (ProviderQueueScope.project, projectConfigPath, projectText),
+          if (globalText != null)
+            (
+              ProviderQueueScope.user,
+              globalConfigPath ?? '',
+              globalText,
+            ),
+        ])
+          ?_queueScopeFromFile(scope, path, text),
+      ],
     ];
-    for (final (label, path) in sources) {
-      final text = await _readTextOrNull(path);
-      if (text == null) continue;
-      final Object? doc = _tryParse(text);
-      final section = doc is Map ? doc['providersQueue'] : null;
-      if (section == null) continue;
-      try {
-        final parsed = parseProviderQueueYaml(
-          section,
-          source: label,
-          resolveRef: (name) => _resolveQueueRef(globalText, name),
-        );
-        if (parsed.entries.isNotEmpty) {
-          return (label, parsed.entries.first);
-        }
-      } on ConfigException {
-        return null;
+    final resolution = resolveProviderQueueScopes(inputs);
+    for (final entry in resolution.entries) {
+      if (_entryServes(entry)) {
+        return (_queueScopeLabels[resolution.scope]!, entry);
       }
     }
     return null;
   }
 
-  /// The `{"ref": name}` resolver over the USER file's
-  /// `customProviders:` list (the queue scope resolution's registry).
-  ({String kind, String? baseUrl, String model, String? keyName})?
-  _resolveQueueRef(String? globalText, String name) {
-    if (globalText == null) return null;
-    final Object? doc = _tryParse(globalText);
-    final list = doc is Map ? doc['customProviders'] : null;
-    if (list is! List) return null;
-    for (final item in list) {
-      if (item is! Map) continue;
-      if (item['name'] != name) continue;
-      return (
-        kind: item['apiType'] is String ? item['apiType'] as String : '',
-        baseUrl: item['baseUrl'] is String ? item['baseUrl'] as String : null,
-        model: item['modelId'] is String ? item['modelId'] as String : '',
-        keyName: item['keyName'] is String ? item['keyName'] as String : null,
-      );
-    }
-    return null;
+  /// Result labels for the queue scopes (the `file` field of the
+  /// `queue`-scoped [ConfigGetResult] — the stderr provenance names it).
+  static const _queueScopeLabels = <ProviderQueueScope, String>{
+    ProviderQueueScope.env: 'FA_PROVIDERS_QUEUE env',
+    ProviderQueueScope.project: 'project .fah/config.yaml',
+    ProviderQueueScope.user: 'user ~/.fah/config.yaml',
+  };
+
+  /// The file queue's scope input (present = the section exists), parsed
+  /// with the boot's strictness: NO ref resolver — the boot's file
+  /// scopes pass none either, so a `{"ref": …}` entry throws the same
+  /// [ConfigException] here it throws at boot.
+  ProviderQueueScopeInput? _queueScopeFromFile(
+    ProviderQueueScope scope,
+    String path,
+    String? text,
+  ) {
+    if (text == null) return null;
+    final Object? doc = _tryParse(text);
+    final section = doc is Map ? doc['providersQueue'] : null;
+    if (section == null) return null;
+    return ProviderQueueScopeInput(
+      scope: scope,
+      isPresent: true,
+      parse: parseProviderQueueYaml(section, source: path),
+    );
+  }
+
+  /// The chain-build serving predicate over the process environment:
+  /// the entry serves when its key env (the `chatgpt-codex` default
+  /// Keychain slot included) or its refresh-token env resolves —
+  /// otherwise the boot's chain skips it and the served entry is the
+  /// next one.
+  bool _entryServes(ProviderQueueEntry entry) {
+    final env = environment ?? const <String, String>{};
+    final keyEnv = entry.apiKeyEnv ??
+        (entry.providerType == 'chatgpt-codex'
+            ? chatGptOAuthCredentialsEnvName
+            : null);
+    if (keyEnv != null && collectKeyStack(env, keyEnv).isNotEmpty) return true;
+    final refreshEnv = entry.refreshTokenEnv;
+    return refreshEnv != null &&
+        entry.providerType == 'chatgpt-codex' &&
+        (env[refreshEnv] ?? '').trim().isNotEmpty;
   }
 
   /// The file a write to [segments] in the resolved [scope] lands in,
