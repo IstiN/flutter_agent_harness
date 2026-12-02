@@ -56,6 +56,7 @@ class MessengerNavRail extends StatelessWidget {
     required this.onSettingsTap,
     this.settingsSelected = false,
     this.bottomPadding = 10,
+    this.leadingRows = const <Widget>[],
   });
 
   /// Full-bled rail width; the content column starts after [seam].
@@ -73,6 +74,11 @@ class MessengerNavRail extends StatelessWidget {
   static const double glassRadius = 18;
 
   final List<MessengerRailDestination> destinations;
+
+  /// Product rail rows (gh-2567) rendered ABOVE [destinations], inside the
+  /// same scroll view — the branded brand tile + custom link rows. Each
+  /// row owns its full width/height; the rail surface is unchanged.
+  final List<Widget> leadingRows;
   final String settingsLabel;
   final VoidCallback onSettingsTap;
   final bool settingsSelected;
@@ -117,6 +123,7 @@ class MessengerNavRail extends StatelessWidget {
                 child: ListView(
                   padding: EdgeInsets.zero,
                   children: [
+                    ...leadingRows,
                     for (final destination in destinations)
                       MessengerNavRailItem(destination: destination),
                   ],

@@ -15,6 +15,7 @@ import '../messaging/agent_message.dart';
 import '../messaging/chain_loop_guard.dart';
 import '../messaging/file_messaging_repository.dart';
 import '../messaging/inbox_wake_policy.dart';
+import 'network_presence.dart';
 import '../messaging/messaging_repository.dart';
 import '../messaging/scheduled_messages.dart';
 import '../messaging/scheduled_receipts.dart';
@@ -27,6 +28,7 @@ import '../types.dart';
 
 import 'agent_cli.dart';
 import 'agent_cli_network.dart';
+import '../network/connector/dm_trace.dart';
 
 /// Ceiling for one plugin-inbox drain: a wedged hub RPC must never hold
 /// the run's settle hostage.
@@ -70,6 +72,17 @@ extension AgentCliMessagingFlow on AgentCli {
     final queued = await subagentManager.drainMessages(
       subagentManager.selfId,
     );
+    // `run_deliver` (docs/dm-tracing.md): every drained network DM enters
+    // the run here — `ageMs` since the phone sent it is the whole inbound
+    // latency in one number.
+    for (final message in queued) {
+      final msgId = networkDmMsgIdOfSender(message.fromId);
+      if (msgId != null) {
+        logDmTrace(DmHop.runDeliver, msgId, {
+          'ageMs': dmAgeMs(message.sentAt),
+        });
+      }
+    }
     // A delivered `user`-kind message IS real user input: it resets the
     // inbox-wake streak exactly like a typed line would. Without this, an
     // attach-driven workflow (terminal open, every message sent from the
@@ -429,6 +442,7 @@ extension AgentCliMessagingFlow on AgentCli {
     final pending = await subagentManager.pendingInbox(
       subagentManager.selfId,
     );
+    _traceDmPickup(pending);
     final pluginPending = await _anyPluginInboxPending();
     if (pending.isEmpty && !pluginPending) return;
     final decision = inboxWakePolicy.wakeDecisionFor(
@@ -440,6 +454,21 @@ extension AgentCliMessagingFlow on AgentCli {
       return;
     }
     await _startWakeupRun(decision, pending);
+  }
+
+  /// `inbox_pickup` (docs/dm-tracing.md): the idle probe's FIRST
+  /// observation of each pending network DM, `ageMs` since it was sent —
+  /// repeated ticks over the same pending mail are silent.
+  void _traceDmPickup(List<AgentMessage> pending) {
+    final seen = ioState.dmPickupSeen;
+    for (final message in pending) {
+      final msgId = networkDmMsgIdOfSender(message.fromId);
+      if (msgId == null || !seen.add(msgId)) continue;
+      if (seen.length > dmPickupSeenCapacity) seen.remove(seen.first);
+      logDmTrace(DmHop.inboxPickup, msgId, {
+        'ageMs': dmAgeMs(message.sentAt),
+      });
+    }
   }
 
   /// The allowed-wake arm of [wakeOnInboxMail] (CRAP refactor, behavior

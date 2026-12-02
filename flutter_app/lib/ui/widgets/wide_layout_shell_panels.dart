@@ -9,6 +9,7 @@ import 'package:fa/ui/apps/apps_directory_panel.dart';
 import 'package:fa/ui/chats/chat_list_entry.dart';
 import 'package:fa/ui/chats/chat_list_panel.dart';
 import 'package:fa/ui/chats/local_sessions_panel.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
@@ -168,7 +169,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
           ? null
           : () => unawaited(newSession()),
       onProfile: openNarrowProfile,
-      onBrandTap: () async => revealActiveChat(),
+      onBrandTap: headerBrandTap(ProductConfigScope.of(context)),
       onBrandLongPress: () => unawaited(mintSessionFromBrand()),
       onCollapse: () => updateShell(() {
         sidebarCollapsed = true;

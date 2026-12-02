@@ -11,6 +11,7 @@ import 'package:flutter_agent_harness/src/network/network_account_client.dart';
 // 'hub' case in `builtInPlugin`.
 import 'fah_util.dart';
 import 'fah_connector.dart';
+import 'fah_connector_log.dart';
 
 /// `fa network` composition root: all host effects (home directory, HTTP,
 /// loopback OAuth, hostname/platform and terminal output) are resolved here;
@@ -18,6 +19,13 @@ import 'fah_connector.dart';
 @internal
 Future<int> runNetworkCommand(List<String> args) async {
   final httpClient = http.Client();
+  // The one-shot roster fallback's `onLog` (docs/dm-tracing.md): its own
+  // upstream dial — a hello+resume from a device whose daemon may be
+  // stopped — lands in the daemon's connector.log as `upstream_open …
+  // reason=one_shot_fallback`.
+  final connectorLog = ConnectorFileLog(
+    logPath: '${homeDir()}/.fah/logs/connector.log',
+  );
   try {
     final store = FileNetworkCredentialStore(homeDir());
     final relayBaseUrl = networkRelayBaseUrl();
@@ -41,6 +49,7 @@ Future<int> runNetworkCommand(List<String> args) async {
         devices: deviceClient,
         baseUrl: relayBaseUrl,
         stateFile: connectorDaemonStateFile(homeDir()),
+        onLog: connectorLog.write,
       ),
       out: stdout.writeln,
       error: stderr.writeln,
@@ -48,6 +57,7 @@ Future<int> runNetworkCommand(List<String> args) async {
     return await runner.run(args);
   } finally {
     httpClient.close();
+    await connectorLog.close();
   }
 }
 
@@ -65,6 +75,13 @@ Future<CliNetworkPresence?> restoreNetworkPresence({
     if (account == null || device == null) return null;
     final baseUrl = networkRelayBaseUrl();
     final httpClient = http.Client();
+  // The one-shot roster fallback's `onLog` (docs/dm-tracing.md): its own
+  // upstream dial — a hello+resume from a device whose daemon may be
+  // stopped — lands in the daemon's connector.log as `upstream_open …
+  // reason=one_shot_fallback`.
+  final connectorLog = ConnectorFileLog(
+    logPath: '${homeDir()}/.fah/logs/connector.log',
+  );
     final devices = DeviceEnrollmentClient(httpClient: httpClient);
     // Connector start: proactively refresh the account token when its
     // expiry is missing/past/near so management REST calls never sign with
