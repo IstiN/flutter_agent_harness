@@ -22,6 +22,9 @@ import '../compaction/newest_user_turn.dart';
 import '../compaction/soft_window.dart';
 import '../compaction/structured/continuation_notice.dart';
 import '../compaction/token_estimation.dart';
+import '../compaction/tuning.dart';
+import '../compaction/tuning_env.dart';
+import '../exceptions.dart';
 import '../context.dart';
 import '../memory/compaction_memory_hook.dart';
 import '../memory/harness_llm_provider.dart';
@@ -34,6 +37,7 @@ import '../types.dart';
 
 import 'agent_cli.dart';
 import 'agent_cli_model_caps.dart';
+import 'cli_config.dart' show loadProjectCompactionTuning;
 import 'tui_theme.dart';
 
 /// [AutoCompactorHooks] impl that drives the CLI TUI / stderr and the
@@ -86,7 +90,7 @@ extension EffectiveCompactionSettings on AgentCli {
       mainModel: agent.state.model,
       contextWindowCap: config.contextWindowCap,
       settingsOverride: config.compactionSettings,
-      tuning: config.compactionTuning,
+      tuning: config.effectiveCompactionTuning,
     );
     // An explicit settings pin — or the gh-2098 `compaction:` tuning
     // keys, a user pin too — beats the bench env (gh-1604):
@@ -96,7 +100,7 @@ extension EffectiveCompactionSettings on AgentCli {
     // switched off). Unset env = byte-identical base.
     final pinned =
         config.compactionSettings != null ||
-        (config.compactionTuning?.isNotEmpty ?? false);
+        (config.effectiveCompactionTuning?.isNotEmpty ?? false);
     if (pinned) return wiring.settings;
     return resolveBenchCompactionSettings(
       wiring.settings,
@@ -111,6 +115,37 @@ extension EffectiveCompactionSettings on AgentCli {
   @visibleForTesting
   CompactionSettings get effectiveCompactionSettingsForTest =>
       effectiveCompactionSettings;
+
+  /// `/compaction` (gh-2582 AC3): the effective tuning knobs + the
+  /// winning layer per knob (queue / env / project / global / default) —
+  /// the `CapabilityWindowLayer` provenance pattern applied to the
+  /// tuning resolution.
+  void printCompactionTuningSurface() {
+    final project = _projectCompactionTuningForProvenance();
+    final decision = compactionTuningDecision(
+      queueEntry: config.providersQueueRuntime?.activeEntry?.compaction,
+      env: parseCompactionEnvOverrides(environment),
+      project: project,
+      global: config.compactionTuning,
+    );
+    for (final line in renderCompactionTuningProvenance(
+      decision: decision,
+      window: cliEffectiveContextWindow,
+    )) {
+      io.writeln(line);
+    }
+  }
+
+  /// The project-file tuning knobs for the provenance split (null when
+  /// the project file does not override the knob — the merged
+  /// [AgentCliConfig.compactionTuning] cannot name its layer itself).
+  CompactionTuning? _projectCompactionTuningForProvenance() {
+    try {
+      return loadProjectCompactionTuning(env.cwd);
+    } on ConfigException {
+      return null;
+    }
+  }
 }
 
 extension MemoryLlmSlotResolution on AgentCli {
@@ -597,8 +632,7 @@ extension AgentCliCompactionRun on AgentCli {
     // the compaction trigger uses. A late-wirable knob carrying a
     // closure, so every request reads the live settings (tuning can
     // change mid-session); unset = the window itself is the line.
-    agent.windowReserveTokens = () =>
-        effectiveCompactionSettings.reserveTokens;
+    agent.windowReserveTokens = () => effectiveCompactionSettings.reserveTokens;
     final enabled = _activeCompactionEngine == CompactionEngine.structured;
     if (agent.recordTagsEnabled == enabled) return;
     agent.recordTagsEnabled = enabled;
@@ -780,7 +814,8 @@ extension AgentCliCompactionRun on AgentCli {
     // for N user turns after any run. The pre-flight and the over-window
     // guard stay hard-only: the hard guard is never suppressed.
     handOverTrigger.tune(
-      hysteresisTurns: config.compactionTuning?.handOverHysteresisTurns,
+      hysteresisTurns:
+          config.effectiveCompactionTuning?.handOverHysteresisTurns,
     );
     final soft =
         !hard &&
@@ -789,7 +824,7 @@ extension AgentCliCompactionRun on AgentCli {
           tokens: tokens,
           window: cliEffectiveContextWindow,
           settings: effectiveCompactionSettings,
-          softRatio: config.compactionTuning?.softRatio,
+          softRatio: config.effectiveCompactionTuning?.softRatio,
         );
     if (!hard && !soft) return null;
     return _AutoCompactTrigger(
@@ -1522,7 +1557,7 @@ extension AgentCliCompactionRun on AgentCli {
       requestSnapshot: mergedHandOver
           ? agent.requestSnapshots.validFor(agent.state.model)
           : null,
-      handOverMaxTokens: config.compactionTuning?.handOverMaxTokens,
+      handOverMaxTokens: config.effectiveCompactionTuning?.handOverMaxTokens,
       // GOAL #2394 (AC11): the post-run soft line armed this run.
       softTriggered: softTriggered,
       memoryExtractionHook: (text) async {
