@@ -9,11 +9,13 @@ import 'dart:developer' as developer;
 /// crashed boot. Credential-shaped fields are rejected earlier by the
 /// profile's recursive secret scan.
 final class FaDriveConfig {
-  const FaDriveConfig._({
-    required this.baseUrl,
-    required this.paths,
-    this.fieldNames = faHttpDriveFieldNames,
-  });
+  const FaDriveConfig._(this.baseUrl, this.paths, this._fieldNames);
+
+  /// Resolved field mapping (defaults when the profile declares none).
+  FaHttpDriveFieldNames get fieldNames =>
+      _fieldNames ?? FaHttpDriveFieldNames.defaultsInstance;
+
+  final FaHttpDriveFieldNames? _fieldNames;
 
   /// The only backend type the harness ships (v1).
   static const httpProvider = 'http';
@@ -50,18 +52,13 @@ final class FaDriveConfig {
     final paths = FaHttpDrivePaths.fromJson(node['paths'], warn);
     if (paths == null) return null;
     final fieldNames = node['fieldNames'] == null
-        ? faHttpDriveFieldNames
+        ? FaHttpDriveFieldNames.defaultsInstance
         : FaHttpDriveFieldNames.fromJson(node['fieldNames'], warn);
-    return FaDriveConfig._(
-      baseUrl: baseUrl,
-      paths: paths,
-      fieldNames: fieldNames ?? faHttpDriveFieldNames,
-    );
+    return FaDriveConfig._(baseUrl, paths, fieldNames);
   }
 
   final Uri baseUrl;
   final FaHttpDrivePaths paths;
-  final FaHttpDriveFieldNames fieldNames;
 
   static Uri? _secureBaseUrl(Object? value, void Function(String) warn) {
     if (value is! String || value.isEmpty) {
@@ -162,7 +159,7 @@ final class FaHttpDrivePaths {
 /// warn and are ignored (the default stays); values must be non-empty
 /// plain keys.
 final class FaHttpDriveFieldNames {
-  const FaHttpDriveFieldNames(Map<String, String> overrides)
+  FaHttpDriveFieldNames(Map<String, String> overrides)
     : _overrides = Map.unmodifiable(overrides);
 
   static const defaults = <String, String>{
@@ -196,7 +193,32 @@ final class FaHttpDriveFieldNames {
     'maxBytes': 'maxBytes',
   };
 
-  static const overridableKeys = defaults.keys.toSet();
+  static const overridableKeys = {
+    'items',
+    'hasMore',
+    'total',
+    'id',
+    'path',
+    'name',
+    'isFolder',
+    'size',
+    'revision',
+    'sha256',
+    'modifiedAt',
+    'uploadUrl',
+    'uploadId',
+    'used',
+    'limit',
+    'versions',
+    'label',
+    'currentRevision',
+    'error',
+    'code',
+    'maxBytes',
+  };
+
+  /// The default field mapping as a shared instance.
+  static final defaultsInstance = FaHttpDriveFieldNames(const {});
 
   final Map<String, String> _overrides;
 

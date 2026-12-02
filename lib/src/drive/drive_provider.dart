@@ -220,7 +220,8 @@ final class DriveQuotaExceededError extends DriveProviderError {
     this.used,
     this.limit, [
     super.message = 'quota exceeded',
-  ]) : assert(used >= 0), assert(limit >= 0);
+  ]) : assert(used >= 0),
+       assert(limit >= 0);
 
   final int used;
   final int limit;
@@ -287,10 +288,12 @@ abstract final class DrivePaths {
     if (utf8Length(path) > maxTotalBytes) {
       throw ArgumentError('path exceeds $maxTotalBytes bytes');
     }
-    if (path.endsWith('/')) {
+    if (path.length > 1 && path.endsWith('/')) {
       throw ArgumentError.value(path, 'path', 'trailing slash');
     }
-    final segments = path.substring(1).split('/');
+    final segments = path == '/'
+        ? <String>[]
+        : path.substring(1).split('/');
     if (path != '/' && segments.length > maxDepth) {
       throw ArgumentError('path exceeds $maxDepth segments');
     }
@@ -306,9 +309,7 @@ abstract final class DrivePaths {
 
   /// Joins [parent] and [childName] with validation.
   static String join(String parent, String childName) {
-    final joined = parent == '/'
-        ? '/$childName'
-        : '$parent/$childName';
+    final joined = parent == '/' ? '/$childName' : '$parent/$childName';
     validate(joined);
     return joined;
   }
@@ -316,12 +317,11 @@ abstract final class DrivePaths {
   static int utf8Length(String value) {
     var length = 0;
     for (final codeUnit in value.codeUnits) {
-      length +=
-          codeUnit < 0x80
-              ? 1
-              : codeUnit < 0x800
-              ? 2
-              : 3;
+      length += codeUnit < 0x80
+          ? 1
+          : codeUnit < 0x800
+          ? 2
+          : 3;
     }
     return length;
   }

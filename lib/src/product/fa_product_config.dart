@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 
 import 'package:crypto/crypto.dart';
 
+import '../drive/drive_config.dart';
 import '../model_roles/media_model_slots.dart' show mediaModelSlotIds;
 import '../model_roles/roles_config.dart' show modelRoleIds;
 
@@ -320,9 +321,7 @@ final class FaProductConfig {
   /// usable `drive:` block AND opts in with the `drive` feature flag. Stock
   /// Fa (no profile) never renders it and never makes a drive network call.
   bool get driveEnabled =>
-      !_stock &&
-      driveConfig != null &&
-      featureFlags.contains('drive');
+      !_stock && driveConfig != null && featureFlags.contains('drive');
 
   final bool _stock;
 
@@ -582,6 +581,7 @@ final class FaProductConfig {
       providerCatalog: providerCatalog,
       channels: channels,
       themePicker: themePicker,
+      driveConfig: FaDriveConfig.fromJson(json['drive'], onWarning: warn),
       signInUrl: signInUrl,
     );
     if (config.oauthCallback != null && config.authEndpoint == null) {
