@@ -155,6 +155,11 @@ enum SharedSetting {
   /// `notify` (boot check, print once), `on` (download + restart onto the
   /// new release), `off` (no update network traffic).
   autoUpdate,
+
+  /// The model-adjacent compaction tuning's env channel
+  /// (`FA_COMPACTION__*`, gh-2582): the six knobs a factory experiment
+  /// sets without a PR, layered queue-entry > env > project > global.
+  compactionEnvTuning,
 }
 
 /// Settings that are currently CLI-only.
@@ -214,6 +219,12 @@ const cliOnlySettings = <SharedSetting>{
   // respawns the CLI executable over its own stdio; the app updates
   // through its store/installer, never by re-exec-ing itself.
   SharedSetting.autoUpdate,
+  // The FA_COMPACTION__* channel (gh-2582) reads the host process
+  // environment — the app has no process env by design (the parity rule:
+  // no env on app hosts). The queue-entry block beside it is CLI/host-only
+  // too (no app serving path applies it); the app tunes compaction through
+  // the `compaction:` yaml section.
+  SharedSetting.compactionEnvTuning,
 };
 
 /// Settings that are currently app-only.
@@ -254,6 +265,10 @@ const nonYamlSettings = <SharedSetting>{
   // completeness gate accepts its empty yamlKeys while its interactive
   // surface stays parity-tracked.
   SharedSetting.skillsToggles,
+  // The FA_COMPACTION__* overrides (gh-2582) are environment variables,
+  // not yaml — storage lives in the host process env (the same reason
+  // apiKeys is here); the completeness gate accepts the empty yamlKeys.
+  SharedSetting.compactionEnvTuning,
 };
 
 /// User-readable justifications for the [cliOnlySettings] exemptions.
@@ -305,6 +320,11 @@ const cliOnlyJustifications = <SharedSetting, String>{
       'executable over its own stdio (issue #1377); the app updates '
       'through its store/installer, never by re-exec-ing itself. '
       'Configure it in the CLI.',
+  SharedSetting.compactionEnvTuning:
+      'The FA_COMPACTION__* overrides (gh-2582) ride the host process '
+      'environment — app hosts have no process env by design, and the '
+      'queue-entry block is CLI/host-only too. Use the compaction: '
+      'yaml section (the same knobs) instead.',
 };
 
 /// Top-level yaml keys that are intentionally NOT interactive settings on
@@ -744,6 +764,16 @@ const settingSurfaces = <SharedSetting, SettingSurfaces>{
         'no app surface can re-exec itself, and the browser sandbox has '
         'no ~/.fah/config.yaml to persist the flag into.',
   ),
+  SharedSetting.compactionEnvTuning: SettingSurfaces(
+    macos: false,
+    ios: false,
+    web: false,
+    extensionPanel: false,
+    gapWhy:
+        'FA_COMPACTION__* reads the host process environment; app hosts '
+        'have no process env by design (gh-2582). The compaction: yaml '
+        'section carries the same knobs on every surface.',
+  ),
 };
 
 /// Metadata for each [SharedSetting]: what to search for in each platform's
@@ -967,6 +997,14 @@ const sharedSettingMetadata = <SharedSetting, _SettingMeta>{
     appRef: null, // exempted — the CLI re-execs itself; the app cannot.
     yamlKeys: ['auto_update'],
     description: 'Self-update policy: notify | on | off (issue #1377).',
+  ),
+  SharedSetting.compactionEnvTuning: _SettingMeta(
+    cliRef: 'compactionTuningEnvOverride',
+    appRef: null, // exempted — the env channel is CLI/host-only (gh-2582).
+    yamlKeys: [], // env variables, not yaml (see nonYamlSettings).
+    description:
+        'The FA_COMPACTION__* env channel for the model-adjacent '
+        'compaction knobs (gh-2582); queue entry > env > project > global.',
   ),
 };
 

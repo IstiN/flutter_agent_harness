@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'package:yaml/yaml.dart';
 
 import '../exceptions.dart';
+import '../compaction/tuning.dart' show CompactionTuning;
 import '../providers/provider_tuning.dart' show parseProviderTimeoutMs;
 
 /// The default cooldown when a 429 carries no `Retry-After` (issue #418
@@ -66,6 +67,7 @@ final class ProviderQueueEntry {
     this.refreshTokenEnv,
     this.contextWindow,
     this.maxTokens,
+    this.compaction,
     this.ref,
     this.connectTimeout,
     this.streamIdleTimeout,
@@ -106,6 +108,15 @@ final class ProviderQueueEntry {
 
   /// Max-output-token override (tokens).
   final int? maxTokens;
+
+  /// Per-entry compaction tuning (gh-2582): the model-adjacent trigger/
+  /// keep-recent/soft/hand-over knobs ride the entry the same way the
+  /// context window does — a fallback to the next entry switches the
+  /// tuning with the model. Parsed STRICT through the same
+  /// [CompactionTuning.fromSection] the yaml `compaction:` section uses:
+  /// a typo is a boot [ConfigException], never a silent default. Null →
+  /// the session-wide resolution (env > project > global) stands.
+  final CompactionTuning? compaction;
 
   /// only — the resolved fields are materialized at parse time).
   final String? ref;
@@ -151,6 +162,13 @@ final class ProviderQueueEntry {
         '(needs at least {"model": "..."})',
       );
     }
+    if (warnings != null) {
+      _warnUnknownCompactionKeys(
+        config['compaction'],
+        warnings,
+        '$where provider_config',
+      );
+    }
     final model = config['model'];
     if (model is! String || model.trim().isEmpty) {
       throw ConfigException('$where: provider_config needs a "model" string');
@@ -174,6 +192,7 @@ final class ProviderQueueEntry {
               'refreshTokenEnv',
               'contextWindow',
               'maxTokens',
+              'compaction',
               'connectTimeoutMs',
               'streamIdleTimeoutMs',
             ].contains(key))
@@ -193,6 +212,10 @@ final class ProviderQueueEntry {
       refreshTokenEnv: _optionalString(config, 'refreshTokenEnv', where),
       contextWindow: _optionalInt(config, 'contextWindow', where),
       maxTokens: _optionalInt(config, 'maxTokens', where),
+      compaction: CompactionTuning.fromSection(
+        config['compaction'],
+        label: '$where provider_config.compaction',
+      ),
       connectTimeout: _optionalTimeout(config, 'connectTimeoutMs', where),
       streamIdleTimeout: _optionalTimeout(config, 'streamIdleTimeoutMs', where),
     );
@@ -239,6 +262,10 @@ final class ProviderQueueEntry {
           : resolved.keyName,
       contextWindow: contextWindow,
       maxTokens: maxTokens,
+      compaction: CompactionTuning.fromSection(
+        overrides?['compaction'],
+        label: '$where provider_config.compaction',
+      ),
       ref: name,
     );
   }
@@ -253,6 +280,7 @@ final class ProviderQueueEntry {
       if (refreshTokenEnv != null) 'refreshTokenEnv': refreshTokenEnv,
       if (contextWindow != null) 'contextWindow': contextWindow,
       if (maxTokens != null) 'maxTokens': maxTokens,
+      if (compaction != null) 'compaction': compaction!.toMap(),
       if (connectTimeout != null)
         'connectTimeoutMs': connectTimeout!.inMilliseconds,
       if (streamIdleTimeout != null)
@@ -281,6 +309,54 @@ Duration? _optionalTimeout(
   String key,
   String where,
 ) => parseProviderTimeoutMs(map[key], key, where);
+
+/// The tuning keys a queue entry's `compaction:` block may carry
+/// (gh-2582). Sibling yaml-section keys with their own parsers
+/// (`engine`, `judgeBudgetSeconds`) are NOT tunable per queue entry —
+/// they warn there like any other unknown key.
+const providerQueueCompactionKeys = [
+  'triggerRatio',
+  'reserveTokens',
+  'keepRecentTokens',
+  'softRatio',
+  'handOver',
+];
+
+const _providerQueueHandOverKeys = ['maxTokens', 'hysteresisTurns'];
+
+/// Warns (never throws) on unknown keys inside a queue entry's
+/// `compaction:` block — the queue channel's discipline for unknown
+/// provider_config keys, applied one level down: a misspelled tuning key
+/// must not silently run the default policy.
+void _warnUnknownCompactionKeys(
+  Object? node,
+  List<String> warnings,
+  String where,
+) {
+  if (node is! Map) return;
+  final unknown = [
+    for (final key in node.keys)
+      if (key is String && !providerQueueCompactionKeys.contains(key)) key,
+  ];
+  if (unknown.isNotEmpty) {
+    warnings.add(
+      '$where: unknown compaction key(s) '
+      '${unknown.map((k) => '"$k"').join(', ')} — ignored',
+    );
+  }
+  final handOver = node['handOver'];
+  if (handOver is! Map) return;
+  final unknownHandOver = [
+    for (final key in handOver.keys)
+      if (key is String && !_providerQueueHandOverKeys.contains(key)) key,
+  ];
+  if (unknownHandOver.isNotEmpty) {
+    warnings.add(
+      '$where: unknown compaction.handOver key(s) '
+      '${unknownHandOver.map((k) => '"$k"').join(', ')} — ignored',
+    );
+  }
+}
 
 /// One parsed queue source: the entries plus whatever the parser wants the
 /// boot log to say (unknown-key warnings, dedup notes).
@@ -348,6 +424,13 @@ ParsedProviderQueue parseProviderQueueEntries(
             ? (item['provider_config'] as Map).cast<Object?, Object?>()
             : null,
       );
+      if (item['provider_config'] is Map) {
+        _warnUnknownCompactionKeys(
+          (item['provider_config'] as Map)['compaction'],
+          warnings,
+          'queue entry #${i + 1} provider_config',
+        );
+      }
     } else {
       entry = ProviderQueueEntry.fromJsonMap(
         item,
@@ -634,6 +717,17 @@ String providersQueueYamlBody(List<ProviderQueueEntry> entries) {
     }
     if (entry.maxTokens != null) {
       buffer.writeln('    maxTokens: ${entry.maxTokens}');
+    }
+    if (entry.compaction != null) {
+      buffer.writeln('    compaction:');
+      entry.compaction!.toMap().forEach((key, value) {
+        if (value is Map) {
+          buffer.writeln('      $key:');
+          value.forEach((k, v) => buffer.writeln('        $k: $v'));
+        } else {
+          buffer.writeln('      $key: $value');
+        }
+      });
     }
   }
   return buffer.toString().trimRight();
