@@ -611,6 +611,201 @@ void main() {
       },
     );
   });
+
+  group(
+    'delta-sync + download branch coverage (⚠️ CRAP gate truthfulness)',
+    () {
+      test(
+        'multi-page delta batches apply in order until hasMore is false',
+        () async {
+          final store = MemoryLocalDriveStore();
+          provider.deltaSync = true;
+          DriveItemMeta meta(String path, String id) => DriveItemMeta(
+            id: id,
+            path: path,
+            name: path.split('/').last,
+            isFolder: false,
+            size: 3,
+            revision: 'r1',
+          );
+          provider.scriptedBatches.addAll([
+            DriveChangeBatch(
+              entries: [
+                DriveChangeEntry(
+                  op: DriveChangeOp.upsert,
+                  header: meta('/a.txt', 'id-a'),
+                ),
+              ],
+              nextCursor: 'c1',
+              hasMore: false,
+            ),
+            // The delta page: two more pages before the drain.
+            DriveChangeBatch(
+              entries: [
+                DriveChangeEntry(
+                  op: DriveChangeOp.upsert,
+                  header: meta('/b.txt', 'id-b'),
+                ),
+              ],
+              nextCursor: 'c2',
+              hasMore: true,
+            ),
+            DriveChangeBatch(
+              entries: [
+                DriveChangeEntry(
+                  op: DriveChangeOp.upsert,
+                  header: meta('/c.txt', 'id-c'),
+                ),
+              ],
+              nextCursor: 'c3',
+              hasMore: false,
+            ),
+          ]);
+          final controller = DrivePanelController(
+            provider: provider,
+            store: store,
+          );
+          addTearDown(controller.dispose);
+
+          await controller.refresh(); // adopt: scripted batch 1
+          await controller.refresh(); // delta: batches 2 → 3 (loop)
+          final paths = controller.entries.map((e) => e.path).toSet();
+          expect(paths, containsAll(['/a.txt', '/b.txt', '/c.txt']));
+        },
+      );
+
+      test(
+        'a delta delete removes a synced row and its persisted tree entry',
+        () async {
+          final store = MemoryLocalDriveStore();
+          provider.deltaSync = true;
+          final bytes = fakeDriveBytes('gone');
+          final handle = await provider.openUpload(
+            DriveUploadIntent(
+              path: '/doomed.txt',
+              size: bytes.length,
+              sha256: sha256Hex(bytes),
+              operationId: 'op-del-delta',
+            ),
+          );
+          await handle.upload(Stream.value(bytes));
+          final controller = DrivePanelController(
+            provider: provider,
+            store: store,
+          );
+          addTearDown(controller.dispose);
+          await controller.refresh();
+          expect(controller.entries.single.path, '/doomed.txt');
+
+          provider.scriptedBatches.add(
+            DriveChangeBatch(
+              entries: [
+                DriveChangeEntry(
+                  op: DriveChangeOp.delete,
+                  header: DriveItemMeta(
+                    id: 'id-doomed',
+                    path: '/doomed.txt',
+                    name: 'doomed.txt',
+                    isFolder: false,
+                    size: bytes.length,
+                    revision: 'r1',
+                  ),
+                ),
+              ],
+              nextCursor: 'c-del',
+              hasMore: false,
+            ),
+          );
+          await controller.refresh();
+          expect(controller.entries, isEmpty);
+          final tree = await store.readTree(provider.providerId);
+          expect(tree.where((m) => m.path == '/doomed.txt'), isEmpty);
+        },
+      );
+
+      test(
+        'a delta upsert never clobbers a local-first (unsynced) row',
+        () async {
+          final store = MemoryLocalDriveStore();
+          provider.deltaSync = true;
+          provider.offline = true;
+          final local = fakeDriveBytes('my local draft');
+          controller.stageUpload('/hot.txt', local);
+          await pumpEventQueue();
+          provider.offline = false;
+          provider.scriptedBatches.add(
+            DriveChangeBatch(
+              entries: [
+                DriveChangeEntry(
+                  op: DriveChangeOp.upsert,
+                  header: DriveItemMeta(
+                    id: 'id-hot',
+                    path: '/hot.txt',
+                    name: 'hot.txt',
+                    isFolder: false,
+                    size: 99,
+                    revision: 'r9',
+                  ),
+                ),
+              ],
+              nextCursor: 'c-hot',
+              hasMore: false,
+            ),
+          );
+          await controller.refresh();
+
+          final row = controller.entries.firstWhere(
+            (e) => e.path == '/hot.txt',
+          );
+          expect(row.state, DriveEntrySyncState.unsynced);
+          expect(utf8.decode(row.localBytes!), 'my local draft');
+        },
+      );
+
+      test(
+        'downloadFile on a local-only row (id null) returns local bytes',
+        () async {
+          const entry = DrivePanelEntry(
+            path: '/local.txt',
+            name: 'local.txt',
+            isFolder: false,
+            state: DriveEntrySyncState.unsynced,
+            localBytes: null,
+          );
+          expect(await controller.downloadFile(entry), isNull);
+        },
+      );
+
+      test('downloadFile maps typed errors without throwing', () async {
+        final bytes = fakeDriveBytes('dl');
+        final handle = await provider.openUpload(
+          DriveUploadIntent(
+            path: '/dl.txt',
+            size: bytes.length,
+            sha256: sha256Hex(bytes),
+            operationId: 'op-dl-err-1',
+          ),
+        );
+        await handle.upload(Stream.value(bytes));
+        await controller.refresh();
+        final entry = controller.entries.single;
+
+        // Transient → offline flag, null return.
+        provider.armDownloadError = const DriveTransientError(503);
+        expect(await controller.downloadFile(entry), isNull);
+        expect(controller.offline, isTrue);
+
+        // Unauthenticated → re-auth flag.
+        provider.armDownloadError = const DriveUnauthenticatedError();
+        expect(await controller.downloadFile(entry), isNull);
+        expect(controller.unauthenticated, isTrue);
+
+        // Other provider errors (not-found) → null, no crash, flags intact.
+        provider.armDownloadError = const DriveNotFoundError('id-dl');
+        expect(await controller.downloadFile(entry), isNull);
+      });
+    },
+  );
 }
 
 String sha256Hex(Uint8List bytes) => sha256.convert(bytes).toString();

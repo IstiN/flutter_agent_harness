@@ -20,8 +20,7 @@ import 'local_drive_store.dart';
 /// are base64url-encoded into filesystem-safe key segments.
 final class EnvLocalDriveStore implements LocalDriveStore {
   EnvLocalDriveStore({required ExecutionEnv env, this.root = 'drive'})
-    : // ignore: prefer_initializing_formals
-      _env = env;
+    : _env = env; // ignore: prefer_initializing_formals
 
   final ExecutionEnv _env;
 

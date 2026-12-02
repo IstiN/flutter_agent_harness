@@ -48,6 +48,15 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
   /// payload) once — models a broken backend payload on refresh.
   bool armInvalidListResponse = false;
 
+  /// When non-empty, changes(cursor) pops batches from this queue instead
+  /// of answering from the tree — scripts multi-page delta syncs and
+  /// delete/op sequences the tree alone cannot express.
+  final List<DriveChangeBatch> scriptedBatches = [];
+
+  /// When set, the NEXT download(id) throws this error once — exercises
+  /// the controller's typed download failure branches.
+  Object? armDownloadError;
+
   int _changesGeneration = 0;
 
   @override
@@ -60,6 +69,9 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
   @override
   Future<DriveChangeBatch> changes(String cursor) async {
     _guard(true);
+    if (scriptedBatches.isNotEmpty) {
+      return scriptedBatches.removeAt(0);
+    }
     if (armStaleCursor) {
       armStaleCursor = false;
       throw const DriveStaleCursorError();
@@ -158,6 +170,11 @@ final class FakeScriptedDriveProvider implements RemoteDriveProvider {
   @override
   Stream<List<int>> download(String id, {String? revision}) async* {
     _guard(true);
+    if (armDownloadError != null) {
+      final error = armDownloadError;
+      armDownloadError = null;
+      throw error!;
+    }
     for (final file in _files.values) {
       if (file.id == id) {
         yield file.bytes;
