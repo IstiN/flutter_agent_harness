@@ -103,15 +103,19 @@ Future<void> _refreshSettled(AgentCli cli, FakeCliIO io, {String? reason}) =>
 
 void main() {
   late FakeCliIO io;
+  late MemoryExecutionEnv env;
 
   setUp(() {
     io = FakeCliIO();
+    env = MemoryExecutionEnv(cwd: '/work');
   });
 
   tearDown(() => io.close());
 
-  AgentCli queueCli(ProviderQueueRuntime runtime, {http.Client? modelsClient}) =>
-      _queueCli(io, runtime, modelsClient: modelsClient);
+  AgentCli queueCli(
+    ProviderQueueRuntime runtime, {
+    http.Client? modelsClient,
+  }) => _queueCli(io, runtime, modelsClient: modelsClient);
 
   test(
     'AC1: an explicit queue contextWindow survives a differing '
@@ -311,6 +315,111 @@ void main() {
     expect(cli.contextWindowRegistry.isVerified(cli.agent.state.model), isTrue);
     // The carried value is a pin, not a default — no unverified-default note.
     expect(io.out.toString(), isNot(contains('not reported by the endpoint')));
+  });
+
+  test('AC5 failover: a mid-run failover onto a PINNED entry re-publishes '
+      'the pin — the registry row rides the notice listener', () async {
+    // The 2-entry REG shape, scripted so the head dies once with a 502
+    // and the queue fails over onto the pinned second entry (the
+    // agent_cli_queue_model_resync_test.dart failover-factory shape —
+    // the notice listener under test only fires through a REAL notice).
+    final served = <String, int>{};
+    final runtime = ProviderQueueRuntime.build(
+      ProviderQueueResolution(
+        scope: ProviderQueueScope.env,
+        entries: [
+          ProviderQueueEntry(
+            providerType: 'zai',
+            model: 'm-plain',
+            baseUrl: _baseUrl,
+            apiKeyEnv: 'FA_KEY_FO_A',
+          ),
+          ProviderQueueEntry(
+            providerType: 'zai',
+            model: 'm-pin',
+            baseUrl: _baseUrl,
+            apiKeyEnv: 'FA_KEY_FO_B',
+            contextWindow: 700000,
+          ),
+        ],
+        notices: const [],
+      ),
+      secrets: const {'FA_KEY_FO_A': 'fo-a', 'FA_KEY_FO_B': 'fo-b'},
+      policy: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+      streamFactory: (kind, apiKey) => (model, context, {cancelToken}) {
+        final stream = AssistantMessageEventStream();
+        if (apiKey == 'fo-a' && (served[apiKey] ?? 0) == 0) {
+          served[apiKey] = 1;
+          stream
+            ..push(
+              ErrorEvent(
+                reason: StopReason.error,
+                error: AssistantMessage(
+                  content: const [],
+                  api: model.api,
+                  provider: model.provider,
+                  model: model.id,
+                  usage: Usage.zero,
+                  stopReason: StopReason.error,
+                  errorMessage: '502 Bad Gateway',
+                  timestamp: DateTime.utc(2026),
+                ),
+              ),
+            )
+            ..end();
+          return stream;
+        }
+        served[apiKey] = (served[apiKey] ?? 0) + 1;
+        final full = _msg(model);
+        stream
+          ..push(StartEvent(partial: _msg(model)))
+          ..push(DoneEvent(reason: StopReason.stop, message: full))
+          ..end();
+        return stream;
+      },
+    );
+    final cli = AgentCli(
+      config: AgentCliConfig(
+        model: testModel,
+        apiKey: '[REDACTED:Sensitive-Value]',
+        env: env,
+        sessionRoot: '/sessions',
+        providersQueueRuntime: runtime,
+      ),
+      io: io,
+      streamFunction: FakeStreamFunction([textTurn('ok')]).call,
+    );
+    // Wiring shape: the unpinned head publishes nothing — the registry
+    // learns the pin only through the failover-republish leg.
+    expect(cli.agent.state.model.id, 'm-plain');
+    expect(cli.contextWindowRegistry.windowFor(cli.agent.state.model), isNull);
+
+    final run = cli.run();
+    await waitForIt(
+      () async => (await JsonlSessionRepo(
+        fs: env,
+        sessionsRoot: '/sessions',
+      ).list(cwd: '/work')).isNotEmpty,
+      reason: 'session persisted',
+    );
+    io.sendLine('start');
+    await waitForIt(() => !cli.isBusy, reason: 'failover run completed');
+    io.sendLine('/exit');
+    await run;
+
+    // The 502 moved the sticky cursor onto the pinned entry; the notice
+    // listener re-synced the display model AND re-published its pin.
+    expect(runtime.streamFunction.currentModel.id, 'm-pin');
+    expect(cli.agent.state.model.id, 'm-pin');
+    expect(cli.contextWindowRegistry.windowFor(cli.agent.state.model), 700000);
+    expect(
+      cli
+          .contextWindowRegistry
+          .entries[ModelWindowKey.of(cli.agent.state.model)]
+          ?.source,
+      ContextWindowSource.userPin,
+      reason: 'the failover notice re-published the NEW entry\'s pin',
+    );
   });
 
   test('entryForModelId prefers the sticky cursor and falls back to the '
