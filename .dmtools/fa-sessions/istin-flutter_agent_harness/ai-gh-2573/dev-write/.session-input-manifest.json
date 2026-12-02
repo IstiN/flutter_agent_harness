@@ -1,0 +1,489 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-02T20:07:46.594Z",
+  "ticketKey": "pr-2574",
+  "headSha": "e5d69bc9e053332d07989d2bb9f09767e3b05749",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:49415c241e5650ad",
+      "size": 472
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:b9dac402dec13aa8",
+      "size": 58800
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:fcf6089252820eac",
+      "size": 420472
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:ee77ee7d42dc2b68",
+      "size": 1259
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:5d82a70396f03297",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:f50ed95645c35b96",
+      "size": 73752
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:025dfbc6ed7f3b6a",
+      "size": 114
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:bd4031eb7fe447d4",
+      "size": 500
+    },
+    "request.md": {
+      "hash": "fnv1a64:a8702a7ab905159f",
+      "size": 161
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:7566826fc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:25b7fb935959bf2e",
+      "size": 214
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:a8702a7ab905159f",
+      "size": 161
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:0dd42da8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the drive store's second `PersistentWebExecutionEnv` instance races the boot env on the shared IndexedDB envelope — staged uploads, drive planes and chat sessions are erased on web (the F8 fix's own guarantee is defeated by its substrate)**\n\n`resolvePersistentDriveStore()` (this file, line 23) calls `createPlatformEnv()`, which on web constructs a **fresh, second live `PersistentWebExecutionEnv`** (new `MemoryShell` tree + its own debounced persister, `flutter_app/lib/sandbox/env_factory_stub.dart:31-47`) — alongside the env instance `FaApp._boot` already created for the agent/manager (`flutter_app/lib/main.dart:814`). Every `PersistentWebExecutionEnv` instance persists **its own full in-memory tree** to the **same shared store keys** — envelope `'sandbox'` (`persistent_web_env.dart:97`) plus per-path `sandbox.session<path>` records — and neither instance ever sees the other's post-restore writes:\n\n1. **Envelope stomp → drive planes vanish:** the drive env saves `drive/tree`, `drive/outbox/records.jsonl`, `drive/outbox/blobs/*`, `drive/cursor/*` into its envelope; the agent env's next save (`_saveOnce` → `store.save({storageKey: …})`, `persistent_web_env.dart:359`) rewrites the envelope **from its own tree, which has none of the drive files** → the staged offline bytes this card's fix exists to protect are erased from IndexedDB. Reverse direction: the drive env's envelope save erases every non-session sandbox file the agent wrote after the drive env's restore (agent work products silently lost).\n2. **Session rollback:** `_saveOnce` re-saves **every session record in the instance's own tree** (`persistent_web_env.dart:335-341`). The drive env restored sessions at mount-time T₀; the agent env eagerly appends transcript bytes at T₁, T₂…; the next drive mutation's save pass rewrites those `sandbox.session*` keys with the **stale T₀ copies** → chat history rolls back to the drive-mount snapshot on reload.\n\nBoth writers are live in the normal flow of a drive-enabled product (chat session active + Drive rail slot mounted), mutations on both sides recur (session appends are eager; delta-sync/outbox writes are debounced 800 ms + unload flush), so a reload loses one side's post-restore data essentially every cycle. Multi-tab multiplies the writers. This is exactly the failure class the store's doc promises against (\"a restart … reads back exactly what the previous instance wrote\") — true for one instance, false for two over one envelope. Desktop/mobile are unaffected (real files, no whole-tree envelope), but **web is this card's Core tier** (ticket.md tier table).\n\n**Fix direction (author's call which form):** make the drive store share the ONE boot env instance (a process-wide memo of `createPlatformEnv` — like `_cachedHomeEnv` but process-scoped — or resolving the active service's env through the manager), so a single writer owns the envelope; **or** give the drive planes their own store namespace (`drive.*` record keys, disjoint from `sandbox`/`sandbox.session*`); **or** land the dedicated IndexedDB `LocalDriveStore` the ticket's substrate section originally specified. The store unit tests pass because `MemoryExecutionEnv` has no envelope writer — an integration test with **two** `PersistentWebExecutionEnv` instances over one `IdbFsSnapshotStore` (drive write → other-env write → reload read) would pin this regression."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-02:b244ced2",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Doc + design: v4 says the harness owns the *interface, engine, UI slots and the JSR bridge* — NOT a config-driven HTTP backend type. Please update this header after re-platforming (also line 162 which references `[HttpRemoteDriveProvider]`)."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-02:7f843230",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Missing the MetadataSync capability group from v4: `changes(cursor) → {entries[{op,header}], nextCursor, hasMore}` with `supportsChanges` flag and stale-cursor → full-re-list reset. Also missing capability flags `supportsVersions`, `supportsRename`, `uploadStyle`, and a `ConnectionCredentials` token source (currently auth is hard-wired to the HTTP provider's `DriveAuthTokenProvider`)."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-02:f412d0d5",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "This is a network list on every refresh with in-memory-only state — v4 requires the tree to be served from the persistent `LocalDriveStore` (IndexedDB on web) so browsing is instant/offline, with background delta-sync via `changes(cursor)` (full re-list only when `supportsChanges=false`). Also `recursive: true, limit: 500` on `/` will not scale past 500 entries — pagination/cursor is mandatory (v4 §Denial/bloat)."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-02:b7d68894",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Factory only constructs `HttpRemoteDriveProvider`. v4: resolve by `extensionId` from the JSR extension host (`drive` capability granted at trust time), with the bridge validating provider shapes; unknown/untrusted/unavailable → feature disabled with reason (BR1/BR2)."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-02:c0616b31",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "If this provider survives at all, it must not be the product-facing seam: host wire contracts do not belong in the harness (owner: «это не часть Fa знать как хост управляет файлами»). Either delete it in favour of the reference `example-drive` JSR extension, or keep it strictly as a test fixture. The auth typedef also needs to become `ConnectionCredentials` (per-connection token visible only to its owning extension — BR4)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:f751e890",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: superseded v2 platform — ticket mandates the v4 JSR-extension seam**\n\nThis PR ships the **config-driven HTTP backend** (`drive.provider: \"http\"` with `baseUrl`/`paths`/`fieldNames` in `product.json` — `lib/src/drive/drive_config.dart`) but the linked ticket explicitly supersedes that design:\n\n> ticket.md:9 — \"**Fa provides the generic interface, the local-first engine, the UI slots and the JSR provider bridge; providers are extensions** … No provider endpoint, URL or wire contract belongs in the harness.\"\n> ticket.md:43 — bridge API `jsr.ext.drives.registerProvider({ id, capabilities, methods })`; host wiring is `product.json → drive: { provider: \"jsr\", extensionId, cacheBudgetBytes }`.\n\nWhat the ticket requires that this diff does not contain at all:\n\n- **`LocalDriveStore`** + the three local-first planes (IndexedDB tree cache, sha-verified content cache with LRU budget, persistent ordered outbox) — AC1/AC2/AC11 (ticket.md:103–106). The shipped controller (`drive_panel_controller.dart`) holds everything in memory and does a `list('/', recursive: true, limit: 500)` network call on every refresh (open thread 4).\n- **`changes(cursor)`** delta protocol, `supportsChanges`/`supportsVersions`/`supportsRename`/`uploadStyle` capability flags and a `ConnectionCredentials` token source (open thread 3) — the interface here is `list/openUpload/download/meta/versions/rename/delete/quota` with offset pagination only.\n- **The JSR drive-provider bridge** (`drive` capability granted at trust time, shape-validating `registerProvider`, duplicate→last-wins, BR1–BR6) and the reference **`example-drive`** extension — AC8/AC9/AC12 (ticket.md:104–107) are unmet; the factory (`drive_provider_factory.dart`) constructs only `HttpRemoteDriveProvider` (open thread 5).\n\nThe six already-open review threads (1–6) track exactly these gaps per file; the current head addresses none of them — the only commit since the threads is a main-branch merge (`f116a37`, partless transition). Rework here is a **re-platform**, not a patch: resolve providers by `extensionId` through the JSR bridge and move the endpoint contract out of the harness (delete `HttpRemoteDriveProvider` or keep it strictly as a test fixture per open thread 6).\n\nOne additional reason to delete/fixture it rather than ship it: `openUpload` trusts the backend-returned `uploadUrl` blindly (`http_drive_provider.dart:157–164`, only `Uri.tryParse` — no scheme/host check) and the PUT to that URL carries the session Bearer token (`http_drive_provider.dart:262`), so a compromised backend response exfiltrates the session token + bytes to an arbitrary origin. If the fixture survives, validate the upload URL against the config `baseUrl` origin at minimum."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:d4b18ee4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the documented example config fails the shipped parser — feature silently disabled**\n\nThe new doc teaches this `drive:` block (docs/product-cloud.md:214):\n\n```json\n\"list\": \"/v1/files?folder={folder}&limit={limit}&offset={offset}\",\n```\n\nBut `FaHttpDrivePaths.fromJson` **rejects any template containing `?`** (`lib/src/drive/drive_config.dart` — \"must be an absolute path template without query — ignoring the drive feature\"), and the provider builds the list query itself (`path`/`recursive`/`limit`/`offset` query params, `lib/src/drive/http_drive_provider.dart:65-73`). The `{folder}` placeholder in the example is never substituted anywhere — the code only replaces `{id}`/`{revision}`.\n\nSo a host that copies the documented example verbatim gets **the entire drive feature dropped at boot** with only a `fa.product` log warning — exactly the silent-failure mode the gh-2567 conventions try to make visible.\n\nFix the doc to a bare path (`\"list\": \"/v1/files\"`) and document the harness-fixed query params instead; ideally add a doc-example-conformance test that runs the README block through `FaDriveConfig.fromJson` so they can't drift again."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:3e6e7010",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the drive token is the LM host key, not the platform session the docs promise**\n\n`tokenProvider: () async => widget.registry?.keyFor('host')` hands the provider the **ProviderRegistry session key for the `host` preset row** — the LM API key upserted by the boot resolver (issue #2391; `ProviderRegistry.keyFor`, `packages/fa_ui/lib/src/stores/provider_registry.dart:205`). That is a *different credential* from the one the platform calls carry: member routes and the WebSocket authenticate with the **network session token** (`NetworkSession.sessionToken`, `flutter_app/lib/network/fa_network_ws.dart:257`; \"Bearer token for member routes + /ws\", `models.dart:391`).\n\nThe PR's own contract (docs/product-cloud.md:247 and `lib/src/drive/drive_provider.dart:9-11`) says drive calls carry \"the app's existing first-party session (the same one platform/chat calls carry)\". If the first-party drive backend validates the platform session (as platform calls do), **every drive call 401s** for users with a valid session → permanent re-auth banner, feature dead on arrival.\n\nPlease either wire the network session token (`NetworkSession`/`sessionToken()`) or confirm in the PR description that the host contract really is the LM host key — right now code and doc disagree about which credential this is."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:0836c648",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `refresh()` handles only 2 of 8 typed errors — documented states escape as unhandled exceptions**\n\n`refresh()` catches `DriveTransientError` and `DriveUnauthenticatedError` only. Every other typed error escapes:\n\n- **`DriveGraceReadonlyError`** — the mapper throws it for **423 or the `grace_readonly` code on any endpoint** (`lib/src/drive/http_drive_provider.dart:_throwForStatus`), including `list`. It is a documented billing state the ticket requires the UI to surface (\"reads keep working, the UI surfaces the plan state\"), but this panel has **no grace surface at all** (`DriveEntrySyncState` has no grace value, no banner, no chip) — the exception simply escapes.\n- **`DriveInvalidResponseError`** / `DriveNotFoundError` — a malformed backend payload or a vanished root throws out of `_mergeServerPage`'s caller.\n\nAll of these arrive as **unhandled async exceptions**: `refresh()` is fired `unawaited` from `_ensureDriveController` during build, from `retry()`, and from `resolveConflictUseRemote()`. The `finally` resets `_loading`, so the visible result is a stale silent panel that pretends nothing happened — violating the sealed-error→truthful-UI contract in `drive_provider.dart` (\"callers branch on the sealed subtypes to drive truthful UI states\") and AC9's typed-error discipline.\n\nCatch `DriveProviderError` as the base case (like `flush()` and `downloadFile()` already do), map grace-readonly to a visible state, and only special-case transient/unauthenticated for the banners."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:2af0bb0c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `_quotaExceeded` is sticky — the banner never clears**\n\n`_quotaExceeded = true` is set on every 402 (here and in `flush()` at line 370), but **nothing ever sets it back to false**: a later successful `quota()` in `_refreshQuota` updates `_quota` yet leaves the flag, and `refresh()` success only clears `_offline`/`_unauthenticated` (lines 186-188). Once a user hits the quota once, the \"Drive quota exceeded\" banner (drive_panel.dart:96-102, gated solely on `controller.quotaExceeded`) stays **forever until app restart** — even after they free space and quota reads healthy again.\n\nThe panel's own headline contract is \"sync states are truthful\" (`DrivePanelController` class doc) and AC5 wants quota surfaced as a *state*, not a life sentence. Reset `_quotaExceeded = false` when `_refreshQuota` succeeds (and when a replayed upload commits past the earlier 402)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:edbff849",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: non-typed throws poison the outbox FIFO — head op wedged in `syncing` forever**\n\n`flush()` expects `_applyOp` to throw only `DriveProviderError` (the `on DriveProviderError catch` at drive_panel_controller.dart:377 pops the op and marks the row error). But two paths throw **non-typed** exceptions:\n\n1. **This line** — the upload-commit body is decoded with raw `utf8.decode(builder.takeBytes())`. The jsonDecode guard (`_tryDecode`) catches `FormatException` from *JSON parsing only*; invalid UTF-8 bytes throw from `utf8.decode` itself, untyped, before any `DriveInvalidResponseError` is raised. AC9/BR5 explicitly require invalid backend payloads to surface as **typed** errors, never raw exceptions.\n2. `_applyOp` delete uses `_entries.firstWhere(...)` (drive_panel_controller.dart:401) — `StateError` when the row has vanished (e.g. removed by a concurrent `resolveConflictUseRemote` + refresh).\n\nEither throw escapes `flush()`'s catches **after `_markOp(op, syncing)` but before the pop** — the op stays at `_outbox.first` with its chip stuck on \"syncing\", and every subsequent `flush()` retries the same poison op, permanently blocking all queued operations behind it (FIFO head-of-line blocking) until app restart.\n\nWrap the commit decode in the same handling as `_tryDecode` (invalid body → `DriveInvalidResponseError`) and make `flush()` pop/mark-error on any `Object` as a last-resort guard; use `firstWhereOrNull` + a typed not-found path for deletes."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:8342748c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: \"Keep local\" is a silent no-op for delete conflicts**\n\nA conflicted **delete** op reaches `_markConflict` with `localBytes == null` (nothing was staged — the row was synced). The conflict row still renders both buttons, but `resolveConflictKeepLocal` early-returns here, so **\"Keep local\" does nothing** while \"Use remote\" works; and since `refresh()` preserves conflict rows, the row is wedged in conflict until the user picks the other button (or restarts). The banner also shows \"local {size}\" from `entry.size`, implying a local copy that doesn't exist.\n\nEither hide/disable \"Keep local\" when `localBytes == null` (delete conflicts are resolvable only via \"Use remote\"), or define what keeping means for a delete (e.g. re-download the remote bytes and re-queue an upload)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:571b70c9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — v4 re-platform landed.** `product.json → drive:` now carries only `{ provider: \"jsr\", extensionId, cacheBudgetBytes }`:\n\n- `lib/src/drive/drive_config.dart` — the HTTP config classes (`baseUrl`/`paths`/`fieldNames`, `_secureBaseUrl`, `FaHttpDrivePaths`, `FaHttpDriveFieldNames`) are deleted; the v4 parser warns-and-drops anything that is not `provider: \"jsr\"` + a plain `extensionId` (warn conventions preserved). Test: `test/drive/drive_config_test.dart` (endpoint-shaped keys are parsed-but-ignored, non-jsr provider dropped).\n- Provider resolution is by `extensionId` through the JSR bridge: `lib/src/drive/jsr_drive_bridge.dart` (`registerProvider`/`resolve`), consumed by `flutter_app/lib/services/drive/drive_provider_factory.dart`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:3d1d377e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed.** `lib/src/drive/drive_provider.dart` header now states the v4 split: the harness owns the **interface, the local-first engine, the UI slots and the JSR provider bridge** — no config-driven HTTP backend type lives in `lib/`. Line 162's `[HttpRemoteDriveProvider]` reference is gone with the provider itself (see thread 6: the HTTP implementation moved to the test tree as a fixture, `test/drive/fixture/http_drive_provider.dart`, and its doc block says so explicitly)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:4834b436",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — the MetadataSync group is on the seam.** `lib/src/drive/drive_provider.dart` now carries:\n\n- `DriveProviderCapabilities { supportsChanges, supportsVersions, supportsRename, uploadStyle }` (parsed from bridge descriptors) and `RemoteDriveProvider.capabilities`.\n- `changes(String cursor) → DriveChangeBatch { entries[{op, header}], nextCursor, hasMore }` with `DriveChangeOp.upsert|delete`; a cursor the provider no longer accepts surfaces as the new sealed `DriveStaleCursorError`.\n- The engine answers a stale cursor by dropping the stored cursor and **full re-listing** (paginated), never silently skipping changes — `flutter_app/lib/services/drive/drive_panel_controller.dart::_deltaSync` + test \"delta sync via changes(cursor); stale cursor → full re-list\".\n- `ConnectionCredentials` (per-connection token source) replaces the HTTP-only `DriveAuthTokenProvider`; the fixture and the JSR bridge adapter both consume it (BR4)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:e038caf7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — the tree is store-backed and nothing caps at 500.**\n\n- **Persistent metadata plane**: `lib/src/drive/local_drive_store.dart` (`LocalDriveStore`: tree / content / outbox / cursors planes + `MemoryLocalDriveStore` reference; platform-backed stores are swap-in implementations). `DrivePanelController` bootstraps rows **from the store** (`_bootstrap`) — instant, offline browsing; the network sync then merges into the store (`replaceTree`/`putTreeEntry`). Test: \"boot serves the tree from the store; refresh persists it\" (restart with the provider offline still shows the tree).\n- **Delta sync**: `changes(cursor)` batches apply in order when `capabilities.supportsChanges`; full re-list otherwise (thread 3).\n- **Pagination**: the engine pages `list('/', recursive: true, limit: _pageSize(200), offset)` until `hasMore` is false — no fixed cap. Test: \"refresh pages until hasMore is false (900 entries)\" with a paging fake (RED first: the old `limit: 500` single call returned 18-of-900 in the repro).\n- **Persistent writes/content planes**: the FIFO outbox and content cache live in the store; queued writes survive restarts (\"queued writes survive a restart through the persistent outbox\")."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:51427709",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — the factory resolves through the JSR bridge.** `flutter_app/lib/services/drive/drive_provider_factory.dart`:\n\n- `createDriveProvider` resolves `productConfig.driveConfig.extensionId` via `JsrDriveBridge.resolve` (BR1/BR2): unknown/unregistered extension → **null + logged reason** (`fa.product`) → the shell hides the drive slot. No `HttpRemoteDriveProvider` construction, no implicit fallback.\n- `createDrivePanelController` wires the resolved adapter (`JsrBridgeRemoteDriveProvider`), the per-connection `credentials` token source, the injected `LocalDriveStore` and the profile's `cacheBudgetBytes`.\n- The app-level `appDriveBridge` self-registers the reference `example-drive` extension (the shape every host connector copies); host connectors join via `registerProvider` at trust time."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:c0c5935e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — kept strictly as a test fixture.** The owner's call (host wire contracts don't belong in Fa) is honored by re-platforming to the JSR seam and moving `http_drive_provider.dart` out of `lib/` entirely:\n\n- Now `test/drive/fixture/http_drive_provider.dart` (git-mv, `lib/src/drive/http_drive_provider.dart` deleted; barrel export removed). It exercises the `RemoteDriveProvider` contract against the scripted `fake_drive_backend.dart` and pins the error mapping (401/402/409/413/423, grace codes) that the JSR adapter's typed error taxonomy mirrors.\n- Its config is a fixture-local `FixtureHttpDriveConfig` (baseUrl/paths/fieldNames) — `product.json` never carries endpoints again (thread 1).\n- `DriveAuthTokenProvider` → `ConnectionCredentials` (per-connection token source, BR4) — the fixture constructor takes the harness typedef directly.\n- Fixture hardening while it survives: the backend-supplied `uploadUrl` is validated against the configured origin (the PUT carries the Bearer token), and the upload-commit body decodes typed (`_decodeCommitBody` → `DriveInvalidResponseError`), per threads 12's malformed-payload path.\n- The product-facing reference provider is the `ExampleDriveExtension` in `lib/src/drive/jsr_drive_bridge.dart` (in-memory, zero-network, registered through the same validated bridge API)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:ad383e14",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**🚨 Fixed — the v4 JSR-extension seam is shipped.** The superseded v2 platform is gone; every element the ticket mandates is in place:\n\n- **Interface + engine + UI slots + bridge only** (`lib/src/drive/`): `drive_provider.dart` (interface, capabilities, `changes(cursor)`, `ConnectionCredentials`, sealed errors incl. `DriveStaleCursorError`), `local_drive_store.dart` (persistent tree/content/outbox/cursor planes), `jsr_drive_bridge.dart` (shape-validating `registerProvider`, last-wins dedupe with warning, `resolve` by `extensionId`, defensive result validation → typed errors), `drive_config.dart` (`{ provider: \"jsr\", extensionId, cacheBudgetBytes }` only).\n- **`example-drive`** ships as the reference extension (registered through the same bridge validation; hardcodes no product API).\n- **No endpoint/URL/payload knowledge** remains anywhere in `lib/` — the only HTTP implementation lives in the test tree as a fixture (thread 6), so Fa never learns how a host manages files.\n- **product.json** example + conformance test parse the documented block through the shipped parser (thread 8).\n- The local-first app engine (store-backed tree, persistent FIFO outbox, delta sync, truthful states) is in `flutter_app/lib/services/drive/` with the regression tests listed in the threads above.\n\nVerification: `dart test test/drive` 76 passed; `flutter test test/drive/` 24 passed; harness `dart analyze lib test` clean; CRAP census for `lib/src/drive` max CC 11 (threshold 12)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:b5d06ae2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**⚠️ Fixed — doc and parser cannot drift apart now.**\n\n- The doc example (`docs/product-cloud.md`, \"Remote drive panel\") is the v4 block: `{ \"provider\": \"jsr\", \"extensionId\": \"example-drive\", \"cacheBudgetBytes\": 209715200 }` — it parses clean through the shipped `FaDriveConfig.fromJson` (the failing v2 template with `?folder={folder}...` is gone from the doc).\n- **Conformance test**: `test/drive/drive_config_test.dart::doc example conformance` extracts the `drive:` object from docs/product-cloud.md's fenced JSON and asserts it parses **with zero warnings** — if the doc or the parser ever drift again, the suite goes red on either side."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:26d299a7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**⚠️ Fixed — the drive seam now carries the platform session, never the LM host key.**\n\n- `NetworkSessionManager` exposes the memory-only platform token as a public getter: `flutter_app/lib/network/network_session_manager.dart` → `String? get sessionToken` (the same first-party session the platform/member calls authenticate with; memory-only per the wire contract E7).\n- `wide_layout_shell_drive.dart` (partless facade after the merge) wires it as the per-connection credential source: `credentials: () async => widget.networkSessions?.sessionToken`. `registry?.keyFor('host')` is gone from the drive path entirely.\n- Signed-out (null token): the provider's 401 surfaces as the typed `DriveUnauthenticatedError` → the re-auth banner (AC2) — no silent data loss, exactly as the doc promises."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:c0fbf28a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**⚠️ Fixed — all typed errors drive visible states; nothing escapes `refresh()`.** `DrivePanelController.refresh()` now branches over the full sealed set:\n\n- `DriveTransientError` → offline (+ retry affordance);\n- `DriveUnauthenticatedError` → re-auth banner, local data intact;\n- `DriveGraceReadonlyError` → **new `graceReadonly` state** + banner (`driveGraceReadonlyBanner`, en/ru) — grace can arrive on reads too (423/`grace_readonly` on any endpoint), so it is caught on the sync path, not only writes;\n- `on DriveProviderError catch` → **`syncError` message** + banner (`driveSyncErrorBanner`, en/ru) covering conflict/quota/not-found/too-large/**invalid-response** — a malformed listing can no longer escape as an unhandled async exception (test: \"a malformed listing surfaces a sync error, never an escape\");\n- `flush()` mirrors the same taxonomy per-op (thread 12) and downloads (`downloadFile`) map the same set with null-return + truthful flags.\n\nTests: \"grace-readonly surfaces as a visible state, never an escape\" (RED first: the old refresh threw it straight through), plus the malformed-listing case."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:cb7fb59f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**⚠️ Fixed — the banner is a state, not a life sentence.** `_quotaExceeded` now clears on every truthful signal:\n\n- `_refreshQuota` success sets `_quotaExceeded = false` (a healthy `quota()` read after a 402 means the plan moved);\n- a **committed upload** in `_applyOp` also clears it (the write went through — the constraint provably no longer binds);\n- `refresh()` awaits `_refreshQuota` so the cleared state is deterministic, not a later async flip.\n\nTest (RED first): \"quota-exceeded banner clears when quota recovers (not sticky)\" — 402 against a tight limit, then the limit widens + `refresh()` → `quotaExceeded` is false. The old code kept the flag forever."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:8fb164e8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**⚠️ Fixed — the FIFO can never wedge on a poison op.**\n\n- **Typed decode at the source**: the upload-commit body is now decoded typed (`_decodeCommitBody` in `test/drive/fixture/http_drive_provider.dart`) — invalid UTF-8 and non-JSON payloads throw `DriveInvalidResponseError` instead of a raw `FormatException`/`StateError`. The byte-stream decode path the finding quotes is gone with the fixture move (thread 6); the JSR adapter validates every result shape typed as well.\n- **Last-resort guard in the engine**: `DrivePanelController.flush()` adds `on Object catch` after the typed ladder — an untyped throw pops the op, marks the row `error` (with the reason), and the loop continues with the next queued op. Head-of-line blocking is structurally impossible now.\n- **Delete op hardening**: `_applyOp`'s delete resolves the provider id from the persisted record (`DriveOutboxRecord.fileId`) or the row; a row that vanished underneath the queued op skips typed (no `firstWhere`→`StateError` path remains).\n\nTest (RED first): \"an untyped commit throw pops the op and keeps the FIFO moving\" — the fake throws a deliberate `FormatException` on the next commit; the poisoned op drops as an error row and `/second.txt` behind it still commits, `hasPendingWrites` drains false. Plus \"delete of a vanished row is typed — FIFO keeps moving\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:93a25b3f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**💡 Fixed in code (not downgraded — the finding was real).** `resolveConflictKeepLocal` no longer no-ops for delete conflicts:\n\n- **Keep local on a delete conflict = drop the deletion**: the row resolves to `synced` with the server's current revision (`conflictRemoteRevision`) as the new base — the remote file stays, the stale delete op is gone, no bytes re-upload needed (there is no local copy to keep; the row was synced). Previously the row sat wedged in `conflict` until \"Use remote\".\n- The banner no longer implies a local copy: `localBytes == null` renders the new `driveConflictDeleteBanner(revision)` string (en/ru) instead of `driveConflictBanner(localSize, revision)`.\n\nTest (RED first): \"keep local on a delete conflict keeps the remote file (synced)\" — stage a delete offline, bump the remote so the base goes stale, replay → 409 conflict with `localBytes == null`, resolve Keep local → row `synced`. Also fixed en route: `_mergeServerItems` no longer duplicates a conflicted row alongside its server row (the repro's `Too many elements`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:83625762",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the persistence substrate ships memory-only — the Core-tier local-first guarantees are unmet on Flutter web** *(cited spec claim, question-form — if the owner confirms the substrate is in-scope for this card, this becomes blocking)*\n\nThe v4 seam itself is real and verified fixed (see the registry dispositions). But the ONLY `LocalDriveStore` implementation in the repo is `MemoryLocalDriveStore` (`lib/src/drive/local_drive_store.dart` — `grep -r \"implements LocalDriveStore\"` finds nothing else), and this line defaults the controller to it. The app wiring (`wide_layout_shell_drive.dart` → `createDrivePanelController`) passes **no store**, so in the shipped product:\n\n- the tree cache, the **offline-staged outbox (queued bytes!)**, the content cache and the delta cursor all evaporate on reload — a user who staged uploads offline and reloads loses their queued writes (data loss on the core tier);\n- \"instant/offline browsing\" holds only within one process lifetime;\n- the interface's own contracts — \"Survives restarts by contract\" (local_drive_store.dart, writes plane) and the factory doc \"IndexedDB on web, files on desktop\" (`drive_provider_factory.dart:63`) — are satisfied by **no shipped implementation**;\n- the ticket's tier table makes this in-card scope: ticket.md:50-51 — \"**Core (ships now) | Flutter web | all planes on IndexedDB, Web Locks, JSR web worker, drive UI**\". Likewise AC11's \"web impl is covered by widget/IT tests\" (ticket.md:106) has no impl to cover, and AC8's \"binary chunking over the worker envelope\" (ticket.md:103) has no worker envelope — `JsrDriveBridge.invoke` is a pure-Dart callback, no JS/worker bridge exists.\n\nUnderstandable sequencing (the seam + engine contracts + regression tests land first), but the owner resolved the covering thread on the seam delivery while the store stays volatile. Please either **land the IndexedDB `LocalDriveStore` (web worker envelope) in this PR**, or **state the card-boundary change** on the PR/ticket so AC1/AC2/AC8/AC11/AC12 are re-scoped to the next card — if the owner confirms the boundary moved, this finding is withdrawn as out-of-scope."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:0a7754dc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the three new banner states have no golden coverage**\n\nThis rework adds three visible panel states — grace-readonly banner (this line), sync-error banner, and the delete-conflict banner variant — but `flutter_app/test/goldens/drive_panel_golden_test.dart` still renders only the round-1 states (empty/list/quota/conflict with local bytes; zero references to grace/syncError/delete-conflict) and no new goldens landed in this lap.\n\nAGENTS.md makes golden tests mandatory for `flutter_app/lib/` UI changes — these banners are exactly the kind of low-frequency state goldens exist to pin (a regression here ships silently otherwise). Add three cases next to the existing ones: `graceReadonly: true`, `syncError: '…'`, and a conflict row with `localBytes == null` (the delete banner). RU variants ride the existing ru golden pass."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:de159717",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6-lVTQ` — the persistence substrate ships memory-only (⚠️ IMPORTANT)\n\n**Fixed in this rework — the app no longer ships a memory-only drive substrate; the queued-bytes data-loss path is closed.**\n\n## What landed\n\n- **Persistent store implementation** (`lib/src/drive/env_local_drive_store.dart`, barrel-exported): `EnvLocalDriveStore implements LocalDriveStore` — all four planes (tree, content, outbox, delta cursors) persist through one `ExecutionEnv` under `drive/`:\n\n  ```text\n  drive/tree/<prov>.json                       # the cached tree (headers only)\n  drive/content/<prov>/<file>@<rev>.bin        # budgeted content cache\n  drive/outbox/records.jsonl + blobs/<op>.bin  # FIFO outbox, upload bytes durable\n  drive/cursor/<prov>.txt                      # delta-sync cursor\n  ```\n\n  The store keeps zero in-memory state — a restart (a fresh instance over the same env) reads back everything, which is exactly the interface's \"Survives restarts by contract\" clause. Corrupt/torn files read back as empty (the panel boots, never crashes), and opaque server strings (provider/file ids, revisions, operation ids) are base64url-encoded into collision-free path segments (`DriveItemMeta.toJson`/`fromJson` added for the tree plane).\n\n- **App wiring uses the established platform substrate** (`flutter_app/lib/services/drive/persistent_drive_store.dart`): the store is `EnvLocalDriveStore(env: await createPlatformEnv())` — the app sandbox that is **IndexedDB-backed on web (PersistentWebExecutionEnv snapshot) and plain files on IO**, the same persistence home every other app store uses. This satisfies the factory's documented contract (\"IndexedDB on web, files on desktop\", `drive_provider_factory.dart`) by an actually-shipped implementation, not a doc promise.\n\n- **The controller can no longer silently fall back to memory in the shipped product**: `wide_layout_shell_drive.dart` resolves the persistent store BEFORE creating the controller (async warm-up → `mountDriveController`), and the shell gained a `driveStore` seam (injection, like `uploadPicker`) for tests. `createDrivePanelController(store: …)` is always called with the resolved store; `MemoryLocalDriveStore` stays only as the engine-test correctness reference.\n\n## Tests (TDD, RED-first)\n\n- `test/drive/env_local_drive_store_test.dart` (6 tests): the restart proof for all four planes — including the finding's core scenario, **queued upload bytes surviving a restart in FIFO order** — plus per-revision content keys, op pop/replace, cursor clear, corrupt-file tolerance, opaque-id encoding.\n- `flutter_app/test/drive/drive_shell_wiring_test.dart`: pumps the real wide shell with a drive-enabled product and asserts the mounted controller exposes the injected persistent `EnvLocalDriveStore` (the wiring regression that let the memory store ship).\n\n## Card boundary (the part that does NOT land here)\n\n`JsrDriveBridge.invoke` remains a pure-Dart callback — the **JS web-worker envelope with binary chunking (AC8)** does not land in this card. The data-loss substrate above is complete without it (all four planes persist through the app sandbox), so the chunked worker transport moves to the follow-up card together with AC8's chunking work; AC1/AC2/AC11/AC12's persistence guarantees are met by this change. If the owner prefers, this card can be re-scoped instead — but the memory-only default the finding cites is gone either way."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:fb59a44d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6-lVWn` — the three new banner states have no golden coverage (💡 SUGGESTION)\n\n**Fixed — the three banner states have golden cases and captured baselines.**\n\n`flutter_app/test/goldens/drive_panel_golden_test.dart` adds exactly the three suggested cases next to the existing ones:\n\n- **`drive panel — grace-readonly banner`** → `goldens/drive_panel_grace.png`: the scripted fake raises `graceReadonly` (reads gated too) → `controller.graceReadonly` asserts true → the hourglass banner renders.\n- **`drive panel — sync-error banner`** → `goldens/drive_panel_sync_error.png`: `armInvalidListResponse` delivers a malformed listing → typed `DriveInvalidResponseError` → `controller.syncError` asserts non-null → the sync-problem banner renders (never an escape).\n- **`drive panel — delete-conflict banner keeps the row`** → `goldens/drive_panel_delete_conflict.png`: a delete staged offline against a server-side advance → 409 → conflict row with `localBytes == null` (asserted) → renders `driveConflictDeleteBanner` — the banner no longer implies a local copy that does not exist.\n\nAll three run through the same deterministic pipeline as the rest of the suite (`pumpGolden` + `ensureGoldenFonts` real bundled fonts, no network, no clock) and the golden guard map (`golden_guard_test.dart`) already routes `lib/ui/widgets/drive_panel.dart` to this file. The baselines were re-captured through the repo's `golden-regen` flow (macOS runner, pinned 3.50.0 SDK — the same environment the `Golden suite (macOS baselines)` CI leg renders in), so the shipped pixels are the CI-verifiable ones; RU copy rides the existing `drive_panel_ru` scenario."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-02:c7846e15",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "`http` as the only provider type is the superseded v2 design. In v4 `product.json → drive:` carries only `{ provider: \"jsr\", extensionId, cacheBudgetBytes }` — endpoint config lives inside the host's JSR provider extension. Please remove `baseUrl`/`paths`/`fieldNames` from product config (see also lines 60–61, 95–253) and resolve the provider by `extensionId` through the JSR bridge."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:729d8348",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: corrupt-file tolerance only covers `FormatException` — a wrong-shape tree file throws `TypeError`, which escapes `_bootstrap` and leaves the panel permanently empty (the documented \"reads back as empty\" contract is only half-implemented)**\n\nThe class doc promises \"Corrupt or half-written files read back as empty (the panel must boot)\" and the test pins it (`env_local_drive_store_test.dart` \"corrupt files read back as empty, never throw\") — but only for **invalid JSON**. `readTree` (line 114) catches `on FormatException` alone, while every shape-level failure throws `TypeError` instead:\n\n- `jsonDecode(text) as List<Object?>` — a JSON **object** (e.g. `{}`) throws in the cast;\n- `.cast<Map<String, Object?>>()` is lazy — a list of non-maps throws during `.toList()`;\n- `DriveItemMeta.fromJson` uses `!`-casts (`drive_provider.dart` — `json['id']! as String` etc.) — a null/missing field or wrong field type throws at the record level.\n\nAny of those escapes the store, then escapes `DrivePanelController._bootstrap`: `_ready = _bootstrap()` (`drive_panel_controller.dart:127`) is awaited in `refresh()` **outside its try block**, so the error surfaces as an unhandled zone error, `refresh()` can never proceed, and the panel renders empty forever — precisely the boot-crash the contract says must not happen, and it self-heals never (the bad file is only replaced after a successful sync, which never runs).\n\nIn practice this substrate almost never produces valid-JSON-wrong-shape (writes are `jsonEncode` of the typed list; the envelope restore is atomic), so suggestion-level — but the cheap hardening is to widen the catch to shape-tolerant decoding (decode defensively per entry and drop malformed entries, mirroring `_recordFromMap`'s null-tolerant pattern already used for the outbox index) so the doc and the code say the same thing."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:64db4862",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6-uyd9` — the drive store's second `PersistentWebExecutionEnv` races the boot env on the shared IndexedDB envelope (🚨 BLOCKING)\n\n**Fixed in this rework — the factory now hands out ONE platform env per process, so a second live envelope writer no longer exists.**\n\n## What landed\n\n**Process-wide singleton in the factory** (`flutter_app/lib/sandbox/env_factory_stub.dart` and `env_factory_io.dart` — the reviewer's first fix direction, \"a process-wide memo of `createPlatformEnv` — like `_cachedHomeEnv` but process-scoped\"):\n\n- `createPlatformEnv()` is now memoized per process: every implicit call returns **the same instance**, whether it comes from `FaApp._boot` (`main.dart:814`), the drive store (`persistent_drive_store.dart:23`), `app_boot.dart:720`, `agent_service.dart:481`, or the shell's `_cachedHomeEnv` (`wide_layout_shell.dart:1882`). A single writer owns the `sandbox` envelope and the `sandbox.session*` records — the envelope-stomp and session-rollback scenarios are structurally impossible in the shipped app, in both directions.\n- Callers that pass **explicit parameters** (`httpClient`, `webShellRelay`, `snapshotStore`) still get a caller-managed isolated instance — tests and alternate snapshot stores keep their semantics.\n- `resetSharedPlatformEnvForTests()` (`@visibleForTesting`) isolates the singleton across tests in one isolate.\n- `persistent_drive_store.dart`'s doc now states the store rides the shared process env (single writer), so the substrate can't regress silently.\n\n## Tests\n\n- `flutter_app/test/env_factory_io_test.dart`, new group **\"createPlatformEnv process singleton (gh-2573 review: one writer)\"** (4 tests):\n  - **two calls return the SAME instance — a single envelope writer** (the regression pin: un-memoize the factory and this goes red);\n  - **explicit parameters still build an isolated instance** (the DI escape hatch is pinned);\n  - **two live instances over one snapshot store stomp each other** — the reviewer-demanded integration test, run for real over one `InMemoryFsSnapshotStore`: drive side stages upload bytes → agent side restores, writes `/work/output.txt` + a newer `/sessions/c1.jsonl` → drive side queues more bytes and flushes → reload: the drive planes survive but the agent's post-restore file is **erased** — the exact data-loss class the finding describes, now pinned as a characterization test with a loud \"keep the singleton\" reason;\n  - **the shipped composition**: drive planes + an agent file written through the ONE shared env both survive a reload over the same persistence home.\n- Verification on this head: `flutter test test/env_factory_io_test.dart test/drive/` → **60 passed**; root `dart test test/drive/` → **94 passed**; `flutter test test/drive/drive_shell_wiring_test.dart` → **1 passed**.\n\nHead with the fix: `e5d69bc9e0` (rework commits `4ae788247b`, `7265325b5c`, `e5d69bc9e0` on `ai/gh-2573`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:4680487d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6-uygy` — corrupt-file tolerance only covers `FormatException`; wrong-shape tree files throw `TypeError` (💡 SUGGESTION)\n\n**Fixed in this rework — the store's reads are now shape-tolerant, so the documented \"reads back as empty, the panel must boot\" contract holds for wrong-shape files too.**\n\n## What landed\n\n`lib/src/drive/env_local_drive_store.dart`:\n\n- **`readTree` decodes defensively per entry** (the reviewer's suggested shape): non-list JSON reads back as empty; list entries that are not maps are skipped; a record whose fields are missing or mis-typed is dropped (`DriveItemMeta.fromJson` failures are caught per entry, mirroring the outbox index's null-tolerant `_recordFromMap` pattern) instead of escaping as `TypeError` toward `DrivePanelController._bootstrap`.\n- The outer catch is widened `on FormatException` → `on FormatException` **+ `on TypeError`**, so even the lazy-cast paths (`cast<Map<String, Object?>>()` on non-map entries) read back as empty with a `fa.drive` log line.\n- **Same hardening for the outbox index**: `_decodeRecordJson` now also skips a line whose *optional* fields are mis-typed (e.g. `\"baseRevision\": 42` throws `TypeError`, not `FormatException`) — the whole store now honors \"corrupt or half-written files read back as empty, never throw\" for every shape failure, not just invalid JSON.\n\n## Tests\n\n- `test/drive/env_local_drive_store_test.dart`:\n  - **\"wrong-shape tree files read back as empty, never throw\"** — writes `{}`, `[1, 2, 3]`, `[{\"nope\": true}]`, `[{\"id\": null, \"path\": 4}]`, and `[\"a\", {}, null]` into the tree plane; each reads back as empty without throwing (the pre-fix code throws `TypeError` on the first two and on the mis-typed record).\n  - **\"wrong-shape outbox index lines are skipped, never throw\"** — a mis-typed optional field in `records.jsonl` drops the line; the well-formed op behind it still replays.\n- Verification on this head: root `dart test test/drive/` → **94 passed** (including the pre-existing invalid-JSON corrupt-file test).\n\nHead with the fix: `e5d69bc9e0` (rework commits `4ae788247b`, `7265325b5c`, `e5d69bc9e0` on `ai/gh-2573`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:863056e3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The PR implements the superseded v2 design (config-driven HTTP backend, `baseUrl`/`paths`/`fieldNames` in product.json) while ticket gh-2573 mandates the v4 JSR-extension seam — the six already-open owner threads track this and the current head does not address them (the only new commit is a main-branch merge). Five ⚠️ findings on top: doc example rejected by the parser, wrong token source, unhandled typed errors in `refresh()`, a sticky quota-exceeded banner, and a poison-pill path that can wedge the outbox FIFO.\n\n**Key Issues**:\n- 🚨 Scope/platforming: no `LocalDriveStore`, no `changes(cursor)` delta protocol, no `jsr.ext.drives` bridge or reference `example-drive` extension — AC8/AC11/AC12 unmet (see inline thread 1).\n\n**Next Steps**:\n1. Re-platform onto the v4 seam per open threads 1–6 (`provider: \"jsr\"` + `extensionId` in product.json, JSR bridge, reference extension, `LocalDriveStore` planes).\n2. Fix the doc example (docs/product-cloud.md:214) so a host copying it doesn't get the feature silently dropped.\n3. Wire the token source the docs promise (platform session, not the LM host key) and make `refresh()`/`flush()` handle every typed provider error.\n\n**Ranked digest (💡/🪶 overflow)**:\n- lib/src/drive/http_drive_provider.dart:207 — 404 maps to `DriveNotFoundError('')`, dropping the id.\n- flutter_app/lib/ui/widgets/drive_panel.dart:465 + wide_layout_shell_drive.dart:170 — `_formatSize` duplicated in two files.\n- flutter_app/lib/services/drive/drive_file_saver_web.dart:21 — object URL revoked synchronously after `click()`; large downloads can be cancelled on some browsers — defer the revoke.\n- drive_panel_controller.dart `_mergeServerPage` — `error`-state rows silently reset to `synced` on the next refresh with no revalidation.\n- drive_panel_controller.dart `_mergeServerPage` — a `syncing` delete row whose remote still exists is replaced by a `synced` row mid-operation (chip flickers synced during delete)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:3e7c47be",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The rework lands the v4 JSR-extension seam and all 7 previously raised findings verify fixed in this diff (bridge + store seam + reference extension, doc/parser conformance test, platform-session credentials, full typed-error handling, non-sticky quota banner, poison-proof FIFO, delete-conflict keep-local — each with a citable hunk and a RED-first test). One ⚠️ remains: the persistence substrate ships memory-only (no IndexedDB/web-worker implementation), so the Core-tier local-first guarantees on Flutter web — queued offline writes surviving reload above all — are unmet; plus one 💡 (golden coverage for the three new banner states).\n\n**Key Issues**:\n- ⚠️ `LocalDriveStore` has no persistence-backed implementation; the app runs `MemoryLocalDriveStore` — reload wipes the tree, the offline outbox (queued bytes = data loss), the content cache and the delta cursor (ticket.md:50-51 Core tier, AC11; see inline thread 1).\n\n**Next Steps**:\n1. Land the IndexedDB `LocalDriveStore` (+ JS worker envelope) in this PR, or re-scope AC1/AC2/AC8/AC11/AC12 to the next card on the ticket — the thread is question-form and withdraws if the owner moves the boundary.\n2. Add golden cases for the new grace / sync-error / delete-conflict banner states.\n3. Everything else from the previous round is verified fixed — no other rework needed.\n\n**Ranked digest (💡/🪶 overflow)**:\n- lib/src/drive/jsr_drive_bridge.dart:561 — `_JsrUploadHandle.upload` buffers the entire body and sends a single base64 `uploadChunk` (≈2.7× file size transient allocation; the chunked contract is only exercised single-chunk).\n- flutter_app/lib/services/drive/drive_panel_controller.dart:365 — `_fullSync` pages until `hasMore` is false with no iteration bound; a buggy provider returning `hasMore: true` forever spins `refresh()` indefinitely.\n- flutter_app/lib/services/drive/drive_file_saver_web.dart:25 — object URL revoked synchronously after `click()`; large downloads can be cancelled on some browsers — defer the revoke.\n- lib/src/drive/jsr_drive_bridge.dart:268 — a `notFound` envelope without `id` maps to `DriveNotFoundError('')`, dropping the vanished file's identity.\n- flutter_app/lib/services/drive/drive_panel_controller.dart:349 — a delta-sync delete skips non-synced rows; a queued delete racing a server-side delete lands as an error row instead of a quiet drop."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-02:437a019b",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING — `Static gates` (`dart analyze (full)`) failed on commit `e5d69bc9`:\n\n```\nwarning • test/drive/env_local_drive_store_test.dart:197 • The value of the local variable 'store' isn't used. Try removing the variable or using it. (unused_local_variable)\n```\n\nRemove `final store = EnvLocalDriveStore(env: env);` at line 197 in `test/drive/env_local_drive_store_test.dart` and push."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-02:ff7a1183",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🔒 Placeholder conclusion rejected by GitHub (`Tool execution failed: Command execution failed (exit code 1): {\"message\":\"Invalid app_id `57789` - check run can only be modified by the GitHub App that created it.\",\"documentation_url\":\"https://docs.github.com/rest/checks/runs#update-a-check-run\",\"status\":\"403\"}gh: Invalid app_id `57789` - check run can only be modified by the GitHub App that created it. (HTTP 403)`) — the Actions app's check-runs refuse PATCH by the workflow token (ownership rules, gh-857). Falling back to the gh-852 fresh-sha reset. Evidence for the gh-848 placeholder law."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-02:531304e8",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🔁 Ghost-cancelled validation re-dispatched: the newest dispatched validation run (46924610937) concluded CANCELLED before its check runs materialized — no required check will ever re-report on its own (gh-1000 ghost-cancel class, live gh-757). CANCELLED is never a verdict: fresh CI re-dispatched on the same head, merging resumes automatically. (head `b9ac5000fa2335c28f77abbc2f51d5431ef3d0e4`)"
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-02:b7799eeb",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 Ghost-cancel flap (head `b9ac5000fa2335c28f77abbc2f51d5431ef3d0e4`): the machine re-dispatched validation 1× after ghost-cancel and every fresh run was cancelled again — the arm is wedged and a guest PR cannot self-escape (gh-1000 E3). Manual action required: re-run the workflow or inspect the cancel source (gh-748 kicker race)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:95e097cd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: Both round-2 findings verify fixed in this rework (F8: the memory-only substrate is replaced by `EnvLocalDriveStore` over the app sandbox, wired through the shell with a restart-proof test; F9: all three banner states have goldens). One new 🚨 blocks: the drive store's `createPlatformEnv()` call creates a **second live `PersistentWebExecutionEnv`** whose full-tree saves race the boot env on the shared IndexedDB `sandbox` envelope — on web (this card's Core tier) staged offline uploads, the drive planes, agent sandbox files and even chat session records overwrite each other last-writer-wins, so the persistence fix's own guarantee is defeated by its substrate.\n\n**Key Issues**:\n- 🚨 Dual `PersistentWebExecutionEnv` writers stomp the shared IndexedDB envelope + session records (data loss both directions; see inline thread 1, `persistent_drive_store.dart:23`).\n\n**Next Steps**:\n1. Give the drive store a single-writer substrate: share the boot env instance (process-wide memo / the active service's env), use disjoint `drive.*` store keys, or land the dedicated IndexedDB `LocalDriveStore` — plus a two-instance integration test over one `IdbFsSnapshotStore`.\n2. Optional (💡): make `readTree` shape-tolerant so the \"corrupt files read back as empty\" contract holds for wrong-shape files, not just invalid JSON.\n\n**Carried digest (advisory, frozen lines — unchanged from the previous round, not re-opened)**:\n- lib/src/drive/jsr_drive_bridge.dart:561 — `_JsrUploadHandle.upload` buffers the whole body as one base64 `uploadChunk` (≈2.7× file size transient allocation).\n- flutter_app/lib/services/drive/drive_panel_controller.dart:365 — `_fullSync` pages until `hasMore` with no iteration bound; a buggy provider spins `refresh()` forever.\n- flutter_app/lib/services/drive/drive_file_saver_web.dart:25 — object URL revoked synchronously after `click()`; large downloads can be cancelled — defer the revoke.\n- lib/src/drive/jsr_drive_bridge.dart:268 — `notFound` envelope without `id` maps to `DriveNotFoundError('')`, dropping the file's identity.\n- flutter_app/lib/services/drive/drive_panel_controller.dart:349 — a delta-sync delete skips non-synced rows; a racing server-side delete lands as an error row instead of a quiet drop.\n- flutter_app/lib/ui/widgets/wide_layout_shell.dart — `driveControllerWarmup`'s future is never awaited/caught; a resolver failure would surface as an unhandled zone error with the slot silently hidden (near-unreachable today: `PersistentWebExecutionEnv._restore` swallows storage errors — noted for hygiene only)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-02:18d471bd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 rework arm withheld on head e5d69bc9e053332d07989d2bb9f09767e3b05749 — 3/3 red arming attempts left the head unchanged (gh-917). The rework leg keeps closing without a fix (a violation class the agent cannot repair without the local toolchain) — the machine stops retrying here. A human owns this PR: push a fix (a NEW head restarts the budget and validation) or resolve the violation at its source."
+    }
+  ]
+}
