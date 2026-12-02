@@ -2,13 +2,13 @@
 // Use of this source code is governed by a MIT license that can be found in
 // the LICENSE file.
 
-// Part of agent_service.dart: the system-prompt composition lives here so
-// the main file stays under the 2800-line guard (the same part-file
-// discipline as the other agent_service_*.dart members). The class keeps
-// thin static accessors; the composition itself is library-private
-// top-level so both the class and its parts share it.
+import 'package:flutter/foundation.dart';
+import 'package:fa/sandbox/env_factory.dart';
+import 'package:fa/sandbox/sandbox_registry.dart';
+import 'package:fa_ui/fa_ui.dart' show FaUiHost;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-part of 'agent_service.dart';
+import 'agent_service.dart';
 
 /// The platform whose commands the system prompt advertises, decided with
 /// the same signal [createPlatformEnv] uses to pick the [ExecutionEnv]:
@@ -30,7 +30,8 @@ SandboxPlatform _sandboxPlatformOf() => isWebPlatform
 /// ([formatSandboxHostProfile], issue #692 B) pinning the runtime reality
 /// (platform, WASI, no sockets, tool classes, WASI failure first aid);
 /// the desktop prompt stays byte-identical (issue #692 AC2).
-String _effectiveAgentSystemPrompt(
+/// Internal: shared across the agent_service facade files.
+String effectiveAgentSystemPrompt(
   AgentConfig config,
   SecretRedactor? redactor, [
   SandboxPlatform? platformOverride,

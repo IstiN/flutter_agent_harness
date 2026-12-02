@@ -2,12 +2,21 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'wide_layout_shell.dart';
+import 'dart:async';
 
+
+import 'package:fa/l10n/l10n_ext.dart';
+
+import 'package:fa/ui/widgets/messenger_nav_rail.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
 /// Narrow overflow navigation presentation shared by the phone dock's More
 /// action and its responsive secondary destinations.
-extension _WideLayoutShellNavigation on _WideLayoutShellState {
-  Future<void> _showNarrowMoreSheet(
+extension WideLayoutShellNavigation on WideLayoutShellState {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> showNarrowMoreSheet(
     List<MessengerRailDestination> destinations,
   ) {
     return showModalBottomSheet<void>(

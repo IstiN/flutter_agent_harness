@@ -1,11 +1,22 @@
-part of 'fa_tui.dart';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+import 'ansi_markdown.dart';
+import 'tui_prompt.dart';
+
+
+import 'fa_tui.dart';
+
 
 extension FaTuiModelRender on FaTuiModel {
-  List<String> _formattedStickyRows(int width) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  List<String> formattedStickyRows(int width) {
     final src = stickyLines;
-    final cached = _stickyFmtRows;
-    final cachedSrc = _stickyFmtSource;
-    if (_stickyFmtWidth == width &&
+    final cached = stickyFmtRows;
+    final cachedSrc = stickyFmtSource;
+    if (stickyFmtWidth == width &&
         cachedSrc != null &&
         cachedSrc.length == src.length) {
       var same = true;
@@ -19,16 +30,18 @@ extension FaTuiModelRender on FaTuiModel {
     }
     final md = AnsiMarkdown(width: width);
     final rows = [for (final line in src) md.formatLine(line)];
-    _stickyFmtSource = List.of(src);
-    _stickyFmtWidth = width;
-    _stickyFmtRows = rows;
+    stickyFmtSource = List.of(src);
+    stickyFmtWidth = width;
+    stickyFmtRows = rows;
     return rows;
   }
 
   /// Whether a turn echo is ARMED to pin: a run streams and an echo
-  /// exists; whether it pins is the frame plan's call — [_framePlanFor]
+  /// exists; whether it pins is the frame plan's call — [framePlanFor]
   /// dedupes the pin against the painted window (#917). No scroll math.
-  bool get _stickyArmed => busy && stickyLines.isNotEmpty && stickyIndex >= 0;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  bool get stickyArmed => busy && stickyLines.isNotEmpty && stickyIndex >= 0;
 
   /// The first wrapped row just past the pinned echo (rows are counted
   /// wrapped — earlier lines may wrap — and the echo counts as out of a
@@ -39,9 +52,11 @@ extension FaTuiModelRender on FaTuiModel {
   ///
   /// Returns -1 when the cache holds no row starts (no geometry to dedupe
   /// against) — callers keep the echo with the transcript then.
-  int _echoEndRow() {
-    _wrappedLines();
-    final starts = _wrapCache.lineStartRows;
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int echoEndRow() {
+    wrappedLines();
+    final starts = wrapCache.lineStartRows;
     if (starts.isEmpty) return -1;
     final echoEndLine = (stickyIndex + stickyEchoLineCount).clamp(
       0,
@@ -51,7 +66,9 @@ extension FaTuiModelRender on FaTuiModel {
   }
 
   /// The visible window of menu items (start inclusive, end exclusive).
-  MenuWindow _menuWindow() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  MenuWindow menuWindow() {
     // Issue #706: the window must fit the glass. The classic fixed
     // 6-row window plus its title/hint/footer chrome could exceed a
     // short terminal; the frame then overran and the hard glass guard
@@ -61,7 +78,7 @@ extension FaTuiModelRender on FaTuiModel {
     // reserve (progress indicator + frame rules + status = 4, one input
     // row, the menu title, both scroll hints, the models-picker footer)
     // and then shrinks until the rows the window will ACTUALLY render —
-    // counted by the same [_menuLines] math [_menuReservedLines] uses —
+    // counted by the same [_menuLines] math [menuReservedLines] uses —
     // fit under the 5 fixed chrome rows: a fixed reserve cannot know
     // the group-header rows the slash menu interleaves (#275), and
     // ignoring them let grouped menus reopen the top-crop. Floor 1
@@ -76,7 +93,7 @@ extension FaTuiModelRender on FaTuiModel {
   }
 
   /// The item window a [maxVisible]-row cap would show (the pure half
-  /// of [_menuWindow]; the cap loop re-evaluates it as it shrinks).
+  /// of [menuWindow]; the cap loop re-evaluates it as it shrinks).
   MenuWindow _windowFor(int maxVisible) {
     var start = 0;
     if (menuItems.length > maxVisible) {
@@ -93,22 +110,24 @@ extension FaTuiModelRender on FaTuiModel {
 
   /// Exact number of lines the open menu occupies in the view (including
   /// the models-table footer hint row when a models-family picker is open).
-  int get _menuReservedLines {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int get menuReservedLines {
     if (!menuOpen || menuItems.isEmpty) return 0;
-    final (start, end) = _menuWindow();
+    final (start, end) = menuWindow();
     return _menuLines(start, end);
   }
 
   /// Lines the window `[start, end)` renders: title + items + group
   /// headers + '↑/↓ more' hints + the models-picker footer. The cap in
-  /// [_menuWindow] and the frame-height budget both pay THIS number, so
+  /// [menuWindow] and the frame-height budget both pay THIS number, so
   /// a window that fits the budget here cannot overrun the glass.
   int _menuLines(int start, int end) {
     var lines = 1 + (end - start); // title + items
     lines += _groupHeadersIn(start, end); // section headers
     if (start > 0) lines++; // '↑ more'
     if (end < menuItems.length) lines++; // '↓ more'
-    if (_modelPickerFamilyOpen) lines++; // footer hint
+    if (modelPickerFamilyOpen) lines++; // footer hint
     return lines;
   }
 
@@ -127,16 +146,18 @@ extension FaTuiModelRender on FaTuiModel {
 
   /// Prompt-mode frame tail: the prompt zone replaces the input zone and
   /// the status row owns the bottom; no physical cursor anywhere.
-  View _promptModeView(StringBuffer b) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  View promptModeView(StringBuffer b) {
     for (final line in renderTuiPrompt(prompt!, termWidth)) {
       b.writeln(line);
     }
     b.writeln(); // spacer
-    b.write(_statusRow());
+    b.write(statusRow());
     return View(
-      content: _cropToGlass(b.toString()),
+      content: cropToGlass(b.toString()),
       cursor: null,
-      mouseMode: _viewMouseMode,
+      mouseMode: viewMouseMode,
     );
   }
 
@@ -149,8 +170,10 @@ extension FaTuiModelRender on FaTuiModel {
   /// self-contained lines by construction, so dropping leading lines is
   /// ANSI-safe. Caveat: hit-regions shift by the dropped count on this
   /// rare path; the next frame re-derives them.
-  String _cropToGlass(String body) {
-    final paintedRows = _lineCount(body);
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  String cropToGlass(String body) {
+    final paintedRows = faTuiLineCount(body);
     if (paintedRows <= termHeight || termHeight <= 0) return body;
     var idx = 0;
     for (var d = paintedRows - termHeight; d > 0; d--) {
@@ -172,17 +195,19 @@ extension FaTuiModelRender on FaTuiModel {
   /// The slash/model/picker menu block above the input zone. A picker whose
   /// filter matched nothing keeps its title row plus a dim '(no matches)'
   /// hint — vanishing entirely would hide the query being edited.
-  int _writeMenu(StringBuffer b, int baseRow) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  int writeMenu(StringBuffer b, int baseRow) {
     if (!menuOpen) return 0;
     if (menuItems.isEmpty) {
       if (menuModelMode) {
-        b.writeln(_accent2(_menuTitle()));
-        b.writeln(_dim('  (no matches)'));
+        b.writeln(faTuiAccent2(_menuTitle()));
+        b.writeln(faTuiDim('  (no matches)'));
         return 2;
       }
       return 0;
     }
-    b.writeln(_accent2(_menuTitle()));
-    return 1 + _writeMenuItems(b, baseRow + 1);
+    b.writeln(faTuiAccent2(_menuTitle()));
+    return 1 + writeMenuItems(b, baseRow + 1);
   }
 }

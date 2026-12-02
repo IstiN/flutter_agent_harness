@@ -2,7 +2,23 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:fa_ui/fa_ui.dart'
+    show
+        FaChatAttachment,
+        FaChatExpandControl,
+        FaChatMessage,
+        isFaSystemNoticeContent;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'chat_compaction_rows.dart';
+
+import 'package:fa/services/upload.dart';
+import 'agent_service.dart';
+
 
 /// Matches the agent-facing `[attached file: `<path>` — read it with your
 /// tools]` reference every send path prepends per attachment.
@@ -25,7 +41,7 @@ final RegExp _attachedFilePattern = RegExp(
 }
 
 /// Projects a persisted context [Message] back into the UI transcript.
-FahChatMessage _toChatMessage(Message message) {
+FahChatMessage toChatMessage(Message message) {
   switch (message) {
     case UserMessage(:final content):
       if (content is String) {
@@ -98,7 +114,7 @@ FahChatMessage _toChatMessage(Message message) {
 ///
 /// A failed provider run lands its `[[auth-expired:<id>]]` error in the
 /// transcript as an actionable "Session expired — Authorize" card (see
-/// `_finalizeAssistant`). Once a sign-in completes — from that card's own
+/// `finalizeAssistant`). Once a sign-in completes — from that card's own
 /// button, the extension cookie flow, or Settings — the card no longer
 /// reflects reality, and leaving it up invites a pointless second
 /// authorize for a session that is already READY. All stale cards are
@@ -128,7 +144,7 @@ extension AgentServiceTranscript on AgentService {
             'refreshed. Try sending your message again.',
       ),
     );
-    _notify();
+    notify();
   }
 
   /// Rebuilds the visible transcript from the session records via the
@@ -137,20 +153,20 @@ extension AgentServiceTranscript on AgentService {
   /// ordinary rows project exactly as before. The provider context is
   /// never touched — this is a VIEW rebuild. Without a session
   /// (lightweight test services) the live context maps as before.
-  Future<void> _rebuildTranscriptFromSession({Session? session}) async {
-    session ??= _session;
+  Future<void> rebuildTranscriptFromSession({Session? session}) async {
+    session ??= this.session;
     if (session == null) {
       messages
         ..clear()
-        ..addAll(_agent.state.messages.map(_toChatMessage));
+        ..addAll(agent.state.messages.map(toChatMessage));
       return;
     }
     final rows = await session.buildChatTranscriptRows();
     messages
       ..clear()
       ..addAll(
-        _spliceRevealedHistory(
-          chatRowsToFaChatMessages(rows, ordinaryRow: _toChatMessage),
+        spliceRevealedHistory(
+          chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
         ),
       );
   }
@@ -158,14 +174,14 @@ extension AgentServiceTranscript on AgentService {
   /// Re-inserts the previously revealed history rows (gh-2554 AC3) above
   /// their controls after a transcript rebuild, so paging or a
   /// compaction never silently un-reveals what the user opened.
-  List<FahChatMessage> _spliceRevealedHistory(List<FahChatMessage> rebuilt) {
-    if (_revealedHistoryRows.isEmpty) return rebuilt;
+  List<FahChatMessage> spliceRevealedHistory(List<FahChatMessage> rebuilt) {
+    if (revealedHistoryRows.isEmpty) return rebuilt;
     final result = <FahChatMessage>[];
     for (final message in rebuilt) {
       if (message.role == 'compactionExpand' &&
           message.data is FaChatExpandControl) {
         final revealed =
-            _revealedHistoryRows[controlKey(
+            revealedHistoryRows[controlKey(
               message.data as FaChatExpandControl,
             )];
         if (revealed != null) result.addAll(revealed);

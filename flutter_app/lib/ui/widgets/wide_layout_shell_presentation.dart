@@ -2,38 +2,63 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of wide_layout_shell.dart: the build/_buildBody presentation family
-// (the _buildShell* scaffold, the _buildWide* wide-body builders and the
-// presented-surface widgets) lives here so the main file stays under the
-// 2800-line guard. Same library, so private members resolve.
+// Library split out of wide_layout_shell.dart (partless transition,
+// gh #2546): the build/_buildBody presentation family (the _buildShell*
+// scaffold, the _buildWide* wide-body builders and the presented-surface
+// widgets) lives here so the main file stays under the 2800-line guard.
+// Members crossing the facade boundary are promoted; the rest stay
+// library-private.
 
-part of 'wide_layout_shell.dart';
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/session_ui_prefs_store.dart';
+
+import 'package:fa/ui/activity/activity_surface.dart';
+import 'package:fa/ui/apps/files_presentation_panel.dart';
+import 'package:fa/ui/apps/messenger_app_panel.dart';
+import 'package:fa/ui/apps/running_apps_dock.dart';
+import 'package:fa/ui/widgets/messenger_nav_rail.dart';
+import 'package:fa/ui/widgets/messenger_navigation_controls.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_narrow.dart';
+import 'wide_layout_shell_navigation.dart';
+import 'wide_layout_shell_chat_area.dart';
+import 'wide_layout_shell_sidebar.dart';
+import 'wide_layout_shell_settings.dart';
+import 'wide_layout_shell_presentation_surface.dart';
+import 'wide_layout_shell_panels.dart';
+
 
 /// Shell chrome and wide-body presentation: scaffold + bottom nav, the
 /// narrow body and its navigation, the animated wide geometry/sidebar/
 /// center columns, and the presented app/activity surfaces.
-extension _WideLayoutShellPresentation on _WideLayoutShellState {
+extension WideLayoutShellPresentation on WideLayoutShellState {
   /// A presented surface covers the narrow shell (and animates out over
   /// its exit), hiding the bottom chrome while it is on screen.
-  bool _presentationCoversNarrow(bool narrow) =>
-      narrow && (_presentationMounted || _presentationReveal.value > 0);
+  bool presentationCoversNarrow(bool narrow) =>
+      narrow && (presentationMounted || presentationReveal.value > 0);
 
   /// The floating Duo New-chat rail rides the chats-family sections while
   /// no presented surface owns the screen.
-  bool _showsDuoNewChatRail(double duoRailWidth) =>
+  bool showsDuoNewChatRail(double duoRailWidth) =>
       duoRailWidth > 0 &&
-      !_presentationMounted &&
+      !presentationMounted &&
       const {
-        _WideShellSection.chats,
-        _WideShellSection.local,
-        _WideShellSection.activity,
-      }.contains(_section);
+        WideShellSection.chats,
+        WideShellSection.local,
+        WideShellSection.activity,
+      }.contains(section);
 
   /// Scaffold supplies both the required Material ancestor and a snack
   /// host now that no permanent launcher pane owns one. List/Activity
   /// panels need an explicit content lane for their New-chat rail. Apps
   /// and standalone Settings own their SafeArea and must not be inset twice.
-  Widget _buildShellScaffold(
+  Widget buildShellScaffold(
     FahColors colors, {
     required bool narrow,
     required bool presentationCoversNarrow,
@@ -80,7 +105,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
   MessengerNewChatButton _duoNewChatButton(bool narrow) {
     return MessengerNewChatButton(
       key: ValueKey(narrow ? 'narrowShellNewChat' : 'messengerNewButton'),
-      onTap: () => unawaited(_newSession()),
+      onTap: () => unawaited(newSession()),
       label: context.l10n.wideChatFallbackTitle,
     );
   }
@@ -93,7 +118,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     required bool duoNewChat,
     required double duoRailWidth,
   }) {
-    final child = narrow ? _buildNarrowBody(colors) : _buildBody(colors);
+    final child = narrow ? buildNarrowBody(colors) : _buildBody(colors);
     if (!narrow || !duoNewChat) return child;
     return Padding(
       padding: EdgeInsets.only(right: duoRailWidth),
@@ -124,10 +149,10 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     return narrow &&
             !duoNewChat &&
             !presentationCoversNarrow &&
-            _section == _WideShellSection.chats
+            section == WideShellSection.chats
         ? MessengerNewChatButton(
             key: const ValueKey('narrowShellNewChat'),
-            onTap: () => unawaited(_newSession()),
+            onTap: () => unawaited(newSession()),
             label: context.l10n.wideChatFallbackTitle,
           )
         : null;
@@ -154,9 +179,9 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
           bottomInset,
         ),
         child: ListenableBuilder(
-          listenable: _chatController,
+          listenable: chatController,
           builder: (context, _) {
-            final destinations = _railDestinations();
+            final destinations = railDestinations();
             // Devices takes Activity's primary slot (owner call): the
             // remote-machines surface is the daily driver, Activity stays
             // one tap away in the More sheet. Guests have no Devices
@@ -254,7 +279,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
                     label: context.l10n.commonMore,
                     selected: moreSelected,
                     badge: moreBadge == 0 ? null : moreBadge,
-                    onTap: () => _showNarrowMoreSheet(overflow),
+                    onTap: () => showNarrowMoreSheet(overflow),
                   ),
               ],
             );
@@ -269,10 +294,10 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     return LayoutBuilder(
       builder: (context, constraints) {
         return TweenAnimationBuilder<double>(
-          tween: Tween(end: _sidebarCollapsed ? 1.0 : 0.0),
+          tween: Tween(end: sidebarCollapsed ? 1.0 : 0.0),
           duration: FaMotion.duration(
             context,
-            _WideLayoutShellState._sidebarCollapseDuration,
+            WideLayoutShellState.sidebarCollapseDuration,
           ),
           curve: Curves.easeInOutCubic,
           builder: (context, progress, _) =>
@@ -292,9 +317,9 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     BoxConstraints constraints,
     double progress,
   ) {
-    final sidebarWidth =
-        _sidebarWidth +
-        (_WideLayoutShellState._collapsedSidebarWidth - _sidebarWidth) *
+    final sidebarWidthNow =
+        sidebarWidth +
+        (WideLayoutShellState.collapsedSidebarWidth - sidebarWidth) *
             progress;
     final contentCollapsed = progress >= .5;
     // The glass card keeps 8pt floating margins on the window edges
@@ -306,8 +331,8 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     // leading margin is 0 and the content fills the rest.
     final contentWidth =
         (contentCollapsed
-            ? _WideLayoutShellState._collapsedSidebarWidth
-            : _sidebarWidth) -
+            ? WideLayoutShellState.collapsedSidebarWidth
+            : sidebarWidth) -
         8;
     final contentOpacity = contentCollapsed
         ? (progress - .5) * 2
@@ -320,7 +345,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     // (+2px per side over the old 32pt circle) MINUS the 8pt right
     // gutter the open panel now keeps. Other platforms stay inside
     // the panel.
-    final toggleShift = _WideLayoutShellState._isMacOS ? 60 * progress : 0.0;
+    final toggleShift = WideLayoutShellState.isMacOS ? 60 * progress : 0.0;
     // The rail's floating glass card (8pt margins on every side,
     // 1:1 with the collapsed chats panel) + its trailing 8pt
     // margin-as-seam precede the sidebar column, so floating
@@ -332,24 +357,24 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     // 16pt inside the sidebar's right edge (owner call: the open
     // panel's toggle must not hug the panel edge).
     final duoCollapsed =
-        FaDuoControlRail.isActive(context) && _sidebarCollapsed;
+        FaDuoControlRail.isActive(context) && sidebarCollapsed;
     final toggleLeft = duoCollapsed
         // glassSidebarPanel excludes the card's 8pt trailing margin;
         // center in that VISIBLE 88pt pane, not the 96pt layout slot.
-        ? railLeading + (sidebarWidth - 8 - 36) / 2
-        : railLeading + sidebarWidth - 52 + toggleShift;
+        ? railLeading + (sidebarWidthNow - 8 - 36) / 2
+        : railLeading + sidebarWidthNow - 52 + toggleShift;
     // Built once per geometry pass (not per reveal tick), exactly like the
     // pre-decomposition closure capture — the sidebar panel must not
     // restart its internal animations on every reveal-animation frame.
-    final sidebarContent = _buildSidebar(colors, collapsed: contentCollapsed);
+    final sidebarContent = buildSidebar(colors, collapsed: contentCollapsed);
     return AnimatedBuilder(
-      animation: _presentationReveal,
+      animation: presentationReveal,
       builder: (context, _) => _buildWideBodyStack(
         colors,
         tokens,
         constraints,
         progress,
-        sidebarWidth: sidebarWidth,
+        sidebarWidth: sidebarWidthNow,
         sidebarContent: sidebarContent,
         contentWidth: contentWidth,
         contentCollapsed: contentCollapsed,
@@ -377,14 +402,14 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     required double toggleLeft,
     required double railLeading,
   }) {
-    final presentation = _appPresentation;
-    final revealRaw = _presentationReveal.value;
+    final presentation = appPresentation;
+    final revealRaw = presentationReveal.value;
     final reveal = Curves.easeInOutCubic.transform(revealRaw);
     final full = presentation?.fullScreen == true;
     // Presence (not the animation value) gates the slot: the
     // content mounts on the presenting frame itself and the
     // reveal only animates the pane's geometry afterwards.
-    final slotVisible = _presentationMounted && !full;
+    final slotVisible = presentationMounted && !full;
     // Expanded Duo docks the presented surface right like the
     // desktop (owner call: no centered dialog) — the chat owns
     // the left area and the chats list collapses for the run.
@@ -410,7 +435,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
           floatingPanel: floatingPanel,
         ),
         _buildWideSidebarToggle(toggleLeft),
-        if (!_sidebarCollapsed && progress == 0)
+        if (!sidebarCollapsed && progress == 0)
           _buildWidePaneResizeHandle(railLeading, sidebarWidth),
         ..._buildWidePresentationOverlays(
           presentation,
@@ -439,7 +464,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
   }) {
     return Row(
       children: [
-        _buildNavRail(),
+        buildNavRail(),
         _buildWideSidebarColumn(
           colors,
           tokens,
@@ -450,7 +475,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
           contentInTransition: contentInTransition,
         ),
         Expanded(child: _buildWideCenterColumn(colors, tokens)),
-        if (slotVisible && !floatingPanel) _buildDockedPresentationSlot(reveal),
+        if (slotVisible && !floatingPanel) buildDockedPresentationSlot(reveal),
       ],
     );
   }
@@ -516,7 +541,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
       // slice its header at the window's right edge.
       padding: EdgeInsets.zero,
       tokens: tokens,
-      borderRadius: _section == _WideShellSection.apps
+      borderRadius: section == WideShellSection.apps
           ? BorderRadius.zero
           : const BorderRadius.horizontal(right: Radius.circular(18)),
       // The collapsed toggle is floating chrome, never a
@@ -533,10 +558,10 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
       // One shared action centerline in expanded and collapsed states:
       // y=35 with the chat trajectory/copy and the docked Files
       // X/search/overflow controls.
-      top: _WideLayoutShellState._isMacOS ? 17 : 19,
+      top: WideLayoutShellState.isMacOS ? 17 : 19,
       child: MessengerSidebarToggle(
         key: const ValueKey('wideShellSidebarToggle'),
-        expanded: !_sidebarCollapsed,
+        expanded: !sidebarCollapsed,
         // The glass flag tracks the ICON in the circle, not
         // the animation phase: the docked collapse icon (the
         // toggle sits ON the panel) is the flat token state;
@@ -545,13 +570,13 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
         // `progress > 0` kept glass on the expand icon
         // through the whole re-opening animation — an
         // on-surface circle wearing a floating state.
-        floating: _sidebarCollapsed,
-        tooltip: _sidebarCollapsed
+        floating: sidebarCollapsed,
+        tooltip: sidebarCollapsed
             ? context.l10n.chatExpand
             : context.l10n.chatCollapse,
-        onPressed: () => _updateShell(() {
-          _sidebarCollapsed = !_sidebarCollapsed;
-          _sidebarStateBeforePresentation = null;
+        onPressed: () => updateShell(() {
+          sidebarCollapsed = !sidebarCollapsed;
+          sidebarStateBeforePresentation = null;
         }),
       ),
     );
@@ -565,21 +590,21 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
   /// card's padding band and the gutter; the drag
   /// contract (delta → clamp → persist on settle) is
   /// untouched.
-  Widget _buildWidePaneResizeHandle(double railLeading, double sidebarWidth) {
+  Widget _buildWidePaneResizeHandle(double railLeading, double sidebarPaneWidth) {
     return Positioned(
-      left: railLeading + sidebarWidth - 16,
+      left: railLeading + sidebarPaneWidth - 16,
       top: 0,
       bottom: 0,
       child: FaPaneResizeHandle(
         key: kSidebarDragHandleKey,
-        onDragUpdate: (dx) => _updateShell(() {
-          _sidebarWidth = (_sidebarWidth + dx).clamp(
+        onDragUpdate: (dx) => updateShell(() {
+          sidebarWidth = (sidebarWidth + dx).clamp(
             SessionUiPrefsStore.minSidebarWidth,
             SessionUiPrefsStore.maxSidebarWidth,
           );
         }),
-        onDragEnd: _onSidebarDragEnd,
-        onDragCancel: _onSidebarDragEnd,
+        onDragEnd: onSidebarDragEnd,
+        onDragCancel: onSidebarDragEnd,
       ),
     );
   }
@@ -593,14 +618,14 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     required double reveal,
   }) {
     return [
-      if (floatingPanel) _buildFloatingPresentationSlot(reveal),
+      if (floatingPanel) buildFloatingPresentationSlot(reveal),
       ..._buildWideRunningAppsBackdrop(presentation, full),
-      if (_runningApps.isNotEmpty)
+      if (runningApps.isNotEmpty)
         Positioned(
           right: FaDuoControlRail.widthOf(context),
           top: 72,
           bottom: 72,
-          child: Center(child: _buildRunningAppsDock()),
+          child: Center(child: buildRunningAppsDock()),
         ),
     ];
   }
@@ -613,18 +638,18 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     bool full,
   ) {
     return [
-      if (presentation == null && _runningApps.isNotEmpty)
-        Positioned.fill(child: Offstage(child: _buildRunningAppsStack())),
+      if (presentation == null && runningApps.isNotEmpty)
+        Positioned.fill(child: Offstage(child: buildRunningAppsStack())),
       if (presentation != null && full)
-        Positioned.fill(child: _buildRunningAppsStack()),
+        Positioned.fill(child: buildRunningAppsStack()),
     ];
   }
 
   /// The single presented surface: a JS app or the native Files browser.
-  Widget _buildPresentedSurface() {
-    final presentation = _appPresentation;
-    if (presentation != null) return _buildRunningAppsStack();
-    final files = _filesPresentation;
+  Widget buildPresentedSurface() {
+    final presentation = appPresentation;
+    if (presentation != null) return buildRunningAppsStack();
+    final files = filesPresentation;
     if (files == null) return const SizedBox.shrink();
     return FilesAppPanel(
       presentation: files,
@@ -632,7 +657,7 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
       // header's shared action centerline (the collapse toggle's center).
       topCenterline: true,
       duoRailInset: true,
-      onClose: () => unawaited(_dismissPresentedSurface()),
+      onClose: () => unawaited(dismissPresentedSurface()),
     );
   }
 
@@ -698,75 +723,77 @@ extension _WideLayoutShellPresentation on _WideLayoutShellState {
     return MessengerAppPanel(
       presentation: presentation,
       manager: widget.manager,
-      onFullScreen: () => _updateShell(() {
+      onFullScreen: () => updateShell(() {
         presentation.fullScreen = !presentation.fullScreen;
       }),
-      onPin: () => _updateShell(() {
+      onPin: () => updateShell(() {
         presentation.pinned = !presentation.pinned;
       }),
-      onClose: () => unawaited(_dismissPresentedSurface()),
-      onMinimize: () => unawaited(_minimizePresentedApp()),
-      onQuickApps: () => unawaited(_showQuickApps()),
+      onClose: () => unawaited(dismissPresentedSurface()),
+      onMinimize: () => unawaited(minimizePresentedApp()),
+      onQuickApps: () => unawaited(showQuickApps()),
       // A root phone Apps destination has no Back-to-Chats chrome. Desktop
       // docked and Full presentations always expose the same return action.
-      onBack: _isNarrow
+      onBack: isNarrow
           ? null
-          : () => unawaited(_backToChatsFromPresentedApp()),
+          : () => unawaited(backToChatsFromPresentedApp()),
     );
   }
 
-  Widget _buildRunningAppsStack() {
-    final active = _appPresentation;
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildRunningAppsStack() {
+    final active = appPresentation;
     final activeIndex = active == null
         ? 0
-        : _runningApps.indexWhere(
+        : runningApps.indexWhere(
             (presentation) => identical(presentation, active),
           );
     return IndexedStack(
       key: const ValueKey('runningAppsStack'),
       index: activeIndex < 0 ? 0 : activeIndex,
-      children: [for (final app in _runningApps) _buildPresentedApp(app)],
+      children: [for (final app in runningApps) _buildPresentedApp(app)],
     );
   }
 
-  Widget _buildRunningAppsDock() {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildRunningAppsDock() {
     return RunningAppsDock(
       key: const ValueKey('runningAppsDock'),
-      apps: [for (final presentation in _runningApps) presentation.app],
-      activeAppId: _appPresentation?.app.id,
+      apps: [for (final presentation in runningApps) presentation.app],
+      activeAppId: appPresentation?.app.id,
       env: widget.manager.env,
-      onOpen: (app) => unawaited(_activateRunningApp(app.id)),
+      onOpen: (app) => unawaited(activateRunningApp(app.id)),
     );
   }
 
   Widget _buildCenterSurface(FahColors colors) {
-    return switch (_section) {
-      _WideShellSection.chats => _buildChatArea(colors),
+    return switch (section) {
+      WideShellSection.chats => buildChatArea(colors),
       // The devices tree lives in the sidebar column (the Local panel's
       // slot); the message column keeps the chat.
-      _WideShellSection.devices => _buildChatArea(colors),
-      _WideShellSection.local => _buildChatArea(colors),
-      _WideShellSection.activity => SafeArea(
+      WideShellSection.devices => buildChatArea(colors),
+      WideShellSection.local => buildChatArea(colors),
+      WideShellSection.activity => SafeArea(
         key: const ValueKey('wideDuoActivitySafeArea'),
         top: false,
         bottom: false,
         left: false,
         child: ActivityDetailPanel(
-          controller: _activityController,
-          onOpenSession: _openActivitySession,
+          controller: activityController,
+          onOpenSession: openActivitySession,
           showFirstWhenUnselected: true,
         ),
       ),
-      _WideShellSection.apps => _buildAppsArea(),
+      WideShellSection.apps => buildAppsArea(),
       // Settings owns its floating Duo rail just like the standalone route.
       // Insetting here as well would move Back one rail-width to the left.
-      _WideShellSection.settings => SafeArea(
+      WideShellSection.settings => SafeArea(
         key: const ValueKey('wideDuoSettingsSafeArea'),
         top: false,
         bottom: false,
         left: false,
         right: false,
-        child: _buildSettingsArea(),
+        child: buildSettingsArea(),
       ),
     };
   }

@@ -1,10 +1,27 @@
-part of 'wasm_shell.dart';
 
-extension _WasiShellStageIo on WasiSandboxShell {
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:path/path.dart' as p;
+import 'package:wasm_run/wasm_run.dart';
+
+import 'package:fa/sandbox/glob_expand.dart';
+import 'package:fa/sandbox/python_http_bridge.dart';
+import 'package:fa/sandbox/wasm_shell_builtins.dart';
+import 'wasm_shell.dart';
+import 'wasm_shell_paths.dart';
+import 'wasm_shell_stages.dart';
+
+/// Internal: shared across the wasm_shell facade files.
+extension WasiShellStageIo on WasiSandboxShell {
   /// Writes a stage's stdout to its `>`/`>>` redirect target, the output
   /// accumulator (last stage), or the execution's pipe file. `2>&1` with a
   /// file target appends [stderrBytes] to the same file.
-  Future<void> _writeStageStdout(
+  Future<void> writeStageStdout(
     List<int> stdoutBytes,
     List<int> stderrBytes,
     StageRedirects redirects, {
@@ -16,7 +33,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
   }) async {
     final stdoutFile = redirects.stdoutFile;
     if (stdoutFile != null) {
-      final target = _resolveSandboxPath(stdoutFile, _effectiveCwd(options));
+      final target = resolveSandboxPath(stdoutFile, effectiveCwd(options));
       await _writeRedirectBytes(
         stdoutBytes,
         target,
@@ -29,7 +46,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
       _captureStageStdout(stdoutBytes);
     }
     if (isLast) return;
-    await _writePipeFile(stdoutBytes, '$index', tempFiles, pipeDir);
+    await writePipeFile(stdoutBytes, '$index', tempFiles, pipeDir);
   }
 
   /// Appends the final stage's stdout text to the exec accumulator and the
@@ -37,15 +54,15 @@ extension _WasiShellStageIo on WasiSandboxShell {
   void _captureStageStdout(List<int> bytes) {
     final text = utf8.decode(bytes, allowMalformed: true);
     if (text.isEmpty) return;
-    _lastStdout = (_lastStdout ?? '') + text;
-    _capture.feed(text);
-    // WASM stages stream through _subscribeStdout; only Dart builtins
+    lastStdout = (lastStdout ?? '') + text;
+    capture.feed(text);
+    // WASM stages stream through subscribeStdout; only Dart builtins
     // reach this sink without already delivering their output callback.
   }
 
   /// Writes a stage's stderr to its redirect target or the accumulator.
   /// `>&2`/`1>&2` with a file target appends [stdoutBytes] to the same file.
-  Future<void> _storeStageStderr(
+  Future<void> storeStageStderr(
     List<int> stderrBytes,
     List<int> stdoutBytes,
     StageRedirects redirects, {
@@ -54,7 +71,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
   }) async {
     final stderrFile = redirects.stderrFile;
     if (stderrFile != null) {
-      final target = _resolveSandboxPath(stderrFile, _effectiveCwd(options));
+      final target = resolveSandboxPath(stderrFile, effectiveCwd(options));
       await _writeRedirectBytes(
         stderrBytes,
         target,
@@ -67,15 +84,15 @@ extension _WasiShellStageIo on WasiSandboxShell {
     }
     final text = utf8.decode(stderrBytes, allowMalformed: true);
     if (isLast && text.isNotEmpty) {
-      _lastStderr = (_lastStderr ?? '') + text;
+      lastStderr = (lastStderr ?? '') + text;
     }
   }
 
   /// Directory lister for glob expansion (gh-1393 WS-1): a guest sandbox
   /// path in, its entries out; `null` when the path is not a directory (or
   /// is unreadable — the walker treats that as "no candidates").
-  Future<List<GlobEntry>?> _globListDir(String guestPath) async {
-    final dir = io.Directory(_hostPath(guestPath));
+  Future<List<GlobEntry>?> globListDir(String guestPath) async {
+    final dir = io.Directory(hostPath(guestPath));
     try {
       final entries = <GlobEntry>[];
       await for (final entity in dir.list(followLinks: true)) {
@@ -90,7 +107,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
   }
 
   /// Writes [bytes] to a redirect target inside the sandbox. I/O failures
-  /// surface as [_RedirectWriteError] carrying a clean, sandbox-path-only
+  /// surface as [RedirectWriteError] carrying a clean, sandbox-path-only
   /// message (issue #1156 E2/E4).
   ///
   /// `/dev/null` is a null sink (gh-1393 WS-1): bytes are discarded and
@@ -103,7 +120,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
     required bool append,
   }) async {
     if (isNullDevicePath(sandboxFile)) return;
-    final file = _hostFile(sandboxFile);
+    final file = hostFile(sandboxFile);
     try {
       await file.parent.create(recursive: true);
       if (append) {
@@ -114,30 +131,31 @@ extension _WasiShellStageIo on WasiSandboxShell {
     } on io.FileSystemException catch (error) {
       // toString() carries the OS phrase (`Permission denied`) — message
       // alone is just `Cannot open file`.
-      throw _RedirectWriteError(
+      throw RedirectWriteError(
         sandboxFile,
-        _sanitizeSandboxText(error.toString()),
+        sanitizeSandboxText(error.toString()),
       );
     }
   }
 
   /// Persists a non-final stage's stdout into the execution's unique pipe
-  /// dir (see [_runPipeline]); the caller feeds the sandbox path to the
+  /// dir (see [runPipeline]); the caller feeds the sandbox path to the
   /// next stage.
-  Future<io.File> _writePipeFile(
+  Future<io.File> writePipeFile(
     List<int> bytes,
     String name,
     List<io.File> tempFiles,
     String pipeDir,
   ) async {
-    final temp = _hostFile('$pipeDir/pipe_$name');
+    final temp = hostFile('$pipeDir/pipe_$name');
     await temp.parent.create(recursive: true);
     await temp.writeAsBytes(bytes);
     tempFiles.add(temp);
     return temp;
   }
 
-  Future<void> _cleanup(List<io.File> files) async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<void> cleanup(List<io.File> files) async {
     for (final file in files) {
       try {
         if (await file.exists()) await file.delete();
@@ -149,7 +167,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
 
   /// Builds the WASM instance for one stage, mapping builder failures to a
   /// spawn error.
-  Future<Result<WasmInstance, ExecutionError>> _buildStageInstance({
+  Future<Result<WasmInstance, ExecutionError>> buildStageInstance({
     required WasmModule module,
     required String command,
     required List<String> argv,
@@ -211,9 +229,10 @@ extension _WasiShellStageIo on WasiSandboxShell {
     return preopenedDirs;
   }
 
-  StreamSubscription<Uint8List>? _subscribeStdout(
+/// Internal: shared across the wasm_shell facade files.
+  StreamSubscription<Uint8List>? subscribeStdout(
     WasmInstance instance,
-    _StageIo io,
+    StageIo io,
     FaHttpBridge? bridge,
     void Function(String)? onStdout,
     bool captureStdout,
@@ -239,9 +258,10 @@ extension _WasiShellStageIo on WasiSandboxShell {
         : null;
   }
 
-  StreamSubscription<Uint8List>? _subscribeStderr(
+/// Internal: shared across the wasm_shell facade files.
+  StreamSubscription<Uint8List>? subscribeStderr(
     WasmInstance instance,
-    _StageIo io,
+    StageIo io,
     void Function(String)? onStderr,
     bool captureStderr, {
     WasiPythonNoiseFilter? noiseFilter,
@@ -270,9 +290,9 @@ extension _WasiShellStageIo on WasiSandboxShell {
   /// Races the WASI start against the timeout, then drains the stdio
   /// streams (bounded), cancels the subscriptions, disposes the instance
   /// and flushes the bridge tail.
-  Future<({Object? runError, bool timedOut, Duration timeout})> _runWasiStart(
+  Future<({Object? runError, bool timedOut, Duration timeout})> runWasiStart(
     WasmInstance instance,
-    _StageIo io,
+    StageIo io,
     FaHttpBridge? bridge, {
     required StreamSubscription<Uint8List>? stdoutSub,
     required StreamSubscription<Uint8List>? stderrSub,
@@ -281,7 +301,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
     // gh-1444 C5: the flat 30s default killed every fs-wide scan (`find /`,
     // 184 `timeout 0:00:30` lines in one session log). The mobile sandbox
     // default is now 120s — honest timeout text + captured partial output
-    // (see resolveStageOutcome/_runStage) tell the model what happened.
+    // (see resolveStageOutcome/runStage) tell the model what happened.
     final timeout = options?.timeout ?? const Duration(seconds: 120);
     debugPrint('[wasm_shell] starting _start with timeout $timeout...');
     var timedOut = false;
@@ -311,7 +331,7 @@ extension _WasiShellStageIo on WasiSandboxShell {
       // chunks — cancelling immediately swallows fast-exit output (jq/qjs/
       // echo rows came up empty). Give the streams a bounded quiet window
       // to land their bytes; never wait on a stream that never closes.
-      await _drainStageStdio(io);
+      await drainStageStdio(io);
       debugPrint('[wasm_shell] cancelling stdio subscriptions...');
       await stdoutSub?.cancel();
       await stderrSub?.cancel();

@@ -1,29 +1,51 @@
-part of 'agent_cli.dart';
+/// The GitHub Copilot provider branch of `/provider`: connects an account
+/// (device flow or a pasted GitHub token), saves it as a named registry
+/// entry, and refreshes its OAuth token. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../model_roles/provider_catalog.dart';
+import '../providers/copilot_device_flow.dart';
+import '../providers/copilot_oauth.dart';
+import '../providers/models_for_endpoint.dart';
+
+import 'custom_providers.dart';
+
+import 'agent_cli.dart';
 
 extension ProviderCopilotAuth on AgentCli {
   /// The `/provider copilot` branch: connects a GitHub Copilot account
   /// (device flow, or pasting an existing GitHub token) and saves it as a
   /// named registry entry. Returns true when the command targeted the flow.
-  bool _startCopilotArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startCopilotArg(List<String> args) {
     if (args.first != copilotDispatchHint) return false;
     if (args.length > 1) {
       io.writeln('usage: /provider copilot');
       return true;
     }
-    unawaited(_handleCopilotConnectCommand());
+    unawaited(handleCopilotConnectCommand());
     return true;
   }
 
   /// Runs the Copilot connect flow with the shared flow gate (the REPL
   /// keeps reading lines so the flow's prompts get answered).
-  Future<void> _handleCopilotConnectCommand() async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleCopilotConnectCommand() async {
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await _runCopilotConnectCommand();
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -36,7 +58,7 @@ extension ProviderCopilotAuth on AgentCli {
         if (entry.apiType == copilotDispatchHint) entry,
     ];
     if (accounts.isNotEmpty) {
-      final choice = await _pickOption('Copilot account', [
+      final choice = await pickOption('Copilot account', [
         for (final entry in accounts)
           (entry.name, entry.name, '${entry.baseUrl} · ${entry.modelId}'),
         (
@@ -50,7 +72,7 @@ extension ProviderCopilotAuth on AgentCli {
         return;
       }
       if (choice != 'add') {
-        await _switchToSavedProvider(registry!.find(choice)!);
+        await switchToSavedProvider(registry!.find(choice)!);
         return;
       }
     }
@@ -64,7 +86,7 @@ extension ProviderCopilotAuth on AgentCli {
   /// token (the always-available fallback — the device flow can be
   /// rejected server-side, or the host has no browser). Null = cancelled.
   Future<String?> _askCopilotGithubToken() async {
-    final mode = await _pickOption('Copilot sign-in', [
+    final mode = await pickOption('Copilot sign-in', [
       (
         'device',
         'GitHub device flow',
@@ -82,7 +104,7 @@ extension ProviderCopilotAuth on AgentCli {
     }
     if (mode == 'paste') {
       while (true) {
-        final typed = await _askLine('GitHub token: ', secret: true);
+        final typed = await askLine('GitHub token: ', secret: true);
         final token = typed?.trim();
         if (token == null || token.isEmpty) {
           io.writeln('Copilot connect cancelled');
@@ -176,7 +198,7 @@ extension ProviderCopilotAuth on AgentCli {
     // An existing COPILOT entry under the same name is the re-auth target,
     // not a clash (the plan — and so the URL — isn't known yet).
     final name =
-        await _askConnectProviderName(
+        await askConnectProviderName(
           fallback,
           allowClash: (entry) => entry.apiType == copilotDispatchHint,
         ) ??
@@ -192,7 +214,7 @@ extension ProviderCopilotAuth on AgentCli {
     final keyName =
         registry?.find(name)?.keyName ??
         CustomProviderRegistry.copilotEntryKeyName(name);
-    await _storeProviderToken(spec, baseUrl, githubToken, keyName: keyName);
+    await storeProviderToken(spec, baseUrl, githubToken, keyName: keyName);
     // Surface the token-exchange failure NOW: the /models dialect below
     // swallows errors into an empty list, which would drop the user into
     // manual model entry with no hint why (fine-grained PAT, no Copilot
@@ -217,7 +239,7 @@ extension ProviderCopilotAuth on AgentCli {
     // its branch now (gh-1990): the exchange status, the /models HTTP
     // status, or the filter counts — never a bare drop to manual entry.
     ModelsFetchReport? copilotReport;
-    final ids = await _fetchProviderModelIds(
+    final ids = await fetchProviderModelIds(
       spec.name,
       baseUrl,
       githubToken,
@@ -245,8 +267,8 @@ extension ProviderCopilotAuth on AgentCli {
       }
     }
     final picked = ids.isNotEmpty
-        ? await _pickModelFromList(ids, title: 'Copilot model')
-        : await _manualModelId();
+        ? await pickModelFromList(ids, title: 'Copilot model')
+        : await manualModelId();
     if (picked == null) {
       io.writeln('Copilot connect cancelled');
       return;
@@ -260,9 +282,9 @@ extension ProviderCopilotAuth on AgentCli {
         keyName: keyName,
       ),
     );
-    _activeCustomName = name;
+    activeCustomName = name;
     io.writeln('saved provider $name (listed in /provider)');
-    await _switchProvider(
+    await switchProvider(
       spec,
       baseUrl,
       picked,
@@ -275,18 +297,18 @@ extension ProviderCopilotAuth on AgentCli {
   /// Copilot hosts, or an explicit base URL for anything new/corporate.
   /// Null = cancelled.
   Future<String?> _copilotAskAccountType() async {
-    final plan = await _pickOption('Copilot plan', [
+    final plan = await pickOption('Copilot plan', [
       ('individual', 'individual', copilotIndividualBaseUrl),
       ('business', 'business', copilotBusinessBaseUrl),
       ('enterprise', 'enterprise', copilotEnterpriseBaseUrl),
-      (_cubePickCustom, 'custom base URL', 'a corporate/new Copilot endpoint'),
+      (cubePickCustom, 'custom base URL', 'a corporate/new Copilot endpoint'),
     ]);
     return switch (plan) {
       null => null,
       'individual' => copilotIndividualBaseUrl,
       'business' => copilotBusinessBaseUrl,
       'enterprise' => copilotEnterpriseBaseUrl,
-      _ => _askLine(
+      _ => askLine(
         'Copilot API base URL: ',
       ).then((typed) => typed?.trim().isEmpty ?? true ? null : typed!.trim()),
     };

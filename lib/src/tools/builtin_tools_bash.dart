@@ -1,5 +1,43 @@
-/// The `bash` tool ([shellTool], a ported subset of pi's `tools/bash.ts`) and the `bash_job` tool ([bashJobTool]): foreground runs with transient-failure retries, the yield-aware job path, password-prompt detection wiring, and background-job status/output/stop actions. Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// The `bash` tool ([shellTool], a ported subset of pi's `tools/bash.ts`) and the `bash_job` tool ([bashJobTool]): foreground runs with transient-failure retries, the yield-aware job path, password-prompt detection wiring, and background-job status/output/stop actions. Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+
+import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../approval/approval.dart';
+import '../approval/bash_interceptor.dart';
+import '../approval/bash_shape_redaction.dart';
+import '../cancel_token.dart';
+import '../env/execution_env.dart';
+import '../redact/redaction_types.dart';
+import '../types.dart';
+
+import 'bash_auto_background.dart';
+import 'builtin_tools.dart';
+import 'builtin_tools_truncate.dart';
+import 'job_id_resolution.dart';
+import 'password_prompt.dart';
+import 'shell_jobs.dart';
+
+/// Maximum shell timeout: pi clamps at the int32 max milliseconds.
+/// Internal: shared across the builtin_tools facade files.
+@internal
+const maxTimeoutMs = 2147483647;
+
+/// Backoff between bash retry attempts.
+/// Internal: shared across the builtin_tools facade files.
+@internal
+const bashRetryBackoff = Duration(seconds: 1);
+
+/// Output-silence window before a pending password-ask match fires the
+/// sheet (issue #367); parameterized for tests.
+/// Internal: shared across the builtin_tools facade files.
+@internal
+const bashPasswordQuiet = Duration(milliseconds: 250);
 
 // ---------------------------------------------------------------------------
 // bash (ported subset of pi's tools/bash.ts)
@@ -10,9 +48,9 @@ Duration _resolveTimeout(num timeoutSeconds) {
     throw StateError('Invalid timeout: must be a finite number of seconds');
   }
   final timeoutMs = (timeoutSeconds * 1000).round();
-  if (timeoutMs > _maxTimeoutMs) {
+  if (timeoutMs > maxTimeoutMs) {
     throw StateError(
-      'Invalid timeout: maximum is ${_maxTimeoutMs / 1000} seconds',
+      'Invalid timeout: maximum is ${maxTimeoutMs / 1000} seconds',
     );
   }
   return Duration(milliseconds: timeoutMs);
@@ -248,9 +286,9 @@ String? foregroundSleepDenial(String command, {required bool canJob}) {
 AgentTool shellTool(
   ExecutionEnv env, {
   ShellJobRegistry? jobs,
-  Duration retryBackoff = _bashRetryBackoff,
+  Duration retryBackoff = bashRetryBackoff,
   PasswordPromptCallback? onPasswordPrompt,
-  Duration passwordQuiet = _bashPasswordQuiet,
+  Duration passwordQuiet = bashPasswordQuiet,
   Duration autoBackgroundAfter = const Duration(
     seconds: defaultShellAutoBackgroundSeconds,
   ),
@@ -817,13 +855,13 @@ String _bashOutput(ShellExecResult execResult) {
 
 /// Truncates command output to the tail, annotating what was cut.
 String _truncateBashOutput(String output) {
-  final truncation = _truncateTail(output);
+  final truncation = truncateTail(output);
   if (!truncation.truncated) return output;
   final startLine = truncation.totalLines - truncation.outputLines + 1;
   final endLine = truncation.totalLines;
   var notice =
       '\n\n[Showing lines $startLine-$endLine of ${truncation.totalLines}';
-  if (truncation.truncatedBy == _TruncatedBy.bytes) {
+  if (truncation.truncatedBy == TruncatedBy.bytes) {
     notice += ' (${formatToolSize(defaultToolMaxBytes)} limit)';
   }
   return '${truncation.content}$notice.]';
@@ -1060,10 +1098,10 @@ Future<ToolExecutionResult> _settledInlineResult(
     rawOutput = rawOutput.substring(0, rawOutput.length - 1);
   }
   // Issue #1408 AC3 (review 5456649624): the notice rides AFTER
-  // tail-truncation — _truncateTail keeps the TAIL, so a head-prefixed
+  // tail-truncation — truncateTail keeps the TAIL, so a head-prefixed
   // notice is cut exactly when the output is long enough to truncate,
   // silently defeating the "the agent sees the rewrite" contract.
-  final truncation = _truncateTail(rawOutput);
+  final truncation = truncateTail(rawOutput);
   var output = !truncation.truncated
       ? rawOutput
       : '${truncation.content}\n\n[Showing lines '

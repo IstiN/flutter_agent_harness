@@ -3,10 +3,19 @@
 // push — presentation only, the task machinery's data and contracts are
 // read, never changed.
 //
-// Part of agent_cli.dart (the _WaitingCoordinator pattern): the state
-// lives on this coordinator, not on [AgentCli], to keep the host class
-// under the line gate.
-part of 'agent_cli.dart';
+// A facade library importing `agent_cli.dart` (the WaitingCoordinator
+// pattern): the state lives on this coordinator, not on [AgentCli], to
+// keep the host class under the line gate.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../utils/list_equals.dart';
+import 'subagent_board.dart';
+
+import 'agent_cli.dart';
 
 /// The 1 Hz repaint cadence for the age/cost columns while a row is live
 /// (the card's refresh path). Pushes are deduped against the last render,
@@ -18,8 +27,9 @@ const _subagentBoardTickInterval = Duration(seconds: 1);
 /// [TaskBoardRegion], and pushes the rendered rows to the TUI. A 1 Hz
 /// ticker re-renders the age/cost columns while anything is live; pushes
 /// are deduped, so an unchanged frame costs nothing.
-final class _SubagentBoardCoordinator {
-  _SubagentBoardCoordinator(this._cli);
+/// Internal: shared across the agent_cli facade files.
+final class SubagentBoardCoordinator {
+  SubagentBoardCoordinator(this._cli);
 
   final AgentCli _cli;
 
@@ -35,16 +45,16 @@ final class _SubagentBoardCoordinator {
   /// The last pushed render (text view) — the dedupe key.
   List<String> _lastPushed = const [];
 
-  DateTime _now() => _cli._waitingClock();
+  DateTime _now() => _cli.waitingClock();
 
-  bool get _wired => _cli._useTui && _cli._tuiController != null;
+  bool get _wired => _cli.useTui && _cli.tuiController != null;
 
   /// Any task-machinery event (subagent registry event, task-job start or
   /// settle): re-derive every row from the registry and refresh. Cheap —
   /// the region upsert is idempotent and the push dedupes.
   void refresh() {
-    if (!_cli._useTui) return;
-    for (final handle in _cli._subagentManager.handles) {
+    if (!_cli.useTui) return;
+    for (final handle in _cli.subagentManager.handles) {
       region.upsert(subagentRecordOf(handle), at: _now());
     }
     _push();
@@ -80,7 +90,7 @@ final class _SubagentBoardCoordinator {
   /// (review thread 1): the flash→dim collapse re-renders the same text
   /// dimmed, and a text-only key would suppress exactly that push.
   void _push() {
-    final controller = _cli._tuiController;
+    final controller = _cli.tuiController;
     if (controller == null) return;
     final rows = region.rows(now: _now(), width: controller.termWidth);
     final texts = [for (final row in rows) '${row.text}|${row.bright}'];
@@ -103,31 +113,31 @@ extension AgentCliSubagentBoardSeams on AgentCli {
   /// Test seam: fires one coordinator refresh now (the task-machinery
   /// event entry point).
   @visibleForTesting
-  void subagentBoardRefreshForTest() => _subagentBoard.refresh();
+  void subagentBoardRefreshForTest() => subagentBoard.refresh();
 
   /// Test seam: the current rendered rows (the region's view, rendered at
   /// the TUI's live width — or [width] when given).
   @visibleForTesting
   List<SubagentBoardRow> subagentBoardRowsForTest({int? width}) =>
-      _subagentBoard.region.rows(
-        now: _waitingClock(),
-        width: width ?? _tuiController?.termWidth ?? 80,
+      subagentBoard.region.rows(
+        now: waitingClock(),
+        width: width ?? tuiController?.termWidth ?? 80,
       );
 
   /// Test seam: the region itself (lifecycle tests drive upsert/clear).
   @visibleForTesting
-  TaskBoardRegion get subagentBoardRegionForTest => _subagentBoard.region;
+  TaskBoardRegion get subagentBoardRegionForTest => subagentBoard.region;
 
   /// Test seam: whether the 1 Hz repaint ticker is armed right now.
   @visibleForTesting
-  bool get subagentBoardTickerArmedForTest => _subagentBoard._ticker != null;
+  bool get subagentBoardTickerArmedForTest => subagentBoard._ticker != null;
 
   /// Test seam: fires one 1 Hz tick now (age/cost re-render + deduped
   /// push) without waiting on the real timer.
   @visibleForTesting
-  void subagentBoardTickForTest() => _subagentBoard._tick();
+  void subagentBoardTickForTest() => subagentBoard._tick();
 
   /// Test seam: the last push's rendered texts (the dedupe observable).
   @visibleForTesting
-  List<String> get subagentBoardLastPushForTest => _subagentBoard._lastPushed;
+  List<String> get subagentBoardLastPushForTest => subagentBoard._lastPushed;
 }

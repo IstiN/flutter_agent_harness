@@ -1,7 +1,10 @@
 /// The session-lifecycle helpers on [AgentCli] — split out of
-/// `agent_cli.dart` to keep it under the repo's 2800-line size gate (same
-/// library — a `part of` — so the extension sees the private members).
-part of 'agent_cli.dart';
+/// `agent_cli.dart` to keep it under the repo's 2800-line size gate. A
+/// facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+import '../session/session_repo.dart';
+import 'agent_cli.dart';
 
 /// Session resume hint, idle waiting and empty-session cleanup.
 extension AgentCliSessionLifecycle on AgentCli {
@@ -10,8 +13,8 @@ extension AgentCliSessionLifecycle on AgentCli {
   /// exit path) can print it to the REAL stdout after the TUI is gone —
   /// routing through [io] there would write into a dead transcript.
   Future<String?> sessionResumeHint() async {
-    final session = _session;
-    if (session == null || _persistedCount == 0) return null;
+    final session = this.session;
+    if (session == null || persistedCount == 0) return null;
     // A windowed marathon resume pages only the tail up to the compaction
     // boundary: a name written at creation stays OUTSIDE the resident
     // window, so getSessionName() reads null and the hint degraded to the
@@ -21,7 +24,7 @@ extension AgentCliSessionLifecycle on AgentCli {
     var name = await session.getSessionName();
     final metadata = await session.getMetadata();
     if (name == null) {
-      final repo = _repo;
+      final repo = this.repo;
       if (repo is JsonlSessionRepo) {
         try {
           name = await repo.sessionNameQuick(metadata);
@@ -38,7 +41,7 @@ extension AgentCliSessionLifecycle on AgentCli {
   /// exit path (SIGINT) can never wedge on a stuck provider — a partial
   /// transcript is still persisted by the run's own error/abort handling.
   Future<void> waitForIdle({Duration timeout = const Duration(seconds: 5)}) {
-    return _settled.timeout(timeout, onTimeout: () {});
+    return settled.timeout(timeout, onTimeout: () {});
   }
 
   /// Deletes the active session's file when nothing was ever said in it:
@@ -49,7 +52,7 @@ extension AgentCliSessionLifecycle on AgentCli {
   /// that already has persisted records (e.g. a user message saved before a
   /// run that was interrupted) is also kept.
   Future<void> deleteSessionIfEmpty() async {
-    if (!_sessionIsEmpty()) return;
-    await _deleteEmptySessionFile();
+    if (!sessionIsEmpty()) return;
+    await deleteEmptySessionFile();
   }
 }

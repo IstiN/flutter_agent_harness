@@ -6,40 +6,52 @@
 // [AgentService] — mailbox re-addressing, the fabric inbox watcher, the
 // wake-on-mail re-entry and the background-shell settle notice — lives
 // here so the main file stays under the 2800-line guard. Same library,
-// so private members resolve; notifications go through `_notify()`.
+// so private members resolve; notifications go through `notify()`.
 
-part of 'agent_service.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'app_log.dart';
+
+import 'package:fa/apps/js_app_error_channel.dart';
+import 'agent_service.dart';
+
 
 extension AgentServiceInbox on AgentService {
   /// Re-addresses the instance's mailboxes and re-arms scheduled-message
   /// delivery: records that came due under a previous session's mailbox
   /// surface in the now-active one (start() is an idempotent re-arm +
   /// drain) instead of stranding in a mailbox nobody drains.
-  void _setMailboxPrefix(String id) {
-    _subagentManager?.mailboxPrefix = id;
+  void setMailboxPrefix(String id) {
+    subagentManagerValue?.mailboxPrefix = id;
     // Issue #426: child session headers carry `metadata.parent` from the
     // manager's parentSessionId — pinned empty at construction because
     // the session id does not exist yet. Assign it here (the moment the
     // id materializes) so children of THIS session link back to it
     // instead of being written with `parent: ""`.
-    _subagentManager?.parentSessionId = id;
+    subagentManagerValue?.parentSessionId = id;
     // Lightweight test services (pre-constructed agent) have no fabric.
-    if (_subagentManager == null) return;
-    unawaited(_scheduledMessages.start());
+    if (subagentManagerValue == null) return;
+    unawaited(scheduledMessages.start());
   }
 
-  void _startInboxWatcher() {
+  /// Internal: shared across the agent_service facade files.
+  void startInboxWatcher() {
     // Statics need the class qualifier from an extension (bare names
     // don't resolve to the extended type's statics).
     if (!AgentService.enableInboxWatcher) return;
-    _inboxWatchTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
+    inboxWatchTimer ??= Timer.periodic(const Duration(seconds: 3), (_) {
       // Every other tick (≈6s): refresh the messaging-fabric heartbeat so
       // agent_directory reports this instance as live between mails.
-      if (_fabricHeartbeatTick++ % 2 == 0) _touchFabricHeartbeat();
+      if (fabricHeartbeatTick++ % 2 == 0) _touchFabricHeartbeat();
       // Catch-up sweep: a record whose owning service died before its
       // timer fired (app restart, sheet dispose) is delivered here into
       // the live mailboxes so the reminder still surfaces (issue #59).
-      unawaited(_scheduledMessages.deliverDue());
+      unawaited(scheduledMessages.deliverDue());
       unawaited(_wakeOnInboxMail());
     });
   }
@@ -47,7 +59,7 @@ extension AgentServiceInbox on AgentService {
   /// Best-effort fabric heartbeat; a broken fabric never breaks the watch
   /// loop.
   void _touchFabricHeartbeat() {
-    final manager = _subagentManager;
+    final manager = subagentManagerValue;
     final fabric = manager?.messaging;
     if (fabric == null) return;
     unawaited(fabric.touch(manager!.mailboxOf(manager.selfId)));
@@ -58,8 +70,9 @@ extension AgentServiceInbox on AgentService {
   /// starts a fresh turn while idle — the same flow as inbox mail). A
   /// foreground consumer that took the result inline skips the notice —
   /// the registry settle bookkeeping itself always runs (issue #562).
-  void _onShellJobSettled(ShellJobEntry job) {
-    if (_disposed || !job.notifyOnSettle) return;
+  /// Internal: shared across the agent_service facade files.
+  void onShellJobSettled(ShellJobEntry job) {
+    if (disposed || !job.notifyOnSettle) return;
     unawaited(
       sendText(
         '<system-notice>\n'
@@ -79,8 +92,9 @@ extension AgentServiceInbox on AgentService {
   /// the conversation — sendText steers mid-run and starts a fresh turn
   /// while idle, so an idle orchestrator wakes on its subagents' completion
   /// instead of sitting silent until the user pings.
-  void _onTaskJobCompleted(TaskJob job) {
-    if (_disposed) return;
+  /// Internal: shared across the agent_service facade files.
+  void onTaskJobCompleted(TaskJob job) {
+    if (disposed) return;
     unawaited(sendText(taskAsyncResultNotice(job)));
   }
 
@@ -100,8 +114,9 @@ extension AgentServiceInbox on AgentService {
   /// error must never spawn a system-notice turn in unrelated sessions.
   /// With no (readable, well-formed) binding the notice falls back to
   /// delivery here — never a silent drop.
-  void _onJsAppError(JsAppErrorNotice notice) {
-    if (_disposed) return;
+  /// Internal: shared across the agent_service facade files.
+  void onJsAppError(JsAppErrorNotice notice) {
+    if (disposed) return;
     unawaited(_deliverJsAppErrorNotice(notice));
   }
 
@@ -110,7 +125,7 @@ extension AgentServiceInbox on AgentService {
     if (boundId != null && boundId != currentSessionId) {
       return; // another session owns the app — its service delivers
     }
-    if (_disposed) return;
+    if (disposed) return;
     await sendText(
       '<system-notice>\n'
       '${notice.notice}\n'
@@ -142,24 +157,24 @@ extension AgentServiceInbox on AgentService {
   }
 
   Future<void> _wakeOnInboxMail() async {
-    final manager = _subagentManager;
-    if (manager == null || _inboxWakeRunning || _disposed) return;
-    if (isStreaming || _agent.state.isStreaming) return;
+    final manager = subagentManagerValue;
+    if (manager == null || inboxWakeRunning || disposed) return;
+    if (isStreaming || agent.state.isStreaming) return;
     // The lane decision (gh-1180): user-kind mail always wakes; delivered
     // scheduled self-mail is EXEMPT from the cap (deliberate agent-chosen
     // cadence — the night-watch lane); foreign agent-to-agent chatter
     // stays bounded by the chain gate.
     final pending = await manager.pendingInbox(manager.selfId);
     if (pending.isEmpty) return;
-    final decision = _inboxWakePolicy.wakeDecisionFor(pending);
+    final decision = inboxWakePolicy.wakeDecisionFor(pending);
     if (!decision.wake) {
       await _onRefusedWake(decision, pending);
       return;
     }
     final count = pending.length;
-    _inboxWakeRunning = true;
+    inboxWakeRunning = true;
     try {
-      await _scheduledReceipts.append('wake_attempted', {
+      await scheduledReceipts.append('wake_attempted', {
         'lane': decision.lane.name,
         'ids': [for (final message in pending) message.id],
       });
@@ -168,7 +183,7 @@ extension AgentServiceInbox on AgentService {
       // harness failure) never leaves the trail ending at
       // wake_attempted with neither turn_started nor wake_refused — the
       // "was the wake refused?" ambiguity AC4 exists to resolve.
-      await _scheduledReceipts.append('turn_started', {
+      await scheduledReceipts.append('turn_started', {
         'lane': decision.lane.name,
         'ids': [for (final message in pending) message.id],
       });
@@ -180,7 +195,7 @@ extension AgentServiceInbox on AgentService {
         '</system-notice>',
       );
     } finally {
-      _inboxWakeRunning = false;
+      inboxWakeRunning = false;
     }
   }
 
@@ -198,10 +213,10 @@ extension AgentServiceInbox on AgentService {
     InboxWakeDecision decision,
     List<AgentMessage> pending,
   ) async {
-    if (!_inboxWakePolicy.announceRefusal()) return;
+    if (!inboxWakePolicy.announceRefusal()) return;
     AppLog.i('inbox', 'wake refused — ${decision.refusalReason}');
     final ids = [for (final message in pending) message.id];
-    await _scheduledReceipts.append('wake_attempted', {
+    await scheduledReceipts.append('wake_attempted', {
       'lane': decision.lane.name,
       'ids': ids,
     });
@@ -216,14 +231,14 @@ extension AgentServiceInbox on AgentService {
       )) {
         AppLog.i('inbox', line);
       }
-      await _scheduledReceipts.append('chain_paused', {
+      await scheduledReceipts.append('chain_paused', {
         'reason': reason,
         'evidence': decision.refusalReason,
         'pending': pending.length,
       });
     } else {
       // The legacy cap keeps the gh-1180 receipt shape.
-      await _scheduledReceipts.append('wake_refused', {
+      await scheduledReceipts.append('wake_refused', {
         'lane': decision.lane.name,
         'reason': decision.refusalReason,
       });
@@ -233,8 +248,9 @@ extension AgentServiceInbox on AgentService {
   /// The main agent's inbox as steering messages: each pending fabric
   /// message becomes a user message attributed to its sender, so the
   /// transcript reads like a chat between agents.
-  Future<List<Message>> _mainInboxMessages() async {
-    final manager = _subagentManager;
+  /// Internal: shared across the agent_service facade files.
+  Future<List<Message>> mainInboxMessages() async {
+    final manager = subagentManagerValue;
     if (manager == null) return const [];
     final queued = await manager.drainMessages(manager.selfId);
     // gh-1180 review T8 (CLI parity): a drained `user`-kind message IS
@@ -244,7 +260,7 @@ extension AgentServiceInbox on AgentService {
     // latch stayed set: a repeat refusal after user mail was swallowed
     // (silent AND unreceipted — the exact T2 shape on the second host).
     if (queued.any((message) => message.isUserInput)) {
-      _inboxWakePolicy.resetStreak();
+      inboxWakePolicy.resetStreak();
     }
     return [
       for (final message in queued)
@@ -254,15 +270,15 @@ extension AgentServiceInbox on AgentService {
 
   /// Test seam: observe/reset the inbox-wake streak without driving ten
   /// real runs — the same seam name the CLI keeps; the streak lives in
-  /// [_inboxWakePolicy] (one source of truth).
+  /// [inboxWakePolicy] (one source of truth).
   @visibleForTesting
-  int get inboxWakeStreakForTest => _inboxWakePolicy.streak;
+  int get inboxWakeStreakForTest => inboxWakePolicy.streak;
 
   @visibleForTesting
-  set inboxWakeStreakForTest(int value) => _inboxWakePolicy.streak = value;
+  set inboxWakeStreakForTest(int value) => inboxWakePolicy.streak = value;
 
   /// Test seam: the persisted receipt trail (queue-side AND wake-path
   /// events, gh-1180 AC4).
   @visibleForTesting
-  ScheduledReceiptLog get scheduledReceiptsForTest => _scheduledReceipts;
+  ScheduledReceiptLog get scheduledReceiptsForTest => scheduledReceipts;
 }

@@ -1,5 +1,13 @@
-/// SQLite target reads for the `read` tool (omp's `#readSqlite`): candidate probing, read-only open, and the selector views (table list, schema+sample, single row, paged query, raw query). Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// SQLite target reads for the `read` tool (omp's `#readSqlite`): candidate probing, read-only open, and the selector views (table list, schema+sample, single row, paged query, raw query). Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import '../agent/agent_loop.dart';
+import '../env/execution_env.dart';
+
+import 'package:meta/meta.dart';
+
+import 'builtin_tools.dart';
+import 'sqlite/sqlite_reader.dart';
 
 // ---------------------------------------------------------------------------
 // read: SQLite targets (omp's #readSqlite)
@@ -10,7 +18,10 @@ part of 'builtin_tools.dart';
 /// null when no candidate resolves. Without a [SqliteEngine] (web hosts have
 /// no FFI) a resolved target yields a clean "not supported" note instead of
 /// opening the file.
-Future<ToolExecutionResult?> _tryReadSqlite(
+///
+/// Internal: shared across the builtin_tools facade files.
+@internal
+Future<ToolExecutionResult?> tryReadSqlite(
   ExecutionEnv env,
   String rawPath,
   SqliteEngine? engine,

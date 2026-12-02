@@ -2,7 +2,39 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'agent_service.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+
+import 'app_log.dart';
+
+import 'package:fa/apps/apps_store.dart';
+import 'package:fa/sandbox/env_factory.dart';
+import 'package:fa/services/asr_service.dart';
+import 'package:fa/services/asr_tool.dart';
+import 'package:fa/services/calendar_service.dart';
+import 'package:fa/services/calendar_tool.dart';
+import 'package:fa/services/contact_service.dart';
+import 'package:fa/services/contact_tool.dart';
+import 'package:fa/services/apps_catalog_tool.dart';
+import 'package:fa/services/health_service.dart';
+import 'package:fa/services/health_tool.dart';
+import 'package:fa/services/home_service.dart';
+import 'package:fa/services/home_tool.dart';
+import 'package:fa/services/icloud_sync_service.dart';
+import 'package:fa/services/icloud_sync_tool.dart';
+import 'package:fa/services/media_tools.dart';
+import 'package:fa/services/mobile/mobile_services.dart';
+import 'package:fa/services/notify_service.dart';
+import 'package:fa/services/notify_tool.dart';
+import 'package:fa/services/video_tool.dart';
+import 'package:fa/services/project_mount_env.dart';
+import 'package:fa_office_agent/fa_office_agent.dart'
+    show OfficeApi, outlookTools;
+import 'agent_service.dart';
+
 
 /// The builder seam (issue #1079, slice 5): the typed
 /// [AgentCoreServices] this shell hands to `wireAgentCore`, and the
@@ -17,7 +49,8 @@ extension AgentServiceHostBuilder on AgentService {
   /// The shell's typed services for `wireAgentCore`. Nullable facilities
   /// are absent-this-run states the builder run-narrows honestly (the
   /// hub, for one: the network controller swaps it in on opt-in).
-  AgentCoreServices _appHostServices({
+  /// Internal: shared across the agent_service facade files.
+  AgentCoreServices appHostServices({
     required WebSearchConfig? webSearchConfig,
     required bool isOnDevice,
     required Future<Session> Function(String parentId, String childId)
@@ -29,12 +62,12 @@ extension AgentServiceHostBuilder on AgentService {
     baseEnv: env,
     // Session-correlation vars: the builder appends the layer (base →
     // session vars); disjoint FAH_ names can't shadow the secrets store.
-    sessionEnvVars: () => _sessionEnvVars(),
+    sessionEnvVars: () => sessionEnvVars(),
     // Per-connection gating, exactly as pre-conversion: on-device
     // backends keep only the core tools (small tool-instruction block).
     webSearch: isOnDevice ? null : webSearchConfig,
     shellJobsFactory: (coreEnv) =>
-        ShellJobRegistry(env: coreEnv, onSettled: _onShellJobSettled),
+        ShellJobRegistry(env: coreEnv, onSettled: onShellJobSettled),
     // Self-configuration on every host (issue #29 S5/AC10/AC11): the same
     // core the `fa config` CLI verbs wrap, over THIS host's env — desktop
     // container, browser storage, or mobile sandbox. Hosts without
@@ -43,12 +76,12 @@ extension AgentServiceHostBuilder on AgentService {
     configServiceFactory: (coreEnv) => ConfigService(
       env: coreEnv,
       homeDir: desktopHomeDir(),
-      supportsProcesses: !_noProcessPlatforms.contains(currentFaPlatform),
+      supportsProcesses: !noProcessPlatforms.contains(currentFaPlatform),
     ),
     onPasswordPrompt: (prompt) async => passwordPromptHandler?.call(prompt),
-    memory: _memoryController,
-    onMemoryChanged: () => unawaited(_refreshMemorySection()),
-    scheduledMessages: _scheduledMessages,
+    memory: memoryController,
+    onMemoryChanged: () => unawaited(refreshMemorySection()),
+    scheduledMessages: scheduledMessages,
     scheduleSenderMailbox: () {
       // Inside a subagent run "your own mailbox" is the CHILD's — the
       // queue's selfMailbox always resolves main (gh-970). gh-1947 guard:
@@ -57,22 +90,22 @@ extension AgentServiceHostBuilder on AgentService {
       // run) must never re-address MAIN's self-reminders into the
       // finished child's mailbox.
       final id = activeSubagentId();
-      final manager = _subagentManager;
+      final manager = subagentManagerValue;
       if (id == null || manager == null) return null;
-      final executor = _taskConfig?.executor;
+      final executor = taskConfig?.executor;
       if (executor != null && !executor.isInFlight(id)) return null;
       return manager.mailboxOf(id);
     },
-    onAsk: (questions) => _answerAskQuestions(questions),
-    onRequestSecret: (name, reason) => _handleSecretRequest(name, reason),
+    onAsk: (questions) => answerAskQuestions(questions),
+    onRequestSecret: (name, reason) => handleSecretRequest(name, reason),
     // gh-2423 C1: the main agent's working-set store — the live session
     // plus the app's redaction pipeline (secrets never reach the record).
     // Every app platform (macOS, iOS, Android, web) shares this builder;
     // task children bind their own session through the executor.
     workingSet: SessionWorkingSetStore(
-      openSession: () async => _session,
-      session: () async => _session ?? (throw StateError('no session')),
-      redaction: _redactionPipeline,
+      openSession: () async => session,
+      session: () async => session ?? (throw StateError('no session')),
+      redaction: redactionPipeline,
     ),
     // Presence markers (the builder registers no tool for these cells —
     // the extension below carries the surface): the dynamic-messages
@@ -180,7 +213,7 @@ extension AgentServiceHostBuilder on AgentService {
       if (!isOnDevice)
         transcriptionTool(
           env,
-          () => whisperTranscriberForGateway(_mediaGateway!),
+          () => whisperTranscriberForGateway(mediaGatewayValue!),
         ),
       // Media generation (image / TTS / music / video) against the
       // per-modality endpoints in media_models.json, falling back to the
@@ -189,14 +222,14 @@ extension AgentServiceHostBuilder on AgentService {
       // which keep only the core coding tools (small tool-instruction
       // block).
       if (!isOnDevice) ...[
-        generateImageTool(_mediaGateway!),
-        speakTool(_mediaGateway!),
-        generateMusicTool(_mediaGateway!),
-        generateVideoTool(_mediaGateway!),
+        generateImageTool(mediaGatewayValue!),
+        speakTool(mediaGatewayValue!),
+        generateMusicTool(mediaGatewayValue!),
+        generateVideoTool(mediaGatewayValue!),
         // Video reading through the `vision` slot (or the main connection
         // when its model accepts images); frames come from the `fah/video`
         // channel — the tool reports a clean note where unsupported.
-        readVideoTool(env, _videoReader!),
+        readVideoTool(env, videoReaderValue!),
       ],
       // The widgets catalog: browse / search read-tier; the write twin
       // (install / remove / get-source) rides the same surface gated by

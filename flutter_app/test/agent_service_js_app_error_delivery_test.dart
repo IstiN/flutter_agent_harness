@@ -310,8 +310,9 @@ void main() {
   group('gh-1164 review: dispose teardown stays single-source', () {
     // The bad merge of origin/main (687d0bce) inlined the lifecycle
     // teardown into AgentService.dispose() and left the part-file
-    // _disposeService() dead code (flutter analyze: unused_element).
-    // These guards pin main's structure so the two copies can never
+    // teardown dead code (flutter analyze: unused_element). Since then
+    // the entrypoint was promoted to public disposeService() (partless
+    // transition); these guards pin main's structure so the two copies can never
     // silently diverge again (repo convention: source-structure tests,
     // cf. retired_seed_frozen_test.dart).
     String source(String path) => File('lib/services/$path').readAsStringSync();
@@ -326,12 +327,15 @@ void main() {
 
     test('dispose() delegates to the lifecycle part, not an inline copy', () {
       final body = disposeBody();
+      // Word-boundary anchored: a stale `_disposeService();` (pre-rename
+      // name) must NOT satisfy this pin — the delegate must target the
+      // promoted public lifecycle entrypoint `disposeService()`.
       expect(
-        body,
-        contains('_disposeService();'),
+        RegExp(r'\bdisposeService\(\);').hasMatch(body),
+        isTrue,
         reason:
             'the bad-merge cleanup must not inline the teardown body — '
-            'main has dispose() delegate to _disposeService() so the '
+            'main has dispose() delegate to disposeService() so the '
             'part file stays the single source',
       );
       expect(
@@ -348,15 +352,19 @@ void main() {
       );
     });
 
-    test('_disposeService() owns the full teardown incl. the channel sub', () {
+    test('disposeService() owns the full teardown incl. the channel sub', () {
       final lifecycle = source('agent_service_lifecycle.dart');
-      final start = lifecycle.indexOf('  void _disposeService() {');
-      expect(start, isNonNegative, reason: '_disposeService not found');
+      // The leading ' void ' anchor makes this boundary-safe: a stale
+      // `_disposeService() {` cannot match (the `_` blocks the prefix).
+      final start = lifecycle.indexOf('  void disposeService() {');
+      expect(start, isNonNegative, reason: 'disposeService not found');
       final end = lifecycle.indexOf('\n  }', start);
       final body = lifecycle.substring(start, end);
-      expect(body, contains('unawaited(_jsAppErrorSub?.cancel());'));
-      expect(body, contains('_agent.abort();'));
-      expect(body, contains('dynamicMessages.dispose();'));
+      expect(body, contains('unawaited(jsAppErrorSub?.cancel());'));
+      // \b anchors: a stale `_agent.abort();` (pre-transition name) must
+      // not satisfy the pin.
+      expect(RegExp(r'\bagent\.abort\(\);').hasMatch(body), isTrue);
+      expect(RegExp(r'\bdynamicMessages\.dispose\(\);').hasMatch(body), isTrue);
     });
   });
 }

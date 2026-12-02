@@ -1,4 +1,15 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:http/http.dart' as http; // the auto-update probe client
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+// The ONLY place the core CLI imports the hub client package: downstream
+// forks that want a different or no hub client patch this import and the
+// 'hub' case in `builtInPlugin`.
+import 'fah_util.dart';
+import 'fah_network.dart';
+import 'fah_connector_log.dart';
 
 /// `fa connector run|status|stop` — single-per-machine Machine Connector daemon
 /// (`docs/fa_network_connector.md` §3 / §10).
@@ -6,7 +17,8 @@ part of 'fah.dart';
 /// One daemon owns the single upstream WebSocket to `fa_network` for this
 /// enrolled `deviceId` and multiplexes every local CLI session and desktop app
 /// process over loopback (`~/.fah/network/connector.json`).
-Future<int> _runConnectorCommand(List<String> args) async {
+@internal
+Future<int> runConnectorCommand(List<String> args) async {
   final verb = args.isEmpty ? 'status' : args.first;
   switch (verb) {
     case 'run':
@@ -28,7 +40,7 @@ Future<int> _runConnectorDaemon(List<String> args) async {
       port = int.tryParse(args[++i]) ?? 0;
     }
   }
-  final home = _homeDir();
+  final home = homeDir();
   // docs/dm-tracing.md: every daemon diagnostic and `[dm-trace]` line lands
   // in ~/.fah/logs/connector.log (append-only, best-effort — before this the
   // daemon passed NO onLog and discarded them all). stderr mirroring is
@@ -56,11 +68,11 @@ Future<int> _runConnectorDaemon(List<String> args) async {
     return 0;
   }
 
-  final baseUrl = _networkRelayBaseUrl();
+  final baseUrl = networkRelayBaseUrl();
   final httpClient = http.Client();
   final devices = DeviceEnrollmentClient(httpClient: httpClient);
   final env = LocalExecutionEnv(cwd: Directory.current.path);
-  final repo = JsonlSessionRepo(fs: env, sessionsRoot: _defaultSessionRoot());
+  final repo = JsonlSessionRepo(fs: env, sessionsRoot: defaultSessionRoot());
   final host = MultiSessionConnectorHost(
     device: device,
     baseUrl: baseUrl,
@@ -131,7 +143,7 @@ String _devicePrefix(String deviceId) =>
     deviceId.length <= 8 ? deviceId : deviceId.substring(0, 8);
 
 Future<int> _connectorDaemonStatus() async {
-  final stateFile = connectorDaemonStateFile(_homeDir());
+  final stateFile = connectorDaemonStateFile(homeDir());
   final state = await readConnectorDaemonState(stateFile);
   if (state == null || !await probeConnectorDaemon(state)) {
     stdout.writeln('fa connector: stopped');
@@ -145,7 +157,7 @@ Future<int> _connectorDaemonStatus() async {
 }
 
 Future<int> _stopConnectorDaemon() async {
-  final stateFile = connectorDaemonStateFile(_homeDir());
+  final stateFile = connectorDaemonStateFile(homeDir());
   final state = await readConnectorDaemonState(stateFile);
   if (state == null || !await probeConnectorDaemon(state)) {
     stdout.writeln('fa connector: already stopped');
@@ -161,7 +173,8 @@ Future<int> _stopConnectorDaemon() async {
 
 /// Ensures the single per-machine `fa connector run` daemon is alive, spawning
 /// a detached background instance when none is running, and returns its state.
-Future<ConnectorDaemonState?> _ensureConnectorDaemonRunning({
+@internal
+Future<ConnectorDaemonState?> ensureConnectorDaemonRunning({
   required String homeDirectory,
   required String deviceId,
 }) async {

@@ -1,4 +1,17 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+// Windows console code-page tables (fah_console_cp.dart): kernel32 FFI —
+// the second VM-only boundary besides dart:io above.
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+import 'package:flutter_agent_harness/src/cli/session_info_command.dart';
+import 'serve_bridge.dart';
+
+import 'fah_console_cp.dart';
+import 'fah_trajectory.dart';
 
 /// [CliIO] bound to the real terminal: stdin lines, stdout writes, and a
 /// broadcast interrupt channel fed by the SIGINT handler in `main`.
@@ -6,8 +19,9 @@ part of 'fah.dart';
 /// In [headless] mode diagnostics ([writeln]) go to stderr so stdout carries
 /// only the assistant text, input is never read, and the CLI is never
 /// interactive (approval/ask prompts resolve non-interactively).
-final class _TerminalCliIO implements CliIO {
-  _TerminalCliIO({this.headless = false});
+@internal
+final class TerminalCliIO implements CliIO {
+  TerminalCliIO({this.headless = false});
 
   /// Whether the CLI runs a single headless prompt.
   final bool headless;
@@ -26,7 +40,7 @@ final class _TerminalCliIO implements CliIO {
       // Windows console code-page repair (see fah_console_cp.dart): legacy
       // RU-locale consoles deliver Cyrillic as ANSI/OEM bytes — plain strict
       // UTF-8 decoding dies on them (stream error → dead input line).
-      : stdin.transform(_consoleLineDecoder()).transform(const LineSplitter());
+      : stdin.transform(consoleLineDecoder()).transform(const LineSplitter());
 
   @override
   Stream<KeyEvent> get keys {
@@ -221,15 +235,16 @@ final class _TerminalCliIO implements CliIO {
 /// `/browser connect` handle: runs the bridge server inside this process
 /// over the launch-cwd messaging fabric (the DIP adapter — lib/ stays
 /// dart:io-free).
-final class _FaBrowserBridgeHandle implements BrowserBridgeHandle {
-  _FaBrowserBridgeHandle({
+@internal
+final class FaBrowserBridgeHandle implements BrowserBridgeHandle {
+  FaBrowserBridgeHandle({
     required LocalExecutionEnv env,
     required String sessionRoot,
     required String homeDir,
     required String faVersion,
     this.providers = const [],
     this.keys,
-  }) : _messaging = _projectMessagingRepository(
+  }) : _messaging = projectMessagingRepository(
          env: env,
          sessionRoot: sessionRoot,
          homeDir: homeDir,
@@ -343,7 +358,7 @@ final class _FaBrowserBridgeHandle implements BrowserBridgeHandle {
 final class _FaBrowserController implements BrowserController {
   _FaBrowserController(this._handle);
 
-  final _FaBrowserBridgeHandle _handle;
+  final FaBrowserBridgeHandle _handle;
 
   @override
   void Function(bool attached)? onAvailabilityChanged;
@@ -490,9 +505,10 @@ final class _FaBrowserController implements BrowserController {
 /// `fa session info [<sessionId>] [--json]` (issue #1882 AC5): the
 /// size/records breakdown over one streaming pass. Progress rides
 /// stderr; SIGINT cancels into a partial report (exit 130) instead of a
-/// silent hang. Split out of [_runApp] to keep the dispatcher's
+/// silent hang. Split out of [runApp] to keep the dispatcher's
 /// changed-line CRAP footprint flat.
-Future<int> _runSessionInfoVerb({
+@internal
+Future<int> runSessionInfoVerb({
   required CliIO io,
   required LocalExecutionEnv env,
   required String sessionRoot,

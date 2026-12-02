@@ -1,8 +1,37 @@
 /// JS extension wiring for [AgentCli] (issue #32): the background load, the
 /// REPL sinks (notes, follow-ups, io), the `/ext` slash family, and the
 /// `## JS extensions` prompt section — extracted from `agent_cli.dart` to
-/// keep the host under the 2800-line gate.
-part of 'agent_cli.dart';
+/// keep the host under the 2800-line gate (a facade library importing
+/// `agent_cli.dart`).
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_tool.dart' show AgentTool;
+import '../context.dart' show UserMessage;
+import '../js_ext/ext_catalog.dart' show kExtCatalogBaseUrl;
+import '../js_ext/ext_install.dart'
+    show
+        ExtInstallPlan,
+        applyInstall,
+        planCatalogInstall,
+        planGithubInstall,
+        planLocalInstall;
+import '../js_ext/ext_manifest.dart'
+    show ExtHookEvent, ExtPlatformTag, extKindJson, extHookEventJson;
+import '../js_ext/extension_host.dart';
+import '../js_ext/trust.dart' show ExtTrustRequest;
+import 'package:http/http.dart' as http;
+
+import '../plugins/plugin.dart' show SlashCommand;
+import '../js_ext/extension_store.dart';
+import 'agent_cli.dart';
+import 'custom_providers.dart'
+    show CustomProviderEntry, CustomProviderRegistry;
+import 'slash_menu.dart';
+import 'tui_repl.dart' show MenuItem;
 
 /// Per-instance state of the JS-extension wiring (extensions cannot add
 /// fields; [AgentCli] holds exactly this one object).
@@ -26,7 +55,9 @@ final class AgentCliExtState {
 
 /// Bootstraps, sinks, and the `/ext` surface on [AgentCli].
 extension AgentCliExt on AgentCli {
-  Map<String, dynamic> _pluginConfig(String name) {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Map<String, dynamic> pluginConfig(String name) {
     final raw = config.pluginConfig[name];
     if (raw is Map<String, dynamic>) return raw;
     if (raw is Map) return Map<String, dynamic>.from(raw);
@@ -45,7 +76,7 @@ extension AgentCliExt on AgentCli {
     final factory = config.extRuntimeFactory;
     if (!config.jsExtensionsEnabled || factory == null) return;
     final host = JsExtensionHost(
-      env: _env,
+      env: env,
       store: _extStore(),
       runtimeFactory: factory,
       bootstrapJs: config.extBootstrapJs,
@@ -55,14 +86,14 @@ extension AgentCliExt on AgentCli {
             : (text) => config.redactionPipeline!.redact(text),
       ),
     );
-    _ext.host = host;
+    ext.host = host;
     host.onLog = (line) => io.writeln('[ext] $line');
     host.onAppendNote = _appendExtNote;
-    host.onFollowUp = (text) => _agent.followUp(UserMessage.text(text));
+    host.onFollowUp = (text) => agent.followUp(UserMessage.text(text));
     host.onIoWrite = io.write;
     host.onIoWriteln = io.writeln;
     host.setToolSyncCallbacks(
-      syncTools: _syncExtTools,
+      syncTools: syncExtTools,
       rebuildPrompt: _extRefreshSurface,
     );
     final report = await host.loadAll(
@@ -72,22 +103,22 @@ extension AgentCliExt on AgentCli {
     );
     _reportExtLoad(report);
     if (host.tools.isNotEmpty) {
-      _toolRegistry.registerAll(host.tools);
-      _agent.state.tools = _toolRegistry.tools;
+      toolRegistry.registerAll(host.tools);
+      agent.state.tools = toolRegistry.tools;
     }
     _extRefreshSurface();
-    final resolution = _toolGate.resolution;
+    final resolution = toolGate.resolution;
     if (resolution != null) {
       // Re-apply the availability decision to the fresh ext surface (same
-      // path as /tools reload — mirrors _onMcpChanged).
+      // path as /tools reload — mirrors onMcpChanged).
       AgentCliTools(this).refilterMcpTools(resolution);
     }
     // pi mode (issue #679): the benchmark profile carries no JS
     // extension hook side effects — `beforeToolCall`/`afterToolCall`
     // hooks (logging, notes, follow-ups) stay off the agent. The tool
     // surface is already swept; this is the other half of the pin.
-    if (!_piActive) {
-      host.attachHooks(_agent);
+    if (!piActive) {
+      host.attachHooks(agent);
     }
     // v1: fired once after the load completes; extension side effects land
     // through the session bridges (notes append once a session exists).
@@ -96,42 +127,44 @@ extension AgentCliExt on AgentCli {
 
   /// The project + user extension store over the session env.
   ExtensionStore _extStore() => ExtensionStore(
-    env: _env,
-    projectDir: _env.cwd,
-    userDir: config.homeDir ?? _env.cwd,
+    env: env,
+    projectDir: env.cwd,
+    userDir: config.homeDir ?? env.cwd,
   );
 
   /// Every tool/slash name the CLI already owns — `loadAll` fails a later
   /// extension on collision instead of shadowing (E4).
   Set<String> _extReservedNames() => {
-    for (final tool in _toolRegistry.tools) tool.name,
-    ..._mcp.toolNames,
+    for (final tool in toolRegistry.tools) tool.name,
+    ...mcp.toolNames,
     for (final name in builtinSlashCommands.keys)
       if (name.startsWith('/')) name.substring(1),
-    for (final name in _pluginSlashCommands.keys)
+    for (final name in pluginSlashCommands.keys)
       if (name.startsWith('/')) name.substring(1),
   };
 
   /// Applies the host's enable/disable tool delta to the registry and the
   /// agent's tool list (the setToolSyncCallbacks seam).
-  void _syncExtTools(List<AgentTool> add, List<String> remove) {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void syncExtTools(List<AgentTool> add, List<String> remove) {
     for (final name in remove) {
-      _toolRegistry.unregister(name);
+      toolRegistry.unregister(name);
     }
-    _toolRegistry.registerAll(add);
+    toolRegistry.registerAll(add);
     // pi mode (issue #679): extension deltas register straight into the
     // registry, bypassing the availability refilter — route them through
     // the same surface sweep so the 4-tool pin holds.
-    _sweepPiSurface();
-    _agent.state.tools = _toolRegistry.tools;
+    sweepPiSurface();
+    agent.state.tools = toolRegistry.tools;
   }
 
   /// Recomputes the ext slash map + prompt section and recomposes the
   /// system prompt. Doubles as the host's rebuildPrompt callback, so
   /// enable/disable keep both derived surfaces fresh.
   void _extRefreshSurface() {
-    final host = _ext.host;
-    _ext.slashCommands
+    final host = ext.host;
+    ext.slashCommands
       ..clear()
       ..addAll({
         for (final entry
@@ -139,13 +172,13 @@ extension AgentCliExt on AgentCli {
                 const <MapEntry<String, SlashCommand>>[])
           '/${entry.key}': entry.value,
       });
-    _ext.promptSection = _buildExtPromptSection();
-    _applyPromptComposition();
+    ext.promptSection = _buildExtPromptSection();
+    applyPromptComposition();
   }
 
   /// The `## JS extensions` provenance section; '' when nothing is loaded.
   String _buildExtPromptSection() {
-    final host = _ext.host;
+    final host = ext.host;
     if (host == null || !host.hasExtensions) return '';
     final tools = host.toolsByExtension;
     final hooks = host.hooksByExtension;
@@ -168,8 +201,8 @@ extension AgentCliExt on AgentCli {
   void _reportExtLoad(ExtLoadReport report) {
     report.skipped.forEach((name, reason) {
       if (reason.startsWith('engine unavailable')) {
-        if (!_ext.engineUnavailableWarned) {
-          _ext.engineUnavailableWarned = true;
+        if (!ext.engineUnavailableWarned) {
+          ext.engineUnavailableWarned = true;
           io.writeln(
             'js extensions: engine unavailable — install quickjs-ng (qjs) '
             'to enable',
@@ -194,13 +227,13 @@ extension AgentCliExt on AgentCli {
     for (final line in request.humanSummary()) {
       io.writeln('  $line');
     }
-    final answer = await _askLine('trust it for this session? [y/N]: ');
+    final answer = await askLine('trust it for this session? [y/N]: ');
     return answer?.trim().toLowerCase().startsWith('y') ?? false;
   }
 
   /// `session.appendNote` sink: one displayed ext_note custom record.
   void _appendExtNote(String text) {
-    final session = _session;
+    final session = this.session;
     if (session == null) {
       io.writeln('[ext] note dropped (no session yet): $text');
       return;
@@ -216,8 +249,10 @@ extension AgentCliExt on AgentCli {
 
   /// Bounded [JsExtensionHost.sessionEnd] — teardown must never hang on a
   /// stuck extension hook.
-  Future<void> _extSessionEndBounded() async {
-    final host = _ext.host;
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> extSessionEndBounded() async {
+    final host = ext.host;
     if (host == null) return;
     try {
       await host.sessionEnd().timeout(const Duration(seconds: 30));
@@ -229,7 +264,9 @@ extension AgentCliExt on AgentCli {
   // --- /ext ----------------------------------------------------------------
 
   /// `/ext [list|enable|disable|audit|remove|update|reload]`.
-  Future<void> _extSlash(String rest) async {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> extSlash(String rest) async {
     final parts = _extSlashParts(rest);
     final sub = parts.isEmpty ? 'list' : parts.first;
     if (await _dispatchExtSub(sub, parts)) return;
@@ -240,7 +277,7 @@ extension AgentCliExt on AgentCli {
   }
 
   List<String> _extSlashParts(String rest) =>
-      rest.split(_commandWhitespace).where((part) => part.isNotEmpty).toList();
+      rest.split(commandWhitespace).where((part) => part.isNotEmpty).toList();
 
   Future<bool> _dispatchExtSub(String sub, List<String> parts) async {
     if (sub == 'list') {
@@ -279,11 +316,11 @@ extension AgentCliExt on AgentCli {
   /// The installed-extensions table: name, state, kind, tools, engine,
   /// scope — plus the store's invalid-directory problems.
   Future<void> _extPrintList() async {
-    final host = _ext.host;
+    final host = ext.host;
     final installed = await _extStore().list();
     if (installed.extensions.isEmpty && installed.problems.isEmpty) {
       io.writeln(
-        'no JS extensions installed (project: ${_env.cwd}/.fah/js-ext)',
+        'no JS extensions installed (project: ${env.cwd}/.fah/js-ext)',
       );
       return;
     }
@@ -316,7 +353,7 @@ extension AgentCliExt on AgentCli {
   /// `/ext enable|disable <name>` — live via the host; the registry sync
   /// and prompt rebuild ride the host's own callbacks.
   Future<void> _extSetEnabled(String name, bool enable) async {
-    final host = _ext.host;
+    final host = ext.host;
     if (host == null) {
       io.writeln('ext: JS extensions are not active');
       return;
@@ -358,7 +395,7 @@ extension AgentCliExt on AgentCli {
   /// `/ext remove <name>` — live-disable (when loaded) then delete the
   /// stored directory.
   Future<void> _extRemove(String name) async {
-    final host = _ext.host;
+    final host = ext.host;
     if (host != null) await _disableLoadedExt(host, name);
     await _extStore().remove(name);
     _extRefreshSurface();
@@ -411,7 +448,7 @@ extension AgentCliExt on AgentCli {
         io.writeln('ext: not installed: $name');
         return null;
       }
-      return planLocalInstall(source ?? installed.dir, _env);
+      return planLocalInstall(source ?? installed.dir, env);
     }
     return switch (source) {
       _ when source.startsWith('gh:') => planGithubInstall(
@@ -423,7 +460,7 @@ extension AgentCliExt on AgentCli {
         baseUrl: kExtCatalogBaseUrl,
         client: client,
       ),
-      _ => planLocalInstall(source, _env),
+      _ => planLocalInstall(source, env),
     };
   }
 
@@ -452,20 +489,20 @@ extension AgentCliExt on AgentCli {
   /// `/ext reload` — dispose the live host (unregistering its tools first,
   /// so they are not reserved against the fresh load) and re-run the load.
   Future<void> _extReload() async {
-    final previous = _ext.host;
+    final previous = ext.host;
     if (previous != null) await _disposeExtHost(previous);
-    _ext.engineUnavailableWarned = false;
+    ext.engineUnavailableWarned = false;
     await initJsExtensions();
   }
 
   /// Tears down a live extension host: unregister its tools first, so
   /// they are not reserved against the fresh load, then dispose it.
   Future<void> _disposeExtHost(JsExtensionHost previous) async {
-    _ext.host = null;
+    ext.host = null;
     for (final tool in previous.tools) {
-      _toolRegistry.unregister(tool.name);
+      toolRegistry.unregister(tool.name);
     }
-    _agent.state.tools = _toolRegistry.tools;
+    agent.state.tools = toolRegistry.tools;
     await previous.dispose();
   }
 
@@ -474,13 +511,15 @@ extension AgentCliExt on AgentCli {
   /// The enabled extensions' provider flows, keyed `'ext:<name>:<id>'`
   /// (registration order). Empty without a host or without flows.
   Map<String, ExtFlowEntry> get _extProviderFlows =>
-      _ext.host?.providerFlows ?? const {};
+      ext.host?.providerFlows ?? const {};
 
   /// The provider picker's Extension-providers entries: label
   /// `'<title> (ext:<name>)'`, key the namespaced map key. Namespacing IS
   /// the E10 guarantee — a flow key can never equal a catalog or
   /// saved-provider bare id, so nothing can shadow core entries.
-  Iterable<MenuItem> _extProviderItems() => [
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Iterable<MenuItem> extProviderItems() => [
     for (final MapEntry(key: key, value: flow) in _extProviderFlows.entries)
       MenuItem(
         key: key,
@@ -492,7 +531,9 @@ extension AgentCliExt on AgentCli {
   /// The `extension providers:` section of the line-mode `/provider`
   /// status. Nothing prints without flows; each row carries the
   /// `/provider <key>` invocation since line mode has no picker.
-  void _printExtProviders() {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void printExtProviders() {
     final flows = _extProviderFlows;
     if (flows.isEmpty) return;
     io.writeln('extension providers:');
@@ -510,19 +551,21 @@ extension AgentCliExt on AgentCli {
   /// picker selection) without awaiting it: the REPL loop must keep
   /// reading lines so the wizard's prompts can be answered — the same
   /// gate pattern as the custom-provider wizard.
-  void _startExtProviderFlow(String key) {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void startExtProviderFlow(String key) {
     final flow = _extProviderFlows[key];
     if (flow == null) {
       io.writeln('ext: no provider flow $key (/provider lists the keys)');
       return;
     }
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     unawaited(
       _runExtProviderFlow(key, flow).whenComplete(() {
-        _providerFlowActive = false;
+        providerFlowActive = false;
         // Leftover buffered lines are flow answers, not user prompts.
-        _promptLineBuffer.clear();
+        promptLineBuffer.clear();
       }),
     );
   }
@@ -540,7 +583,7 @@ extension AgentCliExt on AgentCli {
     io.writeln('${flow.flow.title} (ext:${flow.extension})');
     final values = <String, String>{};
     for (final field in flow.flow.fields) {
-      final answer = await _askLine('${field.label}: ', secret: field.secret);
+      final answer = await askLine('${field.label}: ', secret: field.secret);
       if (answer == null || answer.trim().isEmpty) {
         return io.writeln('canceled');
       }
@@ -568,12 +611,12 @@ extension AgentCliExt on AgentCli {
       providerName = config.customProviders?.deriveName(baseUrl) ?? 'ext';
     }
     final modelName = answered['modelName'] ?? '';
-    await _saveCustomProviderEntry(
+    await saveCustomProviderEntry(
       CustomProviderEntry(
         name: providerName,
         apiType: 'openai',
         baseUrl: baseUrl,
-        modelId: modelName.isNotEmpty ? modelName : _agent.state.model.id,
+        modelId: modelName.isNotEmpty ? modelName : agent.state.model.id,
         keyName: keyName,
       ),
     );
