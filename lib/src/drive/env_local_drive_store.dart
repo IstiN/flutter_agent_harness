@@ -112,20 +112,7 @@ final class EnvLocalDriveStore implements LocalDriveStore {
     // malformed entries are dropped (mirroring the outbox index's
     // null-tolerant decode) and a wrong-shape file reads back as empty.
     try {
-      final decoded = jsonDecode(text);
-      if (decoded is! List) return const [];
-      final metas = <DriveItemMeta>[];
-      for (final entry in decoded) {
-        if (entry is! Map) continue;
-        try {
-          metas.add(DriveItemMeta.fromJson(entry.cast<String, Object?>()));
-        } on FormatException {
-          continue;
-        } on TypeError {
-          continue;
-        }
-      }
-      return List.unmodifiable(metas);
+      return _decodeTree(jsonDecode(text));
     } on FormatException {
       _log('corrupt tree at ${_treePath(providerId)} — reads back as empty');
       return const [];
@@ -135,6 +122,32 @@ final class EnvLocalDriveStore implements LocalDriveStore {
         'empty',
       );
       return const [];
+    }
+  }
+
+  /// Decodes an already-parsed tree payload, dropping malformed entries
+  /// (each entry is decoded defensively — see [_metaFromEntry]).
+  List<DriveItemMeta> _decodeTree(Object decoded) {
+    if (decoded is! List) return const [];
+    final metas = <DriveItemMeta>[];
+    for (final entry in decoded) {
+      final meta = _metaFromEntry(entry);
+      if (meta != null) metas.add(meta);
+    }
+    return List.unmodifiable(metas);
+  }
+
+  /// One tree entry, shape-tolerantly: non-map entries and records with
+  /// missing/mis-typed fields decode to null (dropped) instead of
+  /// escaping a TypeError toward the controller's bootstrap.
+  DriveItemMeta? _metaFromEntry(Object? entry) {
+    if (entry is! Map) return null;
+    try {
+      return DriveItemMeta.fromJson(entry.cast<String, Object?>());
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
     }
   }
 
