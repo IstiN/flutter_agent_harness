@@ -426,6 +426,16 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// wide_layout_shell facade files.
   Future<void>? driveControllerWarmup;
 
+  /// Internal: mounts the drive slot's controller once its async creation
+  /// lands (the persistent store resolves first — gh-2573). Lives on the
+  /// State — not the facade extension — so the reveal can go through
+  /// setState (protected to the State class).
+  void mountDriveController(DrivePanelController controller) {
+    setState(() {
+      driveController = controller;
+    });
+  }
+
   /// Every launched app stays mounted until its explicit Close action.
   /// Minimizing or opening another app only changes the active presentation;
   /// each [MessengerAppPresentation.viewKey] preserves its JS runtime while

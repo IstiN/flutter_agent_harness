@@ -18,6 +18,7 @@ import 'package:fa/services/drive/drive_panel_controller.dart';
 import 'package:fa/services/drive/drive_provider_factory.dart';
 import 'package:fa/services/drive/drive_file_saver.dart';
 import 'package:fa/services/drive/persistent_drive_store.dart';
+import 'package:fa/services/upload.dart';
 import 'package:fa/services/upload_picker_stub.dart'
     if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
     if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
@@ -90,9 +91,7 @@ extension WideLayoutShellDrive on WideLayoutShellState {
       store: store,
     );
     if (controller == null || !mounted) return;
-    setState(() {
-      driveController = controller;
-    });
+    mountDriveController(controller);
     unawaited(controller.refresh());
   }
 
