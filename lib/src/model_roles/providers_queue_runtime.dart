@@ -509,6 +509,28 @@ final class ProviderQueueRuntime {
   /// handler, in attach order.
   void addNoticeListener(void Function(FallbackNotice notice) handler) =>
       _noticeListeners.add(handler);
+
+  /// The queue entry serving [modelId] right now, or `null` when no
+  /// entry names it (an off-queue `/model` switch). The sticky cursor's
+  /// entry answers first — two entries may name the same model id with
+  /// different explicit limits, and the cursor says which one is live —
+  /// then the first entry naming the id (the cursor can lag its
+  /// `recordCurrentIndex` mirror momentarily during a failover).
+  /// gh-2584: the limit-pin guard reads the active entry's explicit
+  /// `contextWindow`/`maxTokens` through this.
+  ProviderQueueEntry? entryForModelId(String modelId) {
+    if (entries.isEmpty) return null;
+    final index = state.currentIndex;
+    if (index >= 0 &&
+        index < entries.length &&
+        entries[index].model == modelId) {
+      return entries[index];
+    }
+    for (final entry in entries) {
+      if (entry.model == modelId) return entry;
+    }
+    return null;
+  }
 }
 
 /// The queue editor's per-entry health rows — pure so tests pin the byte

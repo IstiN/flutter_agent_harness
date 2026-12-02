@@ -112,6 +112,13 @@ final class ContextWindowRegistry {
   /// Publishes [window] for [model]'s identity. Later publishes win (an
   /// endpoint detection at boot, then a live `/model-edit`). Non-positive
   /// windows are ignored — they are never a resolution.
+  ///
+  /// gh-2584 exception: a PIN never loses to a report by publish order —
+  /// the detection guard keeps the report's replacing write away from a
+  /// pinned model (`roles:` chain entry, `FA_PROVIDERS_QUEUE` entry with
+  /// an explicit `contextWindow`), so the only report that can follow a
+  /// pin is a CONFIRMING one (published as verification). The pin stays
+  /// the row children and the meter resolve.
   void publish({
     required Model model,
     required int window,
