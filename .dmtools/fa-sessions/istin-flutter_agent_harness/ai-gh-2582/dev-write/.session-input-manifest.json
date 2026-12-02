@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-02T17:28:10.628Z",
+  "ticketKey": "gh-2582",
+  "headSha": "e266f9ef13fb7f0fb51245fa0b8a21315305a513",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9cabd34ba84c941f",
+      "size": 97
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:50a98ee64badcdc5",
+      "size": 119172
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:b600b7ed4b4308d1",
+      "size": 2811867
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:a909fa7a60a0930d",
+      "size": 312
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:cc33f6c8a9bd04f5",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:cec330e6c1e00c0b",
+      "size": 19509
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1f675250be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:6a5a6b59b5ab9776",
+      "size": 632
+    },
+    "request.md": {
+      "hash": "fnv1a64:7080b1200a82f4e2",
+      "size": 5807
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:3c7a83aac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:4cbe10c95d6dc060",
+      "size": 5934
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7080b1200a82f4e2",
+      "size": 5807
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:16369ba1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `fa config get compaction` crashes with an unhandled RangeError**\n\n`_compactionKnobOf` (new in this PR) assumes a 2+ segment key, but `get()` accepts\nthe bare top-level key `compaction` (it is in `configTopLevelKeys` and reached the\nfile walk fine before this change). With `segments = ['compaction']` the guard\n`segments.length > 3` passes, `segments.length == 2` is false, and the else branch\nevaluates `segments[1]`:\n\n```dart\nfinal knob = segments.length == 2\n    ? segments[1]\n    : '${segments[1]}.${segments[2]}';   // ← RangeError (length): Only valid value is 0: 1\n```\n\nVerified against this branch:\n\n```\nUnhandled exception:\nRangeError (length): Invalid value: Only valid value is 0: 1\n#1      ConfigService._compactionKnobOf (config_service.dart:567)\n#2      ConfigService._compactionQueueEnvGet (config_service.dart:513)\n#3      ConfigService.get (config_service.dart:455)\n```\n\n`runConfigServiceCommand` only catches `ConfigException`, so the RangeError escapes\nas an unhandled crash instead of a diagnostic. Before this PR `fa config get\ncompaction` returned the section (or \"not set\"). Fix: return `null` when\n`segments.length < 2` (and keep the length-3 `handOver.*` path).\n\nI also checked the neighbor shapes — `compaction.softRatio`,\n`compaction.handOver.maxTokens`, `compaction.handOver`, `compaction.engine` — they\nresolve without crashing, so the guard is the only gap."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:c1c3b30d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the AC5 recipe sets a variable nothing reads**\n\n`docs/compaction.md:149` documents the zero-repo experiment (AC5) as:\n\n```sh\nENV_VAR_DEV_QUEUE='[{\"provider_type\":\"zai\",…,\"compaction\":{\"softRatio\":0.3}}]'\n```\n\n`ENV_VAR_DEV_QUEUE` appears nowhere in the code — the queue env scope is read\nexclusively from `FA_PROVIDERS_QUEUE` (`providers_queue.dart:455-461`,\n`startup.dart:1223`, `bin/fah_runapp.dart:812`; `grep -rn ENV_VAR_DEV_QUEUE lib/\nbin/ test/` finds nothing). The ticket used `ENV_VAR_DEV_QUEUE` as the abstract\nname for the factory's dev-queue variable; copying it verbatim into the docs makes\nthe documented recipe a silent no-op: a reader sets it, no window and no soft line\nmove, and the experiment runs the default curve — exactly the failure mode AC5\nexists to kill.\n\nPlease change the example to `FA_PROVIDERS_QUEUE='[…]'` (or state the\nfactory-internal mapping from the dev variable to `FA_PROVIDERS_QUEUE` if one\nexists outside this repo — then cite it, since nothing here reads the former)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:ffe6ee00",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the app never applies the queue entry's `compaction` block — AC4's app-side claim does not hold**\n\nThe changelog states \"(apps have no process env; **the queue block reaches them\nthrough the shared resolver**)\", and ticket AC4 requires \"the queue block works\nidentically on the CLI and the app (shared resolver)\". The shared parser does\n*parse* `provider_config.compaction` (and the app's settings editor round-trips\nit via `toMap()`), but no app code ever *applies* it:\n\n- `grep -rn \"entry.compaction\\|\\.compaction\" flutter_app/lib/` → no consumer;\n- the app's compaction wiring reads only the yaml section:\n  `agent_service.dart:842` (`appCompactionTuning = appConfig?.compactionTuning`)\n  → `agent_service_compaction.dart:259` (`tuning: compactionTuningOverride ??\n  appCompactionTuning`);\n- the app's serving path does not ride `ProviderQueueRuntime` at all (zero hits\n  in `flutter_app/lib/` — the queue is a settings-editor surface there).\n\nSo on the app a queue entry's `softRatio` silently does nothing, while\n`docs/compaction.md` and the changelog claim it reaches the app. Since the ticket\nexcludes app work, the minimal honest fix is documentation: drop the \"reaches the\napp\" clause from the changelog entry and state in `docs/compaction.md` that the\nqueue-entry block is CLI/host-only today (the app honors the `compaction:` yaml\nsection only). Wiring `entry.compaction` into the app resolver would satisfy AC4\nas written, but that is a scope call for the owner."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:87723a1a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the `fa config get` machine contract changes mid-key-set — pick one contract and align the doc**\n\nThree coupled changes to a surface scripting agents parse (verified against this\nbranch):\n\n1. **Unset knobs now report success.** Before: `fa config get compaction.softRatio`\n   with nothing set printed `not set: compaction.softRatio` and exited **1**. Now\n   `_compactionDefaultGet` returns `found: true` with the prose\n   `default (the hard line − 5% of the window)` and exit **0** — a script that\n   distinguished unset via the exit code can no longer do so, and a value-parser\n   gets prose where a number was expected.\n2. **Env/queue wins are annotated, file wins stay bare.** `_get` prints\n   `0.3 — source: env (FA_COMPACTION__SOFT_RATIO)` when the env channel wins but a\n   bare `0.3` when a file wins (the code comment says the bare form is kept\n   \"the scripting agents parse\"). So the annotation breaks value parsing exactly\n   when the experiment channel is on — the PR's primary use case.\n3. **The doc contradicts the code.** `docs/compaction.md` promises the source is\n   printed for every layer (`… / queue / project / global / default`), but\n   `project`/`global` wins deliberately print no source.\n\nAC3 needs the winning layer; the scripting contract needs a stable value. Cheap\nresolution: keep stdout the bare effective value in every state (for `default`,\nprint the knob's resolved numeric default or a stable token like `default`), and\nput `— source: <layer>` on **stderr** for all six layers (or gate the annotation\nbehind a `--source` flag). Then fix the docs to describe whatever is chosen."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:fadbd204",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `_queueHeadEntry` re-implements the boot's queue scope chain — and has already drifted from it**\n\n`_queueHeadEntry` + `_resolveQueueRef` (~70 lines in `config_service.dart`) hand-roll\nwhat `resolveProviderQueueAtBoot` (`startup.dart:1215-1241`) already does: env >\nproject > user scope chain over the same parsers. Two concrete drifts are already\nvisible:\n\n1. **Head vs active entry.** This path returns `parsed.entries.first` with no\n   key-skip, while the session's provenance (`/compaction`) reads\n   `providersQueueRuntime.activeEntry` — which skips keyless entries\n   (`servingEntries`). With a keyless head entry carrying a `compaction` block\n   (a plausible factory setup: rotate the key out, keep the block),\n   `fa config get compaction.softRatio` reports the losing entry's layer while\n   `/compaction` reports the served one — the two AC3 surfaces disagree.\n2. **Refs.** This path resolves `{\"ref\": …}` against the user file's\n   `customProviders:`, but the boot's file scopes pass `resolveRef: null` and a ref\n   entry in a yaml queue aborts boot (\"this source has no customProviders\n   registry\"). `get` can therefore succeed on a queue the boot rejects.\n\nReusing `resolveProviderQueueAtBoot` (it needs only `projectDir`, `homeDir`, `env`,\nall of which `ConfigService` already holds) removes the second resolution chain and\nfixes both drifts at once."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:bec848e1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the child wiring snapshots the effective tuning — children spawned after a mid-session failover keep the old entry's tuning**\n\n`compactionTuning: config.effectiveCompactionTuning` is evaluated **once**, when the\nchild wiring bundle is constructed. The main session's consumers read the getter\nlive (the gate, the ctx meter, `handOverTrigger.tune`, `handOverMaxTokens` — all\ncall it at trigger time), so a queue failover switches their tuning with the model\nas AC1 requires. A child task spawned *after* that failover, however, receives the\nentry that was active at AgentCli construction — the getter's own doc (\"Every\ntuning consumer reads THIS, never the raw field\") promises liveness this call site\ndoes not deliver.\n\nEdge case, low blast radius (children are short-lived), hence a suggestion: make\nthe wiring field a getter/closure like the neighboring `heartbeatMinutes: () =>\nconfig.subagents.heartbeatMinutes` pattern in the same literal, or note the\nsnapshot deliberately in the doc comment."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:bc450c07",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — commit 65f237f111 (`lib/src/config/config_service.dart`, `_compactionKnobOf`).\n\n`_compactionKnobOf` now returns `null` when `segments.length < 2`, so the bare `compaction` key leaves the knob path and walks the files again — the pre-PR behavior (the section, or `not set:` + exit 1). The length-3 `handOver.*` path is kept, and the length-2/3 shapes still resolve to `knobEnvVars`, so `compaction.softRatio` / `compaction.handOver.maxTokens` / `compaction.handOver` / `compaction.engine` behave exactly as you measured them.\n\nReproduced first (TDD RED), pinned now:\n\n```dart\ntest('the bare compaction key resolves the section — no crash', ...)\ntest('the bare compaction key with no section anywhere stays a clean not-set', ...)\n```\n\n(`test/config/config_service_test.dart` — the second test guards the `found: false` tail of `get()`, which also routes through the knob resolver.)\n\n`fa config get compaction` on the fixed head returns the yaml section (exit 0) or `not set: compaction` (exit 1) — no RangeError escapes `runConfigServiceCommand`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:93b67375",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — commit 65f237f111 (`docs/compaction.md`, AC5 recipe).\n\nThe example variable is now the one the code reads:\n\n```sh\nFA_PROVIDERS_QUEUE='[{\"provider_type\":\"zai\",\"provider_config\":{\"model\":\"glm-5.3-flash\",\"contextWindow\":700000,\"apiKeyEnv\":\"ZAI_API_KEY\",\"compaction\":{\"softRatio\":0.3}}}]'\n```\n\nNo factory-internal mapping from `ENV_VAR_DEV_QUEUE` to `FA_PROVIDERS_QUEUE` exists inside this repo (your grep matches ours — the queue env scope is read exclusively from `FA_PROVIDERS_QUEUE`), so citing one was not an option; the recipe now uses the real variable. The surrounding sentence (\"the window AND the soft line from `FA_PROVIDERS_QUEUE` alone\") was renamed with it, and the `or, without a queue:` fallback line stays `FA_COMPACTION__SOFT_RATIO=0.3`, which was already correct."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:9c046e9f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed as documentation** (no app wiring in this PR — the ticket excludes app work, as you noted) — commit 65f237f111.\n\n- `changelog/entries/2582-compaction-env-tuning.md`: the \"(apps have no process env; the queue block reaches them through the shared resolver)\" clause is replaced by: **\"Both channels are CLI/host-only: the env channel is declared `cliOnlySettings` — apps have no process env and no queue-driven serving path, so they honor the `compaction:` yaml section (the same knobs) only.\"**\n- `docs/compaction.md`: the intro now says both channels are CLI/host-only today, and the queue-entry-block section states the app's settings editor round-trips the block but **no app serving path applies it** — the app honors the `compaction:` yaml section.\n- `lib/src/parity/settings_registry.dart`: the `cliOnlySettings` comment carried the same false \"reaches the app through the shared resolver\" claim — reworded; the user-facing `cliOnlyJustifications` entry no longer recommends \"the provider-queue entry block\" to app users (it does not reach the app), it points at the `compaction:` yaml section only.\n\nWiring `entry.compaction` into the app resolver (AC4 as written) stays an owner scope call, exactly as you framed it — the app changes are out of this PR's diff and out of the ticket."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:d5e5869c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — commit 65f237f111 (`lib/src/cli/config_command.dart`, `lib/src/config/config_service.dart`, `docs/compaction.md`).\n\nYour \"cheap resolution\" is implemented literally, with the channel split `TerminalCliIO` already provides in headless mode (`write` → stdout, `writeln` → stderr — and `fa config` always runs headless):\n\n1. **stdout carries the bare effective value in every state.** `fa config get compaction.<knob>` prints exactly `0.3\\n` / `0.8\\n` / `default\\n` — no annotation, no prose. For the `default` layer the value is a stable token: `default` for the four window-derived knobs (they have no static numeric answer — the forWindow curves), and the resolved numeric defaults for the two handOver knobs (`8192`, `3`).\n2. **`— source: <layer>` moved to stderr — for ALL layers.** The env/queue-only annotation is gone; every layer names itself on stderr now: `— source: env (FA_COMPACTION__SOFT_RATIO)` / `queue (FA_PROVIDERS_QUEUE env)` / `project (<path>)` / `global (<path>)` / `default`. Non-compaction keys keep the legacy single-line output byte-identically (the finding was the compaction key-set's contract; nothing else moved).\n3. **The doc matches the code.** `docs/compaction.md` (precedence paragraph) and the self-settings skill now describe the split: stdout = bare value in every layer, stderr = the winning layer.\n\nExit codes: an unset knob still reports the `default` layer with exit 0 (your resolution keeps that — the layer line on stderr is what distinguishes it). Tests: `test/config/config_command_cli_test.dart` asserts the split per layer (the fake IO records `write`/`writeln` separately — stdout is asserted to contain no `source` text), and `test/config/config_service_test.dart` pins the stable `default`/`8192`/`3` tokens."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:e20063d2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — commit 65f237f111 (`lib/src/config/config_service.dart`).\n\n`_queueHeadEntry` + `_resolveQueueRef` (~70 lines) are gone. The get surface now resolves through the boot's own scope machinery — `resolveProviderQueueScopes` + `ProviderQueueScopeInput` over `parseProviderQueueEnv`/`parseProviderQueueYaml` (the exact chain `resolveProviderQueueAtBoot` feeds at `startup.dart:1215`): `FA_PROVIDERS_QUEUE` env > project `providersQueue:` > user one, file scopes parsed with NO ref resolver.\n\nBoth drifts are closed:\n\n1. **Head → served entry.** The reported entry is now the chain's first SERVING one — the same skip predicate `buildProviderQueueChain` applies (key stack via `collectKeyStack` over the process environment, the `chatgpt-codex` default Keychain slot, `refreshTokenEnv` for mint entries). Your exact scenario — a keyless head entry carrying a `compaction` block, a keyed second entry — now reports the served entry's layer on `fa config get compaction.softRatio`, agreeing with `/compaction`'s `activeEntry`. Pinned by a test that builds precisely that queue (keyless head with `softRatio: 0.3`, keyed entry with `0.5`, an env override that must lose to the served entry's wholesale block) and asserts `scope: 'queue'`, `display: '0.5'`.\n2. **Refs.** File scopes pass no ref resolver — a `{\"ref\": …}` entry in a yaml queue throws the boot's `ConfigException` on `get` instead of succeeding. Pinned by a test (user file with `customProviders:` + a `providersQueue: [{ref: …}]` → `get('compaction.softRatio')` throws `ConfigException`).\n\nOne implementation note, for the record: the call goes through the shared scope-chain resolver rather than `resolveProviderQueueAtBoot` itself, because `ConfigService` is a pure-core file (the header's purity note: no `dart:io`) and `resolveProviderQueueAtBoot` reads the queue files with direct `File` I/O — importing it would break the web host and the `MemoryExecutionEnv`-backed tests. The env-var/file-text inputs are read through the service's own async env layer and fed into the same `resolveProviderQueueScopes` the boot uses, so the resolution ORDER, parsers, and strictness are literally shared, with no second chain left behind. This also removes the `CRAP + duplication` gate's offender (`_resolveQueueRef` was the run's only `> 12` score at 132)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:3d2a74de",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Documented deliberately** (your second listed option — the closure path is a cross-executor refactor, and this thread rides in `agent_cli.dart`, a file the 🚨/⚠️ fixes don't otherwise touch) — commit 65f237f111.\n\nThe snapshot is now stated at both ends:\n\n- The `agent_cli.dart:752` call site carries a comment: the effective tuning is evaluated ONCE at wiring construction; a child spawned after a mid-session queue failover keeps the entry active at construction; children are short-lived and `TaskExecutor.compactionTuning` is a plain value field (not the closure seam `heartbeatMinutes` is), so liveness here would be a cross-executor refactor.\n- `TaskExecutor.compactionTuning`'s doc says the field is a SNAPSHOT of `effectiveCompactionTuning` at construction time, and names the exact consequence you described.\n\nThe main session's consumers still read `effectiveCompactionTuning` live (the gate, the ctx meter, `handOverTrigger.tune`, `handOverMaxTokens`), so AC1's failover semantics hold where it matters; the child window is the documented, bounded exception."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-02:5d11ad3a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-02",
+      "updatedAt": "2026-12-02",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: One blocking crash (`fa config get compaction` → unhandled RangeError, verified on this branch) plus three important issues: the AC5 doc recipe sets a variable no code reads (`ENV_VAR_DEV_QUEUE` vs `FA_PROVIDERS_QUEUE`), the changelog/docs claim the queue `compaction` block reaches the Flutter app when no app code applies it (AC4), and the `fa config get` output contract changes mid-key-set (unset → exit 0 prose, env/queue wins annotated vs bare file wins, docs promising source lines the code does not print).\n\n**Key Issues**:\n1. 🚨 `config_service.dart:567` — `_compactionKnobOf` crashes on the bare `compaction` key (RangeError escapes `runConfigServiceCommand`'s `ConfigException` catch).\n2. ⚠️ `docs/compaction.md:149` — AC5 recipe is a silent no-op as written.\n3. ⚠️ `changelog/entries/2582-compaction-env-tuning.md:23` — \"the queue block reaches them [apps] through the shared resolver\" is not true for any app serving path.\n4. ⚠️ `config_command.dart:79` — `fa config get` scripting contract: exit-code/prose change + annotation breaks value parsing when the env channel is on; doc promises `project`/`global` source lines the code never prints.\n\n**Next Steps**:\n1. Guard `segments.length < 2` in `_compactionKnobOf` (one line) and add a `get compaction` test.\n2. Rename the AC5 example variable to `FA_PROVIDERS_QUEUE` (or cite the real mapping).\n3. Reword the changelog/docs: queue-entry block is CLI/host-only today; the app honors the `compaction:` yaml section.\n4. Decide the `config get` machine contract (bare value on stdout, `— source:` on stderr or behind a flag) and align `docs/compaction.md` with it.\n\n**Digest** (accurate, not merge-relevant):\n- `config_service.dart:605-640` — `fa config check` stays green on a malformed `FA_PROVIDERS_QUEUE` (boot aborts, `_queueHeadEntry` swallows the parse error) — check's own contract says it diagnoses what would abort boot (`bin/fah_runapp.dart:368`).\n- `tuning_env.dart` vs queue block: unknown `FA_COMPACTION__*` name is a boot error while an unknown key inside a queue entry's `compaction` block only warns — deliberate asymmetry, but worth one sentence in `docs/compaction.md`.\n- `agent_cli.dart:569` — the in-session `configServiceFactory` builds `ConfigService` without `environment`, so that surface cannot see the `FA_COMPACTION__*` channel."
+    }
+  ]
+}
