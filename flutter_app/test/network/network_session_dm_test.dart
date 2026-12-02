@@ -14,6 +14,10 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
 // The fanet1 DM primitives are pure Dart in the messaging core.
 // ignore: implementation_imports
 import 'package:flutter_agent_harness/src/messaging/hub_crypto.dart';
+// ignore: implementation_imports
+import 'package:flutter_agent_harness/src/network/connector/device_dm.dart'
+    show deviceDmAcceptedReceipt, deviceDmQueuedReceipt;
+import 'package:fa_ui/fa_ui.dart' show FaChatDeliveryStatus;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
@@ -26,6 +30,27 @@ final class FakeDmConnector implements DeviceConnectorService {
       <({String deviceId, String agentName, String? sessionId, String text})>[];
   String? peerDmPub;
   Future<String> Function()? accountUserIdHandler;
+
+  /// Every `status` hop the DM model traced through this connector
+  /// (docs/dm-tracing.md) — the model-level bubble transitions.
+  final statusTrace =
+      <({String msgId, String status, String? receipt, bool correlated})>[];
+
+  @override
+  void traceDmStatus({
+    required String msgId,
+    required String status,
+    required DateTime? sentAt,
+    String? receipt,
+    bool correlated = true,
+  }) {
+    statusTrace.add((
+      msgId: msgId,
+      status: status,
+      receipt: receipt,
+      correlated: correlated,
+    ));
+  }
 
   @override
   Stream<NetworkEnvelope> get dmMail => dmMailController.stream;
@@ -188,6 +213,79 @@ void main() {
         expect(message.envelopeId, 'dm-msg-1');
         expect(message.text, 'hello agent');
         expect(message.isOwn, isTrue);
+      },
+    );
+
+    test(
+      'dm-trace status: queued at send, then each peer receipt that lands '
+      're-derives it (session mismatch flagged, accepted monotonic)',
+      () async {
+        final s = await session();
+        s.dmSessionTargets[dmChannel] = 'sess-1';
+        await s.sendText(dmChannel, 'hello agent');
+        // The bubble appears with the pending clock (FaChatDeliveryStatus
+        // .queued) — the first `status` line of the msgId.
+        expect(dmConnector.statusTrace, [
+          (
+            msgId: 'dm-msg-1',
+            status: 'queued',
+            receipt: null,
+            correlated: true,
+          ),
+        ]);
+
+        ChannelMessage receipt(String id, String text, String? sessionId) =>
+            ChannelMessage(
+              envelopeId: id,
+              senderId: 'fa@dev-1',
+              senderPub: '',
+              text: text,
+              isOwn: false,
+              sessionId: sessionId,
+              replyTo: 'dm-msg-1',
+            );
+        final state = s.channelStates[dmChannel]!;
+
+        // A receipt for another session id cannot project onto the row:
+        // traced as such, the clock stays.
+        state.add(receipt('receipt-x', deviceDmAcceptedReceipt, 'sess-2'));
+        expect(dmConnector.statusTrace.last, (
+          msgId: 'dm-msg-1',
+          status: 'queued',
+          receipt: 'accepted',
+          correlated: false,
+        ));
+        // The peer CLI's `queued / not listening` (nothing live to wake).
+        state.add(receipt('receipt-q', deviceDmQueuedReceipt, 'sess-1'));
+        expect(dmConnector.statusTrace.last, (
+          msgId: 'dm-msg-1',
+          status: 'queued',
+          receipt: 'queued',
+          correlated: true,
+        ));
+        // `accepted, awaiting steering` clears the clock …
+        state.add(receipt('receipt-a', deviceDmAcceptedReceipt, 'sess-1'));
+        expect(dmConnector.statusTrace.last, (
+          msgId: 'dm-msg-1',
+          status: 'accepted',
+          receipt: 'accepted',
+          correlated: true,
+        ));
+        // … and a redelivered queued receipt is a deduped no-op (no line).
+        state.add(receipt('receipt-q2', deviceDmQueuedReceipt, 'sess-1'));
+        expect(dmConnector.statusTrace, hasLength(4));
+
+        // The trace mirrors what the chat projects onto the bubble.
+        final chat = ChannelChatService(
+          session: s,
+          channelId: dmChannel,
+          dmSessionId: 'sess-1',
+        );
+        addTearDown(chat.dispose);
+        expect(
+          chat.messages.single.deliveryStatus,
+          FaChatDeliveryStatus.accepted,
+        );
       },
     );
 

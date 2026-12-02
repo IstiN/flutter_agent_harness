@@ -64,6 +64,22 @@ String networkDmMailboxMessageId(NetworkEnvelope envelope) {
   return 'network-dm_$prefix${order.toString().padLeft(20, '0')}_$encodedId';
 }
 
+/// The wire `msgId` behind a fabric message, read off its SENDER id:
+/// network DMs are enqueued with their durable reply route
+/// (`network-dm:v1:…`, [deviceDmReplyAddressPrefix]) as `fromId`, and the
+/// route keeps the original envelope id as `replyTo`. Null for any other
+/// sender — how the CLI inbox's `[dm-trace]` lines (docs/dm-tracing.md:
+/// `inbox_pickup`, `run_deliver`) recognise network DMs among drained mail
+/// without the fabric message carrying the wire id itself.
+String? networkDmMsgIdOfSender(String fromId) {
+  if (!fromId.startsWith(deviceDmReplyAddressPrefix)) return null;
+  try {
+    return DeviceDmReplyRoute.parse(fromId).replyTo;
+  } on FormatException {
+    return null;
+  }
+}
+
 /// Ack-owning current-session delivery callback. A throw leaves the original
 /// network mail unacked and suppresses its accepted receipt.
 typedef CliNetworkDmSink = Future<void> Function(CliNetworkDm dm);
@@ -173,6 +189,7 @@ final class NetworkPresenceController
     this.catalogPollInterval = const Duration(seconds: 30),
     this.catalogPollTimerFactory,
     this.idFactory = defaultIdFactory,
+    this.traceSide,
     this.onLog,
     DeviceDmKeyStore? dmKeyStore,
   }) : _dmKeys = DeviceDmKeyProvider(dmKeyStore ?? MemoryDeviceDmKeyStore()),
@@ -183,6 +200,7 @@ final class NetworkPresenceController
          client: rosterClient,
          debounce: rosterDebounce,
          minInterval: rosterMinInterval,
+         traceSide: traceSide ?? 'cli',
          onLog: onLog,
        );
 
@@ -197,6 +215,18 @@ final class NetworkPresenceController
 
   /// Injectable frame ids for tests.
   final IdFactory idFactory;
+
+  /// Why this controller dials, as its `upstream_open` trace line's
+  /// `reason` (null = a session's own link). Set before [start]: the
+  /// one-shot roster read ([readNetworkDeviceRoster]) marks its throwaway
+  /// link `one_shot_fallback` so a hello+resume from a device whose daemon
+  /// is stopped is attributable in the log.
+  String? dialReason;
+
+  /// The `side=` label of every `[dm-trace]` line this controller's
+  /// connector stack emits (docs/dm-tracing.md): a CLI process's own
+  /// presence — `cli` by default, whatever a caller passes otherwise.
+  String? traceSide;
 
   /// IO transport, or a hermetic fake in tests.
   final ConnectorTransport? transport;
@@ -654,6 +684,8 @@ final class NetworkPresenceController
       deviceId: device.deviceId,
       deviceToken: device.deviceToken,
       idFactory: idFactory,
+      dialReason: dialReason,
+      traceSide: traceSide ?? 'cli',
       onLog: onLog,
     );
     final dmCodec = DeviceDmCodec(keys: _dmKeys, deviceId: device.deviceId);
@@ -664,6 +696,7 @@ final class NetworkPresenceController
       leases: () async => {if (_session case final session?) session.sessionId},
       decodeMail: _decodeDmMail,
       idFactory: idFactory,
+      traceSide: traceSide ?? 'cli',
       onLog: onLog,
     );
     // Presence metadata is published even WITHOUT a catalog store: the
@@ -938,6 +971,10 @@ Future<List<NetworkDeviceRow>> readNetworkDeviceRoster(
     if (!firstRoster.isCompleted) firstRoster.complete();
   });
   try {
+    // This controller dials once, reads the snapshot and goes away: a
+    // hello+resume the relay attributes to a device whose daemon may be
+    // stopped — named in the `upstream_open` trace line.
+    controller.dialReason = 'one_shot_fallback';
     await controller.start();
     await firstRoster.future.timeout(timeout);
     if (settleTime > Duration.zero) await Future<void>.delayed(settleTime);

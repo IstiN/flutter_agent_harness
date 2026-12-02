@@ -84,6 +84,19 @@ final class ChannelState {
   final List<ChannelMessage> messages = [];
   final Set<String> seen = {};
 
+  /// Model-level observer of the DM `status` hop (docs/dm-tracing.md):
+  /// invoked after a peer delivery receipt lands in this store, with the
+  /// own outbound row it projects onto, the status the chat now derives
+  /// (`queued`/`accepted`) and the receipt that caused it. Null in plain
+  /// channel stores; the DM session wiring attaches it lazily.
+  void Function(
+    ChannelMessage own,
+    String status,
+    ChannelMessage receipt, {
+    required bool correlated,
+  })?
+  onDmReceipt;
+
   Future<void> _realtimeTail = Future.value();
   int _revision = 0;
 
@@ -109,7 +122,65 @@ final class ChannelState {
     final candidate = _collapseForInsert(message, existing: messages);
     if (candidate == null) return false;
     messages.add(candidate);
+    _notifyDmReceipt(candidate);
     return true;
+  }
+
+  static bool _isDmReceipt(ChannelMessage message) =>
+      !message.isOwn &&
+      (message.text == deviceDmQueuedReceipt ||
+          message.text == deviceDmAcceptedReceipt);
+
+  /// Replays the `status` observer for receipts restored by a history
+  /// page — pages prepend as a block instead of going through [add], so
+  /// this is the restore path's single transition point.
+  void notifyDmReceipts(Iterable<ChannelMessage> rows) {
+    for (final row in rows) {
+      _notifyDmReceipt(row);
+    }
+  }
+
+  /// The status transition itself: a receipt counts for its own row only
+  /// when it carries the same session id (the chat service's projection
+  /// rule); acceptance is monotonic — a retried `queued` receipt never
+  /// regresses an already accepted row.
+  void _notifyDmReceipt(ChannelMessage receipt) {
+    final observe = onDmReceipt;
+    if (observe == null || !_isDmReceipt(receipt)) return;
+    final ownId = receipt.replyTo;
+    if (ownId == null) return;
+    final row = _ownDmRowFor(ownId);
+    if (row == null) return; // no outbound row to project onto
+    final status = _dmReceiptStatusFor(row);
+    observe(
+      row,
+      status,
+      receipt,
+      correlated: row.sessionId == receipt.sessionId,
+    );
+  }
+
+  /// The outbound DM row a receipt projects onto, by envelope id.
+  ChannelMessage? _ownDmRowFor(String ownId) {
+    for (final message in messages) {
+      if (message.isOwn && message.envelopeId == ownId) return message;
+    }
+    return null;
+  }
+
+  /// Monotonic receipt status for [row]: `accepted` once any correlated
+  /// receipt accepted it, otherwise `queued` (a retried `queued` receipt
+  /// never regresses an already accepted row).
+  String _dmReceiptStatusFor(ChannelMessage row) {
+    for (final message in messages) {
+      if (!_isDmReceipt(message) ||
+          message.replyTo != row.envelopeId ||
+          message.sessionId != row.sessionId) {
+        continue;
+      }
+      if (message.text == deviceDmAcceptedReceipt) return 'accepted';
+    }
+    return 'queued';
   }
 
   /// Correlates a delivery receipt and returns null when it duplicates the
@@ -121,9 +192,7 @@ final class ChannelState {
     required Iterable<ChannelMessage> existing,
     Iterable<ChannelMessage>? preceding,
   }) {
-    final isReceipt =
-        message.text == deviceDmQueuedReceipt ||
-        message.text == deviceDmAcceptedReceipt;
+    final isReceipt = _isDmReceipt(message);
     if (message.isOwn || !isReceipt) return message;
     // Delivery receipts are STATE, not agent answers. A peer pre-restart
     // retry can mint a fresh envelope id for the same original, so id-dedup
@@ -369,6 +438,8 @@ final class NetworkSession extends ChangeNotifier {
         await _wallet.createIfMissing(displayName: identity.displayName);
       }
       prepareDmChannel(channelId);
+      // Receipts restored from history project onto their own rows too.
+      _dmStatusObserved(state);
     }
     // User-addressed DM replies arrive on the account network WS; agent-
     // addressed turns arrive on the device connector. Keep both live paths
@@ -502,6 +573,9 @@ final class NetworkSession extends ChangeNotifier {
         if (candidate != null) decoded.add(candidate);
       }
       state.messages.insertAll(0, decoded);
+      // A restored DM page carries its receipts with it: project them onto
+      // their own rows once, like the live paths do (docs/dm-tracing.md).
+      if (isDmChannel(channelId)) state.notifyDmReceipts(decoded);
       state.nextCursor = (page.nextCursor?.isEmpty ?? true)
           ? null
           : page.nextCursor;

@@ -502,6 +502,9 @@ class _WideLayoutShellState extends State<WideLayoutShell>
         // Enrollment/keychain/WS failures surface in the app log — the
         // connector has no other voice on this surface.
         onLog: (line) => AppLog.i('devices', line),
+        // The `who` of a traced link loss: a socket that died while the
+        // app was suspended was closed by the OS, not by the relay.
+        appLifecycleState: () => WidgetsBinding.instance.lifecycleState,
       ),
     )..start();
   }

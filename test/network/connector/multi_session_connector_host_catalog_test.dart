@@ -26,6 +26,8 @@ MultiSessionConnectorHost _build({
   required FakeDeviceServer server,
   required GatedCatalogStore store,
   required FakeTimers timers,
+  String? traceSide,
+  void Function(String line)? onLog,
 }) => MultiSessionConnectorHost(
   device: _device,
   baseUrl: 'https://network.fa1.dev',
@@ -34,6 +36,8 @@ MultiSessionConnectorHost _build({
   catalogStore: store,
   catalogPollTimerFactory: timers.call,
   rosterDebounce: const Duration(milliseconds: 10),
+  traceSide: traceSide,
+  onLog: onLog,
 );
 
 Future<void> _waitFor(
@@ -48,6 +52,37 @@ Future<void> _waitFor(
 }
 
 void main() {
+  test('[dm-trace] the host\'s traceSide reaches every line of the connector '
+      'stack it builds (docs/dm-tracing.md)', () async {
+    final server = FakeDeviceServer()
+      ..seedDevice(_device.deviceId, networks: const ['net-personal']);
+    final store = GatedCatalogStore();
+    final timers = FakeTimers();
+    final logs = <String>[];
+    final host = _build(
+      server: server,
+      store: store,
+      timers: timers,
+      traceSide: 'test-side',
+      onLog: logs.add,
+    );
+    addTearDown(host.dispose);
+    await host.start();
+    await _waitFor(() => host.phase == ConnectorLinkState.connected);
+    final traceLines = logs.where((line) => line.startsWith('[dm-trace] '));
+    expect(traceLines, isNotEmpty);
+    expect(
+      traceLines.where((line) => !line.contains(' side=test-side ')),
+      isEmpty,
+      reason: 'no SDK trace line without the owning host\'s side tag',
+    );
+    expect(
+      traceLines.any((line) => line.contains('hop=upstream_open ')),
+      isTrue,
+      reason: 'the upstream client is threaded',
+    );
+  });
+
   test('a tick landing during a running refresh starts no second load; the '
       'piled-up ticks re-run once; the schedule is one 30 s timer', () async {
     final server = FakeDeviceServer()
