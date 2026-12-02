@@ -76,6 +76,14 @@ final class HubFabricRepository
   ///   for one warm-up window, then converges; never under-cautious).
   DateTime? _lastWelcomeAt;
   bool _sawConnected = false;
+
+  /// Single mutation point of [_sawConnected]: cleared when the
+  /// welcome watcher re-binds, updated from the transport state on
+  /// every connectivity poll.
+  void _setSawConnected(bool saw) {
+    _sawConnected = saw;
+  }
+
   hub.HubClient? _welcomeWatchClient;
   StreamSubscription<void>? _welcomeWatchSub;
 
@@ -87,7 +95,7 @@ final class HubFabricRepository
     if (client == null || identical(client, _welcomeWatchClient)) return;
     _welcomeWatchSub?.cancel();
     _welcomeWatchClient = client;
-    _sawConnected = false;
+    _setSawConnected(false);
     _lastWelcomeAt = client.connected ? DateTime.now() : null;
     _welcomeWatchSub = client.welcomeEvents.listen(
       (_) => _lastWelcomeAt = DateTime.now(),
@@ -133,7 +141,7 @@ final class HubFabricRepository
       // timestamp for restarts whose welcome event may not have fired yet.
       _lastWelcomeAt = DateTime.now();
     }
-    _sawConnected = connected;
+    _setSawConnected(connected);
     return connected;
   }
 

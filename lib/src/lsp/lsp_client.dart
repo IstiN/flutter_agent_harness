@@ -158,6 +158,12 @@ final class LspClient {
   /// Lifecycle state.
   LspClientStatus status = LspClientStatus.connecting;
 
+  /// Single transition point of [status]: connecting → ready on the
+  /// initialize reply, → closed on shutdown or transport death.
+  void _setStatus(LspClientStatus value) {
+    status = value;
+  }
+
   /// Last activity timestamp for the manager's idle sweep (omp's
   /// `lastActivity`).
   DateTime lastActivity = DateTime.now();
@@ -193,7 +199,7 @@ final class LspClient {
     if (capabilities is Map<String, dynamic>) {
       serverCapabilities = capabilities;
     }
-    status = LspClientStatus.ready;
+    _setStatus(LspClientStatus.ready);
     notify('initialized', const <String, dynamic>{});
     if (config.settings.isNotEmpty) {
       notify('workspace/didChangeConfiguration', {'settings': config.settings});
@@ -449,7 +455,7 @@ final class LspClient {
   /// the manager exactly once (even when [shutdown] already closed us).
   void _teardown(String reason) {
     final wasClosed = status == LspClientStatus.closed;
-    status = LspClientStatus.closed;
+    _setStatus(LspClientStatus.closed);
     if (!wasClosed) {
       final error = LspRequestException(reason);
       for (final pending in _pending.values) {
@@ -477,7 +483,7 @@ final class LspClient {
       // A wedged server must not block teardown.
     }
     notify('exit', null);
-    status = LspClientStatus.closed;
+    _setStatus(LspClientStatus.closed);
     try {
       await transport.exitCode.timeout(_exitTimeout);
     } on Object {

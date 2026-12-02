@@ -36,7 +36,13 @@ abstract interface class MobileControlContract {
 /// `refreshService` the outcome observed on return, and `disable` the
 /// one-tap kill switch (legal from any stage). Illegal transitions throw
 /// [StateError]; every legal transition appends an audit line.
-enum MobileConsentStage { notShown, acknowledged, servicePending, serviceOn, serviceOff }
+enum MobileConsentStage {
+  notShown,
+  acknowledged,
+  servicePending,
+  serviceOn,
+  serviceOff,
+}
 
 /// Mutable consent controller with an append-only audit log.
 class MobileConsentModel {
@@ -48,20 +54,26 @@ class MobileConsentModel {
   /// Current consent stage.
   MobileConsentStage stage;
 
+  /// Single transition point of [stage]: every consent milestone
+  /// moves through here so the lifecycle stays explicit.
+  void _setStage(MobileConsentStage value) {
+    stage = value;
+  }
+
   /// Append-only consent audit trail: `<ISO-8601 timestamp> <event>`.
   final List<String> eventLog;
 
   /// The user accepted the consent explanation. notShown → acknowledged.
   void acknowledge() {
     _require(MobileConsentStage.notShown, 'acknowledge');
-    stage = MobileConsentStage.acknowledged;
+    _setStage(MobileConsentStage.acknowledged);
     _log('acknowledge');
   }
 
   /// The user is heading to system settings. acknowledged → servicePending.
   void markServicePending() {
     _require(MobileConsentStage.acknowledged, 'markServicePending');
-    stage = MobileConsentStage.servicePending;
+    _setStage(MobileConsentStage.servicePending);
     _log('markServicePending');
   }
 
@@ -72,9 +84,11 @@ class MobileConsentModel {
     switch (stage) {
       case MobileConsentStage.servicePending:
       case MobileConsentStage.acknowledged:
-        stage = enabled
-            ? MobileConsentStage.serviceOn
-            : MobileConsentStage.serviceOff;
+        _setStage(
+          enabled
+              ? MobileConsentStage.serviceOn
+              : MobileConsentStage.serviceOff,
+        );
       case _:
         throw StateError(
           'refreshService($enabled) is illegal from stage ${stage.name}',
@@ -85,13 +99,13 @@ class MobileConsentModel {
 
   /// One-tap disable — legal from every stage.
   void disable() {
-    stage = MobileConsentStage.serviceOff;
+    _setStage(MobileConsentStage.serviceOff);
     _log('disable');
   }
 
   /// Re-arms the consent flow (stage only; the audit trail is kept).
   void reset() {
-    stage = MobileConsentStage.notShown;
+    _setStage(MobileConsentStage.notShown);
     _log('reset');
   }
 

@@ -205,9 +205,25 @@ final class CheckpointRewindController {
   CheckpointState? _active;
   CompletedRewind? _lastCompleted;
   bool _checkpointPending = false;
+
+  /// Single mutation point of [_checkpointPending]: armed by a
+  /// checkpoint tool call, consumed by the run-start sweep or the
+  /// finalize gate.
+  void _setCheckpointPending(bool pending) {
+    _checkpointPending = pending;
+  }
+
   String? _pendingGoal;
   String? _pendingReport;
   bool _contextSwapPending = false;
+
+  /// Single mutation point of [_contextSwapPending]: armed by
+  /// [requestContextResync] and the swap path, consumed at the next
+  /// run boundary.
+  void _setContextSwapPending(bool pending) {
+    _contextSwapPending = pending;
+  }
+
   PrepareNextTurnHook? _previousPrepareNextTurn;
   PrepareNextTurnHook? _wrappedPrepareNextTurn;
   void Function()? _unsubscribe;
@@ -229,10 +245,10 @@ final class CheckpointRewindController {
   void clear() {
     _active = null;
     _lastCompleted = null;
-    _checkpointPending = false;
+    _setCheckpointPending(false);
     _pendingGoal = null;
     _pendingReport = null;
-    _contextSwapPending = false;
+    _setContextSwapPending(false);
   }
 
   /// gh-1425 AC4: arms a context resync at the next turn boundary — the
@@ -242,7 +258,7 @@ final class CheckpointRewindController {
   /// swap in the authoritative transcript. The same adoption the rewind
   /// rides; the run continues on the capped context without re-sending an
   /// over-budget request.
-  void requestContextResync() => _contextSwapPending = true;
+  void requestContextResync() => _setContextSwapPending(true);
 
   /// Whether [checkpoint] outlived its detour scope: the transcript no
   /// longer matches the span it anchored. Evaluated lazily at the next
@@ -353,7 +369,7 @@ final class CheckpointRewindController {
     final previous = _previousPrepareNextTurn;
     _wrappedPrepareNextTurn = (nextTurn) async {
       if (_contextSwapPending) {
-        _contextSwapPending = false;
+        _setContextSwapPending(false);
         // The live transcript was replaced under the loop (a rewind's
         // pruning, or the AC4 restore-budget compaction): the loop's
         // context still holds the pre-replacement messages, so swap in the
@@ -392,7 +408,7 @@ final class CheckpointRewindController {
 
   Future<void> _captureCheckpoint(ToolResultMessage result) async {
     if (!_checkpointPending) return;
-    _checkpointPending = false;
+    _setCheckpointPending(false);
     final goal = _pendingGoal;
     _pendingGoal = null;
     if (result.isError) return;
@@ -473,7 +489,7 @@ final class CheckpointRewindController {
       startedAt: checkpoint.startedAt,
       rewoundAt: rewoundAt,
     );
-    _contextSwapPending = true;
+    _setContextSwapPending(true);
   }
 
   /// Extends [keepCount] past any tool results still answering tool calls
@@ -559,7 +575,7 @@ final class CheckpointRewindController {
           // with a visible note and an audit record instead of blocking.
           autoClosedNote = await _autoClose(staleReason);
         }
-        _checkpointPending = true;
+        _setCheckpointPending(true);
         final goal = (arguments['goal'] as String?)?.trim();
         _pendingGoal = goal == null || goal.isEmpty ? null : goal;
         // The exact count is captured when the checkpoint tool result lands

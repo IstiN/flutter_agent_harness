@@ -138,6 +138,12 @@ final class NetworkSessionManager extends ChangeNotifier {
   bool get sessionExpired => _sessionExpired;
   bool _sessionExpired = false;
 
+  /// Single mutation point of [_sessionExpired]: set by a 401/deny
+  /// transport verdict, cleared whenever a fresh token is adopted.
+  void _setSessionExpired(bool expired) {
+    _sessionExpired = expired;
+  }
+
   /// The OAuth providers the server has configured
   /// (`GET /api/oauth-proxy/providers`) — the sign-in dialog falls back
   /// to the known four when this fails.
@@ -291,7 +297,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     _jwt = tokens.accessToken;
     _accountLogin = null;
     _refreshRejectedAccount = null;
-    _sessionExpired = false;
+    _setSessionExpired(false);
     notifyListeners();
     await syncAccountNetworks();
   }
@@ -346,7 +352,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     if (account.accessExpiresAt.isAfter(now)) {
       final changed = _jwt != account.accessToken || _sessionExpired;
       _jwt = account.accessToken;
-      _sessionExpired = false;
+      _setSessionExpired(false);
       if (changed) notifyListeners();
       return Future.value(_jwt);
     }
@@ -385,7 +391,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     final refreshExpiry = account.refreshExpiresAt;
     if (refreshExpiry != null && !refreshExpiry.isAfter(now)) {
       _refreshRejectedAccount = account;
-      _sessionExpired = true;
+      _setSessionExpired(true);
       notifyListeners();
       return null;
     }
@@ -397,13 +403,13 @@ final class NetworkSessionManager extends ChangeNotifier {
       await _wallet.saveAccount(account.withTokens(tokens));
       _jwt = tokens.accessToken;
       _refreshRejectedAccount = null;
-      _sessionExpired = false;
+      _setSessionExpired(false);
       notifyListeners();
       return _jwt;
     } on Object catch (e) {
       _jwt = null;
       if (_terminalRefreshFailure(e)) _refreshRejectedAccount = account;
-      _sessionExpired = true;
+      _setSessionExpired(true);
       AppLog.i('fa_network', 'account refresh FAILED: $e');
       notifyListeners();
       return null;
@@ -457,7 +463,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     _jwt = token;
     _accountLogin = login;
     _refreshRejectedAccount = null;
-    _sessionExpired = false;
+    _setSessionExpired(false);
     notifyListeners();
     await syncAccountNetworks();
   }
@@ -469,7 +475,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     _jwt = null;
     _accountLogin = null;
     _refreshRejectedAccount = null;
-    _sessionExpired = false;
+    _setSessionExpired(false);
     await _wallet.clearAccount();
     notifyListeners();
   }

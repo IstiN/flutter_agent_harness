@@ -282,6 +282,13 @@ final class NetworkPresenceController
   var _catalogRevision = 0;
   final _wakingSessions = <String>{};
   bool _rosterActive = false;
+
+  /// Single mutation point of [_rosterActive]: recomputed from the
+  /// active session on attach, cleared on detach.
+  void _setRosterActive(bool active) {
+    _rosterActive = active;
+  }
+
   bool _busy = false;
 
   /// Current upstream phase (disconnected before [start]).
@@ -299,7 +306,7 @@ final class NetworkPresenceController
   /// Starts a socket without a local session (used by `network devices`).
   Future<void> start() async {
     _ensureBuilt();
-    _rosterActive = _session != null;
+    _setRosterActive(_session != null);
     await _connector!.start();
     _queueLiveRoster(fullSnapshot: true);
     if (catalogStore != null) {
@@ -518,7 +525,7 @@ final class NetworkPresenceController
       await _flushRoster();
       return;
     }
-    _rosterActive = false;
+    _setRosterActive(false);
     final session = _session;
     if (session != null) {
       if (catalogStore == null) {

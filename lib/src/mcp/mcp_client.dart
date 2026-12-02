@@ -111,6 +111,12 @@ final class McpClient {
   /// Lifecycle state.
   McpClientStatus status = McpClientStatus.connecting;
 
+  /// Single transition point of [status]: connecting → ready on the
+  /// initialize handshake, → closed on shutdown or transport death.
+  void _setStatus(McpClientStatus value) {
+    status = value;
+  }
+
   /// Completes when the connection dies, expectedly or not.
   Future<void> get closed => _closed.future;
   final _closed = Completer<void>();
@@ -130,7 +136,7 @@ final class McpClient {
     if (result is! Map<String, dynamic>) {
       throw const McpRequestException('Failed to initialize MCP: no response');
     }
-    status = McpClientStatus.ready;
+    _setStatus(McpClientStatus.ready);
     notify('notifications/initialized', const <String, dynamic>{});
     final serverInfo = result['serverInfo'];
     if (serverInfo is Map<String, dynamic>) {
@@ -288,7 +294,7 @@ final class McpClient {
   /// Rejects all pending requests and marks the client closed (idempotent).
   void _teardown(String reason) {
     if (status != McpClientStatus.closed) {
-      status = McpClientStatus.closed;
+      _setStatus(McpClientStatus.closed);
       final error = McpRequestException(reason);
       for (final pending in _pending.values) {
         if (!pending.isCompleted) pending.completeError(error);

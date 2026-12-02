@@ -72,17 +72,23 @@ class RenderWidgetOverflowWatch extends RenderProxyBox {
 
   bool _checkScheduled = false;
 
+  /// Single mutation point of [_checkScheduled]: armed when a child
+  /// attach schedules the overflow check, cleared when it runs.
+  void _setCheckScheduled(bool scheduled) {
+    _checkScheduled = scheduled;
+  }
+
   @override
   void performLayout() {
     super.performLayout();
     if (child != null && !_checkScheduled) {
-      _checkScheduled = true;
+      _setCheckScheduled(true);
       SchedulerBinding.instance.addPostFrameCallback((_) => _check());
     }
   }
 
   void _check() {
-    _checkScheduled = false;
+    _setCheckScheduled(false);
     final subtree = child;
     if (!attached || subtree == null) return;
     final viewportWidth = size.width;
