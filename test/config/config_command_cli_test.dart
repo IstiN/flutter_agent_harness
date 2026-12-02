@@ -104,4 +104,32 @@ void main() {
     expect(get, 0);
     expect(io.out.toString(), contains('zai'));
   });
+
+  test('get compaction.softRatio names the winning layer (gh-2582 AC3)',
+      () async {
+    final code = await runConfigServiceCommand(
+      const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+      io: io,
+      env: env,
+      homeDir: '/home',
+      environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
+    );
+    expect(code, 0);
+    final out = io.out.toString();
+    expect(out, contains('0.3'));
+    expect(out, contains('env'));
+    expect(out, contains('FA_COMPACTION__SOFT_RATIO'));
+  });
+
+  test('get compaction.softRatio reports the default layer when silent',
+      () async {
+    final code = await runConfigServiceCommand(
+      const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+      io: io,
+      env: env,
+      homeDir: '/home',
+    );
+    expect(code, 0);
+    expect(io.out.toString(), contains('default'));
+  });
 }

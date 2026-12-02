@@ -37,6 +37,7 @@ import '../cli/custom_providers.dart';
 import '../cli/tui_status_line.dart' show parseTuiSection;
 import '../compaction/compaction_engine.dart';
 import '../compaction/tuning.dart';
+import '../compaction/tuning_env.dart';
 import '../cube/config/cube_settings.dart';
 import '../env/execution_env.dart';
 import '../exceptions.dart';
@@ -262,6 +263,7 @@ final class ConfigService {
     required this.env,
     this.homeDir,
     this.supportsProcesses = true,
+    this.environment,
   });
 
   /// The execution env the service reads and writes through.
@@ -269,6 +271,13 @@ final class ConfigService {
 
   /// The user home directory, or null when the host has none.
   final String? homeDir;
+
+  /// The host process environment (gh-2582), injected by the host —
+  /// null on hosts without one (web). The compaction provenance surfaces
+  /// read the `FA_COMPACTION__*` channel and the `FA_PROVIDERS_QUEUE`
+  /// queue scope from here; null = the env channel does not exist and
+  /// the layers resolve from the files alone (byte-identical legacy).
+  final Map<String, String>? environment;
 
   /// Whether this host can spawn host-side processes (MCP stdio servers).
   final bool supportsProcesses;
@@ -286,6 +295,7 @@ final class ConfigService {
   /// warnings (the runtime silently ignores them — the check does not).
   Future<ConfigCheckReport> check() async {
     final report = ConfigCheckReport();
+    _checkCompactionEnvChannel(report);
     final globalPath = globalConfigPath;
     await _checkGlobalScope(globalPath, report);
     final projectPath = projectConfigPath;
@@ -306,6 +316,33 @@ final class ConfigService {
       _checkProjectScope(projectText, projectPath, report);
     }
     return report;
+  }
+
+  /// The `FA_COMPACTION__*` env channel (gh-2582): strict values — a bad
+  /// value or an unknown variable is an ERROR naming the env var (the
+  /// boot refuses the same way), and every recognized, set variable is
+  /// LISTED as a note naming the knob it overrides (AC3).
+  void _checkCompactionEnvChannel(ConfigCheckReport report) {
+    final env = environment;
+    if (env == null) return;
+    try {
+      parseCompactionEnvOverrides(env);
+    } on ConfigException catch (error) {
+      report.errors.add(ConfigDiagnostic('environment', error.message));
+    }
+    for (final line in compactionEnvOverridesReport(env)) {
+      final split = line.indexOf('=');
+      final name = line.substring(0, split);
+      final knob = switch (name) {
+        faCompactionSoftRatioEnvVar => 'compaction.softRatio',
+        faCompactionTriggerRatioEnvVar => 'compaction.triggerRatio',
+        faCompactionReserveTokensEnvVar => 'compaction.reserveTokens',
+        faCompactionKeepRecentTokensEnvVar => 'compaction.keepRecentTokens',
+        faCompactionHandOverMaxTokensEnvVar => 'compaction.handOver.maxTokens',
+        _ => 'compaction.handOver.hysteresisTurns',
+      };
+      report.notes.add('$knob from env ($name)');
+    }
   }
 
   /// The global scope: absent, or parsed for diagnostics and host
@@ -413,6 +450,10 @@ final class ConfigService {
         notApplicable: _mcpStdioNote(memberRefusal),
       );
     }
+    // gh-2582 AC3: for the compaction tuning knobs the queue-entry and
+    // env channels sit ABOVE the files — resolve them first.
+    final queueEnv = await _compactionQueueEnvGet(segments, key);
+    if (queueEnv != null) return queueEnv;
     if (_projectParticipates(key)) {
       final projectDoc = await _readTextOrNull(projectConfigPath) ?? '';
       final projectValue = _walk(_tryParse(projectDoc), segments);
@@ -455,7 +496,174 @@ final class ConfigService {
         file: globalConfigPath,
       );
     }
+    // gh-2582 AC3: the compaction tuning knobs report the documented
+    // default when every layer is silent.
+    final tuning = await _compactionDefaultGet(segments, key);
+    if (tuning != null) return tuning;
     return ConfigGetResult(key: key, found: false);
+  }
+
+  /// The `compaction.*` queue-entry and env channels (gh-2582 AC3).
+  /// Null = neither layer carries the knob (the caller falls through to
+  /// the files, then the default).
+  Future<ConfigGetResult?> _compactionQueueEnvGet(
+    List<String> segments,
+    String key,
+  ) async {
+    final knob = _compactionKnobOf(segments);
+    if (knob == null) return null;
+    final head = await _queueHeadEntry();
+    final headTuning = head?.$2.compaction;
+    // The block wins WHOLESALE (gh-2582): a present, non-empty block owns
+    // every knob — an unset knob stays on the default curve, it does not
+    // fall through to the file/env layers authored for another model.
+    if (headTuning != null && headTuning.isNotEmpty) {
+      final value = _knobValue(headTuning, knob);
+      return ConfigGetResult(
+        key: key,
+        found: true,
+        display: value != null ? _display(value) : knobDefaults[knob]!,
+        scope: 'queue',
+        file: head!.$1,
+      );
+    }
+    final envVar = knobEnvVars[knob]!;
+    final envValue = environment?[envVar];
+    if (envValue != null && envValue.trim().isNotEmpty) {
+      return ConfigGetResult(
+        key: key,
+        found: true,
+        display: envValue.trim(),
+        scope: 'env',
+        file: envVar,
+      );
+    }
+    return null;
+  }
+
+  /// The documented default of a compaction tuning knob (the layer every
+  /// silent channel falls to).
+  Future<ConfigGetResult?> _compactionDefaultGet(
+    List<String> segments,
+    String key,
+  ) async {
+    final knob = _compactionKnobOf(segments);
+    if (knob == null) return null;
+    return ConfigGetResult(
+      key: key,
+      found: true,
+      display: knobDefaults[knob]!,
+      scope: 'default',
+    );
+  }
+
+  /// The tuning-knob path of a `compaction.*` key (`softRatio`,
+  /// `handOver.maxTokens`, …), or null when the key is not one of the
+  /// six knobs.
+  static String? _compactionKnobOf(List<String> segments) {
+    if (segments.first != 'compaction' || segments.length > 3) return null;
+    final knob = segments.length == 2
+        ? segments[1]
+        : '${segments[1]}.${segments[2]}';
+    return knobEnvVars.containsKey(knob) ? knob : null;
+  }
+
+  static const knobEnvVars = <String, String>{
+    'softRatio': faCompactionSoftRatioEnvVar,
+    'triggerRatio': faCompactionTriggerRatioEnvVar,
+    'reserveTokens': faCompactionReserveTokensEnvVar,
+    'keepRecentTokens': faCompactionKeepRecentTokensEnvVar,
+    'handOver.maxTokens': faCompactionHandOverMaxTokensEnvVar,
+    'handOver.hysteresisTurns': faCompactionHandOverHysteresisEnvVar,
+  };
+
+  static const knobDefaults = <String, String>{
+    'softRatio': 'default (the hard line − 5% of the window)',
+    'triggerRatio': 'default (the forWindow reserve curve)',
+    'reserveTokens': 'default (the forWindow reserve curve)',
+    'keepRecentTokens': 'default (the forWindow keep curve)',
+    'handOver.maxTokens': 'default (8192, the adapter budget)',
+    'handOver.hysteresisTurns': 'default (3 turns)',
+  };
+
+  static Object? _knobValue(CompactionTuning? tuning, String knob) =>
+      switch (knob) {
+        'softRatio' => tuning?.softRatio,
+        'triggerRatio' => tuning?.triggerRatio,
+        'reserveTokens' => tuning?.reserveTokens,
+        'keepRecentTokens' => tuning?.keepRecentTokens,
+        'handOver.maxTokens' => tuning?.handOverMaxTokens,
+        'handOver.hysteresisTurns' => tuning?.handOverHysteresisTurns,
+        _ => null,
+      };
+
+  /// The resolved queue's head entry + its source label, or null. The
+  /// same scope chain the boot resolves: `FA_PROVIDERS_QUEUE` env >
+  /// project `providersQueue:` > user `providersQueue:` (refs resolve
+  /// against the user file's `customProviders:`). A queue that fails to
+  /// parse here falls through — `check` reports the file errors.
+  Future<(String, ProviderQueueEntry)?> _queueHeadEntry() async {
+    final envText = environment?['FA_PROVIDERS_QUEUE'];
+    if (envText != null && envText.trim().isNotEmpty) {
+      try {
+        final parsed = parseProviderQueueEnv(envText);
+        if (parsed.entries.isNotEmpty) {
+          return ('FA_PROVIDERS_QUEUE env', parsed.entries.first);
+        }
+      } on ConfigException {
+        return null;
+      }
+      return null;
+    }
+    final globalText = globalConfigPath == null
+        ? null
+        : await _readTextOrNull(globalConfigPath!);
+    final sources = <(String, String)>[
+      ('project .fah/config.yaml', projectConfigPath),
+      if (globalText != null)
+        ('user ~/.fah/config.yaml', globalConfigPath ?? ''),
+    ];
+    for (final (label, path) in sources) {
+      final text = await _readTextOrNull(path);
+      if (text == null) continue;
+      final Object? doc = _tryParse(text);
+      final section = doc is Map ? doc['providersQueue'] : null;
+      if (section == null) continue;
+      try {
+        final parsed = parseProviderQueueYaml(
+          section,
+          source: label,
+          resolveRef: (name) => _resolveQueueRef(globalText, name),
+        );
+        if (parsed.entries.isNotEmpty) {
+          return (label, parsed.entries.first);
+        }
+      } on ConfigException {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  /// The `{"ref": name}` resolver over the USER file's
+  /// `customProviders:` list (the queue scope resolution's registry).
+  ({String kind, String? baseUrl, String model, String? keyName})?
+  _resolveQueueRef(String? globalText, String name) {
+    if (globalText == null) return null;
+    final Object? doc = _tryParse(globalText);
+    final list = doc is Map ? doc['customProviders'] : null;
+    if (list is! List) return null;
+    for (final item in list) {
+      if (item is! Map) continue;
+      if (item['name'] != name) continue;
+      return (
+        kind: item['apiType'] is String ? item['apiType'] as String : '',
+        baseUrl: item['baseUrl'] is String ? item['baseUrl'] as String : null,
+        model: item['modelId'] is String ? item['modelId'] as String : '',
+        keyName: item['keyName'] is String ? item['keyName'] as String : null,
+      );
+    }
+    return null;
   }
 
   /// The file a write to [segments] in the resolved [scope] lands in,

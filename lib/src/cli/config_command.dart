@@ -24,8 +24,13 @@ Future<int> runConfigServiceCommand(
   required CliIO io,
   required ExecutionEnv env,
   required String? homeDir,
+  Map<String, String>? environment,
 }) async {
-  final service = ConfigService(env: env, homeDir: homeDir);
+  final service = ConfigService(
+    env: env,
+    homeDir: homeDir,
+    environment: environment,
+  );
   try {
     switch (cmd.verb) {
       case 'check':
@@ -67,6 +72,20 @@ Future<int> _get(ConfigService service, CliIO io, String key) async {
   if (!result.found) {
     io.writeln('not set: $key');
     return 1;
+  }
+  // gh-2582 AC3: the compaction provenance layers name their channel —
+  // the file layers keep the bare-value output the scripting agents
+  // parse.
+  final provenanceLayer =
+      result.scope == 'env' ||
+      result.scope == 'queue' ||
+      result.scope == 'default';
+  if (provenanceLayer) {
+    final channel = result.file == null
+        ? result.scope!
+        : '${result.scope} (${result.file})';
+    io.writeln('${result.display} — source: $channel');
+    return 0;
   }
   io.writeln(result.display ?? '');
   return 0;

@@ -1566,4 +1566,130 @@ void main() {
       expect(result.notApplicable, contains('not applicable on this host'));
     });
   });
+
+  group('compaction.* provenance — the winning layer (gh-2582 AC3)', () {
+    test('an env var beats project and global and names its layer', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
+      );
+      await env.writeFile(
+        _projectConfig,
+        '$_validProject\ncompaction:\n  softRatio: 0.8\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.found, isTrue);
+      expect(result.display, '0.3');
+      expect(result.scope, 'env');
+      expect(result.file, contains('FA_COMPACTION__SOFT_RATIO'));
+    });
+
+    test('a queue head entry block beats the env channel', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.5'},
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.scope, 'queue');
+      expect(result.display, '0.3');
+    });
+
+    test('project/global/file precedence unchanged without env and queue',
+        () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
+      );
+      final result = await service.get('compaction.softRatio');
+      expect(result.scope, 'global');
+      expect(result.display, '0.9');
+    });
+
+    test('an unset knob reports the default layer with the default text',
+        () async {
+      final result = await service.get('compaction.softRatio');
+      expect(result.found, isTrue);
+      expect(result.scope, 'default');
+      expect(result.display, contains('default'));
+    });
+
+    test('the six knobs map to their env vars', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {
+          'FA_COMPACTION__KEEP_RECENT_TOKENS': '30000',
+          'FA_COMPACTION__HANDOVER__MAX_TOKENS': '4096',
+        },
+      );
+      expect((await envService.get('compaction.keepRecentTokens')).scope, 'env');
+      expect(
+        (await envService.get('compaction.keepRecentTokens')).display,
+        '30000',
+      );
+      final handOver = await envService.get('compaction.handOver.maxTokens');
+      expect(handOver.scope, 'env');
+      expect(handOver.display, '4096');
+    });
+
+    test('a bad env value is a check ERROR naming the env var', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '1.5'},
+      );
+      final report = await envService.check();
+      expect(report.ok, isFalse);
+      expect(
+        report.errors.any((e) => e.message.contains('FA_COMPACTION__SOFT_RATIO')),
+        isTrue,
+      );
+    });
+
+    test('check lists the env-sourced keys (note lines)', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {
+          'FA_COMPACTION__SOFT_RATIO': '0.3',
+          'FA_COMPACTION__KEEP_RECENT_TOKENS': '30000',
+        },
+      );
+      final report = await envService.check();
+      expect(report.ok, isTrue);
+      expect(
+        report.notes.any(
+          (n) =>
+              n.contains('compaction.softRatio') &&
+              n.contains('FA_COMPACTION__SOFT_RATIO'),
+        ),
+        isTrue,
+      );
+      expect(
+        report.notes.any(
+          (n) =>
+              n.contains('compaction.keepRecentTokens') &&
+              n.contains('FA_COMPACTION__KEEP_RECENT_TOKENS'),
+        ),
+        isTrue,
+      );
+    });
+  });
 }

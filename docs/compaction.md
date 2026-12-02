@@ -83,10 +83,74 @@ Precedence for a run:
    curve — it retunes the DEFAULTS for a bench run and never rewrites a
    pinned section (gh-1604).
 
-The Flutter app host does not read the tuning keys yet (it reads only
-`compaction.engine` today — the same surface `judgeBudgetSeconds` had
-before gh-2098); its wiring stays byte-identically on the forWindow
-curve.
+The Flutter app host reads the same tuning keys through the shared host
+wiring (`resolveCompactionHostWiring`) — the yaml section applies there
+too; the env channel below is CLI/host-only (apps have no process env).
+
+## The env + queue channels (gh-2582)
+
+Factory experiments on model-adjacent knobs (a 700k context window, a
+lower soft line) are variable edits, not PRs. Two channels carry the
+same six tuning knobs the yaml section drives:
+
+**1. The provider-queue entry block** — the tuning follows the model,
+like the entry's `contextWindow` does. `FA_PROVIDERS_QUEUE` env (or a
+`providersQueue:` yaml section) accepts a `compaction` block per
+`provider_config`:
+
+```json
+[
+  {"provider_type": "zai", "provider_config": {"model": "glm-5.3-flash",
+    "contextWindow": 700000, "apiKeyEnv": "ZAI_API_KEY",
+    "compaction": {"softRatio": 0.3, "triggerRatio": 0.4,
+                   "keepRecentTokens": 30000}}},
+  {"provider_type": "anthropic", "provider_config": {"model": "claude-sonnet-4-6",
+    "apiKeyEnv": "ANTHROPIC_API_KEY",
+    "compaction": {"softRatio": 0.5}}}
+]
+```
+
+The ACTIVE entry's block wins for the session — wholesale, no
+cross-scope mixing (a knob the block does not set stays on the default
+curve, it does not fall through to file values authored for another
+model). A fallback to the next entry switches the tuning with the model:
+the anthropic entry above folds at ITS 0.5 line, not zai's 0.3.
+
+**2. `FA_COMPACTION__*` env overrides** — for hosts without a queue
+(review legs, local headless runs, `fa serve`):
+
+| Variable | Knob | Accepted |
+|---|---|---|
+| `FA_COMPACTION__SOFT_RATIO` | `compaction.softRatio` | 0 < r < 1 |
+| `FA_COMPACTION__TRIGGER_RATIO` | `compaction.triggerRatio` | 0 < r < 1 |
+| `FA_COMPACTION__RESERVE_TOKENS` | `compaction.reserveTokens` | int > 0 |
+| `FA_COMPACTION__KEEP_RECENT_TOKENS` | `compaction.keepRecentTokens` | int > 0 |
+| `FA_COMPACTION__HANDOVER__MAX_TOKENS` | `compaction.handOver.maxTokens` | int > 0 |
+| `FA_COMPACTION__HANDOVER__HYSTERESIS_TURNS` | `compaction.handOver.hysteresisTurns` | int > 0 |
+
+Strict like the yaml section: a bad value (or an unknown
+`FA_COMPACTION__*` name) fails the boot naming the variable and the
+accepted range; every set variable is named in the boot diagnostics and
+listed by `fa config check`.
+
+**Precedence, documented once:** queue entry block (wholesale) >
+`FA_COMPACTION__*` env (per knob) > project file > global file >
+`forWindow` curve. `models.overrides` keeps its own layer for
+window/maxTokens — unchanged. The provenance surfaces print the winning
+layer: `/compaction` (one row per knob), `fa config get
+compaction.softRatio` (`— source: env (FA_COMPACTION__SOFT_RATIO)` /
+`queue` / `project` / `global` / `default`), and `fa config check`
+lists the env-sourced keys.
+
+**AC5 — the 2026-12-02 experiment with zero repo changes:** the window
+AND the soft line from `ENV_VAR_DEV_QUEUE` alone:
+
+```sh
+ENV_VAR_DEV_QUEUE='[{"provider_type":"zai","provider_config":{"model":"glm-5.3-flash","contextWindow":700000,"apiKeyEnv":"ZAI_API_KEY","compaction":{"softRatio":0.3}}}]'
+```
+
+or, without a queue: `FA_COMPACTION__SOFT_RATIO=0.3`. No PR, no
+`.fah/config.yaml` edit.
 
 ## Default decision and the benchmark note
 
