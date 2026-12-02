@@ -37,6 +37,7 @@ import '../cli/custom_providers.dart';
 import '../cli/tui_status_line.dart' show parseTuiSection;
 import '../compaction/compaction_engine.dart';
 import '../compaction/tuning.dart';
+import '../compaction/tuning_env.dart';
 import '../cube/config/cube_settings.dart';
 import '../env/execution_env.dart';
 import '../exceptions.dart';
@@ -45,6 +46,7 @@ import '../mcp/mcp_config.dart';
 import '../memory_config.dart';
 import '../power_config.dart';
 import '../prompts/project_context.dart' show ProjectContextConfig;
+import '../providers/chatgpt_oauth.dart' show chatGptOAuthCredentialsEnvName;
 import '../skills/skill_availability.dart';
 import '../model_roles/model_roles.dart';
 import '../redact/redaction_types.dart';
@@ -262,6 +264,7 @@ final class ConfigService {
     required this.env,
     this.homeDir,
     this.supportsProcesses = true,
+    this.environment,
   });
 
   /// The execution env the service reads and writes through.
@@ -269,6 +272,13 @@ final class ConfigService {
 
   /// The user home directory, or null when the host has none.
   final String? homeDir;
+
+  /// The host process environment (gh-2582), injected by the host —
+  /// null on hosts without one (web). The compaction provenance surfaces
+  /// read the `FA_COMPACTION__*` channel and the `FA_PROVIDERS_QUEUE`
+  /// queue scope from here; null = the env channel does not exist and
+  /// the layers resolve from the files alone (byte-identical legacy).
+  final Map<String, String>? environment;
 
   /// Whether this host can spawn host-side processes (MCP stdio servers).
   final bool supportsProcesses;
@@ -286,6 +296,7 @@ final class ConfigService {
   /// warnings (the runtime silently ignores them — the check does not).
   Future<ConfigCheckReport> check() async {
     final report = ConfigCheckReport();
+    _checkCompactionEnvChannel(report);
     final globalPath = globalConfigPath;
     await _checkGlobalScope(globalPath, report);
     final projectPath = projectConfigPath;
@@ -306,6 +317,33 @@ final class ConfigService {
       _checkProjectScope(projectText, projectPath, report);
     }
     return report;
+  }
+
+  /// The `FA_COMPACTION__*` env channel (gh-2582): strict values — a bad
+  /// value or an unknown variable is an ERROR naming the env var (the
+  /// boot refuses the same way), and every recognized, set variable is
+  /// LISTED as a note naming the knob it overrides (AC3).
+  void _checkCompactionEnvChannel(ConfigCheckReport report) {
+    final env = environment;
+    if (env == null) return;
+    try {
+      parseCompactionEnvOverrides(env);
+    } on ConfigException catch (error) {
+      report.errors.add(ConfigDiagnostic('environment', error.message));
+    }
+    for (final line in compactionEnvOverridesReport(env)) {
+      final split = line.indexOf('=');
+      final name = line.substring(0, split);
+      final knob = switch (name) {
+        faCompactionSoftRatioEnvVar => 'compaction.softRatio',
+        faCompactionTriggerRatioEnvVar => 'compaction.triggerRatio',
+        faCompactionReserveTokensEnvVar => 'compaction.reserveTokens',
+        faCompactionKeepRecentTokensEnvVar => 'compaction.keepRecentTokens',
+        faCompactionHandOverMaxTokensEnvVar => 'compaction.handOver.maxTokens',
+        _ => 'compaction.handOver.hysteresisTurns',
+      };
+      report.notes.add('$knob from env ($name)');
+    }
   }
 
   /// The global scope: absent, or parsed for diagnostics and host
@@ -413,6 +451,10 @@ final class ConfigService {
         notApplicable: _mcpStdioNote(memberRefusal),
       );
     }
+    // gh-2582 AC3: for the compaction tuning knobs the queue-entry and
+    // env channels sit ABOVE the files — resolve them first.
+    final queueEnv = await _compactionQueueEnvGet(segments, key);
+    if (queueEnv != null) return queueEnv;
     if (_projectParticipates(key)) {
       final projectDoc = await _readTextOrNull(projectConfigPath) ?? '';
       final projectValue = _walk(_tryParse(projectDoc), segments);
@@ -455,7 +497,206 @@ final class ConfigService {
         file: globalConfigPath,
       );
     }
+    // gh-2582 AC3: the compaction tuning knobs report the documented
+    // default when every layer is silent.
+    final tuning = await _compactionDefaultGet(segments, key);
+    if (tuning != null) return tuning;
     return ConfigGetResult(key: key, found: false);
+  }
+
+  /// The `compaction.*` queue-entry and env channels (gh-2582 AC3).
+  /// Null = neither layer carries the knob (the caller falls through to
+  /// the files, then the default).
+  Future<ConfigGetResult?> _compactionQueueEnvGet(
+    List<String> segments,
+    String key,
+  ) async {
+    final knob = _compactionKnobOf(segments);
+    if (knob == null) return null;
+    final active = await _queueActiveEntry();
+    final activeTuning = active?.$2.compaction;
+    // The block wins WHOLESALE (gh-2582): a present, non-empty block owns
+    // every knob — an unset knob stays on the default curve, it does not
+    // fall through to the file/env layers authored for another model.
+    if (activeTuning != null && activeTuning.isNotEmpty) {
+      final value = _knobValue(activeTuning, knob);
+      return ConfigGetResult(
+        key: key,
+        found: true,
+        display: value != null ? _display(value) : knobDefaults[knob]!,
+        scope: 'queue',
+        file: active!.$1,
+      );
+    }
+    final envVar = knobEnvVars[knob]!;
+    final envValue = environment?[envVar];
+    if (envValue != null && envValue.trim().isNotEmpty) {
+      return ConfigGetResult(
+        key: key,
+        found: true,
+        display: envValue.trim(),
+        scope: 'env',
+        file: envVar,
+      );
+    }
+    return null;
+  }
+
+  /// The documented default of a compaction tuning knob (the layer every
+  /// silent channel falls to).
+  Future<ConfigGetResult?> _compactionDefaultGet(
+    List<String> segments,
+    String key,
+  ) async {
+    final knob = _compactionKnobOf(segments);
+    if (knob == null) return null;
+    return ConfigGetResult(
+      key: key,
+      found: true,
+      display: knobDefaults[knob]!,
+      scope: 'default',
+    );
+  }
+
+  /// The tuning-knob path of a `compaction.*` key (`softRatio`,
+  /// `handOver.maxTokens`, …), or null when the key is not one of the
+  /// six knobs — or not a knob key at all (the bare `compaction` top
+  /// level walks the files like every other section; gh-2582 review r2:
+  /// `segments.length < 2` must return null, never index `segments[1]`).
+  static String? _compactionKnobOf(List<String> segments) {
+    if (segments.first != 'compaction' ||
+        segments.length < 2 ||
+        segments.length > 3) {
+      return null;
+    }
+    final knob = segments.length == 2
+        ? segments[1]
+        : '${segments[1]}.${segments[2]}';
+    return knobEnvVars.containsKey(knob) ? knob : null;
+  }
+
+  static const knobEnvVars = <String, String>{
+    'softRatio': faCompactionSoftRatioEnvVar,
+    'triggerRatio': faCompactionTriggerRatioEnvVar,
+    'reserveTokens': faCompactionReserveTokensEnvVar,
+    'keepRecentTokens': faCompactionKeepRecentTokensEnvVar,
+    'handOver.maxTokens': faCompactionHandOverMaxTokensEnvVar,
+    'handOver.hysteresisTurns': faCompactionHandOverHysteresisEnvVar,
+  };
+
+  // gh-2582 review r2: the DEFAULT layer's stdout stays machine-readable
+  // — a stable token per knob (the window-derived curves have no static
+  // numeric answer; the handOver knobs do). The winning layer rides
+  // stderr (`— source: default`).
+  static const knobDefaults = <String, String>{
+    'softRatio': 'default',
+    'triggerRatio': 'default',
+    'reserveTokens': 'default',
+    'keepRecentTokens': 'default',
+    'handOver.maxTokens': '8192',
+    'handOver.hysteresisTurns': '3',
+  };
+
+  static Object? _knobValue(CompactionTuning? tuning, String knob) =>
+      switch (knob) {
+        'softRatio' => tuning?.softRatio,
+        'triggerRatio' => tuning?.triggerRatio,
+        'reserveTokens' => tuning?.reserveTokens,
+        'keepRecentTokens' => tuning?.keepRecentTokens,
+        'handOver.maxTokens' => tuning?.handOverMaxTokens,
+        'handOver.hysteresisTurns' => tuning?.handOverHysteresisTurns,
+        _ => null,
+      };
+
+  /// The resolved queue's SERVED (first non-skipped) entry + a source
+  /// label, or null. The scope chain is the boot's own
+  /// [resolveProviderQueueScopes] machinery (`FA_PROVIDERS_QUEUE` env >
+  /// project `providersQueue:` > user one — gh-2582 review r2: never a
+  /// second, drifting hand-rolled chain), and the entry is the chain's
+  /// first SERVING one — the same keyless skip [collectKeyStack] applies
+  /// at chain build, over the process environment (env wins; a
+  /// secure-store-only key is beyond this static surface), so `get`
+  /// names the entry `/compaction`'s `activeEntry` serves, not a dead
+  /// keyless head. A present-but-invalid queue throws the boot's
+  /// [ConfigException]: a ref entry in a yaml queue aborts boot (file
+  /// scopes resolve no refs), so `get` must not succeed on it either.
+  Future<(String, ProviderQueueEntry)?> _queueActiveEntry() async {
+    final envText = environment?['FA_PROVIDERS_QUEUE'];
+    final globalText = globalConfigPath == null
+        ? null
+        : await _readTextOrNull(globalConfigPath!);
+    final projectText = await _readTextOrNull(projectConfigPath);
+    final inputs = <ProviderQueueScopeInput>[
+      ProviderQueueScopeInput(
+        scope: ProviderQueueScope.env,
+        isPresent: envText != null && envText.trim().isNotEmpty,
+        parse: envText == null || envText.trim().isEmpty
+            ? null
+            : parseProviderQueueEnv(envText),
+      ),
+      ...[
+        for (final (scope, path, text) in [
+          (ProviderQueueScope.project, projectConfigPath, projectText),
+          if (globalText != null)
+            (ProviderQueueScope.user, globalConfigPath ?? '', globalText),
+        ])
+          ?_queueScopeFromFile(scope, path, text),
+      ],
+    ];
+    final resolution = resolveProviderQueueScopes(inputs);
+    for (final entry in resolution.entries) {
+      if (_entryServes(entry)) {
+        return (_queueScopeLabels[resolution.scope]!, entry);
+      }
+    }
+    return null;
+  }
+
+  /// Result labels for the queue scopes (the `file` field of the
+  /// `queue`-scoped [ConfigGetResult] — the stderr provenance names it).
+  static const _queueScopeLabels = <ProviderQueueScope, String>{
+    ProviderQueueScope.env: 'FA_PROVIDERS_QUEUE env',
+    ProviderQueueScope.project: 'project .fah/config.yaml',
+    ProviderQueueScope.user: 'user ~/.fah/config.yaml',
+  };
+
+  /// The file queue's scope input (present = the section exists), parsed
+  /// with the boot's strictness: NO ref resolver — the boot's file
+  /// scopes pass none either, so a `{"ref": …}` entry throws the same
+  /// [ConfigException] here it throws at boot.
+  ProviderQueueScopeInput? _queueScopeFromFile(
+    ProviderQueueScope scope,
+    String path,
+    String? text,
+  ) {
+    if (text == null) return null;
+    final Object? doc = _tryParse(text);
+    final section = doc is Map ? doc['providersQueue'] : null;
+    if (section == null) return null;
+    return ProviderQueueScopeInput(
+      scope: scope,
+      isPresent: true,
+      parse: parseProviderQueueYaml(section, source: path),
+    );
+  }
+
+  /// The chain-build serving predicate over the process environment:
+  /// the entry serves when its key env (the `chatgpt-codex` default
+  /// Keychain slot included) or its refresh-token env resolves —
+  /// otherwise the boot's chain skips it and the served entry is the
+  /// next one.
+  bool _entryServes(ProviderQueueEntry entry) {
+    final env = environment ?? const <String, String>{};
+    final keyEnv =
+        entry.apiKeyEnv ??
+        (entry.providerType == 'chatgpt-codex'
+            ? chatGptOAuthCredentialsEnvName
+            : null);
+    if (keyEnv != null && collectKeyStack(env, keyEnv).isNotEmpty) return true;
+    final refreshEnv = entry.refreshTokenEnv;
+    return refreshEnv != null &&
+        entry.providerType == 'chatgpt-codex' &&
+        (env[refreshEnv] ?? '').trim().isNotEmpty;
   }
 
   /// The file a write to [segments] in the resolved [scope] lands in,

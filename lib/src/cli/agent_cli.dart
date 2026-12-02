@@ -60,8 +60,7 @@ import '../approval/approval_hook.dart';
 import '../cancel_token.dart';
 import '../compaction/compaction.dart';
 import '../compaction/hand_over_trigger.dart';
-import '../compaction/record_tag.dart'
-    show RecordTagEchoStreamFilter;
+import '../compaction/record_tag.dart' show RecordTagEchoStreamFilter;
 import '../compaction/soft_window.dart' show SoftWindowNotice;
 import '../compaction/token_estimation.dart';
 import '../cube/cube.dart';
@@ -78,8 +77,7 @@ import 'tool_phase_labels.dart';
 import '../providers/dial.dart';
 import '../providers/models_endpoint.dart';
 import '../agent/image_drop_ux.dart';
-import '../providers/provider_common.dart'
-    show providerPayloadRedactor;
+import '../providers/provider_common.dart' show providerPayloadRedactor;
 import '../providers/transient_retry_stream.dart';
 import '../providers/quota_service.dart';
 import '../session/session_repo.dart';
@@ -162,7 +160,8 @@ export 'agent_cli_run.dart' show AgentCliRun;
 export 'agent_cli_diag_log.dart';
 export 'agent_cli_logging.dart';
 import 'agent_cli_io.dart';
-export 'agent_cli_io.dart' show CliIO, defaultAgentCliSystemPrompt, AgentCliRunNotices;
+export 'agent_cli_io.dart'
+    show CliIO, defaultAgentCliSystemPrompt, AgentCliRunNotices;
 export 'agent_cli_usage_ledger.dart' show AgentCliUsageLedger;
 import 'agent_cli_theme.dart';
 export 'agent_cli_theme.dart' show ThemeCommands;
@@ -221,8 +220,7 @@ export 'approval_commands.dart' show ApprovalCommands;
 // imports make the promoted (@internal) members visible to the remaining
 // still-part sections.
 export 'agent_cli_session.dart' show AgentCliSessionLifecycle;
-export 'agent_cli_handoff.dart'
-    show handoffEditorCommand, HandoffSlashCommand;
+export 'agent_cli_handoff.dart' show handoffEditorCommand, HandoffSlashCommand;
 export 'trajectory_commands.dart' show AgentCliTrajectoryCommands;
 import 'agent_cli_viewer.dart';
 export 'agent_cli_viewer.dart'
@@ -244,8 +242,7 @@ export 'session_commands.dart' show AgentCliSessionCommands;
 // still-part sections.
 export 'provider_proxy_gate.dart' show ProviderProxyGate;
 export 'provider_keys.dart' show AgentCliProviderKeys;
-export 'provider_key_persist.dart'
-    show AgentCliKeyPersist, SetupKeyResult;
+export 'provider_key_persist.dart' show AgentCliKeyPersist, SetupKeyResult;
 export 'provider_model_coherence.dart' show AgentCliModelCoherence;
 import 'provider_flow_helpers.dart';
 export 'provider_flow_helpers.dart' show AgentCliFlowPrompts;
@@ -353,8 +350,7 @@ export 'agent_cli_inbox.dart'
 // sections during the conversion.
 export 'agent_cli_jsr.dart' show AgentCliJsr;
 export 'agent_cli_mcp_print.dart' show AgentCliMcpStatusPrint;
-export 'agent_cli_hep_io.dart'
-    show AgentCliHeadlessEvents, HepEventsIO;
+export 'agent_cli_hep_io.dart' show AgentCliHeadlessEvents, HepEventsIO;
 import 'agent_cli_plugin_records.dart';
 export 'agent_cli_plugin_records.dart' show AgentCliPluginRecords;
 import 'agent_cli_mcp.dart';
@@ -366,8 +362,8 @@ export 'agent_cli_tools.dart'
 import 'agent_cli_pickers.dart';
 export 'agent_cli_pickers.dart' show AgentCliPickers;
 export 'agent_cli_wire_serve.dart' show WireServeBoot;
-export 'fa_tui_controller_io_stub.dart' if (dart.library.io) 'fa_tui_controller_io.dart'; // FaTuiController io extension members (openPicker et al) used by facade files; the stub keeps dart_tui/dart:ffi off the web graph.
-
+export 'fa_tui_controller_io_stub.dart'
+    if (dart.library.io) 'fa_tui_controller_io.dart'; // FaTuiController io extension members (openPicker et al) used by facade files; the stub keeps dart_tui/dart:ffi off the web graph.
 
 /// The CLI harness: agent + built-in tools + session persistence +
 /// compaction, driven by a [CliIO].
@@ -400,8 +396,7 @@ class AgentCli {
        style = Style(enabled: useColor),
        markdownSurface = markdownSurface ?? const MarkdownSurface(),
        waitingClock = waitingClock ?? DateTime.now,
-       waitingSleep =
-           waitingSleep ?? ((Duration d) => Future<void>.delayed(d)),
+       waitingSleep = waitingSleep ?? ((Duration d) => Future<void>.delayed(d)),
        useTui = useTui && io.supportsRawMode,
        sigintPolicy = sigintPolicy ?? SigintPolicy(),
        deadline = config.deadline ?? SessionDeadline(),
@@ -753,8 +748,15 @@ class AgentCli {
           compactionEngine:
               config.liveCompactionEngine ?? config.compactionEngine,
           // gh-2098: children ride the same `compaction:` trigger tuning
-          // the main agent's gate applies.
-          compactionTuning: config.compactionTuning,
+          // the main agent's gate applies. Deliberate snapshot (gh-2582
+          // review r2): the effective tuning is evaluated ONCE here —
+          // children spawned after a mid-session queue failover keep the
+          // entry active at construction. Children are short-lived and
+          // [TaskExecutor.compactionTuning] is a plain value field (not
+          // the closure seam `heartbeatMinutes` is), so liveness here
+          // would be a cross-executor refactor; the main session's
+          // consumers read `effectiveCompactionTuning` live.
+          compactionTuning: config.effectiveCompactionTuning,
           // Issue #862: the `agent.misuseBreaker` switch covers children.
           misuseBreaker: config.misuseBreaker,
           // gh-2461: the identical-call opt-out covers children too — a
@@ -814,15 +816,9 @@ class AgentCli {
     // .codex) — fire-and-forget; the registry starts with built-ins and merges
     // discovered types when they arrive. Third-party roots ride the same
     // consent gate as skills.
-    final agentRoots = defaultAgentRoots(
-      cwd: env.cwd,
-      homeDir: config.homeDir,
-    );
+    final agentRoots = defaultAgentRoots(cwd: env.cwd, homeDir: config.homeDir);
     unawaited(
-      discoverAgentsFromRoots(
-        agentRoots,
-        allowedSources: skillsAllowedSources,
-      ),
+      discoverAgentsFromRoots(agentRoots, allowedSources: skillsAllowedSources),
     );
     // Registry + agent: assembled by the shared builder (issue #1079
     // slices 2+3) — core tools, then the gated task/monitoring surface,
@@ -895,9 +891,8 @@ class AgentCli {
     // deadline minus its wrap-up margin, so a quota blip cannot eat the
     // window reserved for the wrap-up answer. Unarmed keeps the ladder
     // bounded only by its attempt budget.
-    transientRetryDeadlineLeft = () => deadline.isArmed
-        ? Duration(milliseconds: deadline.remainingMs)
-        : null;
+    transientRetryDeadlineLeft = () =>
+        deadline.isArmed ? Duration(milliseconds: deadline.remainingMs) : null;
     // The FinalizeGate (gh-1412, attendance-corrected gh-1516): headless
     // sessions only — `fa -p`, the bench — the run being actually
     // UNATTENDED. The approval mode is a permission policy, never an
@@ -1138,6 +1133,7 @@ class AgentCli {
   /// line read the live values, the executable persists [providerKind]).
   @internal
   late String providerKind;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late String apiKey;
@@ -1325,8 +1321,9 @@ class AgentCli {
   /// lifecycle, and pushes the TUI's live rows (1 Hz ticker while a row is
   /// live). TUI-only — headless/line mode stay untouched.
   @internal
-  late final SubagentBoardCoordinator subagentBoard =
-      SubagentBoardCoordinator(this);
+  late final SubagentBoardCoordinator subagentBoard = SubagentBoardCoordinator(
+    this,
+  );
 
   /// Clock seam for the waiting layer (issue #450 tests): the heartbeat
   /// cadence, the waiting-since elapsed, and the `--wait-for-jobs` loop
@@ -1357,9 +1354,11 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   late final Agent agent;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late final ApprovalManager approval;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late final ToolRegistry toolRegistry;
@@ -1382,15 +1381,19 @@ class AgentCli {
   /// and the scope caches.
   @internal
   late final Map<String, List<AgentTool>> toolGroupsById;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late final ToolAvailabilityGate toolGate;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late final HashlineSnapshotStore snapshotStore;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late final ExecutionEnv coreToolEnv;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final ToolsWiringState toolsWiring = ToolsWiringState();
@@ -1405,6 +1408,7 @@ class AgentCli {
   /// constructed; search is disabled when no LLM provider is injected.
   @internal
   late final MemoryController memory;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late final CheckpointRewindController checkpoints;
@@ -1412,6 +1416,7 @@ class AgentCli {
   /// The `compact_expand` controller (issue #148): per-turn expand budget
   /// reset + tool binding to the LIVE session.
   late final CompactExpandController _compactExpand;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   TtsrController? ttsr;
@@ -1425,9 +1430,11 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   final Style style;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final bool useTui;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final String version;
@@ -1496,8 +1503,7 @@ class AgentCli {
   /// faces only; the TUI keeps today's behavior. (State lives on the
   /// class — the render methods are an extension.)
   @internal
-  final List<PostToolNarrationHold> postToolHolds =
-      <PostToolNarrationHold>[];
+  final List<PostToolNarrationHold> postToolHolds = <PostToolNarrationHold>[];
 
   /// The E1 leading-whitespace hold (gh-1433): whitespace-only deltas
   /// before the first real text hold here so a whitespace-only narration
@@ -1512,6 +1518,7 @@ class AgentCli {
   /// provider then; legacy mode reads them from the provider kind.
   @internal
   var rolesDriven = false;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final usage = UsageAccumulator();
@@ -1539,6 +1546,7 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   final AgentHubProjection hubProjection = AgentHubProjection();
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final DeferredPanelLog hubPanels = DeferredPanelLog();
@@ -1605,6 +1613,7 @@ class AgentCli {
   /// the session switches (see `obligationsWriterFor`).
   @internal
   ObligationsLedgerWriter? obligationsWriter;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Session? obligationsWriterSession;
@@ -1612,18 +1621,23 @@ class AgentCli {
   /// Registry-persist serialization tail (issue #539; see `persistJobBoard` in the driver).
   @internal
   Future<void> persistChain = Future.value();
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final DateTime hubMainStartedAt = DateTime.now();
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   String? hubTranscriptId;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Timer? hubFollowTimer;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   StreamSubscription<dynamic>? hubSubagentEventsSub;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   StreamSubscription<dynamic>? hubTaskStartsSub;
@@ -1637,6 +1651,7 @@ class AgentCli {
   /// by the driver extension, which cannot hold fields — state here).
   @internal
   final Map<String, int> hubMailCounts = <String, int>{};
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool hubMailRefreshInFlight = false;
@@ -1669,6 +1684,7 @@ class AgentCli {
   /// force-skip after 120s even if the cancel didn't land.
   @internal
   static const memoryExtractionDeadline = Duration(seconds: 90);
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   static const memoryExtractionHardCap = Duration(seconds: 120);
@@ -1695,9 +1711,11 @@ class AgentCli {
   /// frame while the Tool objects themselves stay stable across copies.
   @internal
   String? overheadPromptKey;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   List<int>? overheadToolKey;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   int overheadTokens = 0;
@@ -1728,6 +1746,7 @@ class AgentCli {
         ? null
         : (message) => persistRedactMessage(config.redactionPipeline!, message),
   );
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Session? session;
@@ -1759,6 +1778,7 @@ class AgentCli {
   /// sets live in it); recreated when the session changes.
   @internal
   TrajectoryBlobPersister? trajectoryBlobPersister;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Session? trajectoryBlobPersisterSession;
@@ -1803,6 +1823,7 @@ class AgentCli {
   /// to bracket runs with frames.
   @internal
   HepWriter? hep;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   var persistedCount = 0;
@@ -1814,6 +1835,7 @@ class AgentCli {
   /// `null` = the whole session loaded (or nothing loaded yet).
   @internal
   String? resumeTailNotice;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   var streamedText = false;
@@ -1834,9 +1856,11 @@ class AgentCli {
   /// reasoning models).
   @internal
   var assistantPrefixPrinted = false;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   var streamedThinking = false;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   var exited = false;
@@ -1861,6 +1885,7 @@ class AgentCli {
   /// queued messages instead of starting new turns after an abort.
   @internal
   var abortRequested = false;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> settled = Future<void>.value();
@@ -1907,6 +1932,7 @@ class AgentCli {
   /// cancel or input shutdown.
   @internal
   Completer<String?>? pendingPromptAnswer;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final Map<String, SlashCommand> pluginSlashCommands = {};
@@ -1918,12 +1944,15 @@ class AgentCli {
   /// The provider-quota service (issue #823): built lazily on first peek —
   /// no IO at rest. See `quotaFor`/`quotaSlash` in agent_cli_commands.dart.
   ProviderQuotaService? _quotaService;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final Map<String, String> pluginSlashDescriptions = {};
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final List<ExternalInbox> pluginInboxes = [];
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   final List<void Function()> pluginSessionReadyListeners = [];
@@ -1933,9 +1962,11 @@ class AgentCli {
   /// agent_cli_ext.dart.
   @internal
   final AgentCliExtState ext = AgentCliExtState();
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   late AgentMode currentMode;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   List<PromptTemplate> templates = [];
@@ -1969,6 +2000,7 @@ class AgentCli {
   /// `/skills <name> global` (the host persists them through
   /// [AgentCliConfig.onSkillTogglesChanged]).
   Map<String, bool> _globalSkillToggles = const {};
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool globalSkillTogglesLoaded = false;
@@ -1978,6 +2010,7 @@ class AgentCli {
   /// (issue #1151 review; mirrors the tools scope cache).
   @internal
   Map<String, bool>? lastGoodProjectSkillToggles;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   LoadedProjectContext context = LoadedProjectContext.empty;
@@ -1999,21 +2032,27 @@ class AgentCli {
   /// malformed-file paths already warned about.
   @internal
   SkillRootsFingerprint? skillRootsFingerprint;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   DateTime? skillsScannedAt;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Set<String>? bootSkillNames;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Set<String> lastScanSkillNames = const {};
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool skillsFreshnessWarned = false;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool rescanning = false;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Set<String> warnedMalformedSkillPaths = const {};
@@ -2087,6 +2126,7 @@ class AgentCli {
   /// plus the in-flight refresh future so concurrent callers coalesce.
   @internal
   List<String> modelCache = const [];
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void>? modelCacheFuture;
@@ -2103,6 +2143,7 @@ class AgentCli {
   /// providers in one pick.
   @internal
   final Map<String, List<String>> allProvidersModelCache = {};
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool allProvidersCacheRefreshed = false;
@@ -2121,6 +2162,7 @@ class AgentCli {
   /// skips the live refetch; anything else revalidates in the background.
   @internal
   final Set<String> modelCacheFresh = {};
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   bool modelCacheDiskLoaded = false;
@@ -2133,6 +2175,7 @@ class AgentCli {
   /// repo's 2800-line size gate.
   @internal
   ModelCapsStore? modelCapsStore;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   MessageCapPolicy? messageCapPolicyInstance;
@@ -2236,6 +2279,7 @@ class AgentCli {
   /// (preview-enriched) current-folder sessions.
   @internal
   String? importHarness;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   List<ForeignSessionSummary> importSummaries = const [];
@@ -2245,6 +2289,7 @@ class AgentCli {
   /// picker scoped to these matches once the TUI owns the screen.
   @internal
   List<SessionMetadata>? startupAmbiguousSessions;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   String? startupAmbiguousName;
@@ -2422,6 +2467,7 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   String? activeCustomName;
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Completer<String?>? wizardPickerAnswer;
@@ -2446,5 +2492,4 @@ class AgentCli {
   @internal
   set globalSkillTogglesSlot(Map<String, bool> value) =>
       _globalSkillToggles = value;
-
 }

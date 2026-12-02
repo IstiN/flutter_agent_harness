@@ -145,6 +145,7 @@ const builtinSlashCommands = <String, String>{
   '/exit': 'quit',
   '/reset': 'start a new session',
   '/compact': 'summarize history to free context',
+  '/compaction': 'show the effective compaction knobs and their source layer',
   '/handoff':
       'start a fresh session from an editable digest of this one + '
       'relevant files',

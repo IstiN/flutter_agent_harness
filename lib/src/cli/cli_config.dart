@@ -15,6 +15,7 @@ import 'package:yaml/yaml.dart';
 import '../a2a/a2a_config.dart';
 import '../compaction/compaction_engine.dart';
 import '../compaction/tuning.dart';
+import '../compaction/tuning_env.dart' show parseCompactionEnvOverrides;
 import '../exceptions.dart';
 import '../mcp/mcp_config.dart';
 import '../model_roles/model_roles.dart';
@@ -2168,6 +2169,16 @@ LoggingConfig? loadProjectLoggingSection(String projectDir) {
     return null;
   }
 }
+
+/// The `FA_COMPACTION__*` env channel for THIS process (gh-2582): the
+/// CLI/serve hosts read the process environment the same way the queue
+/// env scope does. Pure — [env] is injected (bin passes
+/// `Platform.environment`); hosts without an environment pass an empty
+/// map and the channel stays silent. Strict: a bad value or an unknown
+/// `FA_COMPACTION__*` name throws [ConfigException] — the boot fails
+/// loud, never silently runs the default policy.
+CompactionTuning? compactionTuningEnvOverride(Map<String, String> env) =>
+    parseCompactionEnvOverrides(env);
 
 /// Loads the PROJECT-level `compaction:` trigger tuning keys from
 /// `<projectDir>/.fah/config.yaml` (gh-2098) — the trigger policy

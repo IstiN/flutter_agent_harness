@@ -11,11 +11,24 @@ import 'package:test/test.dart';
 class _FakeCliIO implements CliIO {
   final out = StringBuffer();
 
-  @override
-  void write(String text) => out.write(text);
+  /// The `write` channel — stdout in headless mode (where `fa config`
+  /// runs): the machine-parsed surface.
+  final stdoutBuf = StringBuffer();
+
+  /// The `writeln` channel — stderr in headless mode: diagnostics.
+  final stderrBuf = StringBuffer();
 
   @override
-  void writeln(String text) => out.write('$text\n');
+  void write(String text) {
+    stdoutBuf.write(text);
+    out.write(text);
+  }
+
+  @override
+  void writeln(String text) {
+    stderrBuf.write('$text\n');
+    out.write('$text\n');
+  }
 
   @override
   bool get isInteractive => false;
@@ -103,5 +116,105 @@ void main() {
     final get = await run(const ConfigCliCommand(verb: 'get', key: 'provider'));
     expect(get, 0);
     expect(io.out.toString(), contains('zai'));
+  });
+
+  test(
+    'get compaction.softRatio names the winning layer (gh-2582 AC3)',
+    () async {
+      final code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
+      );
+      expect(code, 0);
+      final out = io.out.toString();
+      expect(out, contains('0.3'));
+      expect(out, contains('env'));
+      expect(out, contains('FA_COMPACTION__SOFT_RATIO'));
+    },
+  );
+
+  test(
+    'get compaction.softRatio reports the default layer when silent',
+    () async {
+      final code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+      );
+      expect(code, 0);
+      expect(io.out.toString(), contains('default'));
+    },
+  );
+
+  test(
+    'compaction knob get: stdout carries the bare value, stderr the '
+    'source — in EVERY layer (gh-2582 review r2: one machine contract)',
+    () async {
+      // env win
+      var code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
+      );
+      expect(code, 0);
+      expect(io.stdoutBuf.toString(), '0.3\n');
+      expect(
+        io.stderrBuf.toString(),
+        contains('— source: env (FA_COMPACTION__SOFT_RATIO)'),
+      );
+      expect(io.stdoutBuf.toString(), isNot(contains('source')));
+
+      // project-file win — the layer names itself on stderr too
+      io.out.clear();
+      io.stdoutBuf.clear();
+      io.stderrBuf.clear();
+      await env.writeFile(
+        '/work/.fah/config.yaml',
+        'compaction:\n  softRatio: 0.8\n',
+      );
+      code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+      );
+      expect(code, 0);
+      expect(io.stdoutBuf.toString(), '0.8\n');
+      expect(
+        io.stderrBuf.toString(),
+        contains('— source: project (/work/.fah/config.yaml)'),
+      );
+
+      // default layer — a stable token on stdout, the layer on stderr
+      io.out.clear();
+      io.stdoutBuf.clear();
+      io.stderrBuf.clear();
+      await env.writeFile('/work/.fah/config.yaml', 'provider: zai\n');
+      code = await runConfigServiceCommand(
+        const ConfigCliCommand(verb: 'get', key: 'compaction.softRatio'),
+        io: io,
+        env: env,
+        homeDir: '/home',
+      );
+      expect(code, 0);
+      expect(io.stdoutBuf.toString(), 'default\n');
+      expect(io.stderrBuf.toString(), contains('— source: default'));
+    },
+  );
+
+  test('non-compaction keys keep the single-line bare output', () async {
+    await env.writeFile('/home/.fah/config.yaml', 'provider: zai\n');
+    final code = await run(
+      const ConfigCliCommand(verb: 'get', key: 'provider'),
+    );
+    expect(code, 0);
+    expect(io.out.toString(), 'zai\n');
+    expect(io.stdoutBuf, isEmpty);
   });
 }

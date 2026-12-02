@@ -126,6 +126,23 @@ final class CompactionTuning {
 
   /// The inverse of [isEmpty].
   bool get isNotEmpty => !isEmpty;
+
+  /// The yaml/JSON map shape [fromSection] parses back (gh-2582): the
+  /// round-trip form the queue-entry serializer, the `providersQueue:`
+  /// yaml body writer, and the config `get` display all render. Only the
+  /// configured keys appear — an empty tuning renders `{}`.
+  Map<String, Object?> toMap() => {
+    if (triggerRatio != null) 'triggerRatio': triggerRatio,
+    if (reserveTokens != null) 'reserveTokens': reserveTokens,
+    if (keepRecentTokens != null) 'keepRecentTokens': keepRecentTokens,
+    if (softRatio != null) 'softRatio': softRatio,
+    if (handOverMaxTokens != null || handOverHysteresisTurns != null)
+      'handOver': {
+        if (handOverMaxTokens != null) 'maxTokens': handOverMaxTokens,
+        if (handOverHysteresisTurns != null)
+          'hysteresisTurns': handOverHysteresisTurns,
+      },
+  };
 }
 
 /// Parses `compaction.triggerRatio` (gh-2098): null when absent; a
@@ -226,23 +243,36 @@ void _validateExclusivity(
 }
 
 /// Merges the config scopes' tuning keys, deepest wins per key
-/// (global `~/.fah/config.yaml` < project `.fah/config.yaml` — the same
-/// per-key stack the `tools:` section uses). Both absent → null; a
-/// merged pair that re-creates the ratio+reserve conflict is a strict
-/// [ConfigException] (the scopes may disagree).
+/// (global `~/.fah/config.yaml` < `FA_COMPACTION__*` env < project
+/// `.fah/config.yaml` — the same per-key stack the `tools:` section
+/// uses; gh-2582 slots the env channel between the files and the queue
+/// entry). Both absent → null; a merged pair that re-creates the
+/// ratio+reserve conflict is a strict [ConfigException] (the scopes may
+/// disagree).
 CompactionTuning? mergeCompactionTuning({
   CompactionTuning? global,
   CompactionTuning? project,
+  CompactionTuning? env,
 }) {
-  if (global == null && project == null) return null;
+  if (global == null && project == null && env == null) return null;
   final merged = CompactionTuning(
-    triggerRatio: project?.triggerRatio ?? global?.triggerRatio,
-    reserveTokens: project?.reserveTokens ?? global?.reserveTokens,
-    keepRecentTokens: project?.keepRecentTokens ?? global?.keepRecentTokens,
-    softRatio: project?.softRatio ?? global?.softRatio,
-    handOverMaxTokens: project?.handOverMaxTokens ?? global?.handOverMaxTokens,
+    triggerRatio:
+        env?.triggerRatio ?? project?.triggerRatio ?? global?.triggerRatio,
+    reserveTokens:
+        env?.reserveTokens ?? project?.reserveTokens ?? global?.reserveTokens,
+    keepRecentTokens:
+        env?.keepRecentTokens ??
+        project?.keepRecentTokens ??
+        global?.keepRecentTokens,
+    softRatio: env?.softRatio ?? project?.softRatio ?? global?.softRatio,
+    handOverMaxTokens:
+        env?.handOverMaxTokens ??
+        project?.handOverMaxTokens ??
+        global?.handOverMaxTokens,
     handOverHysteresisTurns:
-        project?.handOverHysteresisTurns ?? global?.handOverHysteresisTurns,
+        env?.handOverHysteresisTurns ??
+        project?.handOverHysteresisTurns ??
+        global?.handOverHysteresisTurns,
   );
   _validateExclusivity(
     merged.triggerRatio,
@@ -250,6 +280,148 @@ CompactionTuning? mergeCompactionTuning({
     label: 'resolved compaction tuning',
   );
   return merged;
+}
+
+/// Where the winning value of one tuning knob came from — the provenance
+/// the `/compaction` line, `fa config get compaction.*` and
+/// `fa config check` print (gh-2582 AC3, the `CapabilityWindowLayer`
+/// pattern). `queueBlockUnset` = a queue block owns the session but
+/// leaves THIS knob unset (no cross-scope mixing — the block belongs to
+/// the model).
+enum CompactionTuningLayer {
+  queue,
+  queueBlockUnset,
+  env,
+  project,
+  global,
+  default_;
+
+  /// The label the provenance surfaces render.
+  String get label => switch (this) {
+    queue || queueBlockUnset => 'queue',
+    env => 'env',
+    project => 'project',
+    global => 'global',
+    default_ => 'default',
+  };
+}
+
+/// The per-knob winning layer + effective tuning for one session
+/// (gh-2582): the resolution product the provenance surfaces and the
+/// wiring both consume.
+final class CompactionTuningDecision {
+  const CompactionTuningDecision._(this.tuning, this._sources);
+
+  /// The effective tuning (null = every knob on the forWindow curve).
+  final CompactionTuning? tuning;
+
+  final Map<String, CompactionTuningLayer> _sources;
+
+  /// The winning layer of one knob (`softRatio`, `triggerRatio`,
+  /// `reserveTokens`, `keepRecentTokens`, `handOverMaxTokens`,
+  /// `handOverHysteresisTurns`).
+  CompactionTuningLayer source(String knob) =>
+      _sources[knob] ?? CompactionTuningLayer.default_;
+}
+
+/// Resolves the tuning decision across the layers (gh-2582): queue entry
+/// block > env > project > global. The queue block wins WHOLESALE — the
+/// tuning belongs to the model, so a present block never mixes with the
+/// file/env values (a fallback to the next entry switches the tuning
+/// with the model). Without a winning block the layers merge per key
+/// ([mergeCompactionTuning]).
+CompactionTuningDecision compactionTuningDecision({
+  CompactionTuning? queueEntry,
+  CompactionTuning? env,
+  CompactionTuning? project,
+  CompactionTuning? global,
+}) {
+  const knobs = [
+    'softRatio',
+    'triggerRatio',
+    'reserveTokens',
+    'keepRecentTokens',
+    'handOverMaxTokens',
+    'handOverHysteresisTurns',
+  ];
+  if (queueEntry != null && queueEntry.isNotEmpty) {
+    final values = <String, bool>{
+      'softRatio': queueEntry.softRatio != null,
+      'triggerRatio': queueEntry.triggerRatio != null,
+      'reserveTokens': queueEntry.reserveTokens != null,
+      'keepRecentTokens': queueEntry.keepRecentTokens != null,
+      'handOverMaxTokens': queueEntry.handOverMaxTokens != null,
+      'handOverHysteresisTurns': queueEntry.handOverHysteresisTurns != null,
+    };
+    return CompactionTuningDecision._(queueEntry, {
+      for (final knob in knobs)
+        knob: values[knob]!
+            ? CompactionTuningLayer.queue
+            : CompactionTuningLayer.queueBlockUnset,
+    });
+  }
+  final merged = mergeCompactionTuning(
+    global: global,
+    project: project,
+    env: env,
+  );
+  CompactionTuningLayer layer(
+    String knob,
+    bool Function(CompactionTuning) has,
+  ) {
+    if (env != null && has(env)) return CompactionTuningLayer.env;
+    if (project != null && has(project)) return CompactionTuningLayer.project;
+    if (global != null && has(global)) return CompactionTuningLayer.global;
+    return CompactionTuningLayer.default_;
+  }
+
+  return CompactionTuningDecision._(merged, {
+    for (final knob in knobs)
+      knob: layer(
+        knob,
+        (t) => switch (knob) {
+          'softRatio' => t.softRatio != null,
+          'triggerRatio' => t.triggerRatio != null,
+          'reserveTokens' => t.reserveTokens != null,
+          'keepRecentTokens' => t.keepRecentTokens != null,
+          'handOverMaxTokens' => t.handOverMaxTokens != null,
+          _ => t.handOverHysteresisTurns != null,
+        },
+      ),
+  });
+}
+
+/// The session's effective tuning for the consumers (the CLI gate, the
+/// ctx meter, the hand-over trigger): the active queue entry's block
+/// when it carries one, else the merged base (env > project > global).
+CompactionTuning? resolveEffectiveCompactionTuning({
+  CompactionTuning? queueEntry,
+  CompactionTuning? base,
+}) => (queueEntry != null && queueEntry.isNotEmpty) ? queueEntry : base;
+
+/// The `/compaction` provenance lines (gh-2582 AC3, the
+/// `CapabilityWindowLayer` pattern): one row per knob naming the winning
+/// layer, prefixed by the window the lines scale from. Pure.
+List<String> renderCompactionTuningProvenance({
+  required CompactionTuningDecision decision,
+  required int window,
+}) {
+  final tuning = decision.tuning;
+  String row(String knob, Object? value, Object? fallback) {
+    final layer = decision.source(knob).label;
+    final shown = value ?? fallback;
+    return '$knob = $shown ($layer)';
+  }
+
+  return [
+    'compaction knobs (window $window):',
+    row('softRatio', tuning?.softRatio, 'hard line − 5% of the window'),
+    row('triggerRatio', tuning?.triggerRatio, 'forWindow curve'),
+    row('reserveTokens', tuning?.reserveTokens, 'forWindow curve'),
+    row('keepRecentTokens', tuning?.keepRecentTokens, 'forWindow curve'),
+    row('handOver.maxTokens', tuning?.handOverMaxTokens, '8192'),
+    row('handOver.hysteresisTurns', tuning?.handOverHysteresisTurns, '3'),
+  ];
 }
 
 /// Applies the `compaction:` tuning keys over [base] (the resolved

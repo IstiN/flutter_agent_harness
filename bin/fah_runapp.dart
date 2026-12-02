@@ -46,7 +46,6 @@ import 'fah_connector.dart';
 import 'fah_model.dart';
 import 'fah_wire_host.dart';
 
-
 /// Internal: shared across the fah facade files.
 @internal
 Future<void> runApp(List<String> args) async {
@@ -377,6 +376,9 @@ Future<void> runApp(List<String> args) async {
         io: TerminalCliIO(headless: true),
         env: LocalExecutionEnv(cwd: Directory.current.path),
         homeDir: homeDirectory(),
+        // gh-2582 AC3: the env channel participates in the provenance
+        // surfaces (get/check).
+        environment: Platform.environment,
       ),
     );
   }
@@ -766,11 +768,23 @@ Future<void> runApp(List<String> args) async {
   // Compaction trigger tuning (gh-2098): the `compaction:` section's
   // `triggerRatio`/`reserveTokens`/`keepRecentTokens`, merged per key
   // (project `.fah/config.yaml` wins over user `~/.fah/config.yaml`).
-  // Null/empty keeps the gh-1742 curves byte-identically.
-  final compactionTuning = mergeCompactionTuning(
-    global: saved.compactionTuning,
-    project: loadProjectCompactionTuning(cwd),
-  );
+  // gh-2582: the `FA_COMPACTION__*` env channel slots between the files
+  // and the queue entry block — a bad value or an unknown variable is a
+  // hard boot error naming the env var (AC2), and every set variable is
+  // named in the boot diagnostics.
+  final CompactionTuning? compactionTuning;
+  try {
+    compactionTuning = mergeCompactionTuning(
+      global: saved.compactionTuning,
+      env: compactionTuningEnvOverride(Platform.environment),
+      project: loadProjectCompactionTuning(cwd),
+    );
+    for (final line in compactionEnvOverridesReport(Platform.environment)) {
+      stderr.writeln('note: compaction tuning from env — $line');
+    }
+  } on ConfigException catch (error) {
+    fail(error.message);
+  }
 
   // Raw wire dumps (issue #385 F5): opt-in only — the project
   // `.fah/config.yaml` `trajectory:` section wins over the user one.
@@ -815,7 +829,6 @@ Future<void> runApp(List<String> args) async {
   } on ConfigException catch (error) {
     fail(error.message);
   }
-
   // Platform secure storage (macOS Keychain / Secret Service / Windows
   // Credential Locker): backs up every provider key the environment does
   // not set. Reads are process spawns, so the store is preloaded once into

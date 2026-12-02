@@ -331,6 +331,164 @@ void main() {
     });
   });
 
+  group('queue-entry compaction block (gh-2582)', () {
+    Map<String, Object?> entry(Map<String, Object?> config) => {
+      'provider_type': 'zai',
+      'provider_config': {'model': 'glm-5.3-flash', 'apiKeyEnv': 'K_API_KEY', ...config},
+    };
+
+    test('parses a compaction block through the shared strict parser', () {
+      final parsed = parseProviderQueueJsonText(
+        jsonEncode([
+          entry({
+            'contextWindow': 700000,
+            'compaction': {
+              'softRatio': 0.3,
+              'triggerRatio': 0.4,
+              'keepRecentTokens': 30000,
+            },
+          }),
+        ]),
+      );
+      final tuning = parsed.entries.single.compaction;
+      expect(tuning, isNotNull);
+      expect(tuning!.softRatio, 0.3);
+      expect(tuning.triggerRatio, 0.4);
+      expect(tuning.keepRecentTokens, 30000);
+      expect(parsed.warnings, isEmpty);
+    });
+
+    test('absent block → null tuning (no opinion)', () {
+      final parsed = parseProviderQueueJsonText(
+        jsonEncode([entry(const {})]),
+      );
+      expect(parsed.entries.single.compaction, isNull);
+    });
+
+    test('a typo in a block VALUE is a strict boot error naming the entry',
+        () {
+      expect(
+        () => parseProviderQueueJsonText(
+          jsonEncode([
+            entry({
+              'compaction': {'softRatio': 1.5},
+            }),
+          ]),
+        ),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            contains('queue entry #1'),
+          ),
+        ),
+      );
+    });
+
+    test('an unknown block KEY warns (never a silent default)', () {
+      final parsed = parseProviderQueueJsonText(
+        jsonEncode([
+          entry({
+            'compaction': {'softRation': 0.3},
+          }),
+        ]),
+      );
+      expect(parsed.entries.single.compaction?.isEmpty ?? true, isTrue);
+      expect(parsed.warnings, hasLength(1));
+      expect(parsed.warnings.single, contains('softRation'));
+      expect(parsed.warnings.single, contains('queue entry #1'));
+    });
+
+    test('an unknown handOver key inside the block warns too', () {
+      final parsed = parseProviderQueueJsonText(
+        jsonEncode([
+          entry({
+            'compaction': {
+              'handOver': {'maxTokn': 4096},
+            },
+          }),
+        ]),
+      );
+      expect(parsed.warnings, hasLength(1));
+      expect(parsed.warnings.single, contains('maxTokn'));
+    });
+
+    test('triggerRatio + reserveTokens in one block is a strict error', () {
+      expect(
+        () => parseProviderQueueJsonText(
+          jsonEncode([
+            entry({
+              'compaction': {'triggerRatio': 0.4, 'reserveTokens': 1000},
+            }),
+          ]),
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+    });
+
+    test('{"ref": …} inline provider_config carries the same override', () {
+      final parsed = parseProviderQueueEntries(
+        [
+          {
+            'ref': 'kimi_me',
+            'provider_config': {
+              'contextWindow': 200000,
+              'compaction': {'softRatio': 0.4},
+            },
+          },
+        ],
+        source: 'test',
+        resolveRef: (name) => (
+          kind: 'openai-completions',
+          baseUrl: 'https://kimi.test/v1',
+          model: 'kimi-k2',
+          keyName: 'KIMI_API_KEY',
+        ),
+      );
+      expect(parsed.entries.single.compaction?.softRatio, 0.4);
+      expect(parsed.entries.single.contextWindow, 200000);
+    });
+
+    test('toJson round-trips the block (dedup identity keeps it)', () {
+      final parsed = parseProviderQueueJsonText(
+        jsonEncode([
+          entry({
+            'compaction': {
+              'softRatio': 0.3,
+              'handOver': {'maxTokens': 4096, 'hysteresisTurns': 5},
+            },
+          }),
+        ]),
+      );
+      final round = ProviderQueueEntry.fromJsonMap(
+        parsed.entries.single.toJson(),
+        position: 1,
+      );
+      expect(round.compaction?.softRatio, 0.3);
+      expect(round.compaction?.handOverMaxTokens, 4096);
+      expect(round.compaction?.handOverHysteresisTurns, 5);
+      expect(round, parsed.entries.single);
+    });
+
+    test('providersQueueYamlBody writes the block as nested yaml', () {
+      final parsed = parseProviderQueueJsonText(
+        jsonEncode([
+          entry({
+            'compaction': {'softRatio': 0.3, 'keepRecentTokens': 30000},
+          }),
+        ]),
+      );
+      final body = providersQueueYamlBody(parsed.entries);
+      expect(body, contains('compaction:'));
+      expect(body, contains('softRatio: 0.3'));
+      final doc = loadYaml('- provider_type: zai\n  provider_config:\n'
+          '    model: m\n'
+          '${body.split('\n').skip(3).join('\n')}\n');
+      final reparsed = parseProviderQueueYaml(doc, source: 'test');
+      expect(reparsed.entries.single.compaction?.softRatio, 0.3);
+    });
+  });
+
   group('resolveProviderQueueScopes', () {
     ProviderQueueScopeInput scope(
       ProviderQueueScope s,
@@ -929,6 +1087,68 @@ void main() {
   // gh-1624 review r2: the runtime build forwards the chain's binding
   // warnings so hosts (boot, REPL queue reload) can render them — the
   // queue lane's mismatch never rides silently.
+  group('ProviderQueueRuntime — the active entry (gh-2582 AC1)', () {
+    test('the head entry is active at build time and carries its block', () {
+      final head = _entry(
+        'anthropic',
+        'm-1',
+        baseUrl: 'https://gate.test/anthropic',
+      );
+      final runtime = ProviderQueueRuntime.build(
+        ProviderQueueResolution(
+          scope: ProviderQueueScope.env,
+          entries: [head, _entry('anthropic', 'm-2')],
+          notices: const [],
+        ),
+        secrets: _secrets(),
+      );
+      expect(runtime.activeEntry!.model, 'm-1');
+    });
+
+    test('a skipped keyless head never misaligns the active entry', () {
+      final keyed = _entry(
+        'anthropic',
+        'm-1',
+        apiKeyEnv: 'K2_API_KEY',
+        baseUrl: 'https://gate.test/anthropic',
+      );
+      final runtime = ProviderQueueRuntime.build(
+        ProviderQueueResolution(
+          scope: ProviderQueueScope.env,
+          entries: [
+            _entry('anthropic', 'm-0', apiKeyEnv: 'MISSING_KEY_X'),
+            keyed,
+          ],
+          notices: const [],
+        ),
+        secrets: _secrets({'K2_API_KEY': 'key-two'}),
+      );
+      expect(runtime.streamFunction.currentModel.id, 'm-1');
+      expect(runtime.activeEntry!.model, 'm-1');
+    });
+
+    test('failover switches the active entry (tuning follows the model)',
+        () {
+      final runtime = ProviderQueueRuntime.build(
+        ProviderQueueResolution(
+          scope: ProviderQueueScope.env,
+          entries: [
+            _entry('anthropic', 'm-1'),
+            _entry('anthropic', 'm-2', apiKeyEnv: 'K2_API_KEY'),
+          ],
+          notices: const [],
+        ),
+        secrets: _secrets(),
+      );
+      // The wrapper records the sticky cursor through the state object
+      // (UT-sticky covers the driving); the mapping must follow it.
+      runtime.state.recordCurrentIndex(1);
+      expect(runtime.activeEntry!.model, 'm-2');
+      runtime.state.recordSuccess(0);
+      expect(runtime.activeEntry!.model, 'm-1');
+    });
+  });
+
   group('ProviderQueueRuntime.build — binding warning surfacing', () {
     test(
       'build forwards the chain\'s binding warnings to onBindingWarning',

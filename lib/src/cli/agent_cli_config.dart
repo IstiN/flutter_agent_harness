@@ -359,6 +359,17 @@ final class AgentCliConfig {
   /// [mergeCompactionTuning] (global < project, deepest key wins).
   final CompactionTuning? compactionTuning;
 
+  /// The session's LIVE tuning (gh-2582): the active provider-queue
+  /// entry's own `compaction` block when it carries one — the tuning
+  /// follows the model, so a fallback switches it — else
+  /// [compactionTuning] (env > project > global). Every tuning consumer
+  /// reads THIS, never the raw field.
+  CompactionTuning? get effectiveCompactionTuning =>
+      resolveEffectiveCompactionTuning(
+        queueEntry: providersQueueRuntime?.activeEntry?.compaction,
+        base: compactionTuning,
+      );
+
   /// The effective compaction engine (issue #148), resolved by the host
   /// (global < project < `--compaction-engine` runtime flag). `null` keeps
   /// the structured engine — the default everywhere since issue #287

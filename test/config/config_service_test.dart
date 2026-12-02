@@ -4,6 +4,7 @@
 /// honest against `cli_config.dart` (which the pure core cannot import).
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_agent_harness/src/cli/cli_config.dart';
@@ -1564,6 +1565,345 @@ void main() {
       );
       final result = await webService.get('mcp.servers.fs.args');
       expect(result.notApplicable, contains('not applicable on this host'));
+    });
+  });
+
+  group('compaction.* provenance — the winning layer (gh-2582 AC3)', () {
+    test('an env var beats project and global and names its layer', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
+      );
+      await env.writeFile(
+        _projectConfig,
+        '$_validProject\ncompaction:\n  softRatio: 0.8\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '0.3'},
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.found, isTrue);
+      expect(result.display, '0.3');
+      expect(result.scope, 'env');
+      expect(result.file, contains('FA_COMPACTION__SOFT_RATIO'));
+    });
+
+    test('a queue head entry block beats the env channel', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        // The entry's key resolves — a servable queue (gh-2582 review r2:
+        // the reported entry is the SERVED one; the keyless case is the
+        // skip test below).
+        environment: const {
+          'ZAI_KEY': 'key-one',
+          'FA_COMPACTION__SOFT_RATIO': '0.5',
+        },
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.scope, 'queue');
+      expect(result.display, '0.3');
+    });
+
+    test('the bare compaction key resolves the section — no crash '
+        '(gh-2582 review r2: the RangeError on segments[1])', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
+      );
+      final result = await service.get('compaction');
+      expect(result.found, isTrue);
+      expect(result.scope, 'global');
+      expect(result.display, contains('0.9'));
+    });
+
+    test('the bare compaction key with no section anywhere stays a clean '
+        'not-set (the guard must not crash the file walk either)', () async {
+      final result = await service.get('compaction');
+      expect(result.found, isFalse);
+    });
+
+    test('a keyless head entry is skipped — the SERVED entry names the '
+        'layer (gh-2582 review r2: head vs active-entry drift)', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.5\n'
+        '      apiKeyEnv: ZAI_TWO_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.5\n',
+      );
+      // The head's key env is absent (rotated out); only the second
+      // entry serves. The env override must lose to the active entry's
+      // wholesale block.
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {
+          'ZAI_TWO_KEY': 'key-two',
+          'FA_COMPACTION__SOFT_RATIO': '0.7',
+        },
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.scope, 'queue');
+      expect(result.display, '0.5');
+    });
+
+    test('a ref entry in a file queue fails get the way it fails boot '
+        '(gh-2582 review r2: get must not succeed on a queue the boot '
+        'rejects)', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'customProviders:\n'
+        '  - name: kimi_me\n'
+        '    apiType: openai-completions\n'
+        '    baseUrl: https://kimi.test/v1\n'
+        '    modelId: kimi-k2\n'
+        '    keyName: KIMI_API_KEY\n'
+        'providersQueue:\n'
+        '  - ref: kimi_me\n',
+      );
+      await expectLater(
+        service.get('compaction.softRatio'),
+        throwsConfigException,
+      );
+    });
+
+    test('an FA_PROVIDERS_QUEUE env queue names its scope and the active '
+        'entry block (the env branch of the shared scope chain)', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: {
+          'FA_PROVIDERS_QUEUE': jsonEncode([
+            {
+              'provider_type': 'zai',
+              'provider_config': {
+                'model': 'glm-5.3-flash',
+                'apiKeyEnv': 'ZAI_KEY',
+                'compaction': {'softRatio': 0.4},
+              },
+            },
+          ]),
+          'ZAI_KEY': 'key-one',
+        },
+      );
+      final result = await envService.get('compaction.softRatio');
+      expect(result.scope, 'queue');
+      expect(result.display, '0.4');
+      expect(result.file, 'FA_PROVIDERS_QUEUE env');
+    });
+
+    test(
+      'a malformed FA_PROVIDERS_QUEUE fails get the way it fails boot',
+      () async {
+        final envService = ConfigService(
+          env: env,
+          homeDir: '/home',
+          environment: const {'FA_PROVIDERS_QUEUE': '[{not json'},
+        );
+        await expectLater(
+          envService.get('compaction.softRatio'),
+          throwsConfigException,
+        );
+      },
+    );
+
+    test('the handOver knobs print their resolved numeric defaults '
+        '(gh-2582 review r2: stable stdout for value parsers)', () async {
+      expect(
+        (await service.get('compaction.handOver.maxTokens')).display,
+        '8192',
+      );
+      expect(
+        (await service.get('compaction.handOver.hysteresisTurns')).display,
+        '3',
+      );
+    });
+
+    test(
+      'project/global/file precedence unchanged without env and queue',
+      () async {
+        await env.writeFile(
+          _globalConfig,
+          '$_validGlobal\ncompaction:\n  softRatio: 0.9\n',
+        );
+        final result = await service.get('compaction.softRatio');
+        expect(result.scope, 'global');
+        expect(result.display, '0.9');
+      },
+    );
+
+    test(
+      'an unset knob reports the default layer with the default text',
+      () async {
+        final result = await service.get('compaction.softRatio');
+        expect(result.found, isTrue);
+        expect(result.scope, 'default');
+        expect(result.display, contains('default'));
+      },
+    );
+
+    test('the six knobs map to their env vars', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {
+          'FA_COMPACTION__KEEP_RECENT_TOKENS': '30000',
+          'FA_COMPACTION__HANDOVER__MAX_TOKENS': '4096',
+        },
+      );
+      expect(
+        (await envService.get('compaction.keepRecentTokens')).scope,
+        'env',
+      );
+      expect(
+        (await envService.get('compaction.keepRecentTokens')).display,
+        '30000',
+      );
+      final handOver = await envService.get('compaction.handOver.maxTokens');
+      expect(handOver.scope, 'env');
+      expect(handOver.display, '4096');
+    });
+
+    test('a queue block answers every knob — the six-value read-back '
+        '(the knob lookup is exercised per arm, not just softRatio)', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n'
+        '        triggerRatio: 0.45\n'
+        '        keepRecentTokens: 30000\n'
+        '        handOver:\n'
+        '          maxTokens: 4096\n'
+        '          hysteresisTurns: 5\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {'ZAI_KEY': 'key-one'},
+      );
+      // triggerRatio+reserveTokens are mutually exclusive in ONE block
+      // (CompactionTuning._validateExclusivity), so reserveTokens rides
+      // outside — its knob arm still answers, queue-scoped, with the
+      // default token (a present block owns every knob).
+      final expected = <String, String>{
+        'compaction.softRatio': '0.3',
+        'compaction.triggerRatio': '0.45',
+        'compaction.reserveTokens': 'default',
+        'compaction.keepRecentTokens': '30000',
+        'compaction.handOver.maxTokens': '4096',
+        'compaction.handOver.hysteresisTurns': '5',
+      };
+      for (final entry in expected.entries) {
+        final result = await envService.get(entry.key);
+        expect(result.scope, 'queue', reason: entry.key);
+        expect(result.display, entry.value, reason: entry.key);
+        expect(result.file, 'user ~/.fah/config.yaml', reason: entry.key);
+      }
+    });
+
+    test('a present block owns every knob WHOLESALE — a knob it omits '
+        'prints the queue-scoped default, never a file/env layer', () async {
+      await env.writeFile(
+        _globalConfig,
+        '$_validGlobal\n'
+        'providersQueue:\n'
+        '  - provider_type: zai\n'
+        '    provider_config:\n'
+        '      model: glm-5.3-flash\n'
+        '      apiKeyEnv: ZAI_KEY\n'
+        '      compaction:\n'
+        '        softRatio: 0.3\n',
+      );
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        // The env channel must LOSE to the block for every knob the block
+        // carries — and stay silent (no fall-through) for one it omits.
+        environment: const {
+          'ZAI_KEY': 'key-one',
+          'FA_COMPACTION__TRIGGER_RATIO': '0.5',
+        },
+      );
+      final set = await envService.get('compaction.triggerRatio');
+      expect(set.scope, 'queue');
+      expect(set.display, 'default');
+      expect(set.file, 'user ~/.fah/config.yaml');
+    });
+
+    test('a bad env value is a check ERROR naming the env var', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {'FA_COMPACTION__SOFT_RATIO': '1.5'},
+      );
+      final report = await envService.check();
+      expect(report.ok, isFalse);
+      expect(
+        report.errors.any(
+          (e) => e.message.contains('FA_COMPACTION__SOFT_RATIO'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('check lists the env-sourced keys (note lines)', () async {
+      final envService = ConfigService(
+        env: env,
+        homeDir: '/home',
+        environment: const {
+          'FA_COMPACTION__SOFT_RATIO': '0.3',
+          'FA_COMPACTION__KEEP_RECENT_TOKENS': '30000',
+        },
+      );
+      final report = await envService.check();
+      expect(report.ok, isTrue);
+      expect(
+        report.notes.any(
+          (n) =>
+              n.contains('compaction.softRatio') &&
+              n.contains('FA_COMPACTION__SOFT_RATIO'),
+        ),
+        isTrue,
+      );
+      expect(
+        report.notes.any(
+          (n) =>
+              n.contains('compaction.keepRecentTokens') &&
+              n.contains('FA_COMPACTION__KEEP_RECENT_TOKENS'),
+        ),
+        isTrue,
+      );
     });
   });
 }

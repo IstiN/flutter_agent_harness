@@ -103,6 +103,68 @@ void main() {
   setUp(() => tmp = Directory.systemTemp.createTempSync('fahqueueboot'));
   tearDown(() => tmp.deleteSync(recursive: true));
 
+  group('IT-queue-compaction-tuning (gh-2582 AC1/AC2/AC5)', () {
+    test('a queue entry compaction block rides the boot tuning and the '
+        'env layer fills the gaps the block leaves wholesale', () async {
+      final boot = await _bootHeadless(
+        projectDir: tmp.path,
+        homeDir: tmp.path,
+        env: {
+          'FA_PROVIDERS_QUEUE':
+              '[{"provider_type":"zai","provider_config":{'
+              '"baseUrl":"https://api.z.ai/api/coding/paas/v4",'
+              '"model":"glm-5.3-flash","apiKeyEnv":"MY_CUSTOM_QUEUE_KEY",'
+              '"contextWindow":700000,'
+              '"compaction":{"softRatio":0.3,"keepRecentTokens":30000}}}]',
+          'MY_CUSTOM_QUEUE_KEY': 'secret-123',
+          'FA_COMPACTION__KEEP_RECENT_TOKENS': '9999',
+        },
+      );
+      final runtime = boot.runtime!;
+      final entry = runtime.activeEntry!;
+      expect(entry.compaction?.softRatio, 0.3);
+      // The block wins WHOLESALE: the env var must NOT leak into the
+      // session tuning (AC5 — the experiment rides the queue alone).
+      final tuning = resolveEffectiveCompactionTuning(
+        queueEntry: entry.compaction,
+        base: mergeCompactionTuning(
+          env: compactionTuningEnvOverride({
+            'FA_COMPACTION__KEEP_RECENT_TOKENS': '9999',
+          }),
+        ),
+      );
+      expect(tuning?.softRatio, 0.3);
+      expect(tuning?.keepRecentTokens, 30000);
+      expect(entry.contextWindow, 700000);
+    });
+
+    test('a bad FA_COMPACTION__* value fails the boot pipeline naming '
+        'the env var and the range (AC2)', () async {
+      expect(
+        () => compactionTuningEnvOverride({
+          'FA_COMPACTION__SOFT_RATIO': '1.5',
+        }),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('FA_COMPACTION__SOFT_RATIO'),
+              contains('strictly between 0 and 1'),
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('the env channel alone moves the soft line (AC2, no queue)', () {
+      final tuning = compactionTuningEnvOverride({
+        'FA_COMPACTION__SOFT_RATIO': '0.3',
+      });
+      expect(tuning?.softRatio, 0.3);
+    });
+  });
+
   group('IT-queue-only-headless-boot (AC1)', () {
     test('a queue-only environment boots headless with the queue head as '
         'the model — no legacy key anywhere', () async {
