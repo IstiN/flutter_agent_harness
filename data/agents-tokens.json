@@ -4347,6 +4347,17 @@
       "requests": 65,
       "source": "",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-02T01:12:48Z",
+      "prompt": 586397,
+      "completion": 17965,
+      "total": 604362,
+      "cacheRead": 9319488,
+      "requests": 109,
+      "source": "",
+      "model": "glm-5.3-flash"
     }
   ]
 }
