@@ -4479,5 +4479,18 @@
       "source": "reported",
       "model": "glm-5.3-flash"
     }
+  ],
+  "pr-2578": [
+    {
+      "leg": "review",
+      "at": "2026-12-02T14:53:04Z",
+      "prompt": 98022,
+      "completion": 21280,
+      "total": 119302,
+      "cacheRead": 3039744,
+      "requests": 54,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
