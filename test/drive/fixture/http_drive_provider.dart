@@ -2,21 +2,82 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 
-import 'drive_config.dart';
-import 'drive_provider.dart';
+/// TEST FIXTURE ONLY (gh-2573 v4 re-platform) — never a product seam.
+///
+/// The config-driven HTTP backend was the superseded v2 design: host wire
+/// contracts do not belong in the harness (owner: «это не часть Fa знать
+/// как хост управляет файлами»). The product-facing seam is the JSR
+/// extension bridge (`jsr.ext.drives`, `lib/src/drive/jsr_drive_bridge.dart`);
+/// this provider survives strictly as a test fixture exercising the
+/// [RemoteDriveProvider] contract against a scripted backend
+/// (`test/drive/fake_drive_backend.dart`).
+///
+/// Credentials flow through [ConnectionCredentials] (per-connection token
+/// source, BR4) — the same typedef a JSR-bridge provider sees.
 
-/// Supplies the app's existing first-party session token (the same token
-/// platform/chat calls carry). Null = no session available; the request
-/// still goes out and surfaces the backend's 401 as
-/// [DriveUnauthenticatedError].
-typedef DriveAuthTokenProvider = Future<String?> Function();
+/// The fixture's endpoint contract (baseUrl + path templates + JSON field
+/// mapping). Lives in the test tree: the v4 product config
+/// (`FaDriveConfig`) carries only `{provider, extensionId, cacheBudgetBytes}`.
+final class FixtureHttpDriveConfig {
+  const FixtureHttpDriveConfig({
+    required this.baseUrl,
+    required this.paths,
+    this.fieldNames = const {},
+  });
 
-/// The config-declared generic HTTP drive backend (gh-2573): a
-/// [RemoteDriveProvider] driven ENTIRELY by [FaDriveConfig] — URL templates
-/// + JSON field mapping. A product with a contract-compatible backend needs
-/// zero Dart code; this is the only HTTP implementation the harness ships.
+  final Uri baseUrl;
+  final Map<String, String> paths;
+  final Map<String, String> fieldNames;
+
+  String operator [](String logicalName) =>
+      fieldNames[logicalName] ?? _defaults[logicalName]!;
+
+  static const _defaults = <String, String>{
+    'items': 'items',
+    'hasMore': 'hasMore',
+    'total': 'total',
+    'id': 'id',
+    'path': 'path',
+    'name': 'name',
+    'isFolder': 'isFolder',
+    'size': 'size',
+    'revision': 'revision',
+    'sha256': 'sha256',
+    'modifiedAt': 'modifiedAt',
+    'uploadUrl': 'uploadUrl',
+    'uploadId': 'uploadId',
+    'used': 'used',
+    'limit': 'limit',
+    'versions': 'versions',
+    'label': 'label',
+    'currentRevision': 'currentRevision',
+    'error': 'error',
+    'code': 'code',
+    'maxBytes': 'maxBytes',
+  };
+
+  /// Minimal parse (test helper): accepts the v2-shaped block the scripted
+  /// backend tests build.
+  static FixtureHttpDriveConfig fromJson(Map<String, Object?> node) {
+    final base = Uri.parse(node['baseUrl']! as String);
+    final rawPaths = node['paths']! as Map;
+    final rawFieldNames = node['fieldNames'];
+    return FixtureHttpDriveConfig(
+      baseUrl: base,
+      paths: rawPaths.map((key, value) => MapEntry(key, value as String)),
+      fieldNames: rawFieldNames is Map
+          ? rawFieldNames.cast<String, String>()
+          : const {},
+    );
+  }
+}
+
+/// The scripted HTTP drive backend (TEST FIXTURE, gh-2573): a
+/// [RemoteDriveProvider] driven ENTIRELY by [FixtureHttpDriveConfig] — URL
+/// templates + JSON field mapping.
 ///
 /// Protocol fixed by the harness (documented in docs/product-cloud.md):
 /// - list pagination: `limit` + `offset` query params, response `items` +
@@ -26,24 +87,46 @@ typedef DriveAuthTokenProvider = Future<String?> Function();
 ///   streamed to it via `PUT`, the server verifies the sha256; `operationId`
 ///   is the idempotency key (duplicate replay never duplicates bytes);
 /// - every request carries `Authorization: Bearer <session token>` when the
-///   injected [DriveAuthTokenProvider] yields one;
+///   injected [ConnectionCredentials] yields one;
 /// - errors map by HTTP status: 401/403 → unauthenticated, 402 → quota,
 ///   404 → not found, 409 → conflict (`currentRevision`), 413 → too large,
 ///   423 or `grace_readonly` code → grace read-only, 5xx/transport →
 ///   transient.
 final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   HttpRemoteDriveProvider({
-    required this._config,
+    required FixtureHttpDriveConfig config,
     required this._client,
-    required this._tokenProvider,
-    this.providerId = FaDriveConfig.httpProvider,
-  });
-  final FaDriveConfig _config;
+    ConnectionCredentials tokenProvider = _noCredentials,
+    this.providerId = 'http-fixture',
+  }) : _config = config,
+       _tokenProvider = tokenProvider;
+
+  static Future<String?> _noCredentials() async => null;
+
+  final FixtureHttpDriveConfig _config;
   final http.Client _client;
-  final DriveAuthTokenProvider _tokenProvider;
+  final ConnectionCredentials _tokenProvider;
 
   @override
   final String providerId;
+
+  @override
+  DriveProviderCapabilities get capabilities =>
+      const DriveProviderCapabilities(
+        supportsChanges: false,
+        supportsVersions: true,
+        supportsRename: true,
+      );
+
+  /// The scripted backend has no delta endpoint — the engine's
+  /// `supportsChanges: false` branch (paginated full re-list) is the only
+  /// path that consults this fixture.
+  @override
+  Future<DriveChangeBatch> changes(String cursor) async {
+    throw DriveInvalidResponseError(
+      'the HTTP fixture backend has no changes(cursor) endpoint',
+    );
+  }
 
   // ── reads ──
 
@@ -57,7 +140,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
     DrivePaths.validate(folderPath);
     final response = await _get(
       _url(
-        _config.paths.list,
+        _config.paths['list']!,
         query: {
           'path': [folderPath],
           'recursive': ['$recursive'],
@@ -77,7 +160,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   @override
   Future<DriveItemMeta> meta(String id) async {
     _requireId(id);
-    final response = await _get(_url(_config.paths.meta, segments: {'id': id}));
+    final response = await _get(_url(_config.paths['meta']!, segments: {'id': id}));
     return _parseItem(_decodeJsonObject(response), context: 'meta');
   }
 
@@ -85,7 +168,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   Future<List<DriveItemVersion>> versions(String id) async {
     _requireId(id);
     final response = await _get(
-      _url(_config.paths.versions, segments: {'id': id}),
+      _url(_config.paths['versions']!, segments: {'id': id}),
     );
     final body = _decodeJsonObject(response);
     final rawVersions = body[_f('versions')];
@@ -113,7 +196,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
 
   @override
   Future<DriveQuota> quota() async {
-    final response = await _get(_url(_config.paths.quota));
+    final response = await _get(_url(_config.paths['quota']!));
     final body = _decodeJsonObject(response);
     final used = _intOr(body, 'used', null);
     final limit = _intOr(body, 'limit', null);
@@ -129,7 +212,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
     final request = http.Request(
       'GET',
       _url(
-        _config.paths.content,
+        _config.paths['content']!,
         segments: {'id': id},
         query: {
           if (revision != null) 'revision': [revision],
@@ -145,7 +228,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
 
   @override
   Future<DriveUploadHandle> openUpload(DriveUploadIntent intent) async {
-    final response = await _post(_url(_config.paths.upload), {
+    final response = await _post(_url(_config.paths['upload']!), {
       'path': intent.path,
       'size': intent.size,
       'sha256': intent.sha256,
@@ -154,14 +237,30 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
     });
     final body = _decodeJsonObject(response);
     final uploadUrl = _stringOr(body, 'uploadUrl');
-    if (uploadUrl == null || Uri.tryParse(uploadUrl) == null) {
+    if (uploadUrl == null) {
       throw const DriveInvalidResponseError(
         'openUpload needs a usable uploadUrl',
       );
     }
+    final parsed = Uri.tryParse(uploadUrl);
+    // A backend-supplied URL must stay on the configured origin: the PUT
+    // carries the connection's Bearer token, so a hostile/compromised
+    // backend response must never redirect it to another host (v4 BR
+    // review on the superseded design; the fixture keeps the guard so the
+    // scripted-backend suite still pins the contract).
+    if (parsed == null ||
+        !parsed.hasScheme ||
+        parsed.scheme != _config.baseUrl.scheme ||
+        parsed.host != _config.baseUrl.host ||
+        parsed.port != _config.baseUrl.port) {
+      throw DriveInvalidResponseError(
+        'openUpload uploadUrl must stay on the configured origin '
+        '(got: $uploadUrl)',
+      );
+    }
     return _HttpUploadHandle(
       provider: this,
-      uploadUrl: Uri.parse(uploadUrl),
+      uploadUrl: parsed,
       uploadId: _stringOr(body, 'uploadId'),
       intent: intent,
     );
@@ -176,7 +275,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
     _requireId(id);
     DrivePaths.validate(newPath);
     final response = await _post(
-      _url(_config.paths.rename, segments: {'id': id}),
+      _url(_config.paths['rename']!, segments: {'id': id}),
       {'newPath': newPath, 'ifMatch': ?ifMatch},
     );
     return _parseItem(_decodeJsonObject(response), context: 'rename');
@@ -186,7 +285,7 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
   Future<void> delete(String id, {String? baseRevision}) async {
     _requireId(id);
     final request =
-        http.Request('DELETE', _url(_config.paths.delete, segments: {'id': id}))
+        http.Request('DELETE', _url(_config.paths['delete']!, segments: {'id': id}))
           ..headers['content-type'] = 'application/json'
           ..bodyBytes = utf8.encode(
             jsonEncode({'baseRevision': ?baseRevision}),
@@ -323,6 +422,26 @@ final class HttpRemoteDriveProvider implements RemoteDriveProvider {
     }
   }
 
+  /// Typed decode of a raw commit body (BR5/AC9): invalid UTF-8 bytes and
+  /// non-JSON payloads surface as [DriveInvalidResponseError] — never a
+  /// raw untyped exception escaping into the outbox replay.
+  Map<Object?, Object?> _decodeCommitBody(List<int> bytes) {
+    final Object? decoded;
+    try {
+      decoded = _tryDecode(utf8.decode(bytes, allowMalformed: false));
+    } on FormatException {
+      throw const DriveInvalidResponseError(
+        'upload commit body is not valid UTF-8',
+      );
+    }
+    if (decoded is! Map) {
+      throw const DriveInvalidResponseError(
+        'upload commit must return a JSON object',
+      );
+    }
+    return decoded.cast<Object?, Object?>();
+  }
+
   /// The single place HTTP status → typed error mapping lives.
   void _throwForStatus(int statusCode, Object? body) {
     if (statusCode >= 200 && statusCode < 300) return;
@@ -446,12 +565,7 @@ final class _HttpUploadHandle implements DriveUploadHandle {
     await for (final chunk in _provider._sendStream(request)) {
       builder.add(chunk);
     }
-    final decoded = _provider._tryDecode(utf8.decode(builder.takeBytes()));
-    if (decoded is! Map) {
-      throw const DriveInvalidResponseError(
-        'upload commit must return a JSON object',
-      );
-    }
+    final decoded = _provider._decodeCommitBody(builder.takeBytes());
     return _provider._parseItem(
       decoded.cast<Object?, Object?>(),
       context: 'upload.commit',

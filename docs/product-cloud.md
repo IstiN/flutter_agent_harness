@@ -202,48 +202,54 @@ has no cloud row or action.
 A first-party drive backend for branded products, independent of the
 gh-2364 engine. A profile opts in with BOTH the `drive` feature flag and a
 parseable `drive:` block; without either, the app ships zero drive UI and
-zero endpoints (stock goldens unchanged).
+zero endpoints (stock goldens unchanged). The block carries ONLY the JSR
+extension reference — the harness never learns any endpoint, URL or
+payload contract; those live inside the host's drive-provider extension.
 
 ```json
 {
   "featureFlags": ["drive"],
   "drive": {
-    "provider": "http",
-    "baseUrl": "https://drive.host.example",
-    "paths": {
-      "list": "/v1/files?folder={folder}&limit={limit}&offset={offset}",
-      "upload": "/v1/files",
-      "content": "/v1/files/{id}/content",
-      "meta": "/v1/files/{id}",
-      "versions": "/v1/files/{id}/versions",
-      "rename": "/v1/files/{id}/rename",
-      "delete": "/v1/files/{id}",
-      "quota": "/v1/quota"
-    },
-    "fieldNames": {"items": "items", "hasMore": "hasMore"}
+    "provider": "jsr",
+    "extensionId": "example-drive",
+    "cacheBudgetBytes": 209715200
   }
 }
 ```
 
-- Upload is a server-relay two-step: `POST {upload}` with
-  `{path, size, sha256, baseRevision?, operationId}` returns `{uploadUrl}`,
-  the app PUTs the bytes there, the server verifies the hash. `operationId`
-  is a client-stable idempotency key — replays never duplicate bytes.
-- Listing is harness-fixed `limit`/`offset` pagination (`items` + `hasMore`).
-- Status mapping: 401/403 → unauthenticated, 402 → quotaExceeded (with
-  used/limit), 409 → conflict (currentRevision), 404 → notFound,
-  413 → tooLarge, 423/`grace_readonly` → graceReadonly, 5xx/network →
-  transient. `fieldNames` overrides the response payload keys when the host
-  backend differs from the defaults.
+- `provider` is `"jsr"` — providers are JSR extensions registered through
+  the harness-owned bridge (`jsr.ext.drives.registerProvider`) after the
+  user grants the `drive` capability at trust time. The bridge validates
+  every registration and every returned payload shape; a buggy or hostile
+  extension surfaces as typed errors, never a crash. Duplicate
+  registrations resolve last-wins-with-a-warning; unregistering on
+  extension unload removes the provider.
+- `extensionId` selects the provider at boot. Unknown, untrusted or
+  unavailable extensions DISABLE the drive feature with a logged reason —
+  there is no implicit fallback backend.
+- `cacheBudgetBytes` caps the local content cache (LRU under the budget);
+  the default is ≈200 MiB.
+- The provider interface is capability-split: `list(prefix, {recursive,
+  limit, offset})` pagination is harness-fixed; `changes(cursor) →
+  {entries[{op, header}], nextCursor, hasMore}` delta sync runs when the
+  extension declares `changes: true` (a stale cursor → paginated full
+  re-list), otherwise the engine always full re-lists. Write ops are
+  `openUpload/download/rename/delete` gated by the extension's declared
+  flags (`versions`, `rename`, `uploadStyle`).
+- Credentials are per-connection (`ConnectionCredentials`): an extension
+  sees only the token of the connection it serves — never the session
+  store, never other connections' tokens.
 - The app panel (`DrivePanel`, mounted from the wide shell's rail) is
-  local-first: staged bytes live on-device, the FIFO outbox replays on
-  reconnect (stable operation ids dedupe), and every row carries a truthful
-  sync chip (unsynced/syncing/synced) — never "saved to cloud" before the
-  commit lands. A 409 keeps BOTH versions until Keep local or Use remote
-  resolves the row. Downloads go through the native save dialog (browser
-  download on web). The session token is the app's existing first-party
-  session (the same one platform/chat calls carry); without it the backend's
-  401 surfaces as a re-auth banner — no silent data loss.
+  local-first: the tree is served from the persistent `LocalDriveStore`
+  (instant, offline), staged bytes and the FIFO outbox survive restarts,
+  replay keeps stable operation ids (dedupe), and every row carries a
+  truthful sync chip (unsynced/syncing/synced) — never "saved to cloud"
+  before the commit lands. A 409 keeps BOTH versions until Keep local or
+  Use remote resolves the row. Downloads go through the native save
+  dialog (browser download on web). Drive calls carry the app's network
+  session token — the same first-party session the platform/member calls
+  authenticate with; without a session the provider's 401 surfaces as a
+  re-auth banner — no silent data loss.
 
 ## Cloud JSONL sessions
 

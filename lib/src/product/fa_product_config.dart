@@ -312,9 +312,12 @@ final class FaProductConfig {
   bool get onDeviceModelsEnabled =>
       _stock || featureFlags.contains('onDeviceModels');
 
-  /// The config-declared generic HTTP drive backend (gh-2573), parsed from
-  /// the profile's `drive:` block. Null when absent or dropped as malformed
-  /// (parse warnings per the gh-2567 conventions).
+  /// The drive-provider reference (gh-2573 v4), parsed from the profile's
+  /// `drive:` block: `{ provider: "jsr", extensionId, cacheBudgetBytes }` —
+  /// the JSR extension owns every endpoint contract; the harness resolves
+  /// [FaDriveConfig.extensionId] through the JSR drive bridge. Null when
+  /// absent or dropped as malformed (parse warnings per the gh-2567
+  /// conventions).
   final FaDriveConfig? driveConfig;
 
   /// The drive UI slot is visible only when the profile BOTH declares a

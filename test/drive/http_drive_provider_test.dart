@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 
 import 'fake_drive_backend.dart';
+import 'fixture/http_drive_provider.dart';
 
 void main() {
   late FakeDriveBackend backend;
@@ -17,7 +18,7 @@ void main() {
   setUp(() {
     backend = FakeDriveBackend();
     provider = HttpRemoteDriveProvider(
-      config: FaDriveConfig.fromJson(_driveBlock())!,
+      config: FixtureHttpDriveConfig.fromJson(_driveBlock())!,
       client: backend.client(),
       tokenProvider: () async {
         final header = backend.authExpired
@@ -312,7 +313,7 @@ void main() {
 
   test('unreachable backend → DriveTransientError (E5)', () async {
     final offlineProvider = HttpRemoteDriveProvider(
-      config: FaDriveConfig.fromJson(_driveBlock())!,
+      config: FixtureHttpDriveConfig.fromJson(_driveBlock())!,
       client: _ThrowingClient(),
       tokenProvider: () async => 'tok',
     );
@@ -322,7 +323,7 @@ void main() {
 
   test('fieldNames overrides re-key the payloads', () async {
     final provider2 = HttpRemoteDriveProvider(
-      config: FaDriveConfig.fromJson(
+      config: FixtureHttpDriveConfig.fromJson(
         _driveBlock(
           fieldNames: {
             'items': 'results',
@@ -346,7 +347,7 @@ void main() {
     'grace_readonly error code (any status) maps to graceReadonly',
     () async {
       final provider3 = HttpRemoteDriveProvider(
-        config: FaDriveConfig.fromJson(_driveBlock())!,
+        config: FixtureHttpDriveConfig.fromJson(_driveBlock())!,
         client: _GraceClient(),
         tokenProvider: () async => 'tok',
       );
