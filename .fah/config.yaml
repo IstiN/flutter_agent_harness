@@ -1,8 +1,23 @@
 # Project-level fa config — committed on purpose (see .gitignore: only
 # this file and other curated .fah entries are tracked; logs/sessions/
-# bash_jobs stay local). Currently an empty map: gh-2185 consolidated the
-# project memory into the default <projectRoot>/.fah/memory home
-# (local-only; the old `memory: projectPath: ./memory` pointer stopped
-# being tracked). Add project sections here when a repo default is needed
-# (memory:, cube:, tools:, spills: — strict sections, see docs).
-{}
+# bash_jobs stay local). gh-2185 consolidated the project memory into the
+# default <projectRoot>/.fah/memory home (local-only; the old
+# `memory: projectPath: ./memory` pointer stopped being tracked). Add
+# project sections here when a repo default is needed (memory:, cube:,
+# tools:, spills: — strict sections, see docs).
+#
+# compaction.softRatio — the POST-RUN hand-over line as a share of the
+# window (gh-2394 / gh-2411; docs/compaction.md §"Soft window"). Default
+# is the hard line minus 5 % of the window, which on the factory's big
+# windows (zai glm-5.3-flash at 700k) sits at ~621k: a leg ending at
+# 300–500k never got the end-of-run hand-over, so the NEXT leg resumed
+# the whole history (measured on gh-2573: rework-1 ended at 185k > 174k
+# → hand-over → 36k; rework-2 ended at ~150k < 174k → no hand-over; and
+# the 184-request rework-2 that started from 36k cost 17.3M cached vs
+# 62M for rework-1). 0.3 moves the line to 210k on a 700k window (60k on
+# a 200k one): any leg above that folds to ~36k at the end and the next
+# leg starts cheap. The hard pre-flight line (window − reserve) is
+# untouched. Until the env-override channel lands (factory tuning without
+# a PR), this value applies to every fa session started in this checkout.
+compaction:
+  softRatio: 0.3
