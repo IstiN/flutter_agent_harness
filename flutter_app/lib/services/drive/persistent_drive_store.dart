@@ -19,6 +19,5 @@ Future<LocalDriveStore>? _persistentStore;
 Future<LocalDriveStore> resolvePersistentDriveStore() =>
     _persistentStore ??= _create();
 
-Future<LocalDriveStore> _create() async => EnvLocalDriveStore(
-  env: await createPlatformEnv(),
-);
+Future<LocalDriveStore> _create() async =>
+    EnvLocalDriveStore(env: await createPlatformEnv());

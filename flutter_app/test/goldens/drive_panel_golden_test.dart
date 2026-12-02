@@ -69,9 +69,7 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('drive panel — list rows with sync-state chips', (
-    tester,
-  ) async {
+  testWidgets('drive panel — list rows with sync-state chips', (tester) async {
     final provider = FakeScriptedDriveProvider(limit: 1024 * 1024 * 1024);
     final controller = await _controller(provider);
     await _seed(provider, '/logo.png', 'image-bytes');
@@ -88,9 +86,7 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('drive panel — conflict row keeps both versions', (
-    tester,
-  ) async {
+  testWidgets('drive panel — conflict row keeps both versions', (tester) async {
     final provider = FakeScriptedDriveProvider(limit: 1024 * 1024 * 1024);
     final controller = await _controller(provider);
     await _seed(provider, '/conf.txt', 'server copy');
@@ -109,9 +105,7 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('drive panel — offline + quota-exceeded banners', (
-    tester,
-  ) async {
+  testWidgets('drive panel — offline + quota-exceeded banners', (tester) async {
     final provider = FakeScriptedDriveProvider(limit: 64);
     final controller = await _controller(provider);
     await _seed(provider, '/bootstrap.bin', 'seed');

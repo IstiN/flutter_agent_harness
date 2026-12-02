@@ -275,8 +275,9 @@ final class EnvLocalDriveStore implements LocalDriveStore {
   Future<void> replaceOutbox(List<DriveOutboxRecord> records) async {
     for (final record in records) {
       final bytes = record.bytes;
-      if (bytes != null)
+      if (bytes != null) {
         await _writeBytes(_blobPath(record.operationId), bytes);
+      }
     }
     await _rewriteIndex(records);
   }
