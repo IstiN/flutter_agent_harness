@@ -80,7 +80,7 @@ final class LogPattern {
           'time' => formatLogTime(event.time, timeFormat),
           'elapsed' => formatLogElapsed(event.elapsed),
           'sid' => event.sid,
-          'level' => event.level.name,
+          'level' => event.level.value,
           'cat' => event.category.name,
           _ => event.message,
         },

@@ -12,13 +12,21 @@ import '../services/app_state_paths.dart';
 /// agent surface or the fa_network client surface. One app, one sidebar,
 /// two worlds — network mode is a mode, never a fork.
 enum AppMode {
-  local,
-  network;
+  local('local'),
+  network('network');
+
+  const AppMode(this.value);
+
+  /// The persisted keyword in `network_mode.json`. Contract on [value],
+  /// never `.name`, so a rename cannot shift what the store persists —
+  /// pinned byte-identical to the historical `.name` output
+  /// (flutter_app/test/network/network_mode_test.dart).
+  final String value;
 
   static AppMode parse(String? wire) =>
       wire == 'network' ? AppMode.network : AppMode.local;
 
-  String get wire => name;
+  String get wire => value;
 }
 
 /// Tiny persisted store for the network-mode shell state: the current

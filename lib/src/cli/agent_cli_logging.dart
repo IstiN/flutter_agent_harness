@@ -82,7 +82,7 @@ extension AgentCliLogging on AgentCli {
     final arg = rest.trim();
     if (arg.isEmpty) {
       io.writeln(
-        'log: console level ${current.name} '
+        'log: console level ${current.value} '
         '(off|error|warn|info|debug|trace — live, no restart)',
       );
       return;
@@ -90,7 +90,7 @@ extension AgentCliLogging on AgentCli {
     try {
       final level = LogLevel.parse(arg, label: '/log');
       liveConsoleLevel = level;
-      io.writeln('log: console level ${level.name} (was ${current.name})');
+      io.writeln('log: console level ${level.value} (was ${current.value})');
     } on ConfigException catch (error) {
       io.writeln(error.message);
     }
