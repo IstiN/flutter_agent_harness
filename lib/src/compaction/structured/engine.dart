@@ -469,10 +469,15 @@ final class StructuredCompactor {
   /// meaning "no checkpoint work". Returns whether the context settled
   /// at or below the trigger.
   Future<bool> _escalateIfFragile(int trigger, {required bool force}) async {
+    // Guard clause (review of #2577): on the forced / no-checkpoint-pass
+    // path the original nested shape never evaluated the margin, so the
+    // request-token scan must stay off that path — `_requestTokens()` is
+    // a full pass over the context, not a field read.
+    if (force || maxCheckpointPasses <= 0) {
+      return _requestTokens() <= trigger;
+    }
     final margin = trigger - _requestTokens();
-    if (!force &&
-        maxCheckpointPasses > 0 &&
-        margin >= 0 &&
+    if (margin >= 0 &&
         margin < settings.reserveTokens &&
         !await _runCheckpointEscalationPass(trigger, margin)) {
       return false;
