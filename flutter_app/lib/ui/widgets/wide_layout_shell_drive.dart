@@ -97,8 +97,11 @@ extension WideLayoutShellDrive on WideLayoutShellState {
     );
     // gh-2608 E3: a null controller (extension not yet loaded / provider
     // not registered) must not park the slot forever — clear the warmup so
-    // a later attempt (after the boot extension load reports, i.e. after
-    // ExtLoadReport) re-resolves. A real controller stays mounted.
+    // a later attempt re-resolves. The re-atempt is triggered by the
+    // shell's `kProductExtensions` subscription (the runtime notifies when
+    // the boot extension load completes — success or failure): that
+    // notification rebuilds the shell and `ensureDriveController` runs
+    // again. A real controller stays mounted.
     if (controller == null) {
       driveControllerWarmup = null;
       return;

@@ -20,7 +20,7 @@ library;
 import 'dart:async';
 import 'dart:developer' as developer;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ChangeNotifier, kIsWeb;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show ExecutionEnv, FaProductConfig;
 import 'package:flutter_agent_harness/src/js_ext/extension_host.dart'
@@ -56,8 +56,11 @@ Future<ExtLoadReport?> bootProductExtensions({
 }
 
 /// Owns the app's extension lifecycle: boot-time load, the loaded surface,
-/// and teardown (AC9).
-final class ProductExtensionRuntime {
+/// and teardown (AC9). A [ChangeNotifier] — notified when a boot load
+/// attempt completes (success or failure) so listeners (the app shell) can
+/// react to the load landing (gh-2608 E3: the drive slot's re-resolve
+/// trigger).
+final class ProductExtensionRuntime extends ChangeNotifier {
   AppExtensionService? _service;
   ExtLoadReport? _lastReport;
   Object? _lastError;
@@ -131,6 +134,9 @@ final class ProductExtensionRuntime {
       sink(
         'extensions loaded: ${report.loaded.isEmpty ? "none" : report.loaded.join(", ")}',
       );
+      // The load landed — release the E3 waiters (the shell rebuilds and
+      // re-resolves the drive slot; a real load is what un-hides it).
+      notifyListeners();
       return report;
     } catch (error, stack) {
       // Typed, non-fatal (AC3 invariant): the app boots identically when
@@ -138,6 +144,9 @@ final class ProductExtensionRuntime {
       // factory's usual reason.
       _lastError = error;
       sink('extension load failed (non-fatal): $error\n$stack');
+      // Failed loads notify too: the re-atempt re-hides the slot (the
+      // provider stays unregistered) instead of leaving a stale wait.
+      notifyListeners();
       return null;
     }
   }
