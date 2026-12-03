@@ -41,6 +41,39 @@ const copilotEnterpriseBaseUrl = 'https://api.enterprise.githubcopilot.com';
 bool isCopilotBaseUrl(String baseUrl) =>
     Uri.tryParse(baseUrl)?.host.endsWith('githubcopilot.com') == true;
 
+/// The secure-store/env key-slot prefix minted for connected Copilot
+/// accounts (`FA_KEY_COPILOT_<NAME>` — minted by
+/// `CustomProviderRegistry.copilotEntryKeyName`). A slot carrying this
+/// prefix holds a GitHub OAuth credential that authenticates ONLY through
+/// the Copilot token exchange — gh-2602's credential-kind marker.
+const copilotEntryKeyNamePrefix = 'FA_KEY_COPILOT_';
+
+/// Whether [name] is a Copilot-account key slot (`FA_KEY_COPILOT_*`) —
+/// the credential-marker half of the gh-2602 chain sanity rule (a proxy
+/// baseUrl in front of Copilot carries no githubcopilot.com host; the key
+/// slot still names the credential kind).
+bool isCopilotEntryKeyName(String? name) =>
+    name != null && name.startsWith(copilotEntryKeyNamePrefix);
+
+/// The provider identity a role-chain entry must carry for its
+/// credential (gh-2602 I1): a Copilot host or `FA_KEY_COPILOT_*` key slot
+/// under a non-copilot [provider] cannot authenticate — the `ghu_` OAuth
+/// token would ride as a static Bearer with no token exchange and no
+/// `proxy-ep` host derivation — so the chain must carry `copilot`. Every
+/// other pair returns [provider] unchanged (byte-identical writes, I3).
+/// Shared by the chain writers, the resolver's boot sanity rule, and the
+/// key-status 401 enrichment so all three judge ONE predicate.
+String copilotChainProviderKind(
+  String provider, {
+  String? baseUrl,
+  String? apiKeyName,
+}) {
+  final copilotCredential =
+      (baseUrl != null && isCopilotBaseUrl(baseUrl)) ||
+      isCopilotEntryKeyName(apiKeyName);
+  return copilotCredential && provider != 'copilot' ? 'copilot' : provider;
+}
+
 /// The GitHub credential was rejected by the token exchange (HTTP 401/403):
 /// the GitHub token is dead and must be re-issued (`/provider copilot`),
 /// NOT refreshed like a short-lived Copilot token would be.

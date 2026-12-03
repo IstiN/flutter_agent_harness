@@ -9,6 +9,7 @@ library;
 
 import '../model.dart';
 import '../model_roles/provider_catalog.dart';
+import '../providers/copilot_oauth.dart' show copilotChainProviderKind;
 import '../secrets/secure_key_store.dart';
 import 'custom_providers.dart';
 import 'provider_error_text.dart';
@@ -327,6 +328,27 @@ final class KeyStatusRenderer {
     String baseUrl, {
     bool consultActiveEntry = true,
   }) {
+    // gh-2602 AC5: a chain serving a Copilot credential under a
+    // non-copilot kind CANNOT authenticate — the `ghu_` OAuth token rides
+    // the plain-OpenAI adapter as a static Bearer (no token exchange, no
+    // `proxy-ep` host). The kind is the fault, never the key: name it
+    // BEFORE any «verify it is valid» wording can blame the valid
+    // credential. A correct copilot chain (kind `copilot`) never enters
+    // here — its dead-GitHub-token 401 keeps the CopilotAuthException
+    // re-issue hint (attempted-provider path, gh-1226 AC2).
+    final entryKeyName = consultActiveEntry
+        ? _entryForEndpoint(baseUrl)?.keyName
+        : null;
+    if (copilotChainProviderKind(
+          kind,
+          baseUrl: baseUrl,
+          apiKeyName: entryKeyName,
+        ) !=
+        kind) {
+      return ' — Copilot credential with provider $kind: the entry kind '
+          'must be copilot (token exchange required); /model to re-pin '
+          'as copilot';
+    }
     if (rolesDriven) {
       final customHint = customEndpointAuthHint(baseUrl);
       if (customHint != null) return customHint;

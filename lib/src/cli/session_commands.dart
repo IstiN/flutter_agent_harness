@@ -20,6 +20,7 @@ import '../exceptions.dart';
 import '../model.dart';
 import '../model_roles/model_roles.dart';
 import '../model_roles/provider_model_binding.dart';
+import '../providers/copilot_oauth.dart' show copilotChainProviderKind;
 import '../session/session_record.dart';
 import '../session/session_repo.dart';
 import '../session_repair.dart' show SessionRepairReport, repairSessionLedgers;
@@ -2009,7 +2010,15 @@ extension AgentCliSessionCommands on AgentCli {
     try {
       resolver.setDefaultChain([
         ModelRef(
-          provider: spec.name,
+          // gh-2602: the boot restore re-pins with the credential's kind —
+          // a persisted triple carrying a generic kind onto a Copilot
+          // host/key slot (an older build's or the app's write) must not
+          // re-enter the 401-bound shape on every boot.
+          provider: copilotChainProviderKind(
+            spec.name,
+            baseUrl: built.baseUrl,
+            apiKeyName: pinnedKeyName,
+          ),
           modelId: built.id,
           baseUrl: built.baseUrl,
           contextWindow: built.contextWindow,
