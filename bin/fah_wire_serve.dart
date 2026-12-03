@@ -26,6 +26,9 @@ import 'package:flutter_agent_harness/src/browser/bridge_protocol.dart';
 import 'package:flutter_agent_harness/src/wire/wire_protocol.dart';
 import 'package:flutter_agent_harness/src/wire/wire_serve.dart';
 
+typedef ListListPair = (List<List<int>>, List<int>);
+typedef ListListBoolTriple = (List<List<int>>, List<int>, bool);
+
 /// The one-time `fa wire-serve` startup line — the ONLY thing this mode
 /// ever writes to real stdout in WS mode (E3: never the token elsewhere;
 /// `_log` goes to stderr, and the pure core cannot print).
@@ -144,7 +147,7 @@ Stream<List<int>> byteLines(
 /// One drain step: emits the chunk's complete lines (oversized ones
 /// dropped with a loud [WireServeServer.protocolError]-shaped callback)
 /// and returns the trailing carry.
-(List<List<int>>, List<int>) _stepBytes(
+ListListPair _stepBytes(
   List<int> carry,
   List<int> chunk,
   int maxLineBytes,
@@ -160,7 +163,7 @@ Stream<List<int>> byteLines(
 /// per chunk (one O(line) copy), everything after is scanned in place.
 /// Returns the lines, the trailing partial line, and whether an
 /// oversized line was discarded.
-(List<List<int>>, List<int>, bool) _drainByteLines(
+ListListBoolTriple _drainByteLines(
   List<int> carry,
   List<int> chunk,
   int maxLineBytes,
@@ -172,7 +175,7 @@ Stream<List<int>> byteLines(
 /// The carry-completion branch: a line already in flight either finishes
 /// in this chunk, keeps growing (bounded - past the cap it is dropped),
 /// or is skipped to its terminating 0x0A when already oversized.
-(List<List<int>>, List<int>, bool) _drainCarryLine(
+ListListBoolTriple _drainCarryLine(
   List<int> carry,
   List<int> chunk,
   int maxLineBytes,
@@ -194,10 +197,7 @@ Stream<List<int>> byteLines(
 /// An oversized line is in flight: drop it and resume after the chunk's
 /// first newline (or consume the whole chunk when it has none). Always
 /// reports oversized - entering here means a line WAS discarded.
-(List<List<int>>, List<int>, bool) _skipOversized(
-  List<int> chunk,
-  int maxLineBytes,
-) {
+ListListBoolTriple _skipOversized(List<int> chunk, int maxLineBytes) {
   final nl = chunk.indexOf(0x0A);
   if (nl < 0) return (const <List<int>>[], <int>[], true);
   final (lines, rest, _) = _finishSplit(
@@ -212,7 +212,7 @@ Stream<List<int>> byteLines(
 /// Scans chunk[start..] for complete lines, prepending [head]; a
 /// complete line past [maxLineBytes] is dropped (not emitted) and marks
 /// the result oversized.
-(List<List<int>>, List<int>, bool) _finishSplit(
+ListListBoolTriple _finishSplit(
   List<int> chunk,
   int start,
   List<List<int>> head,
