@@ -621,6 +621,91 @@ void main() {
     });
   });
 
+  group('gh-2606 — the jobs fetch survives transient GitHub API errors', () {
+    // The v1.0.825 tag run 47160488050: the trip step's single
+    // `gh run view --json jobs` fetch hit a transient `HTTP 502: Server
+    // Error`, `bash -e` killed the step on the spot, and the watchdog —
+    // the release gate's ONLY self-heal — reddened the run itself with
+    // zero genuine reds (55 success / 13 skipped / 1 failure = the
+    // watchdog). The same 502 class already bit this repo once (gh-1086,
+    // step-timings leg) and got the 3-attempt/10s retry there; the
+    // watchdog fetch never did.
+    test('the trip step retries the jobs fetch instead of dying on the '
+        'first 502', () {
+      final steps = _jobSteps(jobs, 'watchdog');
+      final tripStep = steps
+          .where(
+            (s) => (s['run']?.toString() ?? '').contains(
+              'scripts/watchdog_trip_check',
+            ),
+          )
+          .single;
+      final run = tripStep['run'].toString();
+
+      // A bounded retry loop wraps the fetch (the gh-1086/step-timings
+      // pattern), not an unguarded one-shot call.
+      final loop = RegExp(r'for attempt in [123]');
+      final loopMatch = loop.firstMatch(run);
+      expect(
+        loopMatch,
+        isNotNull,
+        reason:
+            'the jobs fetch must sit in a bounded retry loop — a '
+            'transient 502 from the GitHub API killed the whole '
+            'watchdog on run 47160488050 (gh-2606) and with it the '
+            'release gate self-heal',
+      );
+
+      // The fetch command itself is INSIDE the loop (after `for`, before
+      // the loop's `done`), so a failed attempt retries rather than
+      // falling through to `set -e`.
+      final fetch = run.indexOf('gh run view');
+      expect(
+        fetch,
+        greaterThan(loopMatch!.start),
+        reason: 'the gh run view fetch must be inside the retry loop',
+      );
+      final loopEnd = run.indexOf('done', loopMatch.start);
+      expect(
+        loopEnd,
+        greaterThan(fetch),
+        reason:
+            'the fetch must complete inside the loop body — a fetch '
+            'after `done` would run exactly once and retry nothing',
+      );
+
+      // Bounded: a persistent API outage still reds the step loudly
+      // (same semantics as the step-timings retry) instead of hanging or
+      // silently skipping the self-heal.
+      expect(
+        run,
+        contains('sleep 10'),
+        reason:
+            'the repo-standard 10s backoff between attempts '
+            '(gh-1086 pattern)',
+      );
+      expect(
+        run,
+        contains('::error::'),
+        reason:
+            'after the last attempt the step must fail LOUDLY — a '
+            'persistent API outage is a real red, not a silent '
+            'no-retrigger',
+      );
+
+      // The trip script still runs exactly once, AFTER a successful
+      // fetch (AC3 pins the count; this pins the order).
+      final trip = run.indexOf('bash scripts/watchdog_trip_check.sh');
+      expect(
+        trip,
+        greaterThan(loopEnd),
+        reason:
+            'the trip decision must consume the FETCHED document — it '
+            'cannot run before the retry loop resolved the file',
+      );
+    });
+  });
+
   group('AC4 — the tag arm retriggers once via a dispatch on the tag', () {
     test('a tag retrigger step dispatches ci.yml on the tag ref', () {
       final steps = _jobSteps(jobs, 'watchdog');
