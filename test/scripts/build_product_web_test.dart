@@ -827,7 +827,387 @@ void main() {
       expect(runtimeConfig.logoClick.kind, FaProductLogoClickKind.chat);
     },
   );
+
+  group('gh-258: the drive block rides the emitted profile', () {
+    // The AC1 AIN-shaped block: exactly the three public fields of the
+    // gh-2573 v4 contract — the harness never learns a drive endpoint.
+    const validDrive = {
+      'provider': 'jsr',
+      'extensionId': 'ain.drive',
+      'cacheBudgetBytes': 209715200,
+    };
+    // E9: one shared malformed fixture drives BOTH sides of the contract —
+    // the strict branded build refuses it (AC4) while a runtime tamper
+    // drops it with a warning and boot proceeds (AC7).
+    const malformedDrive = {
+      'provider': 'webdav',
+      'extensionId': 'ain.drive',
+      'cacheBudgetBytes': 209715200,
+    };
+
+    Map<String, Object?> driveProfile({Object? drive, List<String>? flags}) =>
+        _profile()
+          ..['featureFlags'] = flags ?? ['drive']
+          ..['drive'] = drive ?? validDrive;
+
+    test('AC1: a drive-ful profile emits the block with exactly its '
+        'three public fields and enables the slot at runtime', () async {
+      profile.writeAsStringSync(jsonEncode(driveProfile()));
+      final output = '${temp.path}/drive-web';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final runtime = _emittedRuntimeProfile(output);
+      // Map equality pins the exact three-field shape: no endpoint, no
+      // extra key can ride the block.
+      expect(runtime['drive'], {
+        'provider': 'jsr',
+        'extensionId': 'ain.drive',
+        'cacheBudgetBytes': 209715200,
+      });
+      final staged =
+          jsonDecode(File('$output/product_config.json').readAsStringSync())
+              as Map<String, Object?>;
+      expect(staged['drive'], runtime['drive']);
+      // E2E-1 at VM level: the staged profile script parses through the
+      // same decoder tail the web shell uses (FaProductConfig.fromJson)
+      // and flips the drive slot on — desktop parity.
+      final webConfig = FaProductConfig.fromJson(runtime);
+      expect(webConfig.driveConfig?.extensionId, 'ain.drive');
+      expect(webConfig.driveEnabled, isTrue);
+    });
+
+    test(
+      'AC3/E6: drive-less and alias-only profiles emit no drive key',
+      () async {
+        final output = '${temp.path}/drive-less-web';
+        await buildProductWeb(
+          profilePath:
+              profile.path, // _profile() carries driveAliases, no drive
+          assetsPath: assets.path,
+          outputPath: output,
+          builder: (path) async => _fixtureShell(Directory(path)),
+        );
+        final runtime = _emittedRuntimeProfile(output);
+        expect(runtime.containsKey('drive'), isFalse);
+        expect(runtime['driveAliases'], isEmpty);
+        expect(FaProductConfig.fromJson(runtime).driveEnabled, isFalse);
+      },
+    );
+
+    test('AC3: the drive-less branded profile script stays byte-identical '
+        'to the pre-gh-258 snapshot', () async {
+      final output = '${temp.path}/drive-less-snapshot';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      expect(
+        File('$output/product_config.js').readAsStringSync(),
+        _preGh258ProductConfigJs,
+      );
+    });
+
+    test('AC2/E1/E2/E4: the emitted profile is semantically identical to '
+        'the desktop parse over the fixture corpus', () async {
+      final corpus = <String, Map<String, Object?>>{
+        'drive + flag': driveProfile(),
+        'drive without flag (E1)': driveProfile(flags: <String>[]),
+        'flag without drive (E2)': _profile()..['featureFlags'] = ['drive'],
+        'default budget': driveProfile(
+          drive: {'provider': 'jsr', 'extensionId': 'ain.drive'},
+        ),
+        // E4: the parser declares no ceiling — the build must not invent
+        // one; a large positive int pins the parser's answer.
+        'large positive budget (E4)': driveProfile(
+          drive: {
+            'provider': 'jsr',
+            'extensionId': 'ain.drive',
+            'cacheBudgetBytes': 10 * 1024 * 1024 * 1024,
+          },
+        ),
+      };
+      var name = '';
+      for (final entry in corpus.entries) {
+        name = entry.key;
+        profile.writeAsStringSync(jsonEncode(entry.value));
+        final output =
+            '${temp.path}/parity-${corpus.keys.toList().indexOf(name)}';
+        await buildProductWeb(
+          profilePath: profile.path,
+          assetsPath: assets.path,
+          outputPath: output,
+          builder: (path) async => _fixtureShell(Directory(path)),
+        );
+        final desktop = FaProductConfig.fromJson(entry.value);
+        final emitted = _emittedRuntimeProfile(output);
+        final web = FaProductConfig.fromJson(emitted);
+        // The parser carries no provider field (it is the validated jsr
+        // constant): parity is pinned against the emitted block verbatim.
+        final emittedDrive = emitted['drive'] as Map<String, Object?>?;
+        expect(
+          emittedDrive?['provider'],
+          desktop.driveConfig == null ? null : FaDriveConfig.jsrProvider,
+          reason: name,
+        );
+        expect(
+          web.driveConfig?.extensionId,
+          desktop.driveConfig?.extensionId,
+          reason: name,
+        );
+        expect(
+          web.driveConfig?.cacheBudgetBytes,
+          desktop.driveConfig?.cacheBudgetBytes,
+          reason: name,
+        );
+        expect(web.driveEnabled, desktop.driveEnabled, reason: name);
+      }
+    });
+
+    test('AC4: declared-but-invalid drive blocks fail the branded build '
+        'BEFORE Flutter runs; nothing is written to the output dir', () async {
+      final variants = <String, Object?>{
+        'non-map block': 'jsr',
+        'missing provider': {'extensionId': 'ain.drive'},
+        'non-jsr provider': {'provider': 'webdav', 'extensionId': 'ain.drive'},
+        'empty extensionId': {'provider': 'jsr', 'extensionId': ''},
+        'url-shaped extensionId': {
+          'provider': 'jsr',
+          'extensionId': 'https://evil.example/drive',
+        },
+        'credential-shaped extensionId': {
+          'provider': 'jsr',
+          'extensionId': 'sk-0123456789abcdef',
+        },
+        'aws-key-shaped extensionId': {
+          'provider': 'jsr',
+          'extensionId': '[REDACTED:AWS-Access-Key]',
+        },
+        'whitespace extensionId': {
+          'provider': 'jsr',
+          'extensionId': 'ain drive',
+        },
+        'zero cacheBudgetBytes': {...validDrive, 'cacheBudgetBytes': 0},
+        'negative cacheBudgetBytes': {...validDrive, 'cacheBudgetBytes': -5},
+        'non-int cacheBudgetBytes': {
+          ...validDrive,
+          'cacheBudgetBytes': '200MiB',
+        },
+        'double cacheBudgetBytes': {...validDrive, 'cacheBudgetBytes': 1.5},
+      };
+      var variant = '';
+      for (final entry in variants.entries) {
+        variant = entry.key;
+        profile.writeAsStringSync(jsonEncode(driveProfile(drive: entry.value)));
+        final output =
+            '${temp.path}/rejected-${variants.keys.toList().indexOf(entry.key)}';
+        var called = false;
+        await expectLater(
+          buildProductWeb(
+            profilePath: profile.path,
+            assetsPath: assets.path,
+            outputPath: output,
+            builder: (path) async => called = true,
+          ),
+          throwsFormatException,
+          reason: variant,
+        );
+        expect(called, isFalse, reason: variant);
+        expect(Directory(output).existsSync(), isFalse, reason: variant);
+      }
+    });
+
+    test('AC4: the failure message names the offending key and the '
+        'accepted shape', () async {
+      Future<String> message(Object? drive) async {
+        profile.writeAsStringSync(jsonEncode(driveProfile(drive: drive)));
+        try {
+          await buildProductWeb(
+            profilePath: profile.path,
+            assetsPath: assets.path,
+            outputPath: '${temp.path}/message',
+            builder: (path) async => _fixtureShell(Directory(path)),
+          );
+        } on FormatException catch (error) {
+          return error.message;
+        }
+        fail('invalid drive block built');
+      }
+
+      expect(await message('jsr'), contains('drive'));
+      expect(await message('jsr'), contains('map'));
+      expect(await message({'provider': 'webdav'}), contains('drive.provider'));
+      expect(await message({'provider': 'webdav'}), contains('"jsr"'));
+      final extensionIdMessage = await message({
+        'provider': 'jsr',
+        'extensionId': 'https://evil.example/drive',
+      });
+      expect(extensionIdMessage, contains('drive.extensionId'));
+      expect(extensionIdMessage, contains('://'));
+      final budgetMessage = await message({
+        'provider': 'jsr',
+        'extensionId': 'ain.drive',
+        'cacheBudgetBytes': 0,
+      });
+      expect(budgetMessage, contains('drive.cacheBudgetBytes'));
+      expect(budgetMessage, contains('positive'));
+    });
+
+    test(
+      'IT-2: validate-only rejects an invalid drive block before Flutter',
+      () async {
+        profile.writeAsStringSync(
+          jsonEncode(driveProfile(drive: malformedDrive)),
+        );
+        var called = false;
+        await expectLater(
+          buildProductWeb(
+            profilePath: profile.path,
+            assetsPath: assets.path,
+            outputPath: '${temp.path}/not-built',
+            validateOnly: true,
+            builder: (path) async => called = true,
+          ),
+          throwsFormatException,
+        );
+        expect(called, isFalse);
+      },
+    );
+
+    test('IT-1: validate-only accepts a valid drive profile', () async {
+      profile.writeAsStringSync(jsonEncode(driveProfile()));
+      var called = false;
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: '${temp.path}/not-built',
+        validateOnly: true,
+        builder: (path) async => called = true,
+      );
+      expect(called, isFalse);
+    });
+
+    test('E9: the shared malformed block fails the build but drops at '
+        'runtime with a warning', () async {
+      // Build side (AC4): refused before Flutter.
+      profile.writeAsStringSync(
+        jsonEncode(driveProfile(drive: malformedDrive)),
+      );
+      await expectLater(
+        buildProductWeb(
+          profilePath: profile.path,
+          assetsPath: assets.path,
+          outputPath: '${temp.path}/rejected-e9',
+          builder: (path) async => _fixtureShell(Directory(path)),
+        ),
+        throwsFormatException,
+      );
+      expect(Directory('${temp.path}/rejected-e9').existsSync(), isFalse);
+
+      // Runtime side (AC7): the same block injected into an otherwise
+      // valid emitted profile is DROPPED with a fa.product warning — the
+      // shell never crashes on a tampered block.
+      profile.writeAsStringSync(jsonEncode(driveProfile()));
+      final output = '${temp.path}/tampered-e9';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final tampered = _emittedRuntimeProfile(output)
+        ..['drive'] = malformedDrive;
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson(
+        tampered,
+        onWarning: warnings.add,
+      );
+      expect(config.driveConfig, isNull);
+      expect(config.driveEnabled, isFalse);
+      expect(warnings, isNotEmpty);
+      expect(warnings.join('\n'), contains('drive.provider'));
+    });
+
+    test('AC5: the emitted drive value never carries an endpoint or a '
+        'credential', () async {
+      profile.writeAsStringSync(jsonEncode(driveProfile()));
+      final output = '${temp.path}/drive-scan';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final emitted = _emittedRuntimeProfile(output);
+      // Precondition: the block must actually be emitted, or the scan
+      // below would pass vacuously on a dropped drive feature.
+      expect(emitted['drive'], isNotNull);
+      final driveValue = jsonEncode(emitted['drive']);
+      for (final needle in [
+        'http://',
+        'https://',
+        'ws://',
+        'wss://',
+        '://',
+        'sk-',
+        'AKIA',
+        'ghp_',
+        'github_pat_',
+        'Bearer ',
+        '[REDACTED:',
+      ]) {
+        expect(driveValue.contains(needle), isFalse, reason: needle);
+      }
+    });
+
+    test('E7: the emitted drive block is identical with and without a '
+        'subpath base href', () async {
+      profile.writeAsStringSync(jsonEncode(driveProfile()));
+      final plain = '${temp.path}/base-less';
+      final subpath = '${temp.path}/base-href';
+      // The real stock index carries the base-href seam the fixture shell
+      // lacks.
+      await buildFromRealIndex(plain);
+      await buildFromRealIndex(subpath, baseHref: '/agent/');
+      expect(
+        _emittedRuntimeProfile(subpath)['drive'],
+        _emittedRuntimeProfile(plain)['drive'],
+      );
+    });
+
+    test('AC7/UT-5: the stock shell publishes a null profile — stock Fa '
+        'never renders drive, a drive-only tamper fails closed', () {
+      // The stock web shell ships the null sentinel (the branded build
+      // replaces the file wholesale): the web decoder maps it to stock.
+      expect(
+        File('flutter_app/web/product_config.js').readAsStringSync(),
+        contains('window.__faProductProfile = null;'),
+      );
+      expect(FaProductConfig.stock.driveConfig, isNull);
+      expect(FaProductConfig.stock.driveEnabled, isFalse);
+      // Injecting a bare drive block into the stock sentinel cannot
+      // resurrect a drive-ful stock config: the loader's decoder fails
+      // closed (FormatException) instead of presenting a stock-looking
+      // drive-ful Fa.
+      expect(
+        () => FaProductConfig.fromJson({'drive': validDrive}),
+        throwsFormatException,
+      );
+    });
+  });
 }
+
+/// Byte-stability snapshot (AC3): the branded drive-less profile script
+/// exactly as it shipped before gh-258 — no `drive` key, no reordering.
+const _preGh258ProductConfigJs = '''
+window.__faProductProfile = {"productId":"host-product","displayName":"Host & Workspace","description":"A host-owned & private workspace","brandAssets":{"icon192":"icons/Icon-192.png","icon512":"icons/Icon-512.png","maskable192":"icons/Icon-maskable-192.png","maskable512":"icons/Icon-maskable-512.png","favicon":"favicon.png","splash":"splash.png"},"themePackId":"host-theme","themePack":{"name":"Host Theme","version":"1.0.0","colors":{"dark":{"accent":"#2E7D32"}}},"authEndpoint":"https://auth.example/authorize","apiEndpoint":"https://api.example/v1","driveEndpoint":"https://drive.example/v1","sessionEndpoint":"https://sessions.example/v1","oauthCallback":"https://app.example/oauth/callback","defaultProviderKey":"aiin","localeStorageKey":"host_lang","legalLinks":{"privacy":"https://legal.example/privacy"},"featureFlags":["cloudSync"],"driveAliases":[],"storageSchemaVersion":1};
+window.__faProductStorageNamespace = "fa-product:host-product:schema:1";
+''';
 
 /// The runtime profile the staged `product_config.js` publishes on
 /// `window.__faProductProfile` — the ONLY profile the web app reads.
