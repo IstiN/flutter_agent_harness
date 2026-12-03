@@ -114,10 +114,82 @@ Future<FaProductConfig> loadExternalProductConfig(String path) async {
   if (decoded is! Map<String, Object?>) {
     throw const FormatException('product profile must be a JSON object');
   }
+  // gh-258: a DECLARED-but-invalid drive block fails the branded build
+  // (and validate-only) BEFORE Flutter runs — a host that declares drive
+  // must not ship without it, and the alternative (emit nothing + warning)
+  // is exactly the silent drop that produced gh-2567 and this issue. This
+  // strictness is build-time only: FaProductConfig.fromJson keeps its
+  // runtime parse-or-drop semantics (a tampered block drops with a
+  // fa.product warning, boot proceeds) and desktop reads product.json
+  // directly, unchanged.
+  _validateDriveBlock(decoded['drive']);
   return FaProductConfig.fromJson(
     decoded,
     onWarning: (message) => stderr.writeln('warning: $message'),
   );
+}
+
+/// Strict build-time shape check for a DECLARED `drive:` block (gh-258
+/// AC4). The accepted shape is the gh-2573 v4 contract:
+/// `{provider: "jsr", extensionId, cacheBudgetBytes}` — nothing else
+/// ships, and no endpoint, URL or credential can ride the block (the
+/// extension owns its provider configuration; the harness never learns a
+/// drive endpoint).
+void _validateDriveBlock(Object? node) {
+  if (node == null) return;
+  if (node is! Map) {
+    throw const FormatException(
+      'product drive must be a map: '
+      '{provider: "jsr", extensionId, cacheBudgetBytes}',
+    );
+  }
+  final provider = node['provider'];
+  const jsr = FaDriveConfig.jsrProvider;
+  if (provider != jsr) {
+    throw FormatException(
+      'product drive.provider must be "$jsr" '
+      '(got: $provider) — only the JSR drive provider (gh-2573 v4) ships',
+    );
+  }
+  final extensionId = node['extensionId'];
+  if (extensionId is! String ||
+      extensionId.isEmpty ||
+      RegExp(r'[\x00-\x1f\x7f\s]').hasMatch(extensionId) ||
+      extensionId.contains('://') ||
+      _credentialShaped(extensionId)) {
+    throw const FormatException(
+      'product drive.extensionId must be a non-empty plain id — no '
+      'whitespace, no URLs (://), no credentials',
+    );
+  }
+  final budget = node['cacheBudgetBytes'];
+  if (budget != null && (budget is! int || budget <= 0)) {
+    throw const FormatException(
+      'product drive.cacheBudgetBytes must be a positive integer '
+      '(bytes); omit it for the default',
+    );
+  }
+}
+
+/// Common secret-token shapes a host must not smuggle through
+/// [FaDriveConfig.extensionId] (case-insensitive prefix scan).
+bool _credentialShaped(String value) {
+  const prefixes = [
+    'sk-',
+    'ghp_',
+    'github_pat_',
+    'gitlab-',
+    'glpat-',
+    'akia',
+    'xoxb',
+    'xoxp',
+    'xoxa',
+    'aiza',
+    'bearer ',
+    '[redacted',
+  ];
+  final lowered = value.toLowerCase();
+  return prefixes.any(lowered.startsWith);
 }
 
 final class ValidatedProductAssets {
@@ -367,6 +439,21 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
   if (config.logoClick.kind == FaProductLogoClickKind.url)
     'brand': {
       'logoClick': {'url': config.logoClick.url.toString()},
+    },
+  // gh-258: the drive block rides the emitted profile exactly like the
+  // rail (gh-2567) — the web runtime reads ONLY this profile, so omitting
+  // it silently reverts every web product to drive-less parity. The
+  // validated block is serialized back to its public three-field shape;
+  // the runtime re-parses it with the same FaDriveConfig.fromJson (one
+  // parser, two readers, no second schema). Absent when undeclared so
+  // stock and drive-less profiles stay byte-stable. A DECLARED-but-invalid
+  // block never reaches here: loadExternalProductConfig fails the build
+  // before Flutter runs.
+  if (config.driveConfig != null)
+    'drive': {
+      'provider': FaDriveConfig.jsrProvider,
+      'extensionId': config.driveConfig!.extensionId,
+      'cacheBudgetBytes': config.driveConfig!.cacheBudgetBytes,
     },
   'featureFlags': config.featureFlags.toList()..sort(),
   'driveAliases': config.driveAliases.toList()..sort(),
