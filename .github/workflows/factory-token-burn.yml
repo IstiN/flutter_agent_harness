@@ -95,7 +95,7 @@ jobs:
       strikes: ${{ steps.verdict.outputs.strikes }}
     steps:
       - name: Checkout (for .dmtools/config.js + verdict outputs dir)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -319,7 +319,7 @@ jobs:
 
       - name: Upload verdict artifact (the analyst's fuse input)
         if: always() && steps.gate.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: token-burn-defender-verdict
           path: outputs/token_burn_defender_result.json
@@ -344,7 +344,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout (for .dmtools/config.js)
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -382,7 +382,7 @@ jobs:
 
       - name: Download defender verdict (the analyst's fuse input)
         if: steps.agate.outputs.enabled == 'true'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: token-burn-defender-verdict
           path: outputs
@@ -515,7 +515,7 @@ jobs:
 
       - name: Upload analyst report artifact
         if: always() && steps.agate.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: token-burn-analyst-report
           path: |
