@@ -19,6 +19,7 @@ import '../exceptions.dart';
 import '../model.dart';
 import '../model_roles/provider_catalog.dart';
 import '../providers/codemie_sso.dart' show codeMieProjectHeader;
+import '../providers/copilot_oauth.dart' show copilotEntryKeyNamePrefix;
 import '../providers/provider_tuning.dart' show parseProviderTimeoutMs;
 
 typedef EntriesNotes = ({
@@ -630,7 +631,7 @@ final class CustomProviderRegistry {
   /// different plans, hence different hosts — keep separate key slots, and
   /// so CI can supply `FA_KEY_COPILOT_<NAME>` (+ `_2`…) without a store.
   static String copilotEntryKeyName(String entryName) =>
-      'FA_KEY_COPILOT_${_sanitizeKeyHost(entryName)}';
+      '$copilotEntryKeyNamePrefix${_sanitizeKeyHost(entryName)}';
 
   /// The host part of [uri] (falling back to [baseUrl]), with a non-default
   /// port appended.

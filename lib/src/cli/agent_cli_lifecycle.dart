@@ -537,6 +537,13 @@ extension AgentCliLifecycle on AgentCli {
   void printRolesDropNotice() {
     final notice = config.rolesDropNotice;
     if (notice != null) io.writeln(style.dim(notice));
+    // gh-2602: the Copilot chain sanity warning rides the same boot
+    // notice channel — a chain entry pairing a Copilot credential with a
+    // non-copilot kind is served as copilot (self-healed), but the user
+    // must see the one-line fix (/model re-pin) where they look. The TUI
+    // re-print after the banner covers the alternate-screen wipe.
+    final copilotWarning = config.modelRolesResolver?.copilotChainWarning;
+    if (copilotWarning != null) io.writeln(style.dim(copilotWarning));
     // The gh-1746 retention boot note rides the same notice channel: the
     // TUI re-print after the banner covers the alternate-screen wipe.
     for (final line in retentionBootLines) {
