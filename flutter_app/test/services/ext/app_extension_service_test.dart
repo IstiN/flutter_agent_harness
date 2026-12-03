@@ -3,6 +3,7 @@
 // FakeJsrRuntime — no real JS engine involved.
 import 'dart:convert';
 
+import 'package:fa/services/drive/drive_provider_factory.dart';
 import 'package:fa/services/ext/app_extension_service.dart';
 import 'package:fa/services/ext/web_worker_ext_runtime.dart';
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,7 @@ import 'package:flutter_agent_harness/src/env/memory_execution_env.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_manifest.dart';
 import 'package:flutter_agent_harness/src/js_ext/extension_store.dart';
 import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
+import 'package:flutter_agent_harness/src/drive/jsr_drive_bridge.dart';
 import 'package:flutter_agent_harness/src/js_ext/trust.dart';
 
 Future<void> _seedExt(
@@ -248,5 +250,91 @@ void main() {
 
     debugDefaultTargetPlatformOverride = TargetPlatform.fuchsia;
     expect(platformForDevice(), ExtPlatformTag.android);
+  });
+
+  group('jsr.ext.drives app wiring (gh-2589)', () {
+    test('granted JS extension registers into the app drive bridge', () async {
+      final env = MemoryExecutionEnv(cwd: '/proj');
+      await _seedExt(env, 'drive-ext', capabilities: {'drive': true});
+      final bridge = JsrDriveBridge();
+      final runtime = FakeJsrRuntime('fake');
+      runtime.onGlobal('__extCommit', (_) async => {
+        'drives': [
+          {
+            'id': 'js-drive',
+            'capabilities': {'changes': true},
+            'methods': {'list': 11, 'quota': 12, 'changes': 14},
+          },
+        ],
+      });
+      runtime.onGlobal('__extInvoke', (args) async => {'items': []});
+      final service = AppExtensionService(
+        env: env,
+        runtimeFactory: (_) => runtime,
+        driveBridge: bridge,
+      );
+
+      final report = await service.load(platform: ExtPlatformTag.web);
+
+      expect(report.loaded, ['drive-ext']);
+      expect(report.errors, isEmpty);
+      expect(bridge.registeredProviderIds, ['js-drive']);
+      // The granted extension evaluated a bootstrap that composed the
+      // capability snapshot BEFORE the core — the jsr.ext.drives namespace
+      // existed for it.
+      expect(
+        runtime.lastBootstrapJs,
+        contains('globalThis.__extCaps = { drive: true }'),
+      );
+      await service.dispose();
+      // dispose unregisters the extension from the bridge.
+      expect(bridge.registeredProviderIds, isEmpty);
+    });
+
+    test('extension without the drive capability: namespace closed, '
+        'no registration', () async {
+      final env = MemoryExecutionEnv(cwd: '/proj');
+      await _seedExt(env, 'plain-ext');
+      final bridge = JsrDriveBridge();
+      final runtime = FakeJsrRuntime('fake');
+      runtime.onGlobal('__extCommit', (_) async => {
+        'drives': [
+          {
+            'id': 'sneaky-drive',
+            'methods': {'list': 11, 'quota': 12},
+          },
+        ],
+      });
+      runtime.onGlobal('__extInvoke', (args) async => null);
+      final service = AppExtensionService(
+        env: env,
+        runtimeFactory: (_) => runtime,
+        driveBridge: bridge,
+      );
+
+      final report = await service.load(platform: ExtPlatformTag.web);
+
+      expect(report.loaded, ['plain-ext']);
+      // Host-side gate rejects regardless of the (absent) JS namespace.
+      expect(bridge.registeredProviderIds, isEmpty);
+      // The plain extension saw the core bootstrap UNCHANGED — no caps
+      // snapshot, so jsr.ext.drives was null in its runtime.
+      expect(
+        runtime.lastBootstrapJs,
+        AppExtensionService.kExtBootstrapJs,
+      );
+      expect(
+        runtime.lastBootstrapJs,
+        isNot(contains('globalThis.__extCaps = { drive: true }')),
+      );
+      await service.dispose();
+    });
+
+    test('default bridge is the app bridge', () {
+      final env = MemoryExecutionEnv(cwd: '/proj');
+      final service = AppExtensionService(env: env);
+      expect(service.driveBridge, same(appDriveBridge));
+      service.dispose();
+    });
   });
 }

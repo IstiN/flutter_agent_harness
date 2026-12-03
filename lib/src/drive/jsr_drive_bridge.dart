@@ -23,6 +23,13 @@ final class JsrDriveBridge {
   final Map<String, JsrDriveProviderRegistration> _byProviderId = {};
   final Map<String, String> _extensionOwners = {};
 
+  /// Optional test/observability sink fed the same lines
+  /// `developer.log` emits (name `fa.ext.drives`). Null → log-only.
+  final void Function(String line)? onLog;
+
+  /// Creates a bridge; [onLog] mirrors every log line to a caller sink.
+  JsrDriveBridge({this.onLog});
+
   /// The registered provider ids (diagnostics/tests).
   List<String> get registeredProviderIds =>
       List.unmodifiable(_byProviderId.keys);
@@ -34,8 +41,9 @@ final class JsrDriveBridge {
   /// a broken extension must not break boot).
   ///
   /// Duplicate provider id → LAST WINS with a warning (the previous
-  /// registration of the same id is replaced; a live previous registration
-  /// from a DIFFERENT extension is also replaced and warned).
+  /// registration of the same id is replaced and REVOKED — its in-flight
+  /// adapters fail typed and its token delivery stops immediately; a live
+  /// previous registration from a DIFFERENT extension is replaced too).
   String? registerProvider({
     required String extensionId,
     required Object? descriptor,
@@ -54,12 +62,12 @@ final class JsrDriveBridge {
     final known = _knownMethods(map['methods']);
     final previous = _byProviderId[id];
     if (previous != null) {
-      developer.log(
-        'jsr.ext.drives: duplicate provider id "$id" — last wins '
-        '(previous registration from "${previous.extensionId}" replaced)',
-        name: 'fa.ext.drives',
-        level: 800,
-      );
+      final message =
+          'jsr.ext.drives: duplicate provider id "$id" — last wins '
+          '(previous registration from "${previous.extensionId}" replaced)';
+      developer.log(message, name: 'fa.ext.drives', level: 800);
+      _log(message);
+      previous.revoke();
       _extensionOwners.remove(previous.extensionId);
     }
     _byProviderId[id] = JsrDriveProviderRegistration(
@@ -75,14 +83,15 @@ final class JsrDriveBridge {
 
   /// Logs a registration rejection and returns null (the caller's shape).
   String? _reject(String extensionId, String problem) {
-    developer.log(
-      'jsr.ext.drives.registerProvider rejected from "$extensionId": '
-      '$problem',
-      name: 'fa.ext.drives',
-      level: 900,
-    );
+    final message =
+        'jsr.ext.drives.registerProvider rejected from "$extensionId": '
+        '$problem';
+    developer.log(message, name: 'fa.ext.drives', level: 900);
+    _log(message);
     return null;
   }
+
+  void _log(String message) => onLog?.call(message);
 
   /// Shape validation of `{id, capabilities?, methods?}`: null when valid,
   /// else the rejection reason.
@@ -145,12 +154,15 @@ final class JsrDriveBridge {
     return <String>{};
   }
 
-  /// Unregisters everything an extension registered (unload).
+  /// Unregisters everything an extension registered (unload). The removed
+  /// registration is REVOKED: adapters built from it fail typed from now
+  /// on (no further JS invoke, no further token delivery).
   void unregisterExtension(String extensionId) {
     final id = _extensionOwners.remove(extensionId);
     if (id == null) return;
     final registration = _byProviderId[id];
     if (registration != null && registration.extensionId == extensionId) {
+      registration.revoke();
       _byProviderId.remove(id);
     }
   }
@@ -166,7 +178,7 @@ final class JsrDriveBridge {
 
 /// One shape-validated drive provider registration.
 final class JsrDriveProviderRegistration {
-  const JsrDriveProviderRegistration({
+  JsrDriveProviderRegistration({
     required this.extensionId,
     required this.providerId,
     required this.capabilities,
@@ -187,6 +199,16 @@ final class JsrDriveProviderRegistration {
   /// One method call into the extension: JSON-encodable args in, decoded
   /// JSON (or a Uint8List) out.
   final Future<Object?> Function(String method, Object? args) invoke;
+
+  bool _revoked = false;
+
+  /// Whether this registration was replaced (last-wins) or unloaded; a
+  /// revoked registration's adapters fail typed instead of invoking JS
+  /// again (E1/E2 — handles released, token delivery stopped).
+  bool get isRevoked => _revoked;
+
+  /// Marks this registration dead (bridge-internal; idempotent).
+  void revoke() => _revoked = true;
 }
 
 /// Adapts a validated [JsrDriveProviderRegistration] to the harness
@@ -228,22 +250,73 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
         'provider "$providerId" does not implement "$method"',
       );
     }
+    if (registration.isRevoked) {
+      // Replaced (last-wins) or unloaded (gh-2589 E1/E2): fail typed, the
+      // JS side is never invoked again, no token is resolved or delivered.
+      throw DriveInvalidResponseError(
+        'provider "$providerId" is no longer registered',
+      );
+    }
+    // BR4 per-call token delivery (gh-2589): resolve THIS connection's
+    // token for EVERY call — never cached, never stored on the
+    // registration, never logged. Null credentials → null token (the
+    // provider decides "unauthenticated").
+    final token = await connectionToken();
+    final invokeArgs = args is Map
+        ? (Map<Object?, Object?>.of(args)..['sessionToken'] = token)
+        : args;
     Object? result;
     try {
-      result = await registration.invoke(method, args);
+      result = await registration.invoke(method, invokeArgs);
     } on DriveProviderError {
       rethrow;
     } catch (error) {
-      // Extension-side crash → typed transient, never a raw escape.
-      throw DriveTransientError(null, 'provider "$providerId" failed: $error');
+      // Extension-side crash → typed transient, never a raw escape; the
+      // raw message is redacted of token bytes before it can reach a log
+      // (E5).
+      throw DriveTransientError(
+        null,
+        'provider "$providerId" failed: ${_redact('$error', token)}',
+      );
     }
     if (result is Map && result['error'] is Map) {
-      // In-band typed error envelope from the extension.
+      // In-band typed error envelope from the extension; attacker-controlled
+      // fields are redacted of token bytes before surfacing (E6).
       final envelope = (result['error'] as Map).cast<Object?, Object?>();
-      throw _errorFromEnvelope(envelope);
+      throw _redactError(_errorFromEnvelope(envelope), token);
     }
     return result;
   }
+
+  /// Replaces [secret] with a redaction marker in [text]; empty/absent
+  /// tokens leave the text untouched.
+  static String _redact(String text, String? secret) {
+    if (secret == null || secret.isEmpty) return text;
+    return text.replaceAll(secret, '[redacted:session-token]');
+  }
+
+  /// Redacts token bytes out of the attacker-controlled string fields a
+  /// typed error carries (conflict revisions, not-found ids, invalid
+  /// response messages, transient messages) — E6.
+  static DriveProviderError _redactError(DriveProviderError error, String? token) =>
+      switch (error) {
+        DriveConflictError e => DriveConflictError(
+          _redact(e.currentRevision, token),
+          _redact(e.message, token),
+        ),
+        DriveNotFoundError e => DriveNotFoundError(
+          _redact(e.id, token),
+          _redact(e.message, token),
+        ),
+        DriveInvalidResponseError e => DriveInvalidResponseError(
+          _redact(e.message, token),
+        ),
+        DriveTransientError e => DriveTransientError(
+          e.statusCode,
+          _redact(e.message, token),
+        ),
+        _ => error, // quota (ints), graceReadonly, staleCursor, unauthenticated
+      };
 
   DriveProviderError _errorFromEnvelope(Map<Object?, Object?> envelope) {
     final error = _errorFromKnownCode(envelope);
