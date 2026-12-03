@@ -580,6 +580,28 @@ void main() {
         expect(report.diagnostic, isNotNull);
       });
 
+      test(
+        'a malformed base URL names the branch instead of throwing',
+        () async {
+          // gh-2597 review: `http://host:port/v1` (invalid port) must not
+          // escape `Uri.parse` out of the dispatch — pre-change the
+          // FormatException flew out of `fetchModelsForEndpointReport`
+          // and the app controller silently blanked the list.
+          final client = http_testing.MockClient(
+            (request) async => http.Response('{"data":[{"id":"a"}]}', 200),
+          );
+          final report = await fetchModelsForEndpointReport(
+            'http://host:port/v1',
+            apiKey: '[REDACTED:Sensitive-Value]',
+            client: client,
+          );
+          expect(report.isEmpty, isTrue);
+          expect(report.diagnostic, isNotNull);
+          expect(report.reasonText, contains('unparseable base URL'));
+          expect(report.reasonText, contains('http://host:port/v1'));
+        },
+      );
+
       test('an empty 200 list names the honest-empty branch', () async {
         final report = await openaiReport(
           http_testing.MockClient(

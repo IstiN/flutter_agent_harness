@@ -348,8 +348,16 @@ void setModelsDispatchClientForTesting(http.Client? client) {
 /// Whether [credential] is JWT-shaped (`header.payload.signature`, three
 /// non-empty dot segments) — the CodeMie auth-method marker E5 names the
 /// remediation from: a JWT-shaped credential rides the JWT flow, a cookie
-/// string the SO flow. Cookies can contain dots in values, but the exact
-/// three-segment shape with non-empty segments is the JWT contract.
+/// string the SO flow. Cookies can contain dots in values, so this is a
+/// BEST-EFFORT shape heuristic, not the entry's auth-method marker: a
+/// cookie value that happens to carry exactly two dots with non-empty
+/// segments around them is classified JWT-shaped and gets the
+/// "re-run the JWT flow" hint even though the entry is an SSO cookie
+/// entry. The marker itself is not carried to the dispatch (the CLI's
+/// `codemie_provider_commands.dart` records it); threading it through
+/// `fetchModelsForEndpoint(Report)` and falling back to this shape only
+/// when unknown is the follow-up refinement. The 401/403 status — which
+/// actually gates the remediation — is independent of this guess.
 bool _looksLikeJwtCredential(String credential) {
   final segments = credential.split('.');
   return segments.length == 3 &&
@@ -1236,9 +1244,11 @@ final class _OpenAiCompatibleDialect extends ModelListDialect {
   /// The named failure branches (gh-2597): 401/403 → `auth` with the
   /// key-check hint, any other non-2xx → `http(<status>)`, an
   /// unparseable 200 names the branch instead of leaking a
-  /// FormatException, an honest empty 200 names itself, timeout and
-  /// transport name themselves. The [fetch] contract is unchanged: every
-  /// failed branch still answers an empty info.
+  /// FormatException, an unparseable base URL names its own branch (the
+  /// gh-2597 review gap — the parse guards itself), an honest empty 200
+  /// names itself, timeout and transport name themselves. The [fetch]
+  /// contract is unchanged: every failed branch still answers an empty
+  /// info.
   @override
   Future<ModelsFetchReport> fetchReport(
     String baseUrl,
@@ -1247,11 +1257,27 @@ final class _OpenAiCompatibleDialect extends ModelListDialect {
     void Function()? onBundledFallback,
     String? project,
   }) async {
+    final base = baseUrl.replaceAll(RegExp(r'/+$'), '');
+    // gh-2597 review: the parse guards itself — a malformed base URL
+    // (`http://host:port/v1`) answered empty with a named branch, never
+    // an escaping FormatException (the manual-entry fallback and the
+    // app controller depend on the answer-empty contract). Parsed
+    // before the client is allocated so no owned client leaks.
+    final Uri uri;
+    try {
+      uri = Uri.parse('$base/models');
+    } on FormatException catch (error) {
+      return ModelsFetchReport(
+        info: _emptyInfo(),
+        diagnostic: ModelsFetchDiagnostic(
+          stage: ModelsFetchDiagnostic.stageModels,
+          message: 'unparseable base URL "$base": $error',
+        ),
+      );
+    }
     final httpClient = client ?? http.Client();
     final ownsClient = client == null;
-    final base = baseUrl.replaceAll(RegExp(r'/+$'), '');
     try {
-      final uri = Uri.parse('$base/models');
       final http.Response response;
       try {
         response = await httpClient
