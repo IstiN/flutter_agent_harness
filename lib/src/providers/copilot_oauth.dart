@@ -36,10 +36,18 @@ const copilotBusinessBaseUrl = 'https://api.business.githubcopilot.com';
 const copilotEnterpriseBaseUrl = 'https://api.enterprise.githubcopilot.com';
 
 /// Whether [baseUrl] points at a Copilot API endpoint (any account type).
-/// The one detection shared by model listing and by surface code that must
-/// recognize a connected Copilot entry (e.g. key cleanup on delete).
-bool isCopilotBaseUrl(String baseUrl) =>
-    Uri.tryParse(baseUrl)?.host.endsWith('githubcopilot.com') == true;
+/// The one detection shared by model listing, by surface code that must
+/// recognize a connected Copilot entry (e.g. key cleanup on delete), and
+/// by the gh-2602 chain-kind rule — which now gates CONFIG WRITES, so the
+/// match carries a dot boundary: a host merely ENDING in
+/// `githubcopilot.com` (`notgithubcopilot.com`, a typo-squat, a corporate
+/// proxy domain) is not a Copilot endpoint, and a write keyed on it would
+/// flip a working plain-OpenAI setup onto the token-exchange adapter.
+bool isCopilotBaseUrl(String baseUrl) {
+  final host = Uri.tryParse(baseUrl)?.host;
+  if (host == null) return false;
+  return host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com');
+}
 
 /// The secure-store/env key-slot prefix minted for connected Copilot
 /// accounts (`FA_KEY_COPILOT_<NAME>` — minted by

@@ -116,6 +116,55 @@ void main() {
     expect(chain.single.apiKeyName, copilotKeyName);
   });
 
+  test('a host merely ENDING in githubcopilot.com is NOT a Copilot '
+      'credential — the write stays byte-identical (no dot boundary, no '
+      'flip)', () async {
+    final fake = FakeStreamFunction([textTurn('ok')]);
+    const typoUrl = 'https://notgithubcopilot.com/v1';
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(roles: const {}),
+      secrets: const {'OPENAI_API_KEY': 'sk-o'},
+    );
+    // A self-hosted gateway whose host merely ends with the Copilot
+    // suffix: not a Copilot credential — the pick must keep the generic
+    // provider byte-identically.
+    final registry = CustomProviderRegistry([
+      CustomProviderEntry(
+        name: 'typo-gateway',
+        apiType: 'openai',
+        baseUrl: typoUrl,
+        modelId: 'gpt-x',
+        keyName: 'FA_KEY_NOTGITHUBCOPILOT_COM',
+      ),
+    ]);
+    final cli = cliFor(
+      fake.call,
+      modelRolesResolver: resolver,
+      customProviders: registry,
+      providerKind: 'openai-completions',
+    );
+    final run = cli.run();
+
+    final flow = cli.startAgentModelFlow();
+    await io.out.waitUntilContains('1) Quick model (smol)');
+    io.sendLine('1'); // the smol role
+    await io.out.waitUntilContains('1) Pick a model');
+    io.sendLine('1'); // set
+    await io.out.waitUntilContains('1) typo-gateway');
+    io.sendLine('1'); // the saved entry
+    await io.out.waitUntilContains("model id (empty keeps 'gpt-x')");
+    io.sendLine(''); // keep the entry's model id
+    await io.out.waitUntilContains('role smol →');
+    await flow;
+    io.sendLine('/exit');
+    await run;
+
+    final chain = resolver.config.roles['smol']!;
+    expect(chain.single.provider, 'openai', reason: 'no flip, no write');
+    expect(chain.single.baseUrl, typoUrl);
+    expect(resolver.copilotChainWarning, isNull);
+  });
+
   test('E2: a generic-openai saved entry on a Copilot credential writes '
       'provider copilot', () async {
     final fake = FakeStreamFunction([textTurn('ok')]);

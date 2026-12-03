@@ -189,4 +189,93 @@ void main() {
     chain[0].streamForKey('sk-o')(chain[0].model, const Context(messages: []));
     expect(recorded.kinds, ['openai-completions']);
   });
+
+  test('registry leg: a ref naming an entry with apiType openai on a '
+      'Copilot entry baseUrl fires the warning (the serving self-heal is '
+      'not silent anymore)', () {
+    final recorded = kindRecorder();
+    final entry = CustomProviderEntry(
+      name: 'gateway-entry',
+      apiType: 'openai',
+      baseUrl: 'https://api.enterprise.githubcopilot.com',
+      modelId: 'gemini-4-carbon',
+      keyName: entryKeyName,
+    );
+    final resolver = resolverFor(
+      {
+        'default': const [
+          // The ref itself carries NO Copilot markers — the ENTRY's
+          // baseUrl/keyName are the credential (the same legs
+          // `_throughCustomEntry` folds in at serving time).
+          ModelRef(provider: 'gateway-entry', modelId: 'gemini-4-carbon'),
+        ],
+      },
+      recorded,
+      customProviders: [entry],
+    );
+
+    expect(resolver.copilotChainWarning, isNotNull);
+    expect(resolver.copilotChainWarning, contains('role default'));
+    // Serving heals exactly as before — the warning rides alongside it.
+    expect(resolver.chainFor('default')!.single.model.provider, 'copilot');
+  });
+
+  test('a host merely ENDING in githubcopilot.com is not a Copilot '
+      'credential — no warning, serving stays generic', () {
+    final recorded = kindRecorder();
+    final resolver = resolverFor({
+      'default': const [
+        ModelRef(
+          provider: 'openai',
+          modelId: 'gpt-x',
+          baseUrl: 'https://notgithubcopilot.com/v1',
+        ),
+        ModelRef(
+          provider: 'openai',
+          modelId: 'gpt-y',
+          baseUrl: 'https://fakegithubcopilot.com',
+        ),
+      ],
+    }, recorded);
+
+    expect(resolver.copilotChainWarning, isNull);
+    final chain = resolver.chainFor('default')!;
+    expect(chain[0].model.provider, 'openai');
+    expect(chain[1].model.provider, 'openai');
+    chain[0].streamForKey('sk-o')(chain[0].model, const Context(messages: []));
+    expect(recorded.kinds, ['openai-completions']);
+  });
+
+  test('E4 variant: roles riding DIFFERENT providers name every distinct '
+      'provider in the one aggregated line', () {
+    final resolver = resolverFor({
+      'default': const [
+        ModelRef(
+          provider: 'openai',
+          modelId: 'gemini-4-carbon',
+          baseUrl: 'https://api.enterprise.githubcopilot.com',
+          apiKeyName: entryKeyName,
+        ),
+      ],
+      'smol': const [
+        ModelRef(
+          provider: 'azure',
+          modelId: 'gemini-flash',
+          baseUrl: 'https://api.enterprise.githubcopilot.com',
+          apiKeyName: entryKeyName,
+        ),
+      ],
+    }, kindRecorder());
+
+    final warning = resolver.copilotChainWarning!;
+    expect(warning.split('\n'), hasLength(1));
+    expect(warning, contains('default, smol'));
+    expect(
+      warning,
+      contains('provider openai, azure'),
+      reason:
+          'azure is not reported as openai — every distinct provider '
+          'is named',
+    );
+  });
 }

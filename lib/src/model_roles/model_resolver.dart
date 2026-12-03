@@ -112,52 +112,84 @@ final class ModelRolesResolver {
     List<CustomProviderEntry> customProviders,
   ) {
     final roles = <String>[];
-    var provider = '';
+    final providers = <String>{};
     for (final MapEntry(key: role, value: refs) in config.roles.entries) {
       final mismatched = refs
           .where((ref) => _isCopilotKindMismatch(ref, customProviders))
           .toList();
       if (mismatched.isEmpty) continue;
       roles.add(role);
-      provider = mismatched.first.provider;
+      // E4 variant: roles riding DIFFERENT providers name every distinct
+      // provider — `mismatched.first.provider` alone misattributed the
+      // line when `default` rode openai and `smol` rode azure.
+      providers.add(mismatched.first.provider);
     }
     if (roles.isEmpty) return null;
     return 'role ${roles.join(', ')}: Copilot credential with provider '
-        '$provider — cannot authenticate; /model to re-pin as copilot '
-        '(served as copilot)';
+        '${providers.join(', ')} — cannot authenticate; /model to re-pin '
+        'as copilot (served as copilot)';
   }
 
   /// Whether [ref] pairs a Copilot credential/host with a non-copilot
   /// kind: the kind a chain entry SERVES through (catalog leg, then the
   /// `customProviders:` registry leg — the same resolution
   /// [`ModelRolesResolver._buildEntry`] applies) is not `copilot`, while
-  /// the ref's baseUrl host or key slot names a Copilot credential.
-  /// Unknown providers count as mismatched too: the self-heal makes the
-  /// entry servable instead of leaving it to the gh-760 skip.
+  /// the credential markers the serving half judges name a Copilot
+  /// credential. Unknown providers count as mismatched too: the self-heal
+  /// makes the entry servable instead of leaving it to the gh-760 skip.
   static bool _isCopilotKindMismatch(
     ModelRef ref,
     List<CustomProviderEntry> customProviders,
   ) {
+    final (baseUrl, keyName) = _credentialMarkers(ref, customProviders);
     final copilotCredential =
-        (ref.baseUrl != null && isCopilotBaseUrl(ref.baseUrl!)) ||
-        isCopilotEntryKeyName(ref.apiKeyName);
+        (baseUrl != null && isCopilotBaseUrl(baseUrl)) ||
+        isCopilotEntryKeyName(keyName);
     if (!copilotCredential) return false;
     return _effectiveChainKind(ref.provider, customProviders) != 'copilot';
   }
 
+  /// The credential markers the serving half judges for [ref]: the raw
+  /// ref's baseUrl/keyName — and, when the catalog misses [ref.provider]
+  /// (the registry leg: `_buildEntry` resolves the named entry's apiType
+  /// and folds the entry's `baseUrl`/`keyName` in via `_throughCustomEntry`),
+  /// the ENTRY's markers fill the ref's blanks. Same rule, both halves:
+  /// without the fold a `provider: my-entry` ref served the entry's
+  /// Copilot credential (self-healed, silently) while the boot scan saw a
+  /// marker-less ref and never warned.
+  static (String?, String?) _credentialMarkers(
+    ModelRef ref,
+    List<CustomProviderEntry> customProviders,
+  ) {
+    if (resolveCliProviderSpec(ref.provider, honorBuildFilter: true) != null) {
+      return (ref.baseUrl, ref.apiKeyName);
+    }
+    final lower = ref.provider.trim().toLowerCase();
+    for (final entry in customProviders) {
+      if (entry.name.toLowerCase() == lower) {
+        return (ref.baseUrl ?? entry.baseUrl, ref.apiKeyName ?? entry.keyName);
+      }
+    }
+    return (ref.baseUrl, ref.apiKeyName);
+  }
+
   /// The adapter kind [provider] resolves to (catalog name/kind first,
   /// then a `customProviders:` registry entry's apiType — the same legs
-  /// `_buildEntry` walks), or null when nothing resolves.
+  /// `_buildEntry` walks, with the same build filter the serving side
+  /// applies), or null when nothing resolves.
   static String? _effectiveChainKind(
     String provider,
     List<CustomProviderEntry> customProviders,
   ) {
-    final spec = resolveCliProviderSpec(provider);
+    final spec = resolveCliProviderSpec(provider, honorBuildFilter: true);
     if (spec != null) return spec.kind;
     final lower = provider.trim().toLowerCase();
     for (final entry in customProviders) {
       if (entry.name.toLowerCase() == lower) {
-        return resolveCliProviderSpec(entry.apiType)?.kind;
+        return resolveCliProviderSpec(
+          entry.apiType,
+          honorBuildFilter: true,
+        )?.kind;
       }
     }
     return null;
