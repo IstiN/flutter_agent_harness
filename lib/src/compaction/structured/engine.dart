@@ -63,11 +63,7 @@ part 'engine_hand_over.dart';
 typedef IntSetIntTriple = (int, Set<String>, int);
 typedef SetIntBoolTriple = (Set<String>, int, bool);
 typedef KilledDecided = ({bool killed, bool decided});
-typedef AnswerFailureShape = ({
-  String? answer,
-  Object? failure,
-  JudgeAttemptShape shape,
-});
+typedef Attempt = ({String? answer, Object? failure, JudgeAttemptShape shape});
 typedef BudgetSpentCancelledErrorSummarizerCalls = ({
   bool budgetSpent,
   bool cancelled,
@@ -75,10 +71,7 @@ typedef BudgetSpentCancelledErrorSummarizerCalls = ({
   String? text,
   int summarizerCalls,
 });
-typedef SummarizedCountVisibleMessages = ({
-  int summarizedCount,
-  int visibleMessages,
-});
+typedef SummarizedVisible = ({int summarizedCount, int visibleMessages});
 typedef TextSummarizerCalls = ({String? text, int summarizerCalls});
 
 /// Progress surface for the structured engine.
@@ -891,7 +884,7 @@ final class StructuredCompactor {
   /// and every later call failed in ~75 ms). The attempt's measured
   /// shape — input entries, estimated tokens, elapsed — rides every
   /// failure receipt.
-  Future<AnswerFailureShape> _callJudge(_LedgerView view) async {
+  Future<Attempt> _callJudge(_LedgerView view) async {
     final ledgerText = view.ledger.render();
     final perCall = CancelTokenSource();
     // gh-2096: forward the run-wide token's cancel (a user abort, a
@@ -1578,7 +1571,7 @@ final class StructuredCompactor {
   /// Covered MessageRecord count and the covered-and-visible message
   /// count the receipt's real `judgeCalls` decision reads (gh-2044 review
   /// thread 4).
-  SummarizedCountVisibleMessages _escalationCounts(_CkptRange range) {
+  SummarizedVisible _escalationCounts(_CkptRange range) {
     var summarizedCount = 0;
     for (final id in range.coveredRecordIds) {
       final seq = range.seqs.seqOf(id);
