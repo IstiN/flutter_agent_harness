@@ -14,11 +14,11 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_drive.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_presentation.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
-
 
 /// Shell-owned sidebar panels kept separate from navigation and chrome.
 extension WideLayoutShellPanels on WideLayoutShellState {
@@ -133,6 +133,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
     final titles = <WideShellSection, String>{
       WideShellSection.activity: context.l10n.wideNavActivity,
       WideShellSection.apps: context.l10n.appsGridTitle,
+      WideShellSection.drive: context.l10n.drivePanelTitle,
     };
     // Apps has NO sidebar search (owner call: the launcher's header-reveal
     // search is the single apps search surface; a second field here was
@@ -149,6 +150,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
     final bodyBuilders = <WideShellSection, Widget Function(double)>{
       WideShellSection.activity: _buildActivitySidebarBody,
       WideShellSection.apps: _buildAppsSidebarBody,
+      WideShellSection.drive: buildDriveSidebarBody,
     };
     return ChatListPanel(
       controller: chatController,
@@ -219,9 +221,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
       builder: (context, _) => AppsDirectoryPanel(
         controller: appLauncherController,
         appsStore: appsStore,
-        runningApps: [
-          for (final presentation in runningApps) presentation.app,
-        ],
+        runningApps: [for (final presentation in runningApps) presentation.app],
         activeAppId: appPresentation?.app.id,
         env: widget.manager.env,
         showSearch: false,
@@ -275,8 +275,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
         networkManager: widget.networkSessions,
         iconResolver: folderIcons,
         localOnly: section == WideShellSection.local,
-        networkOnly:
-            section == WideShellSection.chats && networksSurfaceOpen,
+        networkOnly: section == WideShellSection.chats && networksSurfaceOpen,
         localSessionIds: localSessionIds,
         onOpen: openCollapsedChatEntry,
       ),
@@ -290,8 +289,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
       controller: chatController,
       compact: compact,
       selectedFolderId: localFolderId,
-      onSelectFolder: (folderId) =>
-          updateShell(() => localFolderId = folderId),
+      onSelectFolder: (folderId) => updateShell(() => localFolderId = folderId),
       selectedSessionId: selectedSessionId,
       onOpenSession: (entry) => unawaited(openLocalEntry(entry)),
       onNew: FaDuoControlRail.isActive(context)

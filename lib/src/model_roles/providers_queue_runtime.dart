@@ -197,6 +197,7 @@ List<ChainEntry> buildProviderQueueChain(
   Future<String> Function(String refreshToken)? mintChatGptCredentials,
   List<String>? skipped,
   List<String>? warnings,
+  List<ProviderQueueEntry>? servingEntries,
 }) {
   final skipped_ = skipped ?? <String>[];
   final factory = streamFactory ?? providerStreamFunction;
@@ -248,6 +249,11 @@ List<ChainEntry> buildProviderQueueChain(
       continue;
     }
     final spec = catalogProvider(binding.catalogRecord)!;
+    // gh-2582: the chain↔entry alignment for the ACTIVE-entry lookup —
+    // the state cursor indexes the chain (skipped entries are not in
+    // it), so hosts reading the active entry's tuning must read through
+    // this aligned list, never `entries[cursor]`.
+    servingEntries?.add(entry);
     final model = buildCatalogModel(
       spec.name,
       entry.model,
@@ -410,6 +416,7 @@ final class ProviderQueueRuntime {
   ProviderQueueRuntime._(
     this.resolution,
     this.entries,
+    this.servingEntries,
     this.state,
     this.streamFunction,
     this._noticeListeners,
@@ -443,6 +450,7 @@ final class ProviderQueueRuntime {
     // entry made survivable) ride the same channel — a boot that lost its
     // head entry to a missing key never rides silently (AC2).
     final skippedEntries = <String>[];
+    final servingEntries = <ProviderQueueEntry>[];
     final chain = buildProviderQueueChain(
       entries,
       secrets: secrets,
@@ -450,6 +458,7 @@ final class ProviderQueueRuntime {
       mintChatGptCredentials: mintChatGptCredentials,
       skipped: skippedEntries,
       warnings: bindingWarnings,
+      servingEntries: servingEntries,
     );
     // gh-1617 review r2: the boot-time [onNotice] is often absent — the
     // host wires the agent AFTER the runtime is built. Every notice is
@@ -481,6 +490,7 @@ final class ProviderQueueRuntime {
     return ProviderQueueRuntime._(
       resolution,
       entries,
+      servingEntries,
       state,
       streamFunction,
       noticeListeners,
@@ -492,6 +502,20 @@ final class ProviderQueueRuntime {
 
   /// The resolved (refs materialized) queue entries.
   final List<ProviderQueueEntry> entries;
+
+  /// The entries that made it into the chain, in chain order (gh-2582):
+  /// keyless skips leave [entries] while the chain advances without
+  /// them, so the state cursor must index THIS list.
+  final List<ProviderQueueEntry> servingEntries;
+
+  /// The entry serving requests right now (the sticky cursor's entry,
+  /// gh-2582) — the per-entry `compaction` block rides from here. Null
+  /// only for an empty queue (never a built runtime).
+  ProviderQueueEntry? get activeEntry {
+    final index = state.currentIndex;
+    if (index < 0 || index >= servingEntries.length) return null;
+    return servingEntries[index];
+  }
 
   /// The sticky cursor + per-entry health (never persisted).
   final ProviderQueueState state;
@@ -509,6 +533,28 @@ final class ProviderQueueRuntime {
   /// handler, in attach order.
   void addNoticeListener(void Function(FallbackNotice notice) handler) =>
       _noticeListeners.add(handler);
+
+  /// The queue entry serving [modelId] right now, or `null` when no
+  /// entry names it (an off-queue `/model` switch). The sticky cursor's
+  /// entry answers first — two entries may name the same model id with
+  /// different explicit limits, and the cursor says which one is live —
+  /// then the first entry naming the id (the cursor can lag its
+  /// `recordCurrentIndex` mirror momentarily during a failover).
+  /// gh-2584: the limit-pin guard reads the active entry's explicit
+  /// `contextWindow`/`maxTokens` through this.
+  ProviderQueueEntry? entryForModelId(String modelId) {
+    if (entries.isEmpty) return null;
+    final index = state.currentIndex;
+    if (index >= 0 &&
+        index < entries.length &&
+        entries[index].model == modelId) {
+      return entries[index];
+    }
+    for (final entry in entries) {
+      if (entry.model == modelId) return entry;
+    }
+    return null;
+  }
 }
 
 /// The queue editor's per-entry health rows — pure so tests pin the byte

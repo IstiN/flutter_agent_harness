@@ -91,6 +91,9 @@ const _nonSettingsCommands = <String, String>{
       'old session stays, no config.yaml setting',
   '/restart': 'aborts a run and re-runs its steering, nothing persisted',
   '/compact': 'manual compaction (no persisted setting)',
+  '/compaction':
+      'read-only compaction-tuning provenance (gh-2582) — prints the '
+      'effective knobs + winning layer, changes nothing',
   '/trajectory': 'read-only ledger views',
   '/sessions': 'read-only session listing',
   '/import':
