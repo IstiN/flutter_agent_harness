@@ -77,7 +77,10 @@ AgentService _service(ExecutionEnv env) => AgentService(
 /// row and returns (shell state, boot env, product config) so a test can
 /// drive the boot extension runtime against the same scope.
 Future<(WideLayoutShellState, MemoryExecutionEnv, FaProductConfig)>
-pumpDriveShell(WidgetTester tester, {String extensionId = 'example-drive'}) async {
+pumpDriveShell(
+  WidgetTester tester, {
+  String extensionId = 'example-drive',
+}) async {
   debugFaGlassAlwaysFake = true;
   addTearDown(() => debugFaGlassAlwaysFake = false);
   tester.view.devicePixelRatio = 1;
@@ -208,15 +211,18 @@ void main() {
       // The boot load completes now: the staged extension registers its
       // drive through the app bridge and the runtime reports the load.
       final runtime = FakeJsrRuntime('fake');
-      runtime.onGlobal('__extCommit', (_) async => <String, Object?>{
-        'drives': [
-          {
-            'id': 'ain-drive',
-            'capabilities': {'changes': true},
-            'methods': {'list': 11, 'quota': 12, 'changes': 14},
-          },
-        ],
-      });
+      runtime.onGlobal(
+        '__extCommit',
+        (_) async => <String, Object?>{
+          'drives': [
+            {
+              'id': 'ain-drive',
+              'capabilities': {'changes': true},
+              'methods': {'list': 11, 'quota': 12, 'changes': 14},
+            },
+          ],
+        },
+      );
       runtime.onGlobal('__extInvoke', (args) async => {'items': <Object?>[]});
       final report = await kProductExtensions.load(
         env: env,
