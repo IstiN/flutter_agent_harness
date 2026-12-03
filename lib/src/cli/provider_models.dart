@@ -19,6 +19,7 @@ import '../model_roles/model_roles.dart';
 import '../model_roles/vision_models.dart';
 import '../providers/codemie_sso.dart';
 import '../providers/dial.dart';
+import '../providers/copilot_oauth.dart' show copilotChainProviderKind;
 import '../providers/models_for_endpoint.dart';
 import '../secrets/secure_key_store.dart';
 
@@ -1508,18 +1509,27 @@ extension AgentCliModelPickers on AgentCli {
     }
     final rolesResolver = config.modelRolesResolver;
     if (rolesResolver != null) {
+      final pinnedKeyName =
+          rolesKeyNameFor(spec.name, def.baseUrl) ??
+          scopedKeyNameForNonDefault(spec.name, def.baseUrl);
       rolesResolver.setDefaultChain([
         ModelRef(
-          provider: spec.name,
+          // gh-2602: a `models:` definition riding a generic
+          // OpenAI-compatible provider onto a Copilot host/key slot is
+          // written with the credential's kind — never a chain entry the
+          // plain-OpenAI adapter cannot authenticate.
+          provider: copilotChainProviderKind(
+            spec.name,
+            baseUrl: def.baseUrl,
+            apiKeyName: pinnedKeyName,
+          ),
           modelId: def.model,
           baseUrl: def.baseUrl,
           contextWindow: def.contextWindow,
           maxTokens: def.maxTokens,
           input: def.input,
           // Keep the endpoint's scoped key on the pin (see switchProvider).
-          apiKeyName:
-              rolesKeyNameFor(spec.name, def.baseUrl) ??
-              scopedKeyNameForNonDefault(spec.name, def.baseUrl),
+          apiKeyName: pinnedKeyName,
           authHeader: def.authHeader,
         ),
       ]);
@@ -1684,7 +1694,16 @@ extension AgentCliModelPickers on AgentCli {
       }
       rolesResolver.setDefaultChain([
         ModelRef(
-          provider: current.provider,
+          // gh-2602: the re-pin carries the CREDENTIAL's kind, not the
+          // possibly-mismatched serving identity it inherited — a chain
+          // booted on `provider: openai` + a Copilot host heals its
+          // persisted shape on the next /model switch instead of
+          // re-persisting the 401-bound combination.
+          provider: copilotChainProviderKind(
+            current.provider,
+            baseUrl: current.baseUrl,
+            apiKeyName: pinnedKeyName,
+          ),
           modelId: modelId,
           baseUrl: current.baseUrl,
           contextWindow: window,

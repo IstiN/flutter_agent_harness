@@ -30,11 +30,18 @@ import 'fallback_stream.dart';
 import 'key_rotation.dart';
 import 'roles_config.dart';
 import 'provider_catalog.dart';
+import '../providers/copilot_oauth.dart'
+    show isCopilotBaseUrl, isCopilotEntryKeyName;
 import '../providers/silent_stream_policy.dart';
 import '../providers/transient_retry_stream.dart' show transientRetryNotice;
 
 typedef ModelRefProviderSpecPair = (ModelRef, ProviderSpec);
 typedef ResolverLeg = ({Model model, StreamFunction stream});
+
+/// gh-2602 rework: the `(baseUrl, apiKeyName)` credential-marker pair the
+/// boot scan and the serving half both judge — named so signatures never
+/// carry the inline record shape (guards: inline_record_types).
+typedef _CredentialMarkers = (String?, String?);
 
 /// gh-760 (review): the role's chain has NO usable entry. The boot
 /// boundary degrades THIS shape to the legacy single-model path with a
@@ -83,7 +90,131 @@ final class ModelRolesResolver {
     StreamFunction Function(String kind, String apiKey)? streamFactory,
   }) : _secrets = Map.unmodifiable(secrets),
        _now = now ?? DateTime.now,
-       _streamFactory = streamFactory ?? providerStreamFunction;
+       _streamFactory = streamFactory ?? providerStreamFunction,
+       copilotChainWarning = copilotChainWarningFor(config, customProviders);
+
+  /// The gh-2602 boot sanity warning, or null when no configured chain
+  /// pairs a Copilot credential with a non-copilot kind.
+  ///
+  /// A chain entry carrying a `*.githubcopilot.com` baseUrl (or a
+  /// `FA_KEY_COPILOT_*` key slot) under a non-copilot `provider:` cannot
+  /// authenticate — the `ghu_` OAuth token would ride the plain-OpenAI
+  /// adapter as a static Bearer, with no `copilot_internal/v2/token`
+  /// exchange and no `proxy-ep` host derivation, and the first request
+  /// 401s blaming a VALID key. Computed ONCE at construction over the
+  /// static config (no key resolution): every affected role is listed in
+  /// ONE line (E4), emitted once per boot (E5) — the chain itself is
+  /// self-healed to copilot at [chainFor] time by [`_copilotKindSpec`],
+  /// so the session serves instead of failing; the stored config is never
+  /// rewritten (no silent config writes).
+  final String? copilotChainWarning;
+
+  /// The boot sanity scan behind [copilotChainWarning]: the roles (in
+  /// config order) whose chain carries at least one Copilot credential
+  /// under a non-copilot kind, aggregated into exactly one line.
+  static String? copilotChainWarningFor(
+    ModelRolesConfig config,
+    List<CustomProviderEntry> customProviders,
+  ) {
+    final roles = <String>[];
+    final providers = <String>{};
+    for (final MapEntry(key: role, value: refs) in config.roles.entries) {
+      final mismatched = refs
+          .where((ref) => _isCopilotKindMismatch(ref, customProviders))
+          .toList();
+      if (mismatched.isEmpty) continue;
+      roles.add(role);
+      // E4 variant: roles riding DIFFERENT providers name every distinct
+      // provider — `mismatched.first.provider` alone misattributed the
+      // line when `default` rode openai and `smol` rode azure.
+      providers.add(mismatched.first.provider);
+    }
+    if (roles.isEmpty) return null;
+    return 'role ${roles.join(', ')}: Copilot credential with provider '
+        '${providers.join(', ')} — cannot authenticate; /model to re-pin '
+        'as copilot (served as copilot)';
+  }
+
+  /// Whether [ref] pairs a Copilot credential/host with a non-copilot
+  /// kind: the kind a chain entry SERVES through (catalog leg, then the
+  /// `customProviders:` registry leg — the same resolution
+  /// [`ModelRolesResolver._buildEntry`] applies) is not `copilot`, while
+  /// the credential markers the serving half judges name a Copilot
+  /// credential. Unknown providers count as mismatched too: the self-heal
+  /// makes the entry servable instead of leaving it to the gh-760 skip.
+  static bool _isCopilotKindMismatch(
+    ModelRef ref,
+    List<CustomProviderEntry> customProviders,
+  ) {
+    final (baseUrl, keyName) = _credentialMarkers(ref, customProviders);
+    final copilotCredential =
+        (baseUrl != null && isCopilotBaseUrl(baseUrl)) ||
+        isCopilotEntryKeyName(keyName);
+    if (!copilotCredential) return false;
+    return _effectiveChainKind(ref.provider, customProviders) != 'copilot';
+  }
+
+  /// The credential markers the serving half judges for [ref]: the raw
+  /// ref's baseUrl/keyName — and, when the catalog misses [ref.provider]
+  /// (the registry leg: `_buildEntry` resolves the named entry's apiType
+  /// and folds the entry's `baseUrl`/`keyName` in via `_throughCustomEntry`),
+  /// the ENTRY's markers fill the ref's blanks. Same rule, both halves:
+  /// without the fold a `provider: my-entry` ref served the entry's
+  /// Copilot credential (self-healed, silently) while the boot scan saw a
+  /// marker-less ref and never warned.
+  static _CredentialMarkers _credentialMarkers(
+    ModelRef ref,
+    List<CustomProviderEntry> customProviders,
+  ) {
+    if (resolveCliProviderSpec(ref.provider, honorBuildFilter: true) != null) {
+      return (ref.baseUrl, ref.apiKeyName);
+    }
+    final lower = ref.provider.trim().toLowerCase();
+    for (final entry in customProviders) {
+      if (entry.name.toLowerCase() == lower) {
+        return (ref.baseUrl ?? entry.baseUrl, ref.apiKeyName ?? entry.keyName);
+      }
+    }
+    return (ref.baseUrl, ref.apiKeyName);
+  }
+
+  /// The adapter kind [provider] resolves to (catalog name/kind first,
+  /// then a `customProviders:` registry entry's apiType — the same legs
+  /// `_buildEntry` walks, with the same build filter the serving side
+  /// applies), or null when nothing resolves.
+  static String? _effectiveChainKind(
+    String provider,
+    List<CustomProviderEntry> customProviders,
+  ) {
+    final spec = resolveCliProviderSpec(provider, honorBuildFilter: true);
+    if (spec != null) return spec.kind;
+    final lower = provider.trim().toLowerCase();
+    for (final entry in customProviders) {
+      if (entry.name.toLowerCase() == lower) {
+        return resolveCliProviderSpec(
+          entry.apiType,
+          honorBuildFilter: true,
+        )?.kind;
+      }
+    }
+    return null;
+  }
+
+  /// The serving half of the rule: [spec] with the copilot spec swapped
+  /// in when the ref pairs a Copilot credential with a non-copilot kind
+  /// (self-heal, gh-2602). The ref's baseUrl/keyName/model fields ride
+  /// unchanged (I4) — only the adapter dialect moves, so the token
+  /// exchange and the `proxy-ep` host derivation run on the first
+  /// request instead of a doomed static-Bearer call.
+  static ProviderSpec _copilotKindSpec(
+    ModelRef ref,
+    ProviderSpec spec,
+    List<CustomProviderEntry> customProviders,
+  ) {
+    if (spec.kind == 'copilot') return spec;
+    if (!_isCopilotKindMismatch(ref, customProviders)) return spec;
+    return resolveCliProviderSpec('copilot') ?? spec;
+  }
 
   /// Builds a resolver from a [SecretsStore] (reads the bulk snapshot once).
   static Future<ModelRolesResolver> fromSecretsStore(
@@ -234,6 +365,12 @@ final class ModelRolesResolver {
       if (viaRegistry == null) return null;
       (ref, spec) = viaRegistry;
     }
+    // gh-2602: the serving half of the boot sanity rule — a chain entry
+    // pairing a Copilot credential/host with a non-copilot kind is served
+    // as copilot (the mismatch cannot authenticate; the boot warning
+    // named it). Runs BEFORE key discovery so the healed entry probes the
+    // copilot env names, not the written kind's.
+    spec = _copilotKindSpec(ref, spec, customProviders);
     // Non-null alias: the registry leg reassigns `spec` above and
     // `buildRouted` below captures it — flow analysis never promotes a
     // captured local that is assigned more than once, so the closure must
