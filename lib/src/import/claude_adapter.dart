@@ -17,6 +17,13 @@ import '../env/execution_env.dart';
 import 'foreign_session.dart';
 import 'harness_adapter.dart';
 
+typedef ClaudeRecordTreeShellLists = (
+  List<({int number, Map<String, dynamic> json})>,
+  List<TreeShell>,
+);
+typedef NumberJson = ({int number, Map<String, dynamic> json});
+typedef ToolResultPartitions = (List<Map<String, dynamic>>, List<dynamic>);
+
 /// Reads sessions from the claude store, read-only.
 final class ClaudeAdapter implements HarnessAdapter {
   @override
@@ -125,8 +132,7 @@ final class ClaudeAdapter implements HarnessAdapter {
   /// 1-based number and building the tree-shell list the branch walk
   /// consumes. Undecodable/oversized lines and sidechain entries are
   /// counted skipped on [counters].
-  Future<(List<({int number, Map<String, dynamic> json})>, List<TreeShell>)>
-  _classifyLines(
+  Future<ClaudeRecordTreeShellLists> _classifyLines(
     FileSystem fs,
     String path,
     ImportLimits limits,
@@ -158,7 +164,7 @@ final class ClaudeAdapter implements HarnessAdapter {
   /// Emits aux + on-path records in file order; off-branch forks and
   /// sidechain entries were already counted skipped upstream.
   List<ForeignRecord> _emitRecords(
-    List<({int number, Map<String, dynamic> json})> lines,
+    List<NumberJson> lines,
     Set<String> pathIds,
     _ParseCounters counters,
   ) {
@@ -236,9 +242,7 @@ final class ClaudeAdapter implements HarnessAdapter {
   /// partitioned OUT of the parent parse — parseForeignContent counts
   /// every tool_result it sees as a skip, and a block that survives as
   /// its own record is not a dropped one.
-  static (List<Map<String, dynamic>>, List<dynamic>) _partitionToolResults(
-    Object? rawContent,
-  ) {
+  static ToolResultPartitions _partitionToolResults(Object? rawContent) {
     final toolResults = <Map<String, dynamic>>[];
     final parentBlocks = <dynamic>[];
     if (rawContent is List) {

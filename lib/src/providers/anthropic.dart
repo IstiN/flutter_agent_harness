@@ -39,6 +39,9 @@ import '../types.dart';
 import 'provider_common.dart';
 import 'thinking.dart';
 
+typedef MessageLastIndex = ({Map<String, dynamic> message, int lastIndex});
+typedef AnthropicStopMapping = ({StopReason reason, String? errorMessage});
+
 const _fineGrainedToolStreamingBeta = 'fine-grained-tool-streaming-2025-05-14';
 const _interleavedThinkingBeta = 'interleaved-thinking-2025-05-14';
 
@@ -1178,7 +1181,7 @@ Map<String, dynamic>? _convertThinkingBlock(
 /// [startIndex] into a single user message of tool_result blocks (Anthropic
 /// requires this grouping). Returns it plus the index of the last consumed
 /// message so the caller can skip ahead.
-({Map<String, dynamic> message, int lastIndex}) _convertToolResultGroup(
+MessageLastIndex _convertToolResultGroup(
   List<Message> messages,
   int startIndex,
 ) {
@@ -1256,7 +1259,7 @@ List<Map<String, dynamic>> _convertTools(
   ];
 }
 
-({StopReason reason, String? errorMessage}) _mapStopReason(
+AnthropicStopMapping _mapStopReason(
   String reason,
   Map<String, dynamic>? stopDetails,
 ) {

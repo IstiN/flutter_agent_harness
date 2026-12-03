@@ -15,6 +15,8 @@ library;
 
 import 'dart:math' show max, min;
 
+typedef MaxTokensThinkingBudget = ({int maxTokens, int thinkingBudget});
+
 /// pi's `MIN_ANSWER_TOKENS`: a thinking budget may never squeeze the answer
 /// below this many tokens.
 const int minAnswerTokens = 1024;
@@ -86,7 +88,7 @@ int clampThinkingBudgetToAnswerRoom(int thinkingBudget, int ceiling) {
 /// ceiling, never on top of it. `baseMaxTokens == null` sends the model cap
 /// as-is (only the budget is computed); `level == null` budgets 0, making
 /// the pair the plain `max_tokens` identity.
-({int maxTokens, int thinkingBudget}) adjustMaxTokensForThinking({
+MaxTokensThinkingBudget adjustMaxTokensForThinking({
   int? baseMaxTokens,
   required int modelMaxTokens,
   String? level,

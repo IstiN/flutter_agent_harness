@@ -35,6 +35,9 @@ import 'package:yaml/yaml.dart';
 import '../../exceptions.dart';
 import '../../utils/path_text.dart' show normalizeLexicalPath;
 
+typedef ResolvedPathAccess = ({CubePathAccess access, String? resolved});
+typedef PathSegmentsHead = (List<String>, List<String>);
+
 /// One symlink-probe result for a path component:
 ///
 /// - `(isLink: false, target: null)` — a regular file or directory.
@@ -183,7 +186,7 @@ final class CubeFsPolicy {
   /// swapped between this check and the delegate's open. That window is a
   /// swap, not a standing symlink — closing it entirely needs the file
   /// tools to run inside the sandboxed worker.
-  ({CubePathAccess access, String? resolved}) accessForResolved(
+  ResolvedPathAccess accessForResolved(
     String path, {
     String? homeDir,
     CubeFsProbe? probe,
@@ -255,7 +258,7 @@ final class CubeFsPolicy {
   /// the roots, and firmware symlinks (`/tmp` → `/private/tmp`) live in
   /// them, not below — resolving them would split the verdict from the
   /// mounts' own spelling. `null` per [_resolve]'s unresolvable rules.
-  (List<String>, List<String>)? _splitHead(String raw, {String? homeDir}) {
+  PathSegmentsHead? _splitHead(String raw, {String? homeDir}) {
     final path = raw.trim();
     if (path.isEmpty) return null;
     final home = homeDir?.trim();
@@ -277,10 +280,7 @@ final class CubeFsPolicy {
   /// The absolute-path branch of [_splitHead]: find the longest configured
   /// root (workspace or mount) that lexically prefixes [path] — that prefix
   /// is the trusted head — and return it with the remaining components.
-  (List<String>, List<String>) _splitAbsoluteHead(
-    String path, {
-    String? homeDir,
-  }) {
+  PathSegmentsHead _splitAbsoluteHead(String path, {String? homeDir}) {
     var head = const <String>[];
     var bestLength = -1;
     final roots = [workspace, ...mounts.map((mount) => mount.path)];
