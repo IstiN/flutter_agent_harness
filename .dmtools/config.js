@@ -51,6 +51,10 @@ module.exports = {
           graceMinutes: 15,
           strikeThreshold: 2,
           evalWindowRuns: 10,
+          // Live-tick lesson (2026-12-02/03): on a low-volume repo the last
+          // N runs stretch back for days and a CLOSED PR's old leg got
+          // flagged (pr-1557 P5, closed 4 days prior). Bound the lookback.
+          maxRunAgeDays: 7,
           // OWNER DECISION (2026-12-01, polygon): effectively unbounded —
           // measure the REAL cost of full-window evidence probing. Still
           // guarded against pathology (perPage 100 bounds the run list).
