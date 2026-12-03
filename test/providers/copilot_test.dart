@@ -1759,6 +1759,29 @@ void main() {
         expect(warnings.single, contains('evil.example.com'));
         expect(warnings.single, contains('githubcopilot.com'));
       });
+      test('a lookalike host is treated as absent AND warns (AC7, dot '
+          'boundary)', () {
+        final warnings = <String>[];
+        copilotProviderCardNotice = warnings.add;
+        addTearDown(() => copilotProviderCardNotice = null);
+
+        const lookalikes = [
+          'https://evil-githubcopilot.com',
+          'https://notgithubcopilot.com/v1',
+          'https://fakegithubcopilot.com',
+        ];
+        for (final lookalike in lookalikes) {
+          expect(
+            copilotEndpointsApiFromPayload(payload(api: lookalike)),
+            isNull,
+            reason:
+                '$lookalike is not a *.githubcopilot.com host — never '
+                'route a credential there',
+          );
+        }
+        expect(warnings, hasLength(lookalikes.length));
+        expect(warnings.first, contains('evil-githubcopilot.com'));
+      });
 
       test(
         'fetchCopilotApiToken carries the parsed host on the token',
@@ -1844,6 +1867,28 @@ void main() {
         expect(route.accountHost, isNull);
       });
 
+      test('a lookalike entry host is NOT a Copilot tier host (dot '
+          'boundary)', () {
+        const lookalike = 'https://evil-githubcopilot.com/v1';
+        final route = routeCopilotHost(
+          endpointsApi: businessHost,
+          entryBaseUrl: lookalike,
+        );
+        expect(
+          route.targetBaseUrl,
+          lookalike,
+          reason:
+              'a lookalike registrable domain is the explicit user '
+              'target — never rerouted',
+        );
+        expect(
+          route.accountHost,
+          businessHost,
+          reason: 'the mismatch stays pinnable for the named terminal',
+        );
+        expect(route.note, isNull);
+      });
+
       test('the note and the mismatch never carry token material (E7)', () {
         final route = routeCopilotHost(
           endpointsApi: businessHost,
@@ -1910,6 +1955,59 @@ void main() {
           reason: 'the exchange named the account host (gh-2600)',
         );
       });
+
+      test(
+        '/models keeps a custom-proxy configuredBase (E5 × AC4 parity)',
+        () async {
+          http.BaseRequest? modelsRequest;
+          final client = http_testing.MockClient((request) async {
+            if (request.url.host == 'api.github.com') {
+              return http.Response(
+                exchangeJson(
+                  token: '[REDACTED:Sensitive-Value]',
+                  expiresAt: 1900000000,
+                  endpointsApi: businessHost,
+                ),
+                200,
+              );
+            }
+            modelsRequest = request;
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'id': 'gpt-4.1',
+                    'model_picker_enabled': true,
+                    'capabilities': {
+                      'limits': {
+                        'max_context_window_tokens': 1000000,
+                        'max_output_tokens': 32768,
+                      },
+                    },
+                  },
+                ],
+              }),
+              200,
+            );
+          });
+
+          const proxy = 'https://copilot-proxy.corp.example/v1';
+          await fetchModelsForEndpoint(
+            proxy,
+            apiKey: '[REDACTED:Sensitive-Value]',
+            provider: 'copilot',
+            client: client,
+          );
+
+          expect(
+            modelsRequest!.url,
+            Uri.parse('$proxy/models'),
+            reason:
+                'a custom proxy baseUrl is the explicit user target — the '
+                'account host must not bypass it (AC4), same as chat (E5)',
+          );
+        },
+      );
 
       test('the mismatch marker is detectable for the CLI suppression', () {
         expect(isCopilotHostMismatchMessage('something else'), isFalse);
@@ -2021,6 +2119,52 @@ void main() {
 
           expect(backend.chatRequests, hasLength(2));
           expect(cards, hasLength(1), reason: 'one note per token lifetime');
+        },
+      );
+
+      test(
+        'an unwired notice sink never burns the note gate for the token',
+        () async {
+          final backend = FakeCopilotBackend(endpointsApi: businessHost)
+            ..chatHandler = (_) async => sseResponse(chatSse() + _doneChunk);
+          final manager = CopilotTokenManager(
+            githubToken: 'gh-gate-unwired',
+            client: backend.client(),
+          );
+
+          // First routed request in a context WITHOUT the card wiring
+          // (SDK consumers, Flutter app): the gate must stay intact.
+          await streamCopilot(
+            entryAt(enterpriseHost),
+            simpleContext(),
+            CopilotOptions(
+              githubToken: 'gh-gate-unwired',
+              tokenManager: manager,
+            ),
+            backend.client(),
+          ).toList();
+
+          final cards = <String>[];
+          copilotProviderCardNotice = cards.add;
+          addTearDown(() => copilotProviderCardNotice = null);
+
+          // Same cached token, now wired: the correction note still prints.
+          await streamCopilot(
+            entryAt(enterpriseHost),
+            simpleContext(),
+            CopilotOptions(
+              githubToken: 'gh-gate-unwired',
+              tokenManager: manager,
+            ),
+            backend.client(),
+          ).toList();
+
+          expect(backend.chatRequests, hasLength(2));
+          expect(
+            cards,
+            hasLength(1),
+            reason: 'the unwired request consumed no gate',
+          );
         },
       );
 

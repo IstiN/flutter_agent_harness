@@ -699,14 +699,25 @@ final class _CopilotDialect extends ModelListDialect {
         ),
       );
     }
-    // gh-2600 host routing (same priority as the chat path): the
-    // exchange's endpoints.api is the source of truth for the account
-    // host; the token's proxy-ep derivation follows; the configured tier
-    // host is only the fallback.
+    // gh-2600 host routing (same decision as the chat path's
+    // routeCopilotHost): the exchange's endpoints.api is the source of
+    // truth for the account host, BUT a custom-proxy configuredBase (a
+    // non-githubcopilot.com host — the user's explicit baseUrl override)
+    // is never rerouted: the account host must not silently bypass the
+    // proxy the chat path keeps (AC4/E5 parity). Without endpoints.api,
+    // today's chain applies: the token's proxy-ep derivation, then the
+    // configured tier host.
     final endpointsApi = apiToken.endpointsApi;
     final tokenBase = copilotApiBaseUrlFromToken(apiToken.token);
-    final effectiveBase = (endpointsApi ?? tokenBase ?? configuredBase)
-        .replaceAll(_copilotTrailingSlashes, '');
+    final route = routeCopilotHost(
+      endpointsApi: endpointsApi,
+      entryBaseUrl: configuredBase,
+    );
+    final effectiveBase =
+        (endpointsApi != null
+                ? route.targetBaseUrl
+                : tokenBase ?? configuredBase)
+            .replaceAll(_copilotTrailingSlashes, '');
     // Tier sanity (gh-1990): a token that names NO host (individual, by
     // design) aimed at a business/enterprise configured host is the
     // classic misrouting — name it instead of letting the wrong host 404

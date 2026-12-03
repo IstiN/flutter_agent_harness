@@ -41,6 +41,15 @@ const copilotEnterpriseBaseUrl = 'https://api.enterprise.githubcopilot.com';
 bool isCopilotBaseUrl(String baseUrl) =>
     Uri.tryParse(baseUrl)?.host.endsWith('githubcopilot.com') == true;
 
+/// Whether [host] (lowercase, no trailing dot) is a ROUTABLE Copilot API
+/// host: `githubcopilot.com` itself or any SUBDOMAIN — a dot-boundary
+/// comparison (gh-2600 review). `String.endsWith` alone would admit
+/// lookalike registrable domains (`evil-githubcopilot.com`), routing the
+/// short-lived Bearer Copilot token to an attacker-chosen host; here they
+/// fail, so the AC7 warning fires and the host is treated as absent.
+bool isCopilotApiHost(String host) =>
+    host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com');
+
 /// The GitHub credential was rejected by the token exchange (HTTP 401/403):
 /// the GitHub token is dead and must be re-issued (`/provider copilot`),
 /// NOT refreshed like a short-lived Copilot token would be.
@@ -201,7 +210,7 @@ CopilotHostRoute routeCopilotHost({
   if (entryHost == accountHost) {
     return CopilotHostRoute(targetBaseUrl: entryBaseUrl);
   }
-  if (!entryHost.endsWith('githubcopilot.com')) {
+  if (!isCopilotApiHost(entryHost)) {
     // A custom proxy baseUrl is the user's explicit target: keep it, and
     // let a post-exchange 401/403 name the mismatch with the fix.
     return CopilotHostRoute(
@@ -425,7 +434,7 @@ String? copilotEndpointsApiFromPayload(Map<String, dynamic> payload) {
   final uri = Uri.tryParse(trimmed);
   final host = uri?.host.toLowerCase() ?? '';
   if (uri == null || uri.scheme != 'https' || host.isEmpty) return null;
-  if (!host.endsWith('githubcopilot.com')) {
+  if (!isCopilotApiHost(host)) {
     copilotProviderCardNotice?.call(
       'Copilot token exchange: endpoints.api names a non-Copilot host '
       '($host) — treated as absent; the entry baseUrl stays in charge '

@@ -134,8 +134,15 @@ Future<void> _runCopilotStream(
         entryBaseUrl: model.baseUrl,
       );
       final routedNote = route.note;
-      if (routedNote != null && manager.shouldNoteRouting()) {
-        copilotProviderCardNotice?.call(routedNote);
+      // Consume the once-per-token gate only on actual delivery: an
+      // unwired sink (SDK consumers, Flutter app — anything that never
+      // called wireCopilotProviderCard) must not burn the gate, or the
+      // correction note is lost for that token's lifetime (gh-2600
+      // review, AC2).
+      if (routedNote != null &&
+          copilotProviderCardNotice != null &&
+          manager.shouldNoteRouting()) {
+        copilotProviderCardNotice!(routedNote);
       }
       final targetBaseUrl = manager.currentEndpointsApi != null
           ? route.targetBaseUrl
