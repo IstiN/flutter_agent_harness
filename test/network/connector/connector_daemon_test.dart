@@ -708,9 +708,11 @@ void main() {
       ),
     );
     await _waitFor(() => requests.length == 1);
-    // Six flips inside one debounce window → ONE merged PATCH that waits
-    // for the budget slot after the first one.
-    for (var i = 0; i < 6; i++) {
+    // Five flips inside one debounce window → ONE merged PATCH that waits
+    // for the budget slot after the first one (an odd count: the burst
+    // ends in a REAL change — a net-zero burst is a no-op the limiter
+    // drops, gh-2592).
+    for (var i = 0; i < 5; i++) {
       host.setBusy('sess-pace', i.isEven);
     }
     await _waitFor(() => requests.length == 2);
@@ -721,7 +723,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(requests, hasLength(2), reason: 'the burst coalesced');
     final agents = (jsonDecode(requests.last.body) as Map)['agents'] as List;
-    expect(agents.single['state'], 'live', reason: 'latest flip wins');
+    expect(agents.single['state'], 'busy', reason: 'latest flip wins');
   });
 
   test('SharedConnectorPresenceClient reconnects after daemon restart and '
