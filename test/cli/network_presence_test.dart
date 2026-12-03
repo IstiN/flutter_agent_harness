@@ -248,15 +248,20 @@ void main() {
       await _waitForRosterPatches(requests, 2);
 
       expect(requests, hasLength(2));
-      final patch = jsonDecode(requests.last.body) as Map<String, Object?>;
-      expect(patch['agents'], [
+      final first = jsonDecode(requests.first.body) as Map<String, Object?>;
+      expect(first['agents'], [
         {
           'name': 'mailbox-1',
           'state': 'live',
           'exposed': true,
           'dmPub': isA<String>(),
         },
-      ]);
+      ], reason: 'the agent row rides the first PATCH');
+      final patch = jsonDecode(requests.last.body) as Map<String, Object?>;
+      // gh-2592: an unchanged agent row is a no-op the limiter drops from
+      // the second PATCH (the server already holds it); only the session
+      // rows change. If present, it must be byte-identical to the first.
+      expect(patch['agents'], anyOf(isEmpty, first['agents']));
       expect(patch['sessions'], [
         {
           'id': 'session-1',
