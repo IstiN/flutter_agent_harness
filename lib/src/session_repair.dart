@@ -305,11 +305,12 @@ Future<SessionRepairReport> repairSessionLedgers(
     sum,
     span,
   ) {
-    final rewrite = scan.lineRewrites[span.$1];
-    if (rewrite != null && span.$2 - span.$1 == rewrite.originalBytes) {
+    final (spanStart, spanEnd) = span;
+    final rewrite = scan.lineRewrites[spanStart];
+    if (rewrite != null && spanEnd - spanStart == rewrite.originalBytes) {
       return sum + utf8.encode(rewrite.replacement).length;
     }
-    return sum + (span.$2 - span.$1) + _rewriteDelta(scan, span);
+    return sum + (spanEnd - spanStart) + _rewriteDelta(scan, span);
   });
 
   if (dryRun) {
@@ -384,9 +385,10 @@ RangedRenamable _repairIoSurface(FileSystem fs) {
 /// The byte delta the gh-2178 line fixes inside [span] contribute to the
 /// dry-run projection (replacement − original, summed per fix).
 int _rewriteDelta(_RepairLedgerScan scan, IntIntPair span) {
+  final (spanStart, spanEnd) = span;
   var delta = 0;
   scan.lineRewrites.forEach((start, rewrite) {
-    if (start >= span.$1 && start < span.$2) {
+    if (start >= spanStart && start < spanEnd) {
       delta += utf8.encode(rewrite.replacement).length - rewrite.originalBytes;
     }
   });
@@ -532,15 +534,20 @@ final class _RepairLedgerScan {
   /// Accounts [span]'s bytes under [type] — the report's reclaimed-bytes
   /// per-type line (gh-1590).
   void _dropBytes(String type, IntIntPair span) {
+    final (spanStart, spanEnd) = span;
     droppedBytesByType[type] =
-        (droppedBytesByType[type] ?? 0) + span.$2 - span.$1;
+        (droppedBytesByType[type] ?? 0) + spanEnd - spanStart;
   }
 
   /// The write-side span list: the kept spans with the latest
   /// keep-latest snapshots joined in file position order.
   List<IntIntPair> finishSpans() {
     final spans = [...keptSpans, ...latestByType.values]
-      ..sort((a, b) => a.$1.compareTo(b.$1));
+      ..sort((a, b) {
+        final (aStart, _) = a;
+        final (bStart, _) = b;
+        return aStart.compareTo(bStart);
+      });
     return spans;
   }
 }
@@ -672,17 +679,18 @@ Future<String> _spanTextToWrite(
   IntIntPair span,
   Map<int, _RepairLineRewrite> lineRewrites,
 ) async {
+  final (spanStart, spanEnd) = span;
   final List<int> keys;
   if (lineRewrites.isEmpty) {
     keys = const [];
   } else {
     keys =
         lineRewrites.keys
-            .where((start) => start >= span.$1 && start < span.$2)
+            .where((start) => start >= spanStart && start < spanEnd)
             .toList()
           ..sort();
   }
-  final raw = await ranged.readRange(path, span.$1, span.$2);
+  final raw = await ranged.readRange(path, spanStart, spanEnd);
   final bytes = raw.valueOrNull;
   if (bytes == null) {
     await fs.remove(tempPath, force: true);
@@ -704,7 +712,7 @@ Future<String> _spanTextToWrite(
   final out = BytesBuilder(copy: false);
   var cursor = 0; // byte offset within the span
   for (final key in keys) {
-    final lineStart = key - span.$1;
+    final lineStart = key - spanStart;
     out.add(Uint8List.sublistView(bytes, cursor, lineStart));
     out.add(utf8.encode(lineRewrites[key]!.replacement));
     // Advance past the ORIGINAL line (its newline included) — the same
@@ -761,10 +769,14 @@ Future<int> _countPartSiblings(FileSystem fs, String path) async {
 }
 
 void _appendSpan(List<IntIntPair> spans, IntIntPair span) {
-  if (spans.isNotEmpty && spans.last.$2 == span.$1) {
-    final (start, _) = spans.removeLast();
-    spans.add((start, span.$2));
-  } else {
-    spans.add(span);
+  final (spanStart, spanEnd) = span;
+  if (spans.isNotEmpty) {
+    final (lastStart, lastEnd) = spans.last;
+    if (lastEnd == spanStart) {
+      spans.removeLast();
+      spans.add((lastStart, spanEnd));
+      return;
+    }
   }
+  spans.add(span);
 }

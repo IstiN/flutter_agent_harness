@@ -52,12 +52,16 @@ String formatSessionBytes(int bytes) {
 /// merging into the tail when contiguous (the streamed scan yields lines
 /// in file order, so good lines coalesce into one span per run).
 void _appendSpan(List<AppendSpanPair> spans, AppendSpanPair span) {
-  if (spans.isNotEmpty && spans.last.$2 == span.$1) {
-    final (start, _) = spans.removeLast();
-    spans.add((start, span.$2));
-  } else {
-    spans.add(span);
+  final (spanStart, spanEnd) = span;
+  if (spans.isNotEmpty) {
+    final (lastStart, lastEnd) = spans.last;
+    if (lastEnd == spanStart) {
+      spans.removeLast();
+      spans.add((lastStart, spanEnd));
+      return;
+    }
   }
+  spans.add(span);
 }
 
 /// Metadata describing a stored session.

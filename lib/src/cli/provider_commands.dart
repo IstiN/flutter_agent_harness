@@ -265,7 +265,8 @@ extension AgentCliProviderCommands on AgentCli {
         spec.name,
         mediaSlot: [mediaSlot],
       );
-      return merged.$1;
+      final (mergedIds, _, _, _) = merged;
+      return mergedIds;
     } on Object {
       return const [];
     }
@@ -1590,7 +1591,10 @@ extension AgentCliProviderCommands on AgentCli {
   /// env-name store key (documented order).
   String? _defaultEndpointKey(ProviderSpec spec, String baseUrl) {
     final env = envKeyEntry(spec);
-    if (env != null) return env.$2;
+    if (env != null) {
+      final (_, envValue) = env;
+      return envValue;
+    }
     final keys = config.secureKeys;
     if (keys == null) return null;
     return _storedDefaultEndpointKey(spec, baseUrl, keys);
@@ -1706,7 +1710,10 @@ extension AgentCliProviderCommands on AgentCli {
   String _defaultEndpointKeyLine(ProviderSpec spec, String baseUrl) {
     final keys = config.secureKeys;
     final env = envKeyEntry(spec);
-    if (env != null) return 'key: ${env.$1}';
+    if (env != null) {
+      final (envName, _) = env;
+      return 'key: $envName';
+    }
     if (keys != null) {
       final scopedName = CustomProviderRegistry.keyNameFor(baseUrl);
       if (keys.read(scopedName) != null) {

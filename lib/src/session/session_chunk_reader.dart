@@ -271,7 +271,8 @@ final class SessionChunkReader {
         return;
       }
       final first = _parseCache.keys.first;
-      _parseCacheBytesUsed -= first.$2;
+      final (_, cachedBytes, _) = first;
+      _parseCacheBytesUsed -= cachedBytes;
       _parseCache.remove(first);
     }
   }
@@ -884,7 +885,8 @@ final class SessionChunkReader {
         code: SessionErrorCode.invalidSession,
       );
     }
-    return parseSessionHeaderLine(utf8.decode(lines.first.$2), path);
+    final (_, headerBytes) = lines.first;
+    return parseSessionHeaderLine(utf8.decode(headerBytes), path);
   }
 
   /// Backward scan bounded by both caps. When [endExclusive] is null the
@@ -985,7 +987,13 @@ final class SessionChunkReader {
       for (final entry in entries)
         if (entry.offset != 0) entry,
     ];
-    final firstRecordOffset = lines.length > 1 ? lines[1].$1 : null;
+    final int? firstRecordOffset;
+    if (lines.length > 1) {
+      final (offset, _) = lines[1];
+      firstRecordOffset = offset;
+    } else {
+      firstRecordOffset = null;
+    }
     final reachedTop =
         withoutHeader.isEmpty ||
         firstRecordOffset == null ||
@@ -1112,14 +1120,19 @@ final class SessionChunkReader {
   ) {
     final decoded = _decodeLines([for (final i in missIdx) lines[i]]);
     final decodedJByOffset = <int, int>{
-      for (var j = 0; j < decoded.length; j++) decoded[j].$1: j,
+      for (final (j, (offset, _, _)) in decoded.indexed) offset: j,
     };
     final missJByLine = List<int>.filled(lines.length, -1);
     for (final i in missIdx) {
-      final j = decodedJByOffset[lines[i].$1];
+      final (lineOffset, _) = lines[i];
+      final j = decodedJByOffset[lineOffset];
       if (j != null) missJByLine[i] = j;
     }
-    final base = decoded.isEmpty ? 0 : decoded.first.$1;
+    var base = 0;
+    if (decoded.isNotEmpty) {
+      final (firstOffset, _, _) = decoded.first;
+      base = firstOffset;
+    }
     final batches = decoded.isEmpty
         ? const <SessionParseBatch>[]
         : splitSessionParseBatches(
@@ -1211,7 +1224,8 @@ final class SessionChunkReader {
       // Undecodable bytes: remember the failed decode too, so a
       // re-visited window skips the attempt.
       probe.torn[i] = true;
-      _parseCacheStoreTorn(lines[i].$1, lines[i].$2.length, false);
+      final (offset, bytes) = lines[i];
+      _parseCacheStoreTorn(offset, bytes.length, false);
       return null;
     }
     final record = (await _parseMissBatch(
@@ -1273,6 +1287,7 @@ final class SessionChunkReader {
         shallowGiantCustoms,
       );
       if (decoded.isNotEmpty) {
+        final (firstDecodedOffset, _, _) = decoded.first;
         final parsed = await parseSessionLines(
           [
             for (final (_, text, _) in decoded)
@@ -1287,14 +1302,15 @@ final class SessionChunkReader {
                 text,
           ],
           filePath: path,
-          firstLineNumber: decoded.first.$1,
+          firstLineNumber: firstDecodedOffset,
           executor: parseExecutor,
           shallowGiantCustoms: shallowGiantCustoms,
         );
-        final lineIdxByOffset = <int, int>{
-          for (final i in missIdx)
-            if (decodedOffsets.contains(lines[i].$1)) lines[i].$1: i,
-        };
+        final lineIdxByOffset = <int, int>{};
+        for (final i in missIdx) {
+          final (offset, _) = lines[i];
+          if (decodedOffsets.contains(offset)) lineIdxByOffset[offset] = i;
+        }
         for (var i = 0; i < parsed.length; i++) {
           final record = parsed[i];
           final (offset, _, weight) = decoded[i];
@@ -1332,8 +1348,9 @@ final class SessionChunkReader {
     bool shallow,
   ) {
     for (final i in missIdx) {
-      if (decodedOffsets.contains(lines[i].$1)) continue;
-      _parseCacheStoreTorn(lines[i].$1, lines[i].$2.length, shallow);
+      final (offset, bytes) = lines[i];
+      if (decodedOffsets.contains(offset)) continue;
+      _parseCacheStoreTorn(offset, bytes.length, shallow);
     }
   }
 

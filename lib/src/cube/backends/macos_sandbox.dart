@@ -160,8 +160,10 @@ void _allowWorkspaceWrites(StringBuffer buffer, String workspace) {
 List<CubeMount> _deepestLast(List<CubeMount> mounts) {
   final indexed = [for (var i = 0; i < mounts.length; i++) (i, mounts[i])];
   int byDeepestLast(IntCubeMountPair a, IntCubeMountPair b) {
-    final byLength = a.$2.path.length.compareTo(b.$2.path.length);
-    return byLength != 0 ? byLength : a.$1.compareTo(b.$1);
+    final (aIndex, aMount) = a;
+    final (bIndex, bMount) = b;
+    final byLength = aMount.path.length.compareTo(bMount.path.length);
+    return byLength != 0 ? byLength : aIndex.compareTo(bIndex);
   }
 
   indexed.sort(byDeepestLast);

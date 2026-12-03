@@ -272,10 +272,12 @@ final class ProviderTuningRegistry {
           (_baseDepth(_entries[i].baseUrl), i, _entries[i]),
     ];
     matches.sort((a, b) {
-      final byDepth = b.$1.compareTo(a.$1);
-      return byDepth != 0 ? byDepth : b.$2.compareTo(a.$2);
+      final (aDepth, aIndex, _) = a;
+      final (bDepth, bIndex, _) = b;
+      final byDepth = bDepth.compareTo(aDepth);
+      return byDepth != 0 ? byDepth : bIndex.compareTo(aIndex);
     });
-    return [for (final m in matches) m.$3];
+    return [for (final (_, _, entry) in matches) entry];
   }
 
   /// The entry registered under an exact name (the AC1 startup log and the
