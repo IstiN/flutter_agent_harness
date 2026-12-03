@@ -47,6 +47,7 @@ void main() {
         'onHook:',
         'registerSlashCommand:',
         'registerProviderFlow:',
+        'registerProvider:',
       ]) {
         expectDefinedOnce(core, key);
       }
@@ -63,6 +64,17 @@ void main() {
       ]) {
         expectDefinedOnce(core, wire);
       }
+    });
+
+    test('drives namespace is capability-gated (gh-2589)', () {
+      // The namespace exists only when the host granted the drive
+      // capability (the host prepends __extCaps before the core runs).
+      expectDefinedOnce(core, 'var caps = g.__extCaps || {};');
+      expect(count(core, 'caps.drive'), 1);
+      expectDefinedOnce(core, 'drives: caps.drive ? {');
+      // Commit surface carries the buffered drive registrations.
+      expect(count(core, 'drives: []'), 1);
+      expect(count(core, 'drives: registrations.drives.map'), 1);
     });
 
     test('routes host calls through the transport; does not define one', () {

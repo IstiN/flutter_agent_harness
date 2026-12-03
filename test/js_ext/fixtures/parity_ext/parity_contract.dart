@@ -166,6 +166,7 @@ Map<String, dynamic> parityEchoResult({
       ),
     },
   ],
+  'drives': <Map<String, dynamic>>[],
 };
 
 /// The shell command `parity_exec` triggers through the exec bridge.

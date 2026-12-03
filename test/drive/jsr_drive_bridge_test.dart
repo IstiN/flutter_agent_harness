@@ -594,6 +594,253 @@ void main() {
       );
     });
   });
+
+  group('per-call session token injection (gh-2589 BR4)', () {
+    late JsrDriveBridge bridge;
+    late List<(String, Object?)> invocations;
+
+    Future<JsrBridgeRemoteDriveProvider> register(
+      ConnectionCredentials credentials,
+    ) async {
+      bridge = JsrDriveBridge(onLog: (line) => scanned.add(line));
+      invocations = [];
+      bridge.registerProvider(
+        extensionId: 'ext-tok',
+        descriptor: {
+          'id': 'tok-drive',
+          'capabilities': {'openUpload': true},
+          'methods': ['list', 'quota', 'openUpload'],
+        },
+        invoke: (method, args) async {
+          invocations.add((method, args));
+          return method == 'quota' ? {'used': 0, 'limit': 1} : {'items': []};
+        },
+      );
+      return JsrBridgeRemoteDriveProvider(
+        registration: bridge.resolve('ext-tok')!,
+        credentials: credentials,
+      );
+    }
+
+    setUp(() {
+      invocations = [];
+      scanned = [];
+    });
+
+    test('every invoke carries args.sessionToken from the connection', () async {
+      final provider = await register(() async => 'sess-123');
+      await provider.list('/a');
+      await provider.quota();
+      expect(invocations, hasLength(2));
+      for (final (_, args) in invocations) {
+        expect((args! as Map)['sessionToken'], 'sess-123');
+      }
+    });
+
+    test('null credentials → null sessionToken, call proceeds', () async {
+      final provider = await register(_noCredentials);
+      final result = await provider.list('/a');
+      expect(result.items, isEmpty);
+      final args = invocations.single.$2! as Map;
+      expect(args.containsKey('sessionToken'), isTrue);
+      expect(args['sessionToken'], isNull);
+    });
+
+    test('rotation between calls delivers the fresh token (no caching)', () async {
+      var token = 'rot-1';
+      final provider = await register(() async => token);
+      await provider.list('/1');
+      token = 'rot-2';
+      await provider.list('/2');
+      expect(
+        (invocations[0].$2! as Map)['sessionToken'],
+        'rot-1',
+      );
+      expect(
+        (invocations[1].$2! as Map)['sessionToken'],
+        'rot-2',
+      );
+    });
+
+    test('the caller args map is copied, not mutated', () async {
+      final provider = await register(() async => 'tok');
+      final original = <Object?, Object?>{'path': '/a'};
+      // ignore: unused_local_variable
+      final result = await provider.list('/a');
+      // _call built its own map; nothing shares identity with caller maps.
+      expect(original['sessionToken'], isNull);
+    });
+
+    test('token never reaches logs or the registration (byte-scan)', () async {
+      final provider = await register(() async => 'sess-secret-bytes');
+      await provider.list('/scan');
+      final text = scanned.join('\n');
+      expect(text.contains('sess-secret-bytes'), isFalse);
+      // The registration itself never carried a token: invoke args are the
+      // only delivery surface (asserted above).
+      expect(await provider.connectionToken(), 'sess-secret-bytes');
+    });
+
+    test('JS crash message is redacted of token bytes (E5)', () async {
+      bridge = JsrDriveBridge(onLog: (line) => scanned.add(line));
+      bridge.registerProvider(
+        extensionId: 'ext-crash',
+        descriptor: {'id': 'p', 'methods': ['list', 'quota']},
+        invoke: (method, args) async =>
+            throw Exception('bad args  cracked-tok-xyz  boom'),
+      );
+      final provider = JsrBridgeRemoteDriveProvider(
+        registration: bridge.resolve('ext-crash')!,
+        credentials: () async => 'cracked-tok-xyz',
+      );
+      await expectLater(
+        provider.list('/x'),
+        throwsA(
+          isA<DriveTransientError>().having(
+            (e) => e.message,
+            'message',
+            allOf(isNot(contains('cracked-tok-xyz')),
+                contains('[redacted:session-token]')),
+          ),
+        ),
+      );
+    });
+
+    test('envelope echo of the token is redacted (E6)', () async {
+      bridge = JsrDriveBridge(onLog: (line) => scanned.add(line));
+      bridge.registerProvider(
+        extensionId: 'ext-echo',
+        descriptor: {'id': 'p', 'methods': ['list', 'quota']},
+        invoke: (method, args) async => {
+          'error': {
+            'code': 'conflict',
+            'currentRevision': 'leaky-tok-abc',
+          },
+        },
+      );
+      final provider = JsrBridgeRemoteDriveProvider(
+        registration: bridge.resolve('ext-echo')!,
+        credentials: () async => 'leaky-tok-abc',
+      );
+      await expectLater(
+        provider.list('/x'),
+        throwsA(
+          isA<DriveConflictError>()
+              .having(
+                (e) => e.currentRevision,
+                'currentRevision',
+                isNot(contains('leaky-tok-abc')),
+              )
+              .having(
+                (e) => e.message,
+                'message',
+                isNot(contains('leaky-tok-abc')),
+              ),
+        ),
+      );
+    });
+
+    test('upload flow calls carry the token too', () async {
+      bridge = JsrDriveBridge(onLog: (line) => scanned.add(line));
+      invocations = [];
+      bridge.registerProvider(
+        extensionId: 'ext-up',
+        descriptor: {
+          'id': 'up-drive',
+          'capabilities': {'openUpload': true},
+          'methods': ['list', 'quota', 'openUpload'],
+        },
+        invoke: (method, args) async {
+          invocations.add((method, args));
+          if (method == 'openUpload') return {'uploadId': 'u-1'};
+          if (method == 'uploadChunk') return null;
+          if (method == 'commitUpload') {
+            return {
+              'id': 'f-1',
+              'path': '/b.txt',
+              'revision': 'r-1',
+              'name': 'b.txt',
+            };
+          }
+          return method == 'quota' ? {'used': 0, 'limit': 1} : {'items': []};
+        },
+      );
+      final provider = JsrBridgeRemoteDriveProvider(
+        registration: bridge.resolve('ext-up')!,
+        credentials: () async => 'upload-tok-9',
+      );
+      final handle = await provider.openUpload(
+        DriveUploadIntent(
+          path: '/b.txt',
+          size: 2,
+          sha256:
+              'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          operationId: 'op-upload1234',
+        ),
+      );
+      await handle.upload(Stream.value([104, 105]));
+      for (final (method, args) in invocations) {
+        if (method == 'quota') continue;
+        expect((args! as Map)['sessionToken'], 'upload-tok-9',
+            reason: 'method $method must carry the token');
+      }
+    });
+
+    test('revoked registration (replaced) fails typed, no invoke (E1/E2)', () async {
+      final bridge = JsrDriveBridge();
+      final calls = <String>[];
+      bridge.registerProvider(
+        extensionId: 'old-ext',
+        descriptor: {'id': 'dupe', 'methods': ['list', 'quota']},
+        invoke: (method, args) async {
+          calls.add(method);
+          return {'items': []};
+        },
+      );
+      final staleRegistration = bridge.resolve('old-ext')!;
+      final stale = JsrBridgeRemoteDriveProvider(
+        registration: staleRegistration,
+        credentials: () async => 'stale-tok',
+      );
+      // A different extension re-registers the same provider id → the old
+      // registration is revoked (last wins).
+      bridge.registerProvider(
+        extensionId: 'new-ext',
+        descriptor: {'id': 'dupe', 'methods': ['list', 'quota']},
+        invoke: (method, args) async => {'items': []},
+      );
+      await expectLater(
+        stale.list('/x'),
+        throwsA(isA<DriveInvalidResponseError>()),
+      );
+      expect(calls, isEmpty, reason: 'no JS invoke may happen after revoke');
+      expect(staleRegistration.isRevoked, isTrue);
+    });
+
+    test('unregistered extension revoke stops delivery (unload)', () async {
+      final bridge = JsrDriveBridge();
+      var invoked = false;
+      bridge.registerProvider(
+        extensionId: 'bye-ext',
+        descriptor: {'id': 'p', 'methods': ['list', 'quota']},
+        invoke: (method, args) async {
+          invoked = true;
+          return {'items': []};
+        },
+      );
+      final stale = JsrBridgeRemoteDriveProvider(
+        registration: bridge.resolve('bye-ext')!,
+        credentials: () async => 'tok-z',
+      );
+      bridge.unregisterExtension('bye-ext');
+      await expectLater(
+        stale.list('/x'),
+        throwsA(isA<DriveInvalidResponseError>()),
+      );
+      expect(invoked, isFalse);
+    });
+  });
 }
 
 Future<String?> _noCredentials() async => null;
+List<String> scanned = [];

@@ -110,6 +110,12 @@ final class ExtCapabilities {
   /// Whether the extension may register provider flows (menus).
   final bool menus;
 
+  /// Whether the extension may register drive providers through
+  /// `jsr.ext.drives` (gh-2589). A granted extension receives the
+  /// session token of the connection it serves, per call — same trust
+  /// class as `network`.
+  final bool drive;
+
   /// Hook events the extension registers callbacks for.
   final Set<ExtHookEvent> hooks;
 
@@ -121,6 +127,7 @@ final class ExtCapabilities {
     this.fs = false,
     this.tools = false,
     this.menus = false,
+    this.drive = false,
     this.hooks = const {},
   });
 
@@ -142,6 +149,7 @@ final class ExtCapabilities {
     'fs': fs,
     'tools': tools,
     'menus': menus,
+    'drive': drive,
     'hooks': hooks.map(extHookEventJson).toList()..sort(),
   };
 
@@ -153,6 +161,7 @@ final class ExtCapabilities {
       other.fs == fs &&
       other.tools == tools &&
       other.menus == menus &&
+      other.drive == drive &&
       other.allowedCommands.length == allowedCommands.length &&
       other.allowedCommands.containsAll(allowedCommands) &&
       other.hooks.length == hooks.length &&
@@ -165,6 +174,7 @@ final class ExtCapabilities {
     fs,
     tools,
     menus,
+    drive,
     Object.hashAllUnordered(allowedCommands),
     Object.hashAllUnordered(hooks),
   );
@@ -180,6 +190,7 @@ ExtCapabilities parseExtCapabilities(
   var keys = false;
   var tools = false;
   var menus = false;
+  var drive = false;
   void readBool(String key, void Function(bool value) apply) =>
       _readBoolCap(json, key, problems, apply);
 
@@ -187,6 +198,7 @@ ExtCapabilities parseExtCapabilities(
   readBool('keys', (v) => keys = v);
   readBool('tools', (v) => tools = v);
   readBool('menus', (v) => menus = v);
+  readBool('drive', (v) => drive = v);
   final fs = _readFsCapability(json, problems);
   final allowed = _readAllowedCommands(json, problems);
   final hooks = _readHookEvents(json['hooks'], problems);
@@ -198,6 +210,7 @@ ExtCapabilities parseExtCapabilities(
     fs: fs,
     tools: tools,
     menus: menus,
+    drive: drive,
     hooks: hooks,
   );
 }
