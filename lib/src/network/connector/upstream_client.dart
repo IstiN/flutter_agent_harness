@@ -35,6 +35,12 @@
 ///   of this device is alive: the server keeps the ESTABLISHED one and
 ///   refuses to fight) waits at least [duplicateDialBackoff] — never a
 ///   fast redial — and the ladder is NOT reset (short-lived link);
+///   [duplicateDialConflictStreak] such closes inside
+///   [duplicateDialConflictWindow] are a diagnosed device identity conflict
+///   ([ConnectorIdentityConflict]: another machine holds this device id) —
+///   the retry floor then climbs [identityConflictBackoff] (5 → 60 s) and
+///   the diagnosis is logged once per escalation, surfaced on
+///   [ConnectorUpstreamClient.identityConflict] for `fa connector status`;
 /// - `acknowledge` writes the ack frame only after the caller has written
 ///   the mailbox (connector's rule); while offline the ack is dropped and
 ///   the server's redelivery gives the connector another chance.
@@ -166,6 +172,96 @@ const duplicateDialCloseCode = 4001;
 /// when it is longer (max(ladder, 5 s)).
 const duplicateDialBackoff = Duration(seconds: 5);
 
+/// Consecutive [duplicateDialCloseCode] closes, each inside
+/// [duplicateDialConflictWindow] of the first, that diagnose a device
+/// identity conflict ([ConnectorIdentityConflict]): a relay closing our
+/// dial four times in a row within a minute is not sweeping one zombie —
+/// another machine holds an enrolled identity for this `deviceId` and
+/// keeps its socket (2026-12-03 incident: a cloned
+/// `~/.fah/network/device.json` on a second Mac; this machine was silently
+/// off the network, redialing every 5 s forever).
+const duplicateDialConflictStreak = 4;
+
+/// The window the [duplicateDialConflictStreak] closes must fall in: four
+/// 4001s spread over an hour are zombies swept one by one (the relay sweeps
+/// a silent one within ~45 s), four inside a minute is one live holder.
+const duplicateDialConflictWindow = Duration(seconds: 60);
+
+/// The retry steps while [ConnectorUpstreamClient.identityConflict] is set,
+/// indexed by escalation: 5 s at the diagnosing close
+/// ([duplicateDialConflictStreak]), then 10, 20, 40 and 60 s from then on.
+/// A known cause needs no exponential guess — the daemon keeps checking
+/// whether the other machine let go at a pace that burns at most one
+/// ws-ticket a minute instead of twelve.
+const identityConflictBackoffSteps = <Duration>[
+  Duration(seconds: 5),
+  Duration(seconds: 10),
+  Duration(seconds: 20),
+  Duration(seconds: 40),
+  Duration(seconds: 60),
+];
+
+/// The conflict retry step for [streak] consecutive duplicate-dial closes:
+/// [identityConflictBackoffSteps] from [duplicateDialConflictStreak] on,
+/// capped at the last step; [Duration.zero] below the diagnosis (the plain
+/// [duplicateDialBackoff] floor applies).
+Duration identityConflictBackoff(int streak) {
+  final step = streak - duplicateDialConflictStreak;
+  if (step < 0) return Duration.zero;
+  final last = identityConflictBackoffSteps.length - 1;
+  return identityConflictBackoffSteps[step > last ? last : step];
+}
+
+/// A diagnosed device identity conflict — what
+/// [ConnectorUpstreamClient.identityConflict] reports once
+/// [duplicateDialConflictStreak] consecutive [duplicateDialCloseCode]
+/// closes landed inside [duplicateDialConflictWindow]: ANOTHER machine
+/// holds an enrolled socket for this [deviceId], the relay keeps the
+/// ESTABLISHED one and closes every dial from here. Nothing is wrong on
+/// this machine: the daemon stays up and retries on [identityConflictBackoff]
+/// until that machine gives the identity up; [summary] says exactly that.
+final class ConnectorIdentityConflict {
+  /// Builds the diagnosis for the current streak.
+  const ConnectorIdentityConflict({
+    required this.deviceId,
+    required this.streak,
+    required this.since,
+  });
+
+  /// The device id both machines enrolled as (this client's `deviceId`).
+  final String deviceId;
+
+  /// Consecutive duplicate-dial closes counted so far (≥
+  /// [duplicateDialConflictStreak]); every further 4001 raises it by one.
+  final int streak;
+
+  /// When the streak began — its first 4001, on the client's clock.
+  final DateTime since;
+
+  /// The retry step this streak prescribes ([identityConflictBackoff]).
+  Duration get backoff => identityConflictBackoff(streak);
+
+  /// Whether this diagnosis moves [backoff] up a step from [previous] (null
+  /// = the first diagnosis): the client logs [summary] then and only then —
+  /// one line per escalation, never one per dial.
+  bool escalatesOver(ConnectorIdentityConflict? previous) =>
+      previous == null || backoff > previous.backoff;
+
+  /// The one-line diagnosis and remediation, printed verbatim by
+  /// `fa connector status` / `fa network status` and logged once per
+  /// escalation: the fix belongs on the machine that must NOT keep this
+  /// identity — log out there (its cloned `device.json` stops holding the
+  /// socket) and sign in again to enroll under a new identity.
+  String get summary =>
+      'device identity conflict: another machine holds device $deviceId '
+      '($streak consecutive 4001 since ${rfc3339Timestamp(since)}) — on the '
+      'machine that must NOT keep this identity run: '
+      'fa network logout && fa network login';
+
+  @override
+  String toString() => summary;
+}
+
 /// The wait before attempt [attempt] of the reconnect loop: the jittered
 /// [upstreamBackoff] step, or the server's `Retry-After` when it asked for
 /// longer (a throttle hint is a floor, never a shortcut).
@@ -294,6 +390,15 @@ final class ConnectorUpstreamClient {
   bool _running = false;
   int _attempt = 0;
 
+  /// Consecutive [duplicateDialCloseCode] closes of the running streak; the
+  /// first one's instant on [_clock] bounds [duplicateDialConflictWindow].
+  int _duplicateDialStreak = 0;
+  DateTime? _duplicateDialFirstSeenAt;
+
+  /// Set once the streak reached [duplicateDialConflictStreak] inside the
+  /// window; null before, and again after any hello_ok or non-4001 close.
+  ConnectorIdentityConflict? _identityConflict;
+
   /// One `upstream_close` trace per link: onError→onDone both report
   /// the same drop, the second report must not double-log it.
   bool _closeTracedForLink = false;
@@ -342,6 +447,19 @@ final class ConnectorUpstreamClient {
   /// reconnect ladder index (test seam); resets after [stableWindow] uptime.
   int get attempts => _attempt;
 
+  /// Consecutive [duplicateDialCloseCode] closes of the current streak
+  /// (test seam; 0 after a hello_ok, any non-4001 close or a fresh
+  /// [start]) — the raw counter behind [identityConflict].
+  int get duplicateDialStreak => _duplicateDialStreak;
+
+  /// The diagnosed identity conflict ([ConnectorIdentityConflict]) while
+  /// [duplicateDialStreak] consecutive 4001s landed inside
+  /// [duplicateDialConflictWindow]; null while the duplicate dials are
+  /// still indistinguishable from a swept zombie. While set, the retry
+  /// floor is [identityConflictBackoff] and the daemon's healthz says
+  /// `link=conflict`; any hello_ok or non-4001 close clears it.
+  ConnectorIdentityConflict? get identityConflict => _identityConflict;
+
   /// Every inbound frame — hello_ok, roster snapshots/patches, mail,
   /// presence, ack, wake_hint, pong — in arrival order. Control frames
   /// (hello_ok, ping) are handled internally AND surfaced here.
@@ -360,6 +478,7 @@ final class ConnectorUpstreamClient {
     _lastRetryDelay = null;
     _startedAt = _clock.now();
     _lostAt = null;
+    _clearDuplicateDialStreak();
     _dial();
   }
 
@@ -472,6 +591,9 @@ final class ConnectorUpstreamClient {
       _helloWait = null;
       _handshakeTimer?.cancel();
       _handshakeTimer = null;
+      // A welcome proves this machine holds the device: the duplicate-dial
+      // streak (and any diagnosed conflict) belongs to the previous link.
+      _clearDuplicateDialStreak();
       // NOT `_attempt = 0` here: a welcome says nothing about the link
       // surviving — the stable-window timer below owns the reset.
       _armStableWindow(generation);
@@ -762,21 +884,68 @@ final class ConnectorUpstreamClient {
   static Duration? _retryAfterOf(Object error) =>
       error is ConnectorThrottleSignal ? error.retryAfter : null;
 
-  /// The duplicate-dial floor ([duplicateDialBackoff]) when the peer closed
-  /// [socket] with [duplicateDialCloseCode] — logged, since it is the
-  /// diagnostic that tells a duplicate device apart from an outage; null
-  /// for every other drop (the jittered ladder alone). Read after the
-  /// frames stream completed and BEFORE the teardown drops the socket:
-  /// the IO adapter's code is set by then (`dart:io` assigns
+  /// The retry floor for a drop the peer closed with
+  /// [duplicateDialCloseCode] — [duplicateDialBackoff] while the closes
+  /// could still be a zombie being swept, [identityConflictBackoff] once
+  /// the streak diagnosed [ConnectorIdentityConflict] ([_noteDuplicateDial]
+  /// advances and logs it); null for every other close, which ends the
+  /// streak (a plain drop, an abnormal one, a handshake give-up). Read
+  /// after the frames stream completed and BEFORE the teardown drops the
+  /// socket: the IO adapter's code is set by then (`dart:io` assigns
   /// `WebSocket.closeCode` before it closes its stream).
   Duration? _duplicateDialRetryAfter(ConnectorSocket? socket) {
-    final closeCode = peerCloseCodeOf(socket);
-    if (closeCode != duplicateDialCloseCode) return null;
-    onLog?.call(
-      'duplicate device connection ($closeCode): the established socket '
-      'keeps the device; retry in ≥${duplicateDialBackoff.inSeconds} s',
+    if (peerCloseCodeOf(socket) != duplicateDialCloseCode) {
+      _clearDuplicateDialStreak();
+      return null;
+    }
+    return _noteDuplicateDial();
+  }
+
+  /// Counts one [duplicateDialCloseCode] close (on [_clock]) and returns
+  /// the retry floor. Below [duplicateDialConflictStreak] each close logs
+  /// the per-dial duplicate line (the diagnostic that tells a duplicate
+  /// device apart from an outage); from the diagnosis on, ONE line per
+  /// escalation ([ConnectorIdentityConflict.summary]) — the per-dial line
+  /// would repeat the same instruction every dial. The window applies only
+  /// while diagnosing: a close that lands more than
+  /// [duplicateDialConflictWindow] after the streak's first starts a new
+  /// streak, but once the conflict is diagnosed every further 4001 counts.
+  Duration _noteDuplicateDial() {
+    final now = _clock.now();
+    final firstSeen = _duplicateDialFirstSeenAt;
+    if (firstSeen == null ||
+        (_identityConflict == null &&
+            now.difference(firstSeen) > duplicateDialConflictWindow)) {
+      _duplicateDialStreak = 0;
+      _duplicateDialFirstSeenAt = now;
+    }
+    _duplicateDialStreak++;
+    if (_duplicateDialStreak < duplicateDialConflictStreak) {
+      onLog?.call(
+        'duplicate device connection ($duplicateDialCloseCode): the '
+        'established socket keeps the device; retry in '
+        '≥${duplicateDialBackoff.inSeconds} s',
+      );
+      return duplicateDialBackoff;
+    }
+    final previous = _identityConflict;
+    final conflict = ConnectorIdentityConflict(
+      deviceId: deviceId,
+      streak: _duplicateDialStreak,
+      since: _duplicateDialFirstSeenAt!,
     );
-    return duplicateDialBackoff;
+    _identityConflict = conflict;
+    if (conflict.escalatesOver(previous)) onLog?.call(conflict.summary);
+    return conflict.backoff;
+  }
+
+  /// Ends the duplicate-dial streak: a hello_ok (we hold the device) or a
+  /// non-4001 close (the relay is not refusing us) proves no other machine
+  /// is holding the identity; the next 4001 starts counting from zero.
+  void _clearDuplicateDialStreak() {
+    _duplicateDialStreak = 0;
+    _duplicateDialFirstSeenAt = null;
+    _identityConflict = null;
   }
 
   /// `' (throttled)'` for a throttle refusal — the diagnostic that tells an
