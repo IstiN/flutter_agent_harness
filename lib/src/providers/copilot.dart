@@ -124,29 +124,11 @@ Future<void> _runCopilotStream(
         return;
       }
       final statuses = <int>[];
-      // gh-2600: the exchange's `endpoints.api` is the source of truth
-      // for the account's API host — a Copilot-tier entry pointing at a
-      // different githubcopilot.com host routes there (with a correction
-      // note); without the field, today's chain applies: the token's
-      // tenant host (proxy-ep, pi parity), then the saved entry baseUrl.
-      final route = routeCopilotHost(
-        endpointsApi: manager.currentEndpointsApi,
-        entryBaseUrl: model.baseUrl,
+      final (:route, :targetBaseUrl) = _resolveAttemptRoute(
+        manager,
+        model,
+        token,
       );
-      final routedNote = route.note;
-      // Consume the once-per-token gate only on actual delivery: an
-      // unwired sink (SDK consumers, Flutter app — anything that never
-      // called wireCopilotProviderCard) must not burn the gate, or the
-      // correction note is lost for that token's lifetime (gh-2600
-      // review, AC2).
-      if (routedNote != null &&
-          copilotProviderCardNotice != null &&
-          manager.shouldNoteRouting()) {
-        copilotProviderCardNotice!(routedNote);
-      }
-      final targetBaseUrl = manager.currentEndpointsApi != null
-          ? route.targetBaseUrl
-          : copilotApiBaseUrlFromToken(token) ?? model.baseUrl;
       final effectiveModel = _effectiveCopilotModel(model, targetBaseUrl);
       final inner = streamOpenAICompletions(
         effectiveModel,
@@ -198,6 +180,44 @@ Future<void> _runCopilotStream(
   } finally {
     events.end();
   }
+}
+
+/// One attempt's routing resolution: the gh-2600 host decision and the
+/// effective chat target base URL (see [_resolveAttemptRoute]).
+typedef _AttemptRoute = ({CopilotHostRoute route, String targetBaseUrl});
+
+/// One attempt's gh-2600 routing resolution: the [routeCopilotHost]
+/// decision for the entry and the effective chat target base URL.
+///
+/// gh-2600: the exchange's `endpoints.api` is the source of truth
+/// for the account's API host — a Copilot-tier entry pointing at a
+/// different githubcopilot.com host routes there (with a correction
+/// note); without the field, today's chain applies: the token's
+/// tenant host (proxy-ep, pi parity), then the saved entry baseUrl.
+/// The once-per-token note gate is consumed only on actual delivery:
+/// an unwired sink (SDK consumers, Flutter app — anything that never
+/// called wireCopilotProviderCard) must not burn the gate, or the
+/// correction note is lost for that token's lifetime (gh-2600
+/// review, AC2).
+_AttemptRoute _resolveAttemptRoute(
+  CopilotTokenManager manager,
+  Model model,
+  String token,
+) {
+  final route = routeCopilotHost(
+    endpointsApi: manager.currentEndpointsApi,
+    entryBaseUrl: model.baseUrl,
+  );
+  final routedNote = route.note;
+  if (routedNote != null &&
+      copilotProviderCardNotice != null &&
+      manager.shouldNoteRouting()) {
+    copilotProviderCardNotice!(routedNote);
+  }
+  final targetBaseUrl = manager.currentEndpointsApi != null
+      ? route.targetBaseUrl
+      : copilotApiBaseUrlFromToken(token) ?? model.baseUrl;
+  return (route: route, targetBaseUrl: targetBaseUrl);
 }
 
 /// The terminal events one wrapper attempt ended with: at most one
