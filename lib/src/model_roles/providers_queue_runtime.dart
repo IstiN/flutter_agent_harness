@@ -540,22 +540,47 @@ final class ProviderQueueRuntime {
   /// entry names it (an off-queue `/model` switch). The sticky cursor's
   /// entry answers first — two entries may name the same model id with
   /// different explicit limits, and the cursor says which one is live —
-  /// then the first entry naming the id (the cursor can lag its
-  /// `recordCurrentIndex` mirror momentarily during a failover).
-  /// gh-2584: the limit-pin guard reads the active entry's explicit
-  /// `contextWindow`/`maxTokens` through this.
+  /// then the first SERVING entry naming the id (the cursor can lag its
+  /// `recordCurrentIndex` mirror momentarily during a failover). The
+  /// cursor indexes the CHAIN (serving entries, gh-2582), so the lookup
+  /// walks [servingEntries] for the cursor check — a skipped head sharing
+  /// the id never answers for a serving entry (gh-2598 E3). The id
+  /// fallback keeps the raw [entries] walk (a skipped-only id stays
+  /// answerable); [entryForModel] is the identity-exact sibling.
   ProviderQueueEntry? entryForModelId(String modelId) {
     if (entries.isEmpty) return null;
     final index = state.currentIndex;
     if (index >= 0 &&
-        index < entries.length &&
-        entries[index].model == modelId) {
-      return entries[index];
+        index < servingEntries.length &&
+        servingEntries[index].model == modelId) {
+      return servingEntries[index];
     }
     for (final entry in entries) {
       if (entry.model == modelId) return entry;
     }
     return null;
+  }
+
+  /// The queue entry serving [model] right now, or `null` when none does
+  /// (an off-queue `/model` switch). The serving entry whose model id AND
+  /// base URL match the live model wins (gh-2598 AC5): the chain builds
+  /// each entry's model with the entry's own [ProviderQueueEntry.baseUrl],
+  /// so same-id entries are disambiguated by the endpoint the model
+  /// actually rides — the sticky cursor can lag its mirror during a
+  /// failover notice, and a cursor-first lookup would lend the OLD
+  /// entry's pin to the NEW entry's model (the gh-2584 AC5 publish read
+  /// entry 1's 700k pin onto entry 2's 800k identity). No exact match
+  /// falls back to [entryForModelId] (hosts/tests with rewritten base
+  /// URLs keep the cursor semantics).
+  ProviderQueueEntry? entryForModel(Model model) {
+    final id = model.id.trim();
+    final url = model.baseUrl.trim();
+    for (final entry in servingEntries) {
+      if (entry.model.trim() == id && entry.baseUrl?.trim() == url) {
+        return entry;
+      }
+    }
+    return entryForModelId(model.id);
   }
 }
 

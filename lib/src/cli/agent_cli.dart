@@ -2200,6 +2200,12 @@ class AgentCli {
   @internal
   final Set<String> undetectedWindowNoteIds = <String>{};
 
+  /// Model ids the queue pin's "endpoint reported nothing" note already
+  /// fired for (gh-2598 AC2, see `_applyQueuePinnedContextWindow`) — the
+  /// same once-per-id-per-process discipline as [undetectedWindowNoteIds].
+  @internal
+  final Set<String> queueNoReportNoteIds = <String>{};
+
   /// Max-output-token caps reported by the endpoint's `/models` payload
   /// (same source as [modelContextWindows]); drives automatic `maxTokens`
   /// correction so the conservative catalog floor stops truncating answers.
