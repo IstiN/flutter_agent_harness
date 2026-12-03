@@ -762,26 +762,21 @@ final class SandboxSshBuiltins {
       if (arg == '-i') {
         if (i + 1 >= args.length) return usage();
         identity = args[++i];
-        continue;
-      }
-      if (arg == '-P') {
+      } else if (arg == '-P') {
         if (i + 1 >= args.length) return usage();
         port = int.tryParse(args[++i]) ?? -1;
         if (port < 1 || port > 65535) {
           return usage(_error('scp: bad port number\n$_scpUsage', 2));
         }
-        continue;
-      }
-      if (arg == '-r') {
+      } else if (arg == '-r') {
         recursive = true;
-        continue;
-      }
-      if (arg.startsWith('-')) {
+      } else if (arg.startsWith('-')) {
         return usage(
           _error('scp: unknown option -- ${arg.substring(1)}\n$_scpUsage', 2),
         );
+      } else {
+        break;
       }
-      break;
     }
     return (
       error: null,

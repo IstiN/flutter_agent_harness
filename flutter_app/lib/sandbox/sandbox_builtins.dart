@@ -1511,38 +1511,35 @@ final class SandboxBuiltins {
     for (final arg in args) {
       if (arg == '-x') {
         reverse = true;
-        continue;
-      }
-      if (arg.startsWith('-')) {
+      } else if (arg.startsWith('-')) {
         return (
           reverse: reverse,
           name: name,
           type: type,
           error: error("dig: unknown option '$arg'\n", 2),
         );
-      }
-      if (name == null) {
+      } else if (name == null) {
         name = arg;
-        continue;
+      } else {
+        final upper = arg.toUpperCase();
+        if (!_digTypes.contains(upper)) {
+          return (
+            reverse: reverse,
+            name: name,
+            type: type,
+            error: error("dig: unknown query type '$arg'\n", 2),
+          );
+        }
+        if (type != 'A') {
+          return (
+            reverse: reverse,
+            name: name,
+            type: type,
+            error: error('usage: dig [-x] <host> [TYPE]\n', 2),
+          );
+        }
+        type = upper;
       }
-      final upper = arg.toUpperCase();
-      if (!_digTypes.contains(upper)) {
-        return (
-          reverse: reverse,
-          name: name,
-          type: type,
-          error: error("dig: unknown query type '$arg'\n", 2),
-        );
-      }
-      if (type != 'A') {
-        return (
-          reverse: reverse,
-          name: name,
-          type: type,
-          error: error('usage: dig [-x] <host> [TYPE]\n', 2),
-        );
-      }
-      type = upper;
     }
     if (name == null) {
       return (
@@ -2553,15 +2550,14 @@ final class SandboxBuiltins {
     for (final arg in args) {
       if (arg == '-b' || arg == '-t' || arg == '--binary' || arg == '--text') {
         // Binary/text mode is a no-op in the sandbox (no CRLF translation).
-        continue;
-      }
-      if (arg.startsWith('-') && arg != '-') {
+      } else if (arg.startsWith('-') && arg != '-') {
         return (
           const [],
           error("$name: invalid option -- '${arg.substring(1)}'\n", 2),
         );
+      } else {
+        paths.add(arg);
       }
-      paths.add(arg);
     }
     if (paths.isEmpty) paths.add('-');
     return (paths, null);
@@ -2617,20 +2613,17 @@ final class SandboxBuiltins {
       final arg = args[i];
       if (arg == '-d' && i + 1 < args.length) {
         destDir = args[++i];
-        continue;
-      }
-      if (arg == '-q' || arg == '-o') {
+      } else if (arg == '-q' || arg == '-o') {
         // Quiet/overwrite are the defaults in this subset.
-        continue;
-      }
-      if (arg.startsWith('-') && arg != '-') {
+      } else if (arg.startsWith('-') && arg != '-') {
         return (
           destDir: destDir,
           archives: archives,
           error: error('unzip: unsupported option $arg\n', 1),
         );
+      } else {
+        archives.add(arg);
       }
-      archives.add(arg);
     }
     return (destDir: destDir, archives: archives, error: null);
   }

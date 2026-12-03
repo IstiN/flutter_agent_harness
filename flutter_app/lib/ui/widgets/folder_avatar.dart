@@ -146,13 +146,9 @@ String? defaultHostToMountPath(ExecutionEnv env, String folderId) {
   while (true) {
     if (current case final SecretsExecutionEnv secrets) {
       current = secrets.delegate;
-      continue;
-    }
-    if (current case final SessionVarsExecutionEnv sessionVars) {
+    } else if (current case final SessionVarsExecutionEnv sessionVars) {
       current = sessionVars.delegate;
-      continue;
-    }
-    if (current case final ProjectMountEnv mount) {
+    } else if (current case final ProjectMountEnv mount) {
       final root = mount.mountedRoot;
       if (root == null || root.isEmpty || folderId.isEmpty) return null;
       if (folderId == root) return projectMountSegment;
@@ -160,8 +156,9 @@ String? defaultHostToMountPath(ExecutionEnv env, String folderId) {
         return '$projectMountSegment/${folderId.substring(root.length + 1)}';
       }
       return null;
+    } else {
+      return null;
     }
-    return null;
   }
 }
 

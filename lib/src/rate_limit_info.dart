@@ -326,12 +326,12 @@ String _resetSentence(
     }
     buffer.write('.');
     return buffer.toString();
-  }
-  if (countdown != null) {
+  } else if (countdown != null) {
     final phrase = formatHumanCountdown(countdown, localeCode: localeCode);
     return ' ${ru ? 'Повтор' : 'Try again'} $phrase.';
+  } else {
+    return ' ${ru ? 'Попробуйте позже.' : 'Try again later.'}';
   }
-  return ' ${ru ? 'Попробуйте позже.' : 'Try again later.'}';
 }
 
 /// Countdown for the reset: server-derived values only ([E2] clock-skew

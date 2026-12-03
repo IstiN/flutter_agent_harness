@@ -479,11 +479,13 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     }
     final result = await handler(this, stage, options, inputSource);
     final data = result.valueOrNull;
-    // WASM stages call this through subscribeStdout. Dart builtins do
-    // not, so emit their stream here; writeStageStdout still owns the
-    // single accumulated stdout and command-substitution feed.
-    if (data != null && data.stdout.isNotEmpty && !capture.isActive) {
-      options?.onStdout?.call(utf8.decode(data.stdout, allowMalformed: true));
+    if (data != null) {
+      // WASM stages call this through subscribeStdout. Dart builtins do
+      // not, so emit their stream here; writeStageStdout still owns the
+      // single accumulated stdout and command-substitution feed.
+      if (data.stdout.isNotEmpty && !capture.isActive) {
+        options?.onStdout?.call(utf8.decode(data.stdout, allowMalformed: true));
+      }
     }
     return result;
   }

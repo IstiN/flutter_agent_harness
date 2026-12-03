@@ -269,7 +269,10 @@ gates:
     enabled: true
     severity: warning
   # ── crap4dart 0.32.0 gates (2026-12-02 small-gates campaign) ────────────
-  # The six structural gates are ENFORCED at error: every app-code
+  # FOUR structural gates are ENFORCED at error (identical_branches,
+  # record_size, enum_name_contract, string_hazards — collapsible_flow
+  # disabled and sent upstream for rework, implicit_state pinned warning
+  # after its refactor was reverted): every app-code
   # finding was fixed to zero (no `// crap:ignore` used in the app — the
   # one escaped-interpolation hit was a real message-formatting bug and
   # got fixed). The deliberately-unfixed default-on mass gates are
@@ -279,9 +282,15 @@ gates:
   identical_branches:
     enabled: true
     severity: error
+  # DISABLED, sent upstream for rework (owner decision 2026-12-03, PR
+  # #2578): the rule's mandate is nesting reduction, but the
+  # redundant-else / always-exiting-else-if checks degrade into pure
+  # style flattening — churn without defect capture — and their
+  # transforms produced the two loop-walk regressions of review rounds
+  # 2-3. Re-enable only after crap4dart scopes the rule to real nesting
+  # wins. Its 23 fixed sites are reverted to the origin/main shapes.
   collapsible_flow:
-    enabled: true
-    severity: error
+    enabled: false
   # Pinned warning (PR #2578 review): the campaign's funnel-setter
   # centralization was REVERTED as out-of-scope — the gate's findings stay
   # as tracked warning debt until a follow-up card designs the right fix

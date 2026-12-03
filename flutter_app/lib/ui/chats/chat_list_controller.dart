@@ -450,10 +450,11 @@ final class ChatListController extends ChangeNotifier {
         (networkRelevant && _networkStatus == ChatLoadState.loading)) {
       return ChatLoadState.loading;
     }
-    if (facetEntries.isEmpty &&
-        (_localStatus == ChatLoadState.error ||
-            (networkRelevant && _networkStatus == ChatLoadState.error))) {
-      return ChatLoadState.error;
+    if (facetEntries.isEmpty) {
+      if (_localStatus == ChatLoadState.error ||
+          (networkRelevant && _networkStatus == ChatLoadState.error)) {
+        return ChatLoadState.error;
+      }
     }
     return ChatLoadState.empty;
   }

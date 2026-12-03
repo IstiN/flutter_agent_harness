@@ -19,7 +19,8 @@ typedef AwkInvocation = ({
 });
 
 /// Parses the `awk` argument list (pure).
-AwkInvocation parseAwkArgs(List<String> args) { // crap:ignore: argv-scan loop skeleton twinned with sandbox_builtins parseUnzipArgs — different option semantics; a generic scanner would obscure both — gh-1106.
+// crap:ignore: argv-scan loop skeleton twinned with sandbox_builtins parseUnzipArgs — different option semantics; a generic scanner would obscure both — gh-1106.
+AwkInvocation parseAwkArgs(List<String> args) {
   String? fieldSeparator;
   final positionals = <String>[];
   for (var i = 0; i < args.length; i++) {
@@ -36,20 +37,17 @@ AwkInvocation parseAwkArgs(List<String> args) { // crap:ignore: argv-scan loop s
         );
       }
       fieldSeparator = args[++i];
-      continue;
-    }
-    if (arg.startsWith('-F')) {
+    } else if (arg.startsWith('-F')) {
       fieldSeparator = arg.substring(2);
-      continue;
-    }
-    if (arg.startsWith('-') && arg != '-') {
+    } else if (arg.startsWith('-') && arg != '-') {
       return (
         fieldSeparator: fieldSeparator,
         positionals: positionals,
         error: (message: 'awk: unsupported option $arg\n', exitCode: 2),
       );
+    } else {
+      positionals.add(arg);
     }
-    positionals.add(arg);
   }
   if (fieldSeparator == r'\t') fieldSeparator = '\t';
 

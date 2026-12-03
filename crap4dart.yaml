@@ -76,7 +76,7 @@ coverage:
 
 # ─── Gates (issue #447) ────────────────────────────────────────────────────
 # 0.9.5 default-enables ALL built-in gates; the enforced set here is
-# broken_goldens + the six 0.32.0 structural gates (2026-12-02 campaign,
+# broken_goldens + FOUR 0.32.0 structural gates (2026-12-02 campaign:
 # error severity after the findings were fixed to zero), the mass gates
 # are pinned at warning, and everything else is disabled explicitly so a
 # bare `check --staged` (pre-commit, core-only #433 split) means exactly
@@ -316,9 +316,15 @@ gates:
   identical_branches:
     enabled: true
     severity: error
+  # DISABLED, sent upstream for rework (owner decision 2026-12-03, PR
+  # #2578): the rule's mandate is nesting reduction, but the
+  # redundant-else / always-exiting-else-if checks degrade into pure
+  # style flattening — churn without defect capture — and their
+  # transforms produced the two loop-walk regressions of review rounds
+  # 2-3. Re-enable only after crap4dart scopes the rule to real nesting
+  # wins. Its 23 fixed sites are reverted to the origin/main shapes.
   collapsible_flow:
-    enabled: true
-    severity: error
+    enabled: false
   # Pinned warning (PR #2578 review): the campaign's funnel-setter
   # centralization was REVERTED as out-of-scope — the gate's findings stay
   # as tracked warning debt until a follow-up card designs the right fix

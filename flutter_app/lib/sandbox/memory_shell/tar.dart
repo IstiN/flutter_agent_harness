@@ -243,25 +243,20 @@ GzipInvocation parseGzipArgs(List<String> args, {required bool decompress}) {
   for (final arg in args) {
     if (arg == '-d' || arg == '--decompress' || arg == '--uncompress') {
       unpack = true;
-      continue;
-    }
-    if (arg == '-k' || arg == '--keep') {
+    } else if (arg == '-k' || arg == '--keep') {
       keep = true;
-      continue;
-    }
-    if (RegExp(r'^-[1-9]$').hasMatch(arg)) {
+    } else if (RegExp(r'^-[1-9]$').hasMatch(arg)) {
       // Compression level; irrelevant for the in-memory subset.
-      continue;
-    }
-    if (arg.startsWith('-') && arg != '-') {
+    } else if (arg.startsWith('-') && arg != '-') {
       return (
         unpack: unpack,
         keep: keep,
         files: files,
         error: (message: 'gzip: unsupported option $arg\n', exitCode: 1),
       );
+    } else {
+      files.add(arg);
     }
-    files.add(arg);
   }
   return (unpack: unpack, keep: keep, files: files, error: null);
 }

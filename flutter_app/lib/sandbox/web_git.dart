@@ -726,20 +726,17 @@ final class WebGitCommands {
     for (final arg in args) {
       if (arg == '-d' || arg == '-D') {
         delete = true;
-        continue;
-      }
-      if (arg == '-r' || arg == '-a') {
+      } else if (arg == '-r' || arg == '-a') {
         // No remotes on web: list behaves like a plain branch listing.
-        continue;
-      }
-      if (arg.startsWith('-')) {
+      } else if (arg.startsWith('-')) {
         return (
           error: 'git branch: unknown option $arg',
           delete: false,
           positional: const <String>[],
         );
+      } else {
+        positional.add(arg);
       }
-      positional.add(arg);
     }
     return (error: null, delete: delete, positional: positional);
   }

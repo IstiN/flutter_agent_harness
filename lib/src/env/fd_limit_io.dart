@@ -148,10 +148,9 @@ bool _setSoftLimitFfi(int soft, int hard) {
 /// issue #2415: the bash tool must answer this as a typed, environmental
 /// failure, not an uncaught `ProcessException`.
 bool isFdExhaustion(Object error) {
-  // EMFILE (24) / ENFILE (23) — dart:io names the field `errorCode`.
-  if (error is ProcessException &&
-      (error.errorCode == 23 || error.errorCode == 24)) {
-    return true;
+  if (error is ProcessException) {
+    // EMFILE (24) / ENFILE (23) — dart:io names the field `errorCode`.
+    if (error.errorCode == 23 || error.errorCode == 24) return true;
   }
   return error.toString().contains('Too many open files');
 }
