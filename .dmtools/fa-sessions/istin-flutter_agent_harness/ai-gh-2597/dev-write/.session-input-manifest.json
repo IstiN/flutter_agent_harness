@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-03T18:25:13.878Z",
+  "ticketKey": "gh-2597",
+  "headSha": "24ce93ee80553f2be9330fef49d514881160a229",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:75d960bac9ef8938",
+      "size": 287
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:70380fdd5011a744",
+      "size": 151661
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:7e4abc4f1b646a64",
+      "size": 507703
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:bb31324d7264099a",
+      "size": 930
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:1b1f85045e1d5cfb",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:52be1b2783b21213",
+      "size": 12192
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:2eb2a94161ce4168",
+      "size": 1122
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:613c46707e144953",
+      "size": 5430
+    },
+    "request.md": {
+      "hash": "fnv1a64:cc8b673e998973ba",
+      "size": 14095
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:8dc2b552251aa5e5",
+      "size": 869
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:c5718344c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:eacfce51dfa02196",
+      "size": 14255
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:cc8b673e998973ba",
+      "size": 14095
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_Ss7f",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "packages/fa_ui/lib/src/stores/provider_registry.dart:235",
+      "resolved": false,
+      "body": "💡 **SUGGESTION — whole-store decrypt per debounced fetch.** `storedKeyFor` → `keychain.readAll()` runs on EVERY quick-select fetch (the controller debounces endpoint/key edits at 400 ms, `endpoint_models_controller.dart`), i.e. a settings-form keystroke can trigger a full secure-store read to find one slot. Today the store exposes only `readAll()` (no `read(name)` — 0 call sites), so: either add a targeted `read(name)` to the keychain store and use it here, or memoize the resolved value per entry id for the form's lifetime (invalidate on `rememberKey`/save). Not blocking — the correctness shape (session key wins, field stays empty, E10 → no-credential, provenance note) is right and the 274-line stored-credential test + goldens cover it."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:128bf73e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `Uri.parse` can now escape `fetchModelsForEndpointReport` — a malformed base URL throws instead of answering empty, and the app controller then silently blanks the list**\n\nThe restructured `_OpenAiCompatibleDialect.fetchReport` hoists\n`Uri.parse('$base/models')` (line 1254) into an outer `try` that has only a\n`finally` — the guarded inner region covers just the `httpClient.get` call. A\nbase URL that fails `Uri.parse` (e.g. the very plausible typo\n`http://host:port/v1` → `FormatException: Invalid port`; verified with a\n`dart` probe) now escapes `fetchReport`, `fetchModelsForEndpointReport` and\nthe public `fetchModelsForEndpoint`. Pre-change, the dialect's\n`on Object → _emptyInfo()` answered an empty info — the manual-entry fallback\ndepended on it, and this diff's own docstring still claims \"every failed\nbranch still answers an empty info\". Consequences:\n\n- App: the escaped throw lands in `EndpointModelsController.fetch`'s\n  `on Object` (endpoint_models_controller.dart:216-227), which clears `models`\n  and sets `emptyReason = null` — exactly the silent-empty blank this PR\n  exists to retire (ticket invariant 3: every empty answer has a named\n  reason), and it bypasses the new E1 keep-stale logic.\n- CLI/pickers: `fetchOpenAiCompatibleModels` (provider_models.dart:1132),\n  `unified_model_picker.dart:349`, `media_slot_picker_page.dart` — a saved\n  entry with a malformed URL now throws mid-picker where it listed-empty\n  before.\n\nNote the CodeMie dialect is safe: its `Uri.parse` sits inside\n`fetchCodeMieModels` and lands in the dialect's named `on Object` branch.\n\nSuggested fix — give the parse its own named branch, mirroring the pattern\nyou already established:\n\n```dart\nfinal Uri uri;\ntry {\n  uri = Uri.parse('$base/models');\n} on FormatException catch (error) {\n  return ModelsFetchReport(\n    info: _emptyInfo(),\n    diagnostic: ModelsFetchDiagnostic(\n      stage: ModelsFetchDiagnostic.stageModels,\n      message: 'unparseable base URL \"$base\": $error',\n    ),\n  );\n}\n```"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:c6d0d33d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the auth-hint heuristic guesses the auth method from credential shape, not from the entry's auth-method marker**\n\n`_looksLikeJwtCredential` (line 355) picks the remediation hint by counting\ndot segments: a cookie string that happens to contain exactly two dots with\nnon-empty segments is told \"re-run the JWT flow (/provider codemie jwt)\" even\nthough the entry is an SSO cookie entry. The ticket's E5 pins the intent as\n\"the hint depends on the entry's auth-method marker when known\" — and the\nauth-method marker DOES exist where the entry is known (the CLI's\n`codemie_provider_commands.dart` records it); the dispatch just doesn't carry\nit to the dialect.\n\nOptions, cheapest first: document the shape heuristic as the dialect-level\nbest-effort (it is already half-documented in the doc comment — add the\ncookie-with-two-dots caveat); or thread the entry's auth-method through\n`fetchModelsForEndpoint(Report)` as an optional marker next to `project`,\nusing the shape only as the fallback. Either way the 401 status, which is\nwhat actually gates the remediation, is already correct — this only refines\nwhich of the two fix-it hints is shown, so it can ride a follow-up if you\nprefer."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:059e8539",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — commit `2208c18bab` (`lib/src/providers/models_for_endpoint.dart`, `_OpenAiCompatibleDialect.fetchReport`).\n\nThe parse now guards itself with its own named branch, exactly along the suggested shape:\n\n```dart\nfinal Uri uri;\ntry {\n  uri = Uri.parse('$base/models');\n} on FormatException catch (error) {\n  return ModelsFetchReport(\n    info: _emptyInfo(),\n    diagnostic: ModelsFetchDiagnostic(\n      stage: ModelsFetchDiagnostic.stageModels,\n      message: 'unparseable base URL \"$base\": $error',\n    ),\n  );\n}\n```\n\nDetails:\n\n- The guard sits **before** `http.Client()` allocation, so an owned client is never created (and never leaked) on the failure path — the answer returns before the outer `try/finally` that closes the client is entered.\n- The answer-empty contract is restored end to end: `fetchReport` → `fetchModelsForEndpointReport` → `fetchModelsForEndpoint` all answer an empty info with the named `unparseable base URL \"…\" : FormatException …` diagnostic instead of throwing — the app controller's `on Object` silent-blank path and the CLI pickers (`provider_models.dart`, `unified_model_picker.dart`, `media_slot_picker_page.dart`) get the named empty answer they used to get pre-restructure.\n- The dialect docstring now names the branch explicitly (the stale \"every failed branch still answers an empty info\" claim is true again, including the URL-parse case).\n\n**Test (RED→GREEN):** `test/providers/models_for_endpoint_test.dart`, generic openai-compatible group — `a malformed base URL names the branch instead of throwing`: dispatches `fetchModelsForEndpointReport('http://host:port/v1', …)` through the real routing (the exact `FormatException: Invalid port` shape from the review, with a MockClient wired to prove no request is needed/issued) and asserts `isEmpty`, a non-null diagnostic, and `reasonText` containing `unparseable base URL` + the base URL. Verified failing before the fix (`FormatException` escaped at line 1254) and passing after (`dart test test/providers/models_for_endpoint_test.dart` → 31 passed)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:0f91031e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Addressed — documented option (a), the cheapest of the two you offered** — commit `2208c18bab` (`_looksLikeJwtCredential` doc comment).\n\nThe doc comment now states the heuristic is **best-effort by shape, not the entry's auth-method marker**, and names the exact caveat you flagged: a cookie value that happens to carry exactly two dots with non-empty segments around them is classified JWT-shaped and gets the «re-run the JWT flow (/provider codemie jwt)» hint even though the entry is an SSO cookie entry. It also records the intended follow-up: thread the entry's auth-method marker (as recorded by `codemie_provider_commands.dart`) through `fetchModelsForEndpoint(Report)` next to `project`, keeping this shape classification only as the fallback when the marker is unknown.\n\nWhy document rather than thread the marker in this lap: the 401/403 status — which actually gates the remediation and the named `auth` reason — is independent of this guess, so no observable behavior is wrong on the E5 pinned path today (the marker-carrying entries reach the dialect only from CLI call sites that do not ride it into the dispatch either); the refinement is a public-dispatch signature change (`fetchModelsForEndpoint`/`fetchModelsForEndpointReport` + every picker call site) that does not belong inside this PR's surgical scope, and your thread explicitly allows it to ride a follow-up. The E5 acceptance wording «the hint depends on the entry's auth-method marker **when known**» stays satisfied at the dialect level once the marker is threaded — that follow-up keeps this doc comment as its contract note.\n\nNo code behavior changed in this thread, so no new test is required; the existing hint tests (401 SSO-cookie → re-run SSO hint, JWT-shaped → JWT-flow hint, in `test/providers/models_for_endpoint_test.dart`) still pin the shape-classification behavior as documented."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:1908aa19",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: gh-2597's core is solid — stored-credential resolution (`storedKeyFor`) mirrors the boot-hydration slots read-only, session-key precedence is preserved, the dialect failure branches are named, and all touched suites verify green locally (SDK 54, fa_ui registry 17, app controller+settings 47; `dart analyze` clean). One important regression: the restructured OpenAI-compatible `fetchReport` lets a malformed base URL throw out of the public dispatch instead of answering empty — recreating a silent blank in the app and a new throw path in the CLI pickers.\n\n**Key Issues**:\n- ⚠️ `models_for_endpoint.dart:1254` — `Uri.parse` of the base URL sits outside every catch in `_OpenAiCompatibleDialect.fetchReport`; `http://host:port/v1` (verified `FormatException: Invalid port`) now escapes `fetchModelsForEndpointReport`, the app controller's catch blanks the list with no reason, and CLI/picker call sites get an exception where they previously got an empty answer.\n- 💡 `models_for_endpoint.dart:355` — the auth remediation hint is chosen by credential shape (two dots ⇒ \"re-run the JWT flow\"), not by the entry's auth-method marker the ticket's E5 pins; a dotted cookie gets the wrong fix-it hint.\n\n**Digest** (no action required to merge):\n- `flutter_app/lib/ui/screens/endpoint_models_controller.dart:189` — on a kept-stale named failure, `fromBundledCatalog = bundled` clears the bundled badge while the stale bundled-sourced list stays visible.\n- `flutter_app/test/goldens/goldens/settings_stored_credential_note.png` — materialized on a runner whose raster diffs every pre-existing settings golden; the REG job on CI ubuntu is the authority — confirm it stays green.\n- `packages/fa_ui/lib/src/stores/provider_registry.dart:229` — `storedKeyFor` runs a full `keychain.readAll()` on every debounced editor fetch; boot hydration reads it once per boot. Bounded by the debounce, fine for v1.\n- Changelog correctly scopes the compat claim to `fetch`-overriding dialects, but `ModelListDialect.fetchReport` overriders outside this tree do lose the old signature (new required-to-accept named param).\n\n**Next Steps**:\n1. Guard the `Uri.parse` in `_OpenAiCompatibleDialect.fetchReport` with its own named diagnostic branch (restore the answer-empty contract; see the inline thread for the exact shape).\n2. Either document the shape-heuristic caveat in `_looksLikeJwtCredential` or thread the entry's auth-method marker next to `project`.\n3. Everything else in the digest is follow-up material — do not block on it."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:f355682d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework lap closes both open findings: the `Uri.parse` escape in `_OpenAiCompatibleDialect.fetchReport` now guards itself with a named `unparseable base URL` branch before any client allocation (31/31 provider tests green, `dart analyze` clean), and the JWT-shape heuristic documents the two-dots cookie caveat exactly as offered. The re-review delta's bulk is the merge-up of origin/main (#2593, gh-2592) — byte-identical to main and outside this PR's `origin/main...HEAD` diff, so nothing new to review there.\n\n**Key Issues**: none open — zero 🚨/⚠️ findings this round; no inline threads.\n\n**Digest** (no action required to merge):\n- `lib/src/providers/models_for_endpoint.dart:878` — `_fetchModelsList` (Copilot) parses `$base/models` outside its named-branch `try`: pre-existing on main, outside this PR's diff, narrow exposure (needs a copilot-matching malformed URL). Same defect class F1 fixed — fold into a follow-up that backports the named-branch pattern.\n\n**Next Steps**:\n1. Merge — no rework required; the digest line is follow-up material."
+    }
+  ]
+}
