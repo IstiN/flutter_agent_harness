@@ -1,0 +1,229 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-03T22:44:11.909Z",
+  "ticketKey": "gh-2602",
+  "headSha": "8946042e5fe6ae4fb250bc2189614c98758cee35",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:fa8c42d890faa5da",
+      "size": 482
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:c1ac1fe977dcdc09",
+      "size": 119109
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:26cffd64b89e5a31",
+      "size": 2910467
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:0a36d9d62d3ce6e8",
+      "size": 503
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f88b8b87366cb8c6",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:860a5c5f25bf3944",
+      "size": 27350
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:edfb8a87be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:5903e1ca010974b1",
+      "size": 4031
+    },
+    "request.md": {
+      "hash": "fnv1a64:34012bbb2d85b149",
+      "size": 9235
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:a828457fc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:ca4bd3c0448c25b5",
+      "size": 9374
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:34012bbb2d85b149",
+      "size": 9235
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:a53900b6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6_UG3t` — 💡 SUGGESTION: boot warning misses the registry leg\n\n**Fixed** — the warning half now walks the same legs as the serving half.\n\n## Entry-aware credential scan\n\n`lib/src/model_roles/model_resolver.dart` — `_isCopilotKindMismatch` now resolves the credential markers through `_credentialMarkers`: the raw ref's `baseUrl`/`apiKeyName` first; when the catalog misses `ref.provider` (the registry leg), the named entry's `baseUrl`/`keyName` fill the ref's blanks — exactly the fold `_throughCustomEntry` applies at serving time. A `provider: my-entry` ref whose ENTRY carries `baseUrl: https://api.enterprise.githubcopilot.com` + `apiType: openai` now fires the boot warning naming the role, instead of the entry serving copilot silently. The fold only happens on the catalog miss, so a catalog-resolvable ref that happens to share an entry's name is judged by its own markers — the same precedence `_buildEntry` walks.\n\n## The related nit (`_effectiveChainKind` build filter)\n\n`_effectiveChainKind` resolves both legs with `honorBuildFilter: true` now — the catalog leg and the registry-entry `apiType` leg — the same filter `_buildEntry`/`_registryLeg` apply, so under an active build filter the warning judges the same catalog the serving side walks.\n\n## Test\n\n`test/model_roles/model_resolver_copilot_kind_test.dart` — `registry leg: a ref naming an entry with apiType openai on a Copilot entry baseUrl fires the warning (the serving self-heal is not silent anymore)`: the exact `models:` ref → entry(`apiType: openai`, Copilot baseUrl) shape you described; asserts `copilotChainWarning` names `role default` and serving still heals to `copilot`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:2743516e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "(Same anchor — about step 1 of `_applySessionFolderModelState`, `resolveCliProviderSpec(leafModel.provider)`.) 💡 **SUGGESTION (AC9 from the issue) — the leaf binding must win even after a local context trim.** The session's leaf carried `model_change {provider: copilot, …}` from 01.12, yet the 18:36 resume fell through to the folder state right after a `context_trim_receipt` («resumed transcript exceeded the context window»). If `context.model` (the `SessionModelPin` from `_deriveState`) comes back null on the trimmed path, step 1 silently degrades to step 2 — the exact regression window v1.0.821→v1.0.823. Please add a regression test: a session whose `model_change` sits in the trimmed-away region (or behind a compaction checkpoint) still restores the leaf binding (`provider: copilot`) and does NOT read the folder state; if the pin cannot survive the trim, say so in a boot note instead of a silent fallthrough."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:7c56a9cb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING — re-open of the review thread on this hunk: the incident's own path (`model-state.json` restore) is still not healed at head bf41b4bd60.**\n\nThis hunk heals the roles-chain write (`_repinRolesChain`), and that is real progress: in **roles mode** a resume now re-pins the chain with the credential's kind and serving is correct. But the restore path this thread pointed at is unchanged:\n\n1. **`_applySessionFolderModelState` step 2** (`session_commands.dart:1732`) still hands `providerKind: state.providerKind` straight into `_applyRestoredModelBinding` → `buildCliDefaultModel` — no `copilotChainProviderKind`, no entry-kind lookup. The G3 binding gate does not save it: `provider_model_binding.dart:407-411` explicitly scopes the family check to family-exclusive canonical endpoints and names Copilot a *router* (\"routers (OpenRouter, Copilot, DIAL, …) carry no verdict\"), so `openai-completions @ https://api.enterprise.githubcopilot.com` passes **leniently** and proceeds.\n2. **The non-roles leg 401s and re-poisons.** When `_restoreUsesRolesChain` is false (`rolesDriven` false or no resolver), the restore wires `catalogStreamFunction(spec.kind, …)` (`session_commands.dart:1828-1833`) — the plain-OpenAI adapter serves the valid `ghu_` token as a static Bearer → first request 401s, then `this.providerKind = spec.kind` and the folder-state rewrite persist `openai-completions` again: every resume re-enters the exact repro from the card (v1.0.823 `model-state.json` = `{\"providerKind\":\"openai-completions\",\"baseUrl\":\"https://api.enterprise.githubcopilot.com\",…}`).\n3. **Even the healed roles leg never converges.** `_finishRestoreBinding` (`session_commands.dart:2071-2080`) records `model_change` with `built.provider` = the generic kind, `agent.state.model` carries it, the status bar shows it, and `model-state.json` is rewritten from the unhealed fields — so the persisted state stays wrong forever and every boot re-walks the unhealed restore with serving healed only as a side effect of the chain re-pin.\n4. **No regression test.** The PR adds tests for the writers and the resolver, but none resumes with the incident's JSON and asserts the token exchange (`copilot_internal/v2/token`) is called and the persisted kind says `copilot`.\n\nPlease implement the thread's original ask at this head: (1) map the kind in `_applySessionFolderModelState` (entry `apiType` when `customProvider` names an entry, else `copilotChainProviderKind(state.providerKind, baseUrl: state.baseUrl, apiKeyName: …)`) before `_applyRestoredModelBinding`; (2) persist the healed kind back into the folder state / session state; (3) add the resume repro test. Without it, \"Closes #2602\" leaves the reported repro red on the legacy path."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:5bc9253f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT — `isCopilotBaseUrl` suffix match has no dot boundary, and this PR promotes it from a serving hint to a config-WRITE gate.**\n\n`isCopilotBaseUrl` (`copilot_oauth.dart:41-42`, pre-existing) is `host.endsWith('githubcopilot.com')` — no dot before the suffix. That was tolerable when it only colored dispatch decisions for providers already riding the Copilot adapter, but this PR now uses the same predicate in `copilotChainProviderKind` to **decide what gets written into `~/.fah/config.yaml`** (all five writers: settings-hub pick, `switchProvider`, `switchModel`, `_switchToCustomModel`, `_repinRolesChain`) and to steer the resolver self-heal and the 401 enrichment.\n\nVerified behavior (exact predicate):\n\n```text\nhttps://api.enterprise.githubcopilot.com -> kind=copilot   (correct)\nhttps://notgithubcopilot.com/v1          -> kind=copilot   (WRONG)\nhttps://fakegithubcopilot.com            -> kind=copilot   (WRONG)\n```\n\nA user serving a plain OpenAI-compatible endpoint whose host merely **ends** with `githubcopilot.com` (a self-hosted gateway named `…githubcopilot.com`, a typo-squat, a corporate proxy domain) currently gets: chain writes flipped from `provider: openai` to `provider: copilot`, serving routed through the token-exchange adapter against that foreign host (GitHub OAuth exchange + `proxy-ep` derivation will fail against a non-GitHub endpoint), and the 401 hint mis-blaming the kind. A previously working setup breaks on the next `/model` re-pin.\n\nFix: tighten the boundary once, at the predicate — `host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com')` — and add a `notgithubcopilot.com` no-write case to the byte-identity tests. Every consumer (writers, resolver, key-status) inherits the correction."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:50502fad",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION — the boot warning's raw-ref scan misses the registry leg that the serving half of the same rule covers.**\n\n`copilotChainWarningFor` scans only the **raw config refs** (`ref.baseUrl` / `ref.apiKeyName`). A mismatch arriving through the `customProviders:` registry leg — a role ref like `provider: my-entry` where the **entry** carries `baseUrl: https://api.enterprise.githubcopilot.com` + `apiType: openai` — is invisible to the scan: the ref itself has no Copilot markers, so no warning fires.\n\nThe serving half disagrees: in `_buildEntry` the self-heal runs **after** the registry leg reassigns `ref` via `_throughCustomEntry` (entry `baseUrl`/`keyName` folded in), so `_copilotKindSpec` sees the Copilot host and heals serving to `copilot` silently. Same rule, two halves, opposite verdicts — the entry serves correctly but the user never gets the boot line naming the role and the `/model` fix, and the persisted `apiType: openai` keeps the mismatch alive.\n\nSuggested: run the same entry-aware resolution in `copilotChainWarningFor` (fold `entry.baseUrl`/`entry.keyName` into the credential check, exactly as `_registryLeg`/`_throughCustomEntry` do), and add a test for the `models:` ref → entry(`apiType: openai`, Copilot baseUrl) shape asserting the warning names the role. Related nit while there: `_effectiveChainKind` resolves without `honorBuildFilter: true`, so under an active build filter the warning judges a kind the serving side would skip."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:589fbbca",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION — re-open of the review thread on this hunk (AC9): the leaf binding must win even after a local context trim — still no regression test at head bf41b4bd60.**\n\nUnchanged since the thread: `_applySessionFolderModelState` step 1 (`session_commands.dart:1707-1719`) still requires `leafModel.baseUrl != null || leafModel.customProvider != null` and silently falls through to the folder state when the leaf pin is absent. The reported window — a `context_trim_receipt` right before resume dropping `context.model`, so the session's `model_change {provider: copilot, …}` (from 01.12) is ignored and the poisoned folder state wins — is exactly the interaction this PR's write-heal does not cover, because the heal lives in the writers, not in the restore precedence.\n\nThe ask stands: add a regression test where the leaf `model_change` sits in the trimmed-away region (or behind a compaction checkpoint) and assert the restore still lands `provider: copilot` — or, if a leaf pin genuinely cannot survive the trim, surface that in a boot note instead of the silent step-2 fallthrough. Pairs with the BLOCKING thread on this hunk: once the folder state itself is healed, the fallthrough stops being harmful; until then the trim window re-enters the 401-bound shape."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:4a2a7c08",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT — the aggregated warning names only the last mismatched role's provider when roles ride different providers.**\n\n`provider = mismatched.first.provider;` (`model_resolver.dart:122`) is overwritten per role inside the loop. With `default` on `provider: openai` and `smol` on `provider: azure` (both on a Copilot credential), the one aggregated line reads `role default, smol: Copilot credential with provider openai — …` — wrong for `smol`. E4 only exercises same-provider roles, so it can't catch this. Either collect distinct providers (`provider openai, azure`) or drop the provider from the wording when they differ; the `/model to re-pin as copilot` fix is identical either way."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:54ec7ea1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6_Sp0N` — 🚨 BLOCKING: folder-state restore not healed\n\n**Fixed** — the restore path is healed at the site you anchored, with the persistence and the repro test you asked for.\n\n## (1) The kind is mapped before the binding applies\n\n`lib/src/cli/session_commands.dart` — `_applySessionFolderModelState`:\n\n- **Step 2 (folder state)** now routes the persisted kind through a new `_restoreChainKind` helper before `_applyRestoredModelBinding`:\n  - `customProvider` names a saved entry → `resolveCliProviderSpec(entry.apiType)?.kind`;\n  - then `copilotChainProviderKind(kind, baseUrl: state.baseUrl, apiKeyName: entry?.keyName)` — the same shared predicate the writers use.\n  - The incident triple `{\"providerKind\":\"openai-completions\",\"baseUrl\":\"https://api.enterprise.githubcopilot.com\",\"customProvider\":\"copilot-Uladzimir-Klyshevich_epam\"}` now restores as `copilot`.\n- **Step 1 (leaf binding)** heals the same way — an older build's leaf pin can carry the generic kind onto a Copilot host too, so `spec.kind` goes through the identical rule (entry looked up from `leafModel.customProvider`).\n\nBecause the heal runs BEFORE `_applyRestoredModelBinding`, everything downstream converges: `built.provider` is `copilot`, so `this.providerKind`, the legacy `catalogStreamFunction` wiring (the non-roles leg that 401'd), the roles re-pin, `_finishRestoreBinding`'s `model_change` record, and the status bar all carry the healed kind (your point 3 — the roles leg now converges too).\n\n## (2) The healed kind is persisted back\n\nWhen `_restoreChainKind` changes the kind, step 2 writes the healed triple back via `saveFolderModelState` (same `modelId`/`baseUrl`/`customProvider`). The state file is the per-folder cache that was the re-poison vector — healing it is what the restore's own `restored ... (copilot)` line announces; the stored roles config YAML stays untouched (the no-silent-config-writes contract is unchanged). Non-Copilot states (`restoredKind == state.providerKind`) are byte-identical — no write.\n\n## (3) The repro test\n\nNew `test/cli/session_restore_copilot_kind_test.dart` — `BLOCKING repro: the incident folder state resumes through the Copilot token exchange and rewrites the state to copilot`:\n\n- seeds the session + the incident folder state exactly as quoted;\n- resumes on the legacy non-roles wiring with a `MockClient` (`catalogStreamOverride` → real `providerStreamFunction(kind, key, httpClient: mock)`);\n- asserts the catalog was asked for `copilot`, the mock saw `copilot_internal/v2/token` (the exchange the plain-OpenAI adapter never makes), the output says `restored gemini-4-carbon (copilot)`, and the rewritten `model-state.json` says `providerKind: copilot`.\n\nSibling tests cover: endpoint-keyed state (no entry pin) healing via the host rule, a stale generic state over an `apiType: copilot` entry, non-Copilot byte-identity (state file NOT rewritten), the `notgithubcopilot.com` no-write case, and the trimmed-resume fallthrough (see thread `PRRT_kwDOTXdlLc6_UG8f`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:3c8c809b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6_Sp3h` — 💡 SUGGESTION (AC9): leaf binding must win after a trim\n\n**Fixed** — with both halves you allowed: the fallthrough is no longer silent, and with the folder state itself healed it can no longer land the 401-bound shape.\n\n## What we did NOT do, and why\n\nThe leaf pin genuinely **cannot** survive that trim today: the derived `context.model` comes from `_deriveState(path)` over the boundary-bounded resident branch — a `model_change` outside the resident window is simply not in the path. Making the pin survive would mean reaching past the resident window (re-parsing non-resident chunks at boot), which is the residency contract the gh-241 walk deliberately bounds. So we took your second branch:\n\n## The boot note (no silent step-2 fallthrough)\n\n`lib/src/cli/session_commands.dart` — `_applySessionFolderModelState` step 2 now prints, when the leaf pin is absent AND the resume walk left records out of residency (`resumeWalkReport().droppedByBudget > 0 || hasOlder`):\n\n```\nnote: resumed a trimmed transcript with no model pin — this folder's saved model binding applies\n```\n\nA fully resident session with no pin never had one — the folder's per-folder memory applying silently there is the designed behavior, so the note keys on the walk report, not on \"pin absent\" (which would fire on every plain default-provider resume).\n\n## The fallthrough is harmless now\n\nPaired with the BLOCKING fix (thread `PRRT_kwDOTXdlLc6_UGvc`): the folder state the trim falls through to is itself healed to `copilot` (and persisted healed), so the trim window re-enters a serving restore instead of the 401-bound shape.\n\n## Regression test\n\n`test/cli/session_restore_copilot_kind_test.dart` — `a trimmed resume whose model pin sits behind the compaction boundary says so and still lands the healed folder state`: a session whose `model_change {provider: copilot, …}` sits BEFORE a compaction record (so the boundary-bounded walk leaves it non-resident and the derived pin is null) resumes with the poisoned folder state present — the test asserts the note prints, the catalog is asked for `copilot`, the exchange (`api.github.com`) runs, and the persisted state says `copilot`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:ba3728c3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6_UGvc` — 🚨 BLOCKING re-open: restore path still not healed at bf41b4bd60\n\n**Fixed** — all four points, same fix as the original thread (this is the same finding; one heal covers both).\n\n1. **Step 2 kind mapping** — `_applySessionFolderModelState` (`lib/src/cli/session_commands.dart`) now routes the persisted kind through `_restoreChainKind`: entry `apiType` kind when `customProvider` names an entry, then `copilotChainProviderKind(kind, baseUrl: state.baseUrl, apiKeyName: entry?.keyName)` — before `_applyRestoredModelBinding`. Step 1 (leaf pin) applies the identical rule. Your G3 observation is correct — we did not rely on the lenient router verdict; the kind is healed upstream of the gate.\n\n2. **The non-roles leg no longer 401s or re-poisons** — with the healed kind, `built.provider` is `copilot`, so the legacy `catalogStreamFunction` wiring serves the copilot adapter (token exchange + `proxy-ep`), and the persisted state is rewritten healed (see 4).\n\n3. **The roles leg converges** — `_finishRestoreBinding` records `model_change` with the healed `built.provider`; `this.providerKind` and the status bar carry `copilot`; the state-file rewrite (now explicit on heal) persists `copilot`. Every boot no longer re-walks an unhealed triple.\n\n4. **The regression test exists** — `test/cli/session_restore_copilot_kind_test.dart` `BLOCKING repro: …`: resumes with the incident JSON `{\"providerKind\":\"openai-completions\",\"baseUrl\":\"https://api.enterprise.githubcopilot.com\",\"customProvider\":\"copilot-Uladzimir-Klyshevich_epam\"}`, asserts the `MockClient` sees `copilot_internal/v2/token`, and asserts the rewritten `model-state.json` says `providerKind: copilot`. Plus endpoint-keyed, entry-`apiType`-copilot, byte-identity (no-write), `notgithubcopilot.com` (no-write), and trimmed-resume variants.\n\nAlso done from your framing: the restore-side heal makes the persisted shape converge so `Closes #2602` holds on the legacy path, not only in roles mode."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:963fddcf",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6_UGy5` — ⚠️ IMPORTANT: `isCopilotBaseUrl` has no dot boundary\n\n**Fixed** — the predicate, at the single site you asked for.\n\n## The predicate\n\n`lib/src/providers/copilot_oauth.dart`:\n\n```dart\nbool isCopilotBaseUrl(String baseUrl) {\n  final host = Uri.tryParse(baseUrl)?.host;\n  if (host == null) return false;\n  return host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com');\n}\n```\n\nYour verified table now behaves correctly: `api.enterprise.githubcopilot.com` → copilot; `notgithubcopilot.com/v1` and `fakegithubcopilot.com` → NOT copilot. Every consumer inherits the correction — the five chain writers (`copilotChainProviderKind`), the resolver self-heal and boot scan, the key-status 401 enrichment, and the pre-existing model-listing dialect match.\n\n## The no-write test cases\n\n- `test/cli/settings_flow_copilot_kind_test.dart` — `a host merely ENDING in githubcopilot.com is NOT a Copilot credential — the write stays byte-identical (no dot boundary, no flip)`: the agent-models pick on a saved entry riding `https://notgithubcopilot.com/v1` (generic `apiType: openai`, non-Copilot key slot) writes `provider: openai` — no flip, no warning.\n- `test/model_roles/model_resolver_copilot_kind_test.dart` — `a host merely ENDING in githubcopilot.com is not a Copilot credential — no warning, serving stays generic` (`notgithubcopilot.com` and `fakegithubcopilot.com` refs serve through `openai-completions`).\n- `test/cli/session_restore_copilot_kind_test.dart` — the restore keeps the generic kind for a `notgithubcopilot.com` state and does NOT rewrite the state file.\n- `test/providers/copilot_test.dart` — a dedicated `isCopilotBaseUrl` group: the three real hosts + the apex domain match; `notgithubcopilot.com`, `fakegithubcopilot.com`, and `xgithubcopilot.com.evil.test` do not; unparseable input does not."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:44640755",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "(Anchored at the re-pin hunk — the comment is about the untouched folder-state restore at `_applySessionFolderModelState` step 2, `providerKind: state.providerKind` → `buildCliDefaultModel`.) 🚨 **BLOCKING — the incident's own path is not covered.** This PR heals the two writers (`/model`, `models:` definition), the chain re-pin and the resolver's chain loader — but the folder-state restore still hands `providerKind: state.providerKind` straight to `buildCliDefaultModel` (no `copilotChainProviderKind`, no entry-kind lookup). The reporter's `--resume` on 1.0.823 went through exactly this line: `model-state.json` = `{\"providerKind\":\"openai-completions\",\"baseUrl\":\"https://api.enterprise.githubcopilot.com\",\"customProvider\":\"copilot-Uladzimir-Klyshevich_epam\"}` → plain-OpenAI model → 401 on the first request; the folder state is then rewritten from `this.providerKind` = openai → every resume re-poisons (4 × `model_change provider: openai` today, all after the first resume). Please: (1) map the kind there the same way — `customProvider` names an entry → `resolveCliProviderSpec(entry.apiType)?.kind`, else `copilotChainProviderKind(state.providerKind, baseUrl: state.baseUrl, apiKeyName: …)` — before `_restoreModelWiring`; (2) persist the healed kind back into the folder state; (3) a test that resumes with the JSON above and asserts the exchange is called (`MockClient` sees `copilot_internal/v2/token`) and the rewritten `model-state.json` says `copilot`. Without this the card's own repro stays red after merge."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:2ed5c0ea",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6_UG8f` — 💡 SUGGESTION re-open (AC9): trimmed-transcript regression test\n\n**Fixed** — see the full answer on the twin thread `PRRT_kwDOTXdlLc6_Sp3h`; the short form:\n\n- The leaf pin genuinely cannot survive the trim (the derived pin comes from `_deriveState` over the boundary-bounded resident branch), so we took your second branch: the step-2 fallthrough now prints `note: resumed a trimmed transcript with no model pin — this folder's saved model binding applies` instead of staying silent (`session_commands.dart`, `_applySessionFolderModelState`; keyed on `resumeWalkReport()` so plain never-pinned resumes stay silent as designed).\n- With the BLOCKING heal (thread `PRRT_kwDOTXdlLc6_UGvc`) the fallthrough itself lands `copilot` — the 401-bound shape is gone from this window too.\n- The regression test: `test/cli/session_restore_copilot_kind_test.dart` `a trimmed resume whose model pin sits behind the compaction boundary says so and still lands the healed folder state` — the session's `model_change {provider: copilot, …}` sits before a compaction record, the boundary-bounded walk leaves it non-resident (pin null), and the test asserts the note prints, the catalog is asked for `copilot`, the exchange runs, and the persisted state says `copilot`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:fc942771",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread `PRRT_kwDOTXdlLc6_UHAo` — 🪶 NIT: aggregated warning names only the last role's provider\n\n**Fixed** — your first option: distinct providers are collected and named.\n\n`lib/src/model_roles/model_resolver.dart` — `copilotChainWarningFor` collects the mismatched roles' providers into a set and joins them: `role default, smol: Copilot credential with provider openai, azure — cannot authenticate; /model to re-pin as copilot (served as copilot)`. Same-provider roles keep the previous wording (`provider openai`) byte-for-byte, and the `/model` fix is unchanged.\n\nTest: `test/model_roles/model_resolver_copilot_kind_test.dart` — `E4 variant: roles riding DIFFERENT providers name every distinct provider in the one aggregated line` (`default` on `openai`, `smol` on `azure` → one line containing `provider openai, azure`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:f5be6ed7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The writer/resolver/key-status heal for gh-2602 is well-built (predicate shared across all five writers, non-Copilot writes byte-identical, 38 targeted tests green, `dart analyze` clean) — but the incident's own repro path (`model-state.json` restore) is still unhealed, so \"Closes #2602\" does not hold yet. One blocking re-open (restore path, incl. the lenient router verdict in the G3 gate), one important predicate hardening (`isCopilotBaseUrl` now gates config writes without a dot boundary).\n\n**Key Issues**:\n1. 🚨 `session_commands.dart:2017` — folder-state restore still serves `state.providerKind` on a Copilot host; non-roles resume 401s and re-poisons the state every boot; no repro test.\n2. ⚠️ `copilot_oauth.dart:66` — `endsWith('githubcopilot.com')` without a dot boundary now flips config writes for hosts like `notgithubcopilot.com` (verified).\n3. 💡 `model_resolver.dart:110` — boot warning misses registry-leg mismatches that serving silently heals.\n4. 💡 `session_commands.dart:2018` — AC9 trimmed-transcript leaf-binding regression test still missing (re-open).\n5. 🪶 `model_resolver.dart:122` — aggregated warning names only the last mismatched role's provider.\n\n**Digest**: `model_resolver.dart:150` — `_effectiveChainKind` resolves without `honorBuildFilter: true`, diverging from `_buildEntry`'s catalog leg under an active build filter (warning-side only).\n\n**Next Steps**:\n1. Map the kind in `_applySessionFolderModelState` (entry `apiType` / `copilotChainProviderKind`), persist the healed kind into folder + session state, add the resume repro test (see comment 1).\n2. Tighten `isCopilotBaseUrl` to `host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com')` + a no-write test case.\n3. Registry-leg-aware boot scan; leaf-binding trim test; warning provider wording.\n\nRegistry: F1 re-introduced (partially healed — roles leg only), F2 re-introduced (unchanged); both re-raised as matching candidates 1 and 4."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:5f59aa6b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (re-review round @ f5911fc9c)\n\n**Summary**: All five previously raised findings are fixed in rework commit f5911fc9c with citable hunks and passing regression tests (111 tests across the five touched suites green, `dart analyze` clean). The restore path now heals the Copilot kind at both precedence steps and persists it back — the incident's own `--resume` repro (F1) passes: the token exchange runs, `model-state.json` converges to `copilot`, no re-poison.\n\n**Next Steps**:\n1. Merge — no blocking or important findings remain; the converging restore plus the tightened dot-boundary predicate close the ticket's reported repro.\n2. Digest (suggestion-tier, outside the diff — no thread): `bin/fah_runapp.dart:675` — a plain boot (no `--resume`/`--session`) still applies the folder state's raw kind, so a never-resumed poisoned folder 401s once (now with the honest «entry kind must be copilot» hint) until the first resume converges the state file; the changelog's «the boot restore heals the folder model state» names the session restore — consider wording it so the plain-boot path is not read as self-healing."
+    }
+  ]
+}
