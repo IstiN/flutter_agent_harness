@@ -282,9 +282,13 @@ gates:
   collapsible_flow:
     enabled: true
     severity: error
+  # Pinned warning (PR #2578 review): the campaign's funnel-setter
+  # centralization was REVERTED as out-of-scope — the gate's findings stay
+  # as tracked warning debt until a follow-up card designs the right fix
+  # (guarded transitions / enum state machines, gate-findings-only).
   implicit_state:
     enabled: true
-    severity: error
+    severity: warning
   record_size:
     enabled: true
     severity: error
