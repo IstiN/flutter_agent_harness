@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-03T23:52:00.772Z",
+  "ticketKey": "pr-2603",
+  "headSha": "7d55f18ccf96bb232b7539064b01babed0bcbb9f",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "merge_conflicts.md": {
+      "hash": "fnv1a64:d5a1898948f569b3",
+      "size": 525
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:bab00b9ca1d52e48",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:cebc36005234eaaf",
+      "size": 12276
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:82fe74077e8482d7",
+      "size": 2863
+    },
+    "request.md": {
+      "hash": "fnv1a64:76aafbf277aefe1e",
+      "size": 2526
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:7de6a97ec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:e12bec2bcd540134",
+      "size": 2599
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:76aafbf277aefe1e",
+      "size": 2526
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:c82eb9bc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `/models` does NOT follow the same host routing for custom-proxy entries (E5 vs AC4)**\n\nThe PR description and `docs/agents/providers.md` claim `/models` follows the same host routing as chat (E5), but the two paths diverge on exactly the entry class AC4 protects:\n\n- Chat (`routeCopilotHost`, `copilot_oauth.dart:204-210`): a custom-proxy (non-`*.githubcopilot.com`) entry is **never rerouted** — it is kept as the target and only pinned for the mismatch terminal.\n- `/models` (`models_for_endpoint.dart:708`): `endpointsApi ?? tokenBase ?? configuredBase` prefers the exchange's `endpoints.api` **unconditionally**, including over a custom-proxy `configuredBase`.\n\nSo for a custom-proxy entry with `endpoints.api` present, chat goes to the corporate proxy while every model-picker refresh sends the Bearer Copilot token **straight to `api.*.githubcopilot.com`**, silently bypassing the proxy. Two concrete costs:\n\n1. Proxy-only deployments (the reason the explicit baseUrl override exists — `copilot_oauth.dart:30-32` \"Any new/corporate address works via an explicit baseUrl override\"): pre-PR, a token without `proxy-ep` kept `configuredBase` for `/models`; this PR reroutes it and the picker breaks where chat still works.\n2. The picker's list can disagree with what the proxy actually serves.\n\nThe new E5 test (`copilot_test.dart:1866`) only covers the tier-vs-tier mismatch — no custom-proxy `/models` case. Suggested fix: apply `routeCopilotHost` here too (keep a non-githubcopilot.com `configuredBase`, route only when the configured host is a Copilot tier host), or document why `/models` intentionally ignores AC4."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:5a2cb58a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the host guard does not implement its documented `*.githubcopilot.com` invariant — lookalike hosts pass silently (AC7 hole)**\n\n`copilotEndpointsApiFromPayload` guards credential routing with:\n\n```dart\nif (!host.endsWith('githubcopilot.com')) { … warning, return null; }\n```\n\n`String.endsWith` has no dot boundary, so `evil-githubcopilot.com`, `notgithubcopilot.com`, or `fakegithubcopilot.com` all pass — and for them **no AC7 warning fires** (\"unknown host → warning, never routed\"): the validated result is returned and `routeCopilotHost` sends the short-lived Bearer Copilot token to that host. The doc-comment right above (lines 411-417) states the contract this fails: \"A non-null result is always an https `*.githubcopilot.com` URL … the only shape the caller may route a credential to\".\n\nExploitability is narrow — the value comes from the TLS-protected exchange response, so it needs a GitHub-side compromise or a TLS-intercepting middlebox — which is why this is ⚠️, not 🚨. A demonstrated path where the exchange payload can be tampered with without TLS compromise would raise this to BLOCKING.\n\nOne-line fix, applied to both new suffix checks (`copilot_oauth.dart:428` and the entry-host check at `:204`):\n\n```dart\nfinal isCopilotApiHost =\n    host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com');\n```\n\nPlus a lookalike-host test case in the new `copilotEndpointsApiFromPayload` group (the current group covers valid/absent/malformed/non-Copilot but not `*-githubcopilot.com`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:5eb39919",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the once-per-token note gate is consumed even when nobody is listening**\n\n```dart\nif (routedNote != null && manager.shouldNoteRouting()) {   // gate consumed here\n  copilotProviderCardNotice?.call(routedNote);             // delivery may be a no-op\n}\n```\n\n`shouldNoteRouting()` flips the per-token gate, but `copilotProviderCardNotice` is a nullable global — only `agent_cli_io.dart` wires it (`wireCopilotProviderCard`). Any first routed request in a context without the wiring (SDK consumers, Flutter app, embeded hosts) burns the gate and the correction note is silently lost for that token's lifetime — the user's requests get rerouted with no indication anywhere.\n\nConsider consuming the gate only on actual delivery, e.g.:\n\n```dart\nif (routedNote != null && copilotProviderCardNotice != null && manager.shouldNoteRouting()) {\n  copilotProviderCardNotice!(routedNote);\n}\n```\n\n(or have `shouldNoteRouting` take the delivery callback and return the delivery result). Low blast radius in the CLI — wiring precedes streams — but the note is an AC2 behavior, so the delivery/gate ordering is worth tightening."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:eb606f83",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `/models` now uses the same `routeCopilotHost` decision as the chat path, so a custom-proxy (non-`githubcopilot.com`) `configuredBase` is kept and never bypassed by the exchange's `endpoints.api`.\n\n`lib/src/providers/models_for_endpoint.dart` (`_CopilotDialect`, the `gh-2600 host routing` block, ~:702):\n\n```dart\nfinal route = routeCopilotHost(\n  endpointsApi: endpointsApi,\n  entryBaseUrl: configuredBase,\n);\nfinal effectiveBase = (endpointsApi != null\n        ? route.targetBaseUrl\n        : tokenBase ?? configuredBase)\n    .replaceAll(_copilotTrailingSlashes, '');\n```\n\nSemantics now match chat exactly (E5 × AC4 parity):\n\n- `endpoints.api` present + configured host is a Copilot tier host → routed to the account host (unchanged from this PR for tier entries).\n- `endpoints.api` present + configured host is **not** a Copilot host (corporate proxy) → `routeCopilotHost` keeps the configured proxy base — the Bearer Copilot token stays inside the proxy boundary, same as chat.\n- `endpoints.api` absent → today's pre-PR chain `proxy-ep ?? configuredBase` (AC3).\n\nRED test first: `test/providers/copilot_test.dart` — `/models keeps a custom-proxy configuredBase (E5 × AC4 parity)` failed before the fix (`https://api.business.githubcopilot.com/models` vs the expected `https://copilot-proxy.corp.example/v1/models`), green after; the existing tier-vs-tier E5 test (`/models follows the endpoints.api host too`) still passes, so routing for Copilot-tier entries is unchanged."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:201e1b2b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — both new suffix guards now implement the documented `*.githubcopilot.com` invariant with a dot-boundary comparison.\n\nNew shared helper in `lib/src/providers/copilot_oauth.dart` (next to `isCopilotBaseUrl`):\n\n```dart\nbool isCopilotApiHost(String host) =>\n    host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com');\n```\n\napplied at exactly the two sites the finding names:\n\n- `copilotEndpointsApiFromPayload` (`:428`) — a lookalike host (`evil-githubcopilot.com`, `notgithubcopilot.com`, `fakegithubcopilot.com`) now fails the guard, so the **AC7 warning fires** and the field is treated as absent (saved baseUrl stays in charge; the credential is never routed there).\n- `routeCopilotHost` (`:204`, the entry-host check) — a lookalike entry baseUrl is no longer read as a Copilot tier host: it is kept as the explicit user target and pinned with `accountHost` for the named mismatch terminal, exactly like a custom proxy.\n\nRED tests first (`test/providers/copilot_test.dart`, `endpoints.api host routing` group):\n\n- `a lookalike host is treated as absent AND warns (AC7, dot boundary)` — failed before the fix (`copilotEndpointsApiFromPayload` returned `https://evil-githubcopilot.com`, no warning), asserts null + warning for all three lookalikes after.\n- `a lookalike entry host is NOT a Copilot tier host (dot boundary)` — failed before the fix (`routeCopilotHost` rerouted the lookalike entry to `api.business.githubcopilot.com` with a note), asserts keep + pin after.\n\nThe valid-host cases (`api.githubcopilot.com`, `api.business.*`, `api.enterprise.*`) still validate — the pre-existing guard tests stay green."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:3040724d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — the once-per-token gate is now consumed only on actual delivery, exactly as suggested:\n\n```dart\nif (routedNote != null &&\n    copilotProviderCardNotice != null &&\n    manager.shouldNoteRouting()) {\n  copilotProviderCardNotice!(routedNote);\n}\n```\n\n(`lib/src/providers/copilot.dart`, the `streamCopilot` routing block ~:137, with a comment naming the AC2 rationale.)\n\nAn unwired sink (`copilotProviderCardNotice == null` — SDK consumers, the Flutter app, any host that never calls `wireCopilotProviderCard`) no longer burns the gate, so the routing-correction note survives for that token's lifetime and prints on the first request where a listener exists.\n\nRED test first: `test/providers/copilot_test.dart` — `an unwired notice sink never burns the note gate for the token` streams one routed request with no notice wired, then wires `copilotProviderCardNotice` and streams again on the same cached `CopilotTokenManager`. Before the fix the first (unwired) request consumed `shouldNoteRouting()` and the wired request printed nothing (`cards` empty — failed); after the fix the note prints (`cards` has length 1). The existing `the correction note prints once per token, not per request` test still passes, so the once-per-token semantics are unchanged for wired hosts."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:75820d86",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2600 host-routing fix is well-built — AC1–AC7 flows are tested, PAT mode is untouched, the 107 tests in the two touched test files pass, and the mismatch terminal never blames a valid key — but two IMPORTANT issues need a fix: `/models` diverges from the chat routing for custom-proxy entries (E5's claim vs AC4), and the `*.githubcopilot.com` guard admits lookalike hosts like `evil-githubcopilot.com` without the AC7 warning.\n\n**Key Issues**:\n1. ⚠️ `models_for_endpoint.dart:708` — `/models` prefers `endpoints.api` over a custom-proxy `configuredBase`, so the picker bypasses the proxy the chat path deliberately keeps (Bearer token leaves the corporate boundary; picker breaks on proxy-only egress).\n2. ⚠️ `copilot_oauth.dart:428` — `host.endsWith('githubcopilot.com')` has no dot boundary: a lookalike host is routed to **silently** (no AC7 warning), against the guard's own documented invariant.\n3. 💡 `copilot.dart:138` — the once-per-token routing note gate is consumed even when `copilotProviderCardNotice` is unwired, losing the note for that token's lifetime outside the CLI.\n\n**Digest** (real, accurate, not merge-relevant):\n- `copilot_oauth.dart:601` — `_lastRoutingNotedToken` retains the last-noted token object (incl. the secret string) past `invalidate()`, weakening the E2 claim in the adjacent doc-comment; clear it in `invalidate()` or keep an identity sentinel.\n- `copilot.dart:158` — on a custom-proxy entry, **any** 401/403 (e.g. a proxy-side content-filter 403) becomes the \"the key is valid … fix /provider copilot\" terminal with no refresh retry — the ticket-directed AC5 tradeoff, but a doc note about non-auth 403s would prevent misdiagnosis.\n- `copilot_oauth.dart:224` — `copilotAccountTypeForHost` reads dedicated enterprise endpoints (`api.<tenant>.githubcopilot.com`) as \"individual\" in the fix hint; guidance wording only.\n\n**Next Steps**:\n1. Route `/models` through `routeCopilotHost` (keep a non-githubcopilot.com configured base) or document the intentional AC4 exception; add a custom-proxy `/models` test.\n2. Tighten both new suffix checks to a dot-boundary comparison and add a lookalike-host test case.\n3. Consume the note gate only on actual delivery (or wire a sink in non-CLI hosts)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-03:7452b4fa",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2026-12-03T19:58:13.818Z"
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-03:e6e2b144",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 9f443c81e68764e099fd545ee309ee396776ea50 — run 47189430939 still queued at 2026-12-03T19:58:46.501Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
