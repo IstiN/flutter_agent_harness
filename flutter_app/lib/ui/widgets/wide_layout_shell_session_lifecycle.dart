@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart'
-    show HapticFeedback;
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
@@ -16,15 +15,13 @@ import 'package:fa/ui/screens/attached_session_screen.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show
-        SessionMetadata,
-        isSubagentSession,
-        subagentParentId;
+    show SessionMetadata, isSubagentSession, subagentParentId;
 
 import 'wide_layout_shell.dart';
 import 'wide_layout_shell_chat_area.dart';
 import 'wide_layout_shell_session_actions.dart';
 
+typedef SandboxNameSessionName = ({String? sandboxName, String? sessionName});
 
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
@@ -40,7 +37,7 @@ extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
   /// New session: asks which folder it belongs to first — the current
   /// folder (the active mount), a freshly picked Files folder, or a named
   /// folder inside the Personal sandbox. Null = aborted, no session.
-  Future<({String? sandboxName, String? sessionName})?> pickNewSessionFolder(
+  Future<SandboxNameSessionName?> pickNewSessionFolder(
     AgentService service,
   ) async {
     final selection = await showDialog<NewSessionFolderSelection>(
@@ -241,6 +238,7 @@ extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
     baseUrl: '',
     apiKey: '',
   );
+
   /// Internal: shared across the wide_layout_shell facade files.
   void showSessionTooLarge(SessionMetadata metadata) {
     if (!mounted) return;

@@ -78,6 +78,8 @@ import 'wide_layout_shell_sidebar.dart';
 import 'wide_layout_shell_settings.dart';
 import 'wide_layout_shell_drive.dart';
 
+typedef ServiceConfig = ({AgentService service, AgentConfig config});
+
 /// The responsive messenger shell: phones get a conversation list with
 /// Chats / Activity / Apps bottom navigation; wider layouts get a collapsible
 /// sidebar beside one selected center surface. Session state and actions are
@@ -1609,7 +1611,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Everything a local new-session clone needs from the active session,
   /// or null when there is nothing to clone from.
-  ({AgentService service, AgentConfig config})? get newSessionTarget {
+  ServiceConfig? get newSessionTarget {
     final service = widget.manager.active?.service;
     if (service == null) return null;
     final config = service.configForClone;
