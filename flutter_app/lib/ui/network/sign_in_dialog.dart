@@ -62,12 +62,6 @@ class _SignInDialogState extends State<SignInDialog> {
   String? _busyProvider;
   bool _devBusy = false;
 
-  /// Single mutation point of [_devBusy]: held across the dev-mode
-  /// sign-in flight so both submit buttons disable together.
-  void _setDevBusy(bool busy) {
-    _devBusy = busy;
-  }
-
   @override
   void initState() {
     super.initState();
@@ -119,7 +113,7 @@ class _SignInDialogState extends State<SignInDialog> {
     final password = _passwordController.text;
     if (login.isEmpty || password.isEmpty) return;
     setState(() {
-      _setDevBusy(true);
+      _devBusy = true;
       _error = null;
     });
     try {
@@ -137,7 +131,7 @@ class _SignInDialogState extends State<SignInDialog> {
     setState(() {
       _error = message;
       if (dev) {
-        _setDevBusy(false);
+        _devBusy = false;
       } else {
         _busyProvider = null;
       }
