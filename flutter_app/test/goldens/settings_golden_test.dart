@@ -345,7 +345,7 @@ void main() {
           (w) =>
               w is TextField &&
               w.controller?.text == '' &&
-              (w.decoration?.labelText?.contains('API key') ?? false),
+              (w.decoration?.hintText?.contains('API key') ?? false),
         ),
         findsOneWidget,
       );

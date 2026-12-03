@@ -132,99 +132,178 @@ final class EndpointModelsController {
     if (endpointUrl.isEmpty) return;
     final generation = ++_generation;
     mutate(() => loading = true);
-    var bundled = false;
-    var viaStored = false;
-    String? noCredential;
-    String? reason;
     try {
-      var key = apiKey().trim();
-      if (key.isEmpty && storedCredential != null) {
-        String stored;
-        try {
-          stored = (await storedCredential!())?.trim() ?? '';
-        } on Object {
-          // E10: a locked/failed store read is a missing credential —
-          // never a crashed settings screen.
-          stored = '';
-        }
-        if (stored.isNotEmpty) {
-          key = stored;
-          viaStored = true;
-        } else if (entryRequiresKey?.call() ?? false) {
-          noCredential =
-              'no-credential: the saved entry\'s key does not '
-              'resolve on this device — add the key again or re-run the '
-              'connect flow';
-        }
-      }
-      if (noCredential != null) {
-        if (generation != _generation) return;
-        mutate(() {
-          models = const [];
-          contextWindows = const {};
-          maxTokens = const {};
-          inputModalities = const {};
-          fromBundledCatalog = false;
-          fetchProvenance = null;
-          emptyReason = noCredential;
-        });
-        return;
-      }
-      final override = overrideFetcher();
-      final report = override != null
-          ? ModelsFetchReport(info: await override(endpointUrl, apiKey: key))
-          : await fetchModelsForEndpointReport(
-              endpointUrl,
-              apiKey: key,
-              provider: modelsDispatchHintForEntry(identityKind(), endpointUrl),
-              project: project?.call(),
-              onBundledFallback: () => bundled = true,
-            );
-      if (generation != _generation) return;
-      final (ids, windows, caps, modalities) = report.info;
-      // reasonText joins the remediation hint (gh-1990) — the one-line
-      // user-facing form; null exactly when the dialect named nothing.
-      reason = report.diagnostic == null ? null : report.reasonText;
-      // E1: a NAMED failure never silently blanks a previously listed
-      // answer — the stale list stays and the reason note explains it.
-      final keepStale =
-          ids.isEmpty &&
-          reason != null &&
-          (report.diagnostic?.pathFailed ?? false) &&
-          models.isNotEmpty;
-      mutate(() {
-        if (!keepStale) {
-          models = ids;
-          contextWindows = windows;
-          maxTokens = caps;
-          inputModalities = modalities;
-        }
-        fromBundledCatalog = bundled;
-        fetchProvenance = viaStored && !keepStale && ids.isNotEmpty
-            ? 'via the stored credential · '
-                  '${report.note ?? 'models: ${ids.length}'}'
-            : null;
-        emptyReason = ids.isEmpty ? reason : null;
-      });
-      AppAnalytics.instance.modelsFetchResult(ids.length, fromBundled: bundled);
+      await _fetchWithCredential(generation, endpointUrl);
     } on Object {
       if (generation != _generation) return;
-      mutate(() {
-        models = const [];
-        contextWindows = const {};
-        maxTokens = const {};
-        inputModalities = const {};
-        fromBundledCatalog = false;
-        fetchProvenance = null;
-        emptyReason = null;
-      });
+      _applyBlank();
     } finally {
       if (generation == _generation) mutate(() => loading = false);
     }
+  }
+
+  /// The body of one [fetch] generation: resolve the listing credential,
+  /// dispatch, and apply the answer — every state write behind the
+  /// generation guard so a superseded fetch never touches the form.
+  Future<void> _fetchWithCredential(int generation, String endpointUrl) async {
+    final credential = await _resolveCredential();
+    if (credential.noCredential != null) {
+      if (generation != _generation) return;
+      _applyBlank(reason: credential.noCredential);
+      return;
+    }
+    var bundled = false;
+    final report = await _dispatchReport(
+      endpointUrl,
+      credential.key,
+      onBundledFallback: () => bundled = true,
+    );
+    if (generation != _generation) return;
+    _applyReport(report, bundled: bundled, viaStored: credential.viaStored);
+  }
+
+  /// Credential precedence (gh-2597): the field text (a session key)
+  /// wins; when it is empty, the injected [storedCredential] resolver
+  /// answers and its value is passed ONLY into the fetch call. An empty
+  /// resolver answer on an entry that requires a key names
+  /// `no-credential` without a fetch at all.
+  Future<_FetchCredential> _resolveCredential() async {
+    final key = apiKey().trim();
+    if (key.isNotEmpty || storedCredential == null) {
+      return _FetchCredential(key);
+    }
+    String stored;
+    try {
+      stored = (await storedCredential!())?.trim() ?? '';
+    } on Object {
+      // E10: a locked/failed store read is a missing credential —
+      // never a crashed settings screen.
+      stored = '';
+    }
+    if (stored.isNotEmpty) return _FetchCredential(stored, viaStored: true);
+    if (entryRequiresKey?.call() ?? false) {
+      return _FetchCredential(
+        '',
+        noCredential:
+            'no-credential: the saved entry\'s key does not '
+            'resolve on this device — add the key again or re-run the '
+            'connect flow',
+      );
+    }
+    return const _FetchCredential('');
+  }
+
+  /// The override/test-seam dispatch when wired, else the core report
+  /// dispatch hinted by the entry's persisted identity (gh-2597 AC6:
+  /// `project` rides as `x-codemie-project`).
+  Future<ModelsFetchReport> _dispatchReport(
+    String endpointUrl,
+    String key, {
+    required VoidCallback onBundledFallback,
+  }) async {
+    final override = overrideFetcher();
+    return override != null
+        ? ModelsFetchReport(info: await override(endpointUrl, apiKey: key))
+        : fetchModelsForEndpointReport(
+            endpointUrl,
+            apiKey: key,
+            provider: modelsDispatchHintForEntry(identityKind(), endpointUrl),
+            project: project?.call(),
+            onBundledFallback: onBundledFallback,
+          );
+  }
+
+  /// Applies the report's answer to the form state (gh-1990 report API;
+  /// E1 keep-stale; gh-2597 provenance note).
+  void _applyReport(
+    ModelsFetchReport report, {
+    required bool bundled,
+    required bool viaStored,
+  }) {
+    final (ids, windows, caps, modalities) = report.info;
+    // reasonText joins the remediation hint (gh-1990) — the one-line
+    // user-facing form; null exactly when the dialect named nothing.
+    final reason = report.diagnostic == null ? null : report.reasonText;
+    // E1: a NAMED failure never silently blanks a previously listed
+    // answer — the stale list stays and the reason note explains it.
+    final keepStale = _isKeepStale(report, ids, reason);
+    mutate(() {
+      if (!keepStale) {
+        models = ids;
+        contextWindows = windows;
+        maxTokens = caps;
+        inputModalities = modalities;
+      }
+      fromBundledCatalog = bundled;
+      fetchProvenance = _provenanceNote(
+        report,
+        ids,
+        viaStored: viaStored,
+        keepStale: keepStale,
+      );
+      emptyReason = ids.isEmpty ? reason : null;
+    });
+    AppAnalytics.instance.modelsFetchResult(ids.length, fromBundled: bundled);
+  }
+
+  /// E1: a named failure (a diagnostic that failed on the live path)
+  /// over a previously listed answer keeps the stale list visible.
+  bool _isKeepStale(
+    ModelsFetchReport report,
+    List<String> ids,
+    String? reason,
+  ) {
+    return ids.isEmpty &&
+        reason != null &&
+        (report.diagnostic?.pathFailed ?? false) &&
+        models.isNotEmpty;
+  }
+
+  /// WHERE the listing credential came from: «via the stored credential ·
+  /// …» for a fresh stored-credential listing, null otherwise (session-key
+  /// fetches are provenance-free; kept-stale and failed answers name no
+  /// source).
+  String? _provenanceNote(
+    ModelsFetchReport report,
+    List<String> ids, {
+    required bool viaStored,
+    required bool keepStale,
+  }) {
+    if (!viaStored || keepStale || ids.isEmpty) return null;
+    return 'via the stored credential · '
+        '${report.note ?? 'models: ${ids.length}'}';
+  }
+
+  /// One blank answer applied to the form: an empty listing with the
+  /// named [reason] when the failure was named (gh-1990/gh-2597), or the
+  /// escaping-throw reset with no reason (the last-resort `on Object`
+  /// branch).
+  void _applyBlank({String? reason}) {
+    mutate(() {
+      models = const [];
+      contextWindows = const {};
+      maxTokens = const {};
+      inputModalities = const {};
+      fromBundledCatalog = false;
+      fetchProvenance = null;
+      emptyReason = reason;
+    });
   }
 
   /// Cancels the pending debounce timer.
   void dispose() {
     _debounce?.cancel();
   }
+}
+
+/// One fetch authorization: the key the dispatch sends, whether it came
+/// from the resolved secure-store credential (drives the provenance
+/// note), and the named `no-credential` answer when a keyed entry cannot
+/// resolve one (the fetch is then skipped entirely).
+final class _FetchCredential {
+  const _FetchCredential(this.key, {this.viaStored = false, this.noCredential});
+
+  final String key;
+  final bool viaStored;
+  final String? noCredential;
 }
