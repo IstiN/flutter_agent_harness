@@ -91,6 +91,20 @@ final class ExtFlowDef {
   });
 }
 
+/// One `jsr.ext.drives.registerProvider` call buffered by the bootstrap
+/// (gh-2589): the RAW descriptor exactly as decoded from the commit payload
+/// (`{id, capabilities?, methods: {name → handle}}` — or any malformed
+/// shape; never reshaped here). The host hands it to
+/// `JsrDriveBridge.registerProvider` UNCHANGED — the bridge stays the single
+/// descriptor validator (shape, required `list`+`quota`, known method
+/// names, capabilities-vs-methods consistency) and logs every rejection
+/// without failing the extension.
+final class ExtDriveDef {
+  final Object? descriptor;
+
+  const ExtDriveDef(this.descriptor);
+}
+
 /// Everything an extension registered at commit time.
 final class ExtCommit {
   final List<ExtToolDef> tools;
@@ -98,11 +112,16 @@ final class ExtCommit {
   final List<ExtSlashDef> slash;
   final List<ExtFlowDef> flows;
 
+  /// Raw drive descriptors (gh-2589), validated later by the host's drive
+  /// bridge — never by this parser.
+  final List<ExtDriveDef> drives;
+
   const ExtCommit({
     this.tools = const [],
     this.hooks = const [],
     this.slash = const [],
     this.flows = const [],
+    this.drives = const [],
   });
 }
 
@@ -123,12 +142,32 @@ ExtCommit parseExtCommit(Object? payload) {
   final hooks = _parseDefs(payload['hooks'], 'hooks', problems, _parseHook);
   final slash = _parseDefs(payload['slash'], 'slash', problems, _parseSlash);
   final flows = _parseDefs(payload['flows'], 'flows', problems, _parseFlow);
+  final drives = _parseDrives(payload['drives'], problems);
   if (problems.isNotEmpty) {
     throw ExtProtocolException(
       'invalid extension commit: ${problems.join('; ')}',
     );
   }
-  return ExtCommit(tools: tools, hooks: hooks, slash: slash, flows: flows);
+  return ExtCommit(
+    tools: tools,
+    hooks: hooks,
+    slash: slash,
+    flows: flows,
+    drives: drives,
+  );
+}
+
+/// Drive descriptors parse LENIENTLY on purpose (gh-2589): entries are
+/// passed through raw so every malformed descriptor reaches the host's
+/// drive bridge and is rejected there with the bridge's own message while
+/// the extension keeps running. Only the container shape is protocol-checked.
+List<ExtDriveDef> _parseDrives(Object? value, List<String> problems) {
+  if (value == null) return const [];
+  if (value is! List) {
+    problems.add('drives must be a list');
+    return const [];
+  }
+  return [for (final entry in value) ExtDriveDef(entry)];
 }
 
 typedef _DefParser<T> =
