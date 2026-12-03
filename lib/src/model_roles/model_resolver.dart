@@ -38,6 +38,11 @@ import '../providers/transient_retry_stream.dart' show transientRetryNotice;
 typedef ModelRefProviderSpecPair = (ModelRef, ProviderSpec);
 typedef ResolverLeg = ({Model model, StreamFunction stream});
 
+/// gh-2602 rework: the `(baseUrl, apiKeyName)` credential-marker pair the
+/// boot scan and the serving half both judge — named so signatures never
+/// carry the inline record shape (guards: inline_record_types).
+typedef _CredentialMarkers = (String?, String?);
+
 /// gh-760 (review): the role's chain has NO usable entry. The boot
 /// boundary degrades THIS shape to the legacy single-model path with a
 /// loud, named warning — never process exit. gh-1570 (incident
@@ -157,7 +162,7 @@ final class ModelRolesResolver {
   /// without the fold a `provider: my-entry` ref served the entry's
   /// Copilot credential (self-healed, silently) while the boot scan saw a
   /// marker-less ref and never warned.
-  static (String?, String?) _credentialMarkers(
+  static _CredentialMarkers _credentialMarkers(
     ModelRef ref,
     List<CustomProviderEntry> customProviders,
   ) {
