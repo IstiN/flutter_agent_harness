@@ -152,15 +152,33 @@ jobs:
           fi
           echo "machineAuthor=$MA" >> "$GITHUB_OUTPUT"
 
+      # Secret gate rides with the config gate (green-by-default doctrine:
+      # an opted-in repo without the SOURCE_GITHUB_TOKEN secret skips as a
+      # LOUD GREEN — ::notice every tick — instead of a red scheduled job
+      # ~48×/day until the owner adds the secret. No workflow edit is ever
+      # needed: the moment the secret exists, ticks run normally).
+      - name: 'Secret gate: SOURCE_GITHUB_TOKEN configured (green skip until set)'
+        id: secretgate
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          if [ -z "${SOURCE_GITHUB_TOKEN:-}" ]; then
+            echo "::notice::token-burn: SOURCE_GITHUB_TOKEN secret is not configured — the lane stays a green skip. Set the repo secret to enable ticks."
+            echo "token-burn: SOURCE_GITHUB_TOKEN not configured — skipping (green)"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # Label ensure rides AFTER the gate (a non-opted repo must not spend
       # a single API call) and after the machineAuthor parse (the first
       # meaningful steps stay first). Pre-existing labels are tolerated;
       # a genuine failure (bad token, network) surfaces as a ::warning
       # annotation instead of full silence.
       - name: Ensure defender labels exist
-        if: steps.gate.outputs.enabled == 'true'
+        if: steps.gate.outputs.enabled == 'true' && steps.secretgate.outputs.configured == 'true'
         env:
-          # The workflow token stays read-only (P1) — label creation rides
           # the same PAT the packs' write bridges use (SOURCE_GITHUB_TOKEN;
           # required for the tick at all, see the header).
           GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
@@ -180,7 +198,7 @@ jobs:
           ensure_label agent:skip D4C5F9 "Machine loop must not pick this up"
 
       - name: Install factory kit + CLIs (dmtools, fa)  # ci-heal step + factory freeze resolution (resolve_tag release pins)
-        if: steps.gate.outputs.enabled == 'true'
+        if: steps.gate.outputs.enabled == 'true' && steps.secretgate.outputs.configured == 'true'
         env:
           SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
           # PAT, not github.token: fa ships from the PRIVATE harness repo —
@@ -205,6 +223,10 @@ jobs:
           }
           KIT_TAG="$(resolve_tag IstiN/dmtools-agentic-workflows "$KIT_VERSION")"
           AGENTS_TAG="$(resolve_tag IstiN/dmtools-agents "$AGENTS_VERSION")"
+          # Single AGENTS_TAG resolution for the whole job (review: the
+          # second resolution in the deleted step could race the freeze
+          # guarantee — setup/ tree and pack registry must always agree).
+          echo "AGENTS_TAG=${AGENTS_TAG}" >> "$GITHUB_ENV"
           echo "kit release: ${KIT_TAG} (knob: ${KIT_VERSION})"
           echo "agents release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
           KIT="$RUNNER_TEMP/factory-kit"
@@ -232,22 +254,8 @@ jobs:
           echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Resolve agents pack release (factory-merge precedent)
-        if: steps.gate.outputs.enabled == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ "$AGENTS_VERSION" = "latest" ]; then
-            AGENTS_TAG="$(gh api repos/IstiN/dmtools-agents/releases/latest --jq .tag_name)"
-          else
-            AGENTS_TAG="$(gh api "repos/IstiN/dmtools-agents/releases/tags/${AGENTS_VERSION}" --jq .tag_name)"
-          fi
-          echo "AGENTS_TAG=${AGENTS_TAG}" >> "$GITHUB_ENV"
-          echo "agents pack release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
-
       - name: Run token_burn_defender@latest (dryRun from config, default true)
-        if: steps.gate.outputs.enabled == 'true'
+        if: steps.gate.outputs.enabled == 'true' && steps.secretgate.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
@@ -380,15 +388,31 @@ jobs:
           fi
           echo "machineAuthor=$MA" >> "$GITHUB_OUTPUT"
 
-      - name: Download defender verdict (the analyst's fuse input)
+      # Secret gate (defender parity): the analyst needs the PAT for the
+      # kits' private release listing too — same loud-green skip until set.
+      - name: 'Secret gate: SOURCE_GITHUB_TOKEN configured (green skip until set)'
+        id: asecret
         if: steps.agate.outputs.enabled == 'true'
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          if [ -z "${SOURCE_GITHUB_TOKEN:-}" ]; then
+            echo "::notice::token-burn analyst: SOURCE_GITHUB_TOKEN secret is not configured — the analyst stays a green skip. Set the repo secret to enable it."
+            echo "token-burn analyst: SOURCE_GITHUB_TOKEN not configured — skipping (green)"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download defender verdict (the analyst's fuse input)
+        if: steps.agate.outputs.enabled == 'true' && steps.asecret.outputs.configured == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: token-burn-defender-verdict
           path: outputs
 
       - name: Install factory kit + CLIs (dmtools, fa)  # ci-heal step + factory freeze resolution (resolve_tag release pins)
-        if: steps.agate.outputs.enabled == 'true'
+        if: steps.agate.outputs.enabled == 'true' && steps.asecret.outputs.configured == 'true'
         env:
           SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
           # PAT, not github.token: fa ships from the PRIVATE harness repo —
@@ -413,6 +437,9 @@ jobs:
           }
           KIT_TAG="$(resolve_tag IstiN/dmtools-agentic-workflows "$KIT_VERSION")"
           AGENTS_TAG="$(resolve_tag IstiN/dmtools-agents "$AGENTS_VERSION")"
+          # Single AGENTS_TAG resolution for the whole job (defender parity
+          # with the deleted second-resolution step below).
+          echo "AGENTS_TAG=${AGENTS_TAG}" >> "$GITHUB_ENV"
           echo "kit release: ${KIT_TAG} (knob: ${KIT_VERSION})"
           echo "agents release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
           KIT="$RUNNER_TEMP/factory-kit"
@@ -440,22 +467,8 @@ jobs:
           echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Resolve agents pack release (factory-merge precedent)
-        if: steps.agate.outputs.enabled == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ "$AGENTS_VERSION" = "latest" ]; then
-            AGENTS_TAG="$(gh api repos/IstiN/dmtools-agents/releases/latest --jq .tag_name)"
-          else
-            AGENTS_TAG="$(gh api "repos/IstiN/dmtools-agents/releases/tags/${AGENTS_VERSION}" --jq .tag_name)"
-          fi
-          echo "AGENTS_TAG=${AGENTS_TAG}" >> "$GITHUB_ENV"
-          echo "agents pack release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
-
       - name: Run token_burn_analyst@latest (dryRun from config, default true)
-        if: steps.agate.outputs.enabled == 'true'
+        if: steps.agate.outputs.enabled == 'true' && steps.asecret.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
