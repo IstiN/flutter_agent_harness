@@ -4785,5 +4785,18 @@
       "source": "reported",
       "model": "glm-5.3-flash"
     }
+  ],
+  "pr-2591": [
+    {
+      "leg": "rework",
+      "at": "2026-12-03T11:56:35Z",
+      "prompt": 823619,
+      "completion": 38206,
+      "total": 861825,
+      "cacheRead": 11530176,
+      "requests": 151,
+      "source": "",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
