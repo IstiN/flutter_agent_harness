@@ -51,6 +51,15 @@ Future<int> runNetworkCommand(List<String> args) async {
         stateFile: connectorDaemonStateFile(homeDir()),
         onLog: connectorLog.write,
       ),
+      // `fa network status`: the shared daemon's live /healthz (pid, port,
+      // link, a device identity conflict's sentence) — null = stopped.
+      connectorHealth: () =>
+          readConnectorDaemonHealth(connectorDaemonStateFile(homeDir())),
+      // gh-2592: the machine's connector daemon follows the account — a
+      // per-user launchd agent / systemd unit keeps `fa connector run`
+      // alive after login and across reboots; logout removes it.
+      daemonLifecycle: (event) =>
+          _followDaemonLifecycle(event, home: homeDir()),
       out: stdout.writeln,
       error: stderr.writeln,
     );
@@ -59,6 +68,41 @@ Future<int> runNetworkCommand(List<String> args) async {
     httpClient.close();
     await connectorLog.close();
   }
+}
+
+/// gh-2592: installs/stops the per-user service that keeps the connector
+/// daemon alive. A `dart run` checkout has no compiled binary launchd or
+/// systemd could start (neither searches PATH) → skipped with a line; the
+/// on-demand spawn at every `fa` start still covers that case.
+Future<void> _followDaemonLifecycle(
+  NetworkDaemonEvent event, {
+  required String home,
+}) async {
+  // Uninstalling needs no binary: a release-installed agent must not
+  // survive `dart bin/fah.dart network logout` and respawn a daemon that
+  // is no longer enrolled (review #2593).
+  if (event == NetworkDaemonEvent.loggedOut) {
+    final autostart = ConnectorAutoStart(homeDirectory: home);
+    stdout.writeln('connector daemon: ${await autostart.stopAndUninstall()}');
+    return;
+  }
+  final exe = wakeExecutable();
+  if (exe == null) {
+    stdout.writeln(
+      'connector daemon: autostart skipped (no compiled fa to install; '
+      'dart run starts it on demand)',
+    );
+    return;
+  }
+  final autostart = ConnectorAutoStart(
+    homeDirectory: home,
+    faExecutable: () => exe,
+  );
+  final result = switch (event) {
+    NetworkDaemonEvent.enrolled => await autostart.installAndStart(),
+    NetworkDaemonEvent.loggedOut => await autostart.stopAndUninstall(),
+  };
+  stdout.writeln('connector daemon: $result');
 }
 
 /// Restores device-only presence. Account access-token expiry deliberately

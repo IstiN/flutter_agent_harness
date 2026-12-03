@@ -9,7 +9,6 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/io.dart';
 import 'package:yaml/yaml.dart' as yaml;
 
-
 const _fallbackVersion = '0.1.0';
 
 /// Reads the package version with four fallbacks so compiled binaries stay
@@ -276,6 +275,7 @@ void handleUncaughtError(Object error, StackTrace stackTrace) {
   stderr.writeln('Run with --help for usage.');
   exit(1);
 }
+
 /// Internal: shared across the fah facade files.
 @internal
 String resolveApiKey(
@@ -408,13 +408,12 @@ bool? envTristate(String name) {
   return null;
 }
 
-/// The executable used to wake asleep cross-session mailboxes: this
-/// process's own path when it is a compiled snapshot, or null to fall back
-/// to `fa` on PATH (a `dart run` VM cannot be re-spawned with session
-/// args).
-String? wakeExecutable() {
-  final exe = Platform.script.toFilePath();
-  final base = exe.split(Platform.pathSeparator).last.toLowerCase();
-  if (base == 'dart' || base == 'dart.exe') return null;
-  return exe;
-}
+/// The executable used to wake asleep cross-session mailboxes and to spawn
+/// the connector daemon: this process's own path when it is a compiled
+/// snapshot, or null to fall back to `fa` on PATH (a `dart run` VM cannot
+/// be re-spawned with session args). See `resolveWakeExecutable` for why
+/// this must not read `Platform.script` (gh-2592).
+String? wakeExecutable() => resolveWakeExecutable(
+  resolvedExecutable: Platform.resolvedExecutable,
+  pathSeparator: Platform.pathSeparator,
+);
