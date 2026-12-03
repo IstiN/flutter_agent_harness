@@ -182,6 +182,10 @@ Future<void> _runCopilotStream(
   }
 }
 
+/// One attempt's routing resolution: the gh-2600 host decision and the
+/// effective chat target base URL (see [_resolveAttemptRoute]).
+typedef _AttemptRoute = ({CopilotHostRoute route, String targetBaseUrl});
+
 /// One attempt's gh-2600 routing resolution: the [routeCopilotHost]
 /// decision for the entry and the effective chat target base URL.
 ///
@@ -195,7 +199,7 @@ Future<void> _runCopilotStream(
 /// called wireCopilotProviderCard) must not burn the gate, or the
 /// correction note is lost for that token's lifetime (gh-2600
 /// review, AC2).
-({CopilotHostRoute route, String targetBaseUrl}) _resolveAttemptRoute(
+_AttemptRoute _resolveAttemptRoute(
   CopilotTokenManager manager,
   Model model,
   String token,
