@@ -14,6 +14,8 @@ library;
 
 import 'package:characters/characters.dart';
 
+typedef IntIntPair = (int, int);
+
 /// Terminal cells occupied by one grapheme cluster (0, 1, or 2).
 int tuiGraphemeWidth(String grapheme) {
   if (grapheme.isEmpty) return 0;
@@ -157,7 +159,7 @@ const _zeroWidthRanges = <(int, int)>[
   (0xe0100, 0xe01ef), // variation selectors supplement
 ];
 
-bool _inRanges(int rune, List<(int, int)> ranges) {
+bool _inRanges(int rune, List<IntIntPair> ranges) {
   var lo = 0;
   var hi = ranges.length - 1;
   while (lo <= hi) {

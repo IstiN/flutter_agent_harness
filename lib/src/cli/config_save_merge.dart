@@ -21,6 +21,8 @@ import 'package:yaml/yaml.dart';
 import '../exceptions.dart';
 import 'cli_config.dart';
 
+typedef EmittedRemoved = ({String emitted, Set<String> removed});
+
 /// The project-capable sections a save may target into
 /// `<projectDir>/.fah/config.yaml`: every section the boot actually reads
 /// from there WHOLESALE (the `loadProject*` loaders in this library —
@@ -119,10 +121,7 @@ Map<String, String> topLevelYamlBlocks(String text) {
 /// emit and nothing counts as removed: the legacy caller-wins contract
 /// the section-preservation regression tests pin.
 @internal
-({String emitted, Set<String> removed}) threeWayEmit(
-  CliConfig merged,
-  CliConfig? base,
-) {
+EmittedRemoved threeWayEmit(CliConfig merged, CliConfig? base) {
   final rendered = merged.toYaml();
   if (base == null) {
     return (emitted: rendered, removed: const <String>{});

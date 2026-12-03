@@ -18,6 +18,8 @@ import '../mcp/mcp_manager.dart';
 
 import 'agent_cli.dart';
 
+typedef StringStringStringTriple = (String, String, String);
+
 extension McpServersFlow on AgentCli {
   /// The settings-hub row and `/settings` summary label for MCP: the
   /// live per-server connection counts when a manager runs this session,
@@ -126,7 +128,7 @@ extension McpServersFlow on AgentCli {
   }
 
   /// The submenu rows: tools/reconnect appear only with a live manager
-  List<(String, String, String)> _mcpServerMenuOptions(
+  List<StringStringStringTriple> _mcpServerMenuOptions(
     String name,
     McpServerConfig server,
     McpManager? manager,
@@ -243,11 +245,7 @@ extension McpServersFlow on AgentCli {
         mcpKindStdio,
         'spawns a local command (process-capable hosts)',
       ),
-      (
-        mcpKindRemote,
-        mcpKindRemote,
-        'HTTP endpoint (streamable-http or sse)',
-      ),
+      (mcpKindRemote, mcpKindRemote, 'HTTP endpoint (streamable-http or sse)'),
     ]);
     if (kind == null) return null;
     final name = (await askLine('server name: '))?.trim() ?? '';

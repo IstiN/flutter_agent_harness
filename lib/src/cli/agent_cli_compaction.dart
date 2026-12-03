@@ -40,6 +40,13 @@ import 'agent_cli_model_caps.dart';
 import 'cli_config.dart' show loadProjectCompactionTuning;
 import 'tui_theme.dart';
 
+typedef ReportedPassDonePasses = ({bool reportedPass, int donePasses});
+typedef ContinuedPassesRanLastFailure = ({
+  bool continued,
+  int passesRan,
+  String? lastFailure,
+});
+
 /// [AutoCompactorHooks] impl that drives the CLI TUI / stderr and the
 /// diagnostic log file (`~/.fah/logs/fa.log`). One per run; cheap to
 /// allocate.
@@ -1424,7 +1431,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// success (a rendered report block).
   /// Internal: shared across the agent_cli facade files.
   @internal
-  Future<({bool reportedPass, int donePasses})> runAutoCompact(
+  Future<ReportedPassDonePasses> runAutoCompact(
     String label, {
     Session? session,
     bool force = false,
@@ -1498,7 +1505,7 @@ extension AgentCliCompactionRun on AgentCli {
   /// the bracket with (0 = the engine folded nothing — under-trigger or
   /// gate-declined; ≥ 1 without a report = local-trim-only or a failed
   /// ladder).
-  Future<({bool reportedPass, int donePasses})> _runAutoCompactWithToken(
+  Future<ReportedPassDonePasses> _runAutoCompactWithToken(
     String label,
     CancelToken token, {
     Session? session,
@@ -2016,8 +2023,7 @@ extension OverWindowContinuation on AgentCli {
   /// (issue #1085): each attempt runs the under-window paths and then
   /// the forced pass ([_overWindowContinueOnce]); a user abort stays an
   /// abort, any other failure is recorded and the next attempt runs.
-  Future<({bool continued, int passesRan, String? lastFailure})>
-  _runOverWindowContinueAttempts() async {
+  Future<ContinuedPassesRanLastFailure> _runOverWindowContinueAttempts() async {
     final passesBefore = compactionPassesStarted;
     String? lastFailure;
     for (var attempt = 1; attempt <= _overWindowContinueAttempts; attempt++) {

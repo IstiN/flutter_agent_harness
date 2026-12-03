@@ -22,6 +22,8 @@ import 'openrouter_oauth_server.dart';
 
 import 'agent_cli.dart';
 
+typedef StringStringPair = (String?, String?);
+
 extension ProviderCodeMieSso on AgentCli {
   /// Runs the CodeMie SSO flow and applies the resulting credentials.
   /// [offerName] is true only for the explicit add flows (typed command,
@@ -161,7 +163,7 @@ extension ProviderCodeMieSso on AgentCli {
   /// (a test seam returning a model id only — the project stays null), or
   /// the real flow, which leads a re-login with a keep-current row
   /// ([currentModelId] set, issue #1809 AC2).
-  Future<(String?, String?)> _codemieGuidedSetup(
+  Future<StringStringPair> _codemieGuidedSetup(
     String apiBase,
     String cookie, {
     String? currentProject,
