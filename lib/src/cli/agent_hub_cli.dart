@@ -30,6 +30,9 @@ import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
 
 import 'agent_cli.dart';
 
+typedef ListHubFooterPair = (List<HubRow>, HubFooter);
+typedef ListBoolPair = (List<String>, bool);
+
 /// The transcript live-follow re-push cadence while a subject is running.
 const Duration _hubFollowInterval = Duration(milliseconds: 500);
 
@@ -152,7 +155,7 @@ extension AgentCliHubDriver on AgentCli {
   /// Test seam: the live fleet snapshot + aggregates the tree overlay
   /// renders from (the same upsert + rows assembly as `_pushHubTree`).
   @visibleForTesting
-  (List<HubRow>, HubFooter) hubTreeForTest() {
+  ListHubFooterPair hubTreeForTest() {
     _hubUpsertFleet();
     final rows = hubProjection.rows();
     return (rows, hubProjection.footer());
@@ -168,7 +171,7 @@ extension AgentCliHubDriver on AgentCli {
 
   /// Test seam: the transcript push for [id] (the overlay's enter target).
   @visibleForTesting
-  Future<(List<String>, bool)> hubTranscriptForTest(String id) =>
+  Future<ListBoolPair> hubTranscriptForTest(String id) =>
       _hubTranscriptLines(id, 80);
 
   /// Test seam: the overlay action router (enter / back / close) the TUI
@@ -240,14 +243,14 @@ extension AgentCliHubDriver on AgentCli {
 
   /// The overlay content for [id]: rendered transcript lines plus the
   /// subject's live flag (main = the session ledger, a child = its JSONL).
-  Future<(List<String>, bool)> _hubTranscriptLines(String id, int width) {
+  Future<ListBoolPair> _hubTranscriptLines(String id, int width) {
     if (id == 'main') {
       return _hubMainTranscriptLines(width);
     }
     return _hubChildTranscriptLines(id, width);
   }
 
-  Future<(List<String>, bool)> _hubMainTranscriptLines(int width) async {
+  Future<ListBoolPair> _hubMainTranscriptLines(int width) async {
     final records = await session?.getEntries() ?? const [];
     return (
       _renderedTranscript(records, width, empty: '(no transcript yet)'),
@@ -255,10 +258,7 @@ extension AgentCliHubDriver on AgentCli {
     );
   }
 
-  Future<(List<String>, bool)> _hubChildTranscriptLines(
-    String id,
-    int width,
-  ) async {
+  Future<ListBoolPair> _hubChildTranscriptLines(String id, int width) async {
     final handle = subagentManager[id];
     final childSession = await openChildSession(handle?.sessionId ?? '');
     final records = await childSession?.getEntries() ?? const [];
@@ -330,9 +330,7 @@ extension AgentCliHubDriver on AgentCli {
         _pushHubTree(refreshOnly: true);
       }
     });
-    hubTaskStartsSub ??= taskConfig.jobManager.starts.listen(
-      _onTaskJobStarted,
-    );
+    hubTaskStartsSub ??= taskConfig.jobManager.starts.listen(_onTaskJobStarted);
   }
 
   /// Cancels the hub's timer and subscriptions (REPL teardown).
@@ -364,8 +362,7 @@ extension AgentCliHubDriver on AgentCli {
   /// The card text mode (gh-1433 AC9): the LOG face soft-wraps — nothing
   /// silently ellipsized; the TUI pane clips at its live width; line
   /// mode keeps its legacy clip.
-  CardTextFit get _cardTextFit =>
-      logIsUi ? CardTextFit.wrap : CardTextFit.clip;
+  CardTextFit get _cardTextFit => logIsUi ? CardTextFit.wrap : CardTextFit.clip;
 
   /// The detail-line budget (gh-1433 AC9): the log face spends the card
   /// body budget so a long `log:` path survives whole; the pane keeps
@@ -576,7 +573,9 @@ extension AgentCliHubDriver on AgentCli {
     // BEFORE the empty-ledger early return, so a session switch never
     // inherits the previous session's window.
     jobBoardPersistThrottle.reset();
-    final latest = ShellJobBoard.latestRecords(await currentSession.getEntries());
+    final latest = ShellJobBoard.latestRecords(
+      await currentSession.getEntries(),
+    );
     if (latest.isEmpty) return;
     jobBoard = ShellJobBoard.rehydrated(latest);
     // Fresh session file content: the next persist is a new snapshot, not
@@ -666,9 +665,7 @@ extension AgentCliHubDriver on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void hubCompletePanels() {
-    for (final id in hubPanels.transitionRunning(
-      DeferredPanelState.complete,
-    )) {
+    for (final id in hubPanels.transitionRunning(DeferredPanelState.complete)) {
       final panel = hubPanels[id];
       if (panel == null) continue;
       io.writeln(style.dim(deferredPanelTransitionLine(panel)));

@@ -26,12 +26,18 @@ import 'subagent_manager.dart';
 import 'task_executor.dart';
 import 'task_tool.dart' show TaskJobManager, TaskJobStatus;
 
+typedef RoleText = (String role, String text);
+typedef StringStringStringTriple = (
+  String body,
+  String artifactNote,
+  String? error,
+);
+typedef NullableStringPair = (String?, String?);
+typedef StringNullableStringPair = (String, String?);
+
 /// Callback to read the last N messages from a child's session.
 typedef ChildMessageReader =
-    Future<List<(String role, String text)>> Function(
-      String sessionId, {
-      int tail,
-    });
+    Future<List<RoleText>> Function(String sessionId, {int tail});
 
 /// Callback resolving a child's REAL session JSONL path from its id
 /// (gh-1948): the handle's `sessionId` is a synthetic
@@ -302,10 +308,7 @@ Future<String> _renderAgentDirectory(
 /// Appends authenticated fa_network correspondents without exposing their
 /// opaque encrypted routes. Both the display name and short id resolve in
 /// `agent_message` through [_resolveNetworkDmPeerAddress].
-void _writeDirectoryNetworkPeers(
-  SubagentManager manager,
-  StringBuffer buffer,
-) {
+void _writeDirectoryNetworkPeers(SubagentManager manager, StringBuffer buffer) {
   for (final peer in manager.networkDmPeers) {
     buffer
       ..writeln()
@@ -833,7 +836,7 @@ String? _validateMessageSend(
 /// the durable-deliverable envelope when the capture stored an artifact.
 /// Returns the body to queue, the artifact note for the tool result, and a
 /// tool-result error line when storage failed closed (E5).
-(String body, String artifactNote, String? error) _applyDeliverableEnvelope(
+StringStringStringTriple _applyDeliverableEnvelope(
   DeliverableCapture? deliverable, {
   required SubagentManager manager,
   required String childId,
@@ -972,7 +975,7 @@ List<MailboxEntry> _nameMatches(List<MailboxEntry> entries, String to) {
 /// form agent_directory displays, `…` decoration included): a unique
 /// prefix returns the one real mailbox id, an ambiguous prefix returns an
 /// error listing the candidates, no match returns `(null, null)`.
-(String?, String?) _resolveTruncatedId(List<MailboxEntry> entries, String to) {
+NullableStringPair _resolveTruncatedId(List<MailboxEntry> entries, String to) {
   final head = to.split('/').first.replaceAll('…', '');
   if (head.isEmpty) return (null, null);
   final matches = [
@@ -994,7 +997,7 @@ List<MailboxEntry> _nameMatches(List<MailboxEntry> entries, String to) {
 /// Exact network-peer ID lookup: `network-dm-N` is a synthetic namespace
 /// that cannot collide with local identities, so this match is always
 /// safe to take first (PR#2313 review).
-(String?, String?) _networkPeerAddressById(SubagentManager manager, String to) {
+NullableStringPair _networkPeerAddressById(SubagentManager manager, String to) {
   for (final peer in manager.networkDmPeers) {
     if (peer.id == to) return (peer.address, null);
   }
@@ -1007,7 +1010,7 @@ List<MailboxEntry> _nameMatches(List<MailboxEntry> entries, String to) {
 /// fromName / roster label), so a peer calling itself "main" or a local
 /// sibling's display name would otherwise silently hijack local mail
 /// onto the encrypted transport (PR#2313 review).
-(String?, String?) _resolveNetworkDmPeerAddress(
+NullableStringPair _resolveNetworkDmPeerAddress(
   SubagentManager manager,
   String to,
 ) {
@@ -1020,7 +1023,7 @@ List<MailboxEntry> _nameMatches(List<MailboxEntry> entries, String to) {
     return (
       null,
       'network DM peer name "$to" is ambiguous — use one of: '
-      '${named.map((peer) => peer.id).join(', ')}',
+          '${named.map((peer) => peer.id).join(', ')}',
     );
   }
   return (named.single.address, null);
@@ -1028,7 +1031,7 @@ List<MailboxEntry> _nameMatches(List<MailboxEntry> entries, String to) {
 
 /// Last-resort network NAME lookup after every applicable local identity
 /// declined [to]. Unknown names retain the manager's own recipient error.
-(String, String?) _resolveNetworkPeerNameFallback(
+StringNullableStringPair _resolveNetworkPeerNameFallback(
   SubagentManager manager,
   String to,
 ) {
@@ -1047,7 +1050,7 @@ List<MailboxEntry> _nameMatches(List<MailboxEntry> entries, String to) {
 /// (possibly rewritten) target plus an error text when the name is
 /// ambiguous — an unknown name returns [to] unchanged so the manager's own
 /// unknown-recipient error applies.
-Future<(String, String?)> _resolveFabricAddress(
+Future<StringNullableStringPair> _resolveFabricAddress(
   SubagentManager manager,
   String to,
 ) async {
@@ -1089,7 +1092,10 @@ Future<(String, String?)> _resolveFabricAddress(
 /// (`<prefix>/<childId>`), never in a freshly minted lookalike. Returns
 /// null when [to] names no local child concern — the caller falls
 /// through to the fabric directory.
-(String, String?)? _resolveLocalChildName(SubagentManager manager, String to) {
+StringNullableStringPair? _resolveLocalChildName(
+  SubagentManager manager,
+  String to,
+) {
   final prefix = manager.mailboxPrefix.isNotEmpty
       ? manager.mailboxPrefix
       : manager.parentSessionId;
@@ -1104,7 +1110,7 @@ Future<(String, String?)> _resolveFabricAddress(
 /// Resolves the `<prefix>/<tail>` form against the local registry: the
 /// tail is this agent itself, a child id, or a unique child display name
 /// — a name match must land in the child's REAL mailbox, not a lookalike.
-(String, String?)? _resolvePrefixedTail(
+StringNullableStringPair? _resolvePrefixedTail(
   SubagentManager manager,
   String to,
   String tail,
@@ -1120,7 +1126,10 @@ Future<(String, String?)> _resolveFabricAddress(
 
 /// Resolves a bare child display name: unique → the child's own id,
 /// ambiguous → error; null when nothing local matches.
-(String, String?)? _resolveBareChildName(SubagentManager manager, String to) {
+StringNullableStringPair? _resolveBareChildName(
+  SubagentManager manager,
+  String to,
+) {
   final named = manager.handles.where((h) => h.name == to).toList();
   if (named.length == 1) return (named.single.id, null);
   if (named.length > 1) return (to, _ambiguousChildName(to, named));
@@ -1133,7 +1142,7 @@ Future<(String, String?)> _resolveFabricAddress(
 /// NULL target so the caller can fall through to the network-peer NAME
 /// match (PR#2313 review) before the manager's own unknown-recipient
 /// error applies.
-Future<(String?, String?)> _resolveDirectoryAddress(
+Future<NullableStringPair> _resolveDirectoryAddress(
   MessagingRepository fabric,
   String to,
 ) async {
@@ -1183,7 +1192,10 @@ String _ambiguousChildName(String name, List<SubagentHandle> matches) =>
 /// gateway at delivery time) for a foreign machine when the gateway is
 /// wired, and an error text for invalid forms and for foreign machines on
 /// hosts without a gateway.
-(String, String?) _stripLocalMachineSuffix(SubagentManager manager, String to) {
+StringNullableStringPair _stripLocalMachineSuffix(
+  SubagentManager manager,
+  String to,
+) {
   if (!to.contains('@')) return (to, null);
   final at = to.indexOf('@');
   final machine = to.substring(at + 1).trim().toLowerCase();

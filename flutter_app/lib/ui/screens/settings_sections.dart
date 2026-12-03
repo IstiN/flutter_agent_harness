@@ -29,6 +29,11 @@ import 'package:fa/services/upload_picker_stub.dart'
 import 'package:fa/ui/screens/media_slot_picker_page.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+typedef SpecReasonsWarnings = ({
+  ThemePackSpec? spec,
+  List<String> reasons,
+  List<String> warnings,
+});
 
 /// One aligned label for a control inside a grouped settings card.
 class _SettingsControlLabel extends StatelessWidget {
@@ -355,7 +360,7 @@ class ThemePacksSection extends StatelessWidget {
   /// warnings are appended below it; a failed spec parse lists the
   /// reasons. Static and pure so the message contract is unit-testable.
   static String _importMessage(
-    ({ThemePackSpec? spec, List<String> reasons, List<String> warnings}) result,
+    SpecReasonsWarnings result,
     AppLocalizations l10n,
   ) {
     if (result.spec == null) {

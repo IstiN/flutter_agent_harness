@@ -10,6 +10,8 @@ library;
 
 import 'redaction_types.dart';
 
+typedef IntIntPair = (int, int);
+
 /// Marker label used for credential field values.
 const String credentialLabel = 'credential';
 
@@ -74,7 +76,7 @@ List<RedactionMatch> layerCredential(String text, RedactionConfig config) {
 /// The in-tag span of the `value` attribute when [tag] is a credential
 /// field, else `null`. A duplicate `value` attribute: first wins (like
 /// browsers).
-(int, int)? _credentialValueSpan(String tag) {
+IntIntPair? _credentialValueSpan(String tag) {
   final attrs = <String, String>{};
   (int, String)? value;
   for (final m in _attr.allMatches(tag)) {

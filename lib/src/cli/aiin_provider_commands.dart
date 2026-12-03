@@ -26,6 +26,8 @@ import 'provider_flow.dart';
 
 import 'agent_cli.dart';
 
+typedef StringStringPair = (String, String?);
+
 /// The aiin provider CLI commands (naming only: a private extension is
 /// library-private and cannot cross the partless boundary).
 extension AgentCliAinCommands on AgentCli {
@@ -94,7 +96,7 @@ extension AgentCliAinCommands on AgentCli {
 
   /// Resolves the `sk-aiin-…` credential: the pasted [pasteKey], a key the
   /// user typed in, or the browser connect flow. Null = cancelled.
-  Future<(String, String?)?> _aiinAcquireCredential({
+  Future<StringStringPair?> _aiinAcquireCredential({
     String? pasteKey,
     bool noBrowser = false,
   }) async {
@@ -121,7 +123,7 @@ extension AgentCliAinCommands on AgentCli {
   }
 
   /// Asks for an existing key. Null = cancelled / empty answer.
-  Future<(String, String?)?> _aiinAcquirePastedKey() async {
+  Future<StringStringPair?> _aiinAcquirePastedKey() async {
     final answer = await askLine('AIIN API key (sk-aiin-…): ', secret: true);
     final trimmed = answer?.trim() ?? '';
     if (trimmed.isEmpty) {
@@ -134,7 +136,7 @@ extension AgentCliAinCommands on AgentCli {
   /// The browser connect: identity-provider pick, then the loopback OAuth
   /// proxy flow. Null = cancelled at either step. [noBrowser] skips the
   /// automatic browser launch (gh-1450).
-  Future<(String, String?)?> _aiinConnectViaBrowser({
+  Future<StringStringPair?> _aiinConnectViaBrowser({
     bool noBrowser = false,
   }) async {
     final provider = await _pickAiinIdentityProvider();

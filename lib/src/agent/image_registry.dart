@@ -54,6 +54,10 @@ import 'image_recovery.dart' show ImagePayloadRecoveryState;
 import '../skills/operative_pins.dart' show isPinRenumberingBoundary;
 import '../types.dart';
 
+typedef MessageListBoolPair = (List<Message>, bool);
+typedef MessageBoolPair = (Message, bool);
+typedef ContentBlockListBoolPair = (List<ContentBlock>, bool);
+
 /// Default per-request cap on unique images (`images.maxPerRequest`).
 /// Generous enough that ordinary sessions never hit it; photo-heavy long
 /// threads stay flat instead of growing linearly. ~20 inline images is
@@ -518,7 +522,7 @@ List<Message>? _stripAllVideoBlocks(List<Message> messages) {
 /// set, every [VideoContent] block becomes its omission note
 /// ([_stripAllVideoBlocks]); returns the (possibly same) list plus whether
 /// anything was stripped.
-(List<Message>, bool) _stripAllVideosPass(
+MessageListBoolPair _stripAllVideosPass(
   List<Message> messages, {
   required bool stripAll,
 }) {
@@ -737,8 +741,8 @@ List<Message> rewriteHistoryImages(
 /// the URL is kept, split at the URL edges). Returns the original message
 /// untouched when nothing folded — the common case pays one
 /// `contains('data:image/')` scan per text block.
-(Message, bool) _extractEmbeddedImages(Message message) {
-  (List<ContentBlock>, bool)? foldBlocks(List<ContentBlock> blocks) {
+MessageBoolPair _extractEmbeddedImages(Message message) {
+  ContentBlockListBoolPair? foldBlocks(List<ContentBlock> blocks) {
     var changed = false;
     final out = <ContentBlock>[];
     for (final block in blocks) {
@@ -1398,7 +1402,7 @@ Message _resolveMentions(
         )
       : text;
 
-  (List<ContentBlock>, bool) fixBlocks(List<ContentBlock> blocks) {
+  ContentBlockListBoolPair fixBlocks(List<ContentBlock> blocks) {
     var changed = false;
     return (
       [

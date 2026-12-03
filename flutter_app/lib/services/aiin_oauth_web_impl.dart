@@ -8,6 +8,8 @@ import 'dart:html' as html;
 
 import 'package:fa/services/aiin_web_auth.dart';
 
+typedef MapStringPair = (Map<String, String?>, String type);
+
 html.WindowBase? _aiinOAuthPopup;
 
 /// Opens a blank NAMED popup synchronously — this MUST run inside the tap
@@ -73,7 +75,7 @@ void closeAiinOAuthPopup() {
 
 /// Extracts `{type, code, state, error}` from a postMessage/BroadcastChannel
 /// payload (JS objects arrive as native objects in dart2js, not Dart Maps).
-(Map<String, String?>, String type)? _decodePayload(Object? data) {
+MapStringPair? _decodePayload(Object? data) {
   if (data == null) return null;
   String type;
   String? code;
@@ -95,8 +97,10 @@ void closeAiinOAuthPopup() {
 void _completeFromData(Object? data) {
   final decoded = _decodePayload(data);
   if (decoded == null || decoded.$2 != 'aiin_oauth_code') return;
-  AiinWebAuthCoordinator.instance
-      .complete(code: decoded.$1['code'], state: decoded.$1['state']);
+  AiinWebAuthCoordinator.instance.complete(
+    code: decoded.$1['code'],
+    state: decoded.$1['state'],
+  );
 }
 
 /// Starts the localStorage fallback poll (older browsers where neither
@@ -123,7 +127,10 @@ Timer _startStoragePolling() {
     }
   }
 
-  final timer = Timer.periodic(const Duration(milliseconds: 500), (_) => check());
+  final timer = Timer.periodic(
+    const Duration(milliseconds: 500),
+    (_) => check(),
+  );
   check();
   return timer;
 }

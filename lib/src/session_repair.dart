@@ -28,6 +28,12 @@ import 'session/record_quarantine.dart'
 import 'session_line_scanner.dart';
 import 'session/session_storage.dart' show shallowCustomHeader;
 
+typedef RangedRenamable = ({
+  RangedReadFileSystem ranged,
+  RenamableFileSystem renamable,
+});
+typedef IntIntPair = (int, int);
+
 /// `custom` ledger types dropped entirely: replay-only detail (the
 /// Request tab), never projected into context, never read on resume.
 const Set<String> repairDropCustomTypes = {
@@ -357,9 +363,7 @@ Future<SessionRepairReport> repairSessionLedgers(
 /// The repair IO surface: a [RangedReadFileSystem] (bounded streaming)
 /// plus a [RenamableFileSystem] (atomic swap). Anything else fails with
 /// [SessionRepairErrorCode.unsupported] rather than half-applying.
-({RangedReadFileSystem ranged, RenamableFileSystem renamable}) _repairIoSurface(
-  FileSystem fs,
-) {
+RangedRenamable _repairIoSurface(FileSystem fs) {
   final Object maybeRanged = fs;
   final Object maybeRenamable = fs;
   final ranged = maybeRanged is RangedReadFileSystem ? maybeRanged : null;
@@ -379,7 +383,7 @@ Future<SessionRepairReport> repairSessionLedgers(
 
 /// The byte delta the gh-2178 line fixes inside [span] contribute to the
 /// dry-run projection (replacement − original, summed per fix).
-int _rewriteDelta(_RepairLedgerScan scan, (int, int) span) {
+int _rewriteDelta(_RepairLedgerScan scan, IntIntPair span) {
   var delta = 0;
   scan.lineRewrites.forEach((start, rewrite) {
     if (start >= span.$1 && start < span.$2) {
@@ -527,14 +531,14 @@ final class _RepairLedgerScan {
 
   /// Accounts [span]'s bytes under [type] — the report's reclaimed-bytes
   /// per-type line (gh-1590).
-  void _dropBytes(String type, (int, int) span) {
+  void _dropBytes(String type, IntIntPair span) {
     droppedBytesByType[type] =
         (droppedBytesByType[type] ?? 0) + span.$2 - span.$1;
   }
 
   /// The write-side span list: the kept spans with the latest
   /// keep-latest snapshots joined in file position order.
-  List<(int, int)> finishSpans() {
+  List<IntIntPair> finishSpans() {
     final spans = [...keptSpans, ...latestByType.values]
       ..sort((a, b) => a.$1.compareTo(b.$1));
     return spans;
@@ -570,7 +574,7 @@ Future<int> _writeRepairedAndSwap(
   RangedReadFileSystem ranged,
   RenamableFileSystem renamable,
   String path,
-  Iterable<(int, int)> spans, [
+  Iterable<IntIntPair> spans, [
   Map<int, _RepairLineRewrite> lineRewrites = const {},
 ]) async {
   final tempPath = '$path.repairing';
@@ -630,7 +634,7 @@ Future<void> _writeSpansToTemp(
   RangedReadFileSystem ranged,
   String path,
   String tempPath,
-  Iterable<(int, int)> spans, [
+  Iterable<IntIntPair> spans, [
   Map<int, _RepairLineRewrite> lineRewrites = const {},
 ]) async {
   var write = await fs.writeFile(tempPath, '');
@@ -665,7 +669,7 @@ Future<String> _spanTextToWrite(
   RangedReadFileSystem ranged,
   String path,
   String tempPath,
-  (int, int) span,
+  IntIntPair span,
   Map<int, _RepairLineRewrite> lineRewrites,
 ) async {
   final List<int> keys;
@@ -756,7 +760,7 @@ Future<int> _countPartSiblings(FileSystem fs, String path) async {
   return count;
 }
 
-void _appendSpan(List<(int, int)> spans, (int, int) span) {
+void _appendSpan(List<IntIntPair> spans, IntIntPair span) {
   if (spans.isNotEmpty && spans.last.$2 == span.$1) {
     final (start, _) = spans.removeLast();
     spans.add((start, span.$2));

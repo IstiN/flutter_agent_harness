@@ -15,6 +15,11 @@ import 'package:flutter_agent_harness/io.dart'
 import 'package:fa/ui/screens/codemie_sso_pickers.dart';
 import 'package:fa_ui/fa_ui.dart';
 
+typedef CredentialsSessionUnavailable = ({
+  CodeMieSsoCredentials? credentials,
+  bool sessionUnavailable,
+});
+
 /// The per-surface sign-in hops of the CodeMie SSO flow (issue #476): the
 /// macOS CLI flow, the iOS `ASWebAuthenticationSession`, the extension
 /// cookie branch, and the credential assembly they all share. Each step is
@@ -323,8 +328,9 @@ Future<CodeMieSsoCredentials?> desktopCodeMieSso(
 /// set when the session could not even start (the caller falls back to the
 /// in-app WebView). `null` credentials with `sessionUnavailable == false`
 /// means the user cancelled or the callback carried no usable token.
-Future<({CodeMieSsoCredentials? credentials, bool sessionUnavailable})>
-systemAuthSessionCodeMieSso(String orgUrl) async {
+Future<CredentialsSessionUnavailable> systemAuthSessionCodeMieSso(
+  String orgUrl,
+) async {
   final server = CodeMieSsoCallbackServer();
   final int port;
   try {

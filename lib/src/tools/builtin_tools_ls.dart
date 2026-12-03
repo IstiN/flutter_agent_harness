@@ -10,6 +10,11 @@ import '../env/execution_env.dart';
 import 'builtin_tools.dart';
 import 'builtin_tools_truncate.dart';
 
+typedef ResultsEntryLimitReached = ({
+  List<String> results,
+  bool entryLimitReached,
+});
+
 // ---------------------------------------------------------------------------
 // ls (ported from pi's tools/ls.ts)
 // ---------------------------------------------------------------------------
@@ -98,10 +103,7 @@ Future<String?> _fileListingName(ExecutionEnv env, String path) async {
 
 /// Renders up to [limit] entry names (directories suffixed with `/`),
 /// reporting when the cap stopped the walk.
-({List<String> results, bool entryLimitReached}) _cappedEntryNames(
-  List<FileInfo> entries,
-  int limit,
-) {
+ResultsEntryLimitReached _cappedEntryNames(List<FileInfo> entries, int limit) {
   final results = <String>[];
   var entryLimitReached = false;
   for (final entry in entries) {

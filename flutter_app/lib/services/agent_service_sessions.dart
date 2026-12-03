@@ -13,7 +13,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'app_log.dart';
 import 'chat_compaction_rows.dart';
 
@@ -22,6 +21,13 @@ import 'package:fa/services/project_mount_env.dart';
 import 'agent_service.dart';
 import 'agent_service_transcript.dart';
 
+typedef SessionStopwatchPair = (Session, Stopwatch);
+typedef SessionContextListIntIntQuad = (
+  SessionContext,
+  List<Message>,
+  int,
+  int,
+);
 
 extension AgentServiceSessions on AgentService {
   /// Session-correlation env vars injected into bash tool executions (see
@@ -282,7 +288,7 @@ extension AgentServiceSessions on AgentService {
   /// and the windowed open. Returns null when a newer load superseded
   /// this one; the master stopwatch starts here (issue #262 AC0 phase
   /// timing).
-  Future<(Session, Stopwatch)?> _openSessionSkeleton(
+  Future<SessionStopwatchPair?> _openSessionSkeleton(
     SessionMetadata metadata, {
     required bool allowFullOpenFallback,
     required int gen,
@@ -310,7 +316,7 @@ extension AgentServiceSessions on AgentService {
   /// lets the first live turn stamp fresh usage). Returns null when a
   /// newer load superseded this one; phase timings ride the record
   /// ([openSw] is the load's master stopwatch, issue #262 AC0).
-  Future<(SessionContext, List<Message>, int, int)?> _loadBranchAndContext(
+  Future<SessionContextListIntIntQuad?> _loadBranchAndContext(
     Session session, {
     required int gen,
     required int storageMs,

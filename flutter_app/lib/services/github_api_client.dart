@@ -6,6 +6,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+typedef GithubUserListPair = (GithubUser, List<String>);
+
 /// The connected GitHub user profile (subset the app needs).
 final class GithubUser {
   const GithubUser({required this.login, this.avatarUrl});
@@ -277,7 +279,7 @@ class GithubApiClient {
   /// `GET /user` returning the account AND the token's OAuth scopes from
   /// the `X-OAuth-Scopes` response header. Fine-grained PATs report an
   /// empty scope list — their permissions are implicit.
-  Future<(GithubUser, List<String>)> getUserAndScopes() async {
+  Future<GithubUserListPair> getUserAndScopes() async {
     final uri = Uri.parse('$baseUrl/user');
     final request = http.Request('GET', uri)..headers.addAll(_headers);
     final streamed = await _http.send(request);

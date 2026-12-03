@@ -22,6 +22,8 @@ import 'custom_providers.dart' show CustomProviderEntry;
 import '../model_roles/providers_queue.dart' show ProviderQueueEntry;
 import 'tui_repl.dart' show MenuItem;
 
+typedef StringStringPair = (String, String);
+
 /// The `@visibleForTesting` seam surface over [AgentCli]: test-only
 /// forwarders that drive the private model/provider/session pickers,
 /// builders and stores the same way the live TUI paths do.
@@ -39,7 +41,7 @@ extension AgentCliTestSeams on AgentCli {
   /// fallback chains, dedup with the saved entry's modelId) can be
   /// asserted without driving the TUI two-step picker.
   @visibleForTesting
-  List<(String, String)> crossProviderCandidatesForTest([String filter = '']) =>
+  List<StringStringPair> crossProviderCandidatesForTest([String filter = '']) =>
       crossProviderCandidates(filter);
 
   /// Test seam for the TUI's model-menu selection: routes `@<provider>`
@@ -108,8 +110,7 @@ extension AgentCliTestSeams on AgentCli {
 
   /// Test seam routing an "Add provider" picker selection in line mode.
   @visibleForTesting
-  Future<void> tuiPickAddProviderForTest(String key) =>
-      tuiPickAddProvider(key);
+  Future<void> tuiPickAddProviderForTest(String key) => tuiPickAddProvider(key);
 
   /// Test seam: the picker-id → handler dispatch map's keys. A picker id
   /// opened by `openPicker` without an entry here is a dead menu entry

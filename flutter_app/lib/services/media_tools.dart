@@ -20,6 +20,10 @@ import 'package:fa_ui/fa_ui.dart'
 export 'package:fa_ui/fa_ui.dart'
     show generateImageToolName, speakToolName, generateMusicToolName;
 
+typedef IntStringPair = (int?, String?);
+typedef StringStringPair = (String, String);
+typedef IntIntPair = (int, int);
+
 /// Directory (relative to the env's working directory) generated media
 /// files are saved into so the agent (and JS apps) can reference them with
 /// the regular file tools.
@@ -379,11 +383,10 @@ final class MediaGateway {
   /// Normalizes optional video options: `seconds` must be positive and
   /// `size` non-blank — otherwise both fall back to provider defaults
   /// (null = omit from the request).
-  static (int?, String?) _normalizedVideoOptions(int? seconds, String? size) =>
-      (
-        seconds != null && seconds > 0 ? seconds : null,
-        size != null && size.trim().isNotEmpty ? size.trim() : null,
-      );
+  static IntStringPair _normalizedVideoOptions(int? seconds, String? size) => (
+    seconds != null && seconds > 0 ? seconds : null,
+    size != null && size.trim().isNotEmpty ? size.trim() : null,
+  );
 
   /// Job id from a video-creation response; errors when absent since the
   /// poll loop cannot run without it.
@@ -472,7 +475,7 @@ final class MediaGateway {
       'Authorization': 'Bearer ${endpoint.apiKey}',
   };
 
-  (String, String) _minimaxVideoSize(String? size) =>
+  StringStringPair _minimaxVideoSize(String? size) =>
       minimaxVideoSizeRequest(size) ?? ('2K', '16:9');
 
   Future<http.Response> _minimaxVideoCreate(
@@ -1216,7 +1219,7 @@ String _errorText(Object error) =>
 /// pair; null when [size] is not a usable `WxH` pair (the caller falls
 /// back to the provider default `2K`, `16:9`).
 @visibleForTesting
-(String, String)? minimaxVideoSizeRequest(String? size) {
+StringStringPair? minimaxVideoSizeRequest(String? size) {
   final dims = minimaxVideoDims(size);
   if (dims == null) return null;
   final g = _minimaxGcd(dims.$1, dims.$2);
@@ -1227,7 +1230,7 @@ String _errorText(Object error) =>
 /// dimensions; null when [size] is missing, not exactly `WxH`, or not
 /// two positive integers.
 @visibleForTesting
-(int, int)? minimaxVideoDims(String? size) {
+IntIntPair? minimaxVideoDims(String? size) {
   if (size == null || size.trim().isEmpty) return null;
   final parts = size.toLowerCase().split('x');
   if (parts.length != 2) return null;

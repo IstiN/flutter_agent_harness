@@ -18,6 +18,12 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show ProgressiveBlur, ProgressiveBlurDirection;
 import 'package:url_launcher/url_launcher.dart';
 
+typedef GlassFrameInsetContentHeightTitlebarHeight = ({
+  double glassFrameInset,
+  double contentHeight,
+  double titlebarHeight,
+});
+
 /// The approved messenger glass underlay, shared by every sidebar section
 /// and Files. Parent supplies only the height and clips it to the panel:
 /// no top gap, 2pt left / 3pt right inset, 14pt top radii, and a steep
@@ -589,8 +595,10 @@ final class MessengerSectionHeader extends StatelessWidget {
     );
   }
 
-  ({double glassFrameInset, double contentHeight, double titlebarHeight})
-  _geometry(FaDesignTokens tokens, bool isMac) {
+  GlassFrameInsetContentHeightTitlebarHeight _geometry(
+    FaDesignTokens tokens,
+    bool isMac,
+  ) {
     // Real glass insets its child by its 1pt border; opaque frames do not.
     final glassFrameInset = tokens.direction == FaVisualDirection.glass
         ? 1.0
@@ -651,8 +659,7 @@ final class MessengerSectionHeader extends StatelessWidget {
     FahColors colors,
     FaDesignTokens tokens,
     bool showSearch,
-    ({double glassFrameInset, double contentHeight, double titlebarHeight})
-    geometry,
+    GlassFrameInsetContentHeightTitlebarHeight geometry,
   ) {
     return SizedBox(
       height: geometry.contentHeight,

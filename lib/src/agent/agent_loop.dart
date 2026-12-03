@@ -38,10 +38,8 @@ import 'dart:async';
 import '../cancel_token.dart';
 import '../compaction/overhead_calibration.dart';
 import '../compaction/record_tag.dart' show TranscriptSeqMap;
-import '../compaction/request_snapshot.dart'
-    show RequestSnapshotStore;
-import 'image_recovery.dart'
-    show ImagePayloadRecoveryState;
+import '../compaction/request_snapshot.dart' show RequestSnapshotStore;
+import 'image_recovery.dart' show ImagePayloadRecoveryState;
 // The supervisor's cancel marker + the soft-yield hand-back marker live in
 // the pure-data stuck_tool module (gh-1054 review) so the tool layer can
 // recognize a supervisor-driven yield; re-exported for the loop's
@@ -53,8 +51,7 @@ export 'stuck_tool.dart'
         stuckBackgroundHandbackMarker,
         stuckBackgroundHandbackSentence,
         stuckBackgroundHandbackText;
-import '../compaction/working_set_snapshot.dart'
-    show WorkingSetSnapshot;
+import '../compaction/working_set_snapshot.dart' show WorkingSetSnapshot;
 import '../context.dart';
 import '../event_stream.dart';
 import '../exceptions.dart';
@@ -64,8 +61,7 @@ import '../types.dart';
 import 'agent_tool.dart';
 import 'empty_completion.dart';
 import 'image_registry.dart';
-import 'message_cap.dart'
-    show MessageCapPolicy;
+import 'message_cap.dart' show MessageCapPolicy;
 import 'misuse_breaker.dart';
 import 'loop_guard.dart';
 import 'stuck_tool.dart';
@@ -104,7 +100,11 @@ export 'agent_loop_events.dart'
         MessageCapRepairEvent,
         ToolCallBudgetEvent,
         ImagePayloadRecoveryEvent;
-export 'agent_loop_message_cap.dart' show MessageCapRelief, applyMessageCapCoalesce;
+export 'agent_loop_message_cap.dart'
+    show MessageCapRelief, applyMessageCapCoalesce;
+
+typedef ContextAgentLoopConfigPair = (Context, AgentLoopConfig);
+typedef ResultsHasMore = ({List<ToolResultMessage> results, bool hasMore});
 
 /// The default stall-window provider: minutes-class patience for
 /// embedders that do not derive one from their watchdog.
@@ -1115,7 +1115,7 @@ Future<List<Message>?> _terminalRunMessages(
 
 /// Applies a [PrepareNextTurnHook]'s [turnUpdate]: replaces the context
 /// and/or model for the next turn; `null` keeps the current ones.
-(Context, AgentLoopConfig) _applyTurnUpdate(
+ContextAgentLoopConfigPair _applyTurnUpdate(
   Context currentContext,
   AgentLoopConfig currentConfig,
   AgentLoopTurnUpdate? turnUpdate,
@@ -1226,7 +1226,7 @@ Future<List<Message>?> _applyIdenticalCallVerdict({
 /// message was truncated by the token limit), appending the results to the
 /// context and [newMessages]. Returns the results and whether tool turns
 /// continue.
-Future<({List<ToolResultMessage> results, bool hasMore})> _runToolCallPhase(
+Future<ResultsHasMore> _runToolCallPhase(
   Context currentContext,
   AssistantMessage message,
   AgentLoopConfig currentConfig,
@@ -1285,7 +1285,7 @@ Future<({List<ToolResultMessage> results, bool hasMore})> _runToolCallPhase(
   });
 }
 
-Future<({List<ToolResultMessage> results, bool hasMore})> _executeToolCallPhase(
+Future<ResultsHasMore> _executeToolCallPhase(
   Context currentContext,
   AssistantMessage message,
   AgentLoopConfig currentConfig,
@@ -1333,5 +1333,3 @@ Future<List<Message>> _steeringMessages(AgentLoopConfig config) async {
 }
 
 /// Block structure of one outbound request message (F3): bounded full
-
-

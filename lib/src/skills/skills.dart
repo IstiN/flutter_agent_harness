@@ -28,6 +28,11 @@ import 'skill_manifest.dart';
 export 'skill_manifest.dart';
 export 'skills_access.dart';
 
+typedef ProjectRootsUserRoots = ({
+  List<SkillRoot> projectRoots,
+  List<SkillRoot> userRoots,
+});
+
 /// Where a skill was discovered (listing order in the prompt).
 enum SkillScope { project, user, builtin }
 
@@ -345,7 +350,7 @@ Future<List<Skill>> discoverSkills(
 /// User (when a home directory exists): the same set under `~`, plus
 /// `~/.copilot/skills` and `~/.claude/commands`. Web/sandbox hosts pass
 /// their sandbox cwd and no home (the sandbox FS carries project skills).
-({List<SkillRoot> projectRoots, List<SkillRoot> userRoots}) defaultSkillRoots({
+ProjectRootsUserRoots defaultSkillRoots({
   required String cwd,
   String? homeDir,
 }) {
@@ -439,7 +444,9 @@ String formatSkillsForPrompt(
       ..writeln('    <location>${escape(skill.filePath)}</location>');
     if (scannedAt != null &&
         midSessionNames.contains(skill.name.toLowerCase())) {
-      buffer.writeln('    <status>added mid-session (${skill.source.name})</status>');
+      buffer.writeln(
+        '    <status>added mid-session (${skill.source.name})</status>',
+      );
     }
     buffer.writeln('  </skill>');
   }
@@ -452,7 +459,7 @@ String formatSkillsForPrompt(
         liveRediscovery
             ? 'skills index scanned at $stamp'
             : 'skills index scanned at $stamp — '
-                'newer files are NOT reflected; /skills reload to refresh',
+                  'newer files are NOT reflected; /skills reload to refresh',
       );
   }
   return buffer.toString();

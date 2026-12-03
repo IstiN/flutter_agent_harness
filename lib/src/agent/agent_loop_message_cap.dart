@@ -23,20 +23,29 @@ import '../compaction/request_snapshot.dart'
 import '../compaction/structured/projection.dart' show RecordSeqIndex;
 import '../compaction/soft_window.dart' show softWindowRegime, softWindowSkip;
 import '../compaction/token_estimation.dart' show estimateRequestTokens;
-import '../image_overflow.dart'
-    show classifyImageCapError;
+import '../image_overflow.dart' show classifyImageCapError;
 import '../overflow.dart' show classifyMessageCapError;
 import '../context.dart';
 import '../event_stream.dart';
 import '../model.dart';
 import '../types.dart';
 import 'image_registry.dart';
-import 'message_cap.dart'
-    show coalesceMessagesForCap, kMessageCapDefaultMargin;
+import 'message_cap.dart' show coalesceMessagesForCap, kMessageCapDefaultMargin;
 import 'tool_pairing.dart';
 import 'agent_loop.dart';
 import 'agent_loop_image_recovery.dart';
 import 'agent_loop_steering_yield.dart';
+
+typedef RanContextTerminal = ({
+  bool ran,
+  Context? context,
+  (AssistantMessage, Context)? terminal,
+});
+typedef FinishedPartialAddedPartial = ({
+  AssistantMessage? finished,
+  AssistantMessage? partial,
+  bool addedPartial,
+});
 
 /// gh-1680: emergency relief for the message-cap self-heal. Called at most
 /// once per response when the provider refused the request because the
@@ -152,8 +161,7 @@ final class CapHealState {
   /// list). [ran] tells the caller to `continue` (retry once); [terminal]
   /// is the abort turn; [context] (non-null on relief) replaces the loop
   /// context for the retry.
-  Future<({bool ran, Context? context, (AssistantMessage, Context)? terminal})>
-  healIfNeeded(
+  Future<RanContextTerminal> healIfNeeded(
     AssistantMessage finished,
     Context context,
     AgentLoopConfig config,
@@ -492,9 +500,7 @@ Future<AttemptResult> streamAttempt(
       cancelToken: cancelToken,
     );
   } catch (error) {
-    return AttemptReturn(
-      await providerErrorTurn(context, config, emit, error),
-    );
+    return AttemptReturn(await providerErrorTurn(context, config, emit, error));
   }
 
   // gh-2270: the repair report and the orphan-note latch fire at DELIVERY —
@@ -615,10 +621,7 @@ bool _overWindowGuardTrips(
 /// cancellation, empty stream) never fires it. Lives beside the attempt
 /// body that calls it (and keeps `agent_loop.dart` under the 2800-line
 /// gate).
-Future<
-  ({AssistantMessage? finished, AssistantMessage? partial, bool addedPartial})
->
-_consumeResponseStream(
+Future<FinishedPartialAddedPartial> _consumeResponseStream(
   AssistantMessageEventStream response,
   Context context,
   AgentEventSink emit, {
@@ -632,10 +635,7 @@ _consumeResponseStream(
   // host-visible partial snapshot must carry the ids the finalized message
   // will — a rename that lands only on MessageEnd leaves the host's
   // partial snapshots correlating by an id that no longer exists (issue #85).
-  final used = transcriptToolCallIds(
-    context.messages,
-    context.messages.length,
-  );
+  final used = transcriptToolCallIds(context.messages, context.messages.length);
 
   await for (final event in response) {
     if (!delivered) {

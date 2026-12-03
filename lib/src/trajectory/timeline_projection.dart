@@ -15,6 +15,9 @@ import 'timeline_range.dart';
 import 'trajectory_layout.dart';
 import 'trajectory_record.dart';
 
+typedef TimedTurnSpans = (int?, List<_RawSpan>);
+typedef DoubleDoublePair = (double, double);
+
 /// Horizontal projection used by the trajectory timeline.
 enum TrajectoryTimelineMode {
   /// Equal-width record slots; cells without timing still appear.
@@ -198,7 +201,7 @@ TrajectoryTimelineModel? _deriveTimedTimeline(
 }
 
 /// Timed turns in layout order, dropping request-only and untimed cells.
-List<(int?, List<_RawSpan>)> _timedTurns(List<TrajectoryTurnModel> turns) {
+List<TimedTurnSpans> _timedTurns(List<TrajectoryTurnModel> turns) {
   final timedTurns = <(int?, List<_RawSpan>)>[];
   for (final turn in turns) {
     final rawSpans = _turnRawSpans(turn);
@@ -246,7 +249,7 @@ void _markRemovedIdle(List<_RawSpan> sorted, bool compressIdle) {
 
 /// Projects the timed turns into spans plus turn boundaries.
 TrajectoryTimelineModel _projectTimedTurns(
-  List<(int?, List<_RawSpan>)> timedTurns,
+  List<TimedTurnSpans> timedTurns,
   bool actualDuration,
 ) {
   final spans = <TrajectoryTimelineSpan>[];
@@ -311,7 +314,7 @@ TrajectoryTimelineSpan _spanFor(
 ///
 /// Mirrors the TS `cellRange`: negative recorded durations clamp to zero,
 /// and a start without a duration projects to a zero-width start marker.
-(double, double)? _cellRange(TrajectoryRecord record) {
+DoubleDoublePair? _cellRange(TrajectoryRecord record) {
   final DateTime? startedAt = _recordStart(record);
   if (startedAt == null) return null;
   final durationMs = _recordDurationMs(record);

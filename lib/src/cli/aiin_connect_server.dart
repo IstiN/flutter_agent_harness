@@ -25,6 +25,11 @@ import 'openrouter_oauth_server.dart'
         defaultBrowserLaunchPolicy,
         openBrowser;
 
+typedef AiinCallbackAiinCallbackSourcePair = (
+  AiinCallback?,
+  _AiinCallbackSource,
+);
+
 /// One OAuth proxy redirect caught by [AiinCallbackServer].
 final class AiinCallback {
   const AiinCallback({
@@ -402,7 +407,7 @@ const _sheetSettleGrace = Duration(seconds: 3);
 /// callback URL sitting in the very next microtask. With no [intercepted]
 /// channel (an external browser that gives no completion value),
 /// [cancelWhenOpenSettles] keeps its original meaning.
-Future<(AiinCallback?, _AiinCallbackSource)> _firstCallbackOrOpenError(
+Future<AiinCallbackAiinCallbackSourcePair> _firstCallbackOrOpenError(
   Future<AiinCallback?> callbackFuture,
   Future<void> opened, {
   required bool cancelWhenOpenSettles,
@@ -461,7 +466,7 @@ void _wireInterceptedChannel({
   required Future<String?> intercepted,
   required Completer<Never> openError,
   required Completer<Never> surfaceClosed,
-  required Completer<(AiinCallback?, _AiinCallbackSource)> interceptedCallback,
+  required Completer<AiinCallbackAiinCallbackSourcePair> interceptedCallback,
 }) {
   unawaited(
     intercepted.then(

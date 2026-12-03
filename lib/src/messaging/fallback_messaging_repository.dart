@@ -20,6 +20,8 @@ library;
 import 'agent_message.dart';
 import 'messaging_repository.dart';
 
+typedef ResolveFailureVerdict = (String?, bool);
+
 /// Capability of a primary repository that routes by recipient: it can say
 /// whether [toId] is deliverable through it and return the CANONICAL target
 /// id (a display name resolved to the peer id, a channel passed through).
@@ -175,7 +177,7 @@ final class FallbackMessagingRepository
   /// may untrack only on a confirmed miss: a failed query keeps the
   /// queue for the next connected call (gh-1838 hostile-env strand —
   /// a query failure used to untrack queued hub mail permanently).
-  Future<(String?, bool)> _resolveOrQueryFailure(String toId) async {
+  Future<ResolveFailureVerdict> _resolveOrQueryFailure(String toId) async {
     final router = _router;
     if (router == null || !router.isConnected) return (null, false);
     try {

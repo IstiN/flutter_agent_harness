@@ -73,6 +73,8 @@ import 'package:dart_tui/src/msg.dart' show ColorProfile;
 import 'tool_rows.dart' show LaidOutToolRow, ToolRowState;
 import 'tui_repl.dart' show MenuItem;
 
+typedef ThemesErrors = ({Map<String, TuiTheme> themes, List<String> errors});
+
 // The gh-671 readability contract: floors every built-in palette must
 // clear for the pairs the emitters actually paint. Body/detail text over
 // a theme-painted background clears WCAG AA (4.5:1); secondary text and
@@ -686,7 +688,7 @@ Style? _defaultRoleStyle(String role) => _defaultRoleStyles[role];
 /// shadow a built-in are skipped (user themes can never shadow built-ins);
 /// unparseable files are collected into [errors] instead of failing the
 /// boot.
-({Map<String, TuiTheme> themes, List<String> errors}) loadUserThemes(
+ThemesErrors loadUserThemes(
   String? homeDir,
   List<String> Function(String dir) listJsonFiles,
   String Function(String path) readFile,

@@ -13,7 +13,6 @@ import 'dart:async';
 import 'package:meta/meta.dart';
 import 'package:yaml/yaml.dart';
 
-
 import '../approval/approval.dart';
 import '../compaction/compaction.dart';
 import '../env/execution_env.dart';
@@ -42,6 +41,8 @@ import 'tui_repl.dart';
 import 'tui_theme.dart';
 
 import 'agent_cli.dart';
+
+typedef EntrySpecStringTriple = (CustomProviderEntry?, ProviderSpec, String);
 
 /// A completed provider → model pick: the endpoint, the wire spec, the
 /// chosen model id, and the saved registry entry when the provider is a
@@ -121,7 +122,7 @@ extension SettingsFlow on AgentCli {
   /// Step 1 of [runProviderModelFlow]: pick the provider (saved custom
   /// entries first, then the catalog). Returns null when the pick is
   /// cancelled.
-  Future<(CustomProviderEntry?, ProviderSpec, String)?> _pickProviderStep(
+  Future<EntrySpecStringTriple?> _pickProviderStep(
     String title, {
     required bool openAiCompatibleOnly,
   }) async {
@@ -1421,11 +1422,7 @@ extension SettingsFlow on AgentCli {
         label: 'Approval mode',
         description: approval.mode.label,
       ),
-      MenuItem(
-        key: 'mode',
-        label: 'Agent mode',
-        description: currentMode.name,
-      ),
+      MenuItem(key: 'mode', label: 'Agent mode', description: currentMode.name),
       MenuItem(
         key: 'cube',
         label: 'Cube sandbox',
@@ -1502,11 +1499,7 @@ extension SettingsFlow on AgentCli {
         label: 'Power',
         description: powerStatusLabel(),
       ),
-      MenuItem(
-        key: 'mcp',
-        label: 'MCP servers',
-        description: mcpStatusLabel(),
-      ),
+      MenuItem(key: 'mcp', label: 'MCP servers', description: mcpStatusLabel()),
       MenuItem(
         key: 'auto-update',
         label: 'Auto update',

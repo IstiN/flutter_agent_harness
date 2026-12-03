@@ -32,6 +32,8 @@ import 'agent_cli.dart';
 import 'cli_args.dart';
 import 'ext_engine_process.dart';
 
+typedef FutureBoolPair = (Future<ExtInstallPlan>, bool);
+
 /// One queued install: a label for error lines, the plan thunk, and whether
 /// it came from `--bundled` (first-party content, auto-trusted).
 typedef _ExtInstallItem = ({
@@ -255,7 +257,7 @@ Future<ExtInstallPlan> _planFromSource(
 
 /// The plan for [src] and whether it touches the network (and so deserves
 /// the network timeout).
-(Future<ExtInstallPlan>, bool) _planSourceKind(
+FutureBoolPair _planSourceKind(
   String src,
   ExecutionEnv env,
   http.Client client,

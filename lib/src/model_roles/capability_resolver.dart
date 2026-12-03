@@ -43,6 +43,21 @@ import '../model.dart';
 import '../providers/thinking.dart';
 import 'provider_catalog.dart';
 
+typedef ProviderModelIdCaps = ({
+  String provider,
+  String modelId,
+  ModelCapabilityOverride caps,
+});
+typedef IntCapabilityWindowLayerIntListQuad = (
+  int,
+  CapabilityWindowLayer,
+  int,
+  List<String>,
+);
+typedef IntCapabilityWindowLayerPair = (int, CapabilityWindowLayer);
+typedef MaxTokensLayer = (int, List<String>);
+typedef ThinkingLevelGate = (String?, String?);
+
 /// The compaction reserve ([minAnswerTokens] is the output-side twin):
 /// an override context window below it is rejected at parse — the
 /// summarizer needs this much headroom to make any compaction progress.
@@ -291,8 +306,7 @@ final class ModelCapabilityOverrides {
 
   /// Every pinned (provider, modelId, override) triple — the settings
   /// surfaces enumerate these.
-  Iterable<({String provider, String modelId, ModelCapabilityOverride caps})>
-  get entries => [
+  Iterable<ProviderModelIdCaps> get entries => [
     for (final provider in _byProvider.entries)
       for (final model in provider.value.entries)
         (provider: provider.key, modelId: model.key, caps: model.value),
@@ -413,7 +427,7 @@ int? _flooredOverrideValue(int? value, int floor) =>
 /// pre-resolver behavior (REG-1). Returns the effective window plus the
 /// winning layer ([CapabilityWindowLayer]) plus the E1 divergence notes
 /// (an override contradicting the endpoint report wins, loudly).
-(int, CapabilityWindowLayer, int, List<String>) _resolveCapabilityWindowLayer({
+IntCapabilityWindowLayerIntListQuad _resolveCapabilityWindowLayer({
   required String provider,
   required String modelId,
   required ModelCapabilityOverride? override,
@@ -451,7 +465,7 @@ int? _flooredOverrideValue(int? value, int floor) =>
 
 /// The pure layer walk of [_resolveCapabilityWindowLayer] (no cap): the
 /// winning value plus the layer it came from.
-(int, CapabilityWindowLayer) _resolveWindowLayerValue({
+IntCapabilityWindowLayerPair _resolveWindowLayerValue({
   required ModelCapabilityOverride? override,
   required int? roleContextWindow,
   required int? endpointContextWindow,
@@ -482,7 +496,7 @@ int? _flooredOverrideValue(int? value, int floor) =>
 /// slot > endpoint > Claude ceiling table > spec > documented unknown
 /// default (override values floored like the window — explicit role-slot
 /// values ride verbatim). Returns the value plus the E1 divergence notes.
-(int, List<String>) _resolveCapabilityMaxTokensLayer({
+MaxTokensLayer _resolveCapabilityMaxTokensLayer({
   required String provider,
   required String modelId,
   required ModelCapabilityOverride? override,
@@ -613,7 +627,7 @@ String? maxTokensFieldFor(String? api) => switch (api) {
 /// `xhigh`/`max` → `high` fold happens at the config parse boundary
 /// (normalizeConfigThinkingLevel), never at model build — the same
 /// pass-through contract ModelRef/FA_PROVIDER_CONFIG pins.
-(String?, String?) gateThinkingLevel(String? level, {required bool reasoning}) {
+ThinkingLevelGate gateThinkingLevel(String? level, {required bool reasoning}) {
   if (level == null) return (null, null);
   if (!reasoning) {
     return (

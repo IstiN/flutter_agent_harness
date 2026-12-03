@@ -11,6 +11,8 @@ library;
 import 'tui_key_hints.dart';
 import 'tui_repl.dart';
 
+typedef InputOutput = ({double input, double output});
+
 /// One model row the picker will render, with its resolved metadata.
 final class ModelRowSpec {
   const ModelRowSpec({
@@ -94,8 +96,7 @@ List<MenuItem> buildModelPickerTable(List<ModelRowSpec> rows, int width) {
     for (final row in sorted)
       MenuItem(
         key: '${row.provider}|${row.modelId}',
-        label:
-            '${row.isCurrent ? '● ' : '  '}${row.modelId.padRight(idWidth)}',
+        label: '${row.isCurrent ? '● ' : '  '}${row.modelId.padRight(idWidth)}',
         description: _rowDetails(
           row,
           providerWidth: providerWidth,
@@ -116,9 +117,11 @@ int _tableWidth(List<ModelRowSpec> rows, bool showProvider, bool showCost) {
   if (showProvider) {
     width += 2 + rows.map((r) => r.provider.length).reduce(_max);
   }
-  width += 2 + rows
-        .map((r) => formatModelContextWindow(r.contextWindow).length)
-        .reduce(_max);
+  width +=
+      2 +
+      rows
+          .map((r) => formatModelContextWindow(r.contextWindow).length)
+          .reduce(_max);
   if (showCost) {
     width += 2 + rows.map((r) => formatModelCost(r.cost).length).reduce(_max);
   }
@@ -137,9 +140,7 @@ String _rowDetails(
   final buffer = StringBuffer();
   if (providerWidth > 0) buffer.write(row.provider.padRight(providerWidth));
   buffer.write('  ');
-  buffer.write(
-    formatModelContextWindow(row.contextWindow).padLeft(ctxWidth),
-  );
+  buffer.write(formatModelContextWindow(row.contextWindow).padLeft(ctxWidth));
   if (costWidth > 0) {
     buffer.write('  ');
     buffer.write(formatModelCost(row.cost).padLeft(costWidth));
@@ -162,7 +163,7 @@ String formatModelContextWindow(int? tokens) {
 
 /// Formats input/output $/Mtok (`$0.30/$1.20`); null pricing renders `—`
 /// — never 0.00, which would read as "free" (E3).
-String formatModelCost(({double input, double output})? cost) {
+String formatModelCost(InputOutput? cost) {
   final c = cost;
   if (c == null) return '—';
   return '\$${c.input.toStringAsFixed(2)}/\$${c.output.toStringAsFixed(2)}';

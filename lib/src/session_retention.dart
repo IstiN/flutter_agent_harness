@@ -25,6 +25,10 @@ import 'session/session_chunk_reader.dart';
 import 'session/session_record.dart' show SessionInfoRecord;
 import 'session/session_storage.dart';
 
+typedef MapListPair = (Map<String, FileInfo>, List<FileInfo>);
+typedef ListIntIntSetQuad = (List<SessionSweepAction>, int, int, Set<String>);
+typedef DeletionSpanPair = (int, int);
+
 /// When the retention sweep runs (`sessions.retention.sweep`).
 enum SessionRetentionSweepMode {
   /// Sweep at CLI boot (default).
@@ -619,10 +623,7 @@ final class SessionRetentionSweeper {
   /// Splits the sorted top-level listing into `--slug--` transcript
   /// folders and per-session usage directories; symlinks and dot dirs are
   /// skipped with a note (E4).
-  (Map<String, FileInfo>, List<FileInfo>) _classifyTopLevel(
-    List<FileInfo> topLevel,
-    List<String> notes,
-  ) {
+  MapListPair _classifyTopLevel(List<FileInfo> topLevel, List<String> notes) {
     final usageDirsByName = <String, FileInfo>{};
     final slugDirs = <FileInfo>[];
     for (final entry in topLevel) {
@@ -988,7 +989,7 @@ final class SessionRetentionSweeper {
   /// Walks [deletable] oldest-first until the cap is met, skipping named
   /// sessions when [SessionRetentionConfig.keepNamed] holds; the named
   /// skips are recorded for the blocker report.
-  Future<(List<SessionSweepAction>, int, int, Set<String>)> _collectDeletions(
+  Future<ListIntIntSetQuad> _collectDeletions(
     SessionUsageSnapshot usage,
     List<SessionDiskUsage> deletable,
     int cap,
@@ -1017,7 +1018,7 @@ final class SessionRetentionSweeper {
   /// Applies [deletions] for real (E2: a fresh presence check immediately
   /// before each unlink skips a session that became live mid-sweep, never
   /// forces). Returns the corrected (freed, spillFreed) after skips.
-  Future<(int, int)> _applyDeletions(
+  Future<DeletionSpanPair> _applyDeletions(
     SessionUsageSnapshot usage,
     List<SessionSweepAction> deletions,
     int freed,

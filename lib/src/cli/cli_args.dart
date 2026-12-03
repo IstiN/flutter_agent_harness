@@ -21,6 +21,14 @@ import '../redact/redaction_types.dart';
 import '../session_deadline.dart';
 import '../tools/availability.dart';
 
+typedef JsonFlatDryRunRepairTarget = ({
+  bool json,
+  bool flat,
+  bool dryRun,
+  String? repairTarget,
+});
+typedef ImportFlagMatch = (String?, String?);
+
 /// The provider kinds accepted by `--provider`. Static — the set of every
 /// headless-capable catalog kind; a build filtered through the
 /// `FA_PROVIDERS` dart-define rejects the filtered kinds at resolution
@@ -1720,8 +1728,10 @@ final class _SessionVerbFlags {
   String? repairTarget;
 }
 
-({bool json, bool flat, bool dryRun, String? repairTarget})
-_parseSessionVerbArgs(String verb, List<String> args) {
+JsonFlatDryRunRepairTarget _parseSessionVerbArgs(
+  String verb,
+  List<String> args,
+) {
   final flags = _SessionVerbFlags();
   for (var i = 1; i < args.length; i++) {
     _parseSessionVerbToken(verb, args[i], flags);
@@ -1870,7 +1880,7 @@ _ImportOperands _parseImportOperands(List<String> args) {
 /// Matches [arg] against the `fa import` flags in both the
 /// space-separated and `--flag=value` forms; `(null, null)` when the
 /// argument is not a known flag.
-(String?, String?) _matchImportFlag(String arg) {
+ImportFlagMatch _matchImportFlag(String arg) {
   for (final flag in const [
     '--harness',
     '--session-root',

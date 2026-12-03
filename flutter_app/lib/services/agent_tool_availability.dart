@@ -6,6 +6,8 @@ import 'dart:convert';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef ToolScopeToolsConfigPair = (ToolScope, ToolsConfig);
+
 /// Owns the capability-gated tool availability wiring for one agent
 /// (issue #19): the shared [toolAvailabilityIdOf] name→id resolution, the
 /// capability floor
@@ -36,7 +38,7 @@ class AgentToolAvailability {
     // `~/.fah/config.yaml` (global) + project `.fah/config.yaml`
     // (project) — the app-UI store stays the runtime scope above them
     // (E1: explicit choice wins, yaml fills the gaps).
-    List<(ToolScope, ToolsConfig)> configScopes = const [],
+    List<ToolScopeToolsConfigPair> configScopes = const [],
     AgentLoadMode loadMode = AgentLoadMode.defaultMode,
     // ignore: prefer_initializing_formals — private fields, public params
   }) : _agent = agent,

@@ -56,6 +56,12 @@ import 'package:fa/apps/js_app_engine.dart';
 import 'package:fa/apps/js_theme.dart';
 import 'package:fa/apps/viewport_reporter.dart';
 
+typedef PhoneBarTitlebarTopToolbarHeight = ({
+  bool phoneBar,
+  double titlebarTop,
+  double toolbarHeight,
+});
+
 /// Flutter cannot stretch a row's children when its parent gives it an
 /// unbounded height (commonly a non-flex row inside a column). Keep stretch
 /// semantics wherever they are valid, but fall back to centered children at
@@ -798,8 +804,7 @@ class _JsAppViewState extends State<JsAppView> {
   /// Desktop and the Duo vertical rail keep the 56pt Material toolbar:
   /// the desktop title band has no platform inset (`titlebarTop` 0) and
   /// the Duo rail is its own chrome system.
-  ({bool phoneBar, double titlebarTop, double toolbarHeight})
-  _panelBarMetrics() {
+  PhoneBarTitlebarTopToolbarHeight _panelBarMetrics() {
     final statusBarTop = MediaQuery.paddingOf(context).top;
     final phoneBar = statusBarTop > 0 && FaDuoControlRail.widthOf(context) == 0;
     final titlebarTop = phoneBar

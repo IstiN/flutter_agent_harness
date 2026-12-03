@@ -28,6 +28,8 @@ import '../event_stream.dart';
 import '../model.dart';
 import '../types.dart';
 
+typedef AssistantMessageEventIntPair = (AssistantMessageEvent?, int);
+
 /// Returns the scripted stream function for the script at [path]
 /// (defaulting to `FA_TEST_STREAM_SCRIPT`), else null so the boot path
 /// stays untouched. The [path] parameter keeps the consumption contract
@@ -110,7 +112,7 @@ List<String> _pieces(String body, int chunks) {
 /// event per chunk, each paired with the pause that must precede its push;
 /// tool calls stay unpaced (the sleep step models long gaps). A null
 /// event is the sleep step's pure pause.
-List<(AssistantMessageEvent?, int)> _events(List<_Step> steps, Model model) {
+List<AssistantMessageEventIntPair> _events(List<_Step> steps, Model model) {
   AssistantMessage partial({
     List<ContentBlock> content = const [],
     StopReason reason = StopReason.stop,

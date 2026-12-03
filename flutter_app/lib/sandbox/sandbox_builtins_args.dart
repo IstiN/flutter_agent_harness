@@ -10,6 +10,10 @@ import 'package:http/http.dart' as http;
 
 import 'sandbox_builtins.dart';
 
+typedef ListStringPair = (List<int>?, String?);
+typedef StringSandboxBuiltinResultPair = (String?, SandboxBuiltinResult?);
+typedef StringBoolPair = (String?, bool);
+
 /// Mutable parse state threaded through [SandboxBuiltins.parsePatchArgs]'s
 /// per-argument helpers.
 final class PatchParseState {
@@ -37,12 +41,7 @@ int patchApplyArg(PatchParseState p, List<String> args, int i) {
 
 /// Dispatches a `-`-prefixed `patch` argument to its flag handler, or
 /// records the usage error for an unrecognized option.
-int _patchDashFlagArg(
-  PatchParseState p,
-  List<String> args,
-  int i,
-  String arg,
-) {
+int _patchDashFlagArg(PatchParseState p, List<String> args, int i, String arg) {
   if (arg.startsWith('-p') || arg.startsWith('--strip')) {
     return _patchStripArg(p, args, i);
   }
@@ -271,7 +270,7 @@ Future<String?> curlBodyFileSegment(
 
 /// Caps the request body at [SandboxBuiltins.maxCurlBodyBytes]; returns
 /// `(bytes, null)` or `(null, error)`.
-(List<int>?, String?) curlBodyCapped(List<int> bytes) {
+ListStringPair curlBodyCapped(List<int> bytes) {
   if (bytes.length > SandboxBuiltins.maxCurlBodyBytes) {
     return (
       null,
@@ -284,7 +283,7 @@ Future<String?> curlBodyFileSegment(
 
 /// Resolves the jq/yq input document: the named file's text, else the
 /// piped [stdin]; the error result is non-null when the input is missing.
-Future<(String?, SandboxBuiltinResult?)> jsonFilterInput(
+Future<StringSandboxBuiltinResultPair> jsonFilterInput(
   String name,
   String? inputFile,
   String? stdin,
@@ -488,7 +487,7 @@ int _base64ApplyWrap(
   Base64Args b,
   List<String> args,
   int i,
-  (String?, bool) wrap,
+  StringBoolPair wrap,
 ) {
   final (columns, _) = wrap;
   if (columns == null) {

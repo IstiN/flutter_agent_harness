@@ -36,6 +36,8 @@ export 'layer_vendor.dart'
     show githubTokenLabel, layerVendor, quickScreen, vendorPrefixes;
 export 'redaction_types.dart';
 
+typedef KeptSpanPair = (int, int);
+
 /// Existing pipeline markers in a text; re-redacting never touches them.
 final RegExp _existingMarker = RegExp(r'\[REDACTED:[^\]\n]*\]');
 
@@ -296,8 +298,8 @@ List<RedactionMatch> _scanLateLayer(
 /// literal marker text still gets masked).
 bool _kept(
   RedactionMatch match,
-  List<(int, int)> protected,
-  List<(int, int)> markers,
+  List<KeptSpanPair> protected,
+  List<KeptSpanPair> markers,
   RedactionConfig cfg,
   String text,
 ) {

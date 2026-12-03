@@ -17,6 +17,9 @@ import '../env/execution_env.dart';
 import '../prompts/prompt_overrides.dart';
 import '../prompts/prompts.g.dart';
 
+typedef ArgCharConsumed = (String, String?);
+typedef FrontmatterBody = ({Map<String, dynamic> frontmatter, String body});
+
 /// A prompt template loaded from a markdown file.
 final class PromptTemplate {
   /// Creates a prompt template.
@@ -70,7 +73,7 @@ List<String> parseCommandArgs(String input) {
 /// Consumes one character of bash-style quoted argument text, returning the
 /// updated (current token, active quote) state; completed tokens are
 /// appended to [args].
-(String, String?) _consumeArgChar(
+ArgCharConsumed _consumeArgChar(
   String char,
   String current,
   String? inQuote,
@@ -156,9 +159,7 @@ String _slicedArgs(String sliceStart, String? sliceLength, List<String> args) {
 }
 
 /// Splits markdown content into YAML frontmatter and body.
-({Map<String, dynamic> frontmatter, String body}) parseFrontmatter(
-  String content,
-) {
+FrontmatterBody parseFrontmatter(String content) {
   const separator = '---';
   if (!content.startsWith('$separator\n') &&
       !content.startsWith('$separator\r\n')) {

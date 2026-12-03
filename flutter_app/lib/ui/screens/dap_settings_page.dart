@@ -19,6 +19,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show AgentPresence, HubLinkState, MailboxEntry;
 
+typedef SnapshotSessionsSaved = ({
+  DapHubSnapshot snapshot,
+  List<DapBindableSession> sessions,
+  List<DapSavedConnection>? saved,
+});
+typedef ConnectionActive = ({DapSavedConnection connection, bool active});
+
 /// The shared readable column for the DAP pages (760 max, centered):
 /// full-width content stretched into an unreadable strip on wide windows.
 Widget _readableColumn(BuildContext context, {required Widget child}) => Center(
@@ -193,14 +200,7 @@ class _DapHubPageState extends State<DapHubPage> {
 
   /// One load pass: the snapshot, the named-mode picker options (supported
   /// hosts only), and the bookmark list (extension only, best effort).
-  Future<
-    ({
-      DapHubSnapshot snapshot,
-      List<DapBindableSession> sessions,
-      List<DapSavedConnection>? saved,
-    })
-  >
-  _loadSnapshot() async {
+  Future<SnapshotSessionsSaved> _loadSnapshot() async {
     final snapshot = await _service.load();
     final sessions = snapshot.supported
         ? await _service.listBindableSessions()
@@ -526,9 +526,7 @@ class _DapHubPageState extends State<DapHubPage> {
 
   /// Rows for the list: the active connection first (synthesized when it
   /// has no bookmark yet), then the bookmarked ones.
-  List<({DapSavedConnection connection, bool active})> _rowsFor(
-    DapHubSnapshot snapshot,
-  ) {
+  List<ConnectionActive> _rowsFor(DapHubSnapshot snapshot) {
     final saved = _saved ?? const <DapSavedConnection>[];
     final rows = <({DapSavedConnection connection, bool active})>[];
     var activeListed = false;

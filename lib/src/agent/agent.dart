@@ -46,6 +46,8 @@ import 'stuck_tool.dart';
 import 'foreground_call_budget.dart';
 import 'tool_registry.dart';
 
+typedef WindowSourceRaised = ({Duration window, String source, bool raised});
+
 /// Thrown (as [ArgumentError]) when neither a tool executor nor a tool
 /// registry is provided to [Agent.new].
 Never _missingToolExecutor() {
@@ -1206,7 +1208,7 @@ class Agent {
   /// and starving it produced the submit livelock. Capped at 2x; no
   /// request build yet (or a text-sized request) keeps the window
   /// byte-for-byte.
-  ({Duration window, String source, bool raised}) get runIdleWindow {
+  WindowSourceRaised get runIdleWindow {
     final explicit = explicitStreamIdleForModel(_state.model);
     final resolved = runIdleWatchdogWindow(
       floor: runIdleTimeout,
