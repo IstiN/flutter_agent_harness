@@ -75,12 +75,18 @@ abstract final class ModelListDialect {
   /// the same answer as [fetch], carrying WHY it is empty when it is.
   /// The default wraps [fetch] with no diagnostic; dialects with named
   /// failure branches override it. [fetchModelsForEndpointReport]
-  /// dispatches here.
+  /// dispatches here. [project] is the CodeMie project credential context
+  /// (gh-2597, `x-codemie-project`): only dialects that scope their list
+  /// by an entry project read it — the default ignores it (and dialects
+  /// overriding [fetchReport] without the parameter are untouched; the
+  /// dispatch passes it only here, never through [fetch], so the
+  /// [fetch] contract stays implementer-stable).
   Future<ModelsFetchReport> fetchReport(
     String baseUrl,
     String apiKey, {
     http.Client? client,
     void Function()? onBundledFallback,
+    String? project,
   }) async => ModelsFetchReport(
     info: await fetch(
       baseUrl,
@@ -111,6 +117,7 @@ Future<ModelsEndpointInfo> fetchModelsForEndpoint(
   String baseUrl, {
   required String apiKey,
   String? provider,
+  String? project,
   http.Client? client,
   void Function()? onBundledFallback,
 }) async {
@@ -118,6 +125,7 @@ Future<ModelsEndpointInfo> fetchModelsForEndpoint(
     baseUrl,
     apiKey: apiKey,
     provider: provider,
+    project: project,
     client: client,
     onBundledFallback: onBundledFallback,
   );
@@ -277,11 +285,15 @@ final class ModelsFetchReport {
 /// (gh-1990): the same dispatch as [fetchModelsForEndpoint], but the
 /// answer carries WHY it is empty — the failed stage (token exchange /
 /// HTTP / filter), the HTTP status, the timeout flag, the per-model
-/// filter drops, and any remediation hint.
+/// filter drops, and any remediation hint. [project] (gh-2597) is the
+/// saved entry's CodeMie project: the CodeMie dialect rides it as
+/// `x-codemie-project` so the list is scoped (and billed) to the project
+/// the entry recorded, never the user's default one (issue #1941).
 Future<ModelsFetchReport> fetchModelsForEndpointReport(
   String baseUrl, {
   required String apiKey,
   String? provider,
+  String? project,
   http.Client? client,
   void Function()? onBundledFallback,
 }) async {
@@ -293,6 +305,7 @@ Future<ModelsFetchReport> fetchModelsForEndpointReport(
         apiKey,
         client: effectiveClient,
         onBundledFallback: onBundledFallback,
+        project: project,
       );
     }
   }
@@ -332,6 +345,17 @@ void setModelsDispatchClientForTesting(http.Client? client) {
 
 // ── CodeMie (LiteLLM-shaped /llm_models over a cookie/token) ───────────
 
+/// Whether [credential] is JWT-shaped (`header.payload.signature`, three
+/// non-empty dot segments) — the CodeMie auth-method marker E5 names the
+/// remediation from: a JWT-shaped credential rides the JWT flow, a cookie
+/// string the SO flow. Cookies can contain dots in values, but the exact
+/// three-segment shape with non-empty segments is the JWT contract.
+bool _looksLikeJwtCredential(String credential) {
+  final segments = credential.split('.');
+  return segments.length == 3 &&
+      segments.every((segment) => segment.isNotEmpty);
+}
+
 final class _CodeMieDialect extends ModelListDialect {
   @override
   bool matches(String baseUrl, String? provider) =>
@@ -343,17 +367,99 @@ final class _CodeMieDialect extends ModelListDialect {
     String apiKey, {
     http.Client? client,
     void Function()? onBundledFallback,
+  }) async => (await fetchReport(baseUrl, apiKey, client: client)).info;
+
+  /// The named failure branches (gh-2597): 401/403 → `auth` with the
+  /// flow-specific remediation hint (SO vs JWT by the credential shape),
+  /// any other non-2xx → `http(<status>)`, an unparseable 200 names the
+  /// branch instead of leaking a FormatException, timeout/transport name
+  /// themselves — and a listed answer carries the `models: N` provenance
+  /// note the pickers compose their source note from. The [fetch]
+  /// contract is unchanged: every failed branch still answers an empty
+  /// info (the manual-entry fallback depends on it).
+  @override
+  Future<ModelsFetchReport> fetchReport(
+    String baseUrl,
+    String apiKey, {
+    http.Client? client,
+    void Function()? onBundledFallback,
+    String? project,
   }) async {
     try {
-      final ids = await fetchCodeMieModels(baseUrl, apiKey, client: client);
-      return (
-        ids,
-        const <String, int>{},
-        const <String, int>{},
-        const <String, List<String>>{},
+      final ids = await fetchCodeMieModels(
+        baseUrl,
+        apiKey,
+        project: project,
+        client: client,
       );
-    } on Object {
-      return _emptyInfo();
+      if (ids.isEmpty) {
+        return ModelsFetchReport(
+          info: _emptyInfo(),
+          diagnostic: ModelsFetchDiagnostic(
+            stage: ModelsFetchDiagnostic.stageModels,
+            pathFailed: false,
+            message: 'no models in the /llm_models answer (HTTP 200)',
+          ),
+        );
+      }
+      return ModelsFetchReport(
+        info: (
+          ids,
+          const <String, int>{},
+          const <String, int>{},
+          const <String, List<String>>{},
+        ),
+        note: 'models: ${ids.length}',
+      );
+    } on CodeMieModelsAuthException catch (error) {
+      return ModelsFetchReport(
+        info: _emptyInfo(),
+        diagnostic: ModelsFetchDiagnostic(
+          stage: ModelsFetchDiagnostic.stageModels,
+          httpStatus: error.statusCode,
+          message: 'auth: /llm_models answered HTTP ${error.statusCode}',
+          hint: _looksLikeJwtCredential(apiKey)
+              ? 'the CodeMie JWT expired — re-run the JWT flow '
+                    '(/provider codemie jwt)'
+              : 'the CodeMie session cookie expired — re-run SSO',
+        ),
+      );
+    } on CodeMieModelsHttpException catch (error) {
+      return ModelsFetchReport(
+        info: _emptyInfo(),
+        diagnostic: ModelsFetchDiagnostic(
+          stage: ModelsFetchDiagnostic.stageModels,
+          httpStatus: error.statusCode,
+          message:
+              'http(${error.statusCode}): /llm_models answered HTTP '
+              '${error.statusCode}',
+        ),
+      );
+    } on TimeoutException {
+      return ModelsFetchReport(
+        info: _emptyInfo(),
+        diagnostic: ModelsFetchDiagnostic(
+          stage: ModelsFetchDiagnostic.stageModels,
+          timedOut: true,
+          message: '/llm_models timed out after 30s',
+        ),
+      );
+    } on FormatException catch (error) {
+      return ModelsFetchReport(
+        info: _emptyInfo(),
+        diagnostic: ModelsFetchDiagnostic(
+          stage: ModelsFetchDiagnostic.stageModels,
+          message: 'unparseable /llm_models payload (HTTP 200): $error',
+        ),
+      );
+    } on Object catch (error) {
+      return ModelsFetchReport(
+        info: _emptyInfo(),
+        diagnostic: ModelsFetchDiagnostic(
+          stage: ModelsFetchDiagnostic.stageModels,
+          message: '/llm_models request failed: $error',
+        ),
+      );
     }
   }
 }
@@ -575,7 +681,11 @@ final class _CopilotDialect extends ModelListDialect {
     String apiKey, {
     http.Client? client,
     void Function()? onBundledFallback,
+    String? project,
   }) async {
+    // project is the CodeMie entry scoping (gh-2597) — the Copilot wire
+    // has no project credential context; the parameter exists so the
+    // override keeps accepting the full dispatch contract.
     final gClient = client ?? http.Client();
     final gOwnsClient = client == null;
     try {
@@ -1116,32 +1226,111 @@ final class _OpenAiCompatibleDialect extends ModelListDialect {
     String apiKey, {
     http.Client? client,
     void Function()? onBundledFallback,
+  }) async => (await fetchReport(
+    baseUrl,
+    apiKey,
+    client: client,
+    onBundledFallback: onBundledFallback,
+  )).info;
+
+  /// The named failure branches (gh-2597): 401/403 → `auth` with the
+  /// key-check hint, any other non-2xx → `http(<status>)`, an
+  /// unparseable 200 names the branch instead of leaking a
+  /// FormatException, an honest empty 200 names itself, timeout and
+  /// transport name themselves. The [fetch] contract is unchanged: every
+  /// failed branch still answers an empty info.
+  @override
+  Future<ModelsFetchReport> fetchReport(
+    String baseUrl,
+    String apiKey, {
+    http.Client? client,
+    void Function()? onBundledFallback,
+    String? project,
   }) async {
     final httpClient = client ?? http.Client();
     final ownsClient = client == null;
+    final base = baseUrl.replaceAll(RegExp(r'/+$'), '');
     try {
-      final uri = Uri.parse('${baseUrl.replaceAll(RegExp(r'/+$'), '')}/models');
-      final response = await httpClient
-          .get(
-            uri,
-            headers: {
-              'Accept': 'application/json',
-              if (apiKey.isNotEmpty) 'authorization': 'Bearer $apiKey',
-            },
-          )
-          .timeout(const Duration(seconds: 15));
-      if (response.statusCode != 200) {
-        return _emptyInfo();
+      final uri = Uri.parse('$base/models');
+      final http.Response response;
+      try {
+        response = await httpClient
+            .get(
+              uri,
+              headers: {
+                'Accept': 'application/json',
+                if (apiKey.isNotEmpty) 'authorization': 'Bearer $apiKey',
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+      } on TimeoutException {
+        return ModelsFetchReport(
+          info: _emptyInfo(),
+          diagnostic: ModelsFetchDiagnostic(
+            stage: ModelsFetchDiagnostic.stageModels,
+            timedOut: true,
+            message: '$base/models timed out after 15s',
+          ),
+        );
+      } on Object catch (error) {
+        return ModelsFetchReport(
+          info: _emptyInfo(),
+          diagnostic: ModelsFetchDiagnostic(
+            stage: ModelsFetchDiagnostic.stageModels,
+            message: '$base/models request failed: $error',
+          ),
+        );
       }
-      final info = parseModelsResponse(response.body);
+      final statusCode = response.statusCode;
+      if (statusCode != 200) {
+        final auth = statusCode == 401 || statusCode == 403;
+        return ModelsFetchReport(
+          info: _emptyInfo(),
+          diagnostic: ModelsFetchDiagnostic(
+            stage: ModelsFetchDiagnostic.stageModels,
+            httpStatus: statusCode,
+            message: auth
+                ? 'auth: $base/models answered HTTP $statusCode'
+                : 'http($statusCode): $base/models answered HTTP '
+                      '$statusCode',
+            hint: auth ? 'check the endpoint\'s API key' : null,
+          ),
+        );
+      }
+      final ModelsEndpointInfo info;
+      try {
+        info = parseModelsResponse(response.body);
+      } on FormatException catch (error) {
+        return ModelsFetchReport(
+          info: _emptyInfo(),
+          diagnostic: ModelsFetchDiagnostic(
+            stage: ModelsFetchDiagnostic.stageModels,
+            message:
+                '$base/models answered an unparseable payload '
+                '(HTTP 200): $error',
+          ),
+        );
+      }
+      if (info.$1.isEmpty) {
+        return ModelsFetchReport(
+          info: info,
+          diagnostic: ModelsFetchDiagnostic(
+            stage: ModelsFetchDiagnostic.stageModels,
+            pathFailed: false,
+            message:
+                '$base/models answered with no models (HTTP 200, '
+                'empty list)',
+          ),
+        );
+      }
       // gh-2466: the AIN gateway stamps a blanket ≈1M context window on
       // every unverified id — the curated per-family correction applies
       // HERE (the shared dispatch every picker rides), so the CLI, the
       // app and the window registry inherit the same per-model numbers
       // (gh-1742: ONE window per model identity everywhere).
-      return isAiinBaseUrl(baseUrl) ? normalizeAiinModelInfo(info) : info;
-    } on Object {
-      return _emptyInfo();
+      return ModelsFetchReport(
+        info: isAiinBaseUrl(baseUrl) ? normalizeAiinModelInfo(info) : info,
+      );
     } finally {
       if (ownsClient) httpClient.close();
     }

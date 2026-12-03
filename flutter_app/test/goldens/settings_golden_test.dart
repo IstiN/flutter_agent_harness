@@ -263,6 +263,95 @@ void main() {
       await expectGolden(tester, 'settings_custom_saved');
     });
 
+    testWidgets('stored-credential provenance note (gh-2597)', (tester) async {
+      // The restarted-app scenario: the session key map is cold, the
+      // secure store holds the entry's credential, the quick-select
+      // fetches with the RESOLVED value and the model field carries the
+      // «via the stored credential · models: N» note (the key field stays
+      // empty).
+      const channel = MethodChannel('fah/keychain');
+      final backend = <String, String>{};
+      const baseUrl = 'https://codemie.lab.epam.com/code-assistant-api/v1';
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'isAvailable':
+                return true;
+              case 'readAll':
+                return Map<String, String>.of(backend);
+              case 'set':
+                backend[call.arguments['name'] as String] =
+                    call.arguments['value'] as String;
+                return true;
+              case 'delete':
+                backend.remove(call.arguments['name'] as String);
+                return true;
+            }
+            return null;
+          });
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const faui.KeychainStore(),
+      );
+      final entry = await registry.add(
+        name: 'codemie_personal',
+        baseUrl: baseUrl,
+        modelId: 'claude-sonnet-4-5',
+      );
+      // The secure-store write lands AFTER boot hydration (a second
+      // surface's re-login): the session map stays cold.
+      backend[ProviderRegistry.keyNameFor(baseUrl)] = 'stored-cookie';
+      await registry.upsert(
+        faui.CustomProvider(
+          id: entry.id,
+          name: entry.name,
+          baseUrl: entry.baseUrl,
+          modelId: entry.modelId,
+          requiresKey: true,
+        ),
+      );
+
+      await _pumpSettingsFrame(
+        tester,
+        registry: registry,
+        child: AgentSettingsForm(
+          registry: registry,
+          connectLabel: 'Apply',
+          onConnect: (_) async {},
+          modelsFetcher: (url, {required String apiKey}) async => (
+            const ['claude-sonnet-4-5', 'claude-opus-4-6', 'gemini-3-pro'],
+            const <String, int>{},
+            const <String, int>{},
+            const <String, List<String>>{},
+          ),
+        ),
+      );
+      await _selectProvider(tester, 'codemie_personal');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+
+      // The note under the model field; the key field stays empty —
+      // asserted in the tree so the behavior is pinned independently of
+      // the pixels the golden locks.
+      expect(find.textContaining('via the stored credential'), findsOneWidget);
+      expect(find.textContaining('models: 3'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (w) =>
+              w is TextField &&
+              w.controller?.text == '' &&
+              (w.decoration?.labelText?.contains('API key') ?? false),
+        ),
+        findsOneWidget,
+      );
+      await expectGolden(tester, 'settings_stored_credential_note');
+    });
+
     testWidgets('on-device WebLLM form', (tester) async {
       // WebLLM is hidden on host platforms, so exercise the web provider
       // picker even though the test surface is a desktop frame.

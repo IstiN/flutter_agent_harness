@@ -25,7 +25,14 @@ final class EndpointModelsController {
   /// live endpoint fields, [identityKind] surfaces the selected registry
   /// entry's persisted provider identity, [fetchEnabled] gates on-device
   /// presets (no endpoint to fetch), and [overrideFetcher] is the test
-  /// seam winning over the dispatch.
+  /// seam winning over the dispatch. [storedCredential] (gh-2597)
+  /// resolves the selected entry's secure-store credential when the field
+  /// text is empty — the restarted-app scenario — and the resolved value
+  /// rides ONLY the fetch call (never the field, never logs, never
+  /// controller state); [entryRequiresKey] gates the `no-credential`
+  /// branch (a keyless-by-design entry keeps fetching with the empty
+  /// key); [project] is the entry's recorded CodeMie project (AC6,
+  /// `x-codemie-project`).
   EndpointModelsController({
     required this.mutate,
     required this.baseUrl,
@@ -33,6 +40,9 @@ final class EndpointModelsController {
     required this.identityKind,
     required this.fetchEnabled,
     required this.overrideFetcher,
+    this.storedCredential,
+    this.entryRequiresKey,
+    this.project,
   });
 
   final void Function(VoidCallback fn) mutate;
@@ -41,6 +51,22 @@ final class EndpointModelsController {
   final String? Function() identityKind;
   final bool Function() fetchEnabled;
   final ModelsEndpointFetcher? Function() overrideFetcher;
+
+  /// Resolves the selected entry's stored credential (the secure-store
+  /// read the boot hydration uses). Consulted ONLY when the field text is
+  /// empty; null on registries without a secure backend and in tests.
+  final Future<String?> Function()? storedCredential;
+
+  /// Whether the selected entry PERSISTED a key (`requiresKey`): the
+  /// gate between "fetch with the empty key" (keyless-by-design) and the
+  /// named `no-credential` answer (a keyed entry whose store item is
+  /// gone).
+  final bool Function()? entryRequiresKey;
+
+  /// The selected entry's recorded CodeMie project, riding the dispatch
+  /// as `x-codemie-project` (issue #1941). Null without a recorded
+  /// project — every app entry today.
+  final String? Function()? project;
 
   /// The endpoint's `/models` ids feeding the model field's quick select.
   /// Free text always stays valid (the field is a RawAutocomplete).
@@ -68,8 +94,16 @@ final class EndpointModelsController {
   /// branch from the fetch report (token exchange / HTTP status / filter
   /// counts, plus the remediation hint). Null when models were listed or
   /// the dialect had nothing to name. The field renders it instead of a
-  /// bare empty quick-select.
+  /// bare empty quick-select — including alongside a KEPT stale list
+  /// (E1: a named failure never silently blanks a previous answer).
   String? emptyReason;
+
+  /// WHERE the listing credential came from (gh-2597): «via the stored
+  /// credential · models: N» when the fetch authorized with the resolved
+  /// secure-store credential — the key field stays empty the whole time.
+  /// Null on session-key fetches (today's path, provenance-free) and
+  /// after a failed re-fetch.
+  String? fetchProvenance;
 
   /// Stale-response guard: bumped per fetch, only the latest applies.
   var _generation = 0;
@@ -86,6 +120,12 @@ final class EndpointModelsController {
   /// Fetches the endpoint's model list through the core dispatch, hinted
   /// by the selected entry's persisted identity over URL matching. The
   /// report API (gh-1990) carries the empty-answer reason for the field.
+  ///
+  /// Credential precedence (gh-2597): the field text (a session key)
+  /// wins; when it is empty, the injected [storedCredential] resolver
+  /// answers and its value is passed ONLY into the fetch call. An empty
+  /// resolver answer on an entry that requires a key names
+  /// `no-credential` without a fetch at all.
   Future<void> fetch() async {
     if (!fetchEnabled()) return;
     final endpointUrl = baseUrl().trim();
@@ -93,9 +133,43 @@ final class EndpointModelsController {
     final generation = ++_generation;
     mutate(() => loading = true);
     var bundled = false;
+    var viaStored = false;
+    String? noCredential;
     String? reason;
     try {
-      final key = apiKey().trim();
+      var key = apiKey().trim();
+      if (key.isEmpty && storedCredential != null) {
+        String stored;
+        try {
+          stored = (await storedCredential!())?.trim() ?? '';
+        } on Object {
+          // E10: a locked/failed store read is a missing credential —
+          // never a crashed settings screen.
+          stored = '';
+        }
+        if (stored.isNotEmpty) {
+          key = stored;
+          viaStored = true;
+        } else if (entryRequiresKey?.call() ?? false) {
+          noCredential =
+              'no-credential: the saved entry\'s key does not '
+              'resolve on this device — add the key again or re-run the '
+              'connect flow';
+        }
+      }
+      if (noCredential != null) {
+        if (generation != _generation) return;
+        mutate(() {
+          models = const [];
+          contextWindows = const {};
+          maxTokens = const {};
+          inputModalities = const {};
+          fromBundledCatalog = false;
+          fetchProvenance = null;
+          emptyReason = noCredential;
+        });
+        return;
+      }
       final override = overrideFetcher();
       final report = override != null
           ? ModelsFetchReport(info: await override(endpointUrl, apiKey: key))
@@ -103,6 +177,7 @@ final class EndpointModelsController {
               endpointUrl,
               apiKey: key,
               provider: modelsDispatchHintForEntry(identityKind(), endpointUrl),
+              project: project?.call(),
               onBundledFallback: () => bundled = true,
             );
       if (generation != _generation) return;
@@ -110,12 +185,25 @@ final class EndpointModelsController {
       // reasonText joins the remediation hint (gh-1990) — the one-line
       // user-facing form; null exactly when the dialect named nothing.
       reason = report.diagnostic == null ? null : report.reasonText;
+      // E1: a NAMED failure never silently blanks a previously listed
+      // answer — the stale list stays and the reason note explains it.
+      final keepStale =
+          ids.isEmpty &&
+          reason != null &&
+          (report.diagnostic?.pathFailed ?? false) &&
+          models.isNotEmpty;
       mutate(() {
-        models = ids;
-        contextWindows = windows;
-        maxTokens = caps;
-        inputModalities = modalities;
+        if (!keepStale) {
+          models = ids;
+          contextWindows = windows;
+          maxTokens = caps;
+          inputModalities = modalities;
+        }
         fromBundledCatalog = bundled;
+        fetchProvenance = viaStored && !keepStale && ids.isNotEmpty
+            ? 'via the stored credential · '
+                  '${report.note ?? 'models: ${ids.length}'}'
+            : null;
         emptyReason = ids.isEmpty ? reason : null;
       });
       AppAnalytics.instance.modelsFetchResult(ids.length, fromBundled: bundled);
@@ -127,6 +215,7 @@ final class EndpointModelsController {
         maxTokens = const {};
         inputModalities = const {};
         fromBundledCatalog = false;
+        fetchProvenance = null;
         emptyReason = null;
       });
     } finally {

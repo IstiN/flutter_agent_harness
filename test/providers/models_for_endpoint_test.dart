@@ -2,6 +2,8 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'dart:async';
+
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart' as http_testing;
@@ -292,11 +294,20 @@ void main() {
 
     test('isChatGptCodexEndpoint: codex shapes and impostors', () {
       expect(isChatGptCodexEndpoint(chatGptCodexBaseUrl), isTrue);
-      expect(isChatGptCodexEndpoint('https://chatgpt.com/backend-api/codex/x'), isTrue);
+      expect(
+        isChatGptCodexEndpoint('https://chatgpt.com/backend-api/codex/x'),
+        isTrue,
+      );
       // A different host is never the codex backend — even a chatgpt-ish
       // suffix trick.
-      expect(isChatGptCodexEndpoint('https://proxy.example.com/backend-api/codex'), isFalse);
-      expect(isChatGptCodexEndpoint('https://evilchatgpt.com/backend-api/codex'), isFalse);
+      expect(
+        isChatGptCodexEndpoint('https://proxy.example.com/backend-api/codex'),
+        isFalse,
+      );
+      expect(
+        isChatGptCodexEndpoint('https://evilchatgpt.com/backend-api/codex'),
+        isFalse,
+      );
       expect(isChatGptCodexEndpoint('https://api.openai.com/v1'), isFalse);
     });
 
@@ -385,5 +396,222 @@ void main() {
         expect(windows['gpt-4.1'], 128000);
       },
     );
+  });
+
+  // gh-2597 — the CodeMie and the generic OpenAI dialects name every
+  // empty answer (the gh-1990 provenance reaches both branches) and the
+  // CodeMie dialect rides the saved entry's project header.
+  group('fetchModelsForEndpointReport named reasons (gh-2597)', () {
+    group('codemie', () {
+      Future<ModelsFetchReport> codemieReport(
+        http.Client client, {
+        String apiKey = 'codemie-cookie-value',
+        String? project,
+      }) => fetchModelsForEndpointReport(
+        'https://org.example.com/code-assistant-api/v1',
+        apiKey: apiKey,
+        project: project,
+        client: client,
+      );
+
+      test('401 names the auth branch with the re-run SSO hint', () async {
+        final report = await codemieReport(
+          http_testing.MockClient(
+            (request) async => http.Response('{"message":"no"}', 401),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.diagnostic, isNotNull);
+        expect(report.reasonText, contains('auth'));
+        expect(report.reasonText, contains('401'));
+        expect(report.reasonText, contains('SSO'));
+      });
+
+      test('403 names the auth branch too', () async {
+        final report = await codemieReport(
+          http_testing.MockClient(
+            (request) async => http.Response('forbidden', 403),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.reasonText, contains('auth'));
+        expect(report.reasonText, contains('403'));
+      });
+
+      test(
+        'a JWT-shaped credential gets the JWT hint, not the SSO one',
+        () async {
+          final report = await codemieReport(
+            http_testing.MockClient(
+              (request) async => http.Response('{"message":"no"}', 401),
+            ),
+            apiKey: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig',
+          );
+          expect(report.isEmpty, isTrue);
+          expect(report.reasonText, contains('auth'));
+          expect(report.reasonText, contains('JWT'));
+          expect(report.reasonText, isNot(contains('SSO')));
+        },
+      );
+
+      test('500 names the http branch with the status', () async {
+        final report = await codemieReport(
+          http_testing.MockClient(
+            (request) async => http.Response('boom', 500),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.reasonText, contains('http(500)'));
+        expect(report.diagnostic!.httpStatus, 500);
+      });
+
+      test('a timeout names the timed-out branch', () async {
+        final report = await codemieReport(
+          http_testing.MockClient(
+            (request) async =>
+                throw TimeoutException('watchdog', Duration(seconds: 30)),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.diagnostic!.timedOut, isTrue);
+        expect(report.reasonText, isNotEmpty);
+      });
+
+      test('a transport failure names its branch', () async {
+        final report = await codemieReport(
+          http_testing.MockClient(
+            (request) async => throw http.ClientException('socket closed'),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.diagnostic!.timedOut, isFalse);
+        expect(report.reasonText, contains('request failed'));
+      });
+
+      test('200 with N items answers the ids and names the count', () async {
+        final report = await codemieReport(
+          http_testing.MockClient(
+            (request) async => http.Response(
+              '[{"id":"m-1"},{"base_name":"m-2"},{"deployment_name":"m-3"}]',
+              200,
+            ),
+          ),
+        );
+        expect(report.info.$1, ['m-1', 'm-2', 'm-3']);
+        expect(report.note, 'models: 3');
+        expect(report.diagnostic, isNull);
+      });
+
+      test('an unparseable 200 answers empty and names the branch', () async {
+        final report = await codemieReport(
+          http_testing.MockClient(
+            (request) async => http.Response('<html>captive</html>', 200),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.diagnostic, isNotNull);
+        expect(report.reasonText, isNotEmpty);
+      });
+
+      test('the project rides the request as x-codemie-project', () async {
+        http.Request? seen;
+        await codemieReport(
+          http_testing.MockClient((request) async {
+            seen = request;
+            return http.Response('[{"id":"m-1"}]', 200);
+          }),
+          project: 'proj-42',
+        );
+        expect(seen!.headers['x-codemie-project'], 'proj-42');
+        expect(seen!.headers['x-codemie-client'], 'flutter-agent-harness');
+      });
+
+      test(
+        'fetch() keeps the dialect contract: any error answers empty',
+        () async {
+          final info = await fetchModelsForEndpoint(
+            'https://org.example.com/code-assistant-api/v1',
+            apiKey: 'codemie-cookie-value',
+            client: http_testing.MockClient(
+              (request) async => http.Response('nope', 401),
+            ),
+          );
+          expect(info.$1, isEmpty);
+        },
+      );
+    });
+
+    group('generic openai-compatible', () {
+      Future<ModelsFetchReport> openaiReport(
+        http.Client client, {
+        String baseUrl = 'https://api.custom.example.com/v1',
+      }) =>
+          fetchModelsForEndpointReport(baseUrl, apiKey: 'sk-x', client: client);
+
+      test('401 names the auth branch with the key hint', () async {
+        final report = await openaiReport(
+          http_testing.MockClient(
+            (request) async => http.Response('{"error":"bad key"}', 401),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.reasonText, contains('auth'));
+        expect(report.reasonText, contains('401'));
+        expect(report.reasonText, contains('key'));
+      });
+
+      test('500 names the http branch with the status', () async {
+        final report = await openaiReport(
+          http_testing.MockClient(
+            (request) async => http.Response('boom', 503),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.reasonText, contains('http(503)'));
+      });
+
+      test('an unparseable 200 names the branch instead of throwing', () async {
+        final report = await openaiReport(
+          http_testing.MockClient(
+            (request) async => http.Response('<html>proxy</html>', 200),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.diagnostic, isNotNull);
+      });
+
+      test('an empty 200 list names the honest-empty branch', () async {
+        final report = await openaiReport(
+          http_testing.MockClient(
+            (request) async => http.Response('{"data":[]}', 200),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.diagnostic, isNotNull);
+        expect(report.diagnostic!.httpStatus, isNull);
+      });
+
+      test('a timeout names the timed-out branch', () async {
+        final report = await openaiReport(
+          http_testing.MockClient(
+            (request) async =>
+                throw TimeoutException('watchdog', Duration(seconds: 15)),
+          ),
+        );
+        expect(report.isEmpty, isTrue);
+        expect(report.diagnostic!.timedOut, isTrue);
+      });
+
+      test('200 lists models with no diagnostic', () async {
+        final report = await openaiReport(
+          http_testing.MockClient(
+            (request) async =>
+                http.Response('{"data":[{"id":"a"},{"id":"b"}]}', 200),
+          ),
+        );
+        expect(report.info.$1, ['a', 'b']);
+        expect(report.diagnostic, isNull);
+      });
+    });
   });
 }

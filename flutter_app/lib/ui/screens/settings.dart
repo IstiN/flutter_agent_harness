@@ -195,40 +195,44 @@ class AgentSettingsForm extends StatefulWidget {
 
 /// Internal: shared across the settings facade files.
 class AgentSettingsFormState extends State<AgentSettingsForm> {
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The picker selection: a built-in [ProviderPreset] or a user-added
   /// [CustomProvider].
   late Object selection;
-/// Internal: shared across the settings facade files.
+
+  /// Internal: shared across the settings facade files.
   late String lastDefaultModel;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Provider-first flow: the user picks a provider from the list, then the
   /// configuration fields appear. Starts as `true` (list only) when no
   /// provider is pre-selected; `false` when restoring a connection or a
   /// preset is forced.
   var showProviderListOnly = true;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   late final ProviderRegistry registry;
-/// Internal: shared across the settings facade files.
+
+  /// Internal: shared across the settings facade files.
   late final TextEditingController keyController;
-/// Internal: shared across the settings facade files.
+
+  /// Internal: shared across the settings facade files.
   late final TextEditingController modelController;
-/// Internal: shared across the settings facade files.
+
+  /// Internal: shared across the settings facade files.
   late final TextEditingController urlController;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Selected on-device model (only meaningful for [ProviderPreset.webllm]).
   WebLlmModelPreset webllmModel = webLlmModelPresets.first;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Selected on-device model (only meaningful for
   /// [ProviderPreset.transformersJs]).
   TransformersJsModelPreset transformersJsModel =
       transformersJsModelPresets.first;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Web-ness of the platform (overridable for tests — see
   /// [AgentSettingsForm.isWeb]).
   late final bool isWeb = widget.isWeb ?? kIsWeb;
@@ -237,18 +241,18 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
   double? _loadFraction;
   String? _loadStatus;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Note shown when the last connection's on-device model is no longer
   /// cached/installed (the provider stays pre-selected; the model falls back
   /// to the default preset). Cleared when the user changes the selection.
   String? staleModelNote;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Platform-appropriate OpenRouter OAuth callback URL. `null` on desktop
   /// (a localhost server is started lazily by the coordinator).
   String? oauthCallbackUrl;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The endpoint model quick-select (fetched list, limits, provenance,
   /// debounce + stale guard) — extracted into its own controller.
   late EndpointModelsController models;
@@ -261,21 +265,23 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
   /// LateInitializationError mid-prefill (CI: setup_prefill/setup_golden).
   bool _modelsReady = false;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The model field's focus node (drives the quick-select overlay).
   final FocusNode modelFocusNode = FocusNode();
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   bool loading = false;
-/// Internal: shared across the settings facade files.
+
+  /// Internal: shared across the settings facade files.
   String? error;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Whether the hosted model accepts image input (the "vision" checkbox).
   /// Initialized from the [modelIdSuggestsVision] heuristic and re-derived
   /// on every model-id edit until the user toggles it manually.
   bool vision = false;
-/// Internal: shared across the settings facade files.
+
+  /// Internal: shared across the settings facade files.
   bool visionOverridden = false;
 
   @override
@@ -329,6 +335,18 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
       identityKind: () => _selectionKind,
       fetchEnabled: () => !isOnDevice && !isTransformersJs,
       overrideFetcher: () => widget.modelsFetcher,
+      // gh-2597: an empty field on a saved entry resolves the entry's
+      // STORED credential into the fetch (the restarted-app scenario) —
+      // the resolved value rides only the fetch call, never the field.
+      storedCredential: () async {
+        final current = selection;
+        if (current is! CustomProvider) return null;
+        return registry.storedKeyFor(current.id);
+      },
+      entryRequiresKey: () {
+        final current = selection;
+        return current is CustomProvider && current.requiresKey;
+      },
     );
     urlController.addListener(models.schedule);
     keyController.addListener(models.schedule);
@@ -378,13 +396,13 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     super.dispose();
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   bool get isOnDevice => selection == ProviderPreset.webllm;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   bool get isTransformersJs => selection == ProviderPreset.transformersJs;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   bool get hasEditableBaseUrl =>
       selection is CustomProvider || selection == ProviderPreset.custom;
 
@@ -417,7 +435,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     });
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The default model of [preset]: the registry's saved preset-model
   /// override when there is one, the preset's built-in default otherwise.
   String presetDefaultModel(ProviderPreset preset) =>
@@ -432,7 +450,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     _ => '',
   };
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Resolves the key value to prefill for a hosted [preset]: env-var →
   /// saved-keys store → .env → empty. For [ProviderPreset.custom] and
   /// on-device presets returns empty string (no key or keyless).
@@ -463,7 +481,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     keyController.text = prefillKeyForPreset(preset);
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   void applyCustomProvider(CustomProvider provider) {
     selection = provider;
     visionOverridden = false;
@@ -495,7 +513,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     }
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   void selectProvider(Object value) {
     setState(() {
       switch (value) {
@@ -509,7 +527,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     });
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Captures the OpenRouter OAuth authorization code automatically.
   ///
   /// On desktop this starts a localhost callback server, rewrites the
@@ -520,7 +538,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     return OpenRouterOAuthCoordinator.instance.capture(authUrl);
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   Future<void> addProvider() async {
     AppAnalytics.instance.screenOpened('provider_editor');
     final result = await Navigator.of(context).push<ProviderEditorResult>(
@@ -544,7 +562,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     AppAnalytics.instance.providerSaved('add');
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   Future<void> editProvider([CustomProvider? provider]) async {
     final target = provider ?? selection;
     if (target is! CustomProvider) return;
@@ -586,7 +604,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     AppAnalytics.instance.providerSaved('edit');
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   Future<void> connect() async {
     if (isOnDevice) {
       return _connectWebLlm();
@@ -597,7 +615,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     return connectHosted();
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The part-file helpers' setState bridge (gh-1848 tier-4): setState is
   /// protected — calling it from the settings_flows extension members
   /// would flag invalid_use_of_protected_member, so they route through
@@ -763,7 +781,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     );
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The on-device (WebLLM) replacement for the key/model/URL fields: a
   /// model picker over [webLlmModelPresets], the offline/WebGPU note, and —
   /// while a load is in flight — the engine-init progress bar.
@@ -839,7 +857,7 @@ class AgentSettingsFormState extends State<AgentSettingsForm> {
     );
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The on-device (transformers.js) replacement for the key/model/URL
   /// fields: a model picker over [transformersJsModelPresets], the
   /// offline/WebGPU note, and — while a load is in flight — the download
@@ -1666,7 +1684,7 @@ class SettingsScreenState extends State<SettingsScreen> {
     };
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The shared fallback for connect flows when the host passed no
   /// last-connection store: an in-memory one keeps the flow shape without
   /// persisting anything.
