@@ -55,6 +55,17 @@ void main() {
       expect(matched(src, matches.single), key);
     });
 
+    test('OpenAI project key (sk-proj-, gh-2607 AC6)', () {
+      // Split literals: the publish scanner flags key-shaped literals in
+      // source text only; the matcher sees the joined runtime value.
+      final key = ['sk-proj-', '4f9a2b8c7e1d3f6a5b0c9d8e7f2a1b3c4d'].join();
+      final src = 'openai $key end';
+      final matches = layerVendor(src, _cfg);
+      expect(matches, hasLength(1));
+      expect(matches.single.kindLabel, 'OpenAI Key');
+      expect(matched(src, matches.single), key);
+    });
+
     test('JWT with three base64url segments', () {
       const jwt =
           'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.'

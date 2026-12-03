@@ -98,6 +98,8 @@ import '../tools/checkpoint_tool.dart';
 import '../tools/shell_jobs.dart';
 import '../memory/harness_llm_provider.dart';
 import '../memory/memory_controller.dart';
+import '../memory/sync/memory_sync_endpoint.dart';
+import '../memory_config.dart';
 import '../power_runner.dart';
 import '../messaging/chain_loop_guard.dart';
 import '../messaging/chain_state_store.dart';
@@ -479,6 +481,11 @@ class AgentCli {
     mcp = AgentCliMcpWiring(config: config.mcpConfig, cwd: env.cwd);
     // Long-term memory: controller owns project + user scope stores,
     // lazily initialized. Null when disabled (no LLM provider for search).
+    // gh-2607: a `memory.sync:` section turns on hosted sync — the io
+    // host resolves the token env var by NAME (no secret values here)
+    // and the replica rides the factory's identity headers; without the
+    // section the controller stays plain local memory.
+    final syncConfig = config.memoryConfig?.sync;
     memory = MemoryController(
       env: env,
       projectRoot: env.cwd,
@@ -495,12 +502,29 @@ class AgentCli {
       onConfigChanged: () => unawaited(refreshMemorySection()),
       // Semantic search + consolidate() need an LLM: memory → smol → main.
       llmProvider: HarnessLlmProvider(resolve: () => resolveMemoryLlmSlot()),
+      // gh-2607: sync degradations (offline boot note, queued-after-failure
+      // warnings) are visible in the diagnostic log, never silent.
+      onDegrade: (message) => logDiagnostic('[memory] $message'),
+      syncReplica: MemorySyncEndpoint.replicaFor(
+        syncConfig,
+        environment: environment,
+        fallbackRunnerId: 'fa-${env.cwd}',
+      ),
+      syncRunnerId: MemorySyncEndpoint.resolveHeaders(
+            syncConfig ?? const MemorySyncConfig(),
+            environment: environment,
+            fallbackRunnerId: 'fa-${env.cwd}',
+          )['x-fa-runner'],
       // gh-1510: the memory package logs via print(); in TUI mode that
       // writes raw bytes into the CellRenderer's frame stream and desyncs
       // the screen (visibly eaten characters). Route those lines to the
       // diagnostic log instead.
       printSink: (line) => logDiagnostic('[memory] $line'),
     );
+    // gh-2607: one connect round at boot — drains any queued ops, pulls
+    // remote deltas, and (when the backend is unreachable) fires the
+    // visible «memory: offline» note through onDegrade.
+    unawaited(memory.connectSync());
 
     // Issue #1079 slice 2: the core stack — env chain, capability-gated
     // core tools, registry, agent — is wired by the shared builder over

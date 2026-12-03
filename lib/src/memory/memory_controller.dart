@@ -11,8 +11,14 @@ import 'package:flutter_agent_memory/flutter_agent_memory.dart';
 
 import '../env/execution_env.dart';
 import '../memory_config.dart';
+import '../redact/redaction_pipeline.dart';
 import 'execution_env_kb_storage.dart';
 import 'memory_repo_git_support.dart';
+import 'memory_revisit.dart';
+import 'sync/memory_offline_queue.dart';
+import 'sync/memory_replica.dart';
+import 'sync/memory_sync_controller.dart';
+import 'sync/memory_sync_event.dart';
 
 /// Formats the `/memory` stats block (pure, testable): counts per type,
 /// last maintenance, and the due hint.
@@ -77,6 +83,9 @@ final class MemoryController {
     this.onConfigChanged,
     this.onDegrade,
     this.printSink,
+    this.syncReplica,
+    this.syncRunnerId,
+    this.redactionConfig,
   }) : _env = env,
        _projectRoot = projectRoot ?? env.cwd;
 
@@ -143,6 +152,146 @@ final class MemoryController {
   /// against the user root.
   String? _projectStoragePath;
   String? _userStoragePath;
+
+  /// The hosted-store replica (gh-2607): when non-null, project-scope
+  /// adds/deletes replicate through the sync controller (write-through +
+  /// durable offline queue) and [connectSync] pulls remote deltas into the
+  /// local cache. The host wires it (io layer resolves the sync config's
+  /// token env var — no secrets live in lib/). Null = plain local memory.
+  final MemoryReplica? syncReplica;
+
+  /// The runner identity the sync stamps carry (tie-break + audit). The
+  /// host passes the id the leg already carries; a null derives a stable
+  /// per-project fallback.
+  final String? syncRunnerId;
+
+  MemorySyncController? _syncController;
+
+  /// The write-path redaction guard (gh-2607 AC6): credential-shaped
+  /// values are masked BEFORE anything is stored — locally and in the
+  /// sync payload. Pattern layers only (registered secrets are the
+  /// prompt/tool pipeline's business); default-on, switchable off with
+  /// `RedactionConfig(enabled: false)`.
+  final RedactionConfig? redactionConfig;
+
+  RedactionPipeline? _redactor;
+
+  RedactionPipeline get _redaction {
+    if (_redactor != null) return _redactor!;
+    return _redactor = RedactionPipeline(
+      registeredSecrets: const [],
+      config: redactionConfig ?? const RedactionConfig(),
+    );
+  }
+
+  /// The lazily-built sync controller over the project store: remote adds
+  /// materialize as the same note markdown the replica writes; remote
+  /// deletes go through the package's deletion service (tombstone + ledger
+  /// — the exact local-delete path, AC2).
+  MemorySyncController? get syncController {
+    final replica = syncReplica;
+    if (replica == null) return null;
+    if (_syncController != null) return _syncController;
+    return _syncController = MemorySyncController(
+      replica: replica,
+      queue: MemoryOfflineQueue(
+        env: _env,
+        root: '$_projectRoot/.fah/memory/sync',
+      ),
+      clock: MemoryClock(runnerId: syncRunnerId ?? 'fa-$_projectRoot'),
+      onDegrade: onDegrade,
+      onRemoteAdd: (event) async {
+        final storage = _projectStorage;
+        if (storage == null) return;
+        await storage.writeEntity(
+          'note',
+          event.noteId,
+          KbMemoryReplica.renderSyncNote(event),
+        );
+      },
+      onRemoteDelete: (noteId, _) async {
+        final storage = _projectStorage;
+        if (storage == null) return;
+        await _kbStoreFor('project', storage).deleteRecord(noteId);
+      },
+    );
+  }
+
+  /// One connect round against the hosted store: drains the offline queue,
+  /// pulls remote deltas into the local cache. Null when no replica is
+  /// wired (plain local memory); never throws on a degraded backend — the
+  /// outcome reports `offline: true` and the tools keep working locally.
+  Future<MemorySyncOutcome?> connectSync() async {
+    await _refreshConfig();
+    final controller = syncController;
+    if (controller == null) return null;
+    await projectStore; // the local cache must exist to receive pulls
+    return controller.sync();
+  }
+
+  /// The full revisit pass (gh-2607 AC5): one sweep over ALL project
+  /// notes — duplicates (same content fingerprint) and time-bounded
+  /// facts (solved problems) are deleted through the tombstone path
+  /// (which also propagates them via sync), and a removal report (what
+  /// and why) is appended under `.fah/memory/revisit/`. Returns the
+  /// report; never throws on a broken note (the raw first line stands in
+  /// for an unparseable body).
+  Future<MemoryRevisitReport> revisit() async {
+    await _refreshConfig();
+    await projectStore;
+    final storage = _projectStorage!;
+    final parser = KBFileParser();
+    final notes = <MemoryRevisitNote>[];
+    for (final id in await storage.listEntityIds('note')) {
+      final raw = await storage.readEntity('note', id);
+      if (raw == null) continue;
+      try {
+        notes.add(
+          MemoryRevisitNote(id: id, text: parser.parseNote(raw).text),
+        );
+      } on Object {
+        notes.add(MemoryRevisitNote(id: id, text: _firstLine(raw)));
+      }
+    }
+    final report = MemoryRevisit.revisit(notes);
+    for (final removal in report.removals) {
+      await delete(removal.id, scope: 'project');
+    }
+    await _appendRevisitReport(report);
+    return report;
+  }
+
+  String get _revisitDir => '$_projectRoot/.fah/memory/revisit';
+
+  Future<void> _appendRevisitReport(MemoryRevisitReport report) async {
+    final existing = (await _env.listDir(_revisitDir)).valueOrNull;
+    final seq = (existing?.length ?? 0) + 1;
+    final buffer = StringBuffer()..writeln('# Memory revisit report');
+    buffer.writeln('removed: ${report.removals.length}, '
+        'kept: ${report.keptIds.length}');
+    for (final removal in report.removals) {
+      buffer.writeln('- ${removal.id}: ${removal.reason}');
+    }
+    if (report.removals.isEmpty) buffer.writeln('- nothing to remove');
+    final result = await _env.writeFile(
+      '$_revisitDir/report-${seq.toString().padLeft(6, '0')}.md',
+      buffer.toString(),
+    );
+    if (result.isErr) {
+      onDegrade?.call(
+        'memory revisit: report write failed: ${result.errorOrNull}',
+      );
+    }
+  }
+
+  /// The latest revisit report content (null when the pass never ran).
+  Future<String?> lastRevisitReport() async {
+    final existing = (await _env.listDir(_revisitDir)).valueOrNull;
+    if (existing == null || existing.isEmpty) return null;
+    final names = existing.map((e) => e.name).toList()..sort();
+    final latest = names.last;
+    return (await _env.readTextFile('$_revisitDir/$latest')).valueOrNull;
+  }
 
   ExecutionEnvKbStorage? _projectStorage;
   ExecutionEnvKbStorage? _userStorage;
@@ -276,13 +425,17 @@ final class MemoryController {
     String scope = 'project',
   }) async {
     await _refreshConfig();
+    // The redaction guard runs FIRST (AC6): the masked text is what the
+    // local store, the sync payload, and the returned entry all carry.
+    final masked = _redaction.redact(text);
+    final maskedTags = [for (final tag in tags) _redaction.redact(tag)];
     final store = scope == 'user' ? await userStore : await projectStore;
     if (store == null) {
       return MemoryEntry(
         id: 'no-store',
         type: type,
-        text: text,
-        tags: tags,
+        text: masked,
+        tags: maskedTags,
         importance: importance,
         scope: scope,
       );
@@ -290,18 +443,48 @@ final class MemoryController {
     final record = await _addNoteAnyhow(
       store,
       scope: scope,
-      text: text,
-      tags: tags,
+      text: masked,
+      tags: maskedTags,
       importance: importance,
     );
+    if (scope == 'project') {
+      await _replicateOrDegrade(
+        () async {
+          await syncController?.replicateAdd(
+            noteId: record.id,
+            text: masked,
+            tags: maskedTags,
+          );
+        },
+        what: 'memory_add: sync rejected the note',
+        noteId: record.id,
+      );
+    }
     return MemoryEntry(
       id: record.id,
       type: type,
-      text: text,
-      tags: tags,
+      text: masked,
+      tags: maskedTags,
       importance: importance,
       scope: scope,
     );
+  }
+
+  /// Replicates a project-scope write, downgrading (never throwing) on a
+  /// rejection: the note stays in the local cache, the breadcrumb says so
+  /// (E4's explicit error, E1's never-silent drop — memory tools never
+  /// throw).
+  Future<void> _replicateOrDegrade(
+    Future<void> Function()? replicate, {
+    required String what,
+    required String noteId,
+  }) async {
+    if (replicate == null) return;
+    try {
+      await replicate();
+    } on Object catch (error) {
+      onDegrade?.call('$what ($noteId): $error');
+    }
   }
 
   /// gh-1393: an LLM-backed enrichment failure (the iOS "Invalid core"
@@ -390,6 +573,13 @@ final class MemoryController {
       } else {
         await projectStore;
         if (await _kbStoreFor('project', _projectStorage!).deleteRecord(id)) {
+          await _replicateOrDegrade(
+            () async {
+              await syncController?.replicateDelete(id);
+            },
+            what: 'memory_delete: sync rejected the tombstone',
+            noteId: id,
+          );
           return s;
         }
       }
@@ -540,6 +730,16 @@ final class MemoryController {
     if (_maintaining) return false;
     _maintaining = true;
     try {
+      // The gh-2607 reap pass runs FIRST: stale/superseded notes and
+      // duplicates are tombstoned (and propagate via sync) before the
+      // level maintenance / consolidation sweep — a revisit deletion must
+      // not re-enter consolidation as a live note. Never fatal: a broken
+      // revisit degrades, maintenance continues.
+      try {
+        await revisit();
+      } on Object catch (error) {
+        onDegrade?.call('memory maintain: revisit pass failed: $error');
+      }
       for (final store in [await projectStore, await userStore]) {
         if (store == null) continue;
         await store.maintainMemoryLevels();

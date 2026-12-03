@@ -14,11 +14,25 @@ difference between re-deriving a rule and silently violating it:
   top results before acting.
 - `memory_list` to skim recent entries when the topic is fuzzy or the
   user asks "what do you know about X".
-- Project-scope notes under `.fah/memory/note/` (local-only since
-  gh-2185) are **the user's** — read
-  freely, write only via `memory_add` (which goes through the package's
-  policy: durable facts, supersede via delete+add, never leave solved
-  problems to rot).
+- Project-scope notes under `.fah/memory/note/` are the **local cache**
+  of the hosted memory store (gh-2607): the tools write through to the
+  hosted store when `memory.sync` is configured (a `url` plus the NAME
+  of an env var carrying the runner token — `tokenEnv`; never the
+  secret value itself, and no interactive auth on runners). Backend
+  unreachable? Writes stay in the cache AND queue durably under
+  `.fah/memory/sync/queue/` (never a silent drop) and drain on the next
+  connect; the boot log says «memory: offline».
+- **Deletion is real and conflict-free** (gh-2607): `memory_delete`
+  tombstones everywhere — every replica holding a stale copy converges
+  to deleted, a stale add racing a delete never resurrects (Lamport
+  stamp ordering), and the local cache drops the note on sync. Prefer
+  deleting over rewriting when the fact no longer holds at all; to
+  change a fact, supersede (delete + add with a new id).
+- **Secrets never go into memory.** The write path redacts
+  credential-shaped values (vendor tokens, PEM blocks, connection URLs,
+  high-entropy strings — gh-2607 AC6), but do not lean on it: a note
+  about a secret still leaks its shape. Reference where the secret
+  LIVES instead (the env var name, the config key).
 - User-scope notes are global across projects — facts about the user,
   their environment, their habits. Always relevant.
 
