@@ -5,6 +5,7 @@
 // `agent_cli.dart`, so the extensions reach the class's public/@internal
 // surface with no other change.
 library;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -19,11 +20,9 @@ import '../env/execution_env.dart';
 import '../exceptions.dart';
 import '../model_roles/model_roles.dart';
 import 'tool_row_content.dart';
-import '../agent/image_registry.dart'
-    show imageRegistryConfig;
+import '../agent/image_registry.dart' show imageRegistryConfig;
 import '../agent/image_drop_ux.dart';
-import '../providers/provider_common.dart'
-    show sharedProviderHttpClient;
+import '../providers/provider_common.dart' show sharedProviderHttpClient;
 import '../providers/quota.dart';
 import '../providers/quota_codemie.dart';
 import '../providers/quota_openrouter.dart';
@@ -97,6 +96,7 @@ final _infoCommandHandlers = <String, Future<void> Function(AgentCli, String)>{
   '/jsr': (cli, rest) async => cli.jsrSlash(rest),
   '/power': (cli, rest) async => cli._powerSlash(),
   '/quota': (cli, rest) async => cli.quotaSlash(rest),
+  '/compaction': (cli, rest) async => cli.printCompactionTuningSurface(),
   '/timer': (cli, rest) async => cli._handleTimerCommand(rest),
   '/log': (cli, rest) async => cli.handleLogCommand(rest),
   // Hidden (issue #735): not in the slash menu — a diagnostics dump of
@@ -354,7 +354,8 @@ extension SlashCommandDispatch on AgentCli {
         .firstOrNull;
     return entry == null
         // Cross-extension member: the bare name does not resolve implicitly.
-        ? null : this.resolveCodeMieCookie(entry.keyName); // ignore: unnecessary_this
+        ? null
+        : this.resolveCodeMieCookie(entry.keyName); // ignore: unnecessary_this
   }
 
   /// The CodeMie project of the saved entry serving the LIVE model's
@@ -783,8 +784,7 @@ extension SlashCommandDispatch on AgentCli {
     String rest, {
     List<TuiImageAttachment> images = const [],
   }) async {
-    final handler =
-        pluginSlashCommands[command] ?? ext.slashCommands[command];
+    final handler = pluginSlashCommands[command] ?? ext.slashCommands[command];
     if (handler != null) {
       await handler(rest.split(RegExp(r'\s+')));
       return;

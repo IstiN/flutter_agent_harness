@@ -228,6 +228,12 @@ final class TaskExecutor {
   /// children's `CompactionSettings.forWindow` curve — the same policy
   /// the host's main agent rides (the CLI passes its parsed section;
   /// null keeps the children byte-identically on the gh-1742 curve).
+  /// This is a SNAPSHOT: the CLI wiring evaluates
+  /// `effectiveCompactionTuning` once at construction (gh-2582 review
+  /// r2), so a child spawned after a mid-session queue failover keeps
+  /// the tuning of the entry active then — the main session's consumers
+  /// read the getter live; children accept the stale window as the
+  /// cost of a plain value field.
   final CompactionTuning? compactionTuning;
 
   /// Runs one batch item to completion. Never throws: cancellation and

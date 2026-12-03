@@ -401,7 +401,7 @@ final class _OperationRecord {
   final RemoteDriveItem item;
 }
 
-final class FakeRemoteDriveProvider implements RemoteDriveProvider {
+final class FakeRemoteDriveProvider implements DriveSyncProvider {
   @override
   String get providerId => 'fake-drive';
 
