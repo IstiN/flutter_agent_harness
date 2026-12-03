@@ -144,7 +144,7 @@ final class ProductExtensionRuntime extends ChangeNotifier {
       // factory's usual reason.
       _lastError = error;
       sink('extension load failed (non-fatal): $error\n$stack');
-      // Failed loads notify too: the re-atempt re-hides the slot (the
+      // Failed loads notify too: the re-attempt re-hides the slot (the
       // provider stays unregistered) instead of leaving a stale wait.
       notifyListeners();
       return null;
