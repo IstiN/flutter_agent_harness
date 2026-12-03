@@ -876,6 +876,23 @@ void main() {
       expect(requests.last.url.path, '/api/devices/c5b0b2aaaaaa');
     });
 
+    test(
+      'the inline --forget= form cannot be combined with --roster either',
+      () async {
+        final (runner, requests, _, errors) = forgetRunner(
+          () async => http.Response('', 204),
+        );
+        expect(await runner.run(['devices', '--forget=c5b0', '--roster']), 64);
+        expect(
+          await runner.run(['devices', '--forget=c5b0', 'extra']),
+          64,
+          reason: 'exactly one prefix, like the positional form',
+        );
+        expect(requests, isEmpty, reason: 'rejected before any HTTP');
+        expect(errors.join('\n'), contains('--forget cannot be combined'));
+      },
+    );
+
     test('refuses THIS device (device.json) before any HTTP call', () async {
       final (runner, requests, output, errors) = forgetRunner(
         () async => http.Response('', 204),

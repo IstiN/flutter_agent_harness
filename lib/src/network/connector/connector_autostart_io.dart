@@ -496,6 +496,30 @@ final class ConnectorAutoStart {
     }
     if (changed) await _systemctl('daemon-reload', withUnit: false);
     final enable = await _systemctl('enable', extra: ['--now']);
+    final enableOutcome = await _enableOutcome(
+      enable,
+      changed: changed,
+      existed: existed,
+    );
+    if (enableOutcome != null) return enableOutcome;
+    final restartOutcome = await _restartIfChanged(
+      changed: changed,
+      wasActive: wasActive,
+    );
+    if (restartOutcome != null) return restartOutcome;
+    return AutoStartInstalled(
+      AutoStartServiceManager.systemd,
+      definitionChanged: changed,
+    );
+  }
+
+  /// `enable --now` that found no user session after all (the unit just
+  /// created is removed) or failed; null when it went through.
+  Future<AutoStartResult?> _enableOutcome(
+    _Run enable, {
+    required bool changed,
+    required bool existed,
+  }) async {
     final refused = _noUserSession(enable);
     if (refused != null) {
       // The probe passed but `enable` found no session after all — do not
@@ -509,18 +533,21 @@ final class ConnectorAutoStart {
         '(exit ${enable.exitCode}): ${enable.describeError()}',
       );
     }
-    if (changed && wasActive) {
-      final restart = await _systemctl('restart');
-      if (!restart.ok) {
-        return AutoStartFailed(
-          'systemctl --user restart $systemdUnitName failed '
-          '(exit ${restart.exitCode}): ${restart.describeError()}',
-        );
-      }
-    }
-    return AutoStartInstalled(
-      AutoStartServiceManager.systemd,
-      definitionChanged: changed,
+    return null;
+  }
+
+  /// A changed definition on an active unit needs a restart; null when
+  /// nothing is to do or the restart went through.
+  Future<AutoStartResult?> _restartIfChanged({
+    required bool changed,
+    required bool wasActive,
+  }) async {
+    if (!(changed && wasActive)) return null;
+    final restart = await _systemctl('restart');
+    if (restart.ok) return null;
+    return AutoStartFailed(
+      'systemctl --user restart $systemdUnitName failed '
+      '(exit ${restart.exitCode}): ${restart.describeError()}',
     );
   }
 
@@ -635,9 +662,14 @@ final class ConnectorAutoStart {
 
   /// systemd `ExecStart=` quoting: bare when plain, C-style `"…"` when
   /// it has whitespace or the quoting characters themselves.
+  ///
+  /// `%` is doubled first: systemd expands `%n`-style specifiers inside
+  /// `ExecStart` even when the word is quoted, so a path containing `%`
+  /// would otherwise be rewritten at start (review #2593).
   static String _unitQuote(String s) {
-    if (RegExp(r'^[A-Za-z0-9@%+=:,./\-_]+$').hasMatch(s)) return s;
-    return '"${s.replaceAll('\\', r'\\').replaceAll('"', r'\"')}"';
+    final escaped = s.replaceAll('%', '%%');
+    if (RegExp(r'^[A-Za-z0-9@%+=:,./\-_]+$').hasMatch(escaped)) return escaped;
+    return '"${escaped.replaceAll('\\', r'\\').replaceAll('"', r'\"')}"';
   }
 }
 

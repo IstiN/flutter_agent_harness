@@ -408,35 +408,12 @@ bool? envTristate(String name) {
   return null;
 }
 
-/// The executable used to wake asleep cross-session mailboxes: this
-/// process's own path when it is a compiled snapshot, or null to fall back
-/// to `fa` on PATH (a `dart run` VM cannot be re-spawned with session
-/// args).
-/// The executable used to wake asleep cross-session mailboxes: this
-/// process's own path when it is a compiled snapshot, or null to fall back
-/// to `fa` on PATH (a `dart run` VM cannot be re-spawned with session
-/// args).
-/// `Platform.script` is NOT that path in AOT: it is argv[0]-based, so a
-/// PATH launch reports `<cwd>/fa` — a file that does not exist — and the
-/// spawn died with "No such file or directory" (gh-2592: the connector
-/// daemon was never started from a PATH-launched `fa`, the machine sat
-/// off the network after every login). [Platform.resolvedExecutable] is
-/// the real binary for a compiled snapshot and the VM for `dart run`.
+/// The executable used to wake asleep cross-session mailboxes and to spawn
+/// the connector daemon: this process's own path when it is a compiled
+/// snapshot, or null to fall back to `fa` on PATH (a `dart run` VM cannot
+/// be re-spawned with session args). See `resolveWakeExecutable` for why
+/// this must not read `Platform.script` (gh-2592).
 String? wakeExecutable() => resolveWakeExecutable(
   resolvedExecutable: Platform.resolvedExecutable,
   pathSeparator: Platform.pathSeparator,
 );
-
-/// Pure core of [wakeExecutable] (tests pin the AOT/VM discrimination):
-/// the resolved executable unless it is a Dart VM / AOT runtime (a `dart
-/// run` VM cannot be re-spawned with session args → null → `fa` on PATH).
-String? resolveWakeExecutable({
-  required String resolvedExecutable,
-  required String pathSeparator,
-}) {
-  final exe = resolvedExecutable;
-  final base = exe.split(pathSeparator).last.toLowerCase();
-  const vms = {'dart', 'dart.exe', 'dartaotruntime', 'dartaotruntime.exe'};
-  if (vms.contains(base)) return null;
-  return exe;
-}

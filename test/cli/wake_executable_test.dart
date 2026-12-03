@@ -9,9 +9,8 @@
 // yields the "no binary of our own" null (the `fa` on PATH fallback).
 import 'dart:io';
 
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:test/test.dart';
-
-import '../bin/fah_util.dart';
 
 void main() {
   group('resolveWakeExecutable (gh-2592)', () {
@@ -62,10 +61,16 @@ void main() {
       );
     });
 
-    test('the live resolver mirrors the pure one on this process', () {
+    test('this `dart` test process resolves to null (the VM)', () {
       // This test runs under the `dart` VM → null (the documented
-      // behaviour for `dart run`); the pure form is the pinned contract.
-      expect(wakeExecutable(), isNull);
+      // behaviour for `dart run`); bin's wakeExecutable delegates to this.
+      expect(
+        resolveWakeExecutable(
+          resolvedExecutable: Platform.resolvedExecutable,
+          pathSeparator: Platform.pathSeparator,
+        ),
+        isNull,
+      );
     });
   });
 

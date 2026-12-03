@@ -466,6 +466,38 @@ fa network rename --clear               Clear THIS device's friendly name''';
     }
   }
 
+  /// `fa network status`: the account rows (label + access expiry).
+  void _printAccountLines(NetworkAccount? account) {
+    _out('account: ${account?.label ?? 'signed out'}');
+    if (account?.expiresAt case final expiry?) {
+      _out(
+        'access expiry: ${expiry.toIso8601String()} '
+        '(${account!.isExpired(_clock()) ? 'expired' : 'valid'})',
+      );
+    } else if (account != null) {
+      _out('access expiry: not declared');
+    }
+  }
+
+  /// `fa network status`: the device rows (id, personal network, phase).
+  void _printDeviceLines(
+    NetworkAccount? account,
+    NetworkDeviceCredentials? device,
+  ) {
+    final deviceLabel = device == null
+        ? 'not enrolled'
+        : '${device.deviceId} (${device.friendlyName ?? device.name ?? 'unnamed'})';
+    _out('device: $deviceLabel');
+    _out('personal network: ${device?.personalNetworkId ?? '-'}');
+    _out(
+      'phase: ${account == null
+          ? 'signed_out'
+          : device == null
+          ? 'signed_in'
+          : 'enrolled'}',
+    );
+  }
+
   static bool _validEnrollDeviceName(String name) =>
       name.trim().isNotEmpty && name.runes.length <= 128;
 
@@ -521,27 +553,8 @@ fa network rename --clear               Clear THIS device's friendly name''';
         refreshFailure = error;
       }
     }
-    _out('account: ${account?.label ?? 'signed out'}');
-    if (account?.expiresAt case final expiry?) {
-      _out(
-        'access expiry: ${expiry.toIso8601String()} '
-        '(${account!.isExpired(_clock()) ? 'expired' : 'valid'})',
-      );
-    } else if (account != null) {
-      _out('access expiry: not declared');
-    }
-    final deviceLabel = device == null
-        ? 'not enrolled'
-        : '${device.deviceId} (${device.friendlyName ?? device.name ?? 'unnamed'})';
-    _out('device: $deviceLabel');
-    _out('personal network: ${device?.personalNetworkId ?? '-'}');
-    _out(
-      'phase: ${account == null
-          ? 'signed_out'
-          : device == null
-          ? 'signed_in'
-          : 'enrolled'}',
-    );
+    _printAccountLines(account);
+    _printDeviceLines(account, device);
     // The shared daemon: running pid/port, the live link, and the device
     // identity conflict sentence when another machine holds this device.
     final readHealth = connectorHealth;
@@ -662,6 +675,20 @@ fa network rename --clear               Clear THIS device's friendly name''';
     if (index < 0) {
       for (final arg in args) {
         if (arg.startsWith('--forget=')) {
+          // Same combination guard as the positional form (review #2593).
+          final rest = [...args]..remove(arg);
+          if (rest.contains('--roster')) {
+            return (
+              prefix: null,
+              error: '--forget cannot be combined with --roster',
+            );
+          }
+          if (rest.isNotEmpty) {
+            return (
+              prefix: null,
+              error: '--forget takes exactly one device id prefix',
+            );
+          }
           final inline = arg.substring(9).trim();
           return inline.isEmpty
               ? (

@@ -78,6 +78,14 @@ Future<void> _followDaemonLifecycle(
   NetworkDaemonEvent event, {
   required String home,
 }) async {
+  // Uninstalling needs no binary: a release-installed agent must not
+  // survive `dart bin/fah.dart network logout` and respawn a daemon that
+  // is no longer enrolled (review #2593).
+  if (event == NetworkDaemonEvent.loggedOut) {
+    final autostart = ConnectorAutoStart(homeDirectory: home);
+    stdout.writeln('connector daemon: ${await autostart.stopAndUninstall()}');
+    return;
+  }
   final exe = wakeExecutable();
   if (exe == null) {
     stdout.writeln(

@@ -517,6 +517,21 @@ void main() {
 
   group('buildSystemdUnit', () {
     test(
+      'a % in the executable path is doubled (ExecStart specifier escape)',
+      () {
+        final unitText = autostart(
+          fa: '/opt/fa %20 bin/fa',
+          isMacOS: false,
+          isLinux: true,
+        ).buildSystemdUnit();
+        expect(
+          unitText,
+          contains(r'ExecStart="/opt/fa %%20 bin/fa" connector run'),
+        );
+      },
+    );
+
+    test(
       'contains ExecStart, Restart=always, append log paths, default.target',
       () {
         final unitText = autostart(

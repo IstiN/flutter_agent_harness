@@ -207,25 +207,37 @@ final class ConnectorDaemonHealth {
     final pid = raw['pid'];
     final deviceId = raw['deviceId'];
     final phase = raw['phase'];
-    if (pid is! int || pid <= 0 || deviceId is! String || phase is! String) {
-      return null;
-    }
-    if (deviceId.isEmpty || phase.isEmpty) return null;
+    if (!_validCore(pid, deviceId, phase)) return null;
     final ok = raw['ok'];
-    final port = raw['port'];
     final sessions = raw['sessions'];
-    final conflict = raw['conflict'];
     return ConnectorDaemonHealth(
       ok: ok is bool ? ok : true,
-      pid: pid,
-      port: port is int && port > 0 && port <= 65535 ? port : null,
-      deviceId: deviceId,
-      phase: phase,
+      pid: pid as int,
+      port: _optionalPort(raw['port']),
+      deviceId: deviceId as String,
+      phase: phase as String,
       sessions: sessions is int && sessions >= 0 ? sessions : 0,
       link: ConnectorDaemonLink.tryParse(raw['link']),
-      conflict: conflict is String && conflict.isNotEmpty ? conflict : null,
+      conflict: _optionalConflict(raw['conflict']),
     );
   }
+
+  /// The required core (pid, deviceId, phase) is well-typed and non-empty.
+  static bool _validCore(Object? pid, Object? deviceId, Object? phase) =>
+      pid is int &&
+      pid > 0 &&
+      deviceId is String &&
+      deviceId.isNotEmpty &&
+      phase is String &&
+      phase.isNotEmpty;
+
+  /// A loopback port in range, else null (older daemons omit it).
+  static int? _optionalPort(Object? raw) =>
+      raw is int && raw > 0 && raw <= 65535 ? raw : null;
+
+  /// A non-empty conflict sentence, else null.
+  static String? _optionalConflict(Object? raw) =>
+      raw is String && raw.isNotEmpty ? raw : null;
 }
 
 /// The health [ConnectorDaemonLink] of a daemon whose upstream is in
