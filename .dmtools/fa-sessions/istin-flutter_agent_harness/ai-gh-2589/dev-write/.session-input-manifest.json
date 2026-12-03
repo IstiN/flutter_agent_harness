@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-03T11:36:27.775Z",
+  "ticketKey": "pr-2591",
+  "headSha": "2569c6bc61802cca8bb618ecbeefad3358d4d08d",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:84751990be176b9f",
+      "size": 193
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:47cd39831e613bac",
+      "size": 142608
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:ee36839bc1ed3708",
+      "size": 3381579
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:c94817c79cd23348",
+      "size": 1115
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:37e4f3a58800c938",
+      "size": 12303
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:317b2978b94a267b",
+      "size": 6358
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:79e94b8af26edd7d",
+      "size": 2739
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:a888de82be0b7a51",
+      "size": 527
+    },
+    "request.md": {
+      "hash": "fnv1a64:0f75e2ba6f5c8349",
+      "size": 188
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:709790ec68f78483",
+      "size": 835
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:9b750ccac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:568b17552830c95f",
+      "size": 241
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:0f75e2ba6f5c8349",
+      "size": 188
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_HVY6",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/lib/services/ext/app_extension_service.dart:28",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: doc edit made the store-root default factually wrong**\n\nThis PR edits a doc line it did not need to touch and flips a correct path into an incorrect one:\n\n```dart\n/// under [userDir] (default `<env.cwd>/fa-user`), so the store root becomes\n/// `<env.cwd>/.fa-user/.fah/js-ext` — inside the app sandbox because the app\n```\n\nThe code right below still defaults to the dotted path (`app_extension_service.dart:50`):\n\n```dart\nuserDir: userDir ?? '${env.cwd}/.fa-user',\n```\n\nso line 28 now contradicts both line 29 (unchanged) and the actual default. Restore the original `<env.cwd>/.fa-user` text — or drop this doc hunk from the PR entirely, since it is unrelated to gh-2589."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_HVdj",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/js_ext/extension_host.dart:428",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: fail typed when a descriptor method has no handle, instead of forwarding `null` into JS**\n\nThe new invoke closure dispatches purely on the host-built handle table:\n\n```dart\ninvoke: (method, args) =>\n    runtime.invoke(ExtJsGlobals.invoke, [handles[method], args]),\n```\n\nFor the plain declared-method case `handles[method]` always exists (`_driveHandleTable` mirrors the descriptor's `methods` map). But the adapter's upload rule (`jsr_drive_bridge.dart`, `_call`) allows `uploadChunk`/`commitUpload`/`abortUpload` whenever `openUpload` is registered — and the bridge's descriptor validation does not require those three method names. A JS provider that registers `openUpload` but not the rest therefore passes the adapter's allow-gate, reaches this closure with `handles['uploadChunk'] == null`, and the JS side throws `ext: no callback for handle null` — surfaced as `DriveTransientError` (a retryable-looking class) for what is a permanent provider gap, mid-upload.\n\nCurrent behavior is typed and safe (no crash, no token leak — it matches the ticket's \"JS-side crash → DriveTransientError\" rule), so this is a diagnosability refinement, not a correctness bug: when `handles[method]` is missing, throw `DriveInvalidResponseError('provider \"<id>\" does not implement \"<method>\"')` host-side, mirroring the adapter's own wording."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:05966fab",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: doc edit made the store-root default factually wrong**\n\nThis PR edits a doc line it did not need to touch and flips a correct path into an incorrect one:\n\n```dart\n/// under [userDir] (default `<env.cwd>/fa-user`), so the store root becomes\n/// `<env.cwd>/.fa-user/.fah/js-ext` — inside the app sandbox because the app\n```\n\nThe code right below still defaults to the dotted path (`app_extension_service.dart:50`):\n\n```dart\nuserDir: userDir ?? '${env.cwd}/.fa-user',\n```\n\nso line 28 now contradicts both line 29 (unchanged) and the actual default. Restore the original `<env.cwd>/.fa-user` text — or drop this doc hunk from the PR entirely, since it is unrelated to gh-2589."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:717ef831",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: fail typed when a descriptor method has no handle, instead of forwarding `null` into JS**\n\nThe new invoke closure dispatches purely on the host-built handle table:\n\n```dart\ninvoke: (method, args) =>\n    runtime.invoke(ExtJsGlobals.invoke, [handles[method], args]),\n```\n\nFor the plain declared-method case `handles[method]` always exists (`_driveHandleTable` mirrors the descriptor's `methods` map). But the adapter's upload rule (`jsr_drive_bridge.dart`, `_call`) allows `uploadChunk`/`commitUpload`/`abortUpload` whenever `openUpload` is registered — and the bridge's descriptor validation does not require those three method names. A JS provider that registers `openUpload` but not the rest therefore passes the adapter's allow-gate, reaches this closure with `handles['uploadChunk'] == null`, and the JS side throws `ext: no callback for handle null` — surfaced as `DriveTransientError` (a retryable-looking class) for what is a permanent provider gap, mid-upload.\n\nCurrent behavior is typed and safe (no crash, no token leak — it matches the ticket's \"JS-side crash → DriveTransientError\" rule), so this is a diagnosability refinement, not a correctness bug: when `handles[method]` is missing, throw `DriveInvalidResponseError('provider \"<id>\" does not implement \"<method>\"')` host-side, mirroring the adapter's own wording."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:a419a21a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (gh-2589 JS drive seam)\n\n**Summary**: The seam matches the gh-2589 contract end-to-end — capability-gated `jsr.ext.drives` (namespace absent without grant, host re-gates with logged rejection), the `JsrDriveBridge` stays the single descriptor validator (JS parses leniently by design), BR4 per-call token injection is uncached and scoped to the owning connection with E5/E6 redaction and AC5 byte-scans, and replace/unload revokes registrations with typed late-invoke failures and enable-replay. 108 targeted tests pass and `dart analyze` is clean; all 10 ACs map to tests.\n\n**Key Issues** (none blocking; 2 suggestions + 3 digest lines):\n- 💡 `app_extension_service.dart:28` — this PR's doc edit changed the correct default `<env.cwd>/.fa-user` to `fa-user`, contradicting the next line and the code (`userDir ?? '${env.cwd}/.fa-user'`).\n- 💡 `extension_host.dart:428` — the invoke closure forwards `handles[method]` verbatim; an upload-flow-implied method the extension never bound reaches JS as handle `null` and surfaces as a retryable-looking transient instead of a precise \"not implemented\".\n- Digest: `ext_protocol.dart` commit/invoke shape docs omit `drives`; `jsr.ext.has` capability list omits `drive`; pre-existing (out of scope) trust gate does not re-verify `contentSha256` at load time.\n\n**Next Steps**:\n1. Restore the `.fa-user` default in the line-28 doc comment (one character).\n2. Optionally fail typed host-side when a descriptor method has no handle instead of forwarding `null` into `__extInvoke`.\n3. Doc drift items can ride any later docs pass — they do not gate this merge."
+    }
+  ]
+}
