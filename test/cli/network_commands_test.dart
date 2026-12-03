@@ -10,6 +10,7 @@ import 'package:flutter_agent_harness/src/cli/network_commands.dart';
 import 'package:flutter_agent_harness/src/cli/network_oauth_io.dart';
 import 'package:flutter_agent_harness/src/cli/network_store.dart';
 import 'package:flutter_agent_harness/src/cli/network_store_io.dart';
+import 'package:flutter_agent_harness/src/network/connector/connector_daemon_protocol.dart';
 import 'package:flutter_agent_harness/src/network/connector/device_api.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart';
 import 'package:flutter_agent_harness/src/network/network_account_client.dart';
@@ -19,6 +20,7 @@ import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 void main() {
+  daemonLifecycleTests();
   group('fa network login --jwt + file persistence', () {
     late Directory home;
 
@@ -797,6 +799,492 @@ void main() {
       await receiver.close();
     },
   );
+
+  group('fa network devices --forget (stale clones)', () {
+    const signedIn = NetworkAccount(accessToken: 'account-jwt');
+    const clone = NetworkDeviceCredentials(
+      deviceId: 'device-1',
+      deviceToken: 'device-secret',
+      name: 'EPBYGROW03B0',
+      dmPrivateKeys: {'agent@device-1': 'private-seed'},
+    );
+    final accountDevices = [
+      {
+        'deviceId': 'device-1',
+        'name': 'EPBYGROW03B0',
+        'createdAt': '2026-12-01T03:04:05Z',
+      },
+      {'deviceId': 'c5b0b2ce8241', 'name': 'EPBYGROW03B0'},
+      {'deviceId': 'c5b0b2aaaaaa', 'name': 'iPhone'},
+      {
+        'deviceId': '750f324b46ea',
+        'name': 'EPBYGROW03B0',
+        'friendlyName': 'clone',
+      },
+    ];
+
+    /// A runner whose handler records requests, answers the device LIST
+    /// with [accountDevices] and leaves the DELETE to [onDelete].
+    (NetworkCommandRunner, List<http.Request>, List<String>, List<String>)
+    forgetRunner(
+      Future<http.Response> Function() onDelete, {
+      NetworkDeviceCredentials? device = clone,
+    }) {
+      final requests = <http.Request>[];
+      final output = <String>[];
+      final errors = <String>[];
+      final runner = commandRunner(
+        store: MemoryNetworkStore()
+          ..account = signedIn
+          ..device = device,
+        out: output.add,
+        error: errors.add,
+        handler: (request) async {
+          requests.add(request);
+          if (request.method == 'GET') {
+            return http.Response(jsonEncode({'devices': accountDevices}), 200);
+          }
+          return onDelete();
+        },
+      );
+      return (runner, requests, output, errors);
+    }
+
+    test('an unambiguous prefix DELETEs with the account JWT and names what '
+        'went', () async {
+      final (runner, requests, output, errors) = forgetRunner(
+        () async => http.Response('', 204),
+      );
+      expect(await runner.run(['devices', '--forget', '750f']), 0);
+      expect(errors, isEmpty);
+      expect(requests.map((r) => '${r.method} ${r.url.path}'), [
+        'GET /api/devices',
+        'DELETE /api/devices/750f324b46ea',
+      ]);
+      expect(requests.last.headers['authorization'], 'Bearer account-jwt');
+      expect(
+        output.join('\n'),
+        contains('forgot 750f324b46ea  clone: revoked on the server'),
+      );
+    });
+
+    test('the --forget=<prefix> form works too', () async {
+      final (runner, requests, _, _) = forgetRunner(
+        () async => http.Response('', 204),
+      );
+      expect(await runner.run(['devices', '--forget=c5b0b2aaaaaa']), 0);
+      expect(requests.last.url.path, '/api/devices/c5b0b2aaaaaa');
+    });
+
+    test('refuses THIS device (device.json) before any HTTP call', () async {
+      final (runner, requests, output, errors) = forgetRunner(
+        () async => http.Response('', 204),
+      );
+      expect(await runner.run(['devices', '--forget', 'device-1']), 1);
+      expect(requests, isEmpty, reason: 'no list, no DELETE');
+      expect(output, isEmpty);
+      expect(
+        errors.single,
+        'fa network: refusing to forget "device-1": it is THIS device '
+        '(device-1) — to remove this machine\'s enrollment run '
+        'fa network logout here',
+      );
+    });
+
+    test(
+      'an ambiguous prefix lists the candidates and deletes nothing',
+      () async {
+        final (runner, requests, output, errors) = forgetRunner(
+          () async => http.Response('', 204),
+        );
+        expect(await runner.run(['devices', '--forget', 'c5b0b2']), 64);
+        expect(requests.map((r) => r.method), ['GET']);
+        expect(output, isEmpty);
+        expect(
+          errors.first,
+          startsWith(
+            'fa network: "c5b0b2" matches 2 devices '
+            '— use a longer prefix:',
+          ),
+        );
+        expect(errors[1], 'c5b0b2ce8241  EPBYGROW03B0');
+        expect(errors[2], 'c5b0b2aaaaaa  iPhone');
+      },
+    );
+
+    test('no match → exit 64 and the way to see the ids', () async {
+      final (runner, requests, _, errors) = forgetRunner(
+        () async => http.Response('', 204),
+      );
+      expect(await runner.run(['devices', '--forget', 'zzz']), 64);
+      expect(requests.map((r) => r.method), ['GET']);
+      expect(
+        errors.single,
+        'fa network: no device of this account starts with "zzz" — fa network '
+        'devices lists the ids',
+      );
+    });
+
+    test('404 / 403 from the server are worded, exit 1', () async {
+      for (final (status, wording) in [
+        (404, 'no device 750f324b46ea on the server (already revoked?)'),
+        (403, 'this account does not own device 750f324b46ea'),
+      ]) {
+        final (runner, requests, output, errors) = forgetRunner(
+          () async => http.Response(
+            jsonEncode({
+              'error': {'code': 'rejected'},
+            }),
+            status,
+          ),
+        );
+        expect(
+          await runner.run(['devices', '--forget', '750f']),
+          1,
+          reason: '$status',
+        );
+        expect(requests.map((r) => r.method), ['GET', 'DELETE']);
+        expect(output, isEmpty);
+        expect(errors.single, startsWith('fa network: '));
+        expect(errors.single, contains('DeviceEnrollmentException($status)'));
+        expect(errors.single, contains(wording));
+      }
+    });
+
+    test(
+      'malformed: a missing prefix or --roster alongside is a usage error',
+      () async {
+        final (runner, requests, _, errors) = forgetRunner(
+          () async => http.Response('', 204),
+        );
+        expect(await runner.run(['devices', '--forget']), 64);
+        expect(
+          await runner.run(['devices', '--forget', '750f', '--roster']),
+          64,
+        );
+        expect(await runner.run(['devices', '--forget', ' ']), 64);
+        expect(await runner.run(['devices', '--forget=']), 64);
+        expect(requests, isEmpty);
+        // Each call prints its reason, then the usage text: 0/1, 2/3, 4/5, 6/7.
+        expect(
+          errors[0],
+          contains('--forget takes exactly one device id prefix'),
+        );
+        expect(
+          errors[2],
+          contains('--forget cannot be combined with --roster'),
+        );
+        expect(
+          errors[4],
+          contains('--forget takes exactly one device id prefix'),
+        );
+        expect(
+          errors[6],
+          contains('--forget takes exactly one device id prefix'),
+        );
+        expect(
+          errors[7],
+          contains('fa network devices --forget <id-prefix>'),
+          reason: 'the usage text names the verb',
+        );
+      },
+    );
+
+    test('not signed in → the login fallback, no HTTP', () async {
+      final requests = <http.Request>[];
+      final errors = <String>[];
+      final output = <String>[];
+      final runner = commandRunner(
+        store: MemoryNetworkStore(),
+        out: output.add,
+        error: errors.add,
+        handler: (r) async {
+          requests.add(r);
+          return http.Response('', 204);
+        },
+      );
+      expect(await runner.run(['devices', '--forget', '750f']), 1);
+      expect(requests, isEmpty);
+      expect(errors.single, contains('not signed in; run login first'));
+    });
+  });
+
+  group('fa network devices listing (this device + duplicate names)', () {
+    test('marks the current device and warns once per shared name', () async {
+      final output = <String>[];
+      final runner = commandRunner(
+        store: MemoryNetworkStore()
+          ..account = const NetworkAccount(accessToken: 'account-jwt')
+          ..device = const NetworkDeviceCredentials(
+            deviceId: 'c5b0b2ce8241',
+            deviceToken: 'device-secret',
+            name: 'EPBYGROW03B0',
+          ),
+        out: output.add,
+        handler: (_) async => http.Response(
+          jsonEncode({
+            'devices': [
+              {'deviceId': '750f324b46ea', 'name': 'EPBYGROW03B0'},
+              {'deviceId': 'c5b0b2ce8241', 'name': 'EPBYGROW03B0'},
+              {'deviceId': '59ab681d2a10', 'name': 'EPBYGROW03B0'},
+              {'deviceId': '24d03831b8a6', 'name': 'MacBook-Pro.local'},
+              {
+                'deviceId': '3c2db06efb74',
+                'name': 'MacBook-Pro.local',
+                'friendlyName': 'office',
+              },
+              {'deviceId': 'd06758af436e', 'name': 'iPhone'},
+              {
+                'deviceId': 'dead0000dead',
+                'name': 'EPBYGROW03B0',
+                'revokedAt': '2026-11-01T00:00:00Z',
+              },
+            ],
+          }),
+          200,
+        ),
+      );
+      expect(await runner.run(['devices']), 0);
+      expect(output.first, 'devices: 7');
+      expect(
+        output[1],
+        '750f324b46ea  EPBYGROW03B0',
+        reason: 'a clone of this name, not this device',
+      );
+      expect(output[2], 'c5b0b2ce8241  EPBYGROW03B0 (this device)');
+      expect(output[4], '24d03831b8a6  MacBook-Pro.local');
+      expect(
+        output[5],
+        '3c2db06efb74  office (host: MacBook-Pro.local)',
+        reason: 'a friendly name tells the clones apart: no warning for it',
+      );
+      expect(
+        output[7],
+        'dead0000dead  EPBYGROW03B0 [revoked]',
+        reason: 'a revoked clone keeps no socket: not counted',
+      );
+      expect(output.sublist(8), [
+        '⚠ 3 devices named "EPBYGROW03B0" — stale clones keep their '
+            'socket: fa network devices --forget <id>',
+      ]);
+    });
+
+    test('duplicateDeviceNameWarnings: one line per shared live name', () {
+      expect(
+        duplicateDeviceNameWarnings(const [
+          DeviceSummary(deviceId: 'a', name: 'one'),
+          DeviceSummary(deviceId: 'b', name: 'two'),
+          DeviceSummary(deviceId: 'c', name: ' '),
+          DeviceSummary(deviceId: 'd', name: ''),
+        ]),
+        isEmpty,
+      );
+      expect(
+        duplicateDeviceNameWarnings([
+          const DeviceSummary(deviceId: 'a', name: 'x', friendlyName: 'Laptop'),
+          const DeviceSummary(deviceId: 'b', name: 'x', friendlyName: 'Desk'),
+          const DeviceSummary(deviceId: 'c', name: 'x'),
+          const DeviceSummary(deviceId: 'd', name: 'y', revokedAt: null),
+          DeviceSummary(
+            deviceId: 'e',
+            name: 'y',
+            revokedAt: DateTime.utc(2026, 11, 1),
+          ),
+        ]),
+        isEmpty,
+        reason:
+            'display names Laptop, Desk and x are distinct; a revoked y '
+            'keeps no socket: no pair',
+      );
+      expect(
+        duplicateDeviceNameWarnings(const [
+          DeviceSummary(deviceId: 'a', name: 'x'),
+          DeviceSummary(deviceId: 'b', name: 'x'),
+          DeviceSummary(deviceId: 'c', name: 'x'),
+          DeviceSummary(deviceId: 'd', name: 'y'),
+          DeviceSummary(deviceId: 'e', name: 'y'),
+        ]),
+        [
+          '⚠ 3 devices named "x" — stale clones keep their socket: fa network '
+              'devices --forget <id>',
+          '⚠ 2 devices named "y" — stale clones keep their socket: fa network '
+              'devices --forget <id>',
+        ],
+      );
+    });
+  });
+
+  group('fa network status connector line (shared daemon health)', () {
+    const sentence =
+        'device identity conflict: another machine holds device device-1 '
+        '(4 consecutive 4001 since 2026-12-03T10:00:00.000Z) — on the machine '
+        'that must NOT keep this identity run: fa network logout && fa network '
+        'login';
+    final store = MemoryNetworkStore()
+      ..account = const NetworkAccount(accessToken: 'account-jwt')
+      ..device = const NetworkDeviceCredentials(
+        deviceId: 'device-1',
+        deviceToken: 'device-secret',
+        name: 'host',
+      );
+
+    test(
+      'running pid/port + link, and the conflict sentence with its fix',
+      () async {
+        final output = <String>[];
+        final runner = commandRunner(
+          store: store,
+          out: output.add,
+          handler: (_) async => http.Response('{}', 500),
+          connectorHealth: () async => const ConnectorDaemonHealth(
+            pid: 4242,
+            port: 5151,
+            deviceId: 'device-1',
+            phase: 'disconnected',
+            link: ConnectorDaemonLink.conflict,
+            conflict: sentence,
+          ),
+        );
+        expect(await runner.run(['status']), 0);
+        expect(output, [
+          'account: signed in',
+          'access expiry: not declared',
+          'device: device-1 (host)',
+          'personal network: -',
+          'phase: enrolled',
+          'connector: running (pid=4242 port=5151) link=conflict',
+          sentence,
+        ]);
+      },
+    );
+
+    test('a connected daemon prints link=up; a dead one prints stopped; no '
+        'seam (hub plugin) prints no connector line at all', () async {
+      final output = <String>[];
+      ConnectorDaemonHealth? health = const ConnectorDaemonHealth(
+        pid: 4242,
+        deviceId: 'device-1',
+        phase: 'connected',
+        link: ConnectorDaemonLink.up,
+      );
+      final runner = commandRunner(
+        store: store,
+        out: output.add,
+        handler: (_) async => http.Response('{}', 500),
+        connectorHealth: () async => health,
+      );
+      expect(await runner.run(['status']), 0);
+      expect(output.last, 'connector: running (pid=4242) link=up');
+      health = null;
+      await runner.run(['status']);
+      expect(output.last, 'connector: stopped');
+      final plain = commandRunner(
+        store: store,
+        out: output.add,
+        handler: (_) async => http.Response('{}', 500),
+      );
+      final before = output.length;
+      expect(await plain.run(['status']), 0);
+      expect(output.sublist(before), isNot(contains(contains('connector:'))));
+    });
+  });
+}
+
+// gh-2592: the machine's connector daemon follows the account lifecycle.
+void daemonLifecycleTests() {
+  group('fa network daemon lifecycle (gh-2592)', () {
+    late Directory home;
+    late FileNetworkCredentialStore store;
+    late List<String> output;
+    late List<String> errors;
+
+    setUp(() async {
+      home = await Directory.systemTemp.createTemp('fa_net_lifecycle');
+      store = FileNetworkCredentialStore(home.path);
+      output = [];
+      errors = [];
+    });
+
+    tearDown(() async {
+      if (await home.exists()) await home.delete(recursive: true);
+    });
+
+    test('login --jwt tells the host `enrolled`; logout tells `loggedOut` '
+        'BEFORE the credentials are cleared', () async {
+      final events = <NetworkDaemonEvent>[];
+      final deviceAtLogout = <bool>[];
+      final runner = commandRunner(
+        store: store,
+        handler: (_) => throw StateError('no HTTP expected'),
+        out: output.add,
+        error: errors.add,
+        daemonLifecycle: (event) async {
+          events.add(event);
+          if (event == NetworkDaemonEvent.loggedOut) {
+            deviceAtLogout.add(await store.readAccount() != null);
+          }
+        },
+      );
+      expect(
+        await runner.run([
+          'login',
+          '--jwt',
+          jwt({'sub': 'user-1'}),
+        ]),
+        0,
+      );
+      expect(events, [NetworkDaemonEvent.enrolled]);
+      expect(await runner.run(['logout']), 0);
+      expect(events, [
+        NetworkDaemonEvent.enrolled,
+        NetworkDaemonEvent.loggedOut,
+      ]);
+      expect(deviceAtLogout, [true], reason: 'the daemon stops first');
+      expect(await store.readAccount(), isNull);
+      expect(errors, isEmpty);
+    });
+
+    test('a failing follow-up is reported, never fatal', () async {
+      final runner = commandRunner(
+        store: store,
+        handler: (_) => throw StateError('no HTTP expected'),
+        out: output.add,
+        error: errors.add,
+        daemonLifecycle: (_) async => throw StateError('launchctl down'),
+      );
+      expect(
+        await runner.run([
+          'login',
+          '--jwt',
+          jwt({'sub': 'user-1'}),
+        ]),
+        0,
+        reason: 'the credentials are in place regardless',
+      );
+      expect(errors.single, contains('connector daemon follow-up failed'));
+      expect(errors.single, contains('launchctl down'));
+      expect(await store.readAccount(), isNotNull);
+    });
+
+    test('a host without the seam (hub plugin runner) hears nothing', () async {
+      final runner = commandRunner(
+        store: store,
+        handler: (_) => throw StateError('no HTTP expected'),
+        out: output.add,
+        error: errors.add,
+      );
+      expect(
+        await runner.run([
+          'login',
+          '--jwt',
+          jwt({'sub': 'user-1'}),
+        ]),
+        0,
+      );
+      expect(await runner.run(['logout']), 0);
+      expect(errors, isEmpty);
+    });
+  });
 }
 
 NetworkCommandRunner commandRunner({
@@ -810,6 +1298,8 @@ NetworkCommandRunner commandRunner({
   NetworkOpenAuthUrl? openUrl,
   NetworkRosterReader? rosterReader,
   Future<String?> Function(String, {bool secret})? prompt,
+  NetworkConnectorHealthReader? connectorHealth,
+  NetworkDaemonLifecycle? daemonLifecycle,
 }) {
   final client = MockClient(handler);
   return NetworkCommandRunner(
@@ -826,6 +1316,8 @@ NetworkCommandRunner commandRunner({
     startReceiver: startReceiver,
     openUrl: openUrl,
     rosterReader: rosterReader,
+    connectorHealth: connectorHealth,
+    daemonLifecycle: daemonLifecycle,
     prompt: prompt,
     clock: () => DateTime.utc(2026),
     out: out,

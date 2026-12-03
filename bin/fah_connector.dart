@@ -142,17 +142,22 @@ Future<int> _runConnectorDaemon(List<String> args) async {
 String _devicePrefix(String deviceId) =>
     deviceId.length <= 8 ? deviceId : deviceId.substring(0, 8);
 
+/// `fa connector status`: pid/port from the state descriptor, the live
+/// link from `/healthz` (`up` / `down` / `conflict`) and, during a device
+/// identity conflict, the sentence that names the other machine's fix. A
+/// daemon in conflict is RUNNING — it stays up and keeps retrying — so
+/// the first line never says `stopped` for it.
 Future<int> _connectorDaemonStatus() async {
   final stateFile = connectorDaemonStateFile(homeDir());
   final state = await readConnectorDaemonState(stateFile);
-  if (state == null || !await probeConnectorDaemon(state)) {
+  final health = state == null ? null : await probeConnectorDaemonHealth(state);
+  if (state == null || health == null) {
     stdout.writeln('fa connector: stopped');
     return 1;
   }
-  stdout.writeln(
-    'fa connector: running (pid=${state.pid} port=${state.port} '
-    'device=${state.deviceId})',
-  );
+  for (final line in connectorDaemonStatusLines(state, health)) {
+    stdout.writeln(line);
+  }
   return 0;
 }
 

@@ -9,6 +9,7 @@ library;
 
 import 'dart:async';
 
+import '../network/connector/connector_daemon_protocol.dart';
 import '../network/connector/device_api.dart';
 import '../network/network_account.dart';
 import '../network/network_account_client.dart';
@@ -51,6 +52,30 @@ typedef NetworkRosterReader = Future<List<NetworkDeviceRow>> Function();
 /// Interactive host prompt (the TUI's masked/free-form prompt in production).
 typedef NetworkCommandPrompt =
     Future<String?> Function(String question, {bool secret});
+
+/// Reads the shared Machine Connector daemon's live `/healthz` (`fa network
+/// status`): null = no daemon is running for this machine.
+typedef NetworkConnectorHealthReader =
+    Future<ConnectorDaemonHealth?> Function();
+
+/// The `⚠` line printed once per display name that more than one live device
+/// id of the account carries — the stale-clone signature (2026-12-03: three
+/// ids named `EPBYGROW03B0`, one of them on another Mac holding the socket).
+/// Revoked rows do not count: they keep no socket.
+List<String> duplicateDeviceNameWarnings(List<DeviceSummary> devices) {
+  final counts = <String, int>{};
+  for (final device in devices) {
+    if (device.revokedAt != null) continue;
+    final name = device.displayName.trim();
+    if (name.isNotEmpty) counts[name] = (counts[name] ?? 0) + 1;
+  }
+  return [
+    for (final entry in counts.entries)
+      if (entry.value > 1)
+        '⚠ ${entry.value} devices named "${entry.key}" — stale clones keep '
+            'their socket: fa network devices --forget <id>',
+  ];
+}
 
 /// Pure OAuth sequencing, shared by production and fake-receiver tests.
 final class NetworkOAuthFlow {
@@ -160,6 +185,20 @@ Future<NetworkAccount> refreshNetworkAccountForUse({
   return refreshed;
 }
 
+/// What the runner tells the host about the account lifecycle so the
+/// machine's connector daemon follows it (gh-2592): `enrolled` after a
+/// successful login/enroll (and when `enroll` finds an existing device),
+/// `loggedOut` before the credentials are cleared. The host decides what
+/// "follow" means — `bin/` installs/starts the per-user launchd agent or
+/// systemd unit and stops it on logout; a host without a daemon passes
+/// nothing and hears nothing.
+enum NetworkDaemonEvent { enrolled, loggedOut }
+
+/// Host callback for [NetworkDaemonEvent]s; exceptions never reach the
+/// command's exit code (the runner reports them on the error channel).
+typedef NetworkDaemonLifecycle =
+    Future<void> Function(NetworkDaemonEvent event);
+
 /// Command-line controller. Secret values are accepted as inputs but never
 /// included in output, usage errors, or status rendering.
 final class NetworkCommandRunner {
@@ -174,6 +213,8 @@ final class NetworkCommandRunner {
     this.startReceiver,
     this.openUrl,
     this.rosterReader,
+    this.connectorHealth,
+    this.daemonLifecycle,
     this.prompt,
     DateTime Function()? clock,
     void Function(String line)? out,
@@ -200,8 +241,17 @@ final class NetworkCommandRunner {
   /// Socket-roster debug reader, absent on non-IO hosts.
   final NetworkRosterReader? rosterReader;
 
+  /// Shared-daemon `/healthz` reader for `fa network status`, absent where
+  /// no daemon exists (the hub plugin's runner): the connector line is
+  /// printed only when the seam is present.
+  final NetworkConnectorHealthReader? connectorHealth;
+
   /// Interactive prompt, null for headless `fa network` commands.
   final NetworkCommandPrompt? prompt;
+
+  /// Daemon follow-up of the account lifecycle (gh-2592), absent on hosts
+  /// without a connector daemon.
+  final NetworkDaemonLifecycle? daemonLifecycle;
   final DateTime Function() _clock;
   final void Function(String line) _out;
   final void Function(String line) _error;
@@ -247,9 +297,10 @@ fa network login [--provider google]     OAuth loopback sign-in
 fa network login --jwt <token>           Store a pasted account JWT (headless)
 fa network logout                       Clear account + device credentials
 fa network enroll [--name <hostname>]    Enroll this machine with the account JWT
-fa network status                       Show account/device/phase (no secrets)
+fa network status                       Show account/device/phase/connector (no secrets)
 fa network devices                      List this account's devices and names
 fa network devices --roster             Debug the device-socket roster frames
+fa network devices --forget <id-prefix> Revoke a device (stale clone) by id prefix
 fa network rename <name>                Rename THIS device (1–64 characters)
 fa network rename --clear               Clear THIS device's friendly name''';
 
@@ -285,6 +336,7 @@ fa network rename --clear               Clear THIS device's friendly name''';
       ).signIn(provider: provider);
     }
     await _completeLogin(account);
+    await _notifyDaemon(NetworkDaemonEvent.enrolled);
     return 0;
   }
 
@@ -341,6 +393,9 @@ fa network rename --clear               Clear THIS device's friendly name''';
 
   Future<int> _logout(List<String> args) async {
     if (args.isNotEmpty) return _usageError('logout takes no arguments');
+    // The daemon must not outlive the credentials it serves (launchd
+    // would respawn it into "not enrolled" every ~10 s).
+    await _notifyDaemon(NetworkDaemonEvent.loggedOut);
     await store.clear();
     _out('signed out; account and device credentials cleared');
     return 0;
@@ -361,6 +416,7 @@ fa network rename --clear               Clear THIS device's friendly name''';
       _out('already enrolled: ${existing.deviceId}');
       _out('personal network: ${existing.personalNetworkId ?? 'unknown'}');
       _printEnrollmentNextSteps();
+      await _notifyDaemon(NetworkDaemonEvent.enrolled);
       return 0;
     }
     if (!explicitName && prompt != null) {
@@ -392,8 +448,22 @@ fa network rename --clear               Clear THIS device's friendly name''';
     await store.writeDevice(device);
     _out('enrolled: ${device.deviceId}');
     _out('personal network: ${device.personalNetworkId ?? 'unknown'}');
+    await _notifyDaemon(NetworkDaemonEvent.enrolled);
     _printEnrollmentNextSteps();
     return 0;
+  }
+
+  /// Tells the host about [event]; a failing autostart is reported, never
+  /// fatal — the credentials are already in place and the next `fa` start
+  /// retries the daemon.
+  Future<void> _notifyDaemon(NetworkDaemonEvent event) async {
+    final notify = daemonLifecycle;
+    if (notify == null) return;
+    try {
+      await notify(event);
+    } on Object catch (error) {
+      _error('connector daemon follow-up failed ($event): $error');
+    }
   }
 
   static bool _validEnrollDeviceName(String name) =>
@@ -472,6 +542,15 @@ fa network rename --clear               Clear THIS device's friendly name''';
           ? 'signed_in'
           : 'enrolled'}',
     );
+    // The shared daemon: running pid/port, the live link, and the device
+    // identity conflict sentence when another machine holds this device.
+    final readHealth = connectorHealth;
+    if (readHealth != null) {
+      final health = await readHealth();
+      for (final line in networkStatusConnectorLines(health)) {
+        _out(line);
+      }
+    }
     if (refreshFailure != null) {
       _error('fa network: $refreshFailure');
       return 1;
@@ -493,9 +572,13 @@ fa network rename --clear               Clear THIS device's friendly name''';
       }
       return 0;
     }
+    final forget = _forgetPrefix(args);
+    if (forget.error case final error?) return _usageError(error);
+    if (forget.prefix case final prefix?) return _forgetDevice(prefix);
     if (args.isNotEmpty) {
-      return _usageError('devices accepts only --roster');
+      return _usageError('devices accepts only --roster or --forget <prefix>');
     }
+    final current = await store.readDevice();
     final account = await _requireAccount();
     final devices = await _deviceCall(
       account,
@@ -503,13 +586,128 @@ fa network rename --clear               Clear THIS device's friendly name''';
     );
     _out('devices: ${devices.length}');
     for (final device in devices) {
-      final enrollmentName = device.friendlyName == null
-          ? ''
-          : ' (host: ${device.name})';
-      final revoked = device.revokedAt == null ? '' : ' [revoked]';
-      _out('${device.deviceId}  ${device.displayName}$enrollmentName$revoked');
+      _out(_deviceRow(device, current: current));
+    }
+    // Stale clones: one line per name several live ids share.
+    for (final warning in duplicateDeviceNameWarnings(devices)) {
+      _out(warning);
     }
     return 0;
+  }
+
+  /// `devices --forget <id-prefix>`: the prefix must name exactly one of the
+  /// account's devices and never THIS machine's own id (its enrollment is
+  /// `fa network logout`'s to clear); what got revoked is printed with its
+  /// name so the owner can see which clone went.
+  Future<int> _forgetDevice(String prefix) async {
+    final current = await store.readDevice();
+    if (current != null &&
+        devicesWithIdPrefix([_summaryOf(current)], prefix).isNotEmpty) {
+      _error(
+        'fa network: refusing to forget "$prefix": it is THIS device '
+        '(${current.deviceId}) — to remove this machine\'s enrollment run '
+        'fa network logout here',
+      );
+      return 1;
+    }
+    final account = await _requireAccount();
+    final devices = await _deviceCall(
+      account,
+      (jwt) => deviceClient.listDevices(baseUrl: relayBaseUrl, jwt: jwt),
+    );
+    final matches = devicesWithIdPrefix(devices, prefix);
+    if (matches.isEmpty) {
+      return _inputError(
+        'no device of this account starts with "$prefix" — fa network '
+        'devices lists the ids',
+      );
+    }
+    if (matches.length > 1) {
+      _error(
+        'fa network: "$prefix" matches ${matches.length} devices — use a '
+        'longer prefix:',
+      );
+      for (final device in matches) {
+        _error(_deviceRow(device, current: current));
+      }
+      return 64;
+    }
+    final target = matches.single;
+    try {
+      await _deviceCall(
+        account,
+        (jwt) => deviceClient.deleteDevice(
+          baseUrl: relayBaseUrl,
+          jwt: jwt,
+          deviceId: target.deviceId,
+        ),
+      );
+    } on DeviceEnrollmentException catch (error) {
+      _error('fa network: $error');
+      return 1;
+    }
+    _out(
+      'forgot ${target.deviceId}  ${target.displayName}: revoked on the '
+      'server — its deviceToken no longer mints tickets and a live socket '
+      'of that clone is dropped',
+    );
+    return 0;
+  }
+
+  /// `--forget <prefix>` (or `--forget=<prefix>`) out of the `devices`
+  /// arguments: an error when it is malformed, else the prefix (null when
+  /// absent).
+  static ({String? prefix, String? error}) _forgetPrefix(List<String> args) {
+    final index = args.indexOf('--forget');
+    if (index < 0) {
+      for (final arg in args) {
+        if (arg.startsWith('--forget=')) {
+          final inline = arg.substring(9).trim();
+          return inline.isEmpty
+              ? (
+                  prefix: null,
+                  error:
+                      '--forget takes exactly one device id '
+                      'prefix',
+                )
+              : (prefix: inline, error: null);
+        }
+      }
+      return (prefix: null, error: null);
+    }
+    final rest = [...args.sublist(0, index), ...args.sublist(index + 1)];
+    if (rest.contains('--roster')) {
+      return (prefix: null, error: '--forget cannot be combined with --roster');
+    }
+    if (rest.length != 1 || rest.single.trim().isEmpty) {
+      return (
+        prefix: null,
+        error: '--forget takes exactly one device id prefix',
+      );
+    }
+    return (prefix: rest.single, error: null);
+  }
+
+  static DeviceSummary _summaryOf(NetworkDeviceCredentials device) =>
+      DeviceSummary(deviceId: device.deviceId, name: device.name ?? '');
+
+  /// One device row, the `fa network devices` table format (shared by the
+  /// listing and the ambiguous-prefix candidates).
+  static String _deviceRow(
+    DeviceSummary device, {
+    NetworkDeviceCredentials? current,
+  }) {
+    final enrollmentName = device.friendlyName == null
+        ? ''
+        : ' (host: ${device.name})';
+    final revoked = device.revokedAt == null ? '' : ' [revoked]';
+    final mine = device.deviceId == current?.deviceId ? ' (this device)' : '';
+    return '${device.deviceId}  ${device.displayName}$enrollmentName$revoked$mine';
+  }
+
+  int _inputError(String message) {
+    _error('fa network: $message');
+    return 64;
   }
 
   Future<int> _rename(List<String> args) async {
