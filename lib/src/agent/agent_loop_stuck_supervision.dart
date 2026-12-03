@@ -14,6 +14,8 @@ import 'foreground_call_budget.dart';
 import 'agent_loop.dart';
 import 'agent_loop_foreground_budget.dart';
 
+typedef DurationDurationPair = (Duration?, Duration?);
+
 /// Internal: shared across the agent_loop facade files.
 @internal
 /// The supervised execution runner: invoke the tool executor for the call
@@ -476,7 +478,7 @@ Future<ToolExecutionResult> superviseToolExecution({
 
 /// The stuck supervisor's timer offsets for one call — both null when the
 /// stage machine is not armed (issue #1786: the budget-only path).
-(Duration?, Duration?) _stuckTimings(
+DurationDurationPair _stuckTimings(
   StuckToolConfig? stuck,
   Duration? declared,
 ) => (stuck?.stuckThreshold(declared), stuck?.heartbeatStart(declared));

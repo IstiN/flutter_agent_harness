@@ -22,6 +22,14 @@ import '../env/session_parse_executor.dart';
 import 'session_record.dart';
 import 'session_storage.dart';
 
+typedef BoolSessionChunkEntryPair = (bool, SessionChunkEntry?);
+typedef StrippedLinesRead = (List<(int, Uint8List)>, bool);
+typedef IntSessionRecordPair = (int, SessionRecord?);
+typedef SizeMtimeMs = ({int size, int mtimeMs});
+typedef Uint8ListIntIntTriple = (Uint8List, int, int);
+typedef IntUint8ListPair = (int offset, Uint8List bytes);
+typedef IntStringIntTriple = (int, String, int);
+
 /// Default records per chunk (issue #135 open question — 200 recommended).
 const int defaultChunkRecords = 200;
 
@@ -228,7 +236,7 @@ final class SessionChunkReader {
   /// entry is a known-torn line. Counter-free: the hit/miss counters
   /// belong to the scan paths, where a miss means decode+parse work
   /// actually done (a probed-but-never-reached line is not a parse).
-  (bool, SessionChunkEntry?) _parseCacheLookup(
+  BoolSessionChunkEntryPair _parseCacheLookup(
     int offset,
     int bytes,
     bool shallow,
@@ -378,10 +386,7 @@ final class SessionChunkReader {
   /// first strip straddles it whole). Returns the parseable lines (the
   /// partial first segment of a mid-file strip already dropped) plus
   /// whether the strip reached the file top.
-  Future<(List<(int, Uint8List)>, bool)> _readStripLines(
-    int limit,
-    int maxBytes,
-  ) async {
+  Future<StrippedLinesRead> _readStripLines(int limit, int maxBytes) async {
     var span = maxBytes;
     while (true) {
       final lo = limit - span > 0 ? limit - span : 0;
@@ -701,7 +706,7 @@ final class SessionChunkReader {
   /// scan moves on, never fatal in a read-only probe. The line start
   /// is always hit's own line, so the caller can tell records that
   /// begin beyond its window from boundary-crossing ones.
-  Future<(int, SessionRecord?)> _parseLineContaining(int hit, int size) async {
+  Future<IntSessionRecordPair> _parseLineContaining(int hit, int size) async {
     final nlBefore = await _lastNewlineBefore(hit);
     final lineStart = nlBefore == null ? 0 : nlBefore + 1;
     final lineEnd = await _firstNewlineFrom(hit) ?? size;
@@ -845,7 +850,7 @@ final class SessionChunkReader {
   }
 
   /// File facts for staleness guards; `null` when the file is gone.
-  Future<({int size, int mtimeMs})?> stat() async {
+  Future<SizeMtimeMs?> stat() async {
     final info = (await fs.fileInfo(path)).valueOrNull;
     if (info == null || info.kind != FileKind.file) return null;
     _noteParseCacheStamp(info.size, info.mtimeMs);
@@ -952,7 +957,7 @@ final class SessionChunkReader {
   /// Reads the window strip above [bufferStart] and prepends it to
   /// [buffer]. Returns the merged buffer, its new start, and [lo] — the
   /// window's low watermark (0 = file start reached).
-  Future<(Uint8List, int, int)> _readChunkAt({
+  Future<Uint8ListIntIntTriple> _readChunkAt({
     required int limit,
     required int window,
     required Uint8List buffer,
@@ -974,7 +979,7 @@ final class SessionChunkReader {
   SessionChunk _topChunk({
     required SessionChunk Function(bool, List<SessionChunkEntry>) chunk,
     required List<SessionChunkEntry> entries,
-    required List<(int offset, Uint8List bytes)> lines,
+    required List<IntUint8ListPair> lines,
   }) {
     final withoutHeader = [
       for (final entry in entries)
@@ -1024,10 +1029,7 @@ final class SessionChunkReader {
 
   /// Splits [bytes] into line byte-ranges. A final segment without a
   /// trailing newline (torn last write) is still a line — parsing decides.
-  static List<(int offset, Uint8List bytes)> _splitLines(
-    Uint8List bytes,
-    int baseOffset,
-  ) {
+  static List<IntUint8ListPair> _splitLines(Uint8List bytes, int baseOffset) {
     final lines = <(int, Uint8List)>[];
     var start = 0;
     for (var i = 0; i < bytes.length; i++) {
@@ -1059,7 +1061,7 @@ final class SessionChunkReader {
   /// only when the walk reaches one of its uncached lines, which keeps
   /// the caps' parse volume identical to the uncached walk.
   Future<List<SessionChunkEntry>> _collectNewest(
-    List<(int offset, Uint8List bytes)> lines, {
+    List<IntUint8ListPair> lines, {
     required int maxRecords,
     required int maxBytes,
   }) async {
@@ -1079,9 +1081,7 @@ final class SessionChunkReader {
   /// #1498): hits splice, empties mark torn, everything else is a miss
   /// for the batch planner. Counter-free — a miss costs work only when
   /// the cap walk reaches it.
-  _WindowCacheProbe _probeParseCache(
-    List<(int offset, Uint8List bytes)> lines,
-  ) {
+  _WindowCacheProbe _probeParseCache(List<IntUint8ListPair> lines) {
     final resolved = List<SessionChunkEntry?>.filled(lines.length, null);
     final torn = List<bool>.filled(lines.length, false);
     final missIdx = <int>[];
@@ -1107,7 +1107,7 @@ final class SessionChunkReader {
   /// parses when the cap walk first reaches one of its lines, so the
   /// caps stop it at the same volume as the uncached walk.
   _MissBatchPlan _planMissBatches(
-    List<(int offset, Uint8List bytes)> lines,
+    List<IntUint8ListPair> lines,
     List<int> missIdx,
   ) {
     final decoded = _decodeLines([for (final i in missIdx) lines[i]]);
@@ -1170,7 +1170,7 @@ final class SessionChunkReader {
   /// the cache, miss batches parse on first reach, and the caps break at
   /// exactly the uncached walk's volume (issue #1498).
   Future<List<SessionChunkEntry>> _walkNewestWithinCaps(
-    List<(int offset, Uint8List bytes)> lines, {
+    List<IntUint8ListPair> lines, {
     required _WindowCacheProbe probe,
     required _MissBatchPlan plan,
     required int maxRecords,
@@ -1198,7 +1198,7 @@ final class SessionChunkReader {
   /// the cache. Returns null for a line that stays torn (parse failure)
   /// or whose bytes never decoded; both are marked in [probe.torn].
   Future<SessionChunkEntry?> _materializeMiss(
-    List<(int offset, Uint8List bytes)> lines, {
+    List<IntUint8ListPair> lines, {
     required _WindowCacheProbe probe,
     required _MissBatchPlan plan,
     required int i,
@@ -1240,7 +1240,7 @@ final class SessionChunkReader {
   /// misses decode + parse, and every fresh parse result is stored back —
   /// a re-read window pays for its new lines only.
   Future<List<SessionChunkEntry>> _parseAllLines(
-    List<(int offset, Uint8List bytes)> lines, {
+    List<IntUint8ListPair> lines, {
     bool shallowGiantCustoms = false,
   }) async {
     final results = List<SessionChunkEntry?>.filled(lines.length, null);
@@ -1326,7 +1326,7 @@ final class SessionChunkReader {
   /// skips the doomed utf8 attempt instead of re-paying it — and adding
   /// misses — on every pass.
   void _storeUndecodableTorn(
-    List<(int offset, Uint8List bytes)> lines,
+    List<IntUint8ListPair> lines,
     List<int> missIdx,
     Set<int> decodedOffsets,
     bool shallow,
@@ -1347,8 +1347,8 @@ final class SessionChunkReader {
   /// the boundary walk even after the isolate transfer was avoided. The
   /// byteWeight still reports the full line so chunk byte budgets stay
   /// honest.
-  static List<(int, String, int)> _decodeLines(
-    List<(int offset, Uint8List bytes)> lines, {
+  static List<IntStringIntTriple> _decodeLines(
+    List<IntUint8ListPair> lines, {
     bool shallowGiantCustoms = false,
   }) {
     final decoded = <(int, String, int)>[];

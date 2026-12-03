@@ -10,6 +10,8 @@ library;
 
 import 'dart:async';
 
+typedef SessionIdCacheRetention = ({String? sessionId, String? cacheRetention});
+
 /// Per-call prompt-cache routing overrides, consulted by the provider
 /// stream functions built with `providerStreamFunction`.
 ///
@@ -38,7 +40,7 @@ final class StreamCacheRouting {
 
   /// The routing values active in the current zone, or `null` when no
   /// override is in effect (calls then use their built-in defaults).
-  static ({String? sessionId, String? cacheRetention})? get current {
+  static SessionIdCacheRetention? get current {
     final value = Zone.current[_zoneKey];
     return value is ({String? sessionId, String? cacheRetention})
         ? value

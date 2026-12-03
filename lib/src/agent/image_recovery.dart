@@ -28,6 +28,8 @@ library;
 
 import 'image_registry.dart';
 
+typedef IntIntIntTriple = (int, int, int);
+
 /// Floor for the adaptive image byte budget: halving past this point buys
 /// nothing (the payload is text-dominated by then) and a zero budget would
 /// disable the budget math entirely.
@@ -245,7 +247,7 @@ final class ImagePayloadRecoveryState {
   /// (nothing armed, or already taken). The loop emits this as an
   /// [ImagePayloadRecoveryEvent] so the wire kind carries real per-pass
   /// data instead of only the zeroed exhaustion event (gh-1934 review).
-  (int, int, int)? takeLoopEvent() {
+  IntIntIntTriple? takeLoopEvent() {
     final pass = _consumedPass;
     if (pass == null) return null;
     _consumedPass = null;
