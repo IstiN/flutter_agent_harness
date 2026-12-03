@@ -51,10 +51,12 @@ module.exports = {
           graceMinutes: 15,
           strikeThreshold: 2,
           evalWindowRuns: 10,
-          // Live-tick lesson (2026-12-02/03): on a low-volume repo the last
-          // N runs stretch back for days and a CLOSED PR's old leg got
-          // flagged (pr-1557 P5, closed 4 days prior). Bound the lookback.
-          maxRunAgeDays: 7,
+          // OWNER DECISION (2026-12-03): no time lookback at all — the
+          // defender guards burn happening NOW, and a returned-to-work draft
+          // PR legitimately burns for days (pr-1557 class is handled by the
+          // pack 0.1.3 lifecycle guard instead: a closed entity never flags,
+          // an alive one counts its whole leg history). maxRunAgeDays knob
+          // removed from the pack entirely.
           // OWNER DECISION (2026-12-01, polygon): effectively unbounded —
           // measure the REAL cost of full-window evidence probing. Still
           // guarded against pathology (perPage 100 bounds the run list).
