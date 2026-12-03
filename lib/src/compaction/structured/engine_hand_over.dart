@@ -28,6 +28,16 @@
 /// quiet for N turns).
 part of 'engine.dart';
 
+typedef ViewRange = ({_LedgerView view, _CkptRange range});
+typedef TransferFailedReplyResult = ({
+  String? transfer,
+  bool failed,
+  HandOverReply reply,
+  HandOverCallResult result,
+});
+typedef TransferFailed = ({String? transfer, bool failed});
+typedef HeadingMissing = ({bool heading, List<String> missing});
+
 /// The merged hand-over pass's report metrics (GOAL #2394 AC14): the mode,
 /// the bucket, the REAL round-trip count and the hide list's buckets. A
 /// provider that reports no usage leaves [cacheHitRatio] `null` — never a
@@ -93,7 +103,7 @@ final class HandOverPassMetrics {
 /// verdict `true` — an honest decline ([StructuredCompactor.exitReason]
 /// names it) — or `false` after a ladder kill. The gate is waived by
 /// `force` or by the host's soft arm ([softTriggered], AC11).
-Future<({_LedgerView view, _CkptRange range})?> _handOverRange(
+Future<ViewRange?> _handOverRange(
   StructuredCompactor c, {
   required int trigger,
   required bool force,
@@ -177,15 +187,7 @@ String? _sanitizedHandOverTransfer(
 /// when no request is open) and quotes the defective reply. One retry
 /// only: a second miss — or a retry that cannot be made — keeps the
 /// existing failure. A dropped ASK (heading present) is never retried.
-Future<
-  ({
-    String? transfer,
-    bool failed,
-    HandOverReply reply,
-    HandOverCallResult result,
-  })
->
-_handOverTransferWithRetry(
+Future<TransferFailedReplyResult> _handOverTransferWithRetry(
   StructuredCompactor c, {
   required HandOverCallResult result,
   required HandOverCall handOver,
@@ -195,13 +197,10 @@ _handOverTransferWithRetry(
   required void Function(Object error) fail,
 }) async {
   final first = _handOverReply(result.response!);
-  ({
-    String? transfer,
-    bool failed,
+  TransferFailedReplyResult settle(
     HandOverReply reply,
     HandOverCallResult result,
-  })
-  settle(HandOverReply reply, HandOverCallResult result) {
+  ) {
     final settled = _handOverTransfer(
       c,
       reply: reply,
@@ -267,7 +266,7 @@ _handOverTransferWithRetry(
 /// (a runaway transfer must not double the retry's price).
 const int handOverRetryQuoteMaxChars = 12000;
 
-({String? transfer, bool failed}) _handOverTransfer(
+TransferFailed _handOverTransfer(
   StructuredCompactor c, {
   required HandOverReply reply,
   required RequestSnapshot snapshot,
@@ -288,8 +287,7 @@ const int handOverRetryQuoteMaxChars = 12000;
   return (transfer: transfer, failed: false);
 }
 
-String _handOverAskFailure(({bool heading, List<String> missing}) asks) =>
-    !asks.heading
+String _handOverAskFailure(HeadingMissing asks) => !asks.heading
     ? 'hand-over transfer carries no `## Open User Requests` '
           'section — the sanitizer belt cannot grade it; nothing '
           'was appended'

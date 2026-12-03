@@ -22,6 +22,8 @@ import 'dart:convert';
 import 'trajectory_record.dart';
 import 'trajectory_snapshot.dart';
 
+typedef MapStringPair = (Map<String, dynamic>, String?);
+
 /// Serializes [snapshot] as an ATIF-v1.7 JSON document, or null when the
 /// ledger projects no steps (ATIF requires at least one — a rewarded trial
 /// always has steps, so an empty export means nothing worth submitting).
@@ -51,11 +53,7 @@ String? exportAtifJson(
   return const JsonEncoder.withIndent('  ').convert({
     'schema_version': 'ATIF-v1.7',
     'session_id': ?sessionId,
-    'agent': {
-      'name': agentName,
-      'version': agentVersion,
-      'model_name': ?model,
-    },
+    'agent': {'name': agentName, 'version': agentVersion, 'model_name': ?model},
     'steps': steps,
     'notes': ?notes,
     'final_metrics': _finalMetrics(steps),
@@ -189,7 +187,7 @@ Map<String, dynamic> _toolStep(TrajectoryToolRecord record) {
 /// Parses the raw JSON tool arguments into the ATIF `(arguments, raw)`
 /// pair: a decoded map, or an empty map with the raw payload preserved on
 /// `extra` when the payload is not a JSON object.
-(Map<String, dynamic>, String?) _toolArguments(String argsRaw) {
+MapStringPair _toolArguments(String argsRaw) {
   try {
     final decoded = jsonDecode(argsRaw);
     if (decoded is Map<String, dynamic>) return (decoded, null);

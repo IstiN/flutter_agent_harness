@@ -60,6 +60,27 @@ import '../../exceptions.dart' show CompactionException;
 
 part 'engine_hand_over.dart';
 
+typedef IntSetIntTriple = (int, Set<String>, int);
+typedef SetIntBoolTriple = (Set<String>, int, bool);
+typedef KilledDecided = ({bool killed, bool decided});
+typedef AnswerFailureShape = ({
+  String? answer,
+  Object? failure,
+  JudgeAttemptShape shape,
+});
+typedef BudgetSpentCancelledErrorSummarizerCalls = ({
+  bool budgetSpent,
+  bool cancelled,
+  Object? error,
+  String? text,
+  int summarizerCalls,
+});
+typedef SummarizedCountVisibleMessages = ({
+  int summarizedCount,
+  int visibleMessages,
+});
+typedef TextSummarizerCalls = ({String? text, int summarizerCalls});
+
 /// Progress surface for the structured engine.
 abstract interface class StructuredCompactorHooks {
   /// The judge/summary stream tail (busy-row echo).
@@ -532,7 +553,7 @@ final class StructuredCompactor {
   /// The visible expand-carrier groups oldest-first — the LRU eviction
   /// candidates (issue #1379 tier 2): every visible assistant carrier of
   /// a compact_expand call as its whole pair group, newest last.
-  List<(int, Set<String>, int)> _rehideCandidates(_LedgerView view) {
+  List<IntSetIntTriple> _rehideCandidates(_LedgerView view) {
     final byId = {for (final record in view.path) record.id: record};
     final candidates = <(int, Set<String>, int)>[];
     for (final record in view.path) {
@@ -573,7 +594,7 @@ final class StructuredCompactor {
 
   /// The candidate's whole pair group with its token weight and whether a
   /// result message rode along (#85 pair integrity).
-  (Set<String>, int, bool) _carrierGroupWeight(
+  SetIntBoolTriple _carrierGroupWeight(
     _LedgerView view,
     Map<String, SessionRecord> byId,
     String carrierId,
@@ -597,7 +618,7 @@ final class StructuredCompactor {
   /// freed, never touching the newest group, the protected tail, or a
   /// pinned expansion (AC3).
   Set<String> _pickRehideEvictions(
-    List<(int, Set<String>, int)> groups,
+    List<IntSetIntTriple> groups,
     int over,
     Set<String> protectedTail,
     Set<String> pinnedRecordIds,
@@ -745,7 +766,7 @@ final class StructuredCompactor {
   /// settled the run on the loop's own successful-verdict return (`true`
   /// — the counted-failure and empty-pick exits). Neither flag: keep
   /// iterating.
-  Future<({bool killed, bool decided})> _runHideAttempt(
+  Future<KilledDecided> _runHideAttempt(
     int trigger,
     _LedgerView view,
     int before,
@@ -870,8 +891,7 @@ final class StructuredCompactor {
   /// and every later call failed in ~75 ms). The attempt's measured
   /// shape — input entries, estimated tokens, elapsed — rides every
   /// failure receipt.
-  Future<({String? answer, Object? failure, JudgeAttemptShape shape})>
-  _callJudge(_LedgerView view) async {
+  Future<AnswerFailureShape> _callJudge(_LedgerView view) async {
     final ledgerText = view.ledger.render();
     final perCall = CancelTokenSource();
     // gh-2096: forward the run-wide token's cancel (a user abort, a
@@ -1406,16 +1426,9 @@ final class StructuredCompactor {
   /// no receipt may follow it); [cancelled] outranks any error receipt
   /// (issue #1085 — a cancelled run is never a mere failed pass);
   /// [error] is the failure-safety receipt error, `null` on success.
-  Future<
-    ({
-      bool budgetSpent,
-      bool cancelled,
-      Object? error,
-      String? text,
-      int summarizerCalls,
-    })
-  >
-  _runEscalationFold(_CkptRange range) async {
+  Future<BudgetSpentCancelledErrorSummarizerCalls> _runEscalationFold(
+    _CkptRange range,
+  ) async {
     final flattened = _flattenForDepthCap(range);
     final String? text;
     int summarizerCalls = 0;
@@ -1565,9 +1578,7 @@ final class StructuredCompactor {
   /// Covered MessageRecord count and the covered-and-visible message
   /// count the receipt's real `judgeCalls` decision reads (gh-2044 review
   /// thread 4).
-  ({int summarizedCount, int visibleMessages}) _escalationCounts(
-    _CkptRange range,
-  ) {
+  SummarizedCountVisibleMessages _escalationCounts(_CkptRange range) {
     var summarizedCount = 0;
     for (final id in range.coveredRecordIds) {
       final seq = range.seqs.seqOf(id);
@@ -1927,7 +1938,7 @@ final class StructuredCompactor {
   /// (issue #387), 1 for a single in-window call, N for a #729 chunked
   /// fold — so pass receipts can report actual work instead of a hardcoded
   /// `1` (gh-2044 review thread 4).
-  Future<({String? text, int summarizerCalls})> _summarizeRange(
+  Future<TextSummarizerCalls> _summarizeRange(
     _CkptRange range,
     List<CompactCheckpointRecord> flattened,
   ) async {
@@ -2059,7 +2070,7 @@ final class StructuredCompactor {
   /// folds them chunk-wise — each chunk's summary rides the next prompt via
   /// [priorFold] (`<folded-checkpoint>`), the last fold becomes the range
   /// summary. A summarizer failure mid-fold is failure-safe (`null`).
-  Future<({String? text, int summarizerCalls})> _chunkedFold(
+  Future<TextSummarizerCalls> _chunkedFold(
     List<Message> messages, {
     required String Function(
       String conversation,
