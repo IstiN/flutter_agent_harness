@@ -1703,32 +1703,49 @@ extension AgentCliSessionCommands on AgentCli {
   }) async {
     if (!config.folderModelStateApplies) return;
     // 1. The session's own name-bound leaf binding wins.
-    if (leafModel != null &&
-        (leafModel.baseUrl != null || leafModel.customProvider != null)) {
-      final spec = resolveCliProviderSpec(leafModel.provider);
-      if (spec != null) {
-        await _applyRestoredModelBinding(
-          session,
-          // gh-2602: the leaf pin of an older build can carry the generic
-          // kind too — the credential rule heals it before it binds, the
-          // same way step 2 heals the folder state (the healed provider
-          // lands in the session's model_change via _finishRestoreBinding).
-          providerKind: _restoreChainKind(
-            providerKind: spec.kind,
-            baseUrl: leafModel.baseUrl,
-            entry: leafModel.customProvider == null
-                ? null
-                : config.customProviders?.find(leafModel.customProvider!),
-          ),
-          modelId: leafModel.modelId,
-          baseUrl: leafModel.baseUrl,
-          customProviderName: leafModel.customProvider,
-        );
-        return;
-      }
-      // An unresolvable leaf provider falls through to the folder state.
-    }
+    if (await _restoreLeafPinBinding(session, leafModel: leafModel)) return;
     // 2. The folder state.
+    await _restoreFolderStateBinding(session, leafModel: leafModel);
+  }
+
+  /// Restore step 1: the session's own name-bound leaf binding. Returns
+  /// true when it bound (the caller stops); an unresolvable leaf provider
+  /// falls through to the folder state (E1 — the model is kept).
+  Future<bool> _restoreLeafPinBinding(
+    Session session, {
+    ProviderModelIdBaseUrlCustomProvider? leafModel,
+  }) async {
+    if (leafModel == null ||
+        (leafModel.baseUrl == null && leafModel.customProvider == null)) {
+      return false;
+    }
+    final spec = resolveCliProviderSpec(leafModel.provider);
+    if (spec == null) return false;
+    await _applyRestoredModelBinding(
+      session,
+      // gh-2602: the leaf pin of an older build can carry the generic
+      // kind too — the credential rule heals it before it binds, the
+      // same way step 2 heals the folder state (the healed provider
+      // lands in the session's model_change via _finishRestoreBinding).
+      providerKind: _restoreChainKind(
+        providerKind: spec.kind,
+        baseUrl: leafModel.baseUrl,
+        entry: leafModel.customProvider == null
+            ? null
+            : config.customProviders?.find(leafModel.customProvider!),
+      ),
+      modelId: leafModel.modelId,
+      baseUrl: leafModel.baseUrl,
+      customProviderName: leafModel.customProvider,
+    );
+    return true;
+  }
+
+  /// Restore step 2: the per-folder model state.
+  Future<void> _restoreFolderStateBinding(
+    Session session, {
+    required ProviderModelIdBaseUrlCustomProvider? leafModel,
+  }) async {
     final state = await loadFolderModelState(
       env,
       sessionsRoot: config.sessionRoot,
