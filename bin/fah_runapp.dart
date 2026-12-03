@@ -1046,6 +1046,14 @@ Future<void> runApp(List<String> args) async {
       // UnusableRoleChainException now and degrade above.)
       fail('invalid model roles config: ${error.message}');
     }
+    // gh-2602: a chain entry pairing a Copilot credential with a
+    // non-copilot kind is served as copilot (the resolver self-heals) —
+    // the boot names the role and the fix on stderr, and the CLI notice
+    // channel re-prints it (printRolesDropNotice) where the user looks.
+    final copilotChainWarning = rolesResolver?.copilotChainWarning;
+    if (copilotChainWarning != null) {
+      stderr.writeln(copilotChainWarning);
+    }
   }
   // Provider queue runtime (gh-1781): built right after the roles resolver
   // and BEFORE the legacy key gate — an all-keyless queue fails here with
