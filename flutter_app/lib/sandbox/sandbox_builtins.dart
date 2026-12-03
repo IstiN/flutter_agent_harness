@@ -8,7 +8,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter_agent_harness/flutter_agent_harness.dart' hide parsePatch;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    hide parsePatch;
 import 'package:http/http.dart' as http;
 import 'package:yaml/yaml.dart' as yaml;
 
@@ -432,7 +433,10 @@ final class SandboxBuiltins {
           ? ParsedWebShellGet.wget(args, cwd: cwd)
           : ParsedWebShellGet.curl(args, cwd: cwd);
     } on WebShellGetException catch (error) {
-      return SandboxBuiltins.error('${error.program}: ${error.message}\n', error.exitCode);
+      return SandboxBuiltins.error(
+        '${error.program}: ${error.message}\n',
+        error.exitCode,
+      );
     }
     final result = await WebShellGetExecutor(
       relay: webShellRelay!,
@@ -1315,7 +1319,11 @@ final class SandboxBuiltins {
     if (error != null) return (null, error, 0);
     final parsed = int.tryParse(value!);
     if (parsed == null || parsed < 0) {
-      return (null, SandboxBuiltins.error("patch: invalid strip count '$value'\n", 2), 0);
+      return (
+        null,
+        SandboxBuiltins.error("patch: invalid strip count '$value'\n", 2),
+        0,
+      );
     }
     return (parsed, null, arg == '-p' || arg == '--strip' ? 1 : 0);
   }
@@ -2387,10 +2395,16 @@ final class SandboxBuiltins {
     for (final arg in files) {
       final read = await reader(arg);
       if (read == null) {
-        return SandboxBuiltins.error('$name: $arg: No such file or directory\n', 1);
+        return SandboxBuiltins.error(
+          '$name: $arg: No such file or directory\n',
+          1,
+        );
       }
       if (!toStdout && !arg.endsWith(suffix)) {
-        return SandboxBuiltins.error('$name: $arg: unknown suffix -- ignored\n', 1);
+        return SandboxBuiltins.error(
+          '$name: $arg: unknown suffix -- ignored\n',
+          1,
+        );
       }
       final error = await decompressEmit(
         name,

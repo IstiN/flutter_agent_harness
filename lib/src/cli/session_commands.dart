@@ -3,6 +3,7 @@
 /// `agent_cli.dart`, so the extension reaches the class's public/@internal
 /// surface with no other change.
 library;
+
 import 'dart:async';
 import 'package:meta/meta.dart';
 import 'key_status.dart';
@@ -10,11 +11,9 @@ import '../agent/agent_loop.dart';
 import '../session/windowed_session_storage.dart' show WindowedSessionStorage;
 import '../agent/tool_pairing.dart';
 import '../compaction/newest_user_turn.dart'
-    show
-        isBoundarySummary,leadingBoundaryCluster,newestBoundarySummaries;
+    show isBoundarySummary, leadingBoundaryCluster, newestBoundarySummaries;
 import '../compaction/overhead_calibration.dart';
-import '../compaction/record_tag.dart'
-    show TranscriptSeqMap;
+import '../compaction/record_tag.dart' show TranscriptSeqMap;
 import '../compaction/token_estimation.dart';
 import '../env/execution_env.dart';
 import '../exceptions.dart';
@@ -34,7 +33,7 @@ import '../session/session_storage.dart';
 import '../session/session_tree.dart';
 import 'session_tree.dart';
 import '../session/session_chunk_reader.dart'
-    show heavyScanGuardLines,sessionSizeIfHeavy;
+    show heavyScanGuardLines, sessionSizeIfHeavy;
 import '../messaging/file_messaging_repository.dart';
 import '../types.dart';
 import 'prompt_templates.dart';
@@ -42,7 +41,6 @@ import 'tui_replay.dart';
 import 'tui_theme.dart';
 
 import 'agent_cli.dart';
-
 
 /// The CLI wiring fields a restore mutates, captured before the first
 /// mutation: a FAILED roles re-pin rolls them all back so the status bar,
@@ -312,10 +310,7 @@ extension AgentCliSessionCommands on AgentCli {
     // created in the Fa app or in another `fa` run are visible here. The
     // current folder's sessions lead the list (issue #83). Children render
     // nested under their parent (issue #198).
-    final sessions = sortSessionsCurrentFolderFirst(
-      await repo.list(),
-      env.cwd,
-    );
+    final sessions = sortSessionsCurrentFolderFirst(await repo.list(), env.cwd);
     if (sessions.isEmpty) {
       io.writeln('no sessions');
       return;
@@ -454,7 +449,7 @@ extension AgentCliSessionCommands on AgentCli {
       // in the transcript like it did when the switch was awaited inline.
       if (!exited && !isBusy) writeIdlePrompt();
       for (final line in buffered) {
-        if (line.isNotEmpty) unawaited(dispatchInput(line, line, const []));
+        if (line.isNotEmpty) unawaited(dispatchInput(line));
       }
     });
   }

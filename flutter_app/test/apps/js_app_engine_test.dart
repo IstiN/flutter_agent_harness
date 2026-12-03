@@ -54,7 +54,7 @@ final class _FakeCalendarApi implements CalendarApi {
     required DateTime start,
     required DateTime end,
   }) async => [
-    (
+    CalendarEvent(
       id: 'ev-standup',
       title: 'Standup',
       start: DateTime(2026, 7, 25, 10),
@@ -65,7 +65,7 @@ final class _FakeCalendarApi implements CalendarApi {
       notes: null,
       url: null,
       alarms: const [10],
-      recurrence: (
+      recurrence: CalendarRecurrence(
         frequency: 'weekly',
         interval: 1,
         daysOfWeek: const ['MO', 'WE', 'FR'],
@@ -257,7 +257,7 @@ final class _FakeHomeApi implements HomeApi {
     String? homeId,
     String? roomId,
   }) async => const [
-    (
+    HomeAccessory(
       id: 'a-light',
       name: 'Ceiling Light',
       room: 'Living Room',
@@ -278,7 +278,7 @@ final class _FakeHomeApi implements HomeApi {
         ),
       ],
     ),
-    (
+    HomeAccessory(
       id: 'a-thermo',
       name: 'Thermostat',
       room: 'Hallway',

@@ -186,11 +186,10 @@ Future<JsrPackageResolution> _resolveJsrRoot(
     return JsrPackageMissing(
       detail: '$configPath: invalid rootUri "$rootUriRaw" ($error)',
     );
-  } on UnsupportedError {
-    return JsrPackageMissing(
-      detail: '$configPath: rootUri "$rootUriRaw" is not a file URI',
-    );
-  } on ArgumentError {
+  } on Object catch (error) {
+    // UnsupportedError (toFilePath of a non-file URI) and ArgumentError
+    // (malformed rootUri) mean the same thing: the entry cannot resolve.
+    if (error is! UnsupportedError && error is! ArgumentError) rethrow;
     return JsrPackageMissing(
       detail: '$configPath: rootUri "$rootUriRaw" is not a file URI',
     );
@@ -278,11 +277,15 @@ String? _quoteJsr(
   if (!windowsQuoting) {
     const safePattern = r'^[a-zA-Z0-9_@%+=:,./-]+$';
     if (!always && RegExp(safePattern).hasMatch(arg)) return arg;
-    final escaped = arg
-        .replaceAll(r'\', r'\\')
-        .replaceAll('"', r'\"')
-        .replaceAll(r'$', r'\$')
-        .replaceAll('`', r'\`');
+    final escaped =
+        arg // crap:ignore: replaceAll patterns are literal by design — the escaped $/backslash shell quoting is intended, not a RegExp mistake
+            .replaceAll(r'\', r'\\')
+            .replaceAll(
+              '"',
+              r'\"',
+            ) // crap:ignore: same literal-pattern escaping chain
+            .replaceAll(r'$', r'\$')
+            .replaceAll('`', r'\`');
     return '"$escaped"';
   }
   // cmd: `%` is uncarryable everywhere (see the doc comment), and the

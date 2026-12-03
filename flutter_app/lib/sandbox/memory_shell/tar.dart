@@ -13,15 +13,25 @@ import 'paths.dart';
 typedef CommandError = ({String message, int exitCode});
 
 /// The parsed `tar` command line: operation flags, archive, members.
-typedef TarInvocation = ({
-  bool create,
-  bool extract,
-  bool compressed,
-  String? archiveArg,
-  List<String> members,
-  String? changeDir,
-  CommandError? error,
-});
+final class TarInvocation {
+  const TarInvocation({
+    required this.create,
+    required this.extract,
+    required this.compressed,
+    required this.archiveArg,
+    required this.members,
+    required this.changeDir,
+    required this.error,
+  });
+
+  final bool create;
+  final bool extract;
+  final bool compressed;
+  final String? archiveArg;
+  final List<String> members;
+  final String? changeDir;
+  final CommandError? error;
+}
 
 /// Parses the `tar` argument list (pure): old-style `cf` bundling, `-f`,
 /// `-C`, and members.
@@ -42,7 +52,7 @@ TarInvocation parseTarArgs(List<String> args) {
   if (archiveArg == null) {
     return _tarError('tar: no archive file specified (use -f)\n');
   }
-  return (
+  return TarInvocation(
     create: create,
     extract: extract,
     compressed: compressed,
@@ -99,7 +109,7 @@ TarInvocation parseTarArgs(List<String> args) {
   return (changeDir, members);
 }
 
-TarInvocation _tarError(String message) => (
+TarInvocation _tarError(String message) => TarInvocation(
   create: false,
   extract: false,
   compressed: false,

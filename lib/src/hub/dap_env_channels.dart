@@ -27,6 +27,11 @@ import 'dap_membership.dart';
 final class DapEnvChannelsResult {
   const DapEnvChannelsResult(this.memberships, this.warnings);
 
+  /// The env carried nothing parseable: no memberships, no warnings.
+  const DapEnvChannelsResult.empty()
+    : memberships = const [],
+      warnings = const [];
+
   /// Valid entries, in env order, marked [DapChannelScope.global] — the
   /// env path behaves exactly like a global membership with no `$HOME`.
   final List<DapChannelMembership> memberships;
@@ -48,7 +53,7 @@ DapEnvChannelsResult parseDapEnvChannels(
 }) {
   final now = joinedAt ?? DateTime.now().toUtc();
   if (raw == null || raw.trim().isEmpty) {
-    return const DapEnvChannelsResult([], []);
+    return const DapEnvChannelsResult.empty();
   }
   final Object? decoded;
   try {

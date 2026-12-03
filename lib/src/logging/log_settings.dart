@@ -45,8 +45,8 @@ final class LoggingConfig {
   /// a format like `it's {msg}` survives the save intact.
   String toYaml() {
     final buffer = StringBuffer()
-      ..write(console == null ? '' : '  console: ${console!.name}\n')
-      ..write(file == null ? '' : '  file: ${file!.name}\n')
+      ..write(console == null ? '' : '  console: ${console!.value}\n')
+      ..write(file == null ? '' : '  file: ${file!.value}\n')
       ..write(
         format == null ? '' : "  format: '${format!.replaceAll("'", "''")}'\n",
       )

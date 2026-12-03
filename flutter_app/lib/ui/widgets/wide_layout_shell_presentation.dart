@@ -172,11 +172,10 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
       right: false,
       bottom: false,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          MessengerBottomNavigation.horizontalMargin,
-          0,
-          MessengerBottomNavigation.horizontalMargin,
-          bottomInset,
+        padding: EdgeInsets.only(
+          left: MessengerBottomNavigation.horizontalMargin,
+          right: MessengerBottomNavigation.horizontalMargin,
+          bottom: bottomInset,
         ),
         child: ListenableBuilder(
           listenable: chatController,

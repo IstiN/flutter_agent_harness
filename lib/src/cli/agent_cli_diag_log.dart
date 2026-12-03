@@ -114,7 +114,7 @@ extension AgentCliDiagLog on AgentCli {
     final settings = config.logging;
     final safe = config.redactionPipeline?.redact(message) ?? message;
     final line = settings.format == null
-        ? '${DateTime.now().toIso8601String()} ${level.name} $safe\n'
+        ? '${DateTime.now().toIso8601String()} ${level.value} $safe\n'
         : '${settings.format!.render(
             LogEvent(time: DateTime.now(), elapsed: DateTime.now().difference(loggingBoot), sid: logSid, level: level, category: category, message: safe),
             timeFormat: settings.timeFormat,

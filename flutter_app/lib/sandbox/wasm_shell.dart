@@ -35,7 +35,6 @@ import 'wasm_shell_stages.dart';
 import 'wasm_shell_tier4.dart';
 export 'wasm_shell_stages.dart' show StageResult;
 
-
 /// Normalized builtin handler of `_builtinRoutes` (#1713 route table).
 typedef _BuiltinRoute =
     Future<Result<StageResult, ExecutionError>> Function(
@@ -787,15 +786,16 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     allowFdDuplication: true,
   );
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   final ShellOutputCapture capture = ShellOutputCapture();
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   String? lastStdout;
-/// Internal: shared across the wasm_shell facade files.
+
+  /// Internal: shared across the wasm_shell facade files.
   String? lastStderr;
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   Future<Result<ShellExecResult, ExecutionError>> runPipeline(
     Pipeline pipeline,
     ShellExecOptions? options, [
@@ -921,10 +921,10 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
     return sanitized;
   }
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   int? lastStageExitCode;
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   Future<Result<StageResult, ExecutionError>> runStage({
     required String command,
     required List<String> args,
@@ -1114,7 +1114,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
   static const Duration _drainQuiet = Duration(milliseconds: 40);
   static const Duration _drainBudget = Duration(seconds: 2);
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   Future<void> drainStageStdio(StageIo io) async {
     if (io.stdoutDone && io.stderrDone) return;
     final sw = Stopwatch()..start();

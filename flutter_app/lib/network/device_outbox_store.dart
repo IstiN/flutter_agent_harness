@@ -51,9 +51,10 @@ OutboxEntry? tryDecodeOutboxEntry(String line) {
       queuedAt: queuedAt,
       attempts: attempts is int ? attempts : 0,
     );
-  } on FormatException {
-    return null;
-  } on TypeError {
+  } on Object catch (error) {
+    if (error is! FormatException && error is! TypeError) rethrow;
+    // Not decodable JSON, or a shape drift (TypeError) — both mean
+    // "no usable entry"; callers fall back to the persisted envelope.
     return null;
   }
 }
