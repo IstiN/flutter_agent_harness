@@ -4415,7 +4415,24 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          gh run view "$RUN_ID" --repo "$REPO" --json jobs > watchdog-jobs.json
+          # gh-2606 (v1.0.825 run 47160488050): this fetch answered a
+          # transient `HTTP 502: Server Error` ONCE and `bash -e` killed
+          # the step — the watchdog reddened the release gate with zero
+          # genuine reds (55 success / 13 skipped) and took the only
+          # self-heal down with it. Same 3-attempt/10s pattern as the
+          # step-timings leg (gh-1086): transient API errors retry, a
+          # persistent outage still reds the step loudly.
+          for attempt in 1 2 3; do
+            if gh run view "$RUN_ID" --repo "$REPO" --json jobs > watchdog-jobs.json; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "::error::gh run view jobs fetch failed after 3 attempts — GitHub API is erroring (502-class)"
+              exit 1
+            fi
+            echo "::warning::watchdog jobs fetch failed (attempt $attempt/3) — retrying in 10s"
+            sleep 10
+          done
           bash scripts/watchdog_trip_check.sh watchdog-jobs.json
 
       # ── PR arm: empty-commit push (unchanged remedy) ──────────────────
