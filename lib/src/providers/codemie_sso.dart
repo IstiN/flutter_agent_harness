@@ -288,6 +288,28 @@ Iterable<String> _filterAppNames(List value) sync* {
   }
 }
 
+/// The CodeMie `/llm_models` answer carried no credential-shaped status:
+/// a CodeMie [CodeMieModelsAuthException] is a 401/403 (the credential
+/// expired or was revoked), a [CodeMieModelsHttpException] any other
+/// non-2xx. Both extend [ConfigException], so the existing CLI/app catch
+/// sites keep working unchanged while the gh-2597 dialect names the
+/// branch from the status instead of re-parsing the message.
+class CodeMieModelsAuthException extends ConfigException {
+  /// Creates the auth failure for [statusCode] (401 or 403).
+  const CodeMieModelsAuthException(super.message, {required this.statusCode});
+
+  /// The HTTP status that produced the failure (401 or 403).
+  final int statusCode;
+}
+
+class CodeMieModelsHttpException extends ConfigException {
+  /// Creates the HTTP failure for [statusCode] (any non-2xx but 401/403).
+  const CodeMieModelsHttpException(super.message, {required this.statusCode});
+
+  /// The HTTP status that produced the failure.
+  final int statusCode;
+}
+
 /// Fetches the user's accessible projects from `<apiBase>/v1/user` — the
 /// `applications` + `applications_admin` arrays merged and deduplicated.
 /// Authentication uses the full cookie string as a `Cookie:` header.
@@ -365,14 +387,16 @@ Future<List<String>> fetchCodeMieModels(
         )
         .timeout(const Duration(seconds: 30));
     if (response.statusCode == 401 || response.statusCode == 403) {
-      throw ConfigException(
+      throw CodeMieModelsAuthException(
         'CodeMie authentication failed — invalid or expired credentials '
         '(re-run /provider codemie sso)',
+        statusCode: response.statusCode,
       );
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ConfigException(
+      throw CodeMieModelsHttpException(
         'CodeMie models request failed (${response.statusCode})',
+        statusCode: response.statusCode,
       );
     }
     final decoded = jsonDecode(response.body);
@@ -418,14 +442,16 @@ Future<List<String>> fetchCodeMieModelsWithJwt(
         )
         .timeout(const Duration(seconds: 30));
     if (response.statusCode == 401 || response.statusCode == 403) {
-      throw ConfigException(
+      throw CodeMieModelsAuthException(
         'CodeMie authentication failed — invalid or expired JWT token '
         '(re-run /provider codemie jwt)',
+        statusCode: response.statusCode,
       );
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw ConfigException(
+      throw CodeMieModelsHttpException(
         'CodeMie models request failed (${response.statusCode})',
+        statusCode: response.statusCode,
       );
     }
     final decoded = jsonDecode(response.body);
