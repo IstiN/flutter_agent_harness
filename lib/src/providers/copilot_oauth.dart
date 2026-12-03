@@ -104,11 +104,15 @@ final class CopilotApiToken {
     required this.token,
     required this.expiresAt,
     required this.refreshIn,
+    this.endpointsApi,
   });
 
   /// Builds a token from the exchange payload
   /// `{token, expires_at (unix seconds), refresh_in (seconds)}`.
-  factory CopilotApiToken.fromJson(Map<String, dynamic> json) {
+  factory CopilotApiToken.fromJson(
+    Map<String, dynamic> json, {
+    String? endpointsApi,
+  }) {
     return CopilotApiToken(
       token: json['token'] as String,
       expiresAt: DateTime.fromMillisecondsSinceEpoch(
@@ -116,6 +120,7 @@ final class CopilotApiToken {
         isUtc: true,
       ),
       refreshIn: (json['refresh_in'] as num?)?.toInt() ?? 0,
+      endpointsApi: endpointsApi,
     );
   }
 
@@ -127,6 +132,12 @@ final class CopilotApiToken {
 
   /// The endpoint's refresh hint in seconds.
   final int refreshIn;
+
+  /// The account API host the exchange named for this credential
+  /// (gh-2600, `endpoints.api`), validated to `*.githubcopilot.com`.
+  /// Null when the field is absent/malformed — the caller falls back to
+  /// the saved entry baseUrl (today's behavior, AC3).
+  final String? endpointsApi;
 }
 
 /// The Copilot API base URL carried INSIDE the token, if any
@@ -145,6 +156,89 @@ String? copilotApiBaseUrlFromToken(String token) {
       : proxyHost;
   return 'https://$apiHost';
 }
+
+/// The request-target decision for one Copilot entry (gh-2600): the
+/// token exchange's `endpoints.api` is the source of truth for the host
+/// GitHub serves the account from. A Copilot-tier entry pointing at a
+/// DIFFERENT `*.githubcopilot.com` host is auto-routed to the account
+/// host (with a correction [CopilotHostRoute.note]); an entry pointing
+/// at a custom proxy (non-`githubcopilot.com` host) is never rerouted —
+/// the mismatch is pinned in [CopilotHostRoute.accountHost] so the
+/// post-exchange 401/403 can name both hosts and the fix instead of
+/// blaming the key. A null [endpointsApi] keeps today's behavior
+/// (the saved entry baseUrl, AC3).
+final class CopilotHostRoute {
+  const CopilotHostRoute({
+    required this.targetBaseUrl,
+    this.note,
+    this.accountHost,
+  });
+
+  /// Where the request goes.
+  final String targetBaseUrl;
+
+  /// The correction note when auto-routing redirected a Copilot-tier
+  /// entry; null otherwise.
+  final String? note;
+
+  /// The account host from the exchange when the entry points elsewhere
+  /// and routing is impossible (custom proxy entry); null when the
+  /// target agrees with the account host.
+  final String? accountHost;
+}
+
+/// Resolves the request target for [entryBaseUrl] against the exchange's
+/// (validated) [endpointsApi] — see [CopilotHostRoute].
+CopilotHostRoute routeCopilotHost({
+  required String? endpointsApi,
+  required String entryBaseUrl,
+}) {
+  if (endpointsApi == null) {
+    return CopilotHostRoute(targetBaseUrl: entryBaseUrl);
+  }
+  final entryHost = Uri.tryParse(entryBaseUrl)?.host.toLowerCase() ?? '';
+  final accountHost = Uri.tryParse(endpointsApi)?.host.toLowerCase() ?? '';
+  if (entryHost == accountHost) {
+    return CopilotHostRoute(targetBaseUrl: entryBaseUrl);
+  }
+  if (!entryHost.endsWith('githubcopilot.com')) {
+    // A custom proxy baseUrl is the user's explicit target: keep it, and
+    // let a post-exchange 401/403 name the mismatch with the fix.
+    return CopilotHostRoute(
+      targetBaseUrl: entryBaseUrl,
+      accountHost: endpointsApi,
+    );
+  }
+  return CopilotHostRoute(
+    targetBaseUrl: endpointsApi,
+    note:
+        'Copilot: this account is served by $endpointsApi — the entry '
+        'pointed at $entryBaseUrl; requests route there. The entry itself '
+        'is unchanged — /provider copilot re-picks the account type.',
+  );
+}
+
+/// The plan name behind a validated Copilot API host (the fix wording in
+/// the mismatch guidance): business/enterprise tiers, anything else
+/// reads as the individual tier.
+String copilotAccountTypeForHost(String baseUrl) {
+  final host = Uri.tryParse(baseUrl)?.host.toLowerCase() ?? '';
+  if (host.startsWith('api.business.')) return 'business';
+  if (host.startsWith('api.enterprise.')) return 'enterprise';
+  return 'individual';
+}
+
+/// The stable marker of the gh-2600 named host-mismatch terminal: the
+/// token exchange SUCCEEDED (the key is valid) but the API rejected the
+/// entry's host. The CLI's key-provenance suffix («verify it is valid»)
+/// must stay off this message (I2: a successful exchange never yields a
+/// «verify your key» hint) — see KeyStatusRenderer.errorLine.
+const copilotHostMismatchMarker = 'Copilot account host mismatch';
+
+/// Whether [message] is the gh-2600 named host-mismatch terminal (see
+/// [copilotHostMismatchMarker]).
+bool isCopilotHostMismatchMessage(String message) =>
+    message.contains(copilotHostMismatchMarker);
 
 /// Whether [token] is a GitHub fine-grained PAT (v2, `github_pat_…`).
 /// PAT mode (gh-1606): fa uses the PAT DIRECTLY as the Copilot API Bearer
@@ -307,8 +401,43 @@ Future<CopilotApiToken> fetchCopilotApiToken({
       'Copilot token exchange returned an unexpected payload.',
     );
   }
-  return CopilotApiToken.fromJson(decoded);
+  return CopilotApiToken.fromJson(
+    decoded,
+    endpointsApi: copilotEndpointsApiFromPayload(decoded),
+  );
 }
+
+/// The validated account API host from an exchange payload's
+/// `endpoints.api` (gh-2600): the host GitHub says serves this account.
+/// A non-null result is always an https `*.githubcopilot.com` URL without
+/// a trailing slash — the only shape the caller may route a credential
+/// to. Null when the field is absent/malformed (fallback: the saved
+/// entry baseUrl, AC3) — and null WITH a warning through
+/// [copilotProviderCardNotice] when the field names a non-Copilot host
+/// (AC7: never route a credential to an unknown host).
+String? copilotEndpointsApiFromPayload(Map<String, dynamic> payload) {
+  final endpoints = payload['endpoints'];
+  if (endpoints is! Map<String, dynamic>) return null;
+  final api = endpoints['api'];
+  if (api is! String) return null;
+  final trimmed = api.trim();
+  if (trimmed.isEmpty) return null;
+  final uri = Uri.tryParse(trimmed);
+  final host = uri?.host.toLowerCase() ?? '';
+  if (uri == null || uri.scheme != 'https' || host.isEmpty) return null;
+  if (!host.endsWith('githubcopilot.com')) {
+    copilotProviderCardNotice?.call(
+      'Copilot token exchange: endpoints.api names a non-Copilot host '
+      '($host) — treated as absent; the entry baseUrl stays in charge '
+      '(only *.githubcopilot.com hosts are routable).',
+    );
+    return null;
+  }
+  final path = uri.path.replaceAll(_trailingSlashes, '');
+  return 'https://$host$path';
+}
+
+final _trailingSlashes = RegExp(r'/+$');
 
 /// The GitHub login behind a token (`GET https://api.github.com/user`,
 /// goal: the account name is the default Copilot entry name
@@ -448,6 +577,28 @@ final class CopilotTokenManager {
     _cached = null;
     _lastExchangeAt = null;
   }
+
+  /// The validated account API host (`endpoints.api`, gh-2600) the
+  /// CURRENT cached token carries — the same exchange the last [get]
+  /// served. Null in PAT mode (no exchange exists), before the first
+  /// exchange, and when the field is absent/unroutable (the saved entry
+  /// baseUrl stays in charge). No host here outlives its token: an
+  /// [invalidate] drops it with the cache (E2).
+  String? get currentEndpointsApi => _cached?.endpointsApi;
+
+  /// Whether the gh-2600 routing-correction note may print for the
+  /// current cached token: exactly once per token lifetime — a fresh
+  /// exchange re-arms it (a plan migration caught at the next refresh
+  /// notes again, E1), a cached token never repeats the note per request.
+  bool shouldNoteRouting() {
+    final token = _cached;
+    if (token == null) return false;
+    if (identical(token, _lastRoutingNotedToken)) return false;
+    _lastRoutingNotedToken = token;
+    return true;
+  }
+
+  CopilotApiToken? _lastRoutingNotedToken;
 
   /// The credential half of the transient ladder's connection recovery
   /// (gh-2470 review): invalidates EVERY registered manager's cached

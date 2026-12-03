@@ -21,8 +21,16 @@ import 'package:test/test.dart';
 
 final _baseNow = DateTime.utc(2026, 1, 1);
 
-String exchangeJson({required String token, required int expiresAt}) =>
-    jsonEncode({'token': token, 'expires_at': expiresAt, 'refresh_in': 1500});
+String exchangeJson({
+  required String token,
+  required int expiresAt,
+  String? endpointsApi,
+}) => jsonEncode({
+  'token': token,
+  'expires_at': expiresAt,
+  'refresh_in': 1500,
+  if (endpointsApi != null) 'endpoints': {'api': endpointsApi},
+});
 
 final copilotModel = Model(
   id: 'gpt-4.1',
@@ -179,6 +187,7 @@ final class FakeCopilotBackend {
     this.chatHandler,
     this.exchangeStatus = 200,
     this.exchangeBody = '{"message": "bad credentials"}',
+    this.endpointsApi,
   });
 
   /// Unix seconds for the exchanged token; defaults to now + 30 min.
@@ -194,6 +203,10 @@ final class FakeCopilotBackend {
   /// Custom token strings per exchange call (default `cop-<n>`) — the
   /// proxy-ep derivation tests embed the tenant host here.
   String Function(int exchangeCalls)? tokenFactory;
+
+  /// The exchange payload's `endpoints.api` (gh-2600) — the account API
+  /// host GitHub names for this credential; null keeps the field absent.
+  String? endpointsApi;
 
   /// Returns the response for a chat-completions POST.
   Future<http.StreamedResponse> Function(http.BaseRequest request)? chatHandler;
@@ -221,6 +234,7 @@ final class FakeCopilotBackend {
               token: tokenFactory?.call(exchangeCalls) ?? 'cop-$exchangeCalls',
               expiresAt:
                   expiresAt ?? _baseNow.millisecondsSinceEpoch ~/ 1000 + 1800,
+              endpointsApi: endpointsApi,
             ),
           ),
         ),
@@ -1665,6 +1679,398 @@ void main() {
         modelsRequest!.url,
         Uri.parse('https://api.tenant-y.githubcopilot.com/models'),
         reason: 'the configured enterprise tier host is only the fallback',
+      );
+    });
+  });
+
+  group('endpoints.api host routing (gh-2600)', () {
+    const businessHost = 'https://api.business.githubcopilot.com';
+    const enterpriseHost = 'https://api.enterprise.githubcopilot.com';
+
+    Model entryAt(String baseUrl) => Model(
+      id: 'gpt-4.1',
+      api: 'openai-completions',
+      provider: 'copilot',
+      baseUrl: baseUrl,
+      input: const ['text'],
+      contextWindow: 1000000,
+      maxTokens: 32768,
+    );
+
+    Map<String, dynamic> payload({Object? api}) => {
+      'token': 'cop-1',
+      'expires_at': 1900000000,
+      'refresh_in': 1500,
+      if (api != null) 'endpoints': {'api': api},
+    };
+
+    group('copilotEndpointsApiFromPayload', () {
+      test('a valid Copilot host parses to the normalized URL', () {
+        expect(
+          copilotEndpointsApiFromPayload(payload(api: '$businessHost/')),
+          businessHost,
+        );
+        expect(
+          copilotEndpointsApiFromPayload(payload(api: enterpriseHost)),
+          enterpriseHost,
+        );
+      });
+
+      test('an absent field parses to null (fallback: saved baseUrl)', () {
+        expect(copilotEndpointsApiFromPayload(payload()), isNull);
+        expect(
+          copilotEndpointsApiFromPayload(payload(api: null)),
+          isNull,
+          reason: 'AC3: no endpoints.api → today’s behavior',
+        );
+      });
+
+      test('a malformed field parses to null', () {
+        expect(
+          copilotEndpointsApiFromPayload(payload(api: 42)),
+          isNull,
+          reason: 'api must be a String',
+        );
+        expect(
+          copilotEndpointsApiFromPayload(payload(api: 'not a url')),
+          isNull,
+        );
+        expect(
+          copilotEndpointsApiFromPayload(payload(api: 'api.business')),
+          isNull,
+          reason: 'no scheme/host',
+        );
+        expect(copilotEndpointsApiFromPayload({'endpoints': 'nope'}), isNull);
+      });
+
+      test('a non-Copilot host is treated as absent AND warns (AC7)', () {
+        final warnings = <String>[];
+        copilotProviderCardNotice = warnings.add;
+        addTearDown(() => copilotProviderCardNotice = null);
+
+        expect(
+          copilotEndpointsApiFromPayload(
+            payload(api: 'https://evil.example.com/api'),
+          ),
+          isNull,
+          reason: 'never route a credential to an unknown host',
+        );
+        expect(warnings, hasLength(1));
+        expect(warnings.single, contains('evil.example.com'));
+        expect(warnings.single, contains('githubcopilot.com'));
+      });
+
+      test(
+        'fetchCopilotApiToken carries the parsed host on the token',
+        () async {
+          final client = http_testing.MockClient(
+            (_) async => http.Response(
+              exchangeJson(
+                token: 'cop-1',
+                expiresAt: 1900000000,
+                endpointsApi: businessHost,
+              ),
+              200,
+            ),
+          );
+
+          final token = await fetchCopilotApiToken(
+            githubToken: 'gh-endpoints',
+            client: client,
+          );
+          expect(token.endpointsApi, businessHost);
+        },
+      );
+    });
+
+    group('routeCopilotHost', () {
+      test('business account + enterprise entry routes with a note (AC1)', () {
+        final route = routeCopilotHost(
+          endpointsApi: businessHost,
+          entryBaseUrl: enterpriseHost,
+        );
+        expect(route.targetBaseUrl, businessHost);
+        expect(route.accountHost, isNull, reason: 'routing is possible');
+        expect(route.note, isNotNull);
+        expect(route.note, contains(businessHost));
+        expect(route.note, contains(enterpriseHost));
+      });
+
+      test('enterprise account + business entry routes too (AC2)', () {
+        final route = routeCopilotHost(
+          endpointsApi: enterpriseHost,
+          entryBaseUrl: businessHost,
+        );
+        expect(route.targetBaseUrl, enterpriseHost);
+        expect(route.note, isNotNull);
+      });
+
+      test('equal hosts proceed without a note', () {
+        final route = routeCopilotHost(
+          endpointsApi: businessHost,
+          entryBaseUrl: businessHost,
+        );
+        expect(route.targetBaseUrl, businessHost);
+        expect(route.note, isNull);
+      });
+
+      test('absent endpoints.api keeps the entry baseUrl (AC3)', () {
+        final route = routeCopilotHost(
+          endpointsApi: null,
+          entryBaseUrl: enterpriseHost,
+        );
+        expect(route.targetBaseUrl, enterpriseHost);
+        expect(route.note, isNull);
+        expect(route.accountHost, isNull);
+      });
+
+      test('a custom proxy entry is pinned, mismatch reported instead', () {
+        const proxy = 'https://copilot-proxy.corp.example/v1';
+        final route = routeCopilotHost(
+          endpointsApi: businessHost,
+          entryBaseUrl: proxy,
+        );
+        expect(route.targetBaseUrl, proxy, reason: 'never reroute a proxy');
+        expect(route.note, isNull);
+        expect(route.accountHost, businessHost);
+      });
+
+      test('trailing-slash entry host counts as equal', () {
+        final route = routeCopilotHost(
+          endpointsApi: businessHost,
+          entryBaseUrl: '$businessHost/',
+        );
+        expect(route.note, isNull);
+        expect(route.accountHost, isNull);
+      });
+
+      test('the note and the mismatch never carry token material (E7)', () {
+        final route = routeCopilotHost(
+          endpointsApi: businessHost,
+          entryBaseUrl: enterpriseHost,
+        );
+        final text = '${route.note ?? ''} ${route.accountHost ?? ''}';
+        expect(text.contains('cop-'), isFalse);
+        expect(text.contains('ghu_'), isFalse);
+      });
+
+      test('copilotAccountTypeForHost names the plan', () {
+        expect(copilotAccountTypeForHost(businessHost), 'business');
+        expect(copilotAccountTypeForHost(enterpriseHost), 'enterprise');
+        expect(
+          copilotAccountTypeForHost('https://api.githubcopilot.com'),
+          'individual',
+        );
+      });
+
+      test('/models follows the endpoints.api host too (E5)', () async {
+        http.BaseRequest? modelsRequest;
+        final client = http_testing.MockClient((request) async {
+          if (request.url.host == 'api.github.com') {
+            return http.Response(
+              exchangeJson(
+                token: 'cop-models',
+                expiresAt: 1900000000,
+                endpointsApi: businessHost,
+              ),
+              200,
+            );
+          }
+          modelsRequest = request;
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 'gpt-4.1',
+                  'model_picker_enabled': true,
+                  'capabilities': {
+                    'limits': {
+                      'max_context_window_tokens': 1000000,
+                      'max_output_tokens': 32768,
+                    },
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        });
+
+        final (ids, _, _, _) = await fetchModelsForEndpoint(
+          enterpriseHost,
+          apiKey: 'ghu-models',
+          provider: 'copilot',
+          client: client,
+        );
+
+        expect(ids, ['gpt-4.1']);
+        expect(
+          modelsRequest!.url,
+          Uri.parse('$businessHost/models'),
+          reason: 'the exchange named the account host (gh-2600)',
+        );
+      });
+
+      test('the mismatch marker is detectable for the CLI suppression', () {
+        expect(isCopilotHostMismatchMessage('something else'), isFalse);
+        expect(
+          isCopilotHostMismatchMessage(
+            'Copilot account host mismatch (HTTP 401): the key is valid — '
+            'this account is served by $businessHost but the entry points '
+            'at https://copilot-proxy.corp.example/v1 — fix: /provider '
+            'copilot → business, or edit the entry baseUrl.',
+          ),
+          isTrue,
+        );
+      });
+    });
+
+    group('streamCopilot host routing', () {
+      test(
+        'routes a business-account token away from the enterprise entry (AC1)',
+        () async {
+          final cards = <String>[];
+          copilotProviderCardNotice = cards.add;
+          addTearDown(() => copilotProviderCardNotice = null);
+          final backend = FakeCopilotBackend(endpointsApi: businessHost)
+            ..chatHandler = (_) async => sseResponse(chatSse() + _doneChunk);
+
+          final message = await streamCopilot(
+            entryAt(enterpriseHost),
+            simpleContext(),
+            const CopilotOptions(githubToken: 'gh-route-b'),
+            backend.client(),
+          ).result;
+
+          expect(message.stopReason, StopReason.stop);
+          expect(backend.exchangeCalls, 1);
+          expect(
+            backend.chatRequests.single.url,
+            Uri.parse('$businessHost/chat/completions'),
+            reason: 'the exchange named the account host',
+          );
+          expect(
+            hdr(backend.chatRequests.single, 'authorization'),
+            'Bearer cop-1',
+          );
+          expect(cards, hasLength(1));
+          expect(cards.single, contains(businessHost));
+          expect(cards.single, contains(enterpriseHost));
+        },
+      );
+
+      test('routes the mirrored direction (AC2)', () async {
+        final backend = FakeCopilotBackend(endpointsApi: enterpriseHost)
+          ..chatHandler = (_) async => sseResponse(chatSse() + _doneChunk);
+
+        await streamCopilot(
+          entryAt(businessHost),
+          simpleContext(),
+          const CopilotOptions(githubToken: 'gh-route-e'),
+          backend.client(),
+        ).toList();
+
+        expect(
+          backend.chatRequests.single.url,
+          Uri.parse('$enterpriseHost/chat/completions'),
+        );
+      });
+
+      test('absent endpoints.api keeps the entry host (AC3)', () async {
+        final backend = FakeCopilotBackend()
+          ..chatHandler = (_) async => sseResponse(chatSse() + _doneChunk);
+
+        await streamCopilot(
+          entryAt(enterpriseHost),
+          simpleContext(),
+          const CopilotOptions(githubToken: 'gh-route-absent'),
+          backend.client(),
+        ).toList();
+
+        expect(
+          backend.chatRequests.single.url,
+          Uri.parse('$enterpriseHost/chat/completions'),
+        );
+      });
+
+      test(
+        'the correction note prints once per token, not per request',
+        () async {
+          final cards = <String>[];
+          copilotProviderCardNotice = cards.add;
+          addTearDown(() => copilotProviderCardNotice = null);
+          final backend = FakeCopilotBackend(endpointsApi: businessHost)
+            ..chatHandler = (_) async => sseResponse(chatSse() + _doneChunk);
+          final manager = CopilotTokenManager(
+            githubToken: 'gh-note-once',
+            client: backend.client(),
+          );
+
+          await streamCopilot(
+            entryAt(enterpriseHost),
+            simpleContext(),
+            CopilotOptions(githubToken: 'gh-note-once', tokenManager: manager),
+            backend.client(),
+          ).toList();
+          await streamCopilot(
+            entryAt(enterpriseHost),
+            simpleContext(),
+            CopilotOptions(githubToken: 'gh-note-once', tokenManager: manager),
+            backend.client(),
+          ).toList();
+
+          expect(backend.chatRequests, hasLength(2));
+          expect(cards, hasLength(1), reason: 'one note per token lifetime');
+        },
+      );
+
+      test('unrouteable mismatch: 401 is terminal with the named fix, '
+          'one exchange, no retry (AC4, AC5)', () async {
+        final backend = FakeCopilotBackend(endpointsApi: businessHost)
+          ..chatHandler = (_) async => emptyResponse(401);
+
+        final events = await streamCopilot(
+          entryAt('https://copilot-proxy.corp.example/v1'),
+          simpleContext(),
+          const CopilotOptions(githubToken: 'gh-mismatch-proxy'),
+          backend.client(),
+        ).toList();
+
+        expect(backend.exchangeCalls, 1, reason: 'AC5: no retry storm');
+        expect(backend.chatCalls, 1, reason: 'a refresh cannot fix a host');
+        final error = events.whereType<ErrorEvent>().single;
+        final text = error.error.errorMessage!;
+        expect(text, contains('api.business.githubcopilot.com'));
+        expect(text, contains('copilot-proxy.corp.example'));
+        expect(text, contains('/provider copilot'));
+        expect(text.contains('verify it is valid'), isFalse);
+        // E7: the message never carries credential material.
+        expect(text.contains('gh-mismatch-proxy'), isFalse);
+        expect(text.contains('cop-1'), isFalse);
+      });
+
+      test(
+        'PAT mode: entry host kept, 401 never attempts an exchange (AC6)',
+        () async {
+          final backend = FakeCopilotBackend(endpointsApi: businessHost)
+            ..chatHandler = (_) async => emptyResponse(401);
+
+          final events = await streamCopilot(
+            entryAt(enterpriseHost),
+            simpleContext(),
+            const CopilotOptions(githubToken: 'github_pat_PATMODE'),
+            backend.client(),
+          ).toList();
+
+          expect(backend.exchangeCalls, 0, reason: 'gh-1606: no exchange');
+          expect(backend.chatCalls, 1, reason: 'no refresh retry in PAT mode');
+          expect(
+            backend.chatRequests.single.url,
+            Uri.parse('$enterpriseHost/chat/completions'),
+            reason: 'no endpoints.api exists in PAT mode',
+          );
+          expect(events.whereType<ErrorEvent>(), isNotEmpty);
+        },
       );
     });
   });

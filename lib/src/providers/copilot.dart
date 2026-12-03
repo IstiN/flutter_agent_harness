@@ -124,11 +124,23 @@ Future<void> _runCopilotStream(
         return;
       }
       final statuses = <int>[];
-      // The token knows its tenant's API host (proxy-ep): enterprise
-      // tenants (incl. dedicated endpoints) must not be pinned to the
-      // plan-picker's tier host (pi getGitHubCopilotBaseUrl parity).
-      final derivedBaseUrl = copilotApiBaseUrlFromToken(token);
-      final effectiveModel = _effectiveCopilotModel(model, derivedBaseUrl);
+      // gh-2600: the exchange's `endpoints.api` is the source of truth
+      // for the account's API host — a Copilot-tier entry pointing at a
+      // different githubcopilot.com host routes there (with a correction
+      // note); without the field, today's chain applies: the token's
+      // tenant host (proxy-ep, pi parity), then the saved entry baseUrl.
+      final route = routeCopilotHost(
+        endpointsApi: manager.currentEndpointsApi,
+        entryBaseUrl: model.baseUrl,
+      );
+      final routedNote = route.note;
+      if (routedNote != null && manager.shouldNoteRouting()) {
+        copilotProviderCardNotice?.call(routedNote);
+      }
+      final targetBaseUrl = manager.currentEndpointsApi != null
+          ? route.targetBaseUrl
+          : copilotApiBaseUrlFromToken(token) ?? model.baseUrl;
+      final effectiveModel = _effectiveCopilotModel(model, targetBaseUrl);
       final inner = streamOpenAICompletions(
         effectiveModel,
         context,
@@ -143,6 +155,15 @@ Future<void> _runCopilotStream(
       // replace it with the class-named terminal — one terminal event
       // leaves this wrapper either way.
       final terminals = await _consumeAttempt(inner, events);
+      // gh-2600: a 401/403 AFTER a successful exchange on an unroutable
+      // host mismatch is terminal-with-remediation — the key is valid,
+      // the entry's host is what GitHub refused. A refresh would replay
+      // the same 401 on the same wrong host (one exchange, no storm, AC5).
+      if (route.accountHost != null &&
+          statuses.any((status) => status == 401 || status == 403)) {
+        _pushHostMismatchTerminal(events, state, route, statuses);
+        return;
+      }
       if (_isAuthRefresh(statuses, retried, patMode)) {
         retried = true;
         manager.invalidate();
@@ -224,6 +245,32 @@ Future<_AttemptTerminals> _consumeAttempt(
     events.push(event);
   }
   return _AttemptTerminals(error: error, done: done);
+}
+
+/// The named host-mismatch terminal (gh-2600, AC4): names both hosts and
+/// the one-step fix, never blames the key. The marker keeps the CLI's
+/// key-provenance suffix («verify it is valid») off this message (I2).
+void _pushHostMismatchTerminal(
+  AssistantMessageEventStream events,
+  ProviderStreamState state,
+  CopilotHostRoute route,
+  List<int> statuses,
+) {
+  final status = statuses.firstWhere(
+    (status) => status == 401 || status == 403,
+    orElse: () => 401,
+  );
+  state.stopReason = StopReason.error;
+  state.errorMessage =
+      '$copilotHostMismatchMarker (HTTP $status): the token exchange '
+      'succeeded — the key is valid. This account is served by '
+      '${route.accountHost} but the entry points at ${route.targetBaseUrl} '
+      '— fix: /provider copilot → '
+      '${copilotAccountTypeForHost(route.accountHost!)}, or edit the '
+      'entry baseUrl.';
+  events.push(
+    ErrorEvent(reason: StopReason.error, error: state.snapshot(finalize: true)),
+  );
 }
 
 /// The 401/403 refresh-once proxy rule: the token died mid-flight and a

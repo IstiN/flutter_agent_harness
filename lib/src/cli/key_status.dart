@@ -9,6 +9,7 @@ library;
 
 import '../model.dart';
 import '../model_roles/provider_catalog.dart';
+import '../providers/copilot_oauth.dart' show isCopilotHostMismatchMessage;
 import '../secrets/secure_key_store.dart';
 import 'custom_providers.dart';
 import 'provider_error_text.dart';
@@ -228,6 +229,14 @@ final class KeyStatusRenderer {
   }) {
     final compact = compactProviderError(message);
     if (isAuthError(compact)) {
+      // gh-2600 (I2): the named Copilot host-mismatch terminal means the
+      // token exchange SUCCEEDED — the key is valid and the message
+      // already carries both hosts and the fix. The key-provenance
+      // suffix («verify it is valid …») would send the user to re-issue
+      // a working credential; non-Copilot providers keep the suffix.
+      if (isCopilotHostMismatchMessage(compact)) {
+        return red('error: $compact');
+      }
       return red('error: $compact${authHintForAttempt(message, baseUrl)}');
     }
     if (compact.toLowerCase().contains('connection refused')) {

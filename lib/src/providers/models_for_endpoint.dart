@@ -699,29 +699,34 @@ final class _CopilotDialect extends ModelListDialect {
         ),
       );
     }
-    // Same proxy-ep derivation as the chat path: the token names the
-    // tenant's API host; the configured tier host is only the fallback.
+    // gh-2600 host routing (same priority as the chat path): the
+    // exchange's endpoints.api is the source of truth for the account
+    // host; the token's proxy-ep derivation follows; the configured tier
+    // host is only the fallback.
+    final endpointsApi = apiToken.endpointsApi;
     final tokenBase = copilotApiBaseUrlFromToken(apiToken.token);
-    final effectiveBase = (tokenBase ?? configuredBase).replaceAll(
-      _copilotTrailingSlashes,
-      '',
-    );
-    // Tier sanity (gh-1990): a no-proxy-ep token (individual, by design)
-    // aimed at a business/enterprise configured host is the classic
-    // misrouting — name it instead of letting the wrong host 404 silently.
+    final effectiveBase = (endpointsApi ?? tokenBase ?? configuredBase)
+        .replaceAll(_copilotTrailingSlashes, '');
+    // Tier sanity (gh-1990): a token that names NO host (individual, by
+    // design) aimed at a business/enterprise configured host is the
+    // classic misrouting — name it instead of letting the wrong host 404
+    // silently. With endpoints.api present the exchange already settled
+    // the host question — no hint.
     final String? tierHint =
-        tokenBase == null &&
+        endpointsApi == null &&
+            tokenBase == null &&
             Uri.tryParse(configuredBase)?.host != _individualApiHost
         ? 'this token carries no proxy-ep (individual tokens serve from '
               '$copilotIndividualBaseUrl) — check the configured base URL '
               '($configuredBase)'
         : null;
-    // Tier-aware picker-flag fallback (gh-2003): a no-proxy-ep token is
-    // individual-tier by design, and a token serving from an individual
-    // host answers the flag-omitting /models shape either way — see
-    // [_copilotModelFilterVerdict].
+    // Tier-aware picker-flag fallback (gh-2003): a token naming no host
+    // is individual-tier by design, and a token serving from an
+    // individual host answers the flag-omitting /models shape either way
+    // — see [_copilotModelFilterVerdict].
     final individualTier =
-        tokenBase == null || _isIndividualCopilotApiHost(effectiveBase);
+        (endpointsApi == null && tokenBase == null) ||
+        _isIndividualCopilotApiHost(effectiveBase);
     return _fetchModelsList(
       effectiveBase,
       copilotApiHeaders(copilotToken: apiToken.token),
