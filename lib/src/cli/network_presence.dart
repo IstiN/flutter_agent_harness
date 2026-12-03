@@ -801,7 +801,11 @@ final class NetworkPresenceController
 
   /// Catalog metadata plus the LIVE overlay for the current session: a
   /// new/unlisted named session still publishes its friendly title and cwd
-  /// instead of degrading to the app's raw-UUID row (owner issue B).
+  /// instead of degrading to the app's raw-UUID row (owner issue B). Only
+  /// the fields the phone renders from presence are built (title, path/cwd,
+  /// lastActivity): the first-prompt snippet never reaches the wire (the
+  /// engine drops it; a catalog row's cwd always outranks it as the app's
+  /// title fallback), and the engine budgets the rows per frame.
   Map<String, ConnectorSessionMetadata> _presenceSessionMetadata() {
     final catalog = normalizeSessionCatalog(_catalogEntries);
     final session = _session;
@@ -812,7 +816,6 @@ final class NetworkPresenceController
       for (final row in catalog)
         row.id: ConnectorSessionMetadata(
           title: row.displayName,
-          snippet: row.snippet,
           path: row.cwd,
           cwd: row.cwdSlug,
           lastActivity: row.lastActiveAt,
@@ -822,7 +825,6 @@ final class NetworkPresenceController
           title: (session.displayName?.isNotEmpty ?? false)
               ? session.displayName
               : current?.displayName,
-          snippet: current?.snippet,
           path: session.cwd ?? current?.cwd,
           cwd: current?.cwdSlug,
           lastActivity: current?.lastActiveAt,

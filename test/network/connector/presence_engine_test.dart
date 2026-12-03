@@ -3,6 +3,7 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_agent_harness/src/network/connector/envelope.dart';
 import 'package:flutter_agent_harness/src/network/connector/presence_engine.dart';
@@ -412,5 +413,235 @@ void main() {
     engine.start();
     await pump();
     expect(engine.snapshot().toString(), contains('machine: offline'));
+    expect(engine.snapshot().toString(), contains('metadata: 0'));
+  });
+
+  group('presence metadata budget (issue #2571)', () {
+    /// One realistic catalog row: title, full path, cwd slug, activity.
+    ConnectorSessionMetadata row(int index, {DateTime? activity}) =>
+        ConnectorSessionMetadata(
+          title: 'Release plan $index',
+          path: '/Users/owner/git/flutter_agent/worktree-$index',
+          cwd: 'worktree-$index',
+          lastActivity:
+              activity ??
+              clock.now().subtract(Duration(minutes: index)), // newer = lower
+        );
+
+    /// The budget's own measure: UTF-8 JSON bytes of every attached row.
+    int wireBytes(PresenceFrame frame) => frame.sessionMetadata.values
+        .map((metadata) => utf8.encode(jsonEncode(metadata.toJson())).length)
+        .fold(0, (sum, bytes) => sum + bytes);
+
+    int rowBytes(ConnectorSessionMetadata metadata) =>
+        utf8.encode(jsonEncode(metadata.toJson())).length;
+
+    PresenceEngine budgeted({
+      required int metadataBudgetBytes,
+      required Set<String> exposed,
+      required Map<String, ConnectorSessionMetadata> Function() metadata,
+    }) => PresenceEngine(
+      clock: clock,
+      timers: timers,
+      exposedSessions: () => exposed,
+      liveLeases: () => const <String>{},
+      metadataBudgetBytes: metadataBudgetBytes,
+      idFactory: () => 'budget-id',
+    )..sessionMetadata = metadata;
+
+    test('default budget is 16 KiB', () {
+      expect(PresenceEngine.presenceMetadataBudgetBytes, 16 * 1024);
+      expect(
+        engine.metadataBudgetBytes,
+        PresenceEngine.presenceMetadataBudgetBytes,
+      );
+    });
+
+    test('N sessions: serialized metadata stays within the default budget, '
+        'newest kept, every session keeps its presence state', () async {
+      const count = 200;
+      final ids = [
+        for (var i = 0; i < count; i++) 'sess-${i.toString().padLeft(3, '0')}',
+      ];
+      final engine2 = budgeted(
+        metadataBudgetBytes: PresenceEngine.presenceMetadataBudgetBytes,
+        // Exposure order is NOT recency order: the budget must sort.
+        exposed: ids.reversed.toSet(),
+        metadata: () => {
+          for (final id in ids) id: row(int.parse(id.substring(5))),
+        },
+      );
+      final seen = <PresenceFrame>[];
+      final sub = engine2.frames.listen(seen.add);
+      engine2
+        ..start()
+        ..markConnected();
+      await pump();
+      final frame = seen.last;
+      expect(wireBytes(frame), lessThanOrEqualTo(16 * 1024));
+      expect(frame.metadataCount, frame.sessionMetadata.length);
+      expect(frame.metadataCount, greaterThan(0));
+      expect(frame.metadataCount, lessThan(count), reason: 'budget cuts');
+      // Newest-first: the kept ids are exactly the newest `metadataCount`.
+      expect(
+        frame.sessionMetadata.keys.toList(),
+        orderedEquals(ids.take(frame.metadataCount)),
+      );
+      expect(frame.sessionMetadata.containsKey(ids.last), isFalse);
+      // Presence states are complete: the cut only drops metadata.
+      expect(frame.sessions, hasLength(count));
+      expect(frame.sessions.keys, containsAll(ids));
+      expect(frame.sessions[ids.last], ConnectorSessionPresence.wakeOnDm);
+      // The wire round trip keeps every session row (metadata or not).
+      expect(
+        PresenceFrame.fromEnvelope(frame.toEnvelope())!.sessions,
+        hasLength(count),
+      );
+      await sub.cancel();
+      engine2.dispose();
+    });
+
+    test('the cut is tight: the next row would have exceeded the budget', () {
+      const budget = 1024;
+      final ids = [
+        for (var i = 0; i < 60; i++) 'sess-${i.toString().padLeft(2, '0')}',
+      ];
+      final engine2 = budgeted(
+        metadataBudgetBytes: budget,
+        exposed: ids.toSet(),
+        metadata: () => {
+          for (final id in ids) id: row(int.parse(id.substring(5))),
+        },
+      );
+      final frame = engine2.snapshot();
+      final used = wireBytes(frame);
+      expect(used, lessThanOrEqualTo(budget));
+      final next = row(frame.metadataCount);
+      expect(used + rowBytes(next), greaterThan(budget));
+      expect(frame.sessions, hasLength(60));
+      expect(frame.metadataCount, greaterThan(1));
+      engine2.dispose();
+    });
+
+    test('non-positive budget attaches no metadata, sessions intact', () {
+      final engine2 = budgeted(
+        metadataBudgetBytes: 0,
+        exposed: const {'sess-1', 'sess-2'},
+        metadata: () => {'sess-1': row(1)},
+      );
+      final frame = engine2.snapshot();
+      expect(frame.sessionMetadata, isEmpty);
+      expect(frame.metadataCount, 0);
+      expect(frame.sessions.keys, ['sess-1', 'sess-2']);
+      expect(frame.toEnvelope().payload['sessions'], [
+        {'id': 'sess-1', 'state': 'offline'},
+        {'id': 'sess-2', 'state': 'offline'},
+      ]);
+      engine2.dispose();
+    });
+
+    test('zero / absent / non-exposed metadata path is unchanged', () {
+      final bare = PresenceEngine(
+        clock: clock,
+        timers: timers,
+        exposedSessions: () => const {'sess-1', 'sess-2'},
+        idFactory: () => 'bare-id',
+      );
+      var frame = bare.snapshot();
+      expect(frame.sessionMetadata, isEmpty);
+      expect(frame.metadataCount, 0);
+      expect(frame.sessions, hasLength(2));
+      expect(frame.toEnvelope().payload['sessions'], [
+        {'id': 'sess-1', 'state': 'offline'},
+        {'id': 'sess-2', 'state': 'offline'},
+      ]);
+
+      bare.sessionMetadata = () => const <String, ConnectorSessionMetadata>{};
+      expect(bare.snapshot().metadataCount, 0);
+
+      // Metadata for a session that is not exposed never rides the frame.
+      bare.sessionMetadata = () => {'sess-other': row(0)};
+      frame = bare.snapshot();
+      expect(frame.sessionMetadata, isEmpty);
+      expect(frame.metadataCount, 0);
+      expect(frame.sessions.keys, ['sess-1', 'sess-2']);
+      bare.dispose();
+    });
+
+    test('only phone-rendered fields ride the wire: no snippet, '
+        'subagent filter kept, snippet-only rows skipped', () {
+      final engine2 = budgeted(
+        metadataBudgetBytes: 4096,
+        exposed: const {'sess-a', 'sess-b', 'sess-c'},
+        metadata: () => const {
+          'sess-a': ConnectorSessionMetadata(
+            title: 'Release plan',
+            snippet: 'a long first-prompt snippet that must not ride',
+            path: '/work/flutter_agent',
+            lastActivity: null,
+          ),
+          'sess-b': ConnectorSessionMetadata(isSubagent: true),
+          'sess-c': ConnectorSessionMetadata(snippet: 'snippet only'),
+        },
+      );
+      final frame = engine2.snapshot();
+      expect(frame.metadataCount, 2);
+      expect(frame.sessionMetadata['sess-a']?.title, 'Release plan');
+      expect(frame.sessionMetadata['sess-a']?.snippet, isNull);
+      expect(frame.sessionMetadata.containsKey('sess-c'), isFalse);
+      expect(frame.toEnvelope().payload['sessions'], [
+        {
+          'id': 'sess-a',
+          'state': 'offline',
+          'title': 'Release plan',
+          'path': '/work/flutter_agent',
+        },
+        {'id': 'sess-b', 'state': 'offline', 'subagent': true},
+        {'id': 'sess-c', 'state': 'offline'},
+      ]);
+      // Legacy decoding stays lenient: a peer's snippet still decodes.
+      final legacy = PresenceFrame(
+        msgId: 'legacy',
+        ts: '2026-11-12T10:00:00.000Z',
+        machine: MachinePresence.online,
+        sessions: const {'sess-a': ConnectorSessionPresence.live},
+        sessionMetadata: const {
+          'sess-a': ConnectorSessionMetadata(snippet: 'peer snippet'),
+        },
+      );
+      final decoded = PresenceFrame.fromEnvelope(legacy.toEnvelope())!;
+      expect(decoded.sessionMetadata['sess-a']?.snippet, 'peer snippet');
+      expect(decoded.metadataCount, 1);
+      engine2.dispose();
+    });
+
+    test('unstamped rows rank last; equal stamps tie-break by id', () {
+      final stamped = row(1, activity: clock.now());
+      final unstamped = ConnectorSessionMetadata(title: 'Release plan 1');
+      final rows = <String, ConnectorSessionMetadata>{
+        'sess-b': stamped,
+        'sess-a': stamped,
+        'sess-z': unstamped,
+      };
+      // Exactly one row fits.
+      final engine2 = budgeted(
+        metadataBudgetBytes: rowBytes(stamped) * 2 - 1,
+        exposed: rows.keys.toSet(),
+        metadata: () => rows,
+      );
+      expect(engine2.snapshot().sessionMetadata.keys, ['sess-a']);
+      engine2.dispose();
+      // Two fit: both stamped rows (either order of id) beat the unstamped one.
+      final engine3 = budgeted(
+        metadataBudgetBytes: rowBytes(stamped) * 2,
+        exposed: rows.keys.toSet(),
+        metadata: () => rows,
+      );
+      expect(
+        engine3.snapshot().sessionMetadata.keys,
+        unorderedEquals(['sess-a', 'sess-b']),
+      );
+      engine3.dispose();
+    });
   });
 }

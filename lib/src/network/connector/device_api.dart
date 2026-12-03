@@ -136,6 +136,22 @@ final class DeviceSummary {
   }
 }
 
+/// The devices of [devices] whose id starts with [prefix] (case-insensitive
+/// — ids are hex), in list order: the owner-facing `--forget <id-prefix>`
+/// resolution. One match deletes, none is a typo, several need a longer
+/// prefix.
+List<DeviceSummary> devicesWithIdPrefix(
+  Iterable<DeviceSummary> devices,
+  String prefix,
+) {
+  final needle = prefix.trim().toLowerCase();
+  if (needle.isEmpty) return const [];
+  return List.unmodifiable([
+    for (final device in devices)
+      if (device.deviceId.toLowerCase().startsWith(needle)) device,
+  ]);
+}
+
 /// One agent entry in a device roster merge patch.
 final class DeviceRosterAgent {
   /// Builds an agent projection entry.
@@ -347,6 +363,54 @@ final class DeviceEnrollmentClient {
     return friendly is String ? friendly : name;
   }
 
+  /// `DELETE /api/devices/{deviceId}` (account JWT bearer) — revokes the
+  /// enrollment server-side (fa_network issue #18): the device's deviceToken
+  /// stops minting tickets, a live socket of it is dropped and its name
+  /// frees up. Returns the server's row when its body carried one (an
+  /// empty 204 is accepted), null otherwise. 401 / 403 / 404 are worded for
+  /// the owner — the token, the ownership, the missing id.
+  Future<DeviceSummary?> deleteDevice({
+    required String baseUrl,
+    required String jwt,
+    required String deviceId,
+  }) async {
+    Map<String, Object?> body;
+    try {
+      body = await _request(
+        'DELETE',
+        _endpoint(baseUrl, '/api/devices/${Uri.encodeComponent(deviceId)}'),
+        bearer: jwt,
+        allowEmptyBody: true,
+      );
+    } on DeviceEnrollmentException catch (error) {
+      throw switch (error.statusCode) {
+        401 => DeviceEnrollmentException(
+          'device delete rejected (401): the account token was not '
+          'accepted — run fa network login',
+          statusCode: 401,
+          errorCode: error.errorCode,
+        ),
+        403 => DeviceEnrollmentException(
+          'device delete refused (403): this account does not own device '
+          '$deviceId',
+          statusCode: 403,
+          errorCode: error.errorCode,
+        ),
+        404 => DeviceEnrollmentException(
+          'device delete failed (404): no device $deviceId on the server '
+          '(already revoked?)',
+          statusCode: 404,
+          errorCode: error.errorCode,
+        ),
+        _ => error,
+      };
+    }
+    final row = body['deviceId'];
+    return row is String && row.isNotEmpty
+        ? DeviceSummary.fromJson(body)
+        : null;
+  }
+
   /// `PATCH /api/devices/{deviceId}/roster` (deviceToken bearer). Entries
   /// are merged by agent name/session id; omitted roster rows are unchanged.
   Future<void> patchRoster({
@@ -382,6 +446,7 @@ final class DeviceEnrollmentClient {
     Uri uri, {
     required String bearer,
     Map<String, Object?>? body,
+    bool allowEmptyBody = false,
   }) async {
     http.Response response;
     try {
@@ -399,6 +464,7 @@ final class DeviceEnrollmentClient {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw _rejection(response);
     }
+    if (allowEmptyBody && response.body.trim().isEmpty) return const {};
     try {
       final decoded = jsonDecode(response.body);
       if (decoded is Map) return decoded.cast<String, Object?>();

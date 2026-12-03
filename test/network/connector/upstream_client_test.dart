@@ -975,6 +975,325 @@ void main() {
         },
       );
     });
+
+    group('device identity conflict (4001 streak → diagnosis)', () {
+      const stable = Duration(seconds: 30);
+      const summaryStart =
+          'device identity conflict: another machine holds '
+          'device macbook';
+
+      /// One dial the relay refuses with 4001 before hello_ok — the
+      /// incident shape (dial → hello → close), one streak step. Fires the
+      /// pending reconnect timer exactly when it is due (never past the
+      /// 10 s handshake timeout), then drops the fresh socket.
+      Future<void> refuseDial(
+        FakeTransport transport,
+        FakeConnectorTimers timers,
+        ConnectorUpstreamClient client,
+      ) async {
+        transport.next = FakeCloseCodeSocket(duplicateDialCloseCode);
+        final reconnect = timers.pendingDelayed.single;
+        await timers.elapse(reconnect.due.difference(timers.clock.now()));
+        await pump();
+        expect(client.state, ConnectorLinkState.handshaking);
+        transport.lastSocket!.drop();
+        await pump();
+        expect(client.state, ConnectorLinkState.disconnected);
+      }
+
+      /// A client whose first dial is refused with 4001 too (jitter 0: the
+      /// smallest ladder — 0.5, 1, 2, 4, 8, 15, 15 … s — so the conflict
+      /// floor decides every delay up to the 60 s cap).
+      Future<
+        ({ConnectorUpstreamClient client, FakeSocket socket, List<String> logs})
+      >
+      refused(FakeTransport transport, FakeConnectorTimers timers) async {
+        final logs = <String>[];
+        final link = connect(
+          transport,
+          timers,
+          stableWindow: stable,
+          jitter: () => 0,
+          socket: FakeCloseCodeSocket(duplicateDialCloseCode),
+          onLog: logs.add,
+        );
+        await link.client.start();
+        await pump();
+        expect(link.client.state, ConnectorLinkState.handshaking);
+        link.socket.drop();
+        await pump();
+        return (client: link.client, socket: link.socket, logs: logs);
+      }
+
+      Iterable<String> summaries(List<String> logs) =>
+          logs.where((line) => line.startsWith('device identity conflict'));
+
+      test('identityConflictBackoff: 0 below the diagnosis, then 5 → 10 → '
+          '20 → 40 → 60 s cap; one escalation per step', () {
+        expect(identityConflictBackoff(0), Duration.zero);
+        expect(
+          identityConflictBackoff(duplicateDialConflictStreak - 1),
+          Duration.zero,
+        );
+        expect(identityConflictBackoff(4), const Duration(seconds: 5));
+        expect(identityConflictBackoff(5), const Duration(seconds: 10));
+        expect(identityConflictBackoff(6), const Duration(seconds: 20));
+        expect(identityConflictBackoff(7), const Duration(seconds: 40));
+        expect(identityConflictBackoff(8), const Duration(seconds: 60));
+        expect(identityConflictBackoff(400), const Duration(seconds: 60));
+        final fourth = ConnectorIdentityConflict(
+          deviceId: 'macbook',
+          streak: 4,
+          since: DateTime.utc(2026, 12, 3),
+        );
+        final ninth = ConnectorIdentityConflict(
+          deviceId: 'macbook',
+          streak: 9,
+          since: DateTime.utc(2026, 12, 3),
+        );
+        expect(fourth.escalatesOver(null), isTrue);
+        expect(fourth.escalatesOver(fourth), isFalse);
+        expect(ninth.escalatesOver(fourth), isTrue);
+        expect(
+          ConnectorIdentityConflict(
+            deviceId: 'macbook',
+            streak: 10,
+            since: DateTime.utc(2026, 12, 3),
+          ).escalatesOver(ninth),
+          isFalse,
+          reason: 'the cap holds: no line per dial once the delay is 60 s',
+        );
+      });
+
+      test('four 4001 within 60 s diagnose the conflict (deviceId, streak, '
+          'since) and log ONE summary line at the escalation', () async {
+        final transport = FakeTransport();
+        final timers = FakeConnectorTimers(FakeConnectorClock());
+        final run = await refused(transport, timers);
+        expect(run.client.duplicateDialStreak, 1);
+        expect(run.client.identityConflict, isNull);
+
+        await refuseDial(transport, timers, run.client);
+        await refuseDial(transport, timers, run.client);
+        await refuseDial(transport, timers, run.client);
+        expect(run.client.duplicateDialStreak, 4);
+        expect(
+          run.logs.where(
+            (line) => line.contains(
+              'duplicate device '
+              'connection (4001)',
+            ),
+          ),
+          hasLength(3),
+          reason: 'the per-dial line covers the three undiagnosed closes',
+        );
+        final conflict = run.client.identityConflict;
+        expect(conflict, isNotNull);
+        expect(conflict!.deviceId, 'macbook');
+        expect(conflict.streak, 4);
+        expect(conflict.since, DateTime.utc(2026, 11, 24, 12));
+        expect(
+          summaries(run.logs).single,
+          '$summaryStart (4 consecutive 4001 since '
+          '2026-11-24T12:00:00.000Z) — on the machine that must NOT keep '
+          'this identity run: fa network logout && fa network login',
+        );
+        expect(
+          conflict.summary,
+          summaries(run.logs).single,
+          reason: 'healthz/status print exactly the logged sentence',
+        );
+        expect(
+          timers.pendingDelayed.single.delay,
+          const Duration(seconds: 5),
+          reason: 'max(ladder 8 s × 0.5 = 4 s, conflict step 5 s)',
+        );
+        expect(
+          run.client.identityConflict!.backoff,
+          const Duration(seconds: 5),
+        );
+        await stopAndDispose(run.client);
+      });
+
+      test('while diagnosed the retry floor climbs 5 → 10 → 20 → 40 → 60 s '
+          'cap with ONE line per escalation (never per dial)', () async {
+        final transport = FakeTransport();
+        final timers = FakeConnectorTimers(FakeConnectorClock());
+        final run = await refused(transport, timers);
+        for (var i = 0; i < 3; i++) {
+          await refuseDial(transport, timers, run.client);
+        }
+        expect(summaries(run.logs), hasLength(1));
+
+        // Streaks 5–8: one escalation each; 9 and 10 stay at the cap.
+        const expected = [
+          Duration(seconds: 10),
+          Duration(seconds: 20),
+          Duration(seconds: 40),
+          Duration(seconds: 60),
+          Duration(seconds: 60),
+          Duration(seconds: 60),
+        ];
+        var streak = 4;
+        for (final delay in expected) {
+          await refuseDial(transport, timers, run.client);
+          streak++;
+          expect(run.client.duplicateDialStreak, streak);
+          expect(timers.pendingDelayed.single.delay, delay);
+          expect(run.client.identityConflict!.backoff, delay);
+        }
+        final lines = summaries(run.logs).toList();
+        expect(lines, hasLength(5));
+        for (var n = 4; n <= 8; n++) {
+          expect(lines[n - 4], contains('($n consecutive 4001 since'));
+        }
+        expect(
+          transport.dials,
+          hasLength(10),
+          reason: 'every dial still happens — paced, not given up',
+        );
+        await stopAndDispose(run.client);
+      });
+
+      test('a hello_ok clears the diagnosis and the streak: the next 4001 '
+          'is a fresh streak with the plain 5 s floor', () async {
+        final transport = FakeTransport();
+        final timers = FakeConnectorTimers(FakeConnectorClock());
+        final run = await refused(transport, timers);
+        for (var i = 0; i < 3; i++) {
+          await refuseDial(transport, timers, run.client);
+        }
+        expect(run.client.identityConflict, isNotNull);
+
+        final live = await reconnect(transport, timers, run.client);
+        expect(run.client.identityConflict, isNull);
+        expect(run.client.duplicateDialStreak, 0);
+        expect(summaries(run.logs), hasLength(1));
+
+        live.drop(); // a plain close, not a 4001
+        await pump();
+        expect(run.client.duplicateDialStreak, 0);
+        expect(run.client.identityConflict, isNull);
+        expect(
+          timers.pendingDelayed.single.delay,
+          const Duration(seconds: 8),
+          reason:
+              'the ordinary ladder again (attempt 5: 16 s × 0.5) — the '
+              'floor and the diagnosis left with the streak',
+        );
+        await stopAndDispose(run.client);
+      });
+
+      test('a non-4001 close ends the streak: 3 × 4001, one plain close, '
+          '3 × 4001 again → still no diagnosis', () async {
+        final transport = FakeTransport();
+        final timers = FakeConnectorTimers(FakeConnectorClock());
+        final run = await refused(transport, timers);
+        await refuseDial(transport, timers, run.client);
+        await refuseDial(transport, timers, run.client);
+        expect(run.client.duplicateDialStreak, 3);
+
+        transport.next = FakeCloseCodeSocket(1005); // dart:io's "no status"
+        await timers.elapse(timers.pendingDelayed.single.delay);
+        await pump();
+        transport.lastSocket!.drop();
+        await pump();
+        expect(run.client.duplicateDialStreak, 0);
+        expect(run.client.identityConflict, isNull);
+        expect(
+          timers.pendingDelayed.single.delay,
+          const Duration(seconds: 4),
+          reason: 'plain ladder: attempt 4 (8 s × 0.5), no 4001 floor',
+        );
+
+        for (var i = 0; i < 3; i++) {
+          await refuseDial(transport, timers, run.client);
+        }
+        expect(run.client.duplicateDialStreak, 3);
+        expect(run.client.identityConflict, isNull);
+        await stopAndDispose(run.client);
+      });
+
+      test("the 60 s window: a 4001 more than a minute after the streak's "
+          'first starts a NEW streak — spread-out closes are swept zombies, '
+          'and dial failures in between never count', () async {
+        final transport = FakeTransport();
+        final timers = FakeConnectorTimers(FakeConnectorClock());
+        final run = await refused(transport, timers);
+
+        // 61 s of unreachable relay: every dial fails before any socket
+        // exists (no close → no streak step, no reset either).
+        transport.next = null;
+        await timers.elapse(const Duration(seconds: 61));
+        await pump();
+        expect(run.client.duplicateDialStreak, 1);
+        expect(transport.dials.length, greaterThan(3));
+        await refuseDial(transport, timers, run.client);
+        expect(
+          run.client.duplicateDialStreak,
+          1,
+          reason: 'the 4001 at +65 s opens a new streak',
+        );
+        expect(run.client.identityConflict, isNull);
+        for (var i = 0; i < 2; i++) {
+          await refuseDial(transport, timers, run.client);
+        }
+        expect(run.client.identityConflict, isNull);
+        await refuseDial(transport, timers, run.client);
+        final conflict = run.client.identityConflict!;
+        expect(conflict.streak, 4);
+        expect(conflict.since, DateTime.utc(2026, 11, 24, 12, 1, 5));
+        expect(
+          summaries(run.logs).single,
+          contains('(4 consecutive 4001 since 2026-11-24T12:01:05.000Z)'),
+        );
+        await stopAndDispose(run.client);
+      });
+
+      test('Retry-After stays a floor while diagnosed (a throttled ticket '
+          "mint waits the server's hint over the conflict step)", () async {
+        final transport = FakeTransport();
+        final timers = FakeConnectorTimers(FakeConnectorClock());
+        var throttled = false;
+        final logs = <String>[];
+        final link = connect(
+          transport,
+          timers,
+          stableWindow: stable,
+          jitter: () => 0,
+          tickets: () async {
+            if (throttled) {
+              throw const DeviceEnrollmentThrottledException(
+                'throttled',
+                statusCode: 429,
+                retryAfter: Duration(seconds: 120),
+              );
+            }
+            return 't';
+          },
+          socket: FakeCloseCodeSocket(duplicateDialCloseCode),
+          onLog: logs.add,
+        );
+        await link.client.start();
+        await pump();
+        link.socket.drop();
+        await pump();
+        for (var i = 0; i < 3; i++) {
+          await refuseDial(transport, timers, link.client);
+        }
+        expect(link.client.identityConflict, isNotNull);
+
+        throttled = true;
+        await timers.elapse(timers.pendingDelayed.single.delay);
+        await pump();
+        expect(
+          timers.pendingDelayed.single.delay,
+          const Duration(seconds: 120),
+        );
+        expect(logs.join(' '), contains('ticket provider failed (throttled)'));
+        await stopAndDispose(link.client);
+      });
+    });
   });
 
   group('[dm-trace] link + frame lines (docs/dm-tracing.md)', () {

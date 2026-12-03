@@ -17,6 +17,11 @@
 ///   the server limit). Every page of a large catalog spends a slot.
 /// - **coalescing**: [enqueue] merges entries by key (latest wins) behind a
 ///   [debounce] window, so bursts collapse into one PATCH.
+/// - **no-op**: a row whose stable projection (every wire field except the
+///   time-based `lastActivity`) matches what the server last accepted is
+///   dropped before paging — the full snapshot every (even transient)
+///   reconnect queues costs zero PATCHes when the catalog did not change;
+///   activity drift rides the presence heartbeats instead.
 /// - **throttle**: a 429 / `throttled` answer puts the refused batch back
 ///   (merged under newer pending changes — never dropped) and waits the
 ///   server's `Retry-After`, or a jittered exponential backoff
@@ -30,6 +35,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 import 'dart:math' show Random, min;
 
 import '../../session/session_catalog.dart' show sessionCatalogRosterPageSize;
@@ -144,6 +150,12 @@ final class RosterPatchLimiter {
 
   final _pendingAgents = <String, DeviceRosterAgent>{};
   final _pendingSessions = <String, DeviceRosterSession>{};
+
+  /// Stable projections of the rows the server last ACCEPTED, per key —
+  /// the no-op filter of `_takePendingPages`. Only a successful PATCH
+  /// records here (a refused page stays pending and is compared again).
+  final _publishedSessions = <String, String>{};
+  final _publishedAgents = <String, String>{};
   final _budgetWaits = <void Function()>[];
   Future<void> _writes = Future<void>.value();
   ConnectorTimer? _debounceTimer;
@@ -254,6 +266,7 @@ final class RosterPatchLimiter {
           agents: pages[i].agents,
           sessions: pages[i].sessions,
         );
+        _rememberPublished(pages[i]);
         _throttleStreak = 0;
         _tracePublish(pages[i]);
       } on Object catch (error) {
@@ -265,13 +278,14 @@ final class RosterPatchLimiter {
   }
 
   /// The `roster_publish` trace line (`seq` = the PATCH number, the page's
-  /// session/agent counts, `fp` = the session-id fingerprint) — one line
-  /// per PATCH that the server accepted, so duplicate or reordered rows on
-  /// the phone line up with what this device actually published (a repeat
-  /// `fp` is a republish of the same rows; `seq` gaps are refused/failed
-  /// PATCHes).
+  /// session/agent counts, `fp` = the page's stable-projection
+  /// fingerprint, [rosterSnapshotFingerprint]) — one line per PATCH that
+  /// the server accepted, so duplicate or reordered rows on the phone line
+  /// up with what this device actually published (a repeat `fp` is a
+  /// republish of the same rows; `seq` gaps are refused/failed PATCHes;
+  /// consecutive `fp`s of ONE multi-page snapshot differ by construction —
+  /// each page is a different id slice — which is not roster churn).
   void _tracePublish(RosterPatchPage page) {
-    final ids = page.sessions.map((session) => session.id);
     onLog?.call(
       _trace.line(
         DmHop.rosterPublish,
@@ -281,7 +295,7 @@ final class RosterPatchLimiter {
           'seq': _patchCount,
           'sessions': page.sessions.length,
           'agents': page.agents.length,
-          'fp': rosterFingerprint(ids),
+          'fp': rosterSnapshotFingerprint(page.sessions, agents: page.agents),
         },
       ),
     );
@@ -342,13 +356,37 @@ final class RosterPatchLimiter {
     return done.future;
   }
 
-  /// Takes the whole pending set as PATCH pages: agents ride the first
-  /// page, sessions chunk by [sessionCatalogRosterPageSize].
+  /// Takes the pending set as PATCH pages. Rows whose stable projection
+  /// equals the last accepted one are dropped first (the no-op filter: a
+  /// `lastActivity`-only change never costs a PATCH); the remaining
+  /// sessions then sort by id, so a page's membership depends only on
+  /// WHICH rows changed — never on the catalog's recency order, which
+  /// reshuffles with every transcript write — before chunking by
+  /// [sessionCatalogRosterPageSize]; agents ride the first page. Empty
+  /// when nothing is left to send.
   List<RosterPatchPage> _takePendingPages() {
-    final agents = _pendingAgents.values.toList(growable: false);
-    final sessions = _pendingSessions.values.toList(growable: false);
+    final agents = <DeviceRosterAgent>[
+      for (final agent in _pendingAgents.values)
+        if (_publishedAgents[agent.name] != _agentProjection(agent)) agent,
+    ];
+    final sessions = <DeviceRosterSession>[
+      for (final session in _pendingSessions.values)
+        if (_publishedSessions[session.id] != _sessionProjection(session))
+          session,
+    ]..sort((left, right) => left.id.compareTo(right.id));
+    final skipped =
+        _pendingAgents.length +
+        _pendingSessions.length -
+        agents.length -
+        sessions.length;
     _pendingAgents.clear();
     _pendingSessions.clear();
+    if (skipped > 0) {
+      onLog?.call(
+        'device roster no-op: $skipped unchanged rows not re-patched',
+      );
+    }
+    if (agents.isEmpty && sessions.isEmpty) return const [];
     if (sessions.isEmpty) return [RosterPatchPage(agents, const [])];
     return [
       for (
@@ -364,6 +402,17 @@ final class RosterPatchLimiter {
           ),
         ),
     ];
+  }
+
+  /// Records the stable projections of a page the server accepted: the
+  /// no-op baseline for those keys until a later row differs from it.
+  void _rememberPublished(RosterPatchPage page) {
+    for (final agent in page.agents) {
+      _publishedAgents[agent.name] = _agentProjection(agent);
+    }
+    for (final session in page.sessions) {
+      _publishedSessions[session.id] = _sessionProjection(session);
+    }
   }
 
   /// Puts the unsent pages [from].. back into the pending set WITHOUT
@@ -393,12 +442,50 @@ final class RosterPatchPage {
 }
 
 /// Short stable fingerprint of a published session-id set (FNV-1a, 32-bit
-/// hex, order-insensitive) for the `roster_publish` trace line — compares
-/// two PATCHes without logging the ids themselves.
-String rosterFingerprint(Iterable<String> ids) {
-  final sorted = ids.toList()..sort();
+/// hex, order-insensitive) — compares two id sets without logging the ids
+/// themselves.
+String rosterFingerprint(Iterable<String> ids) =>
+    _fnv1aHex((ids.toList()..sort()).join(','));
+
+/// Stable fingerprint of a PATCH page — the `fp=` of the `roster_publish`
+/// trace line: a digest (FNV-1a, 32-bit hex) of the rows' STABLE
+/// projection — sessions sorted by id with state/networks/title/snippet/
+/// path/cwd, agents sorted by name with state/exposed/dmPub — and
+/// EXCLUDES the time-based `lastActivity`. The same page content yields
+/// the same `fp` however the catalog was ordered or whenever the rows were
+/// last active; a rename, state flip or add/remove yields a new one.
+String rosterSnapshotFingerprint(
+  Iterable<DeviceRosterSession> sessions, {
+  Iterable<DeviceRosterAgent> agents = const [],
+}) {
+  final sessionLines = [
+    for (final session
+        in sessions.toList()
+          ..sort((left, right) => left.id.compareTo(right.id)))
+      's:${_sessionProjection(session)}',
+  ];
+  final agentLines = [
+    for (final agent
+        in agents.toList()
+          ..sort((left, right) => left.name.compareTo(right.name)))
+      'a:${_agentProjection(agent)}',
+  ];
+  return _fnv1aHex([...sessionLines, ...agentLines].join('\n'));
+}
+
+/// The stable projection of a roster session row: its wire JSON minus
+/// `lastActivity` — the one field that drifts with every transcript write
+/// (the presence heartbeat carries it, so a PATCH for it alone is waste).
+String _sessionProjection(DeviceRosterSession session) =>
+    jsonEncode(session.toJson()..remove('lastActivity'));
+
+/// The stable projection of a roster agent row (every field is stable).
+String _agentProjection(DeviceRosterAgent agent) => jsonEncode(agent.toJson());
+
+/// FNV-1a, 32-bit, lowercase hex, zero-padded to 8 chars.
+String _fnv1aHex(String text) {
   var hash = 0x811c9dc5;
-  for (final byte in sorted.join(',').codeUnits) {
+  for (final byte in text.codeUnits) {
     hash = ((hash ^ byte) * 0x01000193) & 0xffffffff;
   }
   return hash.toRadixString(16).padLeft(8, '0');

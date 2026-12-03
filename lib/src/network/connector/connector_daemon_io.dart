@@ -71,30 +71,80 @@ Future<void> writeConnectorDaemonState(
 }
 
 /// Probes whether a connector daemon described by [state] is alive and serving
-/// `/healthz` on loopback for the expected [deviceId].
+/// `/healthz` on loopback for the expected [deviceId] — the boolean view of
+/// [probeConnectorDaemonHealth]: a daemon whose link is in conflict answers
+/// it as readily as a connected one.
 Future<bool> probeConnectorDaemon(
   ConnectorDaemonState state, {
   String? expectedDeviceId,
   Duration timeout = const Duration(seconds: 2),
+}) async =>
+    await probeConnectorDaemonHealth(
+      state,
+      expectedDeviceId: expectedDeviceId,
+      timeout: timeout,
+    ) !=
+    null;
+
+/// Reads the live `/healthz` of the daemon described by [state]: null when
+/// its pid is dead, the loopback port does not answer 200 for this
+/// [expectedDeviceId] (default: the state's own), or the body is not a
+/// daemon payload. A daemon in a device identity conflict still answers —
+/// its [ConnectorDaemonHealth.link] is `conflict` with the sentence — so a
+/// caller must read "null" as stopped and nothing else.
+Future<ConnectorDaemonHealth?> probeConnectorDaemonHealth(
+  ConnectorDaemonState state, {
+  String? expectedDeviceId,
+  Duration timeout = const Duration(seconds: 2),
 }) async {
-  if (expectedDeviceId != null && state.deviceId != expectedDeviceId) {
-    return false;
-  }
-  if (probePidAlive(state.pid) == false) return false;
+  final deviceId = expectedDeviceId ?? state.deviceId;
+  if (state.deviceId != deviceId) return null;
+  if (probePidAlive(state.pid) == false) return null;
   final client = HttpClient()..connectionTimeout = timeout;
   try {
     final req = await client.getUrl(state.healthzUri).timeout(timeout);
     req.headers.set('authorization', 'Bearer ${state.token}');
     final res = await req.close().timeout(timeout);
     final body = await res.transform(utf8.decoder).join().timeout(timeout);
-    if (res.statusCode != 200) return false;
-    final decoded = jsonDecode(body);
-    return decoded is Map && decoded['deviceId'] == state.deviceId;
+    if (res.statusCode != 200) return null;
+    final health = ConnectorDaemonHealth.tryFromJson(jsonDecode(body));
+    if (health == null || health.deviceId != deviceId) return null;
+    // The payload's port is the daemon's own; a daemon that predates the
+    // field is read from the port the state descriptor named.
+    return health.port == null
+        ? ConnectorDaemonHealth(
+            ok: health.ok,
+            pid: health.pid,
+            port: state.port,
+            deviceId: health.deviceId,
+            phase: health.phase,
+            sessions: health.sessions,
+            link: health.link,
+            conflict: health.conflict,
+          )
+        : health;
   } on Object {
-    return false;
+    return null;
   } finally {
     client.close(force: true);
   }
+}
+
+/// [connectorDaemonStateFile] + [probeConnectorDaemonHealth]: the one call
+/// behind the `fa connector status` / `fa network status` readouts. Null
+/// when no daemon is running for this machine.
+Future<ConnectorDaemonHealth?> readConnectorDaemonHealth(
+  File stateFile, {
+  String? expectedDeviceId,
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final state = await readConnectorDaemonState(stateFile);
+  if (state == null) return null;
+  return probeConnectorDaemonHealth(
+    state,
+    expectedDeviceId: expectedDeviceId,
+    timeout: timeout,
+  );
 }
 
 /// Loopback WebSocket server wrapping one [MultiSessionConnectorHost] so N
@@ -171,6 +221,24 @@ final class ConnectorDaemonServer {
     baseUrl: host.baseUrl,
   );
 
+  /// The live `/healthz` payload: the upstream phase plus the link
+  /// diagnosis — `conflict` with the [ConnectorIdentityConflict.summary]
+  /// sentence while another machine holds this device id (the upstream
+  /// client's streak; see [ConnectorUpstreamClient.identityConflict]).
+  ConnectorDaemonHealth get health {
+    final conflict = host.connector?.upstream.identityConflict;
+    return ConnectorDaemonHealth(
+      ok: true,
+      pid: pid,
+      port: boundPort,
+      deviceId: host.device.deviceId,
+      phase: host.phase.name,
+      sessions: host.activeSessionIds.length,
+      link: connectorDaemonLinkFor(phase: host.phase, conflict: conflict),
+      conflict: conflict?.summary,
+    );
+  }
+
   /// Starts the loopback server, writes [stateFile], and boots [host].
   Future<void> start() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
@@ -237,15 +305,7 @@ final class ConnectorDaemonServer {
       request.response
         ..statusCode = HttpStatus.ok
         ..headers.contentType = ContentType.json
-        ..write(
-          jsonEncode({
-            'ok': true,
-            'pid': pid,
-            'deviceId': host.device.deviceId,
-            'phase': host.phase.name,
-            'sessions': host.activeSessionIds.length,
-          }),
-        );
+        ..write(jsonEncode(health.toJson()));
       await request.response.close();
       return;
     }
