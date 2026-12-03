@@ -17,6 +17,8 @@ import 'package:fa/services/sessions_root.dart';
 
 import 'dap_service.dart';
 
+typedef DapInboundModeStringStringTriple = (DapInboundMode, String?, String?);
+
 /// The real [DapHubService] (IO platforms): reads/writes the same
 /// machine-shared `~/.dap` config the CLI agents use, via the
 /// `fah_hub_client` package's own loader/persister — no second config
@@ -93,7 +95,7 @@ final class IoDapHubService implements DapHubService {
   /// The `boundSession` block of the raw config (`{mode, sessionId?,
   /// title?}`) — readDapConfig returns the full map, so app-only keys
   /// ride along untouched by the package's persist helpers.
-  (DapInboundMode, String?, String?) _readBinding() {
+  DapInboundModeStringStringTriple _readBinding() {
     final raw = readDapConfig(defaultDapConfigFile(home, environment));
     final bound = raw['boundSession'];
     if (bound is! Map) return (DapInboundMode.currentSession, null, null);

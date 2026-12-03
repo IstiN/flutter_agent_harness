@@ -23,6 +23,11 @@ import 'session_io_health.dart';
 import 'session_record.dart';
 import 'uuid.dart';
 
+typedef AppendSpanPair = (int, int);
+typedef PartsMaxSeq = ({List<String> parts, int maxSeq});
+typedef LeafIdHealed = ({String? leafId, int healed});
+typedef TornDuplicatesRewriteMs = ({int torn, int duplicates, int rewriteMs});
+
 /// Hard backstop for the full open (gh-1073): a session file larger than
 /// this refuses to load whole — the open throws a [SessionErrorCode.
 /// tooLarge] [SessionException] naming the windowed resume and
@@ -46,7 +51,7 @@ String formatSessionBytes(int bytes) {
 /// Appends the byte span `(start, end)` to a sorted, disjoint span list,
 /// merging into the tail when contiguous (the streamed scan yields lines
 /// in file order, so good lines coalesce into one span per run).
-void _appendSpan(List<(int, int)> spans, (int, int) span) {
+void _appendSpan(List<AppendSpanPair> spans, AppendSpanPair span) {
   if (spans.isNotEmpty && spans.last.$2 == span.$1) {
     final (start, _) = spans.removeLast();
     spans.add((start, span.$2));
@@ -864,7 +869,7 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
     SessionTimingLogger? timingLog,
     int primaryFileSize,
     int maxFullOpenBytes,
-    ({List<String> parts, int maxSeq})? listed,
+    PartsMaxSeq? listed,
   ) async {
     final totalSw = Stopwatch()..start();
     var phaseSw = Stopwatch()..start();
@@ -1136,9 +1141,9 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
     FileSystem fs,
     RangedReadFileSystem ranged,
     String segmentPath,
-    List<(int, int)> goodSpans,
-    List<(int, int)> tornSpans,
-    List<(int, int)> duplicateSpans,
+    List<AppendSpanPair> goodSpans,
+    List<AppendSpanPair> tornSpans,
+    List<AppendSpanPair> duplicateSpans,
   ) async {
     if (tornSpans.isEmpty && duplicateSpans.isEmpty) return 0;
     if (duplicateSpans.isNotEmpty) {
@@ -1200,7 +1205,7 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
     RangedReadFileSystem ranged,
     RenamableFileSystem renamable,
     String segmentPath,
-    List<(int, int)> goodSpans,
+    List<AppendSpanPair> goodSpans,
   ) async {
     final tempPath = '$segmentPath.repaired';
     Result<void, FileError> wrote = await fs.writeFile(tempPath, '');
@@ -1238,7 +1243,7 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
     SessionParseExecutor? parseExecutor,
     SessionIoRetryConfig ioRetry,
     SessionTimingLogger? timingLog,
-    ({List<String> parts, int maxSeq})? listed,
+    PartsMaxSeq? listed,
   ) async {
     final totalSw = Stopwatch()..start();
     var phaseSw = Stopwatch()..start();
@@ -1366,9 +1371,7 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
   /// resolve; the healed count is surfaced through
   /// [JsonlSessionStorage.healedLeafEntries] the same way quarantine
   /// reports through [JsonlSessionStorage.quarantinedEntries].
-  static ({String? leafId, int healed}) _resolveTrackedLeaf(
-    List<SessionRecord> entries,
-  ) {
+  static LeafIdHealed _resolveTrackedLeaf(List<SessionRecord> entries) {
     String? leafId;
     for (final entry in entries) {
       leafId = leafIdAfterSessionRecord(entry);
@@ -1389,8 +1392,7 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
   /// was dropped the segment file is rewritten from the surviving lines
   /// so the NEXT open is clean. Returns the torn/duplicate counts and
   /// the time spent in the heal rewrite.
-  static Future<({int torn, int duplicates, int rewriteMs})>
-  _collectSegmentRecords(
+  static Future<TornDuplicatesRewriteMs> _collectSegmentRecords(
     FileSystem fs,
     String segmentPath,
     List<String> allLines,
@@ -1949,7 +1951,7 @@ final class JsonlSessionStorage implements SessionStorage, SessionHeaderCache {
   /// highest sequence number seen. Returns null when the listing itself
   /// failed — callers must FAIL CLOSED (an invisible existing part plus
   /// a reset sequence would retarget `.part-0001`, and rename overwrites).
-  static Future<({List<String> parts, int maxSeq})?> _listSessionParts(
+  static Future<PartsMaxSeq?> _listSessionParts(
     FileSystem fs,
     String filePath,
   ) async {

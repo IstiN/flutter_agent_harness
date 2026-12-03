@@ -6,6 +6,11 @@ import 'package:fa/services/project_mount_env.dart';
 import 'package:fa/services/project_mount_store.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef ProjectMountEnvProjectMountStorePair = (
+  ProjectMountEnv,
+  ProjectMountStore,
+);
+
 /// Shared flow for changing the user-selected project folder (macOS only):
 /// pick → resolve security-scoped bookmark → persist → apply to the mount
 /// env → notify the host (typically `agent.refreshProjectMountPrompt`).
@@ -232,7 +237,7 @@ Future<bool> setProjectMountScoped({
 
 /// The mount target of the scoped toggle: `(mountEnv, stored record)`, or
 /// null when any precondition is missing.
-Future<(ProjectMountEnv, ProjectMountStore)?> _scopedMountTarget(
+Future<ProjectMountEnvProjectMountStorePair?> _scopedMountTarget(
   ExecutionEnv env,
 ) async {
   final mountEnv = _mountedProjectEnv(env);

@@ -5,7 +5,6 @@ import 'dart:async';
 
 import 'package:meta/meta.dart';
 
-
 import '../agent/agent_loop.dart';
 import '../agent/agent_tool.dart';
 import '../approval/approval.dart';
@@ -22,6 +21,8 @@ import 'builtin_tools_truncate.dart';
 import 'job_id_resolution.dart';
 import 'password_prompt.dart';
 import 'shell_jobs.dart';
+
+typedef StringStringPair = (String, String?);
 
 /// Maximum shell timeout: pi clamps at the int32 max milliseconds.
 /// Internal: shared across the builtin_tools facade files.
@@ -504,7 +505,7 @@ Future<ToolExecutionResult> _executeShellCall(
 /// non-secret value; persisted-call replay (records reload as context,
 /// never re-executed) and steering rewrites (soft-yield hands the SAME
 /// process to a background job, gh-1835) cannot re-author argv.
-(String, String?) _rewriteShellCommand(
+StringStringPair _rewriteShellCommand(
   String command, {
   required RedactionConfig? redactionConfig,
   required Set<String> Function()? approvedSecretLiterals,

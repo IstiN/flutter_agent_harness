@@ -50,6 +50,9 @@ import 'tui_status_line.dart';
 
 import 'config_save_merge.dart';
 
+typedef BoolIntIntMapBoolQuint = (bool?, int?, int?, Map<String, int>?, bool?);
+typedef CapSource = ({int? cap, String? source});
+
 /// Parses the `logging:` section (issue #2117): console/file levels plus
 /// the optional line pattern and time format. Strict — a bad schema
 /// throws [ConfigException] naming the key, like every other section.
@@ -609,9 +612,7 @@ ImageRegistryConfig? parseImagesSection(Object? node) {
 
 /// The five optional images knobs parsed from [node]; unset keys stay
 /// null (gh-1713 split of [parseImagesSection]).
-(bool?, int?, int?, Map<String, int>?, bool?) _parseImagesEntries(
-  YamlMap node,
-) {
+BoolIntIntMapBoolQuint _parseImagesEntries(YamlMap node) {
   bool? registry;
   int? maxPerRequest;
   int? maxBytesPerRequest;
@@ -2242,7 +2243,7 @@ bool? loadProjectWireDump(String projectDir) =>
 /// the more specific intent (the app already loads it through
 /// [loadProjectContextWindowCap]; the CLI used to ignore it: a tester's
 /// `25000` was silently dropped). `source` is `null` when no cap applies.
-({int? cap, String? source}) resolveContextWindowCap({
+CapSource resolveContextWindowCap({
   required int? userCap,
   required int? projectCap,
 }) => switch (projectCap) {

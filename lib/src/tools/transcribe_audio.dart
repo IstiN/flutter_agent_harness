@@ -30,6 +30,8 @@ import '../spill/spill.dart';
 import '../types.dart';
 import 'transcript_document.dart';
 
+typedef StringUint8ListPair = (String, Uint8List);
+
 /// Largest accepted audio payload: 25MB, matching OpenAI's upload cap for the
 /// transcription endpoint.
 const maxTranscribeAudioBytes = 25 * 1024 * 1024;
@@ -791,7 +793,7 @@ Future<ToolExecutionResult> _emitDocument(
 /// enforces the [maxTranscribeAudioBytes] cap. Returns the base file name
 /// (forwarded to the endpoint) and the payload bytes. Any violation throws
 /// [StateError] with the tool's user-facing message.
-Future<(String, Uint8List)> readTranscribeAudioPayload(
+Future<StringUint8ListPair> readTranscribeAudioPayload(
   ExecutionEnv env,
   String path, {
   CancelToken? cancelToken,

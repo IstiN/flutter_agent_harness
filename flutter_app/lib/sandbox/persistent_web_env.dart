@@ -11,6 +11,8 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/sandbox/fs_persistence.dart';
 
+typedef ListListPair = (List<String>, List<(String, Uint8List)>);
+
 /// An [ExecutionEnv] wrapper that mirrors the delegate's filesystem into an
 /// [FsSnapshotStore] so the web sandbox (an in-memory FS) survives page
 /// reloads.
@@ -206,7 +208,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// delegates go through [FsSnapshotExporter.exportSnapshot] — a
   /// synchronous deep copy with no yield points (#201); anything else
   /// keeps the historical async walk.
-  Future<(List<String>, List<(String, Uint8List)>)> _exportTree() async {
+  Future<ListListPair> _exportTree() async {
     if (delegate case final FsSnapshotExporter exporter) {
       final snapshot = exporter.exportSnapshot();
       return (

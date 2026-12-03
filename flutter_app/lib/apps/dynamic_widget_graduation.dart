@@ -14,6 +14,12 @@ import 'package:fa/ui/widgets/widget_publish_sheet.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
+typedef GraduationStores = (
+  GithubAccountStore,
+  WidgetPublicationStore,
+  WidgetPublishService,
+);
+
 /// One-tap "save as app" (issue #102 AC7), shared by EVERY dynamic-widget
 /// construction path (issue #457 AC3): installs the widget under a fresh
 /// app id (storage COPIED by the service), then opens the launcher's
@@ -109,8 +115,10 @@ void showGraduationSnackbar(BuildContext context, String? appId) {
 /// The publish-sheet collaborators for a freshly graduated app: the GitHub
 /// account (session-keys scope first, else a store over a fresh load) and
 /// the shared publication ledger.
-Future<(GithubAccountStore, WidgetPublicationStore, WidgetPublishService)>
-_graduationPublishTargets(BuildContext context, AgentService service) async {
+Future<GraduationStores> _graduationPublishTargets(
+  BuildContext context,
+  AgentService service,
+) async {
   final keys = SessionKeysScope.maybeOf(context);
   final account = sharedGithubAccountStore(
     keys ?? await SessionKeysStore.load(service.env),

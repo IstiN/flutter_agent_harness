@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 
 import 'chat_list_entry.dart';
 
+typedef ColorColorPair = (Color, Color);
+
 /// The pure Local-section model: persisted sessions grouped folder-first by
 /// their session cwd, plus the deterministic folder-avatar algorithm ported
 /// from the yoloit boards (two-stop HSL ramp + uppercase first rune).
@@ -162,7 +164,7 @@ int folderAvatarHue(String folderId) =>
 /// HSL(hue+30, .66, .42), painted topLeft → bottomRight. Saturated stops
 /// that hold up on both the dark and light shells (the tiles sit on
 /// glass/dark cards).
-(Color, Color) folderAvatarGradient(String folderId) {
+ColorColorPair folderAvatarGradient(String folderId) {
   final hue = folderAvatarHue(folderId);
   return (
     HSLColor.fromAHSL(1, hue.toDouble(), 0.72, 0.58).toColor(),

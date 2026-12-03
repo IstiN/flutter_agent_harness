@@ -22,6 +22,8 @@ import 'models.dart';
 import 'network_session.dart';
 import 'showcase_viewer.dart';
 
+typedef ItemsNextCursor = ({List<PublicNetworkInfo> items, String? nextCursor});
+
 /// Owns the [KeyWallet] and every live [NetworkSession] (issue #955):
 /// join, silent resume, leave. One manager per app run; the UI binds to it
 /// for the networks sidebar (memberships with live badges) and the chat.
@@ -485,8 +487,7 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// The public-networks directory (`GET /api/networks/public`); null
   /// when the endpoint errors/rate-limits — the sidebar hides the
   /// section then.
-  Future<({List<PublicNetworkInfo> items, String? nextCursor})?>
-  listPublicNetworks({int? limit, String? cursor}) =>
+  Future<ItemsNextCursor?> listPublicNetworks({int? limit, String? cursor}) =>
       _newClient().listPublicNetworks(limit: limit, cursor: cursor);
 
   /// Re-reads wallet-driven UI after an out-of-band wallet mutation

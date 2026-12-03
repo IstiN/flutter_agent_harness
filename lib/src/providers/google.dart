@@ -41,6 +41,8 @@ import '../model.dart';
 import '../types.dart';
 import 'provider_common.dart';
 
+typedef ThoughtSplit = (String, String);
+
 // Counter for generating unique tool call IDs (ported from pi's module-level
 // `toolCallCounter`).
 var _toolCallCounter = 0;
@@ -487,7 +489,7 @@ final class _GoogleChunkHandler {
   /// Splits [text] on `<thought>…</thought>` tags. Returns the plain
   /// text (tags removed) and the concatenated thinking content.
   /// Unclosed tags are dropped (streaming can split them mid-tag).
-  (String, String) _splitThoughts(String text) {
+  ThoughtSplit _splitThoughts(String text) {
     final plain = StringBuffer();
     final thoughts = StringBuffer();
     var cursor = 0;

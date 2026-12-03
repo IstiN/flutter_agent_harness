@@ -9,6 +9,10 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'paths.dart';
 
+typedef StringIntPair = (String, int);
+typedef StringIntStringTriple = (String?, int, String?);
+typedef StringListPair = (String?, List<String>);
+
 /// The error/exit pair a utility driver turns into a `_StageResult`.
 typedef CommandError = ({String message, int exitCode});
 
@@ -66,7 +70,7 @@ TarInvocation parseTarArgs(List<String> args) {
 /// Extracts the bundled flag cluster from the leading operand (dash form
 /// or old-style `cf` letters); returns the flags and whether the leading
 /// operand was consumed.
-(String, int) _tarLeadingFlags(List<String> args) {
+StringIntPair _tarLeadingFlags(List<String> args) {
   final first = args.first;
   if (first.startsWith('-')) {
     return (first.substring(1), 1);
@@ -81,7 +85,7 @@ TarInvocation parseTarArgs(List<String> args) {
 
 /// The `-f` archive operand, the next scan index, and the usage-error
 /// message when the flag's value is missing.
-(String?, int, String?) _tarArchiveArg(
+StringIntStringTriple _tarArchiveArg(
   List<String> args,
   int index,
   String flags,
@@ -94,7 +98,7 @@ TarInvocation parseTarArgs(List<String> args) {
 }
 
 /// Splits trailing operands into the `-C` change-dir and member paths.
-(String?, List<String>) _tarMembers(List<String> args, int index) {
+StringListPair _tarMembers(List<String> args, int index) {
   String? changeDir;
   final members = <String>[];
   for (; index < args.length; index++) {

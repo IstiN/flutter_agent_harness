@@ -18,6 +18,8 @@ library;
 
 import 'dart:async';
 
+typedef StringListPair = (String, List<ServerSentEvent>);
+
 /// A parsed Server-Sent Event.
 ///
 /// Ported from pi's `ServerSentEvent`.
@@ -141,10 +143,7 @@ class SseDecoder extends StreamTransformerBase<String, ServerSentEvent> {
 
   /// Decodes every complete line in [buffer], returning the unconsumed rest
   /// and the parsed events.
-  (String, List<ServerSentEvent>) _drainSseLines(
-    String buffer,
-    _SseDecoderState state,
-  ) {
+  StringListPair _drainSseLines(String buffer, _SseDecoderState state) {
     final events = <ServerSentEvent>[];
     final len = buffer.length;
     var start = 0;

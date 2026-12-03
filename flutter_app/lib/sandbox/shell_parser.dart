@@ -26,6 +26,11 @@
 /// not by this parser.
 library;
 
+typedef ListIntPair = (List<_Token>, int);
+typedef IntBoolPair = (int, bool);
+typedef TokenIntPair = (_Token, int);
+typedef IntIntPair = (int, int);
+
 /// Parsed shell command line, split into statements.
 final class ShellCommand {
   /// Creates a parsed command line.
@@ -533,7 +538,7 @@ void _rejectProcessSubstitution(String input, int i) {
 /// the operator, or null when [i] does not hold one. The here-document
 /// token registers as pending — its body is captured by [_captureHeredocs]
 /// when the tokenizer crosses the newline ending the command line.
-(List<_Token>, int)? _scanHeredocOperator(String input, int i) {
+ListIntPair? _scanHeredocOperator(String input, int i) {
   if (input[i] != '<' || i + 1 >= input.length || input[i + 1] != '<') {
     return null;
   }
@@ -680,7 +685,7 @@ int _dqSubstitution(String input, int i, StringBuffer buffer) {
 /// other backslash pair is literal. Command substitution inside double
 /// quotes is kept as a raw span so inner quotes do not terminate the
 /// quoted section.
-(int, bool) _scanDoubleQuote(String input, int i, StringBuffer buffer) {
+IntBoolPair _scanDoubleQuote(String input, int i, StringBuffer buffer) {
   final scan = _DqScan();
   while (_dqContinues(input, i)) {
     if (_atDqEscape(input, i)) {
@@ -707,7 +712,7 @@ String _peekChar(String input, int i) =>
 /// Tokenizes a metacharacter (`|` `&` `;` `>` `<` and their doubled /
 /// appending forms) at [i]; returns the tokens and the new index, or null
 /// when [i] does not hold a metacharacter.
-(List<_Token>, int)? _metaToken(String input, int i) {
+ListIntPair? _metaToken(String input, int i) {
   if (!_isMetaChar(input[i])) return null;
   final operator = _operatorAt(input, i);
   if (operator != null) return ([operator.$1], operator.$2);
@@ -716,7 +721,7 @@ String _peekChar(String input, int i) =>
 }
 
 /// Resolves the operator forms (`||`, `&&`, `|`, `;`) at [i], or null.
-(_Token, int)? _operatorAt(String input, int i) {
+TokenIntPair? _operatorAt(String input, int i) {
   final ch = input[i];
   if (ch == '|' && _peekChar(input, i) == '|') {
     return (_Operator('||'), i + 2);
@@ -730,7 +735,7 @@ String _peekChar(String input, int i) =>
 }
 
 /// Resolves the redirect forms (`&>`, `&>>`, `>>`, `>`, `&`, `<`) at [i].
-(_Token, int) _redirectAt(String input, int i) {
+TokenIntPair _redirectAt(String input, int i) {
   final both = _bothRedirectAt(input, i);
   if (both != null) return both;
   final ch = input[i];
@@ -748,7 +753,7 @@ String _peekChar(String input, int i) =>
 
 /// Resolves `&>` / `&>>` — one redirect covering both stdout and stderr
 /// (fd -1) — at [i], or null.
-(_Token, int)? _bothRedirectAt(String input, int i) {
+TokenIntPair? _bothRedirectAt(String input, int i) {
   if (input[i] != '&' || _peekChar(input, i) != '>') return null;
   if (i + 2 < input.length && input[i + 2] == '>') {
     return (_Redirect(-1, RedirectKind.append), i + 3);
@@ -759,7 +764,7 @@ String _peekChar(String input, int i) =>
 /// Scans a digit run at [i]: a redirect (`N>`, `N>>`, `N<`) yields its
 /// token and the index past it; a plain digit run yields no tokens and the
 /// index past the run (the caller folds the digits into the word buffer).
-(List<_Token>, int) _scanDigits(String input, int i) {
+ListIntPair _scanDigits(String input, int i) {
   var j = i;
   while (j < input.length && _isDigit(input[j])) {
     j++;
@@ -772,7 +777,7 @@ String _peekChar(String input, int i) =>
 
 /// Resolves the fd-prefixed redirect whose digits ended at [j] (the
 /// `>` / `<` sits at [j]); [fd] is the parsed descriptor number.
-(List<_Token>, int) _fdRedirectAt(String input, int j, int fd) {
+ListIntPair _fdRedirectAt(String input, int j, int fd) {
   // fd-prefixed process substitution `2>(cmd)` / `2<(cmd)` — the main
   // loop's `<(`/`>(` guard never sees these (gh-1086 review).
   if (j + 1 < input.length && input[j + 1] == '(') {
@@ -790,7 +795,7 @@ String _peekChar(String input, int i) =>
 }
 
 /// Resolves `N>` / `N>>` at [j], or null when [j] does not hold `>`.
-(List<_Token>, int)? _fdWriteAt(String input, int j, int fd) {
+ListIntPair? _fdWriteAt(String input, int j, int fd) {
   if (input[j] != '>') return null;
   if (j + 1 < input.length && input[j + 1] == '>') {
     return ([_Redirect(fd, RedirectKind.append)], j + 2);
@@ -800,7 +805,7 @@ String _peekChar(String input, int i) =>
 
 /// Resolves the fd-prefixed here-document `N<<DELIM` / `N<<-DELIM` at [j];
 /// an fd-prefixed here-string (`3<<<word`) is rejected.
-(List<_Token>, int) _fdHeredocAt(String input, int j, int fd) {
+ListIntPair _fdHeredocAt(String input, int j, int fd) {
   if (j + 2 < input.length && input[j + 2] == '<') {
     throw const ShellParseException(
       'fd-prefixed here-strings (3<<<word) are not supported; '
@@ -877,7 +882,7 @@ int _substitutionParenEnd(String input, int start, int depth) {
 /// A plain character just advances by one; -1 when a quoted span or
 /// backquote pair opened but never closes. The depth delta is 1 for a
 /// nested `$(` (one open paren), else 0.
-(int, int) _substitutionSkip(String input, int i) {
+IntIntPair _substitutionSkip(String input, int i) {
   final span = _substitutionQuotedOrBackquote(input, i);
   if (span != null) return (span, 0);
   return _substitutionPlainAdvance(input, i);
@@ -894,7 +899,7 @@ int? _substitutionQuotedOrBackquote(String input, int i) {
 
 /// Past a backslash escape or a nested `$(` opener at [i]; a plain
 /// character advances by one.
-(int, int) _substitutionPlainAdvance(String input, int i) {
+IntIntPair _substitutionPlainAdvance(String input, int i) {
   final ch = input[i];
   if (ch == '\\') return (i + 2, 0);
   if (ch == '\$' && i + 1 < input.length && input[i + 1] == '(') {

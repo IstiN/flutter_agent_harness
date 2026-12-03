@@ -18,6 +18,12 @@ import 'package:fa_ui/fa_ui.dart'
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show FileErrorCode;
 
+typedef AgentServiceAppBindingResolutionPair = (
+  AgentService?,
+  _AppBindingResolution,
+);
+typedef StringAppBindingResolutionPair = (String?, _AppBindingResolution?);
+
 /// App-open navigation shared by the session sidebar's Apps section and the
 /// agent's `open_app` tool (see `open_app_tool.dart`): both push the same
 /// [JsAppView] with the same wiring.
@@ -53,7 +59,7 @@ Future<AgentService?> resolveAppBoundSession(
 /// active session instead and keep the binding for a later repair.
 enum _AppBindingResolution { bound, firstContact, unopenable }
 
-Future<(AgentService?, _AppBindingResolution)> _resolveAppBinding(
+Future<AgentServiceAppBindingResolutionPair> _resolveAppBinding(
   FlutterSessionManager manager,
   String appId,
 ) async {
@@ -70,7 +76,7 @@ Future<(AgentService?, _AppBindingResolution)> _resolveAppBinding(
 /// `(boundId, null)` on a usable binding, or `(null, resolution)` when
 /// resolution is already decided (gh-1848 split — the resolver was CC7 at
 /// 24.89 and its covering tests are native-gated on CI).
-Future<(String?, _AppBindingResolution?)> _readBoundId(
+Future<StringAppBindingResolutionPair> _readBoundId(
   AgentService active,
   String appId,
 ) async {
@@ -97,7 +103,7 @@ Future<(String?, _AppBindingResolution?)> _readBoundId(
 /// minting here would rewrite a binding we could not even read — the
 /// per-message proliferation the owner flagged. Keep the binding; run on
 /// the active session (issue #864). Absence is the only first contact.
-(String?, _AppBindingResolution?) _bindingReadFailure(
+StringAppBindingResolutionPair _bindingReadFailure(
   FileErrorCode code,
   String appId,
 ) {
@@ -147,7 +153,7 @@ AgentConfig _cloneConfig(AgentService active) =>
 /// Opens the bound session from disk. A failure here is NOT first contact
 /// — the binding is real — so it must never route into a re-mint
 /// (issue #864).
-Future<(AgentService?, _AppBindingResolution)> _openBoundSession(
+Future<AgentServiceAppBindingResolutionPair> _openBoundSession(
   FlutterSessionManager manager,
   AgentService active,
   String appId,

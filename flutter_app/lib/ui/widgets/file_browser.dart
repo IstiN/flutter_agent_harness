@@ -22,6 +22,8 @@ import 'package:fa/services/upload_picker_stub.dart'
     if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
 import 'package:fa_ui/fa_ui.dart' hide formatFileSize;
 
+typedef IntListPair = (int, List<String>);
+
 /// The default [ProjectFolderOps] per platform: security-scoped bookmarks
 /// on macOS/iOS, the plain file selector on Windows/Linux, else null.
 ProjectFolderOps? _defaultProjectFolderOps() => defaultProjectFolderOps();
@@ -766,7 +768,7 @@ class _FileBrowserState extends State<FileBrowser> {
     _showUploadSummary(written, failed);
   }
 
-  Future<(int, List<String>)> _writeUploadBatch(List<UploadFile> picked) async {
+  Future<IntListPair> _writeUploadBatch(List<UploadFile> picked) async {
     var written = 0;
     final failed = <String>[];
     final emptyName = context.l10n.filesEmptyFileName;

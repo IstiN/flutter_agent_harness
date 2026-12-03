@@ -9,6 +9,8 @@ library;
 import 'package:flutter_agent_harness/src/cli/custom_providers.dart';
 import 'package:flutter_agent_harness/src/cli/folder_model_state.dart';
 
+typedef EntryNote = ({CustomProviderEntry? entry, String? note});
+
 /// The boot-side twin of the session restore's precedence-2 binding: the
 /// state's saved-provider NAME pins WHICH saved entry serves the restored
 /// model — two entries can share one endpoint and modelId, and
@@ -16,7 +18,7 @@ import 'package:flutter_agent_harness/src/cli/folder_model_state.dart';
 /// the other account's key → 401). A name that no longer resolves
 /// degrades to endpoint-keyed resolution with the E1 note (the model is
 /// kept).
-({CustomProviderEntry? entry, String? note}) resolveBootFolderPin({
+EntryNote resolveBootFolderPin({
   required FolderModelState? state,
   required List<CustomProviderEntry> entries,
 }) {

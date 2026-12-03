@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'key_event.dart';
 
+typedef IntIntPair = (int, int);
+
 /// A message queued while a run streams (issue #275 AC2). Rendered as a dim
 /// row above the composer; [steer] rows are badged distinctly.
 final class QueuedMessage {
@@ -624,7 +626,7 @@ final class TuiRepl {
 
   /// The visible window `[start, end)` into [_menuItems], centered on the
   /// selection when the list is longer than [_maxMenuItems].
-  (int, int) _menuWindow() {
+  IntIntPair _menuWindow() {
     var start = 0;
     if (_menuItems.length > _maxMenuItems) {
       start = (_menuSelected - (_maxMenuItems ~/ 2)).clamp(

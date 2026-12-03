@@ -5,6 +5,9 @@
 export 'package:fa/services/calendar_service_stub.dart'
     if (dart.library.io) 'package:fa/services/calendar_service_io.dart';
 
+typedef StartEnd = ({DateTime start, DateTime end});
+typedef StartEndAllDay = ({DateTime start, DateTime end, bool allDay});
+
 /// One system-calendar event. [id] is the platform event identifier —
 /// stable enough to update/delete the event later in the same session.
 /// [alarms] are minutes BEFORE the start (e.g. `[10, 60]`); [recurrence]
@@ -154,7 +157,7 @@ abstract interface class CalendarApi {
 /// Resolves a `date` (YYYY-MM-DD, default today) plus a `days` span
 /// (1–31, default 1) into the local-day range [start, end) the calendar
 /// tool and the JS bridge both query.
-({DateTime start, DateTime end}) calendarRange({String? date, int? days}) {
+StartEnd calendarRange({String? date, int? days}) {
   final trimmed = date?.trim() ?? '';
   final parsed = trimmed.isEmpty ? DateTime.now() : DateTime.tryParse(trimmed);
   if (parsed == null) {
@@ -172,7 +175,7 @@ abstract interface class CalendarApi {
 /// local [start, end) slot the calendar write paths (agent tools, JS
 /// bridge) both use. All-day events span the whole day; otherwise
 /// [startHour] is required and [endHour] defaults to one hour later.
-({DateTime start, DateTime end, bool allDay}) calendarSlot({
+StartEndAllDay calendarSlot({
   String? date,
   num? startHour,
   num? endHour,

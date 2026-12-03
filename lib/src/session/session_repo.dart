@@ -30,6 +30,17 @@ import 'attach/session_presence.dart';
 import 'session_tree.dart';
 import 'uuid.dart';
 
+typedef FilesPartPrimaries = ({
+  List<FileInfo> files,
+  Set<String> partPrimaries,
+});
+typedef FingerprintSpanPair = (int, int);
+typedef EntriesSessionsMutated = ({
+  List<SessionListingIndexEntry> entries,
+  List<SessionMetadata> sessions,
+  bool mutated,
+});
+
 /// Where a fork cut point sits relative to [JsonlSessionRepo.fork]'s
 /// `entryId`.
 enum ForkPosition {
@@ -954,8 +965,7 @@ final class JsonlSessionRepo implements SessionRepo {
   /// plus the primary paths that have `.part-NN` segment siblings — the
   /// same directory listings, zero extra IO (#2320: a rotated session's
   /// header-only primary is never "empty", its chain holds the records).
-  Future<({List<FileInfo> files, Set<String> partPrimaries})>
-  _collectJsonlFileInfos(String dirPath) async {
+  Future<FilesPartPrimaries> _collectJsonlFileInfos(String dirPath) async {
     final entries = _fsOrThrow(
       await _fs.listDir(dirPath),
       'Failed to list session directory $dirPath',
@@ -1215,7 +1225,7 @@ final class JsonlSessionRepo implements SessionRepo {
   /// Stats every scanned chain file — the memo key's fingerprint. Null
   /// when any stat fails (missing/unreadable file): no memo then, the
   /// scan runs and returns whatever it finds (unchanged behavior).
-  Future<Map<String, (int, int)>?> _scanChainFingerprint(
+  Future<Map<String, FingerprintSpanPair>?> _scanChainFingerprint(
     List<String> paths,
   ) async {
     final stats = <String, (int, int)>{};
@@ -1233,8 +1243,8 @@ final class JsonlSessionRepo implements SessionRepo {
   }
 
   static bool _sameScanFingerprint(
-    Map<String, (int, int)> a,
-    Map<String, (int, int)> b,
+    Map<String, FingerprintSpanPair> a,
+    Map<String, FingerprintSpanPair> b,
   ) {
     if (a.length != b.length) return false;
     for (final entry in a.entries) {
@@ -1516,12 +1526,7 @@ final class JsonlSessionRepo implements SessionRepo {
   /// Merges stat-validated index rows with freshly read headers. Keeping
   /// this per-file decision out of the orchestration makes the cold,
   /// incremental, and warm paths independently reviewable.
-  ({
-    List<SessionListingIndexEntry> entries,
-    List<SessionMetadata> sessions,
-    bool mutated,
-  })
-  _mergeIndexedSessions({
+  EntriesSessionsMutated _mergeIndexedSessions({
     required _RootWalk walk,
     required Map<String, SessionListingIndexEntry> byPath,
     required Map<String, SessionMetadata> freshByPath,
@@ -2217,7 +2222,7 @@ final class _CustomRecordScanMemo {
     required Set<String> types,
     required bool lastSegmentOnly,
     required int? tailCapBytes,
-    required Map<String, (int, int)> fingerprint,
+    required Map<String, FingerprintSpanPair> fingerprint,
   }) {
     if (this.lastSegmentOnly != lastSegmentOnly) return false;
     if (this.tailCapBytes != tailCapBytes) return false;

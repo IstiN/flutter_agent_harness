@@ -13,12 +13,12 @@ import 'package:fa_ui/fa_ui.dart'
         isFaSystemNoticeContent;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'chat_compaction_rows.dart';
 
 import 'package:fa/services/upload.dart';
 import 'agent_service.dart';
 
+typedef StringListPair = (String, List<FaChatAttachment>);
 
 /// Matches the agent-facing `[attached file: `<path>` — read it with your
 /// tools]` reference every send path prepends per attachment.
@@ -31,7 +31,7 @@ final RegExp _attachedFilePattern = RegExp(
 /// reference becomes a record entry — a file chip, or the
 /// `[image unavailable]` placeholder when the path is a raster image no
 /// longer carrying bytes (text-only backends never inline them).
-(String, List<FaChatAttachment>) _projectAttachmentText(String text) {
+StringListPair _projectAttachmentText(String text) {
   final attachments = <FaChatAttachment>[
     for (final match in _attachedFilePattern.allMatches(text))
       (bytes: null, path: match.group(1)),

@@ -25,6 +25,10 @@ import 'trajectory_blobs.dart';
 import 'trajectory_record.dart';
 import 'trajectory_snapshot.dart';
 
+typedef AssistantStepSpan = (int, int);
+typedef TurnStep = ({int turn, int step});
+typedef TurnStepPreviousWasUser = ({int turn, int step, bool previousWasUser});
+
 /// Custom-record types the trajectory ledger deliberately does NOT render:
 /// hosts' non-row payloads consumed by other surfaces (request summaries
 /// and issue-385 blobs are handled above this set; anything else renders
@@ -764,7 +768,7 @@ final class TrajectorySnapshotBuilder {
   /// Turn/step the NEXT assistant response will occupy (the request always
   /// precedes its message, so this is where [ModelRequestEvent] details and
   /// new streams attach).
-  (int, int) _nextAssistantStep() {
+  AssistantStepSpan _nextAssistantStep() {
     return (_liveTurn ?? _lastAssistantTurn, _liveStep + 1);
   }
 
@@ -781,7 +785,7 @@ final class TrajectorySnapshotBuilder {
   /// Attaches a live [ModelRequestEvent] summary to the assistant request
   /// the upcoming stream belongs to.
   void _attachRequestDetail(
-    (int, int) turnStep,
+    AssistantStepSpan turnStep,
     TrajectoryRequestDetail detail,
   ) {
     final key = '${turnStep.$1}\u0000${turnStep.$2}';
@@ -983,7 +987,7 @@ final class TrajectorySnapshotBuilder {
   /// also a user message (queued prompts merge into one turn). Assistants
   /// count steps since the last user message. System records do not
   /// intervene.
-  ({int turn, int step}) _turnStep(SessionRecord record) {
+  TurnStep _turnStep(SessionRecord record) {
     var turn = 0;
     var step = 0;
     var previousWasUser = false;
@@ -1008,9 +1012,7 @@ final class TrajectorySnapshotBuilder {
   /// carried fold state in O(1); anything else (a branch point, a durable
   /// record landing after streamed rows) walks the parent chain once and
   /// re-adopts the carried state from the walk's result.
-  ({int turn, int step, bool previousWasUser}) _resolveTurnStep(
-    MessageRecord record,
-  ) {
+  TurnStepPreviousWasUser _resolveTurnStep(MessageRecord record) {
     var previousWasUserBefore = _incPrevWasUser;
     if (_chainsToTip(record)) {
       switch (record.message.role) {

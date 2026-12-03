@@ -9,6 +9,8 @@ library;
 
 import 'package:fa_browser_agent/fa_browser_agent.dart';
 
+typedef StatusBody = ({int status, String body});
+
 /// Whether this build runs inside the browser extension panel.
 bool isExtensionHost() => false;
 
@@ -21,4 +23,4 @@ Future<bool> extOpenTab(String url) async => false;
 
 /// One cookie-authenticated HTTP GET from the extension page — always
 /// null on non-web platforms.
-Future<({int status, String body})?> extFetchString(String url) async => null;
+Future<StatusBody?> extFetchString(String url) async => null;

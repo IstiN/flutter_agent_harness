@@ -24,6 +24,16 @@ import 'provider_common.dart'
     show effectiveProviderConnectTimeout, providerTimeoutsOverride;
 import 'remote_catalog.dart';
 
+typedef ModelsEndpointInfoIntListBoolIntQuint = (
+  ModelsEndpointInfo,
+  int,
+  List<(String, String)>,
+  bool,
+  int,
+);
+typedef CopilotFilterVerdict = (String?, bool);
+typedef StringStringPair = (String, String);
+
 /// The [fetchModelsForEndpoint] `provider` hints the dialects match on.
 /// Connect flows persist these on registry entries (`CustomProvider.kind`)
 /// so identity survives URL edits; [modelsDispatchHintFor]-style URL
@@ -304,13 +314,12 @@ http.Client? _dispatchHttpClientForTesting;
 
 /// The empty [ModelsEndpointInfo] — the dialect contract's any-error
 /// answer (ids, windows, caps, modalities all empty).
-ModelsEndpointInfo _emptyInfo() =>
-    (
-      const <String>[],
-      const <String, int>{},
-      const <String, int>{},
-      const <String, List<String>>{},
-    );
+ModelsEndpointInfo _emptyInfo() => (
+  const <String>[],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 /// Test seam — routes every dialect's HTTP through [client] so widget
 /// tests can pump the production dispatch path (no [ModelsEndpointFetcher]
@@ -527,12 +536,7 @@ final class _GoogleDialect extends ModelListDialect {
         for (final entry in modalities.entries)
           entry.key.replaceFirst('models/', ''): entry.value,
       };
-      return (
-        stripped,
-        strippedWindows,
-        strippedMaxTokens,
-        strippedModalities,
-      );
+      return (stripped, strippedWindows, strippedMaxTokens, strippedModalities);
     } on Object {
       return _emptyInfo();
     } finally {
@@ -955,8 +959,10 @@ bool _isIndividualCopilotApiHost(String baseUrl) {
 /// the report note can name the keep). Throws [FormatException] on a
 /// non-JSON body — the caller guards it (the dialect contract: empty
 /// on any error).
-(ModelsEndpointInfo, int, List<(String, String)>, bool, int)
-_parseCopilotModelsResponse(String body, {required bool individualTier}) {
+ModelsEndpointInfoIntListBoolIntQuint _parseCopilotModelsResponse(
+  String body, {
+  required bool individualTier,
+}) {
   final decoded = jsonDecode(body);
   final data = decoded is Map<String, dynamic> ? decoded['data'] : null;
   if (data is! List) {
@@ -1035,7 +1041,7 @@ _parseCopilotModelsResponse(String body, {required bool individualTier}) {
 /// an absent key still drops with "picker flag absent" (the AC2
 /// wording). The keep is never silent — the parser counts it and the
 /// report note names it.
-(String?, bool) _copilotModelFilterVerdict(
+CopilotFilterVerdict _copilotModelFilterVerdict(
   Map<String, dynamic> entry, {
   required bool individualTier,
 }) {
@@ -1063,7 +1069,7 @@ _parseCopilotModelsResponse(String body, {required bool individualTier}) {
 /// The grouped drop-reason summary for the filter messages: a single
 /// distinct reason reads bare («picker flag absent» — the AC2 wording),
 /// several carry counts («picker flag absent ×10, policy disabled ×2»).
-String _filterReasonSummary(List<(String, String)> dropped) {
+String _filterReasonSummary(List<StringStringPair> dropped) {
   final counts = <String, int>{};
   for (final (_, reason) in dropped) {
     counts[reason] = (counts[reason] ?? 0) + 1;
@@ -1082,7 +1088,7 @@ String _filterReasonSummary(List<(String, String)> dropped) {
 /// kept flag-absent entries — the keep, never one without the other.
 /// Null when neither fired (every entry plainly selectable).
 String? _filterTransparencyNote(
-  List<(String, String)> dropped,
+  List<StringStringPair> dropped,
   int fetchedCount,
   int keptByTierFallback,
 ) {

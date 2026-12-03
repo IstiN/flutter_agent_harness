@@ -2,6 +2,11 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+typedef AddressNext = ({SedAddress? address, int next});
+typedef TextEnd = ({String text, int end});
+typedef MessageExitCode = ({String message, int exitCode});
+typedef MessageExitCodeIntPair = (({String message, int exitCode})?, int);
+
 /// The sed commands this subset supports.
 enum SedKind { substitute, print }
 
@@ -69,7 +74,7 @@ final class SedCommand {
   /// Reads one address at [i]; `(address: null, next: i)` when there is no
   /// address at [i] (an unterminated `/regex/` reads as "none", exactly as
   /// the original scanner did).
-  static ({SedAddress? address, int next}) _readAddress(String script, int i) {
+  static AddressNext _readAddress(String script, int i) {
     if (i >= script.length) return (address: null, next: i);
     final ch = script[i];
     if (ch == r'$') {
@@ -138,11 +143,7 @@ final class SedCommand {
   /// Reads up to an unescaped [delimiter], keeping backslash pairs verbatim.
   /// Returns the text and the index just past the closing delimiter, or
   /// `null` when the delimiter never comes.
-  static ({String text, int end})? _scanDelimited(
-    String script,
-    int from,
-    String delimiter,
-  ) {
+  static TextEnd? _scanDelimited(String script, int from, String delimiter) {
     final buffer = StringBuffer();
     var j = from;
     while (j < script.length) {
@@ -323,7 +324,7 @@ class _SedArgsState {
 
   /// Builds the invocation record (the mid-parse error returns keep the
   /// state collected so far, exactly as the original did).
-  SedInvocation record(({String message, int exitCode})? error) => (
+  SedInvocation record(MessageExitCode? error) => (
     quiet: quiet,
     inPlace: inPlace,
     scripts: scripts,
@@ -336,7 +337,7 @@ class _SedArgsState {
 /// stops the parse (or null to continue) plus how many EXTRA argv tokens
 /// were consumed beyond [arg] — 1 for `-e <script>`, whose value the
 /// caller's loop index must skip exactly like the original `++i`.
-(({String message, int exitCode})?, int) _sedConsumeArg(
+MessageExitCodeIntPair _sedConsumeArg(
   String arg,
   List<String> args,
   int i,
@@ -374,7 +375,7 @@ bool _sedToggleFlag(String arg, _SedArgsState s) {
 /// Consumes `-e` (the script in the next token) or `-e<script>`. Returns
 /// the usage error for a bare `-e` with no following token, plus the
 /// EXTRA argv tokens consumed (1 when the script is the next token).
-(({String message, int exitCode})?, int) _sedAddScript(
+MessageExitCodeIntPair _sedAddScript(
   String arg,
   List<String> args,
   int i,
@@ -405,7 +406,7 @@ void _sedAddOperand(String arg, _SedArgsState s) {
 }
 
 /// Post-loop rules: a script is required, and `-i` needs file arguments.
-({String message, int exitCode})? _sedValidate(_SedArgsState s) {
+MessageExitCode? _sedValidate(_SedArgsState s) {
   if (s.scripts.isEmpty) {
     return (
       message: 'usage: sed [-n] [-i] [-e script] [script] [file...]\n',

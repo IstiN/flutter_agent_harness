@@ -10,6 +10,10 @@ import 'package:http/http.dart' as http;
 
 import 'package:fa/sandbox/sandbox_builtins.dart';
 
+typedef NameVersion = ({String name, String version});
+typedef DirNameNameVersion = ({String dirName, String name, String version});
+typedef StdoutStderrError = ({String stdout, String stderr, String? error});
+
 /// Removes a directory tree from the shell's filesystem; a missing directory
 /// is ignored. The path is the verbatim command argument; the closure
 /// resolves it against the shell's current directory.
@@ -556,7 +560,7 @@ final class SandboxPipBuiltins {
   }
 
   /// Splits a dist-info directory name into (normalized name, version).
-  ({String name, String version})? _parseDistInfo(String dirName) {
+  NameVersion? _parseDistInfo(String dirName) {
     if (!dirName.endsWith('.dist-info')) return null;
     final stem = dirName.substring(0, dirName.length - '.dist-info'.length);
     final dash = stem.lastIndexOf('-');
@@ -572,8 +576,7 @@ final class SandboxPipBuiltins {
     return name.toLowerCase().replaceAll(RegExp(r'[-_.]+'), '-');
   }
 
-  Future<List<({String dirName, String name, String version})>>
-  _installedDists() async {
+  Future<List<DirNameNameVersion>> _installedDists() async {
     final entries = await listDirectory(sitePackagesPath) ?? const [];
     final dists = <({String dirName, String name, String version})>[];
     for (final entry in entries) {
@@ -671,9 +674,7 @@ final class SandboxPipBuiltins {
     return _ok(output.toString());
   }
 
-  Future<({String dirName, String name, String version})?> _findDist(
-    String name,
-  ) async {
+  Future<DirNameNameVersion?> _findDist(String name) async {
     final normalized = _normalizeName(name);
     for (final dist in await _installedDists()) {
       if (dist.name == normalized) return dist;
@@ -704,10 +705,7 @@ typedef PipRunResult = ({String stdout, String stderr, int exitCode});
 
 /// Runs one python snippet inside pyodide and returns the captured streams;
 /// [error] is the python exception text (null on success).
-typedef PipPythonRunner =
-    Future<({String stdout, String stderr, String? error})> Function(
-      String code,
-    );
+typedef PipPythonRunner = Future<StdoutStderrError> Function(String code);
 
 /// Full pip-lite orchestration for the web shell: parses [args], handles
 /// help/version/usage errors without touching the [runner] (so those paths
@@ -810,10 +808,7 @@ String _micropipCode(PipArgs parsed) {
 
 /// Formats one runner result into pip-like output by parsing the marker
 /// lines the snippet prints (see [_micropipCode]).
-PipRunResult _formatMicropipResult(
-  PipArgs parsed,
-  ({String stdout, String stderr, String? error}) result,
-) {
+PipRunResult _formatMicropipResult(PipArgs parsed, StdoutStderrError result) {
   final error = result.error;
   if (error != null) {
     return _micropipErrorResult(parsed, error);

@@ -15,16 +15,14 @@ import 'agent_hub_tui.dart';
 import 'tui_editor.dart';
 import 'tui_hit_regions.dart';
 import 'tui_prompt.dart';
-import 'tui_status_line.dart'
-    show StatusLineRoleKey;
+import 'tui_status_line.dart' show StatusLineRoleKey;
 import 'tui_theme.dart';
 import 'tui_chrome.dart';
 import 'termios_guard.dart' show SttyRunner;
 import 'tui_repl.dart' show MenuItem, QueuedMessage, TuiProgramHooks;
 import 'system_notice_render.dart';
 import '../viewport/follow_mode.dart';
-import 'tui_text_width.dart'
-    show tuiFitWidth, tuiTextWidth;
+import 'tui_text_width.dart' show tuiFitWidth, tuiTextWidth;
 import 'paste_image.dart';
 import 'sigint_action.dart';
 import 'subagent_board.dart';
@@ -73,6 +71,8 @@ import 'fa_tui_dispatch.dart';
 export 'fa_tui_dispatch.dart';
 import 'fa_tui_actions.dart';
 export 'fa_tui_actions.dart';
+
+typedef ModelCmdPair = (Model, Cmd?);
 
 // Record type aliases (issue #1997, crap4dart record gates): the update
 // pipeline and the composer/viewport geometry shapes are declared once,
@@ -141,12 +141,15 @@ List<ProgramOption> _programHookOptions(TuiProgramHooks? hooks) {
 /// Internal: shared across the fa_tui facade files.
 @internal
 String faTuiAccent(String s) => tuiAccent(s);
+
 /// Internal: shared across the fa_tui facade files.
 @internal
 String faTuiAccent2(String s) => tuiAccent2(s);
+
 /// Internal: shared across the fa_tui facade files.
 @internal
 String faTuiAccent2Plain(String s) => tuiAccent2Soft(s);
+
 /// Internal: shared across the fa_tui facade files.
 @internal
 String faTuiDim(String s) => tuiDim(s);
@@ -563,9 +566,11 @@ final class FaTuiModel extends Model {
   /// Internal: shared across the fa_tui facade files.
   @internal
   List<String> stickyFmtRows = const [];
+
   /// Internal: shared across the fa_tui facade files.
   @internal
   List<String>? stickyFmtSource;
+
   /// Internal: shared across the fa_tui facade files.
   @internal
   int? stickyFmtWidth;
@@ -576,6 +581,7 @@ final class FaTuiModel extends Model {
   /// Internal: shared across the fa_tui facade files.
   @internal
   TuiHitRegionRegistry hitRegions = TuiHitRegionRegistry();
+
   /// Internal: shared across the fa_tui facade files.
   @internal
   TuiMouseRouter mouseRouter = TuiMouseRouter();
@@ -738,7 +744,7 @@ final class FaTuiModel extends Model {
       forceSyncUpdates ? () => ModeReportMsg(mode: 2026, value: 1) : null;
 
   @override
-  (Model, Cmd?) update(Msg msg) {
+  ModelCmdPair update(Msg msg) {
     // Activity heartbeat for the busy row: any real message while busy
     // (stream deltas, tool rows, key input) proves the stretch is alive;
     // only spinner ticks and busy bookkeeping are excluded.
@@ -898,7 +904,10 @@ final class FaTuiModel extends Model {
     if (isCommandKeystroke(msg.key)) return (this, null);
     final text = msg.keyEvent.text;
     if (text.isNotEmpty && text.length == 1) {
-      return (updateMenuForEditedInput(copyWith(editor: editor.insert(text))), null);
+      return (
+        updateMenuForEditedInput(copyWith(editor: editor.insert(text))),
+        null,
+      );
     }
     return (this, null);
   }
@@ -1501,6 +1510,7 @@ final class FaTuiController {
   /// listening). dart_tui drops sends that arrive before the event loop, so
   /// they are replayed into the initial model at [run] time instead.
   final List<Msg> _pending = [];
+
   /// Internal: shared across the fa_tui facade files.
   @internal
   var running = false;
@@ -1528,6 +1538,7 @@ final class FaTuiController {
   /// Internal: shared across the fa_tui facade files.
   @internal
   int sentNewlines = 0;
+
   /// Internal: shared across the fa_tui facade files.
   @internal
   Timer? outputFlushTimer;

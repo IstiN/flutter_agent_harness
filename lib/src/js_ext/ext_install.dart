@@ -18,6 +18,9 @@ import 'ext_manifest.dart';
 import 'extension_store.dart';
 import 'trust.dart';
 
+typedef StringStringPair = (String, String);
+typedef BranchSha = ({String branch, String? sha});
+
 /// Where an install plan was produced from.
 enum ExtInstallSourceKind { localDir, localZip, github, catalog, bundled }
 
@@ -151,7 +154,7 @@ Future<ExtInstallPlan> planGithubInstall(
   );
 }
 
-(String, String) _validateGithubSource(String ownerSlashRepo) {
+StringStringPair _validateGithubSource(String ownerSlashRepo) {
   final parts = ownerSlashRepo.split('/');
   if (parts.length != 2 || parts[0].isEmpty || parts[1].isEmpty) {
     throw ExtInstallException(
@@ -166,7 +169,7 @@ String _trimTrailingSlash(String url) =>
 
 /// Resolves the default branch (falling back to `HEAD`) and its commit sha
 /// when the refs lookup succeeds.
-Future<({String branch, String? sha})> _resolveGithubBranch(
+Future<BranchSha> _resolveGithubBranch(
   http.Client client,
   String base,
   String owner,

@@ -16,6 +16,8 @@ library;
 import '../env/execution_env.dart';
 import 'lsp_types.dart';
 
+typedef LspTextEditIntPair = (LspTextEdit, int);
+
 int _comparePosition(LspPosition a, LspPosition b) =>
     a.line == b.line ? a.character - b.character : a.line - b.line;
 
@@ -51,7 +53,7 @@ List<LspTextEdit> sortAndValidateTextEdits(List<LspTextEdit> edits) {
 /// Equal start positions tiebreak by original array index descending so
 /// that, applied bottom-up, inserts at the same position land in array
 /// order (per the LSP spec the array order defines the result order).
-int _compareBottomToTop((LspTextEdit, int) a, (LspTextEdit, int) b) {
+int _compareBottomToTop(LspTextEditIntPair a, LspTextEditIntPair b) {
   final startA = a.$1.range.start;
   final startB = b.$1.range.start;
   if (startA.line != startB.line) return startB.line - startA.line;
@@ -63,7 +65,7 @@ int _compareBottomToTop((LspTextEdit, int) a, (LspTextEdit, int) b) {
 
 /// Collapses byte-identical non-empty range edits (idempotent, so duplicate
 /// server output is dropped before overlap validation).
-List<LspTextEdit> _collapseDuplicates(List<(LspTextEdit, int)> indexed) {
+List<LspTextEdit> _collapseDuplicates(List<LspTextEditIntPair> indexed) {
   final unique = <LspTextEdit>[];
   for (final (edit, _) in indexed) {
     final prev = unique.isEmpty ? null : unique.last;

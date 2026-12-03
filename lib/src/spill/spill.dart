@@ -36,6 +36,8 @@ import '../env/execution_env.dart';
 import '../prompts/prompts.g.dart';
 import '../types.dart';
 
+typedef PreviewBoundsPair = (int, int);
+
 /// The smallest preview excerpt bound accepted from config. A section
 /// asking for less is clamped up to this (with a note) so a preview can
 /// never degenerate into a single unreadable line (issue #678 AC11).
@@ -269,7 +271,7 @@ final class SpillsConfig {
   }
 
   /// AC11: a preview bound below the minimum is clamped (with a note).
-  static (int, int) _clampPreviewBounds(
+  static PreviewBoundsPair _clampPreviewBounds(
     int headChars,
     int tailChars,
     List<String> notes,

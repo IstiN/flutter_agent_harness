@@ -24,6 +24,13 @@ import '../exceptions.dart';
 import '../compaction/tuning.dart' show CompactionTuning;
 import '../providers/provider_tuning.dart' show parseProviderTimeoutMs;
 
+typedef KindBaseUrlModelKeyName = ({
+  String kind,
+  String? baseUrl,
+  String model,
+  String? keyName,
+});
+
 /// The default cooldown when a 429 carries no `Retry-After` (issue #418
 /// open question 1: 60s proposed; one-line change if the owner prefers 30s).
 const providerQueueDefaultCooldown = Duration(seconds: 60);
@@ -228,9 +235,7 @@ final class ProviderQueueEntry {
   static ProviderQueueEntry resolvedRef({
     required String name,
     required int position,
-    required ({String kind, String? baseUrl, String model, String? keyName})?
-    Function(String name)
-    resolveRef,
+    required KindBaseUrlModelKeyName? Function(String name) resolveRef,
     Map<Object?, Object?>? overrides,
   }) {
     final where = 'queue entry #$position';
@@ -380,10 +385,7 @@ final class ParsedProviderQueue {
 ParsedProviderQueue parseProviderQueueEntries(
   Object? node, {
   required String source,
-  ({String kind, String? baseUrl, String model, String? keyName})? Function(
-    String name,
-  )?
-  resolveRef,
+  KindBaseUrlModelKeyName? Function(String name)? resolveRef,
 }) {
   if (node is! List) {
     throw ConfigException(
@@ -510,10 +512,7 @@ ParsedProviderQueue parseProviderQueueJsonText(
 ParsedProviderQueue parseProviderQueueYaml(
   Object? node, {
   required String source,
-  ({String kind, String? baseUrl, String model, String? keyName})? Function(
-    String name,
-  )?
-  resolveRef,
+  KindBaseUrlModelKeyName? Function(String name)? resolveRef,
 }) {
   // YAML maps flow values through YamlMap; a yaml list of maps arrives as
   // YamlList which IS a List — normalize scalar wrappers away so the

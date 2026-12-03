@@ -31,6 +31,22 @@ import 'custom_providers.dart';
 import 'env_provider_preconfig.dart';
 import 'headless_provider_key.dart';
 
+typedef ServeA2aServeBridgeCliArgs = ({
+  bool serveA2a,
+  bool serveBridge,
+  List<String> cliArgs,
+});
+typedef KindModelIdBaseUrl = ({String kind, String modelId, String baseUrl});
+typedef RawSpecEndpointConflict = ({
+  String raw,
+  ProviderSpec? spec,
+  bool endpointConflict,
+});
+typedef SavedProviderIssues = ({
+  String? unknownSavedProvider,
+  String? incompatibleSavedEndpoint,
+});
+
 /// `fa serve [--a2a|--bridge] [--port N] [--token T]` interception: the args
 /// parser does not know the serve forms, so [args] is scanned for the bare
 /// `serve` invocation and the serve-specific flags (and their values) are
@@ -38,9 +54,7 @@ import 'headless_provider_key.dart';
 /// form must be selected: [serveA2a]/[serveBridge] say which, and the
 /// caller fails with the usage line when a `serve` invocation carries
 /// neither, both, or is missing its marker.
-({bool serveA2a, bool serveBridge, List<String> cliArgs}) splitServeA2aArgs(
-  List<String> args,
-) {
+ServeA2aServeBridgeCliArgs splitServeA2aArgs(List<String> args) {
   final isServe = args.contains('serve');
   final cliArgs = isServe
       ? [
@@ -362,9 +376,7 @@ const _factoryBaseUrl = 'https://openrouter.ai/api/v1';
 /// when no custom provider exists, or when an entry's `apiType` has no
 /// catalog spec. Deliberate selection is indistinguishable from factory
 /// state, so the guard is "still exactly the factory triple".
-({String kind, String modelId, String baseUrl})? _customProviderBootDefault(
-  CliConfig saved,
-) {
+KindModelIdBaseUrl? _customProviderBootDefault(CliConfig saved) {
   if (saved.providerKind.trim() != _factoryProviderKind ||
       saved.modelId != _factoryModelId ||
       saved.baseUrl != _factoryBaseUrl) {
@@ -386,9 +398,7 @@ const _factoryBaseUrl = 'https://openrouter.ai/api/v1';
 /// .endpointLocked]) over a foreign persisted baseUrl is an unservable
 /// PAIR: a partial write (provider overwritten, stale endpoint kept) would
 /// otherwise die at the key gate with self-contradictory guidance.
-({String raw, ProviderSpec? spec, bool endpointConflict}) _judgeSavedRestore(
-  CliConfig saved,
-) {
+RawSpecEndpointConflict _judgeSavedRestore(CliConfig saved) {
   final raw = saved.providerKind.trim();
   final spec = raw.isEmpty ? null : resolveCliProviderSpec(raw);
   final endpointConflict =
@@ -481,8 +491,7 @@ String _bootProvider({
 /// was judged unservable. An explicit override (flag or preconfig) silences
 /// both — the saved value never took effect, so there is nothing to warn
 /// about.
-({String? unknownSavedProvider, String? incompatibleSavedEndpoint})
-_savedRestoreReports({
+SavedProviderIssues _savedRestoreReports({
   required String savedRaw,
   required ProviderSpec? savedSpec,
   required bool endpointConflict,

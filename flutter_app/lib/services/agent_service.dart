@@ -105,7 +105,8 @@ export 'agent_service_history.dart' show AgentServiceHistory;
 export 'agent_service_wiring.dart' show AgentServiceWiring;
 export 'agent_service_inbox.dart' show AgentServiceInbox;
 export 'agent_service_host_builder.dart' show AgentServiceHostBuilder;
-export 'agent_service_skills.dart' show AgentServiceSkills, seedBuiltinSkillPointers;
+export 'agent_service_skills.dart'
+    show AgentServiceSkills, seedBuiltinSkillPointers;
 export 'agent_service_lifecycle.dart' show AgentServiceLifecycle;
 export 'agent_service_transcript.dart' show AgentServiceTranscript;
 export 'agent_service_assistant.dart' show AgentServiceAssistant;
@@ -120,6 +121,14 @@ export 'agent_service_runs.dart'
         completeOnceConversation,
         completeOnceText;
 export 'agent_service_subagents.dart' show AgentServiceSubagents;
+
+typedef WindowSourceUncappedCap = ({
+  int window,
+  CapabilityWindowLayer source,
+  int uncapped,
+  int? cap,
+});
+typedef StringStringPair = (String, String);
 
 /// A UI-facing chat message.
 
@@ -163,7 +172,8 @@ class AgentService extends ChangeNotifier
   /// The agent's opt-in hub membership (issue #402) — surfaces read the
   /// live state and toggle the join from here.
   AgentNetworkController get agentNetwork =>
-      agentNetworkValue ?? (throw StateError('agentNetwork before initialize()'));
+      agentNetworkValue ??
+      (throw StateError('agentNetwork before initialize()'));
 
   /// The sleep-prevention guard (issue #325): acquired on `initialize`,
   /// released on `dispose`. Null (tests, web, `off` config) runs the
@@ -1298,7 +1308,8 @@ class AgentService extends ChangeNotifier
   /// never builds the messaging fabric, so widget tests that exercise
   /// subagent surfaces (badge, task list) install a bare manager here.
   @visibleForTesting
-  set subagentManager(SubagentManager? manager) => subagentManagerValue = manager;
+  set subagentManager(SubagentManager? manager) =>
+      subagentManagerValue = manager;
 
   /// Task tool config (child surface set after registry is built).
   /// Internal: shared across the agent_service facade files.
@@ -1502,6 +1513,7 @@ class AgentService extends ChangeNotifier
   /// `webllm`, ...). Updated by [reconfigure].
   @override
   String get providerKind => providerKindValue;
+
   /// Internal: shared across the agent_service facade files.
   late String providerKindValue;
 
@@ -1549,8 +1561,7 @@ class AgentService extends ChangeNotifier
   /// ([resolveModelCapabilities]) — the same precedence the request
   /// build and the compaction math use, never a re-derived copy. Null
   /// when no connection has been resolved yet.
-  ({int window, CapabilityWindowLayer source, int uncapped, int? cap})?
-  get modelContextWindow {
+  WindowSourceUncappedCap? get modelContextWindow {
     final base = _activeConfigWindow;
     if (base == null) return null;
     final model = agent.state.model;
@@ -1631,7 +1642,7 @@ class AgentService extends ChangeNotifier
   /// Reads the last [tail] messages of subagent [id]'s session as
   /// `(role, text)` pairs (settings Agents section → observe). Empty when
   /// the child session is unavailable or the id is unknown.
-  Future<List<(String, String)>> observeSubagent(
+  Future<List<StringStringPair>> observeSubagent(
     String id, {
     int tail = 20,
   }) async {
@@ -1647,7 +1658,7 @@ class AgentService extends ChangeNotifier
   /// The try-body of [observeSubagent]: verify the child session file
   /// still exists, open it, and return its tail pairs. Throws on any
   /// backend failure — the caller degrades to empty.
-  Future<List<(String, String)>> _observeSubagentSessionTail(
+  Future<List<StringStringPair>> _observeSubagentSessionTail(
     SubagentHandle handle,
     int tail,
   ) async {
@@ -1695,7 +1706,7 @@ class AgentService extends ChangeNotifier
 
   /// The last [tail] messages as `(role, text)` pairs — the observe
   /// payload. Public for tests.
-  static List<(String, String)> tailMessagePairs(
+  static List<StringStringPair> tailMessagePairs(
     List<Message> messages,
     int tail,
   ) {
@@ -1725,6 +1736,7 @@ class AgentService extends ChangeNotifier
   /// Base URL and API key of the active backend, tracked alongside
   /// [providerKindValue] so the media gateway's fallback follows [reconfigure].
   late String activeBaseUrlValue;
+
   /// Internal: shared across the agent_service facade files.
   late String activeApiKey;
 
@@ -1739,6 +1751,7 @@ class AgentService extends ChangeNotifier
   /// `null` for services constructed around a pre-constructed [Agent]
   /// (tests).
   MediaGateway? get mediaGateway => mediaGatewayValue;
+
   /// Internal: shared across the agent_service facade files.
   MediaGateway? mediaGatewayValue;
 
@@ -1746,6 +1759,7 @@ class AgentService extends ChangeNotifier
   /// `jsr.fa.media.readVideo` bridge. `null` for services constructed
   /// around a pre-constructed [Agent] (tests).
   VideoReader? get videoReader => videoReaderValue;
+
   /// Internal: shared across the agent_service facade files.
   VideoReader? videoReaderValue;
 
@@ -1833,6 +1847,7 @@ class AgentService extends ChangeNotifier
   /// The relayed session id currently attached to (the manager's entry
   /// key can lag it). `null` on local services.
   String? get liveSessionId => null;
+
   /// Internal: shared across the agent_service facade files.
   final AgentConfig? config;
 
@@ -1902,8 +1917,10 @@ class AgentService extends ChangeNotifier
 
   /// Internal: shared across the agent_service facade files.
   bool isStreamingValue = false;
+
   /// Internal: shared across the agent_service facade files.
   int? backgroundTaskId;
+
   /// Internal: shared across the agent_service facade files.
   Timer? liveActivityEndTimer;
 
@@ -1972,8 +1989,10 @@ class AgentService extends ChangeNotifier
   /// events). Null while idle or on platforms without file info. Disabled
   /// in widget tests (a pending periodic timer fails the test binding).
   Timer? sessionWatchTimer;
+
   /// Internal: shared across the agent_service facade files.
   int sessionWatchBytes = -1;
+
   /// Internal: shared across the agent_service facade files.
   final bool watchExternalSessions;
 
@@ -2000,6 +2019,7 @@ class AgentService extends ChangeNotifier
   /// [loadHistoryCount] is the explicit whole-file scan.
   @override
   int? get historyAboveCount => _windowed == null ? 0 : historyAboveCountValue;
+
   /// Internal: shared across the agent_service facade files.
   int? historyAboveCountValue;
 
@@ -2049,6 +2069,7 @@ class AgentService extends ChangeNotifier
   /// the live transcript's error line.
   @override
   String? get historyLoadError => historyLoadErrorValue;
+
   /// Internal: shared across the agent_service facade files.
   String? historyLoadErrorValue;
 
@@ -2137,10 +2158,13 @@ class AgentService extends ChangeNotifier
 
   /// Internal: shared across the agent_service facade files.
   Session? session;
+
   /// Internal: shared across the agent_service facade files.
   String? sessionId;
+
   /// Internal: shared across the agent_service facade files.
   String? sessionFile;
+
   /// Internal: shared across the agent_service facade files.
   int persistedCount = 0;
 
@@ -2168,6 +2192,7 @@ class AgentService extends ChangeNotifier
   /// dump is redacted under the config active at capture time (E1).
   /// Internal: shared across the agent_service facade files.
   TrajectoryBlobPersister? trajectoryBlobPersister;
+
   /// Internal: shared across the agent_service facade files.
   Session? trajectoryBlobPersisterSession;
 
@@ -2193,8 +2218,10 @@ class AgentService extends ChangeNotifier
   /// session open/switch, mirrored live from agent events, and fed the
   /// finalized records on every persist.
   final TrajectoryServiceFeed trajectoryFeed = TrajectoryServiceFeed();
+
   /// Internal: shared across the agent_service facade files.
   FahChatMessage? currentAssistantMessage;
+
   /// Internal: shared across the agent_service facade files.
   FahChatMessage? currentThinkingMessage;
 
@@ -2212,6 +2239,7 @@ class AgentService extends ChangeNotifier
   /// (the env is shared across sessions; the session's own folder is not).
   /// Null until a session materializes.
   String? get currentSessionCwd => sessionCwd;
+
   /// Internal: shared across the agent_service facade files.
   String? sessionCwd;
 
@@ -2220,8 +2248,10 @@ class AgentService extends ChangeNotifier
   /// poll). This is what makes two Fa instances chat live.
   /// Internal: shared across the agent_service facade files.
   Timer? inboxWatchTimer;
+
   /// Internal: shared across the agent_service facade files.
   var inboxWakeRunning = false;
+
   /// Internal: shared across the agent_service facade files.
   var disposed = false;
 
@@ -2532,6 +2562,7 @@ class AgentService extends ChangeNotifier
   /// killed long coding tasks ("Request was aborted" after 90 s of healthy
   /// streaming). Long tool calls suppress it via [activeToolCalls].
   Timer? idleWatchdog;
+
   /// Internal: shared across the agent_service facade files.
   int activeToolCalls = 0;
 

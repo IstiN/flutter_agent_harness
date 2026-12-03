@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef StringStringPair = (String, String);
+
 /// Polls the live-session presence store shared with the `fa` CLI: the
 /// sessions currently owned by a running CLI process (green-dot in the
 /// session lists, attachable). The CLI heartbeats into the store every
@@ -116,7 +118,7 @@ SessionAttachTransport fileAttachTransport({
 /// a session from another workspace. The running CLI colocates its inbox at
 /// exactly `<thisRoot>/<thisSlug>/messages/<sessionId>_main/inbox`, so the
 /// app must write there and nowhere else.
-(String, String) sessionRootAndSlugForPath({
+StringStringPair sessionRootAndSlugForPath({
   required String defaultRoot,
   required String? sessionPath,
   required String fallbackCwd,
@@ -131,12 +133,12 @@ SessionAttachTransport fileAttachTransport({
 /// Parses `<root>/<slug>/<file>.jsonl` into `(root, slug)`; null when the
 /// path is null/empty or does not carry both separators (the caller falls
 /// back to the default root plus the encoded cwd).
-(String, String)? sessionRootAndSlugFromPath(String? path) {
+StringStringPair? sessionRootAndSlugFromPath(String? path) {
   if (path == null || path.isEmpty) return null;
   return _parseSessionRootSlug(path);
 }
 
-(String, String)? _parseSessionRootSlug(String path) {
+StringStringPair? _parseSessionRootSlug(String path) {
   final fileNameSlash = path.lastIndexOf('/');
   final slugSlash = fileNameSlash > 0
       ? path.lastIndexOf('/', fileNameSlash - 1)

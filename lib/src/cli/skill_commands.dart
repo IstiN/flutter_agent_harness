@@ -3,6 +3,7 @@
 /// library importing `agent_cli.dart`, so the extension reaches the
 /// class's public/@internal surface with no other change.
 library;
+
 import 'dart:async';
 import 'package:meta/meta.dart';
 import 'package:yaml/yaml.dart';
@@ -23,6 +24,11 @@ import 'provider_flow.dart';
 import '../types.dart';
 
 import 'agent_cli.dart';
+
+typedef MapStringPair = (Map<String, bool>?, String?);
+typedef SkillSkillPair = (Skill?, Skill?);
+typedef StringStringPair = (String, String);
+typedef NameEnableScope = ({String name, bool enable, String scope});
 typedef _MergeSeed = ({SkillsConfig config, YamlMap? section, String? error});
 
 /// Implementation members of [AgentCli] for skills: third-party access
@@ -45,14 +51,8 @@ extension AgentCliSkillsExt on AgentCli {
   @internal
   Future<bool> detectThirdPartySkillDirs() async {
     if (skillsAccess == SkillsAccess.granted) return false;
-    final skillRoots = defaultSkillRoots(
-      cwd: env.cwd,
-      homeDir: config.homeDir,
-    );
-    final agentRoots = defaultAgentRoots(
-      cwd: env.cwd,
-      homeDir: config.homeDir,
-    );
+    final skillRoots = defaultSkillRoots(cwd: env.cwd, homeDir: config.homeDir);
+    final agentRoots = defaultAgentRoots(cwd: env.cwd, homeDir: config.homeDir);
     for (final root in [...skillRoots.projectRoots, ...skillRoots.userRoots]) {
       if (!root.isThirdParty) continue;
       if ((await env.listDir(root.path)).valueOrNull != null) return true;
@@ -263,7 +263,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// The strict parse behind [_readProjectSkillToggles]: returns
   /// `(null, null)` when the file or the section is absent, `(null,
   /// message)` when the file/section is broken, else the parsed toggles.
-  Future<(Map<String, bool>?, String?)> _readProjectSkillTogglesFile() async {
+  Future<MapStringPair> _readProjectSkillTogglesFile() async {
     final path = '${env.cwd}/.fah/config.yaml';
     final source = (await env.readTextFile(path)).valueOrNull;
     if (source == null || source.trim().isEmpty) return (null, null);
@@ -548,7 +548,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// hit prints the dim refresh warning and the caller renders it exactly
   /// as if indexed; a true miss keeps the caller's exact `unknown skill`
   /// wording (AC4).
-  Future<(Skill?, Skill?)> _coldResolveSkill(String name) async {
+  Future<SkillSkillPair> _coldResolveSkill(String name) async {
     await reloadSkills();
     final discovered = skills
         .where((s) => s.name.toLowerCase() == name.toLowerCase())
@@ -567,7 +567,7 @@ extension AgentCliSkillsExt on AgentCli {
   }
 
   /// Splits `/skill:<name> [args]` into the skill name and its args.
-  (String, String) _parseSkillInvocation(String rest) {
+  StringStringPair _parseSkillInvocation(String rest) {
     final splitAt = rest.indexOf(RegExp(r'\s'));
     final name = (splitAt < 0 ? rest : rest.substring(0, splitAt)).trim();
     final args = splitAt < 0 ? '' : rest.substring(splitAt).trim();
@@ -627,9 +627,7 @@ extension AgentCliSkillsExt on AgentCli {
   /// `pendingPromptAnswer` from the loop's next reads).
   Future<void> _skillsAccessEntry(List<String> args) async {
     final bareInteractiveLine =
-        args.isEmpty &&
-        io.isInteractive &&
-        !(useTui && tuiController != null);
+        args.isEmpty && io.isInteractive && !(useTui && tuiController != null);
     if (bareInteractiveLine) {
       unawaited(_openSkillsAccessPicker());
       return;
@@ -1013,7 +1011,7 @@ extension AgentCliSkillsExt on AgentCli {
 
   /// One Skills-flow pass: skill → on/off → scope. Null when the user
   /// cancels any step (or picks Done at the skill list).
-  Future<({String name, bool enable, String scope})?> _pickSkillToggle() async {
+  Future<NameEnableScope?> _pickSkillToggle() async {
     final name = await _pickSkillName();
     if (name == null) return null;
     final enable = await _pickSkillEnable(name);

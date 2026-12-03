@@ -13,13 +13,13 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'app_log.dart';
 
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/services/skills_toggles_store.dart';
 import 'agent_service.dart';
 
+typedef StringListPair = (String, List<Skill>);
 
 /// Fingerprints of the pre-#1151 seeded skill copies this cleanup
 /// retires: the old seeder wrote these files on every launch, so they
@@ -159,7 +159,7 @@ Future<void> seedBuiltinSkillPointers(ExecutionEnv env) async {
 /// hosts republish them onto the agent so the operative-pin registry
 /// rebuilds from the same list the prompt index renders).
 /// Internal: shared across the agent_service facade files.
-Future<(String, List<Skill>)> discoverPromptSuffix(
+Future<StringListPair> discoverPromptSuffix(
   ExecutionEnv env,
   SkillsAccess access, {
   String? homeDir,

@@ -58,6 +58,8 @@ export 'package:flutter_agent_harness/src/cli/dap_menu_options.dart'
     show dapMenuOptions;
 import 'package:flutter_agent_harness/src/cli/dap_menu_options.dart';
 
+typedef HostNameChannel = ({String host, String? name, String? channel});
+
 /// Plugin name used by `--plugin hub` and `.fah/packages.yaml`.
 const _pluginName = 'hub';
 
@@ -1814,9 +1816,7 @@ final class HubPluginHost implements FahPlugin {
     await _connectMenuInput(context, input);
   }
 
-  Future<({String host, String? name, String? channel})?> _promptMenuConnection(
-    PluginContext context,
-  ) async {
+  Future<HostNameChannel?> _promptMenuConnection(PluginContext context) async {
     final ask = context.askLine!;
     // Pre-fill the current hub url: reconnecting is an Enter away, and a
     // stale port is easy to edit in place.
@@ -1869,7 +1869,7 @@ final class HubPluginHost implements FahPlugin {
 
   Future<void> _connectMenuInput(
     PluginContext context,
-    ({String host, String? name, String? channel}) input,
+    HostNameChannel input,
   ) async {
     try {
       final connection = await _hub.connectTo(

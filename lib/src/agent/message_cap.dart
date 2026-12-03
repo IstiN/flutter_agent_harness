@@ -31,6 +31,9 @@ import '../overflow.dart' show MessageCapRefusal;
 import '../types.dart' show AssistantMessage, Message, ToolCall;
 import 'tool_pairing.dart' show repairToolPairing;
 
+typedef UnitsVerbatim = ({List<List<Message>> units, List<Message> verbatim});
+typedef NextIndexUnit = ({int nextIndex, List<Message>? unit});
+
 /// The default margin between the live message count and the learned cap
 /// at which the pre-emptive compaction trigger fires (open question 1 on
 /// the card: `cap − margin`). 16 messages ≈ several turns of tool-call +
@@ -308,10 +311,7 @@ int _coalesceRegionEnd(List<Message> messages) {
 /// and the pairing repair hoists whatever still floats back next to the
 /// call. Merging a half-group would orphan the far-side result (repair
 /// drops orphans — the tool content silently disappears).
-({List<List<Message>> units, List<Message> verbatim}) _groupCoalesceUnits(
-  List<Message> messages,
-  int regionEnd,
-) {
+UnitsVerbatim _groupCoalesceUnits(List<Message> messages, int regionEnd) {
   final units = <List<Message>>[];
   final verbatim = <Message>[];
   final consumed = <int>{};
@@ -346,7 +346,7 @@ int _coalesceRegionEnd(List<Message> messages) {
 /// answers from beyond the cut), the group rides [verbatim] instead and
 /// the displaced in-region results are hoisted into [verbatim] too (see
 /// [_displacedResults]).
-({int nextIndex, List<Message>? unit}) _collectToolGroup(
+NextIndexUnit _collectToolGroup(
   List<Message> messages,
   int start,
   int regionEnd,

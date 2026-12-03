@@ -1,14 +1,14 @@
 /// Approval prompt and TUI rendering split from [AgentCli] to keep
 /// agent_cli.dart under the repo's 2800-line size gate.
 library;
+
 import 'dart:async';
 import 'package:meta/meta.dart';
 import 'agent_event_handler.dart';
 import 'ansi_markdown.dart';
 import 'live_token_rate_meter.dart';
 import 'status_line_git_probe.dart';
-import 'tui_status_line.dart'
-    show StatusLineSnapshot,formatTokenRate;
+import 'tui_status_line.dart' show StatusLineSnapshot, formatTokenRate;
 import '../probable_overflow.dart' show isProbableOverflowError;
 import '../agent/agent_loop.dart';
 import '../agent/stuck_tool.dart';
@@ -27,8 +27,7 @@ import '../model.dart';
 import '../model_roles/model_roles.dart';
 import 'tool_row_content.dart';
 import 'tool_rows.dart';
-import '../providers/provider_common.dart'
-    show authExpiredProvider;
+import '../providers/provider_common.dart' show authExpiredProvider;
 import '../providers/quota.dart';
 import 'agent_cli_io_gauges.dart';
 import 'custom_providers.dart';
@@ -49,6 +48,7 @@ import 'agent_cli_run.dart';
 
 import 'agent_cli.dart';
 
+typedef AnswerNumber = ({AskAnswer? answer, int? number});
 
 /// Implementation members of [AgentCli] for approval prompts.
 extension ApprovalCommands on AgentCli {
@@ -367,10 +367,7 @@ extension ApprovalCommands on AgentCli {
   /// non-number becomes free text, and an out-of-range number comes back as
   /// ([AskAnswer?].answer = null, number) so the loop can complain and
   /// retry.
-  ({AskAnswer? answer, int? number}) _parseOptionAnswer(
-    AskQuestion question,
-    String line,
-  ) {
+  AnswerNumber _parseOptionAnswer(AskQuestion question, String line) {
     final number = int.tryParse(line);
     if (number == null) return (answer: AskAnswer.text(line), number: null);
     if (number >= 1 && number <= question.options.length) {
@@ -1015,9 +1012,7 @@ extension ApprovalCommands on AgentCli {
     );
     final stats = await future;
     if (stats == null) {
-      logDiagnostic(
-        'sessions_container unreadable root=${config.sessionRoot}',
-      );
+      logDiagnostic('sessions_container unreadable root=${config.sessionRoot}');
       return;
     }
     logDiagnostic(
@@ -1298,9 +1293,7 @@ extension ApprovalCommands on AgentCli {
             isProbableOverflowError(message.errorMessage)) {
           pendingContextStop = message;
         } else {
-          logDiagnostic(
-            'turn end sid=$logSid stop=${message.stopReason.name}',
-          );
+          logDiagnostic('turn end sid=$logSid stop=${message.stopReason.name}');
         }
       case AgentEndEvent():
         // A context stop that will continue is not the end of the run:
@@ -1526,8 +1519,7 @@ extension ApprovalCommands on AgentCli {
   /// buffers: a headless run's log is its UI, and a log that reveals the
   /// answer only at message end is not a narrative.
   bool get _buffersAnswer =>
-      !logFidelity.liveText &&
-      markdownSurface.mode != MarkdownSurfaceMode.raw;
+      !logFidelity.liveText && markdownSurface.mode != MarkdownSurfaceMode.raw;
 
   /// Whether this surface streams thinking deltas live: the TUI always
   /// has; the LOG face does by default since gh-1433 (the log is the
@@ -1603,8 +1595,7 @@ extension ApprovalCommands on AgentCli {
       // Degenerate stream (End without Start): the narration after it
       // still holds — open a pre-stamped segment.
       postToolHolds.add(
-        PostToolNarrationHold()
-          ..toolCallId = assistantMessageEvent.toolCall.id,
+        PostToolNarrationHold()..toolCallId = assistantMessageEvent.toolCall.id,
       );
     }
   }

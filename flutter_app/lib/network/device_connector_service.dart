@@ -70,6 +70,8 @@ import 'device_outbox_store.dart';
 import 'fa_network_client.dart';
 import 'network_session_manager.dart';
 
+typedef NetworkDmPub = ({String network, String dmPub});
+
 typedef _RosterProjection = ({
   List<DeviceRosterAgent> agents,
   List<DeviceRosterSession> sessions,
@@ -1077,10 +1079,7 @@ class DeviceConnectorService {
     if (_rosterActive) unawaited(_syncRosterSessions());
   }
 
-  ({String network, String dmPub}) _findDmTarget(
-    String deviceId,
-    String agentName,
-  ) {
+  NetworkDmPub _findDmTarget(String deviceId, String agentName) {
     final address = agentAddress(agentName, deviceId);
     final target = _remoteDmPubs[address];
     if (target != null) return target;

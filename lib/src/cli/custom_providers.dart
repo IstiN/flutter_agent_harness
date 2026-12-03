@@ -21,6 +21,11 @@ import '../model_roles/provider_catalog.dart';
 import '../providers/codemie_sso.dart' show codeMieProjectHeader;
 import '../providers/provider_tuning.dart' show parseProviderTimeoutMs;
 
+typedef EntriesNotes = ({
+  List<CustomProviderEntry> entries,
+  List<String> notes,
+});
+
 /// The api types a custom provider can take (the adapter dialect), mapping
 /// one-to-one to catalog specs. Includes OAuth/SSO-backed catalog providers
 /// (openrouter, codemie) — their connect flows save registry entries so
@@ -386,9 +391,8 @@ final class CustomProviderRegistry {
   CustomProviderRegistry(List<CustomProviderEntry> entries)
     : this._loaded(_mergeOnLoad(entries));
 
-  CustomProviderRegistry._loaded(
-    ({List<CustomProviderEntry> entries, List<String> notes}) loaded,
-  ) : entries = loaded.entries,
+  CustomProviderRegistry._loaded(EntriesNotes loaded)
+    : entries = loaded.entries,
       mergeNotes = loaded.notes;
 
   /// All saved entries, in insertion order.
@@ -444,9 +448,7 @@ final class CustomProviderRegistry {
   /// are ONE pass over the source, so every note names the record that
   /// actually survives — a ghost-first load keeps `chatgpt.com` and the
   /// note must say so, not the ghost it displaced.
-  static ({List<CustomProviderEntry> entries, List<String> notes}) _mergeOnLoad(
-    List<CustomProviderEntry> source,
-  ) {
+  static EntriesNotes _mergeOnLoad(List<CustomProviderEntry> source) {
     final survivors = <String, CustomProviderEntry>{};
     final order = <String>[];
     final notes = <String>[];

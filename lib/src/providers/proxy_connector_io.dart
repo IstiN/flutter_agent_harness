@@ -38,6 +38,8 @@ import 'package:http/io_client.dart' show IOClient;
 
 import 'proxy_connector.dart';
 
+typedef StringIntPair = (String, int);
+
 /// Builds the [ProxyConnector] for [config]'s `network:` block.
 ///
 /// [onBadCertificate] overrides TLS certificate validation for the proxy
@@ -468,7 +470,7 @@ String _connectAuthority(String requestLine) {
 
 /// The absolute-form http(s) target of a plain proxied request line, or
 /// null when the line does not carry a parseable absolute URL.
-(String, int)? _absoluteFormTarget(String requestLine) {
+StringIntPair? _absoluteFormTarget(String requestLine) {
   final parts = requestLine.split(' ');
   if (parts.length < 2) return null;
   final uri = Uri.tryParse(parts[1]);
@@ -499,7 +501,7 @@ String _unwrapIpv6(String rawHost) =>
 /// Splits an authority into host + port (defaulting to [fallbackPort]
 /// when the port text is empty). Throws [SocketException] on an
 /// unparsable authority; the host part keeps IPv6 brackets stripped.
-(String, int) _splitAuthority(
+StringIntPair _splitAuthority(
   String authority,
   String requestLine, {
   required int fallbackPort,
@@ -520,7 +522,7 @@ String _unwrapIpv6(String rawHost) =>
 /// CONNECT host:port from the request line, else the Host header — the
 /// relay target every accepted inbound is bound through. Public and
 /// socket-free so the unit suite drives the parse paths directly.
-(String, int) relayTargetOf(String requestLine, String head) {
+StringIntPair relayTargetOf(String requestLine, String head) {
   if (requestLine.startsWith('CONNECT')) {
     // CONNECT carries no scheme — the tunnel target is https by
     // convention; an explicit port in the authority wins.
@@ -673,7 +675,7 @@ final class _ProxyRelay {
   }
 
   /// CONNECT host:port from the request line, else the Host header.
-  (String, int) _targetOf(String requestLine, String head) =>
+  StringIntPair _targetOf(String requestLine, String head) =>
       relayTargetOf(requestLine, head);
 
   /// Pipes the already-attached [iterator] into [to]. A clean end just

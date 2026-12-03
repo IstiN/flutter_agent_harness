@@ -11,6 +11,10 @@ import 'tool_rows.dart';
 import 'tui_chrome.dart';
 import 'tui_theme.dart';
 
+typedef LabelFirstLinePair = (String label, String firstLine);
+typedef StringPair = (String, String);
+typedef ListIntPair = (List<List<String>> entries, int firstIndex);
+
 /// The restored-transcript renderer (issue #446): ONE pipeline for live and
 /// replayed history. Every row type the live TUI draws is drawn here by the
 /// SAME builder — tool rows through the live end-row grammar ([tuiToolCard]
@@ -172,7 +176,7 @@ String? _summaryMarkerLine(String text) {
   return '$label$hint';
 }
 
-(String label, String firstLine)? _summaryMarker(String text) {
+LabelFirstLinePair? _summaryMarker(String text) {
   final isCompaction = text.startsWith(compactionSummaryPrefix);
   if (!isCompaction && !text.startsWith(branchSummaryPrefix)) return null;
   final body = text.substring(
@@ -311,7 +315,7 @@ List<String>? _replayUserPrelude(Message message) {
 /// The `(prefix, body)` pair for one replayed message: `you: ` over user
 /// text, `fa:  ` over assistant text + tool rows, and an empty pair for
 /// anything else (results never render standalone).
-(String, String) _replayPrefixAndBody(
+StringPair _replayPrefixAndBody(
   Message message, {
   required Map<String, ToolResultMessage> results,
   required String? cwd,
@@ -384,7 +388,7 @@ List<String> restoredInputHistory(List<Message> messages) {
 /// WHOLE messages rather than decapitating the tail's content. Tool results
 /// attach to their calls' rows (see [replayToolRow]); they never render
 /// standalone.
-(List<List<String>> entries, int firstIndex) buildReplayEntries(
+ListIntPair buildReplayEntries(
   List<Message> messages, {
   required bool tui,
   required int width,

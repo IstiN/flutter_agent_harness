@@ -23,6 +23,9 @@ import 'wasm_shell_paths.dart';
 import 'wasm_shell_stage_io.dart';
 import 'wasm_shell_stages.dart';
 
+typedef CeilingLogFile = ({JobLogCeiling ceiling, io.RandomAccessFile logFile});
+typedef ModuleArgv = ({WasmModule? module, List<String> argv});
+
 /// Parsed `stat` argv under construction: the `-c`/`--format` template
 /// and the file operands.
 final class _StatArgs {
@@ -89,13 +92,11 @@ extension WasiShellTier4 on WasiSandboxShell {
 
   /// Builds the log ceiling, then eagerly opens the log file — in that
   /// order, so a ceiling error can never leak an opened fd (issue #919).
-  Future<
-    Result<
-      ({JobLogCeiling ceiling, io.RandomAccessFile logFile}),
-      ExecutionError
-    >
-  >
-  buildJobLog(String id, String logPath, ShellExecOptions? options) async {
+  Future<Result<CeilingLogFile, ExecutionError>> buildJobLog(
+    String id,
+    String logPath,
+    ShellExecOptions? options,
+  ) async {
     final ceiling = _jobLogCeiling(id, logPath, options);
     if (ceiling.isErr) return Err(ceiling.errorOrNull!);
     final logOpen = await openJobLog(logPath);
@@ -236,49 +237,42 @@ extension WasiShellTier4 on WasiSandboxShell {
 
   /// The module+argv for a command backed by an eagerly compiled single
   /// binary, or null.
-  ({WasmModule? module, List<String> argv})? _resolveSingle(String command) =>
-      switch (command) {
-        'rg' => (module: rg, argv: const ['rg']),
-        'find' => (module: find, argv: const ['find']),
-        'sed' => (module: sed, argv: const ['sed']),
-        'awk' => (module: awk, argv: const ['awk']),
-        _ => null,
-      };
+  ModuleArgv? _resolveSingle(String command) => switch (command) {
+    'rg' => (module: rg, argv: const ['rg']),
+    'find' => (module: find, argv: const ['find']),
+    'sed' => (module: sed, argv: const ['sed']),
+    'awk' => (module: awk, argv: const ['awk']),
+    _ => null,
+  };
 
   /// The module+argv for an archive tool (`zip` serves both `zip` and
   /// `unzip` through the multicall binary), or null.
-  ({WasmModule? module, List<String> argv})? _resolveArchive(String command) =>
-      switch (command) {
-        'tar' => (module: tar, argv: const ['tar']),
-        'gzip' => (module: gzip, argv: const ['gzip']),
-        'zip' => (module: zip, argv: const ['zip']),
-        'unzip' => (module: zip, argv: const ['zip_util']),
-        _ => null,
-      };
+  ModuleArgv? _resolveArchive(String command) => switch (command) {
+    'tar' => (module: tar, argv: const ['tar']),
+    'gzip' => (module: gzip, argv: const ['gzip']),
+    'zip' => (module: zip, argv: const ['zip']),
+    'unzip' => (module: zip, argv: const ['zip_util']),
+    _ => null,
+  };
 
   /// The module+argv for a heavy interpreter that compiles lazily on
   /// first use (issue #640), or null.
-  ({WasmModule? module, List<String> argv})? _resolveInterpreter(
-    String command,
-  ) => switch (command) {
+  ModuleArgv? _resolveInterpreter(String command) => switch (command) {
     'python' || 'python3' => (module: python, argv: const ['python']),
     'qjs' || 'js' => (module: qjs, argv: const ['qjs']),
     _ => null,
   };
 
   /// The module+argv for a lazily compiled engine, or null.
-  ({WasmModule? module, List<String> argv})? _resolveEngine(String command) =>
-      switch (command) {
-        'sqlite3' => (module: sqlite3, argv: const ['sqlite3']),
-        'lua' => (module: lua, argv: const ['lua']),
-        _ => null,
-      };
+  ModuleArgv? _resolveEngine(String command) => switch (command) {
+    'sqlite3' => (module: sqlite3, argv: const ['sqlite3']),
+    'lua' => (module: lua, argv: const ['lua']),
+    _ => null,
+  };
 
   /// The registered module+argv for [command], or null when it is not a
   /// known WASM command (the caller falls back to the coreutils applet).
-  ({WasmModule? module, List<String> argv})? resolveRegistered(
-    String command,
-  ) =>
+  ModuleArgv? resolveRegistered(String command) =>
       _resolveSingle(command) ??
       _resolveArchive(command) ??
       _resolveInterpreter(command) ??

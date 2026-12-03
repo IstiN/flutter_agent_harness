@@ -32,6 +32,14 @@ import 'session_images.dart';
 import 'session_record.dart';
 import 'session_storage.dart';
 
+typedef RecordsStartsEnds = ({
+  List<SessionRecord> records,
+  List<int> starts,
+  List<int> ends,
+});
+typedef SessionChunkStringPair = (SessionChunk, String?);
+typedef ReanchoredDelta = ({bool reanchored, List<SessionRecord> delta});
+
 /// Append-only session storage over a byte-scanned window of the file.
 ///
 /// Segment boundary (gh-1077): this view is bound to the ACTIVE segment
@@ -514,8 +522,7 @@ final class WindowedSessionStorage
   /// and returns the new records with their line starts/ends,
   /// oldest-first. Split out of `loadAllOlder` to keep the CRAP ratchet
   /// (CC ≤ 12) — the loop is one cohesive pass.
-  Future<({List<SessionRecord> records, List<int> starts, List<int> ends})>
-  _scanFileHeadStrips(int top, int maxBytes) async {
+  Future<RecordsStartsEnds> _scanFileHeadStrips(int top, int maxBytes) async {
     final records = <SessionRecord>[];
     final starts = <int>[];
     final ends = <int>[];
@@ -688,7 +695,7 @@ final class WindowedSessionStorage
   /// for the branch join. `null` when no pass applies (no history above,
   /// branch root resident, or the file top reached - `_hasOlder` then
   /// goes false).
-  Future<(SessionChunk, String?)?> _readOlderChunk(
+  Future<SessionChunkStringPair?> _readOlderChunk(
     int maxRecords,
     int maxBytes,
   ) async {
@@ -806,8 +813,7 @@ final class WindowedSessionStorage
   /// branch and the caller must replace, not append. While the user is
   /// deep-paged (window bottom above the file tail) appends only
   /// advance the below-count — they page in through [loadNewer].
-  Future<({bool reanchored, List<SessionRecord> delta})>
-  ingestAppended() async {
+  Future<ReanchoredDelta> ingestAppended() async {
     final info = await _reader.stat();
     if (info == null) {
       return (reanchored: false, delta: const <SessionRecord>[]);
@@ -838,8 +844,7 @@ final class WindowedSessionStorage
   /// Deep-paged ingest: the appended lines land BELOW the window. They
   /// are counted (and their offsets remembered for jumps) without being
   /// indexed - paging down re-reads the range.
-  Future<({bool reanchored, List<SessionRecord> delta})>
-  _ingestBelowWindow() async {
+  Future<ReanchoredDelta> _ingestBelowWindow() async {
     final chunk = await _reader.readForward(_knownFileBytes);
     await _hydrateChunk(chunk);
     for (final entry in chunk.entries) {
@@ -855,7 +860,7 @@ final class WindowedSessionStorage
 
   /// Tail-anchored ingest: the appended lines extend the window bottom
   /// directly. The delta is the part of the branch below the old bottom.
-  Future<({bool reanchored, List<SessionRecord> delta})> _ingestAtTail() async {
+  Future<ReanchoredDelta> _ingestAtTail() async {
     final chunk = await _reader.readForward(_knownFileBytes);
     await _hydrateChunk(chunk);
     _indexChunk(chunk);

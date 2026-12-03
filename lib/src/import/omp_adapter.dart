@@ -16,6 +16,18 @@ import '../env/execution_env.dart';
 import 'foreign_session.dart';
 import 'harness_adapter.dart';
 
+typedef ListStringStringPairIntTriple = (
+  List<TreeShell>,
+  (String, String),
+  int,
+);
+typedef IdCwdTitleTitleSource = ({
+  String id,
+  String cwd,
+  String title,
+  String titleSource,
+});
+
 /// Reads sessions from the omp store, read-only.
 final class OmpAdapter implements HarnessAdapter {
   @override
@@ -172,7 +184,7 @@ final class OmpAdapter implements HarnessAdapter {
   /// Streams the session file once: builds the tree-shell skeleton,
   /// captures the physical title-slot pair and the header line number,
   /// and counts undecodable/id-less lines skipped on [counters].
-  Future<(List<TreeShell>, (String, String), int)> _classifyOmpLines(
+  Future<ListStringStringPairIntTriple> _classifyOmpLines(
     FileSystem fs,
     String path,
     ImportLimits limits,
@@ -265,8 +277,11 @@ final class OmpAdapter implements HarnessAdapter {
     return sawHeader;
   }
 
-  Future<({String id, String cwd, String title, String titleSource})?>
-  _readHeader(FileSystem fs, String path, {required int maxFileBytes}) async {
+  Future<IdCwdTitleTitleSource?> _readHeader(
+    FileSystem fs,
+    String path, {
+    required int maxFileBytes,
+  }) async {
     // The header sits in the first bytes (optional 256-byte title slot,
     // then the header line): a bounded prefix read keeps discovery cheap
     // on marathon files and lets oversized files still be DISCOVERED —

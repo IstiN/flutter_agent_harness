@@ -59,6 +59,9 @@ import '../tools/load_modes.dart';
 import '../task/subagent_heartbeat.dart';
 import '../ttsr/ttsr.dart';
 
+typedef StringProviderQueueEntryPair = (String, ProviderQueueEntry);
+typedef StringConfigScopePair = (String, ConfigScope);
+
 /// Sections the PROJECT file participates in (each wins over the user file).
 const _projectSections = {'memory', 'cube', 'tools', 'compaction', 'spills'};
 
@@ -620,7 +623,7 @@ final class ConfigService {
   /// keyless head. A present-but-invalid queue throws the boot's
   /// [ConfigException]: a ref entry in a yaml queue aborts boot (file
   /// scopes resolve no refs), so `get` must not succeed on it either.
-  Future<(String, ProviderQueueEntry)?> _queueActiveEntry() async {
+  Future<StringProviderQueueEntryPair?> _queueActiveEntry() async {
     final envText = environment?['FA_PROVIDERS_QUEUE'];
     final globalText = globalConfigPath == null
         ? null
@@ -702,7 +705,7 @@ final class ConfigService {
   /// The file a write to [segments] in the resolved [scope] lands in,
   /// with the resolved scope. Refuses user-file-only sections requested
   /// in project scope and hosts with no global file (issue #29 AC11/E13).
-  Future<(String, ConfigScope)> _resolveWriteFile(
+  Future<StringConfigScopePair> _resolveWriteFile(
     List<String> segments,
     ConfigScope? scope, {
     required String key,

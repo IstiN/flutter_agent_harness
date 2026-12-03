@@ -29,6 +29,11 @@ import 'model_switch_coherence.dart';
 import 'tui_prompt.dart';
 import 'tui_repl.dart';
 
+typedef StringStringPair = (String, String);
+typedef InputOutput = ({double input, double output});
+typedef WindowCap = ({bool window, bool cap});
+typedef ListModelsFetchReportPair = (List<String>, ModelsFetchReport);
+
 /// Model-pick helpers split out of `provider_commands.dart` (file-size
 /// gate). Same library: the private extension members below are AgentCli's.
 /// Internal: shared across the agent_cli facade files.
@@ -138,7 +143,7 @@ extension AgentCliModelPickers on AgentCli {
   /// ships no number) from resolved sources, then
   /// [buildModelPickerTable] lays out columns, marker and sorting.
   List<MenuItem> _modelTableMenuItems(
-    List<(String, String)> entries,
+    List<StringStringPair> entries,
     int width,
   ) {
     if (entries.isEmpty) {
@@ -203,10 +208,7 @@ extension AgentCliModelPickers on AgentCli {
 
   /// The resolved $/Mtok pricing for [provider]/[modelId], or null when
   /// the catalog carries none (renders `—`, never 0.00 — E3).
-  ({double input, double output})? _resolvedPricing(
-    String provider,
-    String modelId,
-  ) {
+  InputOutput? _resolvedPricing(String provider, String modelId) {
     final pricing = remoteCatalogEnrichment.pricingFor(
       _catalogKindForProviderName(provider),
       modelId,
@@ -635,7 +637,7 @@ extension AgentCliModelPickers on AgentCli {
   /// included, even when the registry has other saved providers.
   /// Internal: shared across the agent_cli facade files.
   @internal
-  List<(String, String)> crossProviderCandidates([String filter = '']) {
+  List<StringStringPair> crossProviderCandidates([String filter = '']) {
     final registryEntries = _collectRegistryCandidates();
     final envCatalogEntries = _envKeyedCatalogCandidates();
     final activeEntries = _activeProviderFallback();
@@ -661,7 +663,7 @@ extension AgentCliModelPickers on AgentCli {
   /// an out-of-the-box provider (key set, nothing saved) visible in the
   /// `/model` picker: the realtime `/models` cache when the fetch
   /// answered, the remote-catalog seeds otherwise.
-  List<(String, String)> _envKeyedCatalogCandidates() {
+  List<StringStringPair> _envKeyedCatalogCandidates() {
     final activeProvider = agent.state.model.provider;
     final savedNames = {
       for (final entry
@@ -699,7 +701,7 @@ extension AgentCliModelPickers on AgentCli {
   /// seed list is the data-driven fallback. The saved entry's
   /// `modelId` is the last-resort seed when both the live fetch and
   /// the catalog are empty for that provider.
-  List<(String, String)> _collectRegistryCandidates() {
+  List<StringStringPair> _collectRegistryCandidates() {
     final registry = config.customProviders;
     if (registry == null) return const [];
     return [
@@ -752,7 +754,7 @@ extension AgentCliModelPickers on AgentCli {
   /// 4. The remote catalog's `contextWindows` keys — data-driven from
   ///    `fa1.dev/models-catalog.json` (NOT hardcoded).
   /// 5. The active model's id — the saved entry's last-used model.
-  List<(String, String)> _activeProviderFallback() {
+  List<StringStringPair> _activeProviderFallback() {
     final activeProvider = agent.state.model.provider;
     final activeName = activeCustomName ?? activeProvider;
     final List<String> known;
@@ -777,8 +779,8 @@ extension AgentCliModelPickers on AgentCli {
   }
 
   /// Filters candidates by a lowercase substring, or returns all if empty.
-  List<(String, String)> _filterCandidates(
-    List<(String, String)> entries,
+  List<StringStringPair> _filterCandidates(
+    List<StringStringPair> entries,
     String filter,
   ) {
     if (filter.isEmpty) return entries;
@@ -875,7 +877,7 @@ extension AgentCliModelPickers on AgentCli {
   /// the user set them deliberately and the endpoint-reported values must
   /// not override them. Entries riding the catalog defaults (the common
   /// case) report both flags false, so detection applies.
-  ({bool window, bool cap}) _rolesPinnedLimits(Model model) {
+  WindowCap _rolesPinnedLimits(Model model) {
     final resolver = config.modelRolesResolver;
     if (resolver == null) return (window: false, cap: false);
     final refs = resolver.config.chainFor(
@@ -898,7 +900,7 @@ extension AgentCliModelPickers on AgentCli {
   /// Entries riding the catalog defaults report both flags false, so
   /// detection applies unchanged (AC2). [_rolesPinnedLimits] is the
   /// roles-chain sibling.
-  ({bool window, bool cap}) _queuePinnedLimits(Model model) {
+  WindowCap _queuePinnedLimits(Model model) {
     final runtime = config.providersQueueRuntime;
     if (runtime == null) return (window: false, cap: false);
     final entry = runtime.entryForModelId(model.id);
@@ -1071,7 +1073,7 @@ extension AgentCliModelPickers on AgentCli {
   /// rides to the callers that surface it (`/models`, the connect flow).
   /// Internal: shared across the agent_cli facade files.
   @internal
-  Future<(List<String>, ModelsFetchReport)> fetchCopilotModelsAndLimits(
+  Future<ListModelsFetchReportPair> fetchCopilotModelsAndLimits(
     String baseUrl, {
     String? apiKey,
   }) async {
@@ -1158,7 +1160,7 @@ extension AgentCliModelPickers on AgentCli {
   /// The numbered `(provider, model)` rows of the `/models` listing plus the
   /// `lastModelList` snapshot powering `/model <n>` — pairs, so each
   /// numbered pick keeps its provider identity (gh-178 G1).
-  void _printNumberedModels(List<(String, String)> entries) {
+  void _printNumberedModels(List<StringStringPair> entries) {
     for (var i = 0; i < entries.length; i++) {
       io.writeln('  ${i + 1}) ${entries[i].$1}/${entries[i].$2}');
     }
@@ -1400,7 +1402,7 @@ extension AgentCliModelPickers on AgentCli {
   /// ACTIVE identity's own ids, each tagged with that identity (gh-178 G1
   /// — a number is a `(provider, model)` row, never a bare id riding a
   /// possibly-foreign triple).
-  List<(String, String)> _numberedListFallback() {
+  List<StringStringPair> _numberedListFallback() {
     final identity = _activeModelIdentity;
     return [for (final id in _modelCandidates('')) (identity, id)];
   }
@@ -1408,7 +1410,7 @@ extension AgentCliModelPickers on AgentCli {
   /// Switches to list entry [number] (1-based) or reports the range error.
   Future<void> _switchModelOrReport(
     int number,
-    List<(String, String)> entries,
+    List<StringStringPair> entries,
   ) async {
     if (!_validModelNumber(number, entries.length)) {
       io.writeln('invalid selection: $number (1-${entries.length})');
@@ -1423,7 +1425,7 @@ extension AgentCliModelPickers on AgentCli {
   /// same-provider switch; anything else moves the WHOLE triple through
   /// the cross-provider flow (or is refused there), never the same-provider
   /// reuse path.
-  Future<void> _applyModelEntryPick((String, String) entry) async {
+  Future<void> _applyModelEntryPick(StringStringPair entry) async {
     if (sameProviderIdentity(
       entry.$1,
       agent.state.model.provider,
@@ -1824,9 +1826,7 @@ extension AgentCliModelPickers on AgentCli {
     for (final note in current.capabilityNotes) {
       io.writeln(style.dim('note: $note'));
     }
-    io.writeln(
-      style.dim('set with /model-edit <contextWindow|maxTokens> <n>'),
-    );
+    io.writeln(style.dim('set with /model-edit <contextWindow|maxTokens> <n>'));
     // The merge note (issue #1515): the standalone interactive editor and
     // the hub's "Model parameters" row are retired — the Model
     // capabilities flow is the one editing surface (presets + custom

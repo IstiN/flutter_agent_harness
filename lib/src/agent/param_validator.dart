@@ -31,6 +31,8 @@ import 'dart:convert';
 
 import '../exceptions.dart';
 
+typedef ObjectObjectPair = (Object?, Object?);
+
 /// Validates [arguments] against the tool's JSON-schema [schema] and returns
 /// a new map with coerced values and injected defaults. Undeclared keys pass
 /// through unchanged. The input map is never mutated.
@@ -269,7 +271,7 @@ _ValueOutcome _validateValue(
 /// Coerces [value] to one of the declared [types] when none match directly.
 /// Returns the (possibly coerced) value pair, or `null` after recording the
 /// type violation in [errors] when no coercion succeeds.
-(Object?, Object?)? _coerceToDeclaredTypes(
+ObjectObjectPair? _coerceToDeclaredTypes(
   Object? value,
   List<String> types,
   String path,

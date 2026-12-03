@@ -35,6 +35,14 @@ import 'package:flutter_agent_harness/src/hub/dap_local_hub_state.dart';
 
 export 'package:flutter_agent_harness/src/hub/dap_local_hub_state.dart';
 
+typedef StringBoolPair = (String?, bool);
+typedef DialedDurable = ({bool dialed, bool durable});
+typedef OkUnauthorized = ({bool ok, bool unauthorized});
+typedef MasterSecretClients = ({
+  String? masterSecret,
+  Map<String, String> clients,
+});
+
 /// The zero-config local hub URL (`ws://127.0.0.1:8787/ws`).
 const String defaultDapLocalHubUrl = 'ws://127.0.0.1:8787/ws';
 
@@ -299,7 +307,7 @@ class DapHubController {
   /// The dial attempts in precedence order: the cached clientSecret,
   /// the master this start resolved, the persisted state's master,
   /// then a bare open-hub enroll.
-  List<(String?, bool)> _credentialAttempts({
+  List<StringBoolPair> _credentialAttempts({
     required Object? cachedSecret,
     String? knownMaster,
   }) => [
@@ -317,8 +325,8 @@ class DapHubController {
   /// dial worked but the credential could not be made durable" from
   /// "no dial worked" (PR #1354 review) so the caller can skip the
   /// master-key prompt in the first case.
-  Future<({bool dialed, bool durable})> _tryCredentialAttempts(
-    List<(String?, bool)> attempts,
+  Future<DialedDurable> _tryCredentialAttempts(
+    List<StringBoolPair> attempts,
     Object? cachedSecret,
   ) async {
     for (final (secret, enroll) in attempts) {
@@ -355,9 +363,7 @@ class DapHubController {
   }
 
   /// One prompted master-key dial; null on an empty answer (give up).
-  Future<({bool ok, bool unauthorized})?> _promptedMasterDial(
-    DapSecretPrompt prompt,
-  ) async {
+  Future<OkUnauthorized?> _promptedMasterDial(DapSecretPrompt prompt) async {
     final entered = (await prompt(
       'DAP master key for $url (hidden): ',
     ))?.trim();
@@ -403,7 +409,7 @@ class DapHubController {
   /// flow: welcome, `{"t":"enroll"}`, the hub-issued secret replaces the
   /// master in `~/.dap/config.json` (polled here — the client persists
   /// asynchronously once the `enrolled` frame lands).
-  Future<({bool ok, bool unauthorized})> _tryDial(
+  Future<OkUnauthorized> _tryDial(
     String? secret, {
     required bool enroll,
   }) async {
@@ -701,7 +707,7 @@ class DapHubController {
 
   // ---- state files ----
 
-  ({String? masterSecret, Map<String, String> clients}) _readHubState() {
+  MasterSecretClients _readHubState() {
     try {
       return readHubState(_stateFile);
     } on Object {

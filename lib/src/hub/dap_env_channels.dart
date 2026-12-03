@@ -22,6 +22,11 @@ import 'dart:convert';
 
 import 'dap_membership.dart';
 
+typedef MembershipWarning = ({
+  DapChannelMembership? membership,
+  String? warning,
+});
+
 /// The outcome of parsing `DAP_CHANNELS_JSON`: the valid memberships
 /// plus one human-readable warning per skipped entry.
 final class DapEnvChannelsResult {
@@ -83,7 +88,7 @@ DapEnvChannelsResult parseDapEnvChannels(
   return DapEnvChannelsResult(memberships, warnings);
 }
 
-({DapChannelMembership? membership, String? warning}) _parseDapEnvEntry(
+MembershipWarning _parseDapEnvEntry(
   Object? entry, {
   required int index,
   required String? defaultHubUrl,

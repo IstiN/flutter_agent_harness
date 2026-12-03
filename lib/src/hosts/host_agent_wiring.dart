@@ -112,6 +112,13 @@ import 'host_capability_profile.dart';
 import 'host_extension_api.dart';
 import 'host_wiring_builder.dart';
 
+typedef FabricFileFabricFileLayerMessagesRoot = ({
+  MessagingRepository fabric,
+  SwappableMessagingRepository? fileFabric,
+  FileMessagingRepository? fileLayer,
+  String? messagesRoot,
+});
+
 /// The sandbox facility a process-capable host provides: the builder
 /// wraps the base env in a [SandboxedExecutionEnv] (passthrough when
 /// [spec] is null — the wrapper itself is the capability wiring; the
@@ -1046,13 +1053,7 @@ final class _WiredTaskSurface {
 /// service (a2a rides the subagent bundle's gateway, not a repository):
 /// hub-less + file-less then composes nothing — null is the honest
 /// answer, the a2a mail path rides the subagent complex directly.
-({
-  MessagingRepository fabric,
-  SwappableMessagingRepository? fileFabric,
-  FileMessagingRepository? fileLayer,
-  String? messagesRoot,
-})?
-_wireFabric({
+FabricFileFabricFileLayerMessagesRoot? _wireFabric({
   required HostWiringPlan plan,
   required AgentCoreServices services,
 }) {

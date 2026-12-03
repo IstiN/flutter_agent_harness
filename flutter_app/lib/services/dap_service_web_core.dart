@@ -7,6 +7,18 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
 
 import 'dap_service.dart';
 
+typedef UrlNameBoundSaved = ({
+  String url,
+  String? name,
+  Map? bound,
+  List<DapSavedConnection> saved,
+});
+typedef ConnectedAgentIdChannels = ({
+  bool? connected,
+  String? agentId,
+  List<String> channels,
+});
+
 /// Request/response bridge into the extension service worker
 /// (`chrome.runtime.sendMessage`). Injected so this core stays
 /// VM-testable — the js_interop defaults live in `dap_service_web.dart`.
@@ -229,10 +241,7 @@ final class ExtensionDapHubService implements DapHubService {
   /// to the zero-config default when never saved. The `boundSession`
   /// block rides along: `{mode, sessionId?, title?}`, as do the bookmarked
   /// connections (`savedConnections`).
-  Future<
-    ({String url, String? name, Map? bound, List<DapSavedConnection> saved})
-  >
-  _readConfig() async {
+  Future<UrlNameBoundSaved> _readConfig() async {
     try {
       final result = await _storageGet('faDap');
       if (result is Map) {
@@ -273,8 +282,7 @@ final class ExtensionDapHubService implements DapHubService {
   /// snapshot WRAPPED — `{ok: true, status: {…, agent: {hub: …}}}` —
   /// so unwrap the envelope first (a bare map without `status` is
   /// tolerated for tests/future relays).
-  Future<({bool? connected, String? agentId, List<String> channels})>
-  _readLive() async {
+  Future<ConnectedAgentIdChannels> _readLive() async {
     final ({bool? connected, String? agentId, List<String> channels}) none = (
       connected: null,
       agentId: null,

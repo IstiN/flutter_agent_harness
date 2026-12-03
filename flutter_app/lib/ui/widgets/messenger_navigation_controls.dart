@@ -5,6 +5,12 @@ import 'package:flutter/material.dart';
 
 import 'messenger_nav_rail.dart';
 
+typedef SlotSelectedWidthSelectedExtraWidth = ({
+  double slot,
+  double selectedWidth,
+  double selectedExtraWidth,
+});
+
 /// SF-like sidebar.left glyph shared by the expanded and collapsed shell.
 class MessengerSidebarLeftIcon extends StatelessWidget {
   const MessengerSidebarLeftIcon({super.key, this.color, this.size = 20});
@@ -952,8 +958,7 @@ class _SegmentLayout extends StatelessWidget {
     );
   }
 
-  ({double slot, double selectedWidth, double selectedExtraWidth})
-  _selectedWidths(
+  SlotSelectedWidthSelectedExtraWidth _selectedWidths(
     BoxConstraints constraints,
     int controlCount,
     int fixedCount,

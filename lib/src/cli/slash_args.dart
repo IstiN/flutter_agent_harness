@@ -5,11 +5,13 @@
 /// Shared slash-command argument parsing (`/skills`, `/tools`, ...).
 library;
 
+typedef SubArgs = ({String sub, List<String> args});
+
 /// Splits a slash-command [rest] into its subcommand token and the
 /// positional tail *excluding* the subcommand (`"/skills access ask"` →
 /// `(sub: 'access', args: ['ask'])`; a bare `/skills` yields
 /// `(sub: '', args: [])`).
-({String sub, List<String> args}) splitSlashArgs(String rest) {
+SubArgs splitSlashArgs(String rest) {
   final parts = rest
       .split(RegExp(r'\s+'))
       .where((part) => part.isNotEmpty)

@@ -9,6 +9,12 @@
 
 part of 'network_session.dart';
 
+typedef TextSessionIdReplyTo = ({
+  String text,
+  String? sessionId,
+  String? replyTo,
+});
+
 /// The parsed `dm:user:<uid>:<agent>@<device>` virtual channel id.
 typedef DmChannelParts = ({String userId, String agentName, String deviceId});
 
@@ -407,9 +413,7 @@ extension NetworkSessionDm on NetworkSession {
   /// Thread-aware DM plaintext is `{"text": …, "sessionId"?}` in both
   /// directions. Legacy raw assistant text and malformed wrappers pass
   /// through unchanged and therefore land in the device-general bucket.
-  ({String text, String? sessionId, String? replyTo}) _unwrapDmText(
-    String plaintext,
-  ) {
+  TextSessionIdReplyTo _unwrapDmText(String plaintext) {
     final decoded = unwrapDeviceDmText(plaintext);
     return (
       text: decoded.text,

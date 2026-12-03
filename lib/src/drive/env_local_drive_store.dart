@@ -6,6 +6,8 @@ import '../env/execution_env.dart';
 import 'drive_provider.dart';
 import 'local_drive_store.dart';
 
+typedef OutboxIdPair = (String, String);
+
 /// The persistent [LocalDriveStore]: every plane (tree, content, outbox,
 /// cursors) lives in plain files under one [ExecutionEnv] directory, so a
 /// restart (a fresh instance over the same env) reads back exactly what
@@ -220,7 +222,7 @@ final class EnvLocalDriveStore implements LocalDriveStore {
           );
   }
 
-  static (String, String)? _outboxIds(Map<String, Object?> map) {
+  static OutboxIdPair? _outboxIds(Map<String, Object?> map) {
     final operationId = map['operationId'];
     final path = map['path'];
     return operationId is String && path is String ? (operationId, path) : null;

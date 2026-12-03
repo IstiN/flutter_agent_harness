@@ -11,6 +11,8 @@ library;
 
 import '../utils/path_text.dart';
 
+typedef FlagsTargetsSplit = (List<String>, List<String>);
+
 /// The canonical name of the shell tool the interceptor applies to
 /// (`shellTool` in `builtin_tools.dart` registers under this name).
 const bashToolName = 'bash';
@@ -182,10 +184,7 @@ bool _recursiveRootInvocation(String command, String commandName) {
 /// The [commandName] invocation's `(flags, targets)` in one simple-command
 /// [segment], or `null` when the segment does not invoke it (launchers and
 /// `FOO=bar` assignments are skipped).
-(List<String>, List<String>)? _invocationArgs(
-  String segment,
-  String commandName,
-) {
+FlagsTargetsSplit? _invocationArgs(String segment, String commandName) {
   final words = [
     for (final word in segment.split(RegExp(r'\s+')))
       if (word.isNotEmpty) _unquote(word),
@@ -208,7 +207,7 @@ bool _isLauncherOrAssignment(String word) =>
 
 /// Partitions command words after the command name into short/long flags
 /// and targets; `--` makes every remaining word a target.
-(List<String>, List<String>) _splitFlagsAndTargets(Iterable<String> words) {
+FlagsTargetsSplit _splitFlagsAndTargets(Iterable<String> words) {
   final flags = <String>[];
   final targets = <String>[];
   var targetsOnly = false;

@@ -11,6 +11,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 
+typedef StringStringPair = (String, String);
+typedef DateTimeListPair = (DateTime, List<CatalogEntry>);
+
 /// Base URL of the fa_widgets rolling release. Asset names from
 /// `catalog.json` (`zip.file`, `icon` gallery copy) join against it.
 const String kDefaultWidgetsBaseUrl =
@@ -635,7 +638,7 @@ class CatalogService {
     CatalogEntry entry,
     Map<String, Uint8List> files,
     Set<String> fetched,
-    List<(String, String)> pending,
+    List<StringStringPair> pending,
     String ref,
     String sourceDir, {
     required Uri entryDir,
@@ -731,7 +734,7 @@ class CatalogService {
     return entries;
   }
 
-  Future<(DateTime, List<CatalogEntry>)?> _readCache() async {
+  Future<DateTimeListPair?> _readCache() async {
     final text = (await _env.readTextFile(cacheFile)).valueOrNull;
     if (text == null) return null;
     try {

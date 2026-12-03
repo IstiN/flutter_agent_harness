@@ -15,6 +15,11 @@ import 'package:fa/services/provider_auth_surface.dart';
 import 'package:fa/ui/screens/chatgpt_oauth_webview.dart';
 import 'package:fa_ui/fa_ui.dart';
 
+typedef CredentialsSessionUnavailable = ({
+  ChatGptOAuthCredentials? credentials,
+  bool sessionUnavailable,
+});
+
 /// Runs the full ChatGPT OAuth flow:
 ///
 /// **macOS** — a local callback server (`ChatGptOAuthLocalCallbackServer`) is
@@ -272,8 +277,7 @@ typedef ChatGptCodeExchange =
 /// (the caller falls back to the in-app WebView). Null credentials with
 /// `sessionUnavailable == false` means the user cancelled, the callback
 /// was invalid, or the exchange failed.
-Future<({ChatGptOAuthCredentials? credentials, bool sessionUnavailable})>
-systemAuthSessionChatGptSignIn({
+Future<CredentialsSessionUnavailable> systemAuthSessionChatGptSignIn({
   ChatGptCodeExchange? exchangeFn,
   void Function(String message)? onExchangeError,
 }) async {
@@ -341,8 +345,7 @@ systemAuthSessionChatGptSignIn({
 /// The shape of [systemAuthSessionChatGptSignIn] — the flow's injectable
 /// seam for it (tests; production passes the default).
 typedef ChatGptSystemAuthSession =
-    Future<({ChatGptOAuthCredentials? credentials, bool sessionUnavailable})>
-    Function({
+    Future<CredentialsSessionUnavailable> Function({
       ChatGptCodeExchange? exchangeFn,
       void Function(String message)? onExchangeError,
     });

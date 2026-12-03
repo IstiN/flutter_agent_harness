@@ -21,6 +21,14 @@ import 'package:file/memory.dart' as pf;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:path/path.dart' as p;
 
+typedef StdoutStderrExitCode = ({String stdout, String stderr, int exitCode});
+typedef ErrorDeletePositional = ({
+  String? error,
+  bool delete,
+  List<String> positional,
+});
+typedef BoolListPair = (bool, List<String>);
+
 /// Local git for the web sandbox: pure-Dart porcelain on top of `dart_git`
 /// with a [pf.MemoryFileSystem] store, bridged to the harness in-memory FS.
 ///
@@ -108,7 +116,7 @@ final class WebGitCommands {
 
   /// Runs `git <args>` inside the sandbox. [cwd] is the shell's current
   /// directory (sandbox-absolute).
-  Future<({String stdout, String stderr, int exitCode})> run(
+  Future<StdoutStderrExitCode> run(
     List<String> args, {
     required String cwd,
     Map<String, String>? env,
@@ -171,7 +179,7 @@ final class WebGitCommands {
     }
   }
 
-  Future<({String stdout, String stderr, int exitCode})> _run(
+  Future<StdoutStderrExitCode> _run(
     String subcommand,
     List<String> args, {
     required String cwd,
@@ -201,7 +209,7 @@ final class WebGitCommands {
   /// the original case order — index ops, tree/commit ops, then ref/remote
   /// ops; the case labels are disjoint so the `??` fallback chain cannot
   /// change a lookup.
-  Future<({String stdout, String stderr, int exitCode})?> _runTrackedCommand(
+  Future<StdoutStderrExitCode?> _runTrackedCommand(
     String subcommand,
     GitRepository repo,
     List<String> args,
@@ -215,7 +223,7 @@ final class WebGitCommands {
 
   /// Index-surface subcommands: add/rm stage paths, commit writes the
   /// index, log/status read it.
-  Future<({String stdout, String stderr, int exitCode})?> _runIndexCommand(
+  Future<StdoutStderrExitCode?> _runIndexCommand(
     String subcommand,
     GitRepository repo,
     List<String> args,
@@ -236,7 +244,7 @@ final class WebGitCommands {
   /// read objects, hash-object writes one, ls-tree reads the tree.
   /// (`_checkout` is async; the await mirrors the original async `_run`
   /// return that auto-awaited it.)
-  Future<({String stdout, String stderr, int exitCode})?> _runTreeCommand(
+  Future<StdoutStderrExitCode?> _runTreeCommand(
     String subcommand,
     GitRepository repo,
     List<String> args,
@@ -256,7 +264,7 @@ final class WebGitCommands {
   /// Ref/remote plumbing: ls-tree/write-tree/merge-base/reset plus the
   /// `remote` family. (`_reset` is async; the await mirrors the original
   /// async `_run` return that auto-awaited it.)
-  Future<({String stdout, String stderr, int exitCode})?> _runRefCommand(
+  Future<StdoutStderrExitCode?> _runRefCommand(
     String subcommand,
     GitRepository repo,
     List<String> args,
@@ -333,20 +341,17 @@ final class WebGitCommands {
 
   String _normalize(String path) => normalizeLexicalPath(path);
 
-  ({String stdout, String stderr, int exitCode}) _ok(String stdout) =>
+  StdoutStderrExitCode _ok(String stdout) =>
       (stdout: stdout, stderr: '', exitCode: 0);
 
-  ({String stdout, String stderr, int exitCode}) _error(String message) =>
+  StdoutStderrExitCode _error(String message) =>
       (stdout: '', stderr: '$message\n', exitCode: 1);
 
   // ---------------------------------------------------------------------------
   // init
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _init(
-    List<String> args,
-    String cwd,
-  ) {
+  StdoutStderrExitCode _init(List<String> args, String cwd) {
     var path = cwd;
     var display = cwd;
     for (final arg in args) {
@@ -366,11 +371,7 @@ final class WebGitCommands {
   // add / rm
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _add(
-    GitRepository repo,
-    List<String> args,
-    String cwd,
-  ) {
+  StdoutStderrExitCode _add(GitRepository repo, List<String> args, String cwd) {
     if (args.isEmpty) return _error('usage: git add <pathspec>...');
     try {
       for (final arg in args.where((a) => !a.startsWith('-'))) {
@@ -383,11 +384,7 @@ final class WebGitCommands {
     }
   }
 
-  ({String stdout, String stderr, int exitCode}) _rm(
-    GitRepository repo,
-    List<String> args,
-    String cwd,
-  ) {
+  StdoutStderrExitCode _rm(GitRepository repo, List<String> args, String cwd) {
     if (args.isEmpty) return _error('usage: git rm <pathspec>...');
     try {
       _rmPaths(repo, args, cwd);
@@ -411,7 +408,7 @@ final class WebGitCommands {
   // commit
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _commit(
+  StdoutStderrExitCode _commit(
     GitRepository repo,
     List<String> args,
     Map<String, String>? env,
@@ -456,10 +453,7 @@ final class WebGitCommands {
   // log / show / cat-file
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _log(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _log(GitRepository repo, List<String> args) {
     var maxCount = 0;
     for (var i = 0; i < args.length; i++) {
       if (args[i] == '-n' || args[i] == '--max-count') {
@@ -489,10 +483,7 @@ final class WebGitCommands {
     }
   }
 
-  ({String stdout, String stderr, int exitCode}) _show(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _show(GitRepository repo, List<String> args) {
     final spec = args.isEmpty
         ? 'HEAD'
         : args.firstWhere((a) => !a.startsWith('-'));
@@ -523,10 +514,7 @@ final class WebGitCommands {
     }
   }
 
-  ({String stdout, String stderr, int exitCode}) _catFile(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _catFile(GitRepository repo, List<String> args) {
     if (args.length < 2) {
       return _error('usage: git cat-file (-p|-t) <object>');
     }
@@ -594,7 +582,7 @@ final class WebGitCommands {
   // deleted tracked files)
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _status(GitRepository repo) {
+  StdoutStderrExitCode _status(GitRepository repo) {
     try {
       final index = repo.indexStorage.readIndex();
       final indexPaths = <String, GitHash>{
@@ -687,10 +675,7 @@ final class WebGitCommands {
   // branch / checkout
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _branch(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _branch(GitRepository repo, List<String> args) {
     final parsed = parseWebBranchArgs(args);
     if (parsed.error != null) return _error(parsed.error!);
     try {
@@ -706,7 +691,7 @@ final class WebGitCommands {
   }
 
   /// `git branch -d`: the positional branch name is required.
-  ({String stdout, String stderr, int exitCode}) _deleteBranch(
+  StdoutStderrExitCode _deleteBranch(
     GitRepository repo,
     List<String> positional,
   ) {
@@ -719,8 +704,7 @@ final class WebGitCommands {
   /// delete, `-r`/`-a` tolerated and ignored (no remotes on web — list
   /// behaves like a plain branch listing), any other option is the same
   /// unknown-option error as before; everything non-flag is positional.
-  static ({String? error, bool delete, List<String> positional})
-  parseWebBranchArgs(List<String> args) {
+  static ErrorDeletePositional parseWebBranchArgs(List<String> args) {
     var delete = false;
     final positional = <String>[];
     for (final arg in args) {
@@ -749,7 +733,7 @@ final class WebGitCommands {
     return branches.map((b) => b == current ? '* $b' : '  $b').join('\n');
   }
 
-  Future<({String stdout, String stderr, int exitCode})> _checkout(
+  Future<StdoutStderrExitCode> _checkout(
     GitRepository repo,
     List<String> args,
     String cwd,
@@ -771,7 +755,7 @@ final class WebGitCommands {
   }
 
   /// `-b` and the positionals (gh-1848 tier-4 split).
-  (bool, List<String>) _parseCheckoutArgs(List<String> args) {
+  BoolListPair _parseCheckoutArgs(List<String> args) {
     var create = false;
     final positional = <String>[];
     for (final arg in args) {
@@ -787,7 +771,7 @@ final class WebGitCommands {
   /// `git checkout -b <branch> [startPoint]`: create from the start point
   /// (HEAD default), check its tree out and move HEAD to the branch
   /// (gh-1848 tier-4 split).
-  Future<({String stdout, String stderr, int exitCode})> _checkoutCreateBranch(
+  Future<StdoutStderrExitCode> _checkoutCreateBranch(
     GitRepository repo,
     String target,
     List<String> positional,
@@ -811,7 +795,7 @@ final class WebGitCommands {
   /// `git checkout <branch>|<path>` without `-b`: an existing branch
   /// moves HEAD to it; anything else resolving to a commit detaches
   /// (gh-1848 tier-4 split).
-  Future<({String stdout, String stderr, int exitCode})> _checkoutExisting(
+  Future<StdoutStderrExitCode> _checkoutExisting(
     GitRepository repo,
     String target,
   ) async {
@@ -881,7 +865,7 @@ final class WebGitCommands {
   // Plumbing: hash-object / ls-tree / write-tree / merge-base / reset
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _hashObject(
+  StdoutStderrExitCode _hashObject(
     GitRepository repo,
     List<String> args,
     String cwd,
@@ -906,10 +890,7 @@ final class WebGitCommands {
     }
   }
 
-  ({String stdout, String stderr, int exitCode}) _lsTree(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _lsTree(GitRepository repo, List<String> args) {
     if (args.isEmpty) return _error('usage: git ls-tree <tree-ish>');
     final spec = args.lastWhere((a) => !a.startsWith('-'));
     try {
@@ -932,9 +913,7 @@ final class WebGitCommands {
     }
   }
 
-  ({String stdout, String stderr, int exitCode}) _writeTree(
-    GitRepository repo,
-  ) {
+  StdoutStderrExitCode _writeTree(GitRepository repo) {
     try {
       final hash = repo.writeTree(repo.indexStorage.readIndex());
       return _ok('$hash\n');
@@ -943,10 +922,7 @@ final class WebGitCommands {
     }
   }
 
-  ({String stdout, String stderr, int exitCode}) _mergeBase(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _mergeBase(GitRepository repo, List<String> args) {
     if (args.length < 2) {
       return _error('usage: git merge-base <commit> <commit>');
     }
@@ -961,7 +937,7 @@ final class WebGitCommands {
     }
   }
 
-  Future<({String stdout, String stderr, int exitCode})> _reset(
+  Future<StdoutStderrExitCode> _reset(
     GitRepository repo,
     List<String> args,
   ) async {
@@ -994,10 +970,7 @@ final class WebGitCommands {
   // remote (config only; no network on web)
   // ---------------------------------------------------------------------------
 
-  ({String stdout, String stderr, int exitCode}) _remote(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _remote(GitRepository repo, List<String> args) {
     try {
       return _remoteSubcommand(repo, args);
     } on GitRemoteAlreadyExists catch (e) {
@@ -1012,7 +985,7 @@ final class WebGitCommands {
   /// Table-driven `git remote` dispatch (issue #568): a total subcommand
   /// switch over per-surface helpers with the exact previous usage/error
   /// strings — the old 17-CC if-chain, split.
-  ({String stdout, String stderr, int exitCode}) _remoteSubcommand(
+  StdoutStderrExitCode _remoteSubcommand(
     GitRepository repo,
     List<String> args,
   ) {
@@ -1027,17 +1000,13 @@ final class WebGitCommands {
   }
 
   /// `git remote`: sorted remote names, blank stdout when none.
-  ({String stdout, String stderr, int exitCode}) _remoteList(
-    GitRepository repo,
-  ) {
+  StdoutStderrExitCode _remoteList(GitRepository repo) {
     final names = repo.config.remotes.map((r) => r.name).toList()..sort();
     return _ok(names.isEmpty ? '' : '${names.join('\n')}\n');
   }
 
   /// `git remote -v`: fetch/push URL lines per remote, blank when none.
-  ({String stdout, String stderr, int exitCode}) _remoteVerbose(
-    GitRepository repo,
-  ) {
+  StdoutStderrExitCode _remoteVerbose(GitRepository repo) {
     final lines = <String>[
       for (final r in repo.config.remotes) ...[
         '${r.name}\t${r.url} (fetch)',
@@ -1047,28 +1016,19 @@ final class WebGitCommands {
     return _ok(lines.isEmpty ? '' : '${lines.join('\n')}\n');
   }
 
-  ({String stdout, String stderr, int exitCode}) _remoteAdd(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _remoteAdd(GitRepository repo, List<String> args) {
     if (args.length < 3) return _error('usage: git remote add <name> <url>');
     repo.addRemote(args[1], args[2]);
     return _ok('');
   }
 
-  ({String stdout, String stderr, int exitCode}) _remoteRemove(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _remoteRemove(GitRepository repo, List<String> args) {
     if (args.length < 2) return _error('usage: git remote remove <name>');
     repo.removeRemote(args[1]);
     return _ok('');
   }
 
-  ({String stdout, String stderr, int exitCode}) _remoteGetUrl(
-    GitRepository repo,
-    List<String> args,
-  ) {
+  StdoutStderrExitCode _remoteGetUrl(GitRepository repo, List<String> args) {
     if (args.length < 2) return _error('usage: git remote get-url <name>');
     final remote = repo.config.remote(args[1]);
     if (remote == null) return _error("fatal: No such remote '${args[1]}'");

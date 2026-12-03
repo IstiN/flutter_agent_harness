@@ -4,6 +4,21 @@
 
 import 'package:diffutil_dart/diffutil.dart' as diffutil;
 
+typedef IntIntPair = (int, int);
+typedef StringBoolPair = (String, bool);
+typedef ListIntPair = (List<String>, int);
+typedef OldPartNewPartMarkerOldMarkerNew = ({
+  List<String> oldPart,
+  List<String> newPart,
+  bool markerOld,
+  bool markerNew,
+});
+typedef LinesTrailingNewlineFailures = ({
+  List<String> lines,
+  bool trailingNewline,
+  List<int> failures,
+});
+
 // ---------------------------------------------------------------------------
 // diff/patch helpers
 // ---------------------------------------------------------------------------
@@ -190,7 +205,7 @@ List<DiffOp> _diffWalkOps(
 /// separated by at most 2*context context lines (a larger gap starts a
 /// new hunk). Returns (hunkStart, hunkEnd) with hunkEnd exclusive, or
 /// null when no changes remain.
-(int, int)? _nextHunkExtent(List<DiffOp> ops, int start, int context) {
+IntIntPair? _nextHunkExtent(List<DiffOp> ops, int start, int context) {
   var change = start;
   while (change < ops.length && ops[change].kind == DiffOpKind.context) {
     change++;
@@ -242,7 +257,7 @@ String formatUnified(
 
 /// Counts a hunk's old/new line totals (inserts add only new lines,
 /// deletes only old lines).
-(int, int) _hunkLineCounts(List<DiffOp> ops, int hunkStart, int hunkEnd) {
+IntIntPair _hunkLineCounts(List<DiffOp> ops, int hunkStart, int hunkEnd) {
   var oldCount = 0;
   var newCount = 0;
   for (var k = hunkStart; k < hunkEnd; k++) {
@@ -271,7 +286,7 @@ void _writeHunkHeader(
 
 /// Renders one hunk body line: the GNU diff prefix plus the token text
 /// (any NUL no-newline sentinel stripped); the bool reports the sentinel.
-(String, bool) _hunkBodyLine(
+StringBoolPair _hunkBodyLine(
   DiffOp op,
   List<String> oldTokens,
   List<String> newTokens,
@@ -355,7 +370,7 @@ final class PatchHunk {
 /// starting at [i] (hunk-header already consumed). Returns the body lines
 /// (including `\ No newline` markers) and the index after the body, or
 /// null on structural malformation.
-(List<String>, int)? _parseHunkBody(
+ListIntPair? _parseHunkBody(
   List<String> lines,
   int i,
   int oldCount,
@@ -379,7 +394,7 @@ String? _hunkBodyLineKind(List<String> lines, int i) {
 
 /// The old/new line counts a hunk body line of [kind] contributes
 /// (context counts both; markers count nothing).
-(int, int) _hunkLineDelta(String kind) {
+IntIntPair _hunkLineDelta(String kind) {
   if (kind == '\\') return (0, 0);
   return (kind == '+' ? 0 : 1, kind == '-' ? 0 : 1);
 }
@@ -387,7 +402,7 @@ String? _hunkBodyLineKind(List<String> lines, int i) {
 /// Reads [oldCount]+[newCount] counted hunk body lines from [i]; returns
 /// the body lines and the next index, or null on structural malformation
 /// or truncated input.
-(List<String>, int)? _parseCountedHunkBody(
+ListIntPair? _parseCountedHunkBody(
   List<String> lines,
   int i,
   int oldCount,
@@ -494,8 +509,7 @@ String stripPath(String name, int strip) {
 /// the no-newline markers: a `\ No newline` marker after `-` applies to
 /// the old file, after `+` to the new file, after ` ` (or an empty
 /// previous context) to both.
-({List<String> oldPart, List<String> newPart, bool markerOld, bool markerNew})
-_hunkParts(List<String> body) {
+OldPartNewPartMarkerOldMarkerNew _hunkParts(List<String> body) {
   final oldPart = <String>[];
   final newPart = <String>[];
   var markerOld = false;
@@ -531,10 +545,7 @@ _hunkParts(List<String> body) {
 /// growing offset from the header position (no fuzz). Failed hunks are
 /// skipped and reported by 1-based number; the file content is left
 /// partially patched in that case, and the caller decides not to write it.
-({List<String> lines, bool trailingNewline, List<int> failures}) applyHunks(
-  LineDoc doc,
-  List<PatchHunk> hunks,
-) {
+LinesTrailingNewlineFailures applyHunks(LineDoc doc, List<PatchHunk> hunks) {
   final lines = [...doc.lines];
   var trailingNewline = doc.trailingNewline;
   final failures = <int>[];

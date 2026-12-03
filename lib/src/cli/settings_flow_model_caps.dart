@@ -21,6 +21,13 @@ import '../providers/thinking.dart';
 import 'agent_cli.dart';
 import 'provider_flow.dart';
 
+typedef CapsWindowNamedMaxTokensNamedThinkingNamed = ({
+  EffectiveCaps caps,
+  bool windowNamed,
+  bool maxTokensNamed,
+  bool thinkingNamed,
+});
+
 /// Model-capabilities settings members of [AgentCli] (gh-1426).
 extension ModelCapabilityCapsSettings on AgentCli {
   /// The settings-hub row description for Model capabilities (issue #1515):
@@ -69,13 +76,10 @@ extension ModelCapabilityCapsSettings on AgentCli {
   /// The pure chain resolution (pin > role slot > endpoint-detected >
   /// catalog) plus which dimensions a VISIBLE layer named — the raw
   /// material for [_effectiveCapsFor] and the layer labels.
-  ({
-    EffectiveCaps caps,
-    bool windowNamed,
-    bool maxTokensNamed,
-    bool thinkingNamed,
-  })
-  _resolveChain(String provider, String modelId) {
+  CapsWindowNamedMaxTokensNamedThinkingNamed _resolveChain(
+    String provider,
+    String modelId,
+  ) {
     final spec = catalogProvider(provider);
     final role = _currentRoleRef(provider, modelId);
     final pinned = _pinnedCaps(provider, modelId);

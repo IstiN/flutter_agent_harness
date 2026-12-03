@@ -12,6 +12,9 @@ import 'dart:typed_data';
 import '../env/execution_env.dart';
 import 'foreign_session.dart';
 
+typedef StringIntIntTriple = (String path, int size, int mtimeMs);
+typedef PathIdsSkippedOffPath = ({Set<String> pathIds, int skippedOffPath});
+
 /// The single ORDERED import-harness registry (issue #1562 review): every
 /// surface derives from this one list — the `--harness` validation set
 /// (`importHarnessNames` in cli_args.dart), the implemented-adapter set
@@ -225,7 +228,7 @@ Future<int> _fileSize(FileSystem fs, String path) async {
 /// Lists the `*.jsonl` session files directly under [dir] (files only;
 /// tombstones and sidecar dirs never match the `.jsonl` suffix rule),
 /// newest mtime first.
-Future<List<(String path, int size, int mtimeMs)>> listSessionFiles(
+Future<List<StringIntIntTriple>> listSessionFiles(
   FileSystem fs,
   String dir,
 ) async {
@@ -285,9 +288,7 @@ final class TreeShell {
 /// leaf; walk `parentId` to root, stopping on a repeated id to bound
 /// corrupt cycles or a dangling parent): the id set of the leaf path, plus
 /// how many tree records sit OFF the path (counted skipped).
-({Set<String> pathIds, int skippedOffPath}) activeBranchIds(
-  List<TreeShell> shells,
-) {
+PathIdsSkippedOffPath activeBranchIds(List<TreeShell> shells) {
   final byId = _treeById(shells);
   final leaf = _leafShell(shells);
   if (leaf == null) {

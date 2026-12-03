@@ -35,6 +35,9 @@ import 'tui_theme.dart';
 
 import 'agent_cli.dart';
 
+typedef BoolFileErrorPair = (bool, FileError?);
+typedef PidsStarts = ({Set<int> pids, Map<int, String> starts});
+
 /// One waiter-aggregate snapshot: what the agent is waiting for right now.
 final class WaiterSnapshot {
   const WaiterSnapshot({
@@ -923,7 +926,7 @@ final class WaitingCoordinator {
   /// no-op claim of the degraded mode). A `notSupported` answer is a
   /// decorator advertising over an incapable delegate: that verdict
   /// resolves to incapability and falls through to the plain create.
-  Future<(bool, FileError?)> _claimRegistryLock() async {
+  Future<BoolFileErrorPair> _claimRegistryLock() async {
     final env = _cli.env;
     if (env case final ExclusiveCreateFileSystem exclusive) {
       final claimed = await exclusive.createFileExclusive(_manifestLockPath);
@@ -1657,9 +1660,8 @@ extension AgentCliWaitingSeams on AgentCli {
   /// Test seam: replaces the boot process probe (issue #478 reconcile).
   /// Null restores the real `ps` probe.
   @visibleForTesting
-  set waitingProcessTableForTest(
-    Future<({Set<int> pids, Map<int, String> starts})?> Function()? probe,
-  ) => waiting._liveProcesses = probe;
+  set waitingProcessTableForTest(Future<PidsStarts?> Function()? probe) =>
+      waiting._liveProcesses = probe;
 
   /// Test seam (gh-2413): pins the owner tag (the session id) the boot
   /// reconcile adopts by, without opening a session. Null restores the

@@ -107,6 +107,16 @@ export '../prompts/prompts.g.dart'
         turnPrefixSummarizationPrompt,
         updateSummarizationPrompt;
 
+typedef ReadFilesModifiedFiles = ({
+  List<String> readFiles,
+  List<String> modifiedFiles,
+});
+typedef PreviousSummaryBoundaryStartPrevKeptIndex = ({
+  String? previousSummary,
+  int boundaryStart,
+  int prevKeptIndex,
+});
+
 // ---------------------------------------------------------------------------
 // Prompts (ported verbatim from pi's compaction.ts)
 // ---------------------------------------------------------------------------
@@ -373,9 +383,7 @@ void extractFileOpsFromMessage(Message message, FileOperations fileOps) {
 
 /// Compute sorted read-only and modified file lists from accumulated
 /// operations. Ported from pi's `computeFileLists`.
-({List<String> readFiles, List<String> modifiedFiles}) computeFileLists(
-  FileOperations fileOps,
-) {
+ReadFilesModifiedFiles computeFileLists(FileOperations fileOps) {
   final modified = {...fileOps.edited, ...fileOps.written};
   final readOnly = fileOps.read.where((f) => !modified.contains(f)).toList()
     ..sort();
@@ -1342,8 +1350,7 @@ List<Message> _entryToSummarizableMessages(SessionRecord entry) {
 /// negative) into a preparation: its summary for iterative updates, its kept
 /// boundary as the new summarize-region start, and its accumulated file
 /// operations into [fileOps].
-({String? previousSummary, int boundaryStart, int prevKeptIndex})
-_previousCompactionContext(
+PreviousSummaryBoundaryStartPrevKeptIndex _previousCompactionContext(
   List<SessionRecord> pathEntries,
   int prevCompactionIndex,
   FileOperations fileOps,

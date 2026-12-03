@@ -46,6 +46,21 @@ import 'session_record.dart';
 import 'session_search_index.dart';
 import 'session_storage.dart' show listSessionSegmentPaths;
 
+typedef FirstIdLastIdCoversCount = ({
+  String firstId,
+  String lastId,
+  int coversCount,
+});
+typedef EntriesMaxDepth = ({List<CheckpointMapEntry> entries, int maxDepth});
+typedef CarryCarryStart = ({List<int> carry, int carryStart});
+typedef RecordTimestampIso = ({SessionRecord record, String timestampIso});
+typedef TextPrefixMatch = (String, bool);
+typedef IntStringStringIntStringQuint = (int, String?, String?, int, String?);
+typedef OrdinalWantedBranchIds = ({
+  Set<String> ordinalWanted,
+  Set<String> branchIds,
+});
+
 /// Which part of the session tree a search covers.
 enum SessionSearchScope {
   /// The active branch only (default): from the active leaf to the root.
@@ -597,7 +612,7 @@ abstract interface class _SearchItem {
   int get hiddenIdCount;
 
   /// `compact_checkpoint`: span plus coverage; null otherwise.
-  ({String firstId, String lastId, int coversCount})? get checkpointSpan;
+  FirstIdLastIdCoversCount? get checkpointSpan;
 
   /// `leaf`: the non-empty id the leaf pointer moves to; null otherwise.
   String? get leafTarget;
@@ -631,20 +646,19 @@ final class _RecordItem implements _SearchItem {
   };
 
   @override
-  ({String firstId, String lastId, int coversCount})? get checkpointSpan =>
-      switch (record) {
-        CompactCheckpointRecord(
-          :final firstRecordId,
-          :final lastRecordId,
-          :final coversRecordIds,
-        ) =>
-          (
-            firstId: firstRecordId,
-            lastId: lastRecordId,
-            coversCount: coversRecordIds.length,
-          ),
-        _ => null,
-      };
+  FirstIdLastIdCoversCount? get checkpointSpan => switch (record) {
+    CompactCheckpointRecord(
+      :final firstRecordId,
+      :final lastRecordId,
+      :final coversRecordIds,
+    ) =>
+      (
+        firstId: firstRecordId,
+        lastId: lastRecordId,
+        coversCount: coversRecordIds.length,
+      ),
+    _ => null,
+  };
 
   @override
   String? get leafTarget => switch (record) {
@@ -683,7 +697,7 @@ final class _IndexItem implements _SearchItem {
   int get hiddenIdCount => entry.hiddenIdCount;
 
   @override
-  ({String firstId, String lastId, int coversCount})? get checkpointSpan =>
+  FirstIdLastIdCoversCount? get checkpointSpan =>
       entry.checkpointFirstId == null || entry.checkpointLastId == null
       ? null
       : (
@@ -947,9 +961,7 @@ final class _ScanAccumulator implements _LineSink {
   /// The checkpoint map fold: nesting depth over file-order record
   /// spans, plus one entry per checkpoint. Empty (depth 0) outside map
   /// mode or when the scan saw no checkpoints.
-  ({List<CheckpointMapEntry> entries, int maxDepth}) _checkpointMap(
-    bool inMapMode,
-  ) {
+  EntriesMaxDepth _checkpointMap(bool inMapMode) {
     if (!inMapMode || _checkpointItems.isEmpty) {
       return (entries: const <CheckpointMapEntry>[], maxDepth: 0);
     }
@@ -1209,7 +1221,7 @@ Future<bool> _streamSegmentLines(
 /// itself starts at [blockStart]) and returns the surviving carry plus
 /// its absolute start. An empty carry with `stopped` means the sink
 /// ended the scan: it ends without draining the tail.
-({List<int> carry, int carryStart}) _scanBlock(
+CarryCarryStart _scanBlock(
   _LineSink sink,
   List<int> block,
   List<int> carry,
@@ -1331,9 +1343,7 @@ final class _IndexBuildSink implements _LineSink {
   /// decode re-runs on the walk side). Null for a torn / foreign /
   /// unknown-shape line — invisible to the index exactly as it is to the
   /// raw scan.
-  static ({SessionRecord record, String timestampIso})? _decodeIndexedRecord(
-    String line,
-  ) {
+  static RecordTimestampIso? _decodeIndexedRecord(String line) {
     final Object? json;
     try {
       json = json_conv.jsonDecode(line);
@@ -1391,7 +1401,7 @@ final class _IndexBuildSink implements _LineSink {
   /// whether the prefix IS the whole text. Never splits a surrogate pair
   /// at the cut — a mismatched prefix would still match correctly, but
   /// the prefix stays whole anyway.
-  static (String, bool) _textPrefixOf(SessionRecord record) {
+  static TextPrefixMatch _textPrefixOf(SessionRecord record) {
     final text = sessionSearchText(record);
     final complete = text.length <= sessionSearchIndexPrefixChars;
     if (complete) return (text, true);
@@ -1408,9 +1418,7 @@ final class _IndexBuildSink implements _LineSink {
   /// The per-kind structural bits the map fold and the tree walk read:
   /// `(hiddenIdCount, checkpointFirst, checkpointLast, coversCount,
   /// leafTarget)` — all defaults for every other kind.
-  static (int, String?, String?, int, String?) _structuralBitsOf(
-    SessionRecord record,
-  ) {
+  static IntStringStringIntStringQuint _structuralBitsOf(SessionRecord record) {
     switch (record) {
       case HiddenRangeRecord(:final recordIds):
         return (recordIds.length, null, null, 0, null);
@@ -1734,7 +1742,7 @@ bool _needsCensus(SessionSearchQuery query) =>
 /// checkpoint depth fold needs, and the archive's FINAL active branch
 /// (tip-to-root of the true active leaf) — identical data to the raw
 /// scan's census pass, read from the index instead of the bytes.
-({Set<String> ordinalWanted, Set<String> branchIds}) _indexedCensus(
+OrdinalWantedBranchIds _indexedCensus(
   List<_IndexedSegment> segments,
   SessionSearchQuery query,
 ) {

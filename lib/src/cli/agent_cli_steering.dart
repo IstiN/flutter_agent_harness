@@ -25,6 +25,13 @@ import '../providers/provider_tuning.dart'
     show describeRunIdleWindow, stallNoticeThreshold;
 import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
 
+typedef RecordIdText = ({String recordId, String text});
+typedef RecordIdTextPanel = ({
+  String recordId,
+  String text,
+  DeferredPanel panel,
+});
+
 final class PendingSteering {
   PendingSteering({
     required this.message,
@@ -760,9 +767,7 @@ extension AgentCliSteering on AgentCli {
   /// records (the crash residue: accepted, never delivered). Returns
   /// them in file order; empty when everything was delivered or the
   /// scan fails (never break the session load on recovery).
-  Future<List<({String recordId, String text})>> _recoverSessionSteering(
-    Session session,
-  ) async {
+  Future<List<RecordIdText>> _recoverSessionSteering(Session session) async {
     try {
       final pendingIds = <String>[];
       final consumedIds = <String>{};
@@ -872,7 +877,7 @@ extension AgentCliSteering on AgentCli {
   /// panels to delivered.
   Future<void> _consumeRecoveredSteering(
     Session session,
-    List<({String recordId, String text, DeferredPanel panel})> recovered,
+    List<RecordIdTextPanel> recovered,
   ) async {
     for (final item in recovered) {
       item.panel.state = DeferredPanelState.delivered;

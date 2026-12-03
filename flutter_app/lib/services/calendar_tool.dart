@@ -6,6 +6,9 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/calendar_service.dart';
 
+typedef StartEndAllDay = ({DateTime start, DateTime end, bool allDay});
+typedef StartEnd = ({DateTime start, DateTime end});
+
 /// Name of the agent tool that reads the user's system calendar.
 const calendarEventsToolName = 'calendar_events';
 
@@ -369,9 +372,7 @@ String? _text(Map<String, dynamic> arguments, String key) {
 }
 
 /// Resolves the day/hour arguments into a concrete [start, end) slot.
-({DateTime start, DateTime end, bool allDay}) _slot(
-  Map<String, dynamic> arguments,
-) => calendarSlot(
+StartEndAllDay _slot(Map<String, dynamic> arguments) => calendarSlot(
   date: arguments['date']?.toString(),
   startHour: arguments['startHour'] as num?,
   endHour: arguments['endHour'] as num?,
@@ -455,10 +456,7 @@ Future<_FindResult> _find(
   return (event: matches.single, error: null);
 }
 
-String _render(
-  List<CalendarEvent> events,
-  ({DateTime start, DateTime end}) range,
-) {
+String _render(List<CalendarEvent> events, StartEnd range) {
   final sorted = [...events]..sort((a, b) => a.start.compareTo(b.start));
   final days = range.end.difference(range.start).inDays;
   final span = days == 1

@@ -40,6 +40,12 @@ import '../session/session_tree.dart'
 import '../types.dart';
 import '../user_text.dart' show userMessageText;
 
+typedef MessagesReport = ({
+  List<Message> messages,
+  ToolPairingRepairReport report,
+});
+typedef MessageIndexMessage = ({int messageIndex, ToolResultMessage message});
+
 /// What a [validateToolPairing] violation is, in provider terms.
 enum ToolPairingViolationKind {
   /// A `tool_result` whose call is not in the immediately preceding
@@ -287,7 +293,7 @@ const String orphanReportRecordType = 'orphan_report';
 /// NO user message at all does the repair degrade to the legacy standalone
 /// note (the carrier cannot be honored; the emitted
 /// `ToolPairingRepairEvent` reports the batch).
-({List<Message> messages, ToolPairingRepairReport report}) repairToolPairing(
+MessagesReport repairToolPairing(
   List<Message> messages, {
   Set<String> reportedOrphanKeys = const {},
 }) {
@@ -424,7 +430,7 @@ _Attachment _attachResults(
   return attachment;
 }
 
-({List<Message> messages, ToolPairingRepairReport report}) _rebuild(
+MessagesReport _rebuild(
   List<Message> messages,
   _CallIndex index,
   _Renames renames,
@@ -629,10 +635,7 @@ void _emitSlotResults(
 /// stale-claim class). Items join with `; `; each clause's halves join
 /// with `, ` so the separators never collide
 /// (pinned by `summary_sanitizer_test`).
-String _dropNote(
-  List<({int messageIndex, ToolResultMessage message})> orphans,
-  List<Message> messages,
-) {
+String _dropNote(List<MessageIndexMessage> orphans, List<Message> messages) {
   final first = orphans.first.message;
   final clauses = [
     for (final orphan in orphans)

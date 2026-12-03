@@ -12,6 +12,13 @@ import 'fah_hub_plugin.dart';
 import 'hub_fabric_repository.dart';
 import 'fah_util.dart';
 
+typedef PluginsConfigHubFabricHubHost = ({
+  List<FahPlugin> plugins,
+  Map<String, dynamic> config,
+  HubFabricRepository? hubFabric,
+  HubPluginHost? hubHost,
+});
+
 /// The adapter KINDS whose stream path does not read the model-carried
 /// `thinkingLevel` (issue #734 E1 boot note). gh-1426 wired the
 /// openai-completions family (openai-completions/minimax/zai/aiin),
@@ -120,15 +127,7 @@ TtsrConfig? resolveTtsr(CliConfig saved, String cwd) {
 /// (issue #27) and the plugin host skips its separate inbox.
 /// Internal: shared across the fah facade files.
 @internal
-Future<
-  ({
-    List<FahPlugin> plugins,
-    Map<String, dynamic> config,
-    HubFabricRepository? hubFabric,
-    HubPluginHost? hubHost,
-  })
->
-resolvePlugins(
+Future<PluginsConfigHubFabricHubHost> resolvePlugins(
   CliArgs args,
   ExecutionEnv env,
   HubPlugin hubPlugin,

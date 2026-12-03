@@ -11,6 +11,12 @@ import '../web_interpreters_stub.dart'
 
 import 'paths.dart';
 
+typedef MessageExitCode = ({String message, int exitCode});
+typedef ListMessageExitCodePair = (
+  List<String>,
+  ({String message, int exitCode})?,
+);
+
 /// A neutral command result: plain text the shell wraps into bytes.
 typedef InterpreterOutcome = ({String stdout, String stderr, int exitCode});
 
@@ -56,7 +62,7 @@ bool _isSqliteModeFlag(String arg) =>
     arg == '-csv' || arg == '-list' || arg == '-readonly';
 
 /// The unsupported-option error for a `-`-prefixed operand, or null.
-({String message, int exitCode})? _sqliteOptionError(String arg) {
+MessageExitCode? _sqliteOptionError(String arg) {
   if (arg.startsWith('-') && arg != '-') {
     return (message: 'sqlite3: unsupported option $arg\n', exitCode: 1);
   }
@@ -66,9 +72,7 @@ bool _isSqliteModeFlag(String arg) =>
 /// Walks [args] collecting positional operands, skipping the accepted
 /// no-op flags (`-cmd value` consumes two slots); scanning stops at the
 /// first unsupported option.
-(List<String>, ({String message, int exitCode})?) _sqlitePositionals(
-  List<String> args,
-) {
+ListMessageExitCodePair _sqlitePositionals(List<String> args) {
   final positionals = <String>[];
   for (var i = 0; i < args.length; i++) {
     final arg = args[i];

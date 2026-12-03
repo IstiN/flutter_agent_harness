@@ -49,6 +49,10 @@ import 'structured/ledger.dart';
 import 'ledger_budget.dart' show hideBatchLabels;
 import 'structured/projection.dart';
 
+typedef IdsPaths = ({Set<String> ids, int paths});
+typedef StaleHideCandidate = (String, int);
+typedef IntBoolBoolIntQuad = (int, bool, bool, int);
+
 /// Keep-N-recent defaults per tool class (gh-209): the newest N pair
 /// groups of a class survive the emergency hide; older ones are the
 /// stalest-first hide candidates. Tuned conservatively — the quality
@@ -346,7 +350,7 @@ final class EmergencyRelief {
   /// newest result failed never relieves its older successful copies
   /// (hiding them would lose the only good content), and every shared
   /// safety veto (exempt, protected tail, pinned) applies per group.
-  ({Set<String> ids, int paths}) _dedupReadCandidates(_LedgerView view) {
+  IdsPaths _dedupReadCandidates(_LedgerView view) {
     final byPath = <String, List<_ToolGroup>>{};
     for (final group in _toolGroups(view)) {
       for (final key in group.dedupKeys) {
@@ -398,7 +402,7 @@ final class EmergencyRelief {
   /// the window is the exact "biggest tool result" the tier exists for;
   /// the marker keeps it reopenable). Pinned expansions still veto it:
   /// an expand the model is reading must never fold under it.
-  List<(String, int)> _stalestFirstHideCandidates(
+  List<StaleHideCandidate> _stalestFirstHideCandidates(
     _LedgerView view,
     Set<String> dedupedIds, {
     required int busterFloor,
@@ -541,7 +545,7 @@ List<_ToolGroup> _toolGroups(_LedgerView view) {
 
 /// The group's token weight, whether a result rode along, whether any
 /// of those results succeeded, and the heaviest single result's weight.
-(int, bool, bool, int) _groupWeight(
+IntBoolBoolIntQuad _groupWeight(
   _LedgerView view,
   Map<String, SessionRecord> byId,
   Set<String> group,

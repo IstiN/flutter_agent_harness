@@ -25,6 +25,8 @@ import 'add_agent_dialog.dart';
 import 'channel_key_import_dialog.dart';
 import 'channel_rail.dart';
 
+typedef ChangedState = ({bool changed, AgentRunState? state});
+
 /// The channel chat surface (issue #955): the shared [FaChatScreen] over a
 /// [ChannelChatService] with `FaChatFeatures.minimal()` — plain text
 /// in/text out. Owns the service lifecycle: created when the selected
@@ -780,7 +782,7 @@ class _ChannelHeader extends StatelessWidget {
 /// gone" — a peer disappearing from the roster while busy has to CLEAR
 /// the status, so the result is `changed` + the (nullable) next state.
 @visibleForTesting
-({bool changed, AgentRunState? state}) dmRefreshedAgentRunState({
+ChangedState dmRefreshedAgentRunState({
   required DeviceConnectorService? connector,
   required String? address,
   required String? networkId,

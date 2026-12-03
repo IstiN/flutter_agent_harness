@@ -4,6 +4,7 @@
 /// the transcript and forwards composed input to the owner's mailbox
 /// through the messaging fabric. Graceful exit releases; staleness frees.
 library;
+
 import 'dart:async';
 import 'package:meta/meta.dart';
 import '../compaction/record_tag.dart' show stripRecordTags;
@@ -15,6 +16,8 @@ import '../session/attach/session_attachment.dart';
 import '../session/attach/session_lease.dart';
 import 'agent_cli.dart';
 import 'tui_theme.dart';
+
+typedef ListStringPair = (List<AttachedMessage>, String?);
 
 /// One viewer attachment: this process opened a session whose ownership
 /// lease is live. No takeover exists, so this instance only watches the
@@ -510,10 +513,7 @@ String viewerRowText(AttachedMessage row) => switch (row.role) {
 /// Caps the pre-open backlog to the last [_viewerBacklogCap] rows and
 /// returns an optional caption naming the hidden remainder. Live rows
 /// pass through untouched.
-(List<AttachedMessage>, String?) viewerBacklogSlice(
-  List<AttachedMessage> rows,
-  bool sawBacklog,
-) {
+ListStringPair viewerBacklogSlice(List<AttachedMessage> rows, bool sawBacklog) {
   if (sawBacklog) return (rows, null);
   if (rows.length <= _viewerBacklogCap) return (rows, null);
   return (

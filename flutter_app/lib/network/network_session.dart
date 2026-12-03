@@ -32,6 +32,8 @@ import 'package:flutter_agent_harness/src/network/connector/device_dm.dart';
 
 part 'network_session_dm.dart';
 
+typedef TextSenderName = ({String text, String? senderName});
+
 /// One decrypted channel message, ready for the chat UI.
 final class ChannelMessage {
   const ChannelMessage({
@@ -655,9 +657,7 @@ final class NetworkSession extends ChangeNotifier {
   /// Unwraps an inbound channel plaintext: app members send the
   /// `{"text": …, "sender": {…}}` envelope (see [_channelPlaintext]);
   /// raw text from pure-DAP agents or older producers passes through.
-  ({String text, String? senderName}) _unwrapChannelPlaintext(
-    String plaintext,
-  ) {
+  TextSenderName _unwrapChannelPlaintext(String plaintext) {
     if (!plaintext.startsWith('{')) return (text: plaintext, senderName: null);
     try {
       final decoded = jsonDecode(plaintext);

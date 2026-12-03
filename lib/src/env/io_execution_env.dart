@@ -26,6 +26,9 @@ import 'shell_identity_io.dart';
 // Same dart:io subgraph — the survivor-scan `ps` probes (issue #2201).
 import 'process_probe_io.dart';
 
+typedef ResultDirectoryPair = (Result<Process, ExecutionError>, Directory?);
+typedef StringListPair = (String, List<String>);
+
 FileError _toFileError(Object error, String path) {
   if (error is FileError) return error;
   if (error is PathExistsException) {
@@ -862,7 +865,7 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
     }
   }
 
-  static Future<(Result<Process, ExecutionError>, Directory?)> _start(
+  static Future<ResultDirectoryPair> _start(
     String command,
     ShellExecOptions? options, {
     bool ownSession = false,
@@ -940,7 +943,7 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
   /// process-group leader — pgid == pid — so stop() can signal the whole
   /// tree and the boot sweep can recognize leftover groups. setsid execs
   /// sh in place, so the spawned pid is still the tracked one.
-  static (String, List<String>) _childCommand(
+  static StringListPair _childCommand(
     String command,
     Directory? scriptDir,
     bool ownSession,

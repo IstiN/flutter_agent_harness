@@ -33,6 +33,11 @@ import 'messenger_nav_rail.dart';
 import 'wide_layout_shell.dart';
 import 'wide_layout_shell_settings.dart';
 
+typedef DrivePanelControllerUploadPickerPair = (
+  DrivePanelController,
+  UploadPicker,
+);
+
 /// Internal: shared across the wide_layout_shell facade files.
 extension WideLayoutShellDrive on WideLayoutShellState {
   /// The wide-rail Drive destination — appended only when the product
@@ -165,7 +170,7 @@ extension WideLayoutShellDrive on WideLayoutShellState {
 
   /// The controller + picker pair for an upload, or null when the drive
   /// slot is absent (no controller / no platform picker — BR1/BR2).
-  (DrivePanelController, UploadPicker)? _resolveDriveUploadTarget() {
+  DrivePanelControllerUploadPickerPair? _resolveDriveUploadTarget() {
     final controller = ensureDriveController();
     if (controller == null) return null;
     final picker = widget.uploadPicker ?? createUploadPicker();

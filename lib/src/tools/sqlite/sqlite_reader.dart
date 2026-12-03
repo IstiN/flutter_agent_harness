@@ -29,6 +29,9 @@ import 'dart:typed_data';
 
 import '../tool_format.dart';
 
+typedef SubPathQueryString = ({String subPath, String queryString});
+typedef ColumnDirection = ({String column, String direction});
+
 /// Default row limit for table queries (omp's DEFAULT_QUERY_LIMIT).
 const defaultSqliteQueryLimit = 20;
 
@@ -177,7 +180,7 @@ final _sqlitePathPattern = RegExp(
   caseSensitive: false,
 );
 
-({String subPath, String queryString}) _splitSqliteRemainder(String remainder) {
+SubPathQueryString _splitSqliteRemainder(String remainder) {
   final queryIndex = remainder.indexOf('?');
   if (queryIndex == -1) {
     return (
@@ -723,7 +726,7 @@ Object _coerceLookupValue(String key, String type) {
 
 /// Splits an `order` value into its column and direction parts (`column` or
 /// `column:asc|desc`; the direction defaults to `asc`).
-({String column, String direction}) _splitOrderSpec(String trimmed) {
+ColumnDirection _splitOrderSpec(String trimmed) {
   final separatorIndex = trimmed.lastIndexOf(':');
   final column = separatorIndex == -1
       ? trimmed

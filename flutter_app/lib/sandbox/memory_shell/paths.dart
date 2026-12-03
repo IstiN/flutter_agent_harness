@@ -4,6 +4,8 @@
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef FlagsPaths = ({List<String> flags, List<String> paths});
+
 /// Normalizes a sandbox path: collapses `.` and `..` segments and always
 /// returns an absolute path starting at the sandbox root `/`.
 String normalizeSandboxPath(String path) => normalizeLexicalPath(path);
@@ -17,7 +19,7 @@ String resolveSandboxPath(String path, String cwd) {
 
 /// Splits flags from positional arguments; `--` ends flag parsing and a
 /// lone `-` is treated as a positional (stdin for filters).
-({List<String> flags, List<String> paths}) splitArgs(List<String> args) {
+FlagsPaths splitArgs(List<String> args) {
   final flags = <String>[];
   final paths = <String>[];
   var noMoreFlags = false;

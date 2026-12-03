@@ -52,6 +52,8 @@ import 'stall_taxonomy.dart';
 import 'transient_retry_stream.dart'
     show transientRetrySleeper, zeroByteStallTag;
 
+typedef TerminalEvents = ({AssistantMessageEvent? terminal, int events});
+
 /// The stall backoff ladder (AC4): `min(base * 2^(n-1), max)` with base
 /// 5 s and cap 60 s — delays 5 s, 10 s, 20 s, 40 s, 60 s, 60 s, … Every
 /// delay is within [5, 60] seconds (asserted by UT).
@@ -370,7 +372,7 @@ final class SilentStreamPolicy {
   /// one) and how many CONTENT-bearing events were observed before it
   /// (the #964 commit guard + the taxonomy's first-byte / mid-stream
   /// split — a bare [StartEvent] carries no visible content).
-  Future<({AssistantMessageEvent? terminal, int events})> _runAttempt(
+  Future<TerminalEvents> _runAttempt(
     StreamFunction inner,
     Model model,
     Context context,

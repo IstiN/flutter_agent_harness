@@ -7,6 +7,8 @@ import 'package:meta/meta.dart';
 
 import 'builtin_tools.dart';
 
+typedef KeptTruncatedBy = ({List<String> kept, TruncatedBy truncatedBy});
+
 /// "Unbounded" line cap for truncation helpers: 2^62 as a literal because
 /// dart2js shifts are 32-bit — `1 << 62` evaluates to 0 on web, which would
 /// truncate everything (issue #1074).
@@ -14,7 +16,6 @@ import 'builtin_tools.dart';
 /// Internal: shared across the builtin_tools facade files.
 @internal
 const unboundedMaxLines = 0x4000000000000000;
-
 
 // ---------------------------------------------------------------------------
 // Truncation (ported from pi's tools/truncate.ts)
@@ -102,11 +103,7 @@ Truncation truncateHead(
 /// The keep-loop of [truncateHead]: walks [lines] in order, keeping whole
 /// lines until [maxLines] or [maxBytes] is hit, and reports which limit
 /// stopped the walk.
-({List<String> kept, TruncatedBy truncatedBy}) _keptHeadLines(
-  List<String> lines,
-  int maxLines,
-  int maxBytes,
-) {
+KeptTruncatedBy _keptHeadLines(List<String> lines, int maxLines, int maxBytes) {
   final kept = <String>[];
   var keptBytes = 0;
   var truncatedBy = TruncatedBy.lines;

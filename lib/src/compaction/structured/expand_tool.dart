@@ -50,6 +50,20 @@ import 'projection.dart'
         recordTokens,
         visibleStructuredPath;
 
+typedef IntIntStringTripleToolExecutionResultPair = (
+  (int, int, String)?,
+  ToolExecutionResult?,
+);
+typedef ListToolExecutionResultPair = (
+  List<SessionRecord>,
+  ToolExecutionResult?,
+);
+typedef IntIntPairStringPair = ((int, int)?, String?);
+typedef BoolFunctionStringIdSetPair = (bool Function(String id), Set<String>);
+typedef IntIntStringTriple = (int, int, String);
+typedef IntIntPair = (int, int);
+typedef ListListListStringQuad = (List<String>, List<int>, List<int>, String);
+
 // ignore_for_file: prefer_initializing_formals
 
 /// The `compact_expand` tool name.
@@ -283,7 +297,7 @@ final class CompactExpandController {
   /// The validated target of a segment action, flattened to
   /// `(start, end, label)` — or the structured rejection: an unparsable
   /// target names the parse error, a missing target asks for one (AC1).
-  ((int, int, String)?, ToolExecutionResult?) _actionTarget(
+  IntIntStringTripleToolExecutionResultPair _actionTarget(
     String action,
     Object? rawTarget,
   ) {
@@ -305,7 +319,7 @@ final class CompactExpandController {
   /// The target records of the validated seq range in order — or the
   /// structured rejection when a seq has no record (AC1). The records
   /// companion is unused whenever the error is non-null.
-  (List<SessionRecord>, ToolExecutionResult?) _resolveRangeTargets(
+  ListToolExecutionResultPair _resolveRangeTargets(
     RecordSeqIndex seqs,
     int start,
     int end,
@@ -471,7 +485,7 @@ final class CompactExpandController {
 
   /// Parses + validates the `target` arg: `(null, null)` = discovery mode,
   /// `(range, null)` = expand mode, `(_, error)` = honest failure.
-  ((int, int)?, String?) _parseRangeArg(Object? rawTarget) {
+  IntIntPairStringPair _parseRangeArg(Object? rawTarget) {
     final range = rawTarget == null ? null : _parseTarget(rawTarget);
     if (rawTarget != null && range == null) {
       return (
@@ -493,9 +507,7 @@ final class CompactExpandController {
   /// The F2 predicate (expandable ids) plus the pinned id set — discovery
   /// marks pinned rows and hides must never target them (issue #1379
   /// tier 2).
-  Future<(bool Function(String id), Set<String>)> _expandabilityOf(
-    Session live,
-  ) async {
+  Future<BoolFunctionStringIdSetPair> _expandabilityOf(Session live) async {
     final path = classicTransform(await live.getBranch());
     final state = buildStructuredViewState(path);
     final pathIds = {for (final record in path) record.id};
@@ -599,7 +611,7 @@ final class CompactExpandController {
 
   /// `(rank, seq, marker)` for one hidden segment; null when [query]
   /// filters it out.
-  (int, int, String)? _discoverRow(
+  IntIntStringTriple? _discoverRow(
     int seq,
     SessionRecord record,
     String? query, {
@@ -635,7 +647,7 @@ final class CompactExpandController {
   }
 
   String _formatIndex(
-    List<(int, int, String)> rows,
+    List<IntIntStringTriple> rows,
     String? query,
     String validIds,
   ) {
@@ -655,7 +667,7 @@ final class CompactExpandController {
   }
 
   String _topRows(
-    List<(int, int, String)> rows, {
+    List<IntIntStringTriple> rows, {
     String hint = 'narrow with query',
   }) {
     final lines = [for (final row in rows.take(maxDiscoverRows)) row.$3];
@@ -668,7 +680,7 @@ final class CompactExpandController {
 
 /// Parses the target arg (`5`, `2-6`, or a pasted marker) into its
 /// inclusive id range; null when no numeric target is present.
-(int, int)? _parseTarget(Object? raw) {
+IntIntPair? _parseTarget(Object? raw) {
   final match = _targetPattern.firstMatch('$raw');
   if (match == null) return null;
   final start = int.parse(match.group(1)!);
@@ -679,7 +691,7 @@ final class CompactExpandController {
 /// Renders every expandable record in `start..end`; ids with no record
 /// land in `skipped`, visible ids in `blocked` — each feeds its honest
 /// failure class or success note.
-(List<String>, List<int>, List<int>, String) _gatherBlocks(
+ListListListStringQuad _gatherBlocks(
   RecordSeqIndex seqs,
   int start,
   int end,

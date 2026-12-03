@@ -44,6 +44,11 @@ import '../trajectory/trajectory_blobs.dart';
 import '../trajectory/trajectory_record.dart';
 import '../types.dart';
 
+typedef ProtocolWelcome = ({
+  AgentWireProtocol protocol,
+  Map<String, dynamic> welcome,
+});
+
 /// The native protocol version this library speaks.
 const int wireProtocolVersion = 1;
 
@@ -341,8 +346,10 @@ class AgentWireProtocol {
   /// max-overlap and throws [WireVersionError] when there is no overlap
   /// (the loud unsupported-version error). [WireProtocolException] is
   /// thrown when the frame itself is malformed.
-  static ({AgentWireProtocol protocol, Map<String, dynamic> welcome})
-  acceptHello(Map<String, dynamic> helloFrame, {List<String> caps = const []}) {
+  static ProtocolWelcome acceptHello(
+    Map<String, dynamic> helloFrame, {
+    List<String> caps = const [],
+  }) {
     final kind = helloFrame['kind'];
     if (kind != 'hello') {
       throw WireProtocolException('expected a hello frame, got kind: $kind');

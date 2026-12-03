@@ -4,12 +4,14 @@ import 'package:flutter/foundation.dart'
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
+typedef PathBookmark = ({String path, String bookmark});
+
 /// Native project-folder operations: directory picking plus the
 /// security-scoped bookmark access lifecycle (macOS sandbox). Abstracted so
 /// the file browser can be driven by fakes in tests.
 abstract interface class ProjectFolderOps {
   /// Opens the native directory panel; null when cancelled/unsupported.
-  Future<({String path, String bookmark})?> pickDirectory();
+  Future<PathBookmark?> pickDirectory();
 
   /// Resolves a security-scoped bookmark and starts accessing the folder.
   Future<bool> startAccessing(String bookmark);
@@ -36,7 +38,7 @@ final class ProjectFolderChannelOps implements ProjectFolderOps {
   static const _channel = MethodChannel('fah/project_folder');
 
   @override
-  Future<({String path, String bookmark})?> pickDirectory() async {
+  Future<PathBookmark?> pickDirectory() async {
     if (!isSupported) return null;
     final result = await _channel.invokeMapMethod<String, String>(
       'pickDirectory',
@@ -46,7 +48,7 @@ final class ProjectFolderChannelOps implements ProjectFolderOps {
 
   /// Opens the picker ALREADY AT [path] (the session-folder allow-access
   /// flow): one click grants exactly the folder the chat lives in.
-  Future<({String path, String bookmark})?> pickDirectoryAt(String path) async {
+  Future<PathBookmark?> pickDirectoryAt(String path) async {
     if (!isSupported) return null;
     final result = await _channel.invokeMapMethod<String, String>(
       'pickDirectory',
@@ -58,9 +60,7 @@ final class ProjectFolderChannelOps implements ProjectFolderOps {
   /// The picked folder from a channel payload, or null on cancel or an
   /// incomplete `{path, bookmark}` record. Exposed for tests.
   @visibleForTesting
-  static ({String path, String bookmark})? pickResult(
-    Map<String, String>? result,
-  ) {
+  static PathBookmark? pickResult(Map<String, String>? result) {
     if (result == null) return null;
     final path = result['path'];
     final bookmark = result['bookmark'];
@@ -82,9 +82,7 @@ final class ProjectFolderChannelOps implements ProjectFolderOps {
   /// `/project/sessions` listed 0 sessions while Files showed them (owner
   /// iOS data-"loss"). Null = host has no richer handler; the caller falls
   /// back to [startAccessing] + the persisted path.
-  Future<({String path, String bookmark})?> startAccessingResolved(
-    String bookmark,
-  ) async {
+  Future<PathBookmark?> startAccessingResolved(String bookmark) async {
     if (!isSupported) return null;
     try {
       final result = await _channel.invokeMapMethod<String, String>(
@@ -117,7 +115,7 @@ final class ProjectFolderSelectorOps implements ProjectFolderOps {
   const ProjectFolderSelectorOps();
 
   @override
-  Future<({String path, String bookmark})?> pickDirectory() async {
+  Future<PathBookmark?> pickDirectory() async {
     final path = await getDirectoryPath();
     if (path == null || path.isEmpty) return null;
     return (path: path, bookmark: '');

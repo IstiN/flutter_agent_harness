@@ -37,6 +37,9 @@ import 'job_id_resolution.dart';
 import '../env/process_probe_stub.dart'
     if (dart.library.io) '../env/process_probe_io.dart';
 
+typedef GroupsProcesses = ({int groups, int processes});
+typedef LivePidsGroupOf = ({Set<int> livePids, Map<int, int> groupOf});
+
 final Random _shellJobRandom = Random.secure();
 
 /// The environment variable a bench/unattended run sets to relocate the
@@ -984,7 +987,7 @@ String _tailOfContent(String content, int maxLines) {
 /// boot reconcile never hands over a foreign-owned manifest entry — a
 /// peer's record is not this boot's to kill); [groupTableOverride]
 /// replaces the `ps` group read (tests inject a table).
-Future<({int groups, int processes})> reapOrphanJobGroups({
+Future<GroupsProcesses> reapOrphanJobGroups({
   required ExecutionEnv env,
   required Iterable<int> candidatePids,
   void Function(String message)? onWarn,
@@ -1028,9 +1031,7 @@ Future<({int groups, int processes})> reapOrphanJobGroups({
 /// Parses a `pid pgid` process-table snapshot (whitespace-separated
 /// columns, one process per line; malformed lines are skipped) into the
 /// live pid set and each live pid's process group.
-({Set<int> livePids, Map<int, int> groupOf}) _parseProcessGroupTable(
-  String listed,
-) {
+LivePidsGroupOf _parseProcessGroupTable(String listed) {
   final livePids = <int>{};
   final groupOf = <int, int>{};
   for (final line in listed.split('\n')) {

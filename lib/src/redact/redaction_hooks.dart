@@ -6,6 +6,9 @@ import 'package:flutter_agent_harness/src/types.dart';
 
 import 'redaction_pipeline.dart';
 
+typedef DynamicBoolPair = (dynamic, bool);
+typedef RedactionBlockPass = (List<ContentBlock>, bool);
+
 /// Tool outputs that are model-authored: their content is the code/config
 /// the MODEL produced, so key-shaped strings in them are the deliverable,
 /// not leaks. Never redacted (issue #24 AC7, mirroring pi-redact-all's
@@ -211,7 +214,7 @@ Message persistRedactMessage(RedactionPipeline pipeline, Message message) {
 /// A [value] walk that returns the (possibly masked) value plus whether
 /// anything changed underneath — string leaves go through the pipeline,
 /// maps and lists recurse, every other leaf passes through.
-(dynamic, bool) _redactArgumentValue(
+DynamicBoolPair _redactArgumentValue(
   RedactionPipeline pipeline,
   dynamic value,
 ) {
@@ -375,7 +378,7 @@ ContentBlock _redactBlock(
 }
 
 /// Redacts a block list, reporting whether anything changed.
-(List<ContentBlock>, bool) _redactBlocks(
+RedactionBlockPass _redactBlocks(
   RedactionPipeline pipeline,
   List<ContentBlock> blocks,
   String? pathHint,

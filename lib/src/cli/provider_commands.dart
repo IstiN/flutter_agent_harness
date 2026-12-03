@@ -27,6 +27,9 @@ import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
 import 'provider_flow.dart';
 import 'tui_repl.dart';
 
+typedef LabelRun = ({String label, Future<String?> Function() run});
+typedef StringStringPair = (String, String);
+
 /// Implementation members of [AgentCli] for provider and key management.
 /// Internal: shared across the agent_cli facade files.
 extension AgentCliProviderCommands on AgentCli {
@@ -42,7 +45,7 @@ extension AgentCliProviderCommands on AgentCli {
     String? initialName,
     String? initialModelId,
     String? editName,
-    ({String label, Future<String?> Function() run})? reauth,
+    LabelRun? reauth,
   }) {
     if (providerFlowActive) return null;
     providerFlowActive = true;
@@ -154,9 +157,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// CodeMie (any auth method — SSO entries as well as legacy entries
   /// whose `authMethod` was never recorded) get the picker; every other
   /// entry edits the key manually.
-  ({String label, Future<String?> Function() run})? _editReauthOption(
-    CustomProviderEntry? entry,
-  ) {
+  LabelRun? _editReauthOption(CustomProviderEntry? entry) {
     if (entry == null) return null;
     final orSpec = providerCatalog['openrouter'];
     if (orSpec != null &&
@@ -1600,7 +1601,7 @@ extension AgentCliProviderCommands on AgentCli {
   /// environment) as a (name, value) pair, or null.
   /// Internal: shared across the agent_cli facade files.
   @internal
-  (String, String)? envKeyEntry(ProviderSpec spec) {
+  StringStringPair? envKeyEntry(ProviderSpec spec) {
     final read = config.envVarValue;
     final keys = config.secureKeys;
     for (final name in spec.apiKeyEnvNames) {

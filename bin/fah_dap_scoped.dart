@@ -22,6 +22,10 @@ import 'package:flutter_agent_harness/src/hub/dap_membership.dart';
 import 'package:flutter_agent_harness/src/plugins/plugin.dart'
     show PluginAppendSessionRecord, PluginReadSessionRecords;
 
+typedef PassphraseSave = ({String passphrase, bool save});
+typedef IntStringPair = (int, String);
+typedef PrivHubClientSecret = ({String? priv, String? hubClientSecret});
+
 /// The session custom-record type for session-scoped membership. Join
 /// records carry the membership payload; leave records add `op: leave`
 /// (the session tree is append-only — a leave is a tombstone).
@@ -98,10 +102,7 @@ final class MacOsDapChannelKeychain implements DapChannelKeychain {
 /// cancel. [offerSave] mirrors the "save to Keychain (default)" choice —
 /// returning null save means "do not save".
 typedef DapPassphrasePrompt =
-    Future<({String passphrase, bool save})?> Function(
-      String hubUrl,
-      String channelId,
-    );
+    Future<PassphraseSave?> Function(String hubUrl, String channelId);
 
 const _dapPassphraseRecovery =
     're-paste the original invite / fa dap import block to re-encrypt '
@@ -604,7 +605,7 @@ final class DapScopedMemberships {
   /// Parses a sibling guard file into `(pid, identity)`; null when it is
   /// not one of ours (foreign name or a non-numeric pid — left for a
   /// human, like the unparseable names before).
-  Future<(int, String)?> _readOverlayGuard(File entity) async {
+  Future<IntStringPair?> _readOverlayGuard(File entity) async {
     final name = entity.uri.pathSegments.last;
     final prefix = '${File(overlayChannelsFile).uri.pathSegments.last}.';
     if (!name.startsWith(prefix) || !name.endsWith('.guard')) return null;
@@ -637,7 +638,7 @@ final class DapScopedMemberships {
 
   /// Parses a guard file into `(pid, identity)`; null when the pid is not
   /// a number (left for a human, like the unparseable names before).
-  static (int, String)? _parseOverlayGuard(String pidText, String content) {
+  static IntStringPair? _parseOverlayGuard(String pidText, String content) {
     final guardPid = int.tryParse(pidText);
     if (guardPid == null) return null;
     final parts = content.trim().split(' ');
@@ -917,7 +918,7 @@ final class DapScopedMemberships {
     return DapScopedOutcome(stored, warnings);
   }
 
-  Future<({String? priv, String? hubClientSecret})> _scopedSecretsForStorage(
+  Future<PrivHubClientSecret> _scopedSecretsForStorage(
     DapInviteImport invite,
     DapChannelMembership membership,
     String? hubClientSecret,
@@ -950,7 +951,7 @@ final class DapScopedMemberships {
     );
   }
 
-  ({String? priv, String? hubClientSecret}) _keepScopedSecretsInMemory(
+  PrivHubClientSecret _keepScopedSecretsInMemory(
     DapChannelMembership membership,
     String? priv,
     String? hubClientSecret,

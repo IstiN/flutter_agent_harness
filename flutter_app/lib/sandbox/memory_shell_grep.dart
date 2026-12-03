@@ -1,5 +1,7 @@
 part of 'memory_shell.dart';
 
+typedef IntStringIntTriple = (int?, String?, int);
+
 extension _MemoryShellGrep on MemoryShell {
   Future<_StageResult> _grep(_Context ctx) async {
     final parsed = parseGrepArgs(ctx.args);
@@ -112,7 +114,7 @@ extension _MemoryShellGrep on MemoryShell {
   /// `-m 5` with the count riding the next token. Returns the parsed
   /// count (null when malformed), the POSIX error message for that case,
   /// and the index of the last token the flag consumed.
-  (int?, String?, int) _grepMaxCountAt(List<String> flags, int i) {
+  IntStringIntTriple _grepMaxCountAt(List<String> flags, int i) {
     final token = flags.elementAt(i);
     final value = token.length > 2
         ? token.substring(2)

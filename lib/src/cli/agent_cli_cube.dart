@@ -16,6 +16,9 @@ import '../exceptions.dart';
 
 import 'agent_cli.dart';
 
+typedef StringListPair = (String?, List<String>);
+typedef StringStringStringTriple = (String, String, String);
+
 /// Usage line printed for an unknown `/cube` subcommand.
 const String _cubeUsage =
     'usage: /cube [list | use <name-or-path> [--allow-degrade] | off | '
@@ -24,7 +27,7 @@ const String _cubeUsage =
 /// The `/cube` invocation: the subcommand (`null` for a bare `/cube`) and
 /// its whitespace-split operand tokens. Split out of
 /// [CubeCommands.handleCubeCommand] to keep it under the CRAP ratchet.
-(String?, List<String>) _parseCubeInvocation(String rest) {
+StringListPair _parseCubeInvocation(String rest) {
   final parts = rest.isEmpty ? const <String>[] : rest.split(RegExp(r'\s+'));
   return (parts.isEmpty ? null : parts.first, parts);
 }
@@ -397,7 +400,7 @@ extension CubeCommands on AgentCli {
   /// The Cube sandbox picker rows: disabled, every project manifest (the
   /// key is the relative path the default saves, the label the file stem),
   /// the built-in security-level presets, and the custom-path escape.
-  Future<List<(String, String, String)>> _cubeSandboxOptions() async {
+  Future<List<StringStringStringTriple>> _cubeSandboxOptions() async {
     final active = cubeEnv.activeSpec?.name;
     final names = await _projectCubeNames();
     return [

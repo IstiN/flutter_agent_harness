@@ -16,6 +16,8 @@ import '../env/execution_env.dart';
 import '../session/session_repo.dart';
 import 'custom_providers.dart';
 
+typedef EntryNote = ({CustomProviderEntry? entry, String? note});
+
 /// The model/provider triple saved for one project folder.
 final class FolderModelState {
   /// Creates a [FolderModelState]. [customProvider] is the saved custom
@@ -162,7 +164,7 @@ Future<FolderModelState?> loadFolderModelState(
 /// endpoint-keyed resolution with a one-line note (gh-1000 E1 — the model
 /// is kept); a state without a pin (written before gh-1000) resolves
 /// exactly as before (AC4).
-({CustomProviderEntry? entry, String? note}) folderStateProviderEntry(
+EntryNote folderStateProviderEntry(
   FolderModelState? state,
   CustomProviderRegistry? registry,
 ) {

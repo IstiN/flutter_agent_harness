@@ -31,6 +31,11 @@ import '../types.dart';
 import 'generate_image.dart' show MediaException, resolveMediaSlotKey;
 import 'media_reference_images.dart';
 
+typedef PathBytesDetail = ({String path, Uint8List bytes, String detail});
+typedef ResolutionRatio = ({String resolution, String ratio});
+typedef ResolutionDuration = ({String resolution, int duration});
+typedef JobIdPollingUrl = ({String jobId, String? pollingUrl});
+
 final Random _videoNameRandom = Random.secure();
 
 /// The `generate_video` tool name.
@@ -207,7 +212,7 @@ abstract final class VideoDialect {
   /// tool phase's soft-yield token — when it has fired the poll loop STOPS
   /// and throws [VideoYieldHandback]: the remote task keeps rendering
   /// (never restarted), the parent gets the hand-back receipt.
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required VideoEndpoint endpoint,
     required String prompt,
@@ -242,7 +247,7 @@ final class MiniMaxVideoDialect extends VideoDialect {
   /// Maps an OpenAI-style `size` ("1920x1080") to a MiniMax `resolution`
   /// ("2K") and `ratio` ("16:9"). Falls back to 2K 16:9 for unknown sizes.
   /// Public for tests.
-  ({String resolution, String ratio}) sizeFor(String? size) {
+  ResolutionRatio sizeFor(String? size) {
     if (size == null) return (resolution: '2K', ratio: '16:9');
     final parts = size.toLowerCase().split('x');
     if (parts.length == 2) {
@@ -258,7 +263,7 @@ final class MiniMaxVideoDialect extends VideoDialect {
   }
 
   @override
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required VideoEndpoint endpoint,
     required String prompt,
@@ -442,7 +447,7 @@ final class HailuoVideoDialect extends VideoDialect {
   /// Maps an OpenAI-style `size` ("1920x1080") to a Hailuo `resolution`
   /// ("1080P") and `duration` (6s). Falls back to 1080P for unknown sizes.
   /// Public for tests.
-  ({String resolution, int duration}) sizeFor(String? size) {
+  ResolutionDuration sizeFor(String? size) {
     if (size == null) return (resolution: '1080P', duration: 6);
     final parts = size.toLowerCase().split('x');
     if (parts.length == 2) {
@@ -457,7 +462,7 @@ final class HailuoVideoDialect extends VideoDialect {
   }
 
   @override
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required VideoEndpoint endpoint,
     required String prompt,
@@ -685,7 +690,7 @@ final class OpenRouterVideoDialect extends VideoDialect {
        pollDelay = pollDelay ?? defaultPollDelay;
 
   @override
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required VideoEndpoint endpoint,
     required String prompt,
@@ -731,7 +736,7 @@ final class OpenRouterVideoDialect extends VideoDialect {
     if (endpoint.apiKey.isNotEmpty) 'Authorization': 'Bearer $endpoint.apiKey',
   };
 
-  Future<({String jobId, String? pollingUrl})> _submit(
+  Future<JobIdPollingUrl> _submit(
     http.Client client,
     String base,
     Map<String, String> headers,
@@ -917,7 +922,7 @@ Future<String> _save(
 ///
 /// Dispatches to the first dialect in [videoGenerationDialects] whose
 /// `matches(endpoint)` returns true.
-Future<({String path, Uint8List bytes, String detail})> generateVideoBytes({
+Future<PathBytesDetail> generateVideoBytes({
   required ExecutionEnv env,
   required VideoEndpoint endpoint,
   required String prompt,

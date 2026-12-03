@@ -24,6 +24,18 @@ import 'package:fa/sandbox/shell_parser.dart';
 import 'package:fa/sandbox/wasm_shell.dart';
 import 'package:http/http.dart' as http;
 
+typedef ErrorCDirRest = ({String? error, String? cDir, List<String> rest});
+typedef OwnerRepo = ({String owner, String repo});
+typedef ErrorListRemoteListAllDeletePositional = ({
+  String? error,
+  bool listRemote,
+  bool listAll,
+  bool delete,
+  List<String> positional,
+});
+typedef RemoteNameBranch = ({String remoteName, String? branch});
+typedef ErrorRemoteNameUrl = ({String? error, String remoteName, String url});
+
 /// The slice of [WasiSandboxShell] the git porcelain needs: sandbox path
 /// mapping, the current directory, the shared HTTP client and the WASM
 /// `tar` runner (clone-from-tarball). An interface, so the command set is
@@ -54,9 +66,7 @@ abstract interface class GitShellHost {
 /// absent) plus `rest`, the remaining command line. `error` is set when
 /// `-C` has no value; an empty `rest` means "no command given" (the
 /// caller answers with the usage line, as before).
-({String? error, String? cDir, List<String> rest}) parseGitPrologue(
-  List<String> args,
-) {
+ErrorCDirRest parseGitPrologue(List<String> args) {
   for (var i = 0; i < args.length; i++) {
     if (args[i] != '-C') continue;
     if (i + 1 >= args.length) {
@@ -360,7 +370,7 @@ final class GitSandboxCommands {
     }
   }
 
-  ({String owner, String repo})? _parseGitHubRepo(String url) {
+  OwnerRepo? _parseGitHubRepo(String url) {
     final https = RegExp(r'https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$');
     final match = https.firstMatch(url);
     if (match != null) {
@@ -790,14 +800,9 @@ final class GitSandboxCommands {
   /// Pure arg split for `git branch` (issue #475): `-r` / `-a` list
   /// flags, `-d`/`-D` delete, any other option is the same unknown-option
   /// error as before; everything non-flag is positional.
-  static ({
-    String? error,
-    bool listRemote,
-    bool listAll,
-    bool delete,
-    List<String> positional,
-  })
-  parseBranchArgs(List<String> args) {
+  static ErrorListRemoteListAllDeletePositional parseBranchArgs(
+    List<String> args,
+  ) {
     var listRemote = false;
     var listAll = false;
     var delete = false;
@@ -834,7 +839,7 @@ final class GitSandboxCommands {
   /// first two positionals are `[remote] [branch]`; the branch defaults to
   /// the current branch (null when detached — the caller answers with the
   /// not-on-branch fatal, exactly as before).
-  static ({String remoteName, String? branch}) parsePushArgs(
+  static RemoteNameBranch parsePushArgs(
     List<String> args,
     String? currentBranch,
   ) {
@@ -1156,7 +1161,7 @@ final class GitSandboxCommands {
   /// Resolves the fetch target: the remote name (`origin` when bare) and
   /// its configured URL. An unknown remote is the fatal error; an empty
   /// URL (reported separately by the caller) means no URL is configured.
-  ({String? error, String remoteName, String url}) _gitFetchTarget(
+  ErrorRemoteNameUrl _gitFetchTarget(
     dart_git.GitRepository repo,
     List<String> args,
   ) {

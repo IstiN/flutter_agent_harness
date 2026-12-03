@@ -20,6 +20,9 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+typedef ReplyIssueSecret = ({Map<String, Object?> reply, String? issueSecret});
+typedef UriMapPair = (Uri, Map<String, dynamic>);
+
 /// The default hub state file (`~/.dap/hub.json`) — the hub's master
 /// secret (the "hub password") and enrolled per-client secrets live here
 /// so `fa hub serve` restarts keep both. `DAP_HUB_STATE_FILE` (from
@@ -134,7 +137,7 @@ HubAuthVerdict hubAuthVerdict(
 /// frame to send; [issueSecret] is the per-client credential to persist
 /// for the agent (null = nothing to persist — open hub or a refused
 /// enroll on a protected hub).
-({Map<String, Object?> reply, String? issueSecret}) hubEnrollDecision({
+ReplyIssueSecret hubEnrollDecision({
   required bool isProtected,
   required bool isMaster,
   required String Function() newSecret,
@@ -1234,7 +1237,7 @@ Future<bool> _relayDrainOverCap(
 /// (413 beyond [RelayLimits.maxBodyBytes]) and a per-chunk idle window
 /// (408 when the client stalls mid-body — no slowloris pinning a
 /// worker).
-Future<(Uri, Map<String, dynamic>)?> _relayEnvelope(
+Future<UriMapPair?> _relayEnvelope(
   HttpRequest request,
   String? allowedOrigin,
   RelayLimits limits, {

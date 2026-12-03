@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 
+typedef SoftHard = ({int soft, int hard});
+
 /// The soft limit the CLI raises to (`min(hard, 10240)` — the value the
 /// issue measured as safe headroom for a 3-subagent orchestrator).
 const fdLimitTarget = 10240;
@@ -41,7 +43,7 @@ typedef _RLimitOpDart = int Function(int, ffi.Pointer<_RLimit>);
 /// lookup fails (never throws — callers are best-effort boot paths). The
 /// gate is (macOS || Linux) — an exotic POSIX would answer the WRONG
 /// RLIMIT_NOFILE constant (review round 1).
-({int soft, int hard})? fdLimits() {
+SoftHard? fdLimits() {
   if (!Platform.isMacOS && !Platform.isLinux) return null;
   try {
     final libc = ffi.DynamicLibrary.process();
@@ -80,8 +82,8 @@ final class FdLimitRaise {
   /// pre-state when the setter refused, threw, or the raise was a
   /// no-op). Null limits (unsupported platform) answer null. Best-effort:
   /// never throws.
-  ({int soft, int hard})? apply({
-    required ({int soft, int hard})? Function() limits,
+  SoftHard? apply({
+    required SoftHard? Function() limits,
     required bool Function(int soft, int hard) setSoft,
     int target = fdLimitTarget,
   }) {
@@ -136,12 +138,11 @@ bool _setSoftLimitFfi(int soft, int hard) {
 /// Returns the limits AFTER the attempt (the raised state on success, the
 /// untouched state when already at/above the target or the syscall
 /// refused); null when unsupported. Best-effort: never throws.
-({int soft, int hard})? raiseFdLimitOnce({int target = fdLimitTarget}) =>
-    _fdLimitRaise.apply(
-      limits: fdLimits,
-      setSoft: _setSoftLimitFfi,
-      target: target,
-    );
+SoftHard? raiseFdLimitOnce({int target = fdLimitTarget}) => _fdLimitRaise.apply(
+  limits: fdLimits,
+  setSoft: _setSoftLimitFfi,
+  target: target,
+);
 
 /// True when [error] is the spawn-time fd-table exhaustion (EMFILE 24 /
 /// ENFILE 23, or the strerror text as a belt for platform variants) —

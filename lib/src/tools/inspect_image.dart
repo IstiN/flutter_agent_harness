@@ -43,6 +43,8 @@ import '../types.dart';
 import 'image_pipeline.dart';
 import 'inspect_image_stitch.dart';
 
+typedef PathsRequestedCount = ({List<String> paths, int requestedCount});
+
 /// The named refusal for the Codex kind (gh-760): the Responses adapter
 /// has no vision wire. One constant so the two refuse sites (default
 /// endpoint pick and the explicit-baseUrl stream route) cannot drift.
@@ -456,9 +458,7 @@ AgentTool inspectImageTool(
 /// The resolved argument shape: exactly one of `path`/`paths`, capped at
 /// [inspectImageMaxPaths] (`requestedCount` carries the pre-cap count for
 /// the cap notice). A violation throws the schema-error type.
-({List<String> paths, int requestedCount}) _resolveInspectPaths(
-  Map<String, dynamic> arguments,
-) {
+PathsRequestedCount _resolveInspectPaths(Map<String, dynamic> arguments) {
   final path = arguments['path'] as String?;
   final paths = arguments['paths'];
   if (path != null && paths != null) {
