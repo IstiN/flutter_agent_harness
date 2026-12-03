@@ -72,6 +72,8 @@ import '../prompts/prompts.g.dart';
 import '../providers/provider_common.dart';
 import '../types.dart';
 
+typedef NameArguments = ({String name, Map<String, dynamic> arguments});
+
 /// The fence tag opening a tool-call block: ```` ```tool_call ````.
 const _openerMarker = '```tool_call';
 
@@ -312,7 +314,9 @@ Message _transformAssistantMessage(AssistantMessage message) {
         }
       case ToolCall():
         content.add(TextContent(text: _serializeToolCall(block)));
-      case ThinkingContent() || ImageContent() || AudioContent() ||
+      case ThinkingContent() ||
+          ImageContent() ||
+          AudioContent() ||
           VideoContent():
         // Reasoning is streaming scratch; images/audio/video are invalid
         // in assistant messages. Drop them all.
@@ -772,7 +776,7 @@ int _heldSuffixLength(String text) {
 
 /// Parses a block body into a tool call, or `null` when the body is not a
 /// valid call (missing/blank `name`, non-map `arguments`, bad JSON).
-({String name, Map<String, dynamic> arguments})? _parseToolCall(String body) {
+NameArguments? _parseToolCall(String body) {
   final decoded = _parseLenientJson(body);
   if (decoded is! Map<String, dynamic>) {
     return null;

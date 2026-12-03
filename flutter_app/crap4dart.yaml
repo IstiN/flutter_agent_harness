@@ -145,9 +145,11 @@ coverage:
 # ─── Gates (issue #447) ────────────────────────────────────────────────────
 # This config is the single source of which gates `crap4dart check` runs
 # (CI app-crap-gate job, pre-commit core hook): 0.9.5 default-enables ALL
-# built-in gates, so everything not enforced below is disabled explicitly
-# (gh-1738: `similarity` is 0.15.0-only and ships default-off; it is
-# pinned OFF explicitly below so the invariant survives future defaults).
+# built-in gates, so EVERY gate crap4dart supports is listed below
+# explicitly (enabled true/false + severity, including the 2026-12-02
+# 0.32.0 pins) — the invariant is literal: no default flip upstream can
+# silently change what runs here (gh-1738: `similarity` is 0.15.0-only
+# and ships default-off; it is pinned OFF explicitly below).
 gates:
   # Issue #1234: whole-tree ≤2800-line guard (was scripts/ci_fast_gate.sh
   # stage_size + the ci.yml shell guard). #2546 (W5-8): the aggregate loc
@@ -266,3 +268,57 @@ gates:
   hardcoded_strings:
     enabled: true
     severity: warning
+  # ── crap4dart 0.32.0 gates (2026-12-02 small-gates campaign) ────────────
+  # FIVE structural gates are ENFORCED at error (identical_branches,
+  # record_size, enum_name_contract, string_hazards,
+  # inline_record_types (gh-2586) — collapsible_flow
+  # disabled and sent upstream for rework, implicit_state pinned warning
+  # after its refactor was reverted): every app-code
+  # finding was fixed to zero (no `// crap:ignore` used in the app — the
+  # one escaped-interpolation hit was a real message-formatting bug and
+  # got fixed). The deliberately-unfixed default-on mass gates are
+  # PINNED at warning so an upstream severity escalation can never
+  # surprise-break CI (owner decision 2026-12-02; scattered_constants
+  # explicitly out of scope this card).
+  identical_branches:
+    enabled: true
+    severity: error
+  # DISABLED, sent upstream for rework (owner decision 2026-12-03, PR
+  # #2578): the rule's mandate is nesting reduction, but the
+  # redundant-else / always-exiting-else-if checks degrade into pure
+  # style flattening — churn without defect capture — and their
+  # transforms produced the two loop-walk regressions of review rounds
+  # 2-3. Re-enable only after crap4dart scopes the rule to real nesting
+  # wins. Its 23 fixed sites are reverted to the origin/main shapes.
+  collapsible_flow:
+    enabled: false
+  # Pinned warning (PR #2578 review): the campaign's funnel-setter
+  # centralization was REVERTED as out-of-scope — the gate's findings stay
+  # as tracked warning debt until a follow-up card designs the right fix
+  # (guarded transitions / enum state machines, gate-findings-only).
+  implicit_state:
+    enabled: true
+    severity: warning
+  record_size:
+    enabled: true
+    severity: error
+  enum_name_contract:
+    enabled: true
+    severity: error
+  string_hazards:
+    enabled: true
+    severity: error
+  # ENFORCED at error (gh-2586): every inline record type in an app
+  # signature was extracted into a named typedef — one per shape, shared
+  # across signatures, positional shapes kept positional, named-field
+  # shapes kept verbatim (compile-time aliases, zero behavior change).
+  # 231 app sites fixed to zero, no .
+  inline_record_types:
+    enabled: true
+    severity: error
+  # Mass gates, deliberately not ratcheted (owner decision 2026-12-02;
+  # scattered_constants explicitly out of scope). Pinned at warning — a
+  # future default-on severity flip cannot red the pipeline silently.
+  scattered_constants: {enabled: true, severity: warning}
+  record_named_fields: {enabled: true, severity: warning}
+  non_null_assertion: {enabled: true, severity: warning}

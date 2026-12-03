@@ -22,10 +22,20 @@ import 'dart:convert';
 
 import 'dap_membership.dart';
 
+typedef MembershipWarning = ({
+  DapChannelMembership? membership,
+  String? warning,
+});
+
 /// The outcome of parsing `DAP_CHANNELS_JSON`: the valid memberships
 /// plus one human-readable warning per skipped entry.
 final class DapEnvChannelsResult {
   const DapEnvChannelsResult(this.memberships, this.warnings);
+
+  /// The env carried nothing parseable: no memberships, no warnings.
+  const DapEnvChannelsResult.empty()
+    : memberships = const [],
+      warnings = const [];
 
   /// Valid entries, in env order, marked [DapChannelScope.global] — the
   /// env path behaves exactly like a global membership with no `$HOME`.
@@ -48,7 +58,7 @@ DapEnvChannelsResult parseDapEnvChannels(
 }) {
   final now = joinedAt ?? DateTime.now().toUtc();
   if (raw == null || raw.trim().isEmpty) {
-    return const DapEnvChannelsResult([], []);
+    return const DapEnvChannelsResult.empty();
   }
   final Object? decoded;
   try {
@@ -78,7 +88,7 @@ DapEnvChannelsResult parseDapEnvChannels(
   return DapEnvChannelsResult(memberships, warnings);
 }
 
-({DapChannelMembership? membership, String? warning}) _parseDapEnvEntry(
+MembershipWarning _parseDapEnvEntry(
   Object? entry, {
   required int index,
   required String? defaultHubUrl,

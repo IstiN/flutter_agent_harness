@@ -27,6 +27,15 @@ import 'package:pointycastle/export.dart'
         RSASignature,
         SHA256Digest;
 
+typedef StreamedResponseOutcomePair = (
+  http.StreamedResponse?,
+  ArchiveDownloadOutcome?,
+);
+typedef ArchiveDownloadOutcomeBoolPair = (ArchiveDownloadOutcome?, bool);
+typedef IntStringPair = (int, String?);
+typedef TagAttempts = ({String tag, int attempts});
+typedef StopBytes = ({ApplyUpdateOutcome? stop, List<int> bytes});
+
 const _repo = 'IstiN/flutter_agent_harness';
 
 /// Network bounds for the self-update paths: metadata answers (latest
@@ -307,7 +316,7 @@ final class _BodyDownload {
   /// non-null [failure] is terminal (an HTTP miss — the caller may have
   /// a fallback asset — or an exhausted resume budget); a null pair
   /// means the budget allows a retry.
-  Future<(http.StreamedResponse?, ArchiveDownloadOutcome?)> _open(
+  Future<StreamedResponseOutcomePair> _open(
     http.Client client,
     Uri url,
     Duration headersTimeout,
@@ -362,7 +371,7 @@ final class _BodyDownload {
   /// non-null [failure] is terminal; `(null, true)` means retry with the
   /// resume budget spent — the loop must `continue`, never fall through
   /// to the early-close check.
-  Future<(ArchiveDownloadOutcome?, bool)> _drain(
+  Future<ArchiveDownloadOutcomeBoolPair> _drain(
     http.StreamedResponse response, {
     required Duration stallTimeout,
     required Duration totalTimeout,
@@ -873,7 +882,7 @@ Future<int> runSelfUpdate({
 /// Pub-global update path: re-activate the package, forcing a clean
 /// re-activation first when pub believes a NEWER spec than the running
 /// binary.
-Future<(int, String?)> _pubGlobalUpdate({
+Future<IntStringPair> _pubGlobalUpdate({
   required String currentVersion,
   required String latest,
   required Future<ProcessResult> Function(String, List<String>) runProcess,
@@ -1290,7 +1299,7 @@ String? _convergenceStatePath() {
 /// Reads the convergence-guard state: the tag the updater last attempted
 /// and how many times. Null when absent/corrupt (a fresh attempt is then
 /// allowed — the guard caps REPEAT attempts, not first ones).
-({String tag, int attempts})? _readConvergence(String? statePath) {
+TagAttempts? _readConvergence(String? statePath) {
   if (statePath == null) return null;
   try {
     final doc = jsonDecode(File(statePath).readAsStringSync());
@@ -1554,7 +1563,7 @@ Future<ApplyUpdateOutcome> _applyPubGlobalUpdate({
 /// byte is trusted (issue #1377 round 7): a non-200 is a download
 /// failure, a failed signature check is a provenance failure. The body
 /// itself runs under the gh-2043 stall/progress/resume bounds.
-Future<({ApplyUpdateOutcome? stop, List<int> bytes})> _downloadVerifiedArchive({
+Future<StopBytes> _downloadVerifiedArchive({
   required http.Client client,
   required String tag,
   required String archive,
@@ -1845,9 +1854,9 @@ Future<void> _maybeRemoveDataDir(
 void _removeFromUserPath(String binDir) {
   final script =
       '\$p = [Environment]::GetEnvironmentVariable("Path", "User"); '
-      '\$parts = \$p -split ";" | Where-Object { \$_ -and '
+      '\$parts = \$p -split ";" | Where-Object { \$_ -and ' // crap:ignore: literal $ for PowerShell variables — intentional escaping, not Dart interpolation
       '(\$_.TrimEnd("\\") -ne "$binDir".TrimEnd("\\")) }; '
-      '[Environment]::SetEnvironmentVariable('
+      '[Environment]::SetEnvironmentVariable(' // crap:ignore: same PowerShell literal-$ script (see above)
       '"Path", (\$parts -join ";"), "User")';
   try {
     Process.runSync('powershell', ['-NoProfile', '-Command', script]);

@@ -16,6 +16,14 @@ import '../network/network_roster.dart';
 import '../network/secret_redaction.dart';
 import 'network_store.dart';
 
+typedef JwtProviderError = ({String? jwt, String provider, String? error});
+typedef NameExplicitNameError = ({
+  String name,
+  bool explicitName,
+  String? error,
+});
+typedef NameError = ({String name, String? error});
+
 /// One bound OAuth callback endpoint. The redirect URI exists before
 /// initiation, so its ephemeral port can be sent as `client_redirect_uri`.
 abstract interface class NetworkOAuthCallbackReceiver {
@@ -295,9 +303,7 @@ fa network rename --clear               Clear THIS device's friendly name''';
     _out(prompt == null ? 'next: fa network enroll' : 'next: /network enroll');
   }
 
-  static ({String? jwt, String provider, String? error}) _parseLoginArgs(
-    List<String> args,
-  ) {
+  static JwtProviderError _parseLoginArgs(List<String> args) {
     String? jwt;
     var provider = 'google';
     for (var i = 0; i < args.length; i++) {
@@ -393,7 +399,7 @@ fa network rename --clear               Clear THIS device's friendly name''';
   static bool _validEnrollDeviceName(String name) =>
       name.trim().isNotEmpty && name.runes.length <= 128;
 
-  static ({String name, bool explicitName, String? error}) _parseEnrollArgs(
+  static NameExplicitNameError _parseEnrollArgs(
     List<String> args,
     String initialName,
   ) {
@@ -541,7 +547,7 @@ fa network rename --clear               Clear THIS device's friendly name''';
     return 0;
   }
 
-  static ({String name, String? error}) _parseRenameArgs(List<String> args) {
+  static NameError _parseRenameArgs(List<String> args) {
     if (args.contains('--clear') && args.length != 1) {
       return (name: '', error: '--clear cannot be combined with a name');
     }

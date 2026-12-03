@@ -21,6 +21,8 @@ import 'tui_theme.dart';
 
 import 'agent_cli.dart';
 
+typedef StringStringPair = (String?, String?);
+
 /// The picker key of the "keep current project/model" row (issue #1809
 /// AC2): a re-login to an existing entry keeps the working pair unless
 /// the user picks a project anew. The leading space makes a collision
@@ -229,7 +231,7 @@ extension AgentCliCodeMieCommands on AgentCli {
   /// then fetch and pick a model. Returns the (project, modelId) pair;
   /// a null modelId is a cancel. A re-login to an existing entry leads
   /// the project picker with a keep-current row.
-  Future<(String?, String?)> _codemieJwtGuidedSetup(
+  Future<StringStringPair> _codemieJwtGuidedSetup(
     String apiBase,
     String jwtToken, {
     String? currentProject,
@@ -626,7 +628,7 @@ extension AgentCliCodeMieCommands on AgentCli {
   /// cancel. A re-login ([currentModelId] set) leads the project picker
   /// with a keep-current row; picking it skips the model fetch entirely
   /// so the working pair stays untouched (issue #1809 AC2).
-  Future<(String?, String?)> codemiePickProjectAndModel(
+  Future<StringStringPair> codemiePickProjectAndModel(
     String apiBase,
     String cookie, {
     String? currentProject,

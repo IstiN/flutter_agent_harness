@@ -35,8 +35,10 @@ import 'empty_completion.dart';
 import 'agent_loop.dart';
 import 'agent_loop_steering_yield.dart';
 
+typedef AssistantMessageContextPair = (AssistantMessage, Context);
+
 /// See the library doc above.
-Future<(AssistantMessage, Context)> retryEmptyCompletion(
+Future<AssistantMessageContextPair> retryEmptyCompletion(
   AssistantMessage message,
   Context context,
   AgentLoopConfig config,

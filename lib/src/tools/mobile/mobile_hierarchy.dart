@@ -19,6 +19,8 @@ library;
 
 import 'mobile_backend.dart';
 
+typedef IntIntIntIntQuad = (int, int, int, int);
+
 /// Default cap on kept elements (one screen rarely exceeds ~100).
 const defaultMobileElementCap = 200;
 
@@ -41,7 +43,8 @@ MobileElementIndex parseMobileHierarchy(
 
   for (final match in nodeTag.allMatches(xml)) {
     final attrs = <String, String>{
-      for (final a in attr.allMatches(match.group(1)!)) a.group(1)!: a.group(2)!,
+      for (final a in attr.allMatches(match.group(1)!))
+        a.group(1)!: a.group(2)!,
     };
 
     final pkg = _unescape(attrs['package'] ?? '');
@@ -113,7 +116,7 @@ String? _classNameOf(String? full) {
 }
 
 /// Parses `[l,t][r,b]`; null when the value does not match the shape.
-(int, int, int, int)? _parseBounds(String? raw) {
+IntIntIntIntQuad? _parseBounds(String? raw) {
   if (raw == null) return null;
   final m = RegExp(r'^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$').firstMatch(raw);
   if (m == null) return null;
@@ -127,7 +130,7 @@ String? _classNameOf(String? full) {
 
 /// Valid, non-zero-area bounds: malformed/absent and zero-area nodes are
 /// not actionable (artemis prunes them first).
-(int, int, int, int)? _nodeBounds(String? raw) {
+IntIntIntIntQuad? _nodeBounds(String? raw) {
   final bounds = _parseBounds(raw);
   if (bounds == null) return null;
   final (left, top, right, bottom) = bounds;
@@ -162,14 +165,13 @@ String? _visibleText(String text, {required bool password}) {
 }
 
 /// Decodes the five XML predefined entities the serializer emits.
-String _unescape(String raw) => raw
-    .replaceAllMapped(
-      RegExp(r'&(amp|lt|gt|quot|apos);'),
-      (m) => switch (m.group(1)) {
-        'lt' => '<',
-        'gt' => '>',
-        'quot' => '"',
-        'apos' => "'",
-        _ => '&',
-      },
-    );
+String _unescape(String raw) => raw.replaceAllMapped(
+  RegExp(r'&(amp|lt|gt|quot|apos);'),
+  (m) => switch (m.group(1)) {
+    'lt' => '<',
+    'gt' => '>',
+    'quot' => '"',
+    'apos' => "'",
+    _ => '&',
+  },
+);

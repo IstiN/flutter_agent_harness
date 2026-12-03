@@ -38,6 +38,9 @@ import 'provider_common.dart'
         providerStreamIdleTimeout,
         providerTimeoutsOverride;
 
+typedef SourceName = ({ProviderTimeoutSource source, String? name});
+typedef DurationStringPair = (Duration, String);
+
 // ── Config plumbing ───────────────────────────────────────────────────────
 
 /// Parses one `connectTimeoutMs`/`streamIdleTimeoutMs` field from a
@@ -361,7 +364,7 @@ ResolvedProviderTimeouts resolveProviderTimeouts({Uri? url, String? name}) {
     return globalPick(global) ?? fallback;
   }
 
-  ({ProviderTimeoutSource source, String? name}) source(
+  SourceName source(
     Duration? Function(ProviderTuningEntry) pick,
     Duration? Function(ProviderTimeoutsOverride) globalPick,
   ) {
@@ -434,7 +437,7 @@ Duration providerStreamIdleTimeoutForUrl(Uri url) {
 /// Returns `(window, source)` where `source` is the rendered precedence
 /// label (`role <role> override` / `provider:<name>` / `global`) the
 /// stall surfaces name (AC5).
-(Duration, String)? explicitStreamIdleForModel(Model model) {
+DurationStringPair? explicitStreamIdleForModel(Model model) {
   final scoped = model.streamIdleTimeout;
   if (scoped != null) {
     return (scoped, model.timeoutScopeLabel ?? 'model override');
@@ -451,7 +454,7 @@ Duration providerStreamIdleTimeoutForUrl(Uri url) {
 /// budget: it would bind every run (it sits below most idle windows),
 /// and only a user-declared `connectTimeoutMs` may clamp the zero-byte
 /// replay patience (AC3).
-(Duration, String)? explicitConnectForModel(Model model) {
+DurationStringPair? explicitConnectForModel(Model model) {
   final scoped = model.connectTimeout;
   if (scoped != null) {
     return (scoped, model.timeoutScopeLabel ?? 'model override');

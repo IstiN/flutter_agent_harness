@@ -100,12 +100,10 @@ Future<FaClipboardFilesProbe> _readViaChannel() async {
     }
     final unsupported = answer is Map ? answer['unsupported'] == true : false;
     return (files: files, unsupported: unsupported);
-  } on MissingPluginException {
-    // No native handler (e.g. the desktop app predates the channel):
-    // behave as if the clipboard holds no files.
-    return faEmptyClipboardProbe();
   } on Object {
-    // Channel-level failure: not a stageable-content signal — silent empty.
+    // No native handler (e.g. the desktop app predates the channel) or
+    // a channel-level failure: neither is a stageable-content signal —
+    // behave as if the clipboard holds no files.
     return faEmptyClipboardProbe();
   }
 }

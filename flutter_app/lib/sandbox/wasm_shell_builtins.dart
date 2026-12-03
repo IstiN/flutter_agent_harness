@@ -10,6 +10,11 @@ import 'package:path/path.dart' as p;
 
 export 'package:fa/sandbox/grep_args.dart';
 
+typedef AssignmentsRemaining = ({
+  Map<String, String> assignments,
+  List<String> remaining,
+});
+
 /// Pure, shell-semantics helpers extracted from [WasiSandboxShell] so the
 /// CRAP descent (#475) can unit test them without loading WASM cores.
 ///
@@ -663,9 +668,7 @@ final class TestEvaluator {
 /// assignments vs. the remaining operands. An assignment is any non-flag
 /// argument whose first `=` sits past position 0 — identical to the inline
 /// classification this replaced.
-({Map<String, String> assignments, List<String> remaining}) splitEnvArgs(
-  List<String> args,
-) {
+AssignmentsRemaining splitEnvArgs(List<String> args) {
   final assignments = <String, String>{};
   final remaining = <String>[];
   for (final arg in args) {

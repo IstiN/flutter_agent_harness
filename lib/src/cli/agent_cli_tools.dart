@@ -35,6 +35,9 @@ import 'agent_cli.dart';
 import 'pi_mode.dart';
 import 'slash_args.dart';
 
+typedef ToolsConfigStringPair = (ToolsConfig?, String?);
+typedef ToolScopeToolsConfigPair = (ToolScope, ToolsConfig);
+
 /// Per-instance state of the tools wiring (extensions cannot add fields;
 /// [AgentCli] holds exactly this one object).
 /// Internal: shared across the agent_cli facade files.
@@ -70,7 +73,7 @@ final class ToolsWiringState {
 /// Returns `(null, null)` when the file or the section is absent,
 /// `(null, message)` when the file/section is broken, else the parsed
 /// config.
-Future<(ToolsConfig?, String?)> readToolsScopeFile(
+Future<ToolsConfigStringPair> readToolsScopeFile(
   ExecutionEnv env,
   String path,
 ) async {
@@ -97,11 +100,7 @@ Future<(ToolsConfig?, String?)> readToolsScopeFile(
 /// every following blank/indented line; everything else survives
 /// byte-for-byte and the result stays parseable yaml.
 /// Internal: shared across the agent_cli facade files.
-String replaceTopLevelYamlBlock(
-  String source,
-  String key,
-  String replacement,
-) {
+String replaceTopLevelYamlBlock(String source, String key, String replacement) {
   final lines = source.split('\n');
   var start = -1;
   for (var i = 0; i < lines.length; i++) {
@@ -357,7 +356,7 @@ extension AgentCliTools on AgentCli {
   /// #679: deepest scope wins per key, so the pi override turns every
   /// non-benchmark tool off and `--tools`/`FA_TOOLS`/config cannot widen
   /// a benchmark run).
-  List<(ToolScope, ToolsConfig)> _resolutionScopes(ToolsWiringState state) => [
+  List<ToolScopeToolsConfigPair> _resolutionScopes(ToolsWiringState state) => [
     for (final scope in toolScopeStack)
       (
         scope,
@@ -391,8 +390,7 @@ extension AgentCliTools on AgentCli {
     // deferred tombstone.
     toolGate.discoveryEnabled =
         discoveryEnabledByLoadMode[liveLoadMode] == true;
-    if (!toolGate.discoveryEnabled ||
-        toolGate.discoverableToolNames.isEmpty) {
+    if (!toolGate.discoveryEnabled || toolGate.discoverableToolNames.isEmpty) {
       if (toolRegistry.contains(othersToolName)) {
         toolRegistry.unregister(othersToolName);
         agent.state.tools = toolRegistry.tools;
@@ -621,8 +619,7 @@ extension AgentCliTools on AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   void Function(Usage usage)? get readOnImageUsage =>
-      config.onImageInspectUsage ??
-      (sideUsage) => usage.addSideCall(sideUsage);
+      config.onImageInspectUsage ?? (sideUsage) => usage.addSideCall(sideUsage);
 
   /// The live vision capability for the availability pass (gh-1984 review
   /// thread 5): the SAME resolver the read auto-route rides, resolved once

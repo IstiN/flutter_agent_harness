@@ -11,6 +11,9 @@ library;
 
 import 'tui_text_width.dart' show tuiTextWidth;
 
+typedef FaHubStateFaHubActionPair = (FaHubState, FaHubAction);
+typedef StartEnd = ({int start, int end});
+
 /// `dim`/`inverse` ANSI wrappers (SGR-only, same style family as fa_tui).
 String hubDim(String s) => '\x1b[2m$s\x1b[0m';
 String hubInverse(String s) => '\x1b[7m$s\x1b[0m';
@@ -234,14 +237,14 @@ final class FaHubState {
 
   /// Handles a key; returns the next state and the host action. [viewport]
   /// is the content-row height (transcript scroll math).
-  (FaHubState, FaHubAction) handleKey(String key, {int viewport = 20}) {
+  FaHubStateFaHubActionPair handleKey(String key, {int viewport = 20}) {
     return switch (mode) {
       FaHubMode.tree => _handleTreeKey(key),
       FaHubMode.transcript => _handleTranscriptKey(key, viewport: viewport),
     };
   }
 
-  (FaHubState, FaHubAction) _handleTreeKey(String key) {
+  FaHubStateFaHubActionPair _handleTreeKey(String key) {
     final move = _treeMoveKey(key);
     if (move != null) return move;
     final collapse = _treeCollapseKey(key);
@@ -255,7 +258,7 @@ final class FaHubState {
 
   /// Tree cursor movement: `up`/`k` one row up, `down`/`j` one row down.
   /// `null` = not a movement key.
-  (FaHubState, FaHubAction)? _treeMoveKey(String key) {
+  FaHubStateFaHubActionPair? _treeMoveKey(String key) {
     return switch (key) {
       'up' || 'k' => (moveSelection(-1), FaHubAction.none),
       'down' || 'j' => (moveSelection(1), FaHubAction.none),
@@ -265,15 +268,17 @@ final class FaHubState {
 
   /// Tree expand/collapse: `left`/`h` and `right`/`l` toggle the selected
   /// node. `null` = not a collapse key.
-  (FaHubState, FaHubAction)? _treeCollapseKey(String key) {
+  FaHubStateFaHubActionPair? _treeCollapseKey(String key) {
     return switch (key) {
-      'left' || 'h' || 'right' || 'l' =>
-        (toggleCollapseSelected(), FaHubAction.none),
+      'left' ||
+      'h' ||
+      'right' ||
+      'l' => (toggleCollapseSelected(), FaHubAction.none),
       _ => null,
     };
   }
 
-  (FaHubState, FaHubAction) _handleTranscriptKey(
+  FaHubStateFaHubActionPair _handleTranscriptKey(
     String key, {
     required int viewport,
   }) {
@@ -392,7 +397,7 @@ void _hubTranscriptBody(
 
 /// The visible window of [count] items for a [viewport] keeping [selected]
 /// in view. Clamps to bounds.
-({int start, int end}) _hubWindow(int count, int selected, int viewport) {
+StartEnd _hubWindow(int count, int selected, int viewport) {
   if (viewport >= count) return (start: 0, end: count);
   final clamped = selected.clamp(0, count - 1);
   var start = clamped - viewport ~/ 2;

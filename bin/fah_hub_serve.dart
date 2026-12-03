@@ -20,6 +20,8 @@ import 'package:flutter_agent_harness/src/hub/dap_local_hub_state.dart';
 
 import 'fah_dap_command.dart' show envHubPidFile, writeHubPidState;
 
+typedef BindOutcomeSocketExceptionPair = (_BindOutcome, SocketException?);
+
 /// The well-known zero-config port (mirrors the client default
 /// `ws://127.0.0.1:8787/ws`).
 const defaultHubServePort = 8787;
@@ -242,7 +244,7 @@ Duration _bindBackoff(int attempt) =>
 /// hard [_BindOutcome.refused]; otherwise a live /healthz on the port
 /// means a hub came up mid-retry ([_BindOutcome.alreadyRunning]) and
 /// anything else asks for another round ([_BindOutcome.retry]).
-Future<(_BindOutcome, SocketException?)> _bindAttempt(
+Future<BindOutcomeSocketExceptionPair> _bindAttempt(
   LocalHub hub,
   int port,
   bool lastAttempt,
@@ -264,15 +266,14 @@ Future<(_BindOutcome, SocketException?)> _bindAttempt(
 /// "already running" outcome. A genuinely foreign holder (non-HTTP
 /// blocker) ends [_BindOutcome.refused] after the bounded window, with
 /// the last [SocketException] for the message.
-Future<(_BindOutcome, SocketException?)> _bindWithRetry(
+Future<BindOutcomeSocketExceptionPair> _bindWithRetry(
   LocalHub hub,
   int port,
 ) async {
   const attempts = 5;
   SocketException? lastError;
   for (var attempt = 1; attempt <= attempts; attempt++) {
-    final (outcome, error) =
-        await _bindAttempt(hub, port, attempt == attempts);
+    final (outcome, error) = await _bindAttempt(hub, port, attempt == attempts);
     if (outcome != _BindOutcome.retry) return (outcome, error);
     lastError = error;
     await Future<void>.delayed(_bindBackoff(attempt));
@@ -312,7 +313,9 @@ Future<int> hubServe(
   final (outcome, bindError) = await _bindWithRetry(hub, spec.port);
   switch (outcome) {
     case _BindOutcome.alreadyRunning:
-      stdout.writeln('DAP hub already running on ws://127.0.0.1:${spec.port}/ws');
+      stdout.writeln(
+        'DAP hub already running on ws://127.0.0.1:${spec.port}/ws',
+      );
       return 0;
     case _BindOutcome.refused:
       stderr.writeln(
@@ -426,9 +429,8 @@ List<StreamSubscription<ProcessSignal>> wireHubTerminate(
   LocalHub hub,
   File pidFile, {
   void Function(int code) exitProcess = exit,
-  List<StreamSubscription<ProcessSignal>> Function(
-    void Function() onTerminate,
-  )? watchSignals,
+  List<StreamSubscription<ProcessSignal>> Function(void Function() onTerminate)?
+  watchSignals,
 }) {
   final signalSubs = <StreamSubscription<ProcessSignal>>[];
   signalSubs.addAll(

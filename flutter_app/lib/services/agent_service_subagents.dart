@@ -9,6 +9,8 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'agent_service.dart';
 
+typedef StringStringPair = (String, String);
+
 /// Subagent observe/send surface of [AgentService] (the settings
 /// Agents section) plus the dynamic-messages host factory and the
 /// widget secret-request backend (issue #102). The private managers
@@ -24,12 +26,13 @@ extension AgentServiceSubagents on AgentService {
   /// never builds the messaging fabric, so widget tests that exercise
   /// subagent surfaces (badge, task list) install a bare manager here.
   @visibleForTesting
-  set subagentManager(SubagentManager? manager) => subagentManagerValue = manager;
+  set subagentManager(SubagentManager? manager) =>
+      subagentManagerValue = manager;
 
   /// Reads the last [tail] messages of subagent [id]'s session as
   /// `(role, text)` pairs (settings Agents section → observe). Empty when
   /// the child session is unavailable or the id is unknown.
-  Future<List<(String, String)>> observeSubagent(
+  Future<List<StringStringPair>> observeSubagent(
     String id, {
     int tail = 20,
   }) async {
@@ -45,7 +48,7 @@ extension AgentServiceSubagents on AgentService {
   /// The try-body of [observeSubagent]: verify the child session file
   /// still exists, open it, and return its tail pairs. Throws on any
   /// backend failure — the caller degrades to empty.
-  Future<List<(String, String)>> _observeSubagentSessionTail(
+  Future<List<StringStringPair>> _observeSubagentSessionTail(
     SubagentHandle handle,
     int tail,
   ) async {

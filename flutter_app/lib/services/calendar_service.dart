@@ -5,37 +5,77 @@
 export 'package:fa/services/calendar_service_stub.dart'
     if (dart.library.io) 'package:fa/services/calendar_service_io.dart';
 
+typedef StartEnd = ({DateTime start, DateTime end});
+typedef StartEndAllDay = ({DateTime start, DateTime end, bool allDay});
+
 /// One system-calendar event. [id] is the platform event identifier —
 /// stable enough to update/delete the event later in the same session.
 /// [alarms] are minutes BEFORE the start (e.g. `[10, 60]`); [recurrence]
 /// summarizes the first recurrence rule when the event repeats.
-typedef CalendarEvent = ({
-  String id,
-  String title,
-  DateTime start,
-  DateTime end,
-  bool allDay,
-  String? calendar,
-  String? location,
-  String? notes,
-  String? url,
-  List<int>? alarms,
-  CalendarRecurrence? recurrence,
-});
+final class CalendarEvent {
+  const CalendarEvent({
+    required this.id,
+    required this.title,
+    required this.start,
+    required this.end,
+    required this.allDay,
+    required this.calendar,
+    required this.location,
+    required this.notes,
+    required this.url,
+    required this.alarms,
+    required this.recurrence,
+  });
+
+  final String id;
+  final String title;
+  final DateTime start;
+  final DateTime end;
+  final bool allDay;
+  final String? calendar;
+  final String? location;
+  final String? notes;
+  final String? url;
+
+  /// Alarm minutes BEFORE the start (e.g. `[10, 60]`).
+  final List<int>? alarms;
+
+  /// First recurrence rule when the event repeats.
+  final CalendarRecurrence? recurrence;
+}
 
 /// A recurrence rule spec (maps to `EKRecurrenceRule`): [frequency] is
 /// `daily`/`weekly`/`monthly`/`yearly`, [interval] ≥ 1 (default 1),
 /// [daysOfWeek] (`MO`..`SU`) applies to weekly rules only (default: the
 /// start date's weekday, decided natively), [daysOfMonth] (1–31) to monthly
 /// rules only, and at most one of [until] / [count] bounds the series.
-typedef CalendarRecurrence = ({
-  String frequency,
-  int interval,
-  List<String>? daysOfWeek,
-  List<int>? daysOfMonth,
-  DateTime? until,
-  int? count,
-});
+final class CalendarRecurrence {
+  const CalendarRecurrence({
+    required this.frequency,
+    required this.interval,
+    required this.daysOfWeek,
+    required this.daysOfMonth,
+    required this.until,
+    required this.count,
+  });
+
+  /// `daily`/`weekly`/`monthly`/`yearly`.
+  final String frequency;
+
+  /// ≥ 1 (default 1).
+  final int interval;
+
+  /// (`MO`..`SU`) applies to weekly rules only (default: the start date's
+  /// weekday, decided natively).
+  final List<String>? daysOfWeek;
+
+  /// (1–31) monthly rules only.
+  final List<int>? daysOfMonth;
+
+  /// At most one of [until] / [count] bounds the series.
+  final DateTime? until;
+  final int? count;
+}
 
 /// One event calendar as listed by [CalendarApi.calendars].
 typedef CalendarInfo = ({String title, String source, bool writable});
@@ -117,7 +157,7 @@ abstract interface class CalendarApi {
 /// Resolves a `date` (YYYY-MM-DD, default today) plus a `days` span
 /// (1–31, default 1) into the local-day range [start, end) the calendar
 /// tool and the JS bridge both query.
-({DateTime start, DateTime end}) calendarRange({String? date, int? days}) {
+StartEnd calendarRange({String? date, int? days}) {
   final trimmed = date?.trim() ?? '';
   final parsed = trimmed.isEmpty ? DateTime.now() : DateTime.tryParse(trimmed);
   if (parsed == null) {
@@ -135,7 +175,7 @@ abstract interface class CalendarApi {
 /// local [start, end) slot the calendar write paths (agent tools, JS
 /// bridge) both use. All-day events span the whole day; otherwise
 /// [startHour] is required and [endHour] defaults to one hour later.
-({DateTime start, DateTime end, bool allDay}) calendarSlot({
+StartEndAllDay calendarSlot({
   String? date,
   num? startHour,
   num? endHour,
@@ -240,7 +280,7 @@ CalendarRecurrence _parseRecurrenceRule(Map value) {
       '(a number of occurrences), not both',
     );
   }
-  return (
+  return CalendarRecurrence(
     frequency: frequency,
     interval: interval,
     daysOfWeek: daysOfWeek,
@@ -331,9 +371,7 @@ DateTime? _recurrenceUntil(Object? value) {
   if (value == null) return null;
   final until = DateTime.tryParse(value.toString().trim());
   if (until == null) {
-    throw StateError(
-      'invalid recurrence.until "$value" — expected YYYY-MM-DD',
-    );
+    throw StateError('invalid recurrence.until "$value" — expected YYYY-MM-DD');
   }
   return until;
 }

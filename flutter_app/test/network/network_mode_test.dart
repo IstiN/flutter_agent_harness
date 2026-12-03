@@ -8,6 +8,25 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fa/network/network_mode.dart';
 
 void main() {
+  group('AppMode.value stability (enum_name_contract)', () {
+    test('every mode pins its persisted keyword byte-identical', () {
+      const expected = <AppMode, String>{
+        AppMode.local: 'local',
+        AppMode.network: 'network',
+      };
+      for (final mode in AppMode.values) {
+        expect(mode.value, expected[mode], reason: '$mode');
+        // The identifier must stay aligned with the persisted keyword —
+        // if a rename is ever wanted, the value string must NOT follow.
+        expect(mode.name, expected[mode], reason: '$mode');
+        expect(mode.wire, expected[mode], reason: '$mode');
+      }
+      expect(AppMode.parse('network'), AppMode.network);
+      expect(AppMode.parse('local'), AppMode.local);
+      expect(AppMode.parse(null), AppMode.local);
+    });
+  });
+
   group('NetworkModeStore', () {
     test('missing file loads the local-mode default', () async {
       final env = MemoryExecutionEnv();

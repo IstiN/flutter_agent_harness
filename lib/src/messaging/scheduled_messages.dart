@@ -18,6 +18,10 @@ import 'agent_message.dart';
 import 'messaging_repository.dart';
 import 'scheduled_receipts.dart';
 
+typedef CountNextDueMs = ({int count, int? nextDueMs});
+typedef DueMsText = ({int? dueMs, String text});
+typedef PathRecord = ({String path, Map<String, dynamic> record});
+
 final class ScheduledMessageQueue {
   ScheduledMessageQueue({
     required ExecutionEnv env,
@@ -292,7 +296,7 @@ final class ScheduledMessageQueue {
   /// rule as the timer — foreign-owned self-addressed records are not
   /// ours to fire, so they are not ours to show either. Powers the CLI's
   /// scheduled-follow-ups indicator (issue #115).
-  Future<({int count, int? nextDueMs})> pendingSummary() async {
+  Future<CountNextDueMs> pendingSummary() async {
     final records = await pendingRecords();
     int? nearest;
     for (final record in records) {
@@ -311,7 +315,7 @@ final class ScheduledMessageQueue {
   /// pending" here — the ARMING path uses the throwing [_scanPending]
   /// instead, so a scan failure re-arms loudly instead of disarming
   /// (gh-1180 AC5). Corrupt records arm no timer and light no indicator.
-  Future<List<({int? dueMs, String text})>> pendingRecords() async {
+  Future<List<DueMsText>> pendingRecords() async {
     final List<({String path, Map<String, dynamic> record})> scanned;
     try {
       scanned = await _scanPending();
@@ -336,8 +340,7 @@ final class ScheduledMessageQueue {
   /// disarming; corrupt/torn record CONTENT is skipped (issue #59
   /// contract — one bad file never disarms the others). The
   /// `receipts.jsonl` trail and any non-`.json` entry are ignored.
-  Future<List<({String path, Map<String, dynamic> record})>>
-  _scanPending() async {
+  Future<List<PathRecord>> _scanPending() async {
     final dir = await _pendingDir();
     if ((await _env.exists(dir)).valueOrNull == false) return const [];
     final entries = (await _env.listDir(dir)).getOrThrow();

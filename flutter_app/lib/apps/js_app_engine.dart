@@ -34,6 +34,10 @@ part 'js_app_engine_storage.dart';
 part 'js_app_engine_fa_calls.dart';
 part 'js_app_engine_bridges.dart';
 
+typedef FaArgs = ({String fa, Map<String, Object?> args});
+typedef StartEndAllDay = ({DateTime start, DateTime end, bool allDay});
+typedef NameReason = ({String name, String reason});
+
 /// One chat message for the `jsr.fa.llm.chat/stream` bridge calls; [role] is
 /// `user`, `assistant`, or `system`.
 typedef FaLlmMessage = ({String role, String content});
@@ -1275,7 +1279,7 @@ Object.defineProperty(jsr, 'onBack', {
   /// `{"fa": "<method>", "args": {...}}` — null for a plain shell command,
   /// malformed JSON, or JSON without a string `fa` field.
   @visibleForTesting
-  static ({String fa, Map<String, Object?> args})? parseFaEnvelope(String cmd) {
+  static FaArgs? parseFaEnvelope(String cmd) {
     if (!cmd.startsWith('{')) return null;
     try {
       final decoded = jsonDecode(cmd);
@@ -1462,9 +1466,7 @@ Object.defineProperty(jsr, 'onBack', {
   /// (issue #565 descent) — null when the args touch none of the three keys
   /// (a metadata-only update must not move the event in time).
   @visibleForTesting
-  static ({DateTime start, DateTime end, bool allDay})? calendarUpdateSlot(
-    Map<String, Object?> args,
-  ) {
+  static StartEndAllDay? calendarUpdateSlot(Map<String, Object?> args) {
     final hasSlot =
         args.containsKey('startHour') ||
         args.containsKey('endHour') ||
@@ -1690,7 +1692,7 @@ Object.defineProperty(jsr, 'onBack', {
   /// descent): the name is required; an absent/blank reason defaults to a
   /// sentence naming the asking app and the key.
   @visibleForTesting
-  static ({String name, String reason}) keysRequestArgs(
+  static NameReason keysRequestArgs(
     Map<String, Object?> args, {
     required String appName,
   }) {

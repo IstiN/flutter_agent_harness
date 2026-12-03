@@ -7,6 +7,9 @@ import 'tool_rows.dart' show shellJobCommandPreview;
 import 'tui_text_width.dart';
 import 'tui_theme.dart';
 
+typedef SavedUnsavedFirstError = ({int saved, int unsaved, Object? firstError});
+typedef RecordIdPersistError = ({String? recordId, Object? persistError});
+
 /// Deferred-message panels (btw-style) and background-task blocks for the
 /// agents hub surface (issue #277).
 ///
@@ -104,8 +107,8 @@ String steeringSaveClause({
 /// persist error ([firstError]). Pure — the ONE feed both the stall
 /// banner and the watchdog warning derive their [steeringSaveClause]
 /// inputs from, so the counting lives in exactly one place.
-({int saved, int unsaved, Object? firstError}) steeringSaveCounts(
-  Iterable<({String? recordId, Object? persistError})> entries,
+SavedUnsavedFirstError steeringSaveCounts(
+  Iterable<RecordIdPersistError> entries,
 ) {
   var saved = 0;
   var unsaved = 0;

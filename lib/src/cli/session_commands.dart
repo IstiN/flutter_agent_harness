@@ -3,6 +3,7 @@
 /// `agent_cli.dart`, so the extension reaches the class's public/@internal
 /// surface with no other change.
 library;
+
 import 'dart:async';
 import 'package:meta/meta.dart';
 import 'key_status.dart';
@@ -10,11 +11,9 @@ import '../agent/agent_loop.dart';
 import '../session/windowed_session_storage.dart' show WindowedSessionStorage;
 import '../agent/tool_pairing.dart';
 import '../compaction/newest_user_turn.dart'
-    show
-        isBoundarySummary,leadingBoundaryCluster,newestBoundarySummaries;
+    show isBoundarySummary, leadingBoundaryCluster, newestBoundarySummaries;
 import '../compaction/overhead_calibration.dart';
-import '../compaction/record_tag.dart'
-    show TranscriptSeqMap;
+import '../compaction/record_tag.dart' show TranscriptSeqMap;
 import '../compaction/token_estimation.dart';
 import '../env/execution_env.dart';
 import '../exceptions.dart';
@@ -34,7 +33,7 @@ import '../session/session_storage.dart';
 import '../session/session_tree.dart';
 import 'session_tree.dart';
 import '../session/session_chunk_reader.dart'
-    show heavyScanGuardLines,sessionSizeIfHeavy;
+    show heavyScanGuardLines, sessionSizeIfHeavy;
 import '../messaging/file_messaging_repository.dart';
 import '../types.dart';
 import 'prompt_templates.dart';
@@ -43,6 +42,14 @@ import 'tui_theme.dart';
 
 import 'agent_cli.dart';
 
+typedef SizeBytesMtimeMs = ({int sizeBytes, int mtimeMs});
+typedef IdTokens = ({String id, int tokens});
+typedef ProviderModelIdBaseUrlCustomProvider = ({
+  String provider,
+  String modelId,
+  String? baseUrl,
+  String? customProvider,
+});
 
 /// The CLI wiring fields a restore mutates, captured before the first
 /// mutation: a FAILED roles re-pin rolls them all back so the status bar,
@@ -312,10 +319,7 @@ extension AgentCliSessionCommands on AgentCli {
     // created in the Fa app or in another `fa` run are visible here. The
     // current folder's sessions lead the list (issue #83). Children render
     // nested under their parent (issue #198).
-    final sessions = sortSessionsCurrentFolderFirst(
-      await repo.list(),
-      env.cwd,
-    );
+    final sessions = sortSessionsCurrentFolderFirst(await repo.list(), env.cwd);
     if (sessions.isEmpty) {
       io.writeln('no sessions');
       return;
@@ -454,7 +458,7 @@ extension AgentCliSessionCommands on AgentCli {
       // in the transcript like it did when the switch was awaited inline.
       if (!exited && !isBusy) writeIdlePrompt();
       for (final line in buffered) {
-        if (line.isNotEmpty) unawaited(dispatchInput(line, line, const []));
+        if (line.isNotEmpty) unawaited(dispatchInput(line));
       }
     });
   }
@@ -841,7 +845,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// cache (gh-1734): one `fileInfo` probe. Null when the path cannot be
   /// statted (foreign repo backends, probe failure) — no caching then;
   /// the load behaves exactly as before.
-  Future<({int sizeBytes, int mtimeMs})?> _sessionFileFingerprint(
+  Future<SizeBytesMtimeMs?> _sessionFileFingerprint(
     SessionMetadata metadata,
   ) async {
     try {
@@ -922,7 +926,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// warm hit could serve a stale transcript (gh-1734).
   Future<void> _rememberResumedContext(
     SessionMetadata metadata,
-    ({int sizeBytes, int mtimeMs})? fpBefore,
+    SizeBytesMtimeMs? fpBefore,
     int budget,
     SessionContext built,
   ) async {
@@ -1477,7 +1481,7 @@ extension AgentCliSessionCommands on AgentCli {
 
   /// The id of the record the request's opening summary projects from
   /// (`<untagged>` outside a tag epoch), and its tokens.
-  ({String id, int tokens}) _resumeSummaryRef(
+  IdTokens _resumeSummaryRef(
     List<Message> summaries,
     List<Message> messages,
     TranscriptSeqMap? seqs,
@@ -1519,7 +1523,7 @@ extension AgentCliSessionCommands on AgentCli {
   Future<SessionContext> _buildResumedContext(
     Session session,
     SessionMetadata metadata,
-    ({int sizeBytes, int mtimeMs})? fpBefore,
+    SizeBytesMtimeMs? fpBefore,
     int? budget,
     OverheadCalibration? residentCalibration,
     void Function(String name) stage,
@@ -1694,13 +1698,7 @@ extension AgentCliSessionCommands on AgentCli {
   /// of a raw 401 mid-chat (AC3/E3).
   Future<void> _applySessionFolderModelState(
     Session session, {
-    ({
-      String provider,
-      String modelId,
-      String? baseUrl,
-      String? customProvider,
-    })?
-    leafModel,
+    ProviderModelIdBaseUrlCustomProvider? leafModel,
   }) async {
     if (!config.folderModelStateApplies) return;
     // 1. The session's own name-bound leaf binding wins.

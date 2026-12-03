@@ -1,5 +1,3 @@
-
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
@@ -15,6 +13,12 @@ import 'package:fa/sandbox/wasm_shell_builtins.dart';
 import 'wasm_shell.dart';
 import 'wasm_shell_paths.dart';
 import 'wasm_shell_stages.dart';
+
+typedef RunErrorTimedOutTimeout = ({
+  Object? runError,
+  bool timedOut,
+  Duration timeout,
+});
 
 /// Internal: shared across the wasm_shell facade files.
 extension WasiShellStageIo on WasiSandboxShell {
@@ -154,7 +158,7 @@ extension WasiShellStageIo on WasiSandboxShell {
     return temp;
   }
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   Future<void> cleanup(List<io.File> files) async {
     for (final file in files) {
       try {
@@ -229,7 +233,7 @@ extension WasiShellStageIo on WasiSandboxShell {
     return preopenedDirs;
   }
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   StreamSubscription<Uint8List>? subscribeStdout(
     WasmInstance instance,
     StageIo io,
@@ -258,7 +262,7 @@ extension WasiShellStageIo on WasiSandboxShell {
         : null;
   }
 
-/// Internal: shared across the wasm_shell facade files.
+  /// Internal: shared across the wasm_shell facade files.
   StreamSubscription<Uint8List>? subscribeStderr(
     WasmInstance instance,
     StageIo io,
@@ -290,7 +294,7 @@ extension WasiShellStageIo on WasiSandboxShell {
   /// Races the WASI start against the timeout, then drains the stdio
   /// streams (bounded), cancels the subscriptions, disposes the instance
   /// and flushes the bridge tail.
-  Future<({Object? runError, bool timedOut, Duration timeout})> runWasiStart(
+  Future<RunErrorTimedOutTimeout> runWasiStart(
     WasmInstance instance,
     StageIo io,
     FaHttpBridge? bridge, {

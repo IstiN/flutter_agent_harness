@@ -40,6 +40,11 @@ part 'memory_shell_network.dart';
 part 'memory_shell_text.dart';
 part 'memory_shell_types.dart';
 
+typedef StringStageResultPair = (String?, _StageResult?);
+typedef ListListPair = (List<int>, List<int>);
+typedef ListBoolPair = (List<(String, String)>, bool);
+typedef StringStringPair = (String, String);
+
 /// The normalized command handler signature of `MemoryShell`'s route
 /// table (`_commandRoutes`): one `(shell, ctx)` closure per advertised
 /// command (issue #1713, the #558 route-table pattern).
@@ -91,10 +96,15 @@ Iterable<ExecutionEnv> _executionEnvChain(ExecutionEnv env) sync* {
   final seen = <ExecutionEnv>{};
   while (seen.add(current)) {
     yield current;
-    if (current is ForwardingFs) {
-      current = current.delegate;
-    } else if (current is SandboxedExecutionEnv) {
-      current = current.delegate;
+    // Two independent decorator layers expose a `delegate`: the core SDK
+    // cube env (SandboxedExecutionEnv implements ExecutionEnv only — it is
+    // NOT a ForwardingFs) and the ForwardingFs wrappers (secrets, session
+    // vars, project mount, persistent web). The or-pattern keeps one walk
+    // over both without duplicating the identical hop arm.
+    if (current
+        case ForwardingFs(:final delegate) ||
+            SandboxedExecutionEnv(:final delegate)) {
+      current = delegate;
     } else {
       break;
     }
@@ -420,7 +430,7 @@ final class MemoryShell implements Shell, BackgroundShell {
   /// previous stage's pipe output; no source means a null stdin. Returns
   /// `(text, null)` on success or `(null, failure)` when the stdin file
   /// cannot be read — the caller records the failure and skips the stage.
-  Future<(String?, _StageResult?)> _stageStdin(
+  Future<StringStageResultPair> _stageStdin(
     StageRedirects redirects,
     String cwd,
     List<int>? pipeInput,
@@ -443,7 +453,7 @@ final class MemoryShell implements Shell, BackgroundShell {
 
   /// Reads a `< file` stdin source; a missing file yields the shell's
   /// `No such file or directory` failure (exit 1).
-  Future<(String?, _StageResult?)> _readStdinFile(
+  Future<StringStageResultPair> _readStdinFile(
     String stdinFile,
     String cwd,
   ) async {
@@ -465,7 +475,7 @@ final class MemoryShell implements Shell, BackgroundShell {
   /// reverse) only while that destination is the capture/pipe; a file
   /// destination was already routed onto the same target with append mode
   /// by collectStageRedirects.
-  (List<int>, List<int>) _foldFdDups(
+  ListListPair _foldFdDups(
     StageRedirects redirects,
     List<int> outBytes,
     List<int> errBytes,
@@ -871,13 +881,16 @@ final class MemoryShell implements Shell, BackgroundShell {
       final arg = ctx.args[i];
       if (arg == '-name' && i + 1 < ctx.args.length) {
         namePattern = ctx.args[++i];
-      } else if (arg == '-type' && i + 1 < ctx.args.length) {
-        type = ctx.args[++i];
-      } else if (arg.startsWith('-')) {
-        return _error('find: unsupported option $arg\n', exitCode: 1);
-      } else {
-        paths.add(arg);
+        continue;
       }
+      if (arg == '-type' && i + 1 < ctx.args.length) {
+        type = ctx.args[++i];
+        continue;
+      }
+      if (arg.startsWith('-')) {
+        return _error('find: unsupported option $arg\n', exitCode: 1);
+      }
+      paths.add(arg);
     }
     if (paths.isEmpty) paths.add('.');
 
@@ -1498,7 +1511,7 @@ final class MemoryShell implements Shell, BackgroundShell {
   /// subtree (gh-1393 AC1 — `grep -rl 'счёт' apps` matches on every
   /// shell); without -r it is the POSIX "Is a directory" error. Returns
   /// the (display, resolved) input pairs plus whether any operand erred.
-  Future<(List<(String, String)>, bool)> _grepResolveInputs(
+  Future<ListBoolPair> _grepResolveInputs(
     _Context ctx,
     GrepArgs parsed,
     StringBuffer err,
@@ -1534,7 +1547,7 @@ final class MemoryShell implements Shell, BackgroundShell {
     GrepQuery q,
     GrepAccumulator acc,
     StringBuffer err,
-    List<(String, String)> inputs,
+    List<StringStringPair> inputs,
   ) async {
     var hadError = false;
     if (inputs.isEmpty && parsed.files.isEmpty) {
@@ -1559,7 +1572,7 @@ final class MemoryShell implements Shell, BackgroundShell {
   /// directory for deterministic output, `--include=`/`--exclude=` basename
   /// globs applied (gh-1393 WS-1). Display paths join the OPERAND spelling
   /// with the walked names, exactly as GNU grep prints them.
-  Future<List<(String, String)>> _walkGrepDir(
+  Future<List<StringStringPair>> _walkGrepDir(
     String abs,
     String display,
     GrepArgs parsed,

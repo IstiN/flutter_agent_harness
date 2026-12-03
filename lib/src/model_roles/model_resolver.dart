@@ -33,6 +33,9 @@ import 'provider_catalog.dart';
 import '../providers/silent_stream_policy.dart';
 import '../providers/transient_retry_stream.dart' show transientRetryNotice;
 
+typedef ModelRefProviderSpecPair = (ModelRef, ProviderSpec);
+typedef ResolverLeg = ({Model model, StreamFunction stream});
+
 /// gh-760 (review): the role's chain has NO usable entry. The boot
 /// boundary degrades THIS shape to the legacy single-model path with a
 /// loud, named warning — never process exit. gh-1570 (incident
@@ -385,7 +388,7 @@ final class ModelRolesResolver {
   ///
   /// Both paths keep the degrade contract: a named skip reason, never a
   /// throw, so the remaining known entries carry the role.
-  (ModelRef, ProviderSpec)? _registryLeg(
+  ModelRefProviderSpecPair? _registryLeg(
     ModelRef ref,
     List<String> skipped, {
     required void Function() onUnknownProvider,
@@ -574,7 +577,7 @@ final class ModelRolesResolver {
 
   /// Resolves [role] to its current model and stream function, or `null`
   /// when the role (and the inherited `default`) is unconfigured.
-  ({Model model, StreamFunction stream})? resolveRole(String role) {
+  ResolverLeg? resolveRole(String role) {
     if (config.chainFor(role, cwd: cwd, homeDir: homeDir) == null) {
       return null;
     }

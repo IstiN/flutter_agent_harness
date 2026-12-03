@@ -8,7 +8,8 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
-import 'package:flutter_agent_harness/flutter_agent_harness.dart' hide parsePatch;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    hide parsePatch;
 import 'package:http/http.dart' as http;
 import 'package:yaml/yaml.dart' as yaml;
 
@@ -17,6 +18,83 @@ import 'sandbox_builtins_args.dart';
 import 'sandbox_builtins_filetype.dart';
 import 'sandbox_builtins_patch.dart';
 import 'web_shell_http.dart';
+
+typedef RidHostTimeout = ({String rid, String host, Duration timeout});
+typedef CurlExchangePair = (SandboxBuiltinResult?, http.StreamedResponse?);
+typedef ListBoolListSandboxBuiltinResultQuad = (
+  List<int>,
+  bool,
+  List<String>,
+  SandboxBuiltinResult?,
+);
+typedef StringStringPair = (String, String);
+typedef ListStringPair = (List<int>?, String?);
+typedef StringBoolPair = (String, bool);
+typedef ValueError = ({Object? value, String? error});
+typedef IntStringIntTriple = (int, String, int);
+typedef SandboxBuiltinResultStringPair = (SandboxBuiltinResult?, String);
+typedef SandboxBuiltinResultStringStringBoolQuad = (
+  SandboxBuiltinResult?,
+  String,
+  String,
+  bool,
+);
+typedef SandboxBuiltinResultBoolPair = (SandboxBuiltinResult?, bool);
+typedef SandboxBuiltinResultStringLineDocTriple = (
+  SandboxBuiltinResult?,
+  String?,
+  LineDoc?,
+);
+typedef LinesTrailingNewlineFailures = ({
+  List<String> lines,
+  bool trailingNewline,
+  List<int> failures,
+});
+typedef StringSandboxBuiltinResultPair = (String?, SandboxBuiltinResult?);
+typedef IntSandboxBuiltinResultIntTriple = (int?, SandboxBuiltinResult?, int);
+typedef StringSandboxBuiltinResultIntTriple = (
+  String?,
+  SandboxBuiltinResult?,
+  int,
+);
+typedef ParsedPatchArgs = (
+  SandboxBuiltinResult?,
+  ({int strip, String? patchFile, String? target})?,
+);
+typedef ReverseNameTypeError = ({
+  bool reverse,
+  String? name,
+  String type,
+  SandboxBuiltinResult? error,
+});
+typedef IntIntSandboxBuiltinResultTriple = (int?, int, SandboxBuiltinResult?);
+typedef ShowHiddenMaxDepthRootEarly = ({
+  bool showHidden,
+  int? maxDepth,
+  String? root,
+  SandboxBuiltinResult? early,
+});
+typedef OutDirectoriesFiles = ({StringBuffer out, int directories, int files});
+typedef BoolBoolBoolSandboxBuiltinResultQuad = (
+  bool,
+  bool,
+  bool,
+  SandboxBuiltinResult?,
+);
+typedef UnpackKeepToStdoutFilesError = ({
+  bool unpack,
+  bool keep,
+  bool toStdout,
+  List<String> files,
+  SandboxBuiltinResult? error,
+});
+typedef StringBoolPair2 = (String?, bool);
+typedef ListSandboxBuiltinResultPair = (List<String>, SandboxBuiltinResult?);
+typedef DestDirArchivesError = ({
+  String? destDir,
+  List<String> archives,
+  SandboxBuiltinResult? error,
+});
 
 /// Reads a text file from the shell's filesystem. Returns `null` when the
 /// file does not exist. The path is the verbatim command argument; the
@@ -432,7 +510,10 @@ final class SandboxBuiltins {
           ? ParsedWebShellGet.wget(args, cwd: cwd)
           : ParsedWebShellGet.curl(args, cwd: cwd);
     } on WebShellGetException catch (error) {
-      return SandboxBuiltins.error('${error.program}: ${error.message}\n', error.exitCode);
+      return SandboxBuiltins.error(
+        '${error.program}: ${error.message}\n',
+        error.exitCode,
+      );
     }
     final result = await WebShellGetExecutor(
       relay: webShellRelay!,
@@ -456,7 +537,7 @@ final class SandboxBuiltins {
   /// The AC3 exchange context, computed once per exchange: the request id,
   /// the failure-line host (the verbatim URL when the URI is hostless) and
   /// the effective timeout (30s when not given).
-  ({String rid, String host, Duration timeout}) _curlExchangeContext(
+  RidHostTimeout _curlExchangeContext(
     Uri uri, {
     required String rawUrl,
     required Duration? timeout,
@@ -472,7 +553,7 @@ final class SandboxBuiltins {
   /// curl error: exit 28 on timeout, exit 7 on connect/transport failure.
   /// Both build the gh-1444 AC3 `[bridge]` line ([rid] + [host]) so the
   /// tool result correlates with the app.log entry.
-  Future<(SandboxBuiltinResult?, http.StreamedResponse?)> _curlExchange(
+  Future<CurlExchangePair> _curlExchange(
     http.Request request, {
     required String rid,
     required String host,
@@ -510,7 +591,7 @@ final class SandboxBuiltins {
   /// keeps the partial bytes and adds the `[bridge]` truncation line to
   /// the returned stderr lines; a body past the size cap comes back as
   /// [quotaError] (exit 63).
-  Future<(List<int>, bool, List<String>, SandboxBuiltinResult?)> _curlDrain(
+  Future<ListBoolListSandboxBuiltinResultQuad> _curlDrain(
     http.StreamedResponse streamedResponse,
     http.Request request, {
     required String rid,
@@ -700,7 +781,7 @@ final class SandboxBuiltins {
   /// Splits an `-H value` argument into its `name: value` pair, or null
   /// when the colon is missing (or the name is empty) and the header is
   /// ignored like real curl does.
-  static (String, String)? _curlHeaderPair(String header) {
+  static StringStringPair? _curlHeaderPair(String header) {
     final idx = header.indexOf(':');
     if (idx > 0) {
       return (
@@ -813,8 +894,8 @@ final class SandboxBuiltins {
   /// verbatim, and multiple flags join with `&` (curl semantics). Returns
   /// `(null, error)` when a referenced file is missing or the body exceeds
   /// the sandbox size cap.
-  Future<(List<int>?, String?)> _curlBody(
-    List<(String, bool)> dataArgs, {
+  Future<ListStringPair> _curlBody(
+    List<StringBoolPair> dataArgs, {
     List<int>? stdinBytes,
   }) async {
     if (dataArgs.isEmpty) return (null, null);
@@ -885,7 +966,7 @@ final class SandboxBuiltins {
     String name,
     List<String> args, {
     String? stdin,
-    required ({Object? value, String? error}) Function(String content) parse,
+    required ValueError Function(String content) parse,
   }) async {
     // Leading flags (`-r`, `--raw-output`, `-c`, `-e`, ...) are accepted but
     // only `-r`/`-c` change the output; see [parseJqArgs].
@@ -993,7 +1074,7 @@ final class SandboxBuiltins {
   /// the next argument (`-U 5`). Returns the parsed width (-1 when missing
   /// or not a non-negative integer), the raw value string for error
   /// messages, and the number of extra operands consumed.
-  static (int, String, int) _diffContextValue(
+  static IntStringIntTriple _diffContextValue(
     String inline,
     List<String> args,
     int i,
@@ -1116,7 +1197,7 @@ final class SandboxBuiltins {
   /// Reads the patch input: `-i file`/`--input=file` content, or the piped
   /// [stdin] (empty when absent). Returns the terminal error when the
   /// named patch file does not exist.
-  Future<(SandboxBuiltinResult?, String)> _patchLoadText(
+  Future<SandboxBuiltinResultStringPair> _patchLoadText(
     String? patchFile,
     String? stdin,
   ) async {
@@ -1156,7 +1237,7 @@ final class SandboxBuiltins {
   /// ([stderr]). Recoverable failures ("already exists", failed hunks)
   /// mark the run [failed] and continue; unrecoverable ones come back as
   /// [fatal] and abort.
-  Future<(SandboxBuiltinResult?, String, String, bool)> _patchApplyAll(
+  Future<SandboxBuiltinResultStringStringBoolQuad> _patchApplyAll(
     List<PatchFile> files,
     String? target,
     int strip,
@@ -1183,7 +1264,7 @@ final class SandboxBuiltins {
   /// content. Returns the terminal error (unsupported delete marker,
   /// stripping to an empty name, missing file) and whether this file
   /// failed recoverably — never a partially patched write.
-  Future<(SandboxBuiltinResult?, bool)> _patchApplyFile(
+  Future<SandboxBuiltinResultBoolPair> _patchApplyFile(
     PatchFile file,
     String? target,
     int strip,
@@ -1213,7 +1294,7 @@ final class SandboxBuiltins {
   /// the diff header names (`-p`/`--strip` then strips leading
   /// components). The unsupported delete marker and an empty stripped
   /// name are terminal errors.
-  static (SandboxBuiltinResult?, String) _patchTargetName(
+  static SandboxBuiltinResultStringPair _patchTargetName(
     PatchFile file,
     String? target,
     int strip,
@@ -1232,7 +1313,7 @@ final class SandboxBuiltins {
   /// an existing file must be readable. The "already exists" case is NOT
   /// terminal — it comes back as [failureLine] so the run is marked
   /// failed and the next file proceeds (GNU patch semantics).
-  Future<(SandboxBuiltinResult?, String?, LineDoc?)> _patchLoadDoc(
+  Future<SandboxBuiltinResultStringLineDocTriple> _patchLoadDoc(
     String name,
     PatchFile file,
   ) async {
@@ -1257,7 +1338,7 @@ final class SandboxBuiltins {
   Future<void> _patchWriteResult(
     String name,
     StringBuffer out,
-    ({List<String> lines, bool trailingNewline, List<int> failures}) applied,
+    LinesTrailingNewlineFailures applied,
   ) async {
     out.write('patching file $name\n');
     await writeBinaryFile(
@@ -1271,7 +1352,7 @@ final class SandboxBuiltins {
   /// Returns the value (null when the required argument is missing) plus
   /// the usage error; [optchar] is the short option letter the GNU-style
   /// "requires an argument" message names.
-  static (String?, SandboxBuiltinResult?) _patchFlagValue(
+  static StringSandboxBuiltinResultPair _patchFlagValue(
     String arg,
     String? next, {
     required String long,
@@ -1299,7 +1380,7 @@ final class SandboxBuiltins {
   /// The `-p`/`--strip` flag: resolves its value and validates it as a
   /// non-negative integer. Returns the strip level, the usage error, and
   /// the extra operand consumed (1 only for the bare `-p`/`--strip` form).
-  static (int?, SandboxBuiltinResult?, int) patchStripFlag(
+  static IntSandboxBuiltinResultIntTriple patchStripFlag(
     List<String> args,
     int i,
   ) {
@@ -1315,7 +1396,11 @@ final class SandboxBuiltins {
     if (error != null) return (null, error, 0);
     final parsed = int.tryParse(value!);
     if (parsed == null || parsed < 0) {
-      return (null, SandboxBuiltins.error("patch: invalid strip count '$value'\n", 2), 0);
+      return (
+        null,
+        SandboxBuiltins.error("patch: invalid strip count '$value'\n", 2),
+        0,
+      );
     }
     return (parsed, null, arg == '-p' || arg == '--strip' ? 1 : 0);
   }
@@ -1323,7 +1408,7 @@ final class SandboxBuiltins {
   /// The `-i`/`--input` flag. Returns the patch file path, the usage
   /// error, and the extra operand consumed (1 only for the bare
   /// `-i`/`--input` form).
-  static (String?, SandboxBuiltinResult?, int) patchInputFlag(
+  static StringSandboxBuiltinResultIntTriple patchInputFlag(
     List<String> args,
     int i,
   ) {
@@ -1345,11 +1430,7 @@ final class SandboxBuiltins {
   /// `--`, and the positional `[target] [patchfile]` operands. Returns the
   /// usage-error result (exit code 2), or the parsed values with a null
   /// error. Table-tested; see [patch].
-  static (
-    SandboxBuiltinResult?,
-    ({int strip, String? patchFile, String? target})?,
-  )
-  parsePatchArgs(List<String> args) {
+  static ParsedPatchArgs parsePatchArgs(List<String> args) {
     final state = PatchParseState();
     var i = 0;
     while (i < args.length && state.error == null) {
@@ -1490,13 +1571,7 @@ final class SandboxBuiltins {
   /// optional record TYPE (defaults to A; a second TYPE is a usage error).
   /// `-x` converts an IPv4 literal to its PTR name. Table-tested; see
   /// [dig].
-  static ({
-    bool reverse,
-    String? name,
-    String type,
-    SandboxBuiltinResult? error,
-  })
-  parseDigArgs(List<String> args) {
+  static ReverseNameTypeError parseDigArgs(List<String> args) {
     var reverse = false;
     String? name;
     var type = 'A';
@@ -2022,7 +2097,7 @@ final class SandboxBuiltins {
   /// Resolves the `-L`/`-Ln` depth flag: the value comes inline (`-L2`) or
   /// from the next argument (`-L 2`). Returns the parsed level (null when
   /// invalid), the extra operand consumed, and the usage error.
-  static (int?, int, SandboxBuiltinResult?) _treeDepthFlag(
+  static IntIntSandboxBuiltinResultTriple _treeDepthFlag(
     String arg,
     List<String> args,
     int i,
@@ -2055,13 +2130,7 @@ final class SandboxBuiltins {
   /// Pure `tree` argument parser: `-a`, `-L n`/`-Ln`, one optional root,
   /// `--help`. [early] carries the `--help` output or the usage error and
   /// ends the command. Table-tested; see [tree].
-  static ({
-    bool showHidden,
-    int? maxDepth,
-    String? root,
-    SandboxBuiltinResult? early,
-  })
-  parseTreeArgs(List<String> args) {
+  static ShowHiddenMaxDepthRootEarly parseTreeArgs(List<String> args) {
     var showHidden = false;
     int? maxDepth;
     String? root;
@@ -2098,7 +2167,7 @@ final class SandboxBuiltins {
 
   /// Draws the recursive `tree` listing into [out], counting directories
   /// and files (the executor appends the summary line).
-  static Future<({StringBuffer out, int directories, int files})> _renderTree({
+  static Future<OutDirectoriesFiles> _renderTree({
     required SandboxDirLister lister,
     required bool showHidden,
     required int? maxDepth,
@@ -2283,7 +2352,7 @@ final class SandboxBuiltins {
   /// Parses one bundled short-flag cluster (`-dc`, `-dk`, ...) for the
   /// decompress family. Returns which letters it sets plus the usage
   /// error for an unknown letter.
-  static (bool, bool, bool, SandboxBuiltinResult?) _decompressShortFlags(
+  static BoolBoolBoolSandboxBuiltinResultQuad _decompressShortFlags(
     String arg,
     String name,
   ) {
@@ -2309,14 +2378,10 @@ final class SandboxBuiltins {
   /// `-d`/`--decompress`/`--uncompress`, `-k`/`--keep`, `-c`/`--stdout`/
   /// `--to-stdout`, bundled short flags, and file operands. Any other
   /// option is a usage error. Table-tested; see [xz].
-  static ({
-    bool unpack,
-    bool keep,
-    bool toStdout,
-    List<String> files,
-    SandboxBuiltinResult? error,
-  })
-  _parseDecompressArgs(String name, List<String> args) {
+  static UnpackKeepToStdoutFilesError _parseDecompressArgs(
+    String name,
+    List<String> args,
+  ) {
     var unpack = false;
     var keep = false;
     var toStdout = false;
@@ -2387,10 +2452,16 @@ final class SandboxBuiltins {
     for (final arg in files) {
       final read = await reader(arg);
       if (read == null) {
-        return SandboxBuiltins.error('$name: $arg: No such file or directory\n', 1);
+        return SandboxBuiltins.error(
+          '$name: $arg: No such file or directory\n',
+          1,
+        );
       }
       if (!toStdout && !arg.endsWith(suffix)) {
-        return SandboxBuiltins.error('$name: $arg: unknown suffix -- ignored\n', 1);
+        return SandboxBuiltins.error(
+          '$name: $arg: unknown suffix -- ignored\n',
+          1,
+        );
       }
       final error = await decompressEmit(
         name,
@@ -2416,7 +2487,7 @@ final class SandboxBuiltins {
   /// Resolves a `-w`/`--wrap`/`--wrap=`/`-wN` flag. Returns the columns
   /// string (null for the bare `-w`/`--wrap` form) and whether the next
   /// argument was consumed, or null when [arg] is not a wrap flag.
-  static (String?, bool)? base64WrapFlag(String arg) {
+  static StringBoolPair2? base64WrapFlag(String arg) {
     if (arg == '-w' || arg == '--wrap') return (null, true);
     if (arg.startsWith('--wrap='))
       return (arg.substring('--wrap='.length), false);
@@ -2528,7 +2599,7 @@ final class SandboxBuiltins {
   /// are accepted no-ops (no CRLF translation in the sandbox), any other
   /// option is a usage error, and the operands default to `-` (stdin).
   /// Table-tested; see [hashsum].
-  static (List<String>, SandboxBuiltinResult?) _parseHashsumArgs(
+  static ListSandboxBuiltinResultPair _parseHashsumArgs(
     String name,
     List<String> args,
   ) {
@@ -2591,8 +2662,7 @@ final class SandboxBuiltins {
   /// accepted as no-ops (quiet/overwrite are the defaults), archive
   /// operands. Any other option is an error (exit code 1, matching the
   /// sandbox unzip's convention). Table-tested; see [unzip].
-  static ({String? destDir, List<String> archives, SandboxBuiltinResult? error})
-  parseUnzipArgs(List<String> args) {
+  static DestDirArchivesError parseUnzipArgs(List<String> args) {
     String? destDir;
     final archives = <String>[];
     for (var i = 0; i < args.length; i++) {

@@ -35,6 +35,9 @@ import 'conn_trace_bench.dart';
 import 'stream_trace.dart';
 import 'transient_retry_stream.dart';
 
+typedef MediaPlaceholderSwap = (List<ContentBlock>, bool replaced);
+typedef IntFuturePair = (int, Future<http.StreamedResponse>);
+
 /// Placeholder substituted for user-message images when the target model has
 /// no `image` input (pi's `NON_VISION_USER_IMAGE_PLACEHOLDER`).
 const nonVisionUserImagePlaceholder =
@@ -85,7 +88,7 @@ TextOnlyImageDropNotice? textOnlyImageDropNotice;
 /// list content unchanged (identical instance) when nothing was replaced —
 /// the zero-cost pass-through image-only sessions pay (gh-2007 review
 /// thread 4).
-(List<ContentBlock>, bool replaced) _replaceMediaWithPlaceholder(
+MediaPlaceholderSwap _replaceMediaWithPlaceholder(
   List<ContentBlock> content,
   String? userImagePlaceholder,
   String? userVideoPlaceholder, {
@@ -779,10 +782,7 @@ Future<http.StreamedResponse> sendWatchedProviderRequest(
 /// generation; issue #921: late failures land in the janitor's own
 /// handler, never the zone). [phase] names why adoption is no longer
 /// possible (`exhausted` / `superseded` / `cancelled`).
-void _detachAbandoned(
-  List<(int, Future<http.StreamedResponse>)> abandoned,
-  String phase,
-) {
+void _detachAbandoned(List<IntFuturePair> abandoned, String phase) {
   for (final (attempt, late) in List.of(abandoned)) {
     abandoned.remove((attempt, late));
     unawaited(
@@ -831,7 +831,7 @@ String _shortLateError(Object error) {
 /// [_detachAbandoned] when no gap remains). A cancelled wait detaches
 /// everything and propagates the abort.
 Future<http.StreamedResponse?> _adoptAbandonedResponse(
-  List<(int, Future<http.StreamedResponse>)> abandoned,
+  List<IntFuturePair> abandoned,
   Duration delay,
   CancelToken? cancelToken,
 ) async {

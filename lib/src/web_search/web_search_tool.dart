@@ -27,6 +27,11 @@ import 'providers.dart';
 import 'search_types.dart';
 import 'site_handlers.dart';
 
+typedef WebSearchResponseWebSearchExceptionPair = (
+  WebSearchResponse?,
+  WebSearchException?,
+);
+
 /// Byte cap default for `full` captures (gh-2555) — mirrors the AIN
 /// relay's `services/billing` web_fetch cap (ticket References).
 const defaultMaxFullCaptureBytes = 8 * 1024 * 1024;
@@ -349,7 +354,7 @@ Future<ToolExecutionResult> _executeChain(
 
 /// Runs one provider, converting every failure into a [WebSearchException]
 /// so the chain can fall through to the next candidate.
-Future<(WebSearchResponse?, WebSearchException?)> _tryProvider(
+Future<WebSearchResponseWebSearchExceptionPair> _tryProvider(
   WebSearchProvider provider,
   WebSearchRequest request,
 ) async {

@@ -11,6 +11,8 @@ import 'fa_tui.dart';
 import 'tui_repl.dart' show MenuItem;
 import 'tui_theme.dart' show tuiAccent2Soft;
 
+typedef IntStringPair = (int, String);
+
 /// Same indigo accent as fa_tui's `_accent2Plain` - session theme (issue
 /// #279): the completion overlay repaints with the palette.
 String _accent2Plain(String s) => tuiAccent2Soft(s);
@@ -93,7 +95,7 @@ bool _isSpace(String ch) => ch == ' ' || ch == '\t' || ch == '\n';
 /// The trailing shell word of a `!` line ending at [cursor]:
 /// (tokenStart, fragment) or null when nothing completes here. `start`
 /// stays >= 1: the leading '!' is never part of the completed token.
-(int, String)? _shellWordToken(String text, String before, int cursor) {
+IntStringPair? _shellWordToken(String text, String before, int cursor) {
   if (text.startsWith('!') && cursor >= 1 && !_isSpace(before[cursor - 1])) {
     var start = cursor;
     while (start > 1 && !_isSpace(before[start - 1])) {
@@ -109,7 +111,7 @@ bool _isSpace(String ch) => ch == ' ' || ch == '\t' || ch == '\n';
 /// start or after whitespace; the fragment may be empty → browse-all) or
 /// the trailing shell word of a `!` line. Returns (tokenStart, fragment)
 /// or null when nothing completes here.
-(int, String)? completionToken(String text, int cursor) {
+IntStringPair? completionToken(String text, int cursor) {
   if (cursor > text.length) cursor = text.length;
   final before = text.substring(0, cursor);
   final at = before.lastIndexOf('@');

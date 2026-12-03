@@ -11,10 +11,12 @@ import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/widget_publication_store.dart';
 
+typedef StringColorPair = (String, Color);
+
 /// The one state→(label, color) mapping shared by the publications sheet
 /// and the per-widget detail sheet (issue #1045 review: the 8-case switch
 /// lived in both, drifting apart).
-(String, Color) publicationStateVisual(
+StringColorPair publicationStateVisual(
   WidgetPublicationState state,
   AppLocalizations l10n, {
   bool missing = false,
