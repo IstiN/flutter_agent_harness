@@ -185,6 +185,10 @@ Future<NetworkAccount> refreshNetworkAccountForUse({
   return refreshed;
 }
 
+/// The parse result of `devices --forget`: the id prefix, or a usage error
+/// when the arguments are malformed (exactly one of the two is non-null).
+typedef _ForgetParse = ({String? prefix, String? error});
+
 /// What the runner tells the host about the account lifecycle so the
 /// machine's connector daemon follows it (gh-2592): `enrolled` after a
 /// successful login/enroll (and when `enroll` finds an existing device),
@@ -670,7 +674,7 @@ fa network rename --clear               Clear THIS device's friendly name''';
   /// `--forget <prefix>` (or `--forget=<prefix>`) out of the `devices`
   /// arguments: an error when it is malformed, else the prefix (null when
   /// absent).
-  static ({String? prefix, String? error}) _forgetPrefix(List<String> args) {
+  static _ForgetParse _forgetPrefix(List<String> args) {
     final index = args.indexOf('--forget');
     if (index < 0) {
       for (final arg in args) {

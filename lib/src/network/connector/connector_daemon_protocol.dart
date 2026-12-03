@@ -114,18 +114,25 @@ final class ConnectorDaemonState {
 /// and `fa network status` print.
 enum ConnectorDaemonLink {
   /// The upstream handshake completed: this device's sends deliver live.
-  up,
+  up('up'),
 
   /// Not connected (dialing, or waiting out the backoff) with no diagnosis.
-  down,
+  down('down'),
 
   /// Another machine holds this device id ([ConnectorDaemonHealth.conflict]
   /// says which and what to do); the daemon stays up, paced on
   /// [identityConflictBackoff] — it is running, just not on the network.
-  conflict;
+  conflict('conflict');
 
-  /// The wire label (`up` / `down` / `conflict`).
-  String get wireLabel => name;
+  /// Creates the link state with its persisted wire label.
+  const ConnectorDaemonLink(this.value);
+
+  /// The wire label (`up` / `down` / `conflict`) — a declared field, never
+  /// the identifier's `.name` (a rename must not change what is persisted).
+  final String value;
+
+  /// The wire label (compat alias of [value]).
+  String get wireLabel => value;
 
   /// Parses a wire label; null for anything else, including the absent
   /// field of a daemon that predates it.
@@ -135,6 +142,9 @@ enum ConnectorDaemonLink {
     'conflict' => conflict,
     _ => null,
   };
+
+  @override
+  String toString() => 'ConnectorDaemonLink.$value';
 }
 
 /// The `/healthz` payload of a running Machine Connector daemon — what
