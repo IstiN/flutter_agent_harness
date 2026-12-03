@@ -177,6 +177,7 @@ Future<int> _stopConnectorDaemon() async {
 Future<ConnectorDaemonState?> ensureConnectorDaemonRunning({
   required String homeDirectory,
   required String deviceId,
+  String? Function()? resolveExe,
 }) async {
   final stateFile = connectorDaemonStateFile(homeDirectory);
   final existing = await readConnectorDaemonState(stateFile);
@@ -184,8 +185,10 @@ Future<ConnectorDaemonState?> ensureConnectorDaemonRunning({
       await probeConnectorDaemon(existing, expectedDeviceId: deviceId)) {
     return existing;
   }
-  final exe = wakeExecutable();
-  if (exe == null || exe.isEmpty) return null;
+  // `dart run` has no spawnable binary of its own: fall back to `fa` on
+  // PATH (Process.start resolves it), as the mailbox wake does.
+  final exe = (resolveExe ?? wakeExecutable)() ?? 'fa';
+  if (exe.isEmpty) return null;
   try {
     await Process.start(exe, const [
       'connector',
