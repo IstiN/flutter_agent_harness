@@ -484,7 +484,190 @@ void main() {
         reason: 'the serving entry’s pin publishes, not the skipped head’s',
       );
     });
+
+    test('E3c — same-id entries WITHOUT an explicit baseUrl: a failover '
+        'publishes the NEW entry’s pin (review repro, gh-2598 r2)', () async {
+      // The default-endpoint shape the review flagged: entry.baseUrl is
+      // null, so the chain-built model rides the catalog default and
+      // `entryForModel`'s raw identity match NEVER succeeds — the lookup
+      // falls to `entryForModelId`, whose sticky cursor is STILL on the
+      // old entry while the failover notice fires (the notice runs
+      // inside `_failover`, before the cursor advances). Entry 1's pin
+      // must not republish over entry 2's row.
+      final served = <String, int>{};
+      final runtime = _runtime(
+        [
+          ProviderQueueEntry(
+            providerType: 'zai',
+            model: 'same-model',
+            apiKeyEnv: 'K_A',
+            // NO baseUrl — the zai catalog default endpoint.
+            contextWindow: 700000,
+          ),
+          ProviderQueueEntry(
+            providerType: 'zai',
+            model: 'same-model',
+            apiKeyEnv: 'K_B',
+            contextWindow: 800000,
+          ),
+        ],
+        secrets: const {'K_A': 'a', 'K_B': 'b'},
+        streamFactory: _failoverFactory(dyingKey: 'a', served: served),
+      );
+      final cli = _queueCli(io, runtime, env: env);
+      final identity = cli.agent.state.model;
+      expect(
+        identity.baseUrl,
+        'https://api.z.ai/api/coding/paas/v4',
+        reason: 'the chain-built model rides the catalog default',
+      );
+      expect(identity.contextWindow, 700000);
+      expect(cli.contextWindowRegistry.windowFor(identity), 700000);
+
+      final run = cli.run();
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      await waitForIt(
+        () async => (await repo.list(cwd: '/work')).isNotEmpty,
+        reason: 'session persisted',
+      );
+      io.sendLine('start');
+      await waitForIt(() => !cli.isBusy, reason: 'run completed');
+      io.sendLine('/exit');
+      await run;
+
+      // AC5/E3 for the default-endpoint shape: the registry row and the
+      // pin line move to entry 2's pin, and entry 1's line printed only
+      // ONCE (at wiring — the failover notice republished 800000).
+      expect(cli.agent.state.model.contextWindow, 800000);
+      expect(
+        cli.contextWindowRegistry.windowFor(cli.agent.state.model),
+        800000,
+        reason: 'entry 1’s cursor-lagged pin must not win the row',
+      );
+      final out = io.out.toString();
+      expect(out, contains('model context window: 800000 (queue entry pin)'));
+      expect(
+        'model context window: 700000 (queue entry pin)'.allMatches(out).length,
+        1,
+        reason: 'the old pin line prints at wiring, never on the failover',
+      );
+    });
+
+    test('E3d — same id, one endpoint spelled two ways (trailing slash '
+        'vs catalog default): the serving entry’s pin wins', () async {
+      // Entry 1 names the zai default endpoint WITH a trailing slash;
+      // entry 2 rides the default itself. `ModelWindowKey.of` folds the
+      // slash (they are the same endpoint — one registry row), so the
+      // pin lookup must resolve to the SERVING entry, not to whichever
+      // entry's string happens to compare equal first.
+      final served = <String, int>{};
+      final runtime = _runtime(
+        [
+          ProviderQueueEntry(
+            providerType: 'zai',
+            model: 'same-model',
+            apiKeyEnv: 'K_A',
+            baseUrl: 'https://api.z.ai/api/coding/paas/v4/',
+            contextWindow: 700000,
+          ),
+          ProviderQueueEntry(
+            providerType: 'zai',
+            model: 'same-model',
+            apiKeyEnv: 'K_B',
+            // NO baseUrl — the same endpoint without the slash.
+            contextWindow: 800000,
+          ),
+        ],
+        secrets: const {'K_A': 'a', 'K_B': 'b'},
+        streamFactory: _failoverFactory(dyingKey: 'a', served: served),
+      );
+      final cli = _queueCli(io, runtime, env: env);
+      expect(
+        cli.contextWindowRegistry.windowFor(cli.agent.state.model),
+        700000,
+      );
+
+      final run = cli.run();
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      await waitForIt(
+        () async => (await repo.list(cwd: '/work')).isNotEmpty,
+        reason: 'session persisted',
+      );
+      io.sendLine('start');
+      await waitForIt(() => !cli.isBusy, reason: 'run completed');
+      io.sendLine('/exit');
+      await run;
+
+      expect(cli.agent.state.model.contextWindow, 800000);
+      expect(
+        cli.contextWindowRegistry.windowFor(cli.agent.state.model),
+        800000,
+        reason: 'the shared endpoint row carries the serving entry’s pin',
+      );
+    });
   });
+
+  group('AC1 — the pin line marks wiring and failovers, not every notice', () {
+    test('a same-entry transport retry does NOT reprint the pin line '
+        '(the registry republish stays silent)', () async {
+      // retriesPerEntry: 1 + an instant sleeper: the 502 produces ONE
+      // transportRetry notice, then the same entry serves. The line is
+      // the wiring/failover marker (AC1) — a retry notice carries no
+      // new pin and must not echo it.
+      final served = <String, int>{};
+      final runtime = ProviderQueueRuntime.build(
+        ProviderQueueResolution(
+          scope: ProviderQueueScope.env,
+          entries: [_entry('glm-5.3-flash', contextWindow: 700000)],
+          notices: const [],
+        ),
+        secrets: const {_keyEnv: 'zai-key'},
+        policy: const ModelRolesRetryPolicy(retriesPerEntry: 1),
+        sleeper: (delay, token) async => true,
+        streamFactory: _failoverFactory(dyingKey: 'zai-key', served: served),
+      );
+      final cli = _queueCli(io, runtime, env: env);
+      expect(
+        'model context window: 700000 (queue entry pin)'
+            .allMatches(io.out.toString())
+            .length,
+        1,
+        reason: 'the wiring line printed exactly once',
+      );
+
+      final run = cli.run();
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      await waitForIt(
+        () async => (await repo.list(cwd: '/work')).isNotEmpty,
+        reason: 'session persisted',
+      );
+      io.sendLine('start');
+      await waitForIt(() => !cli.isBusy, reason: 'run completed');
+      io.sendLine('/exit');
+      await run;
+
+      // The retry notice fired (the same entry served after the 502) but
+      // the pin line was NOT echoed; the registry row keeps the pin.
+      expect(
+        served['zai-key'],
+        greaterThanOrEqualTo(2),
+        reason: 'the dying key served again after the in-place retry',
+      );
+      expect(
+        'model context window: 700000 (queue entry pin)'
+            .allMatches(io.out.toString())
+            .length,
+        1,
+        reason: 'a retry notice is not a pin switch — no echo',
+      );
+      expect(
+        cli.contextWindowRegistry.windowFor(cli.agent.state.model),
+        700000,
+      );
+    });
+  });
+
+  group('AC7 — /model-edit wins over the pin, loudly', () {});
 
   group('AC7 — /model-edit wins over the pin, loudly', () {
     test('manual contextWindow overrides the queue pin; the reload '

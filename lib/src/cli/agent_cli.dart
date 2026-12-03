@@ -958,8 +958,14 @@ class AgentCli {
       queueRuntime.addNoticeListener((notice) {
         agent.state.model = queueRuntime.streamFunction.currentModel;
         // The NEW entry's pin rides the same way (gh-2584 AC5): a
-        // failover onto a pinned entry keeps children on the pin.
-        publishQueueWindowPin(queueRuntime);
+        // failover onto a pinned entry keeps children on the pin. The
+        // republish is unconditional, but the LINE is a switch marker
+        // (gh-2598 review r2) — it names the window only on a genuine
+        // failover, never on retry/rotation notices.
+        publishQueueWindowPin(
+          queueRuntime,
+          announce: notice.kind == FallbackNoticeKind.modelFallback,
+        );
       });
       this.streamFunction = agent.streamFunction;
       rolesDriven = true;

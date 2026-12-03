@@ -563,24 +563,65 @@ final class ProviderQueueRuntime {
 
   /// The queue entry serving [model] right now, or `null` when none does
   /// (an off-queue `/model` switch). The serving entry whose model id AND
-  /// base URL match the live model wins (gh-2598 AC5): the chain builds
-  /// each entry's model with the entry's own [ProviderQueueEntry.baseUrl],
-  /// so same-id entries are disambiguated by the endpoint the model
-  /// actually rides — the sticky cursor can lag its mirror during a
-  /// failover notice, and a cursor-first lookup would lend the OLD
+  /// endpoint match the live model wins (gh-2598 AC5): the chain builds
+  /// each entry's model with the entry's own endpoint
+  /// ([ProviderQueueEntry.baseUrl] or the provider catalog default), so
+  /// same-id entries are disambiguated by the endpoint the model
+  /// actually rides. Endpoints compare through
+  /// [ProviderQueueRuntime._normalizeBaseUrl] — the same
+  /// trailing-slash folding [ModelWindowKey.of] applies to the registry
+  /// keys, so one endpoint spelled two ways stays one identity (gh-2598
+  /// review r2). An entry WITHOUT an explicit `baseUrl` resolves its
+  /// side of the match against the catalog default — the chain-built
+  /// model rides that endpoint, and a raw `entry.baseUrl == null`
+  /// compare never matched it (the review's default-endpoint repro).
+  ///
+  /// The sticky cursor's entry is checked FIRST — the cursor is the
+  /// truthful "who serves now" signal (`_failover` records `next` before
+  /// the notice fires), and when two entries share one endpoint identity
+  /// (same id, one endpoint spelled two ways) the URL match alone cannot
+  /// say which pin is live; the cursor can. Before that fix the cursor
+  /// could lag its mirror during a failover notice and lend the OLD
   /// entry's pin to the NEW entry's model (the gh-2584 AC5 publish read
-  /// entry 1's 700k pin onto entry 2's 800k identity). No exact match
-  /// falls back to [entryForModelId] (hosts/tests with rewritten base
-  /// URLs keep the cursor semantics).
+  /// entry 1's 700k pin onto entry 2's 800k identity). No cursor or
+  /// exact match falls back to the normalized scan, then to
+  /// [entryForModelId] (hosts/tests with rewritten base URLs keep the
+  /// cursor semantics).
   ProviderQueueEntry? entryForModel(Model model) {
     final id = model.id.trim();
-    final url = model.baseUrl.trim();
+    final url = _normalizeBaseUrl(model.baseUrl);
+    final index = state.currentIndex;
+    if (index >= 0 && index < servingEntries.length) {
+      final cursor = servingEntries[index];
+      if (cursor.model.trim() == id && _endpointOf(cursor) == url) {
+        return cursor;
+      }
+    }
     for (final entry in servingEntries) {
-      if (entry.model.trim() == id && entry.baseUrl?.trim() == url) {
+      if (entry.model.trim() == id && _endpointOf(entry) == url) {
         return entry;
       }
     }
     return entryForModelId(model.id);
+  }
+
+  /// The endpoint [entry]'s chain-built model rides: the entry's own
+  /// [ProviderQueueEntry.baseUrl], else the provider catalog default —
+  /// `buildCatalogModel` resolves a null endpoint to the spec default.
+  String? _endpointOf(ProviderQueueEntry entry) => _normalizeBaseUrl(
+    entry.baseUrl ?? catalogProvider(entry.providerType)?.defaultBaseUrl,
+  );
+
+  /// Registry-key URL discipline ([ModelWindowKey._normalizeBaseUrl]):
+  /// trailing slashes fold away — saved entries and pinned chains
+  /// disagree on the trailing slash routinely; they are the same
+  /// endpoint.
+  static String? _normalizeBaseUrl(String? url) {
+    var normalized = (url ?? '').trim();
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized.isEmpty ? null : normalized;
   }
 }
 

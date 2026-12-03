@@ -931,8 +931,18 @@ extension AgentCliModelPickers on AgentCli {
   /// its mirror during a failover notice, and a cursor-first lookup lent
   /// the old entry's pin to the new entry's model when two entries share
   /// one model id (E3).
+  ///
+  /// gh-2598 review r2: [announce] gates only the LINE. The registry
+  /// publish is unconditional (a retry notice republishes the same
+  /// value — harmless), but the line prints at the wiring and on
+  /// `modelFallback` notices only: a fresh occurrence must stay a
+  /// switch marker, so retry/transportRetry/keyRotation notices do not
+  /// echo it.
   @internal
-  void publishQueueWindowPin(ProviderQueueRuntime runtime) {
+  void publishQueueWindowPin(
+    ProviderQueueRuntime runtime, {
+    bool announce = true,
+  }) {
     final model = agent.state.model;
     final window = runtime.entryForModel(model)?.contextWindow;
     if (window == null) return;
@@ -941,7 +951,9 @@ extension AgentCliModelPickers on AgentCli {
       window: window,
       source: ContextWindowSource.userPin,
     );
-    io.writeln(style.dim('model context window: $window (queue entry pin)'));
+    if (announce) {
+      io.writeln(style.dim('model context window: $window (queue entry pin)'));
+    }
   }
 
   /// The endpoint report's verdict on a queue-pinned context window
