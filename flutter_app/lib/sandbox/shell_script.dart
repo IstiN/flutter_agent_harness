@@ -42,6 +42,8 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa/sandbox/glob_expand.dart';
 import 'package:fa/sandbox/shell_parser.dart';
 
+typedef StringExecutionErrorPair = (String?, ExecutionError?);
+
 /// Maximum nesting depth for command substitution (`$(echo $(echo ...))`).
 const maxSubstitutionDepth = 8;
 
@@ -649,7 +651,7 @@ void _appendExpandedWord(
 /// Expands a redirect word (target or here-doc body) when [expandable]:
 /// `(text, null)` on success, `(null, error)` on failure, and the input
 /// text unchanged when the redirect is not expandable.
-Future<(String?, ExecutionError?)> _expandRedirectWord(
+Future<StringExecutionErrorPair> _expandRedirectWord(
   String text,
   bool expandable,
   Map<String, String> env,

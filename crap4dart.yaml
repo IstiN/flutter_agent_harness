@@ -76,7 +76,7 @@ coverage:
 
 # ─── Gates (issue #447) ────────────────────────────────────────────────────
 # 0.9.5 default-enables ALL built-in gates; the enforced set here is
-# broken_goldens + FOUR 0.32.0 structural gates (2026-12-02 campaign:
+# broken_goldens + FIVE 0.32.0 structural gates (2026-12-02 campaign:
 # error severity after the findings were fixed to zero), the mass gates
 # are pinned at warning, and everything else is disabled explicitly so a
 # bare `check --staged` (pre-commit, core-only #433 split) means exactly
@@ -305,7 +305,7 @@ gates:
       - 'CHANGELOG_ARCHIVE.md'
       - 'changelog/**'
   # ── crap4dart 0.32.0 gates (2026-12-02 small-gates campaign) ────────────
-  # The six structural gates are ENFORCED at error: every product-code
+  # The seven structural gates are ENFORCED at error: every product-code
   # finding was fixed to zero. string_hazards opts into `// crap:ignore`
   # for the four verified-intentional literal-pattern sites (PowerShell
   # literal-$ script, literal replaceAll patterns) — every ignore carries
@@ -342,10 +342,17 @@ gates:
     enabled: true
     severity: error
     ignorable: true # enables `// crap:ignore` + one-line reason for intentional literal-$ / literal-pattern sites
+  # ENFORCED at error (gh-2586): every inline record type in a product
+  # signature was extracted into a named typedef — one per shape, shared
+  # across signatures, positional shapes kept positional, named-field
+  # shapes kept verbatim (compile-time aliases, zero behavior change).
+  # 514 root sites fixed to zero, no .
+  inline_record_types:
+    enabled: true
+    severity: error
   # Mass gates, deliberately not ratcheted (owner decision 2026-12-02;
   # scattered_constants explicitly out of scope). Pinned at warning — a
   # future default-on severity flip cannot red the pipeline silently.
   scattered_constants: {enabled: true, severity: warning}
   record_named_fields: {enabled: true, severity: warning}
-  inline_record_types: {enabled: true, severity: warning}
   non_null_assertion: {enabled: true, severity: warning}

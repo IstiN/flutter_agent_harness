@@ -3,6 +3,7 @@
 /// importing `agent_cli.dart`, so the extension reaches the class's
 /// public/@internal surface with no other change.
 library;
+
 import 'dart:async';
 
 import 'package:meta/meta.dart';
@@ -30,13 +31,18 @@ import 'tui_repl.dart';
 
 import 'agent_cli.dart';
 
+typedef ProjectRootsUserRoots = ({
+  List<AgentRoot> projectRoots,
+  List<AgentRoot> userRoots,
+});
+
 /// Implementation members of [AgentCli] for agent-type discovery and listing.
 extension AgentCliAgentExt on AgentCli {
   /// Fire-and-forget discovery: scans project + user roots for agent .md
   /// files. [allowedSources] restricts which root sources are scanned
   /// (the third-party consent gate; `null` = all).
   Future<void> discoverAgentsFromRoots(
-    ({List<AgentRoot> projectRoots, List<AgentRoot> userRoots}) roots, {
+    ProjectRootsUserRoots roots, {
     Set<SkillSource>? allowedSources,
   }) async {
     final result = await discoverTaskAgents(

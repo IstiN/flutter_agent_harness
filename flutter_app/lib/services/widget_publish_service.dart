@@ -24,6 +24,10 @@ import 'package:fa_widgets_tool/src/manifest.dart';
 import 'package:fa_widgets_tool/src/validator.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef StringStringStringTriple = (String, String, String);
+typedef StringStringPair = (String, String);
+typedef StringListStringTriple = (String, List<String>, String?);
+
 /// One static pre-flight failure, with an actionable fix hint.
 final class WidgetPreflightIssue {
   const WidgetPreflightIssue(this.code, this.message);
@@ -594,7 +598,7 @@ class WidgetPublishService {
   /// validate the repo (E3 provenance guard), snapshot-commit the
   /// widget sources, and record `stepRepoPushed` BEFORE the PR work so
   /// an app kill resumes there instead of duplicating the push.
-  Future<(String, String, String)> _ensureWidgetRepo({
+  Future<StringStringStringTriple> _ensureWidgetRepo({
     required JsAppInfo app,
     required String login,
     required GithubApiClient client,
@@ -628,7 +632,7 @@ class WidgetPublishService {
   /// failed first attempt that never reached the repo step) is not a
   /// recorded repo — recompute, so a retry after a failure is never
   /// `GET /repos//`.
-  (String, String) _publishRepoTarget(
+  StringStringPair _publishRepoTarget(
     JsAppInfo app,
     String login,
     String? repoName,
@@ -933,7 +937,7 @@ class WidgetPublishService {
   /// Returns `(effectiveState, validatorErrors, runUrl)`. A failed check
   /// read (offline / rate limit) keeps the plain open state — never invent
   /// a verdict the API did not confirm.
-  Future<(String, List<String>, String?)> _ciVerdict(
+  Future<StringListStringTriple> _ciVerdict(
     GithubApiClient client,
     GithubPull pull,
     WidgetPublication publication,

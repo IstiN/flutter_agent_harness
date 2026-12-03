@@ -21,6 +21,8 @@ import 'headless_config.dart';
 import 'prompt_templates.dart';
 import '../tools/shell_jobs.dart';
 
+typedef StoreSessionId = ({SessionPresenceStore store, String sessionId});
+
 extension AgentCliLifecycle on AgentCli {
   /// Live-session presence: this process now owns the session — the Fa
   /// app (sharing the sessions root) marks it live and can attach. The
@@ -28,8 +30,7 @@ extension AgentCliLifecycle on AgentCli {
   /// [teardownAfterRepl] (crash coverage is the staleness window).
   /// Internal: shared across the agent_cli facade files.
   @internal
-  Future<({SessionPresenceStore store, String sessionId})?>
-  registerLivePresence() async {
+  Future<StoreSessionId?> registerLivePresence() async {
     final store = config.presenceStore;
     final sessionId = session?.cachedId;
     if (store != null && sessionId != null && viewer == null) {

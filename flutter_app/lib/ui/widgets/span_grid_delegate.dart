@@ -4,6 +4,9 @@
 
 import 'package:flutter/rendering.dart';
 
+typedef IntIntPair = (int, int);
+typedef StringDoublePair = (String, double);
+
 /// A tile span in grid cells (width × height).
 typedef TileSpan = ({int w, int h});
 
@@ -89,7 +92,7 @@ List<TilePlacement> packTileSpans({
 /// Places ONE span at the first free WxH block at or after the cursor
 /// (scanning the current row left-to-right, then wrapping), marks it
 /// occupied, records the placement, and returns the advanced cursor.
-(int, int) _packSpan(
+IntIntPair _packSpan(
   List<List<bool>> rows,
   List<TilePlacement> placements, {
   required int crossAxisCount,
@@ -220,7 +223,7 @@ double packedTilesHeight(List<TileRect> rects) {
 /// pointer (or after the row's last); below → after the last. Rows are
 /// grouped by y because first-fit packing backfills holes (y is NOT
 /// monotonic in index).
-(String, double) launcherGridHoverTarget({
+StringDoublePair launcherGridHoverTarget({
   required Offset pointer,
   required List<String> keys,
   required List<TileRect> rects,
@@ -237,7 +240,7 @@ double packedTilesHeight(List<TileRect> rects) {
 /// First tile of [top]'s row whose center is right of the pointer
 /// inserts before it (fx 0); past them all inserts after the row's last
 /// (fx 1).
-(String, double) _scanHoverRow(
+StringDoublePair _scanHoverRow(
   Offset pointer,
   List<String> keys,
   List<TileRect> rects,

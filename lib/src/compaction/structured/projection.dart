@@ -27,6 +27,10 @@ import '../../types.dart';
 import '../../session/chat_transcript.dart';
 import '../../session/session_record.dart';
 
+typedef HiddenLedgerTriple = (SessionRecord?, Message, ChatRowPresentation?);
+typedef MessageChatRowPresentationPair = (Message, ChatRowPresentation?);
+typedef MessageChatRowPresentationPair2 = (Message, ChatRowPresentation);
+
 /// The typed emission channel of the structured projection: every wire
 /// message reports the record it projects FROM plus the chat presentation
 /// it renders as (gh-2554) — `null` presentation = an ordinary row.
@@ -376,7 +380,7 @@ List<Message> renderStructuredMessages({
 /// the second away). Checkpoint markers and tool_result pair markers are
 /// out of the budget (they are content, not ledger).
 void _applyHiddenLedgerBudget(
-  List<(SessionRecord?, Message, ChatRowPresentation?)> emissions, {
+  List<HiddenLedgerTriple> emissions, {
   required StructuredViewState state,
   required Map<String, SessionRecord> byId,
   required RecordSeqIndex seqs,
@@ -701,7 +705,7 @@ bool _consolidatedAt(
 /// must never silently vanish on a structured branch — hidden customs
 /// render as notice markers, visible ones project through the classic
 /// per-record projection.
-List<(Message, ChatRowPresentation?)> _customAt(
+List<MessageChatRowPresentationPair> _customAt(
   CustomMessageRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -730,7 +734,7 @@ List<(Message, ChatRowPresentation?)> _customAt(
 
 /// A [MessageRecord] to its wire message: hidden and orphaned records
 /// become markers, everything else passes through untouched.
-(Message, ChatRowPresentation?) _messageAt(
+MessageChatRowPresentationPair _messageAt(
   MessageRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -760,7 +764,7 @@ List<(Message, ChatRowPresentation?)> _customAt(
 
 /// A classic compaction or branch-summary record: hidden → marker,
 /// visible → the classic projection plus its card presentation.
-List<(Message, ChatRowPresentation?)> _legacyAt(
+List<MessageChatRowPresentationPair> _legacyAt(
   SessionRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -806,7 +810,7 @@ ChatRowPresentation? _legacyPresentation(SessionRecord record) =>
       _ => null,
     };
 
-(Message, ChatRowPresentation) _checkpointMessage(
+MessageChatRowPresentationPair2 _checkpointMessage(
   CompactCheckpointRecord record, {
   required StructuredViewState state,
   required Map<String, SessionRecord> byId,

@@ -8,6 +8,8 @@
 /// shells speak one grep dialect.
 library;
 
+typedef BoolIntPair = (bool, int);
+
 /// The match options compiled from the grep flag set.
 final class GrepQuery {
   const GrepQuery({
@@ -158,7 +160,7 @@ void _reportFilesOnly(GrepQuery q, String? label, GrepAccumulator acc) {
 /// The `-o` arm: each non-empty match on its own line. Returns whether the
 /// block must stop (the `-m` cap reached, or `-q` satisfied) and how many
 /// matches were emitted.
-(bool, int) _emitOnlyMatches(
+BoolIntPair _emitOnlyMatches(
   String line,
   int lineIndex,
   GrepQuery q,

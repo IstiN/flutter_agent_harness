@@ -29,6 +29,11 @@ import 'tui_text_width.dart' show tuiRuneCellWidth, tuiTextWidth;
 import 'tui_theme.dart';
 import 'pi_mode.dart' show isTruthyEnvValue;
 
+typedef StringIntIntStringIntQuint = (String, int, int, String, int);
+typedef BoolStringListPair = (bool, List<String>);
+typedef IntIntPair = (int, int);
+typedef BoolNullableStringListPair = (bool, List<String>?);
+
 /// Lightweight inline renderer for streaming reasoning: bold (`**x**`),
 /// italic (`*x*`), inline code (`` `x` ``). Skips block constructs
 /// (fences, headings, lists) — those belong to [AnsiMarkdown] for full
@@ -60,7 +65,7 @@ String renderInlineMarkdown(String text) {
 /// carries `(opening, bodyStart, bodyEnd, closing, nextStart)` so the
 /// caller emits the body and resumes past the closing marker without
 /// per-marker branches.
-(String, int, int, String, int)? _matchInlineSpan(String text, int start) {
+StringIntIntStringIntQuint? _matchInlineSpan(String text, int start) {
   final ch = text[start];
   if (ch == '`') return _matchInlineCode(text, start);
   if (ch != '*') return null;
@@ -72,7 +77,7 @@ String renderInlineMarkdown(String text) {
 
 /// Inline code: `` `x` ``. Returns null when the closing backtick is
 /// missing or the span is empty (a lone `` ` `` leaks as plain text).
-(String, int, int, String, int)? _matchInlineCode(String text, int start) {
+StringIntIntStringIntQuint? _matchInlineCode(String text, int start) {
   final end = text.indexOf('`', start + 1);
   if (end <= start + 1) return null;
   return ('\x1b[2m\x1b[37m', start + 1, end, AnsiMarkdown._reset, end + 1);
@@ -81,7 +86,7 @@ String renderInlineMarkdown(String text) {
 /// Bold: `**x**`. Requires a `**` ahead of any closing pair. Empty
 /// matches (start == end) leak as plain `**` so reasoning still parses
 /// the stray markers.
-(String, int, int, String, int)? _matchDoubleStar(String text, int start) {
+StringIntIntStringIntQuint? _matchDoubleStar(String text, int start) {
   final end = text.indexOf('**', start + 2);
   if (end <= start + 2) return null;
   return ('\x1b[1m', start + 2, end, '\x1b[22m', end + 2);
@@ -90,7 +95,7 @@ String renderInlineMarkdown(String text) {
 /// Italic: `*x*`. Single-star span; the bold pair is tried first when
 /// the input starts with `**`, so this only runs on genuine single
 /// markers.
-(String, int, int, String, int)? _matchSingleStar(String text, int start) {
+StringIntIntStringIntQuint? _matchSingleStar(String text, int start) {
   final end = text.indexOf('*', start + 1);
   if (end <= start + 1) return null;
   return ('\x1b[3m', start + 1, end, '\x1b[23m', end + 1);
@@ -182,7 +187,7 @@ final class AnsiMarkdown {
   }
 
   /// Current cross-line state snapshot (see [restoreState]).
-  (bool, List<String>) snapshotState() => (_inFence, List.of(_tableBuffer));
+  BoolStringListPair snapshotState() => (_inFence, List.of(_tableBuffer));
 
   /// Lines longer than this render verbatim (no inline span substitution).
   /// See [_formatInline] for the quadratic-input rationale.
@@ -974,7 +979,7 @@ int _emitEscToken(
   return 1;
 }
 
-(int, int) _decodeRuneAt(String line, int i, int u) {
+IntIntPair _decodeRuneAt(String line, int i, int u) {
   if (_isSurrogatePairAt(line, i, u)) {
     final rune =
         0x10000 + ((u - 0xd800) << 10) + (line.codeUnitAt(i + 1) - 0xdc00);
@@ -1408,7 +1413,7 @@ final class TranscriptMarkdown {
   /// Returns `(false, _)` when the rollback must be REFUSED (the caller
   /// falls back to the full rebuild) and `(true, seed)` otherwise — seed
   /// is null when the boundary line is table-free.
-  (bool, List<String>?) _rollbackTableSeed(List<String> src) {
+  BoolNullableStringListPair _rollbackTableSeed(List<String> src) {
     if (!_boundaryClosedPendingTable) return (true, null);
     if (src.length != _through) return (false, null);
     final from = _boundaryPendingFrom;

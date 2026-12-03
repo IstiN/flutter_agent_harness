@@ -30,6 +30,8 @@ import 'key_rotation.dart';
 import 'provider_catalog.dart';
 import 'providers_queue.dart';
 
+typedef RefreshedCredential = (String, String);
+
 /// Cooldown applied to a quota death when the provider sent no
 /// `Retry-After` (issue #418 open question 1 — proposed 60s; flip to 30s
 /// here for snappier rotation).
@@ -307,7 +309,7 @@ List<ChainEntry> buildProviderQueueChain(
 /// mean "no refresh bootstrap"). A `refreshTokenEnv` on a NON-chatgpt
 /// kind is a hard error: the mint path is chatgpt-codex-only (issue
 /// #1704).
-(String, String) _chatGptRefreshCredential(
+RefreshedCredential _chatGptRefreshCredential(
   ProviderQueueEntry entry,
   Map<String, String> secrets,
 ) {

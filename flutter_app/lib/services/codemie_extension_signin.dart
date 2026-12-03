@@ -18,6 +18,9 @@ library;
 
 import 'dart:convert';
 
+typedef StatusBody = ({int status, String body});
+typedef ListBoolPair = (List<String>?, bool);
+
 /// Parses a CodeMie `llm_models` response body into model ids (first
 /// non-empty of `id`/`base_name`/`deployment_name` per descriptor).
 ///
@@ -48,7 +51,7 @@ String? _firstId(Map<Object?, Object?> model) {
 }
 
 /// One probe result from the extension fetch.
-typedef CodeMieProbe = Future<({int status, String body})> Function();
+typedef CodeMieProbe = Future<StatusBody> Function();
 
 /// Polls [probe] until the CodeMie API answers with the models list —
 /// the moment the user's login (opened via [openLoginPage] on the first
@@ -92,7 +95,7 @@ Future<List<String>?> pollCodeMieSignIn({
 /// holds a live session (a 2xx whose body parses as the models list),
 /// else whether this probe is the FIRST logged-out signal. A throwing
 /// probe is transient (SW waking up, offline blip) — it keeps polling.
-Future<(List<String>?, bool)> _probeCodeMieSignIn(
+Future<ListBoolPair> _probeCodeMieSignIn(
   CodeMieProbe probe, {
   required bool loginAsked,
 }) async {

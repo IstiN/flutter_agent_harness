@@ -9,6 +9,18 @@ import 'package:http/http.dart' as http;
 import '../services/app_log.dart';
 import 'models.dart';
 
+typedef AddressDmPub = ({String address, String dmPub});
+typedef NetworkJoinCredentials = ({
+  Network network,
+  JoinCredentials? joinCredentials,
+});
+typedef PublicNetworksPage = ({
+  List<PublicNetworkInfo> items,
+  String? nextCursor,
+});
+typedef WakeupLogPage = ({List<WakeupDispatch> items, String? nextCursor});
+typedef AuthUrlStateExpiresIn = ({Uri authUrl, String state, int expiresIn});
+
 /// Error raised by [FaNetworkClient] for any non-success response.
 ///
 /// [code] is the server error code (`unauthorized`, `invalid_credentials`,
@@ -165,7 +177,7 @@ Map<String, String> _agentDmPubs(Object? value, String deviceId) {
   return Map.unmodifiable(keys);
 }
 
-({String address, String dmPub})? _agentDmPub(Object? value, String deviceId) {
+AddressDmPub? _agentDmPub(Object? value, String deviceId) {
   if (value is! Map || value['exposed'] == false) return null;
   final dmPub = value['dmPub'];
   if (dmPub is! String || dmPub.isEmpty) return null;
@@ -333,7 +345,7 @@ class FaNetworkClient {
 
   /// `POST /api/networks` — creates a network; the caller becomes owner.
   /// Returns the network plus the one-time join credentials (when present).
-  Future<({Network network, JoinCredentials? joinCredentials})> createNetwork({
+  Future<NetworkJoinCredentials> createNetwork({
     required String name,
     required String password,
   }) async {
@@ -417,8 +429,10 @@ class FaNetworkClient {
   /// null on the last page. Returns null on any [FaNetworkException]
   /// (404/429/...) so the UI silently hides the section — it never
   /// throws into the widget tree.
-  Future<({List<PublicNetworkInfo> items, String? nextCursor})?>
-  listPublicNetworks({int? limit, String? cursor}) async {
+  Future<PublicNetworksPage?> listPublicNetworks({
+    int? limit,
+    String? cursor,
+  }) async {
     try {
       final res = await _request(
         'GET',
@@ -989,7 +1003,7 @@ class FaNetworkClient {
   ).then((_) {});
 
   /// `GET /api/networks/{id}/wakeups/log?cursor` (owner/admin).
-  Future<({List<WakeupDispatch> items, String? nextCursor})> listWakeupLog(
+  Future<WakeupLogPage> listWakeupLog(
     String networkId, {
     String? cursor,
   }) async {
@@ -1064,7 +1078,7 @@ class FaNetworkClient {
   /// which redirects back to [redirectUri] with `?code&state`
   /// (desktop loopback per RFC 8252: `http://127.0.0.1:<port>/callback`
   /// is always allowlisted). Anonymous.
-  Future<({Uri authUrl, String state, int expiresIn})> oauthInitiate({
+  Future<AuthUrlStateExpiresIn> oauthInitiate({
     required String provider,
     required Uri redirectUri,
     String clientType = 'desktop',

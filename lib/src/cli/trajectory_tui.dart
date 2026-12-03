@@ -25,6 +25,12 @@ import '../trajectory/trajectory_record.dart';
 import '../trajectory/trajectory_snapshot.dart';
 import '../trajectory/trajectory_snapshot_builder.dart';
 
+typedef TextDurationMillisTokens = ({
+  String text,
+  int? durationMillis,
+  int? tokens,
+});
+
 /// How often the live tail re-reads the session for appended records.
 const trajectoryPollInterval = Duration(milliseconds: 500);
 
@@ -247,9 +253,7 @@ String trajectoryKindLabel(TrajectoryCellKind kind) => switch (kind) {
 };
 
 /// The per-row display facts: text, own duration, token total.
-({String text, int? durationMillis, int? tokens}) _rowFacts(
-  TrajectoryRecord record,
-) {
+TextDurationMillisTokens _rowFacts(TrajectoryRecord record) {
   return switch (record) {
     final TrajectoryAssistantRecord r => (
       text: r.outputDetail ?? r.displayText,

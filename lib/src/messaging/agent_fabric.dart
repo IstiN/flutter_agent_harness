@@ -13,6 +13,13 @@ import 'fallback_messaging_repository.dart';
 import 'file_messaging_repository.dart';
 import 'messaging_repository.dart';
 
+typedef FabricFileFabricFileLayerMessagesRoot = ({
+  MessagingRepository fabric,
+  SwappableMessagingRepository fileFabric,
+  FileMessagingRepository fileLayer,
+  String messagesRoot,
+});
+
 /// Builds the agent fabric under [sessionRoot], scoped to the launch cwd
 /// of [env] (sessions are grouped by cwd; the fabric is initialized once;
 /// each mailbox is namespaced by session id).
@@ -24,13 +31,7 @@ import 'messaging_repository.dart';
 /// drain only, so subagent drains never touch the hub. The raw file layer
 /// rides the record too (`fileLayer`) for hosts whose hub membership
 /// controller swaps over it (issue #402).
-({
-  MessagingRepository fabric,
-  SwappableMessagingRepository fileFabric,
-  FileMessagingRepository fileLayer,
-  String messagesRoot,
-})
-buildAgentFabric({
+FabricFileFabricFileLayerMessagesRoot buildAgentFabric({
   required ExecutionEnv env,
   required String sessionRoot,
   required String? homeDir,

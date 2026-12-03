@@ -13,6 +13,9 @@ import '../model_roles/provider_catalog.dart';
 import 'custom_providers.dart';
 import 'agent_cli.dart' show CliIO;
 
+typedef AbortedToken = ({bool aborted, String? token});
+typedef AbortedModelId = ({bool aborted, String modelId});
+
 /// One multiple-choice option: stable key + display label + dim description.
 typedef FlowOption = (String key, String label, String description);
 
@@ -271,7 +274,7 @@ Future<String?> _askProviderName(
 /// new key. Roles mode still asks — the note explains that an empty answer
 /// falls back to environment resolution; a saved custom endpoint's key
 /// lives in the secure store either way.
-Future<({bool aborted, String? token})> _askApiToken(
+Future<AbortedToken> _askApiToken(
   CliIO io,
   CustomProviderFlowConfig config,
   ProviderSpec spec,
@@ -319,7 +322,7 @@ Future<({bool aborted, String? token})> _askApiToken(
 
 /// Step 5 — model: the endpoint's list when it has one (plus a
 /// manual-entry option), manual entry otherwise; empty keeps the default.
-Future<({bool aborted, String modelId})> _askModelId(
+Future<AbortedModelId> _askModelId(
   CliIO io,
   CustomProviderFlowConfig config,
   ProviderSpec spec,
@@ -358,7 +361,7 @@ Future<({bool aborted, String modelId})> _askModelId(
 
 /// The manual model-id prompt shared by every fallback path; an empty
 /// answer keeps [modelId].
-Future<({bool aborted, String modelId})> _askManualModelId(
+Future<AbortedModelId> _askManualModelId(
   CustomProviderFlowConfig config,
   String modelId,
   void Function() cancelled, {

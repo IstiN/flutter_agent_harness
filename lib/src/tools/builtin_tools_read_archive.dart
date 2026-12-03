@@ -15,6 +15,12 @@ import 'builtin_tools_read.dart';
 import 'builtin_tools_truncate.dart';
 import 'read_selector.dart';
 
+typedef NodeArchiveSubPathSel = ({
+  ArchiveNode node,
+  String archiveSubPath,
+  ReadSelector sel,
+});
+
 // ---------------------------------------------------------------------------
 // read: archive inner paths (omp's #readArchive / #readArchiveDirectory)
 // ---------------------------------------------------------------------------
@@ -84,8 +90,11 @@ Future<ToolExecutionResult> _readArchiveCandidate(
 /// whole subPath as a selector on the archive root when no member matches.
 /// Member names take precedence over the root-selector interpretation.
 /// Throws when the member (or root) does not exist.
-({ArchiveNode node, String archiveSubPath, ReadSelector sel})
-_resolveArchiveMember(ArchiveReader archive, String rawPath, String subPath) {
+NodeArchiveSubPathSel _resolveArchiveMember(
+  ArchiveReader archive,
+  String rawPath,
+  String subPath,
+) {
   // `archive.zip:inner.txt:50-60`: peel the selector off the member path.
   final subSplit = splitPathAndSel(subPath);
   var sel = parseSel(subSplit.sel);

@@ -22,6 +22,16 @@ import '../skills/skills.dart';
 import '../utils/frontmatter_parser.dart';
 import 'agent_registry.dart';
 
+typedef ProjectRootsUserRoots = ({
+  List<AgentRoot> projectRoots,
+  List<AgentRoot> userRoots,
+});
+typedef DefinitionNotes = ({
+  TaskAgentDefinition? definition,
+  List<String> notes,
+});
+typedef ErrorNotes = ({String? error, List<String> notes});
+
 /// The result of discovering agent types: the definitions plus any parse
 /// notes (skipped files, unknown keys).
 final class AgentDiscoveryResult {
@@ -117,7 +127,7 @@ String? _agentNameFromFile(String fileName) {
 }
 
 /// The default agent roots for a host.
-({List<AgentRoot> projectRoots, List<AgentRoot> userRoots}) defaultAgentRoots({
+ProjectRootsUserRoots defaultAgentRoots({
   required String cwd,
   String? homeDir,
 }) {
@@ -169,10 +179,7 @@ const _copilotAgentCompatKeys = {
   'handoffs', // documented IDE-only key, ignored
 };
 
-({TaskAgentDefinition? definition, List<String> notes}) _parseAgentFile(
-  String fallbackName,
-  String text,
-) {
+DefinitionNotes _parseAgentFile(String fallbackName, String text) {
   final (frontmatter, body) = parseFrontmatterTyped(text);
   final name = '${frontmatter['name'] ?? fallbackName}'.trim();
   final description = '${frontmatter['description'] ?? ''}'.trim();
@@ -208,7 +215,7 @@ const _copilotAgentCompatKeys = {
   );
 }
 
-({String? error, List<String> notes}) _validateAgentFrontmatter(
+ErrorNotes _validateAgentFrontmatter(
   String name,
   Map<String, Object?> frontmatter,
 ) {

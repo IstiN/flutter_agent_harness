@@ -21,6 +21,8 @@ import 'search_types.dart';
 import 'web_fetch_tool.dart' show renderWebPageForHost;
 import 'web_search_tool.dart';
 
+typedef DurationBoolPair = (Duration?, bool);
+
 const _hostRetryAfterCap = Duration(hours: 24);
 
 /// A safe, typed failure returned by a product-profile host web endpoint.
@@ -249,7 +251,7 @@ String _formatHostRetryAfter(Duration duration) {
   return '$seconds second${seconds == 1 ? '' : 's'}';
 }
 
-(Duration?, bool) _capHostRetryAfter(Duration? value) {
+DurationBoolPair _capHostRetryAfter(Duration? value) {
   if (value == null) return (null, false);
   if (value.isNegative) return (Duration.zero, false);
   if (value > _hostRetryAfterCap) return (_hostRetryAfterCap, true);

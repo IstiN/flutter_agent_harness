@@ -18,6 +18,9 @@ import 'harness_adapter.dart';
 import 'import_mapper.dart';
 import 'omp_adapter.dart';
 
+typedef IntIntPair = (int, int);
+typedef StringStringPair = (String, String);
+
 /// The adapter for [harness], or null when the harness is not implemented
 /// yet (kimi/opencode pending their format spikes, GOAL AC7/K1).
 HarnessAdapter? adapterFor(String harness) => switch (harness) {
@@ -140,7 +143,7 @@ Future<ImportResult> runImport({
 /// imports once, the rest count like the E6 skip case. An existing
 /// incomplete FA file (kill mid-import) is replaced on retry (GOAL E14);
 /// foreign sources stay untouched.
-Future<(int, int)> _importSummary({
+Future<IntIntPair> _importSummary({
   required HarnessAdapter adapter,
   required FileSystem fs,
   required JsonlSessionRepo repo,
@@ -244,7 +247,7 @@ Future<bool> _isComplete(
 
 /// Parses, maps, and writes ONE session. Returns the FA id and the
 /// summary line (ids and counts only — never file content, GOAL AC11).
-Future<(String, String)> _importOne({
+Future<StringStringPair> _importOne({
   required HarnessAdapter adapter,
   required FileSystem fs,
   required JsonlSessionRepo repo,

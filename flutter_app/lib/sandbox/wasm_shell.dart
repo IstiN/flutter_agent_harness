@@ -35,6 +35,8 @@ import 'wasm_shell_stages.dart';
 import 'wasm_shell_tier4.dart';
 export 'wasm_shell_stages.dart' show StageResult;
 
+typedef ModuleArgv = ({WasmModule? module, List<String> argv});
+
 /// Normalized builtin handler of `_builtinRoutes` (#1713 route table).
 typedef _BuiltinRoute =
     Future<Result<StageResult, ExecutionError>> Function(
@@ -374,7 +376,7 @@ final class WasiSandboxShell implements Shell, BackgroundShell, GitShellHost {
 
   /// Resolves a command to the eagerly compiled module (null for the four
   /// lazily compiled interpreters) and the exact argv that selects it.
-  ({WasmModule? module, List<String> argv}) _resolve(String command) {
+  ModuleArgv _resolve(String command) {
     if (_coreutilsApplets.contains(command)) {
       return (module: coreutils, argv: [command]);
     }

@@ -23,6 +23,15 @@ import '../context.dart';
 import '../types.dart';
 import 'trajectory_record.dart';
 
+typedef CustomTypeData = ({String customType, Map<String, dynamic> data});
+typedef StartBeforeEndAfterEnd = ({int start, int beforeEnd, int afterEnd});
+typedef AddedRemovedModified = ({
+  List<String> added,
+  List<String> removed,
+  List<String> modified,
+});
+typedef WireDumpCapVerdict = (String, bool);
+
 /// Character bound of one tool schema inside a manifest blob (E3).
 const int toolSchemaMaxChars = 2048;
 
@@ -220,7 +229,7 @@ final class TrajectoryBlobPersister {
   }
 
   /// The records for one request, in chain order.
-  List<({String customType, Map<String, dynamic> data})> recordsFor(
+  List<CustomTypeData> recordsFor(
     TrajectoryRequestDetail detail, {
     TrajectoryPromptBlob? promptBlob,
     TrajectoryToolManifestBlob? manifestBlob,
@@ -409,7 +418,7 @@ final class TrajectoryDiffLine {
 /// Trims the common prefix/suffix of two line lists (issue #385 AC2),
 /// returning the changed range — the walk half of
 /// [trajectoryPromptDiff], split out to keep both halves simple.
-({int start, int beforeEnd, int afterEnd}) _diffChangedRange(
+StartBeforeEndAfterEnd _diffChangedRange(
   List<String> beforeLines,
   List<String> afterLines,
 ) {
@@ -472,8 +481,7 @@ List<TrajectoryDiffLine> trajectoryPromptDiff(String before, String after) {
 
 /// The tool-set diff between two manifest versions (F2): names only —
 /// renderers pull descriptions/schemas from the blobs.
-({List<String> added, List<String> removed, List<String> modified})
-trajectoryToolManifestDiff(
+AddedRemovedModified trajectoryToolManifestDiff(
   TrajectoryToolManifestBlob? before,
   TrajectoryToolManifestBlob? after,
 ) {
@@ -537,7 +545,7 @@ Object _dumpBlock(Object block) {
 /// Applies the wire-dump cap: payloads beyond [maxChars] are cut and carry
 /// [wireDumpTruncationMarker] (F5 cap enforcement). Returns the capped
 /// payload plus whether it was cut.
-(String, bool) trajectoryCapWireDump(
+WireDumpCapVerdict trajectoryCapWireDump(
   String payload, {
   int maxChars = wireDumpMaxChars,
 }) {
@@ -691,7 +699,7 @@ TrajectoryRequestMessageBlock _boundedBlock(String type, String text) {
   );
 }
 
-(String, bool) _bound(String text) => text.length <= requestBlockChars
+WireDumpCapVerdict _bound(String text) => text.length <= requestBlockChars
     ? (text, false)
     : ('${text.substring(0, requestBlockChars)}…', true);
 

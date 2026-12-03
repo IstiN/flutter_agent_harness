@@ -13,6 +13,9 @@ import '../config/cube_spec.dart';
 import '../config/fs_policy.dart';
 import '../config/tool_policy.dart';
 
+typedef StringIntPair = (String, int);
+typedef StringBoolPair = (String, bool);
+
 /// The outcome of a [CubePolicyEngine.checkCommand] evaluation.
 final class CubePolicyDecision {
   /// A decision permitting the command.
@@ -305,7 +308,7 @@ class _SegmentScanner {
 
 /// The inside of a backticked subshell starting at [i] (a backtick) and the
 /// index just past the closing backtick (end of line when unterminated).
-(String, int) _backtickInner(String line, int i) {
+StringIntPair _backtickInner(String line, int i) {
   final close = line.indexOf('`', i + 1);
   return close == -1
       ? (line.substring(i + 1), line.length)
@@ -314,7 +317,7 @@ class _SegmentScanner {
 
 /// The inside of a `$( … )` subshell starting at [i] (the `$`) and the index
 /// just past the closing paren (end of line when unbalanced).
-(String, int) _dollarParenInner(String line, int i) {
+StringIntPair _dollarParenInner(String line, int i) {
   var depth = 1;
   var j = i + 2;
   while (j < line.length && depth > 0) {
@@ -405,7 +408,7 @@ final RegExp _deviceSinkPattern = RegExp(
 // (`&>>`, quoted-adjacent glue) either miss (above the ceiling) or
 // resolve to a path the policy then denies — the failure direction is
 // deny, never allow.
-List<(String, bool)> _redirectTargets(String segment) {
+List<StringBoolPair> _redirectTargets(String segment) {
   final words = _words(segment);
   final targets = <(String, bool)>[];
   for (var i = 0; i < words.length; i++) {

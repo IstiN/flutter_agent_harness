@@ -31,8 +31,7 @@ import 'agent_loop_image_recovery.dart';
 import 'agent_loop_message_cap.dart';
 import 'dart:math';
 import 'dart:convert';
-import 'image_recovery.dart'
-    show ImagePayloadRecoveryState;
+import 'image_recovery.dart' show ImagePayloadRecoveryState;
 import '../compaction/working_set_snapshot.dart'
     show appendWorkingSetToSystemPrompt;
 import '../model.dart';
@@ -47,6 +46,9 @@ import '../trajectory/trajectory_blobs.dart';
 import '../trajectory/trajectory_record.dart';
 import 'image_registry.dart';
 import 'tool_pairing.dart';
+
+typedef AssistantMessageContextPair = (AssistantMessage, Context);
+typedef ContextToolPairingRepairReportPair = (Context, ToolPairingRepairReport);
 
 /// Internal: shared across the agent_loop facade files.
 @internal
@@ -345,7 +347,7 @@ class AttemptOutcome {
 /// `config.maxEmptyRetries`; a blank answer never ends a run on the first
 /// try). The retried messages stay in the transcript (truthful record) and
 /// the gh-1577 hiccup policy lives in `agent_loop_empty_completion.dart`.
-Future<(AssistantMessage, Context)> retryDegenerateEmpty(
+Future<AssistantMessageContextPair> retryDegenerateEmpty(
   AssistantMessage message,
   Context context,
   AgentLoopConfig config,
@@ -380,7 +382,7 @@ Future<(AssistantMessage, Context)> retryDegenerateEmpty(
 /// request (preserving the partial per existing abort semantics), and
 /// resubmits WITHOUT consuming a retry attempt. Productive streams are
 /// never cancelled — steering keeps its next-boundary semantics.
-Future<(AssistantMessage, Context)> streamAssistantResponse(
+Future<AssistantMessageContextPair> streamAssistantResponse(
   Context context,
   AgentLoopConfig config,
   AgentEventSink emit,
@@ -421,7 +423,7 @@ Future<(AssistantMessage, Context)> streamAssistantResponse(
 }
 
 /// The attempt loop proper, beneath the recovery-note disarm guard.
-Future<(AssistantMessage, Context)> _streamAssistantResponseInner(
+Future<AssistantMessageContextPair> _streamAssistantResponseInner(
   Context context,
   AgentLoopConfig config,
   AgentEventSink emit,
@@ -492,7 +494,6 @@ Future<(AssistantMessage, Context)> _streamAssistantResponseInner(
   }
 }
 
-
 /// Internal: shared across the agent_loop facade files.
 @internal
 /// The mid-turn over-window guard (issue #387): tool outputs can balloon
@@ -560,7 +561,7 @@ bool isCancelRequested(CancelToken? cancelToken) =>
 /// Internal: shared across the agent_loop facade files.
 @internal
 /// The already-cancelled turn: no request leaves the loop.
-Future<(AssistantMessage, Context)> abortedTurn(
+Future<AssistantMessageContextPair> abortedTurn(
   Context context,
   AgentLoopConfig config,
   AgentEventSink emit,
@@ -579,7 +580,7 @@ Future<(AssistantMessage, Context)> abortedTurn(
 @internal
 /// A provider/runtime error thrown by the stream call itself becomes an
 /// error turn, not a crash.
-Future<(AssistantMessage, Context)> providerErrorTurn(
+Future<AssistantMessageContextPair> providerErrorTurn(
   Context context,
   AgentLoopConfig config,
   AgentEventSink emit,
@@ -605,8 +606,7 @@ AssistantMessage streamEndedWithoutTerminal(
   AssistantMessage? partial,
 ) {
   const errorText = 'Provider stream ended without a terminal event';
-  return (partial ??
-          terminalMessage(config.model, StopReason.error, errorText))
+  return (partial ?? terminalMessage(config.model, StopReason.error, errorText))
       .copyWith(stopReason: StopReason.error, errorMessage: errorText);
 }
 
@@ -616,7 +616,7 @@ AssistantMessage streamEndedWithoutTerminal(
 /// `transformContext` hook and the symmetric tool-pairing repair. Only the
 /// request payload is rewritten, never the transcript. Returns the payload
 /// plus what the pairing repair changed (empty when nothing did).
-Future<(Context, ToolPairingRepairReport)> buildRequestContext(
+Future<ContextToolPairingRepairReportPair> buildRequestContext(
   Context context,
   AgentLoopConfig config,
   CancelToken? cancelToken, {
@@ -737,7 +737,10 @@ Future<(Context, ToolPairingRepairReport)> buildRequestContext(
     );
   }
   // gh-1680: armed cap repair coalesces the payload; AC7 keeps the transcript untouched.
-  requestContext = applyMessageCapCoalesceIfSet(requestContext, capCoalesceTarget);
+  requestContext = applyMessageCapCoalesceIfSet(
+    requestContext,
+    capCoalesceTarget,
+  );
   // gh-1556: an armed session deadline rides every request payload as a
   // trailing `time-left:` line — a standalone user message, so it can
   // never break a call/result run (same seat as the misuse note below).
@@ -1050,8 +1053,6 @@ Future<OverWindowGuardStep> overWindowGuardTurn(
   );
 }
 
-
-
 /// [jsonEncode] that never throws (cyclic/unserializable values degrade
 /// to a placeholder).
 String _safeJsonEncode(Object? value) {
@@ -1112,11 +1113,9 @@ ToolCall _freshToolCallId(ToolCall call, Set<String> used) {
   return call.copyWith(id: fresh);
 }
 
-
 /// Whether the host's one-shot over-window relief is still on the table.
 bool _reliefAvailable(bool reliefUsed, AgentLoopConfig config) =>
     !reliefUsed && config.overWindowRelief != null;
-
 
 /// texts and `[image WxH]` markers per content block, in request order.
 List<TrajectoryRequestMessageBlock> _requestBlocksOf(Message message) {
@@ -1131,4 +1130,3 @@ List<TrajectoryRequestMessageBlock> _requestBlocksOf(Message message) {
   };
   return trajectoryRequestBlocks(blocks);
 }
-

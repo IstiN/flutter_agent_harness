@@ -38,6 +38,8 @@ import 'codemie_sso.dart' show codeMieRequestHeaders, isCodeMieBaseUrl;
 import 'provider_common.dart';
 import 'transient_retry_stream.dart' show providerErrorDetailSeparator;
 
+typedef OpenAiStopMapping = ({StopReason reason, String? errorMessage});
+
 /// Options for [streamOpenAICompletions].
 ///
 /// Ported subset of pi's `OpenAICompletionsOptions` (which extends
@@ -1720,7 +1722,7 @@ Usage _parseChunkUsage(Map<String, dynamic> rawUsage, Model model) {
   return usage;
 }
 
-({StopReason reason, String? errorMessage}) _mapStopReason(String reason) {
+OpenAiStopMapping _mapStopReason(String reason) {
   final mapped = switch (reason) {
     'stop' || 'end' => (reason: StopReason.stop, errorMessage: null),
     'length' => (reason: StopReason.length, errorMessage: null),

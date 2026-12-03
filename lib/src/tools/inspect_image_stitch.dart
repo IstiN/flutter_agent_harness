@@ -17,6 +17,8 @@ import 'dart:typed_data';
 
 import 'package:image/image.dart';
 
+typedef TileOriginPair = (int, int);
+
 /// Maximum tiles a composite carries (`inspect_image` caps `paths` at 8).
 const stitchMaxTiles = 8;
 
@@ -38,13 +40,13 @@ int stitchColumns(int tileCount) => tileCount <= 3 ? 1 : 2;
 /// Origin `(x, y)` of tile [index] (0-based) in a [tileCount]-tile
 /// composite — the deterministic coordinate contract the compare/coordinate
 /// questions rely on.
-(int, int) stitchTileOrigin(int index, int tileCount) {
+TileOriginPair stitchTileOrigin(int index, int tileCount) {
   final columns = stitchColumns(tileCount);
   return (index % columns * stitchCell, index ~/ columns * stitchCell);
 }
 
 /// The composite canvas size `(width, height)` for [tileCount] tiles.
-(int, int) stitchCanvasSize(int tileCount) {
+TileOriginPair stitchCanvasSize(int tileCount) {
   final columns = stitchColumns(tileCount);
   final rows = (tileCount + columns - 1) ~/ columns;
   return (columns * stitchCell, rows * stitchCell);
@@ -66,7 +68,7 @@ const _glyphs = <String, List<int>>{
 
 /// The on-pixels `(x, y)` of [letter]'s label glyph at origin `(0, 0)` —
 /// the assertion surface for "tile labels present in the emitted bytes".
-List<(int, int)> stitchGlyphPixels(String letter) {
+List<TileOriginPair> stitchGlyphPixels(String letter) {
   final rows = _glyphs[letter.toUpperCase()];
   if (rows == null) {
     throw ArgumentError('no stitch glyph for "$letter"');

@@ -31,6 +31,24 @@ import 'misuse_policy.dart';
 import 'read_selector.dart';
 import 'sqlite/sqlite_reader.dart';
 
+typedef OffsetLimitBeyondEofNote = ({
+  int? offset,
+  int? limit,
+  String? beyondEofNote,
+});
+typedef SelectedContentUserLimitedLines = ({
+  String selectedContent,
+  int? userLimitedLines,
+});
+typedef TextSeenLines = ({String text, List<int> seenLines});
+typedef NoticesBlocksBlockStartsBlockLengths = ({
+  List<String> notices,
+  List<String> blocks,
+  List<int> blockStarts,
+  List<int> blockLengths,
+});
+typedef OffsetLimit = ({int? offset, int? limit});
+
 // ---------------------------------------------------------------------------
 // read (ported from pi's tools/read.ts, with image support; extended with
 // oh-my-pi's trailing-selector grammar, archive inner paths, and SQLite
@@ -362,7 +380,9 @@ Future<ToolExecutionResult?> _readImageResult(
   CancelToken? cancelToken,
 }) async {
   final format = readDetectImageFormat(bytes);
-  if (format == null || !readSupportedImageFormats.contains(format)) return null;
+  if (format == null || !readSupportedImageFormats.contains(format)) {
+    return null;
+  }
   if (parsed is! ReadSelectorNone) {
     throw StateError(
       'Line selectors (:N, :A-B, :raw) apply to text files; '
@@ -933,7 +953,7 @@ Future<ToolExecutionResult> _readMultiRangeText(
 /// pipeline; a range past EOF yields omp's graceful note instead. A
 /// non-range selector (whole-file or raw) keeps the caller's [offset] and
 /// [limit] arguments.
-({int? offset, int? limit, String? beyondEofNote}) _singleRangeWindow(
+OffsetLimitBeyondEofNote _singleRangeWindow(
   ReadSelector parsed,
   int totalFileLines,
   int? offset,
@@ -1087,7 +1107,7 @@ SelectedText selectAndTruncate({
 /// offset/limit mapping): throws when [offset] is past EOF, and reports how
 /// many lines the caller's limit actually selected (for the "N more lines"
 /// notice).
-({String selectedContent, int? userLimitedLines}) _selectLineWindow(
+SelectedContentUserLimitedLines _selectLineWindow(
   List<String> allLines,
   String entityLabel,
   int? offset,
@@ -1225,7 +1245,7 @@ String _bytePrefixSnippet(String line, int maxBytes) {
 /// always specify exact bounds.
 /// Internal: shared across the builtin_tools facade files.
 @internal
-({String text, List<int> seenLines}) formatMultiRange({
+TextSeenLines formatMultiRange({
   required List<String> allLines,
   required List<LineRange> ranges,
   required bool raw,
@@ -1277,13 +1297,7 @@ String _bytePrefixSnippet(String line, int maxBytes) {
 /// block (numbered in hashline mode), and ranges past EOF surface as
 /// `[… skipped]` notices. No leading/trailing context is added —
 /// multi-range callers always specify exact bounds.
-({
-  List<String> notices,
-  List<String> blocks,
-  List<int> blockStarts,
-  List<int> blockLengths,
-})
-_collectMultiRangeBlocks({
+NoticesBlocksBlockStartsBlockLengths _collectMultiRangeBlocks({
   required List<String> allLines,
   required List<LineRange> ranges,
   required bool raw,
@@ -1353,7 +1367,7 @@ List<int> _multiRangeSeenLines({
 /// only — multi-range callers must branch before calling this.
 /// Internal: shared across the builtin_tools facade files.
 @internal
-({int? offset, int? limit}) selToOffsetLimit(ReadSelector sel) {
+OffsetLimit selToOffsetLimit(ReadSelector sel) {
   if (sel is ReadSelectorLines) {
     final first = sel.ranges.first;
     return (
