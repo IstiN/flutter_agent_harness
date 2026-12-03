@@ -29,7 +29,11 @@ const String kExtBootstrapCoreJs = '''
   var nextHandle = 0;
   var seq = 0;
   var pending = new Map();
-  var registrations = { tools: [], hooks: [], slash: [], flows: [] };
+  var registrations = { tools: [], hooks: [], slash: [], flows: [], drives: [] };
+  // Capability snapshot the host composes BEFORE this core (gh-2589):
+  // `{drive: true}` only for extensions the user granted drive at trust
+  // time. Unset/null caps keep every gated namespace absent.
+  var caps = g.__extCaps || {};
 
   // Transport support: the transport allocates a seq, awaits on it, and sends
   // the request; host responses arrive through __extDeliver.
@@ -147,6 +151,32 @@ const String kExtBootstrapCoreJs = '''
         return h;
       }
     },
+    drives: caps.drive ? {
+      // jsr.ext.drives.registerProvider({id, capabilities?, methods}) → the
+      // provider id (gh-2589). Every function value in `methods` becomes a
+      // handle; the buffered descriptor (method names → handles) is sent at
+      // commit and validated by the host's drive bridge — required
+      // list+quota, known names, capabilities-vs-methods. Absent when the
+      // host did not grant the drive capability (the namespace is null —
+      // feature-detect with `if (jsr.ext.drives)`).
+      registerProvider: function (descriptor) {
+        needDef(descriptor, 'registerProvider');
+        var id = needName(descriptor.id, 'registerProvider');
+        var methods = {};
+        var raw = descriptor.methods;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          for (var name in raw) {
+            if (typeof raw[name] === 'function') { methods[name] = bind(raw[name]); }
+          }
+        }
+        registrations.drives.push({
+          id: id,
+          capabilities: descriptor.capabilities && typeof descriptor.capabilities === 'object' ? descriptor.capabilities : {},
+          methods: methods
+        });
+        return id;
+      }
+    } : null,
     session: {
       appendNote: function (text) { return call('session.appendNote', { text: String(text === undefined ? '' : text) }); },
       enqueueFollowUp: function (text) { return call('session.enqueueFollowUp', { text: String(text === undefined ? '' : text) }); }
@@ -192,6 +222,9 @@ const String kExtBootstrapCoreJs = '''
       }),
       flows: registrations.flows.map(function (f) {
         return { id: f.id, title: f.title, description: f.description, fields: f.fields, handle: f.handle };
+      }),
+      drives: registrations.drives.map(function (d) {
+        return { id: d.id, capabilities: d.capabilities, methods: d.methods };
       })
     };
   };

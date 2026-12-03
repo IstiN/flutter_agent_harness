@@ -18,6 +18,7 @@ import '../agent/agent.dart';
 import '../agent/agent_loop.dart';
 import '../agent/agent_tool.dart';
 import '../approval/approval.dart';
+import '../drive/jsr_drive_bridge.dart';
 import '../env/execution_env.dart';
 import '../plugins/plugin.dart';
 import '../types.dart';
@@ -135,6 +136,7 @@ final class _LoadedExt {
   final List<AgentTool> tools;
   final Map<String, SlashCommand> slash;
   final Map<String, ExtFlowEntry> flows;
+  final List<ExtDriveDef> drives;
   final _FollowUps followUps = _FollowUps();
   bool enabled = true;
 
@@ -145,6 +147,7 @@ final class _LoadedExt {
     required this.tools,
     required this.slash,
     required this.flows,
+    this.drives = const [],
   });
 }
 
@@ -204,6 +207,11 @@ final class JsExtensionHost {
   /// from `ext_bootstrap_js.dart`); passed to every [JsrRuntime.start].
   final String bootstrapJs;
 
+  /// The harness-owned JSR drive-provider bridge (gh-2589): granted
+  /// extensions' `jsr.ext.drives` registrations land here. Nullable — the
+  /// drive seam is wired only where a consumer resolves providers (BR1/BR2).
+  final JsrDriveBridge? driveBridge;
+
   /// Diagnostic sink (hook failures, rejected results, ignored shapes).
   /// `null` drops log lines.
   void Function(String line)? onLog;
@@ -231,12 +239,16 @@ final class JsExtensionHost {
 
   /// Creates a host. [bootstrapJs] is the concatenated transport + core
   /// bootstrap the engines evaluate before the extension's `main.js`.
+  /// [driveBridge] receives the drive registrations of extensions granted
+  /// the `drive` capability (gh-2589); `null` → those registrations are
+  /// dropped with a logged reason and the rest of the extension works.
   JsExtensionHost({
     required this.env,
     required this.store,
     required this.runtimeFactory,
     required this.bootstrapJs,
     this.config = const ExtHostConfig(),
+    this.driveBridge,
   });
 
   /// Loads every trusted, platform-compatible extension from the store.
@@ -359,6 +371,7 @@ final class JsExtensionHost {
         for (final flow in commit.flows)
           'ext:${ext.name}:${flow.id}': _buildFlow(ext.name, runtime, flow),
       },
+      drives: commit.drives,
     );
     for (final tool in commit.tools) {
       _toolOwners[tool.name] = ext.name;
@@ -368,6 +381,68 @@ final class JsExtensionHost {
     }
     _loaded.add(record);
     loaded.add(ext.name);
+    _registerDrives(ext, runtime, commit.drives);
+  }
+
+  /// gh-2589 driveRegister step: the commit's buffered `jsr.ext.drives`
+  /// registrations. Gate order (every rejection logged, never fatal — the
+  /// extension keeps running without drives): drive capability granted →
+  /// host has a drive bridge → descriptor methods map names to integer
+  /// handles (a JS-path-only shape rule; everything else is the bridge's
+  /// single validation) → `JsrDriveBridge.registerProvider` with an invoke
+  /// closure that dispatches `__extInvoke(<handle>, args)`.
+  void _registerDrives(
+    StoredExtension ext,
+    JsrRuntime runtime,
+    List<ExtDriveDef> drives,
+  ) {
+    if (drives.isEmpty) return;
+    if (!ext.manifest.capabilities.drive) {
+      _log(
+        'jsr.ext.drives: extension "${ext.name}" rejected — '
+        'drive capability not granted',
+      );
+      return;
+    }
+    final bridge = driveBridge;
+    if (bridge == null) {
+      _log(
+        'jsr.ext.drives: extension "${ext.name}" rejected — '
+        'host has no drive bridge',
+      );
+      return;
+    }
+    for (final def in drives) {
+      final handles = _driveHandleTable(def.descriptor);
+      if (handles == null) {
+        _log(
+          'jsr.ext.drives: extension "${ext.name}" rejected — '
+          'descriptor methods must map method names to handles',
+        );
+        continue;
+      }
+      bridge.registerProvider(
+        extensionId: ext.name,
+        descriptor: def.descriptor,
+        invoke: (method, args) =>
+            runtime.invoke(ExtJsGlobals.invoke, [handles[method], args]),
+      );
+    }
+  }
+
+  /// The `methods` map of a JS drive descriptor as `name → handle`; null
+  /// when the shape cannot carry an invocation (not a map, non-string
+  /// names, non-integer handles). Empty is fine — the bridge rejects it
+  /// with its own missing-required-method message.
+  static Map<String, int>? _driveHandleTable(Object? descriptor) {
+    final methods = descriptor is Map ? descriptor['methods'] : null;
+    if (methods is! Map) return null;
+    final handles = <String, int>{};
+    for (final entry in methods.entries) {
+      if (entry.key is! String || entry.value is! int) return null;
+      handles[entry.key as String] = entry.value as int;
+    }
+    return handles;
   }
 
   /// Whether at least one loaded extension is currently enabled.
@@ -582,18 +657,21 @@ final class JsExtensionHost {
     final record = _require(name);
     if (!record.enabled) return;
     record.enabled = false;
+    driveBridge?.unregisterExtension(record.ext.name);
     _syncTools?.call(const [], [for (final tool in record.tools) tool.name]);
     _rebuildPrompt?.call();
   }
 
   /// Re-registers a previously disabled extension (E9): tools return to
   /// [tools] (the wiring adds them back via [setToolSyncCallbacks]), hooks,
-  /// slash commands, and flows attach again. Throws [ArgumentError] for a
-  /// name that never loaded.
+  /// slash commands, and flows attach again, and the drive registration
+  /// REPLAYS into the drive bridge (gh-2589: last-wins semantics make the
+  /// replay benign). Throws [ArgumentError] for a name that never loaded.
   Future<void> enable(String name) async {
     final record = _require(name);
     if (record.enabled) return;
     record.enabled = true;
+    _registerDrives(record.ext, record.runtime, record.drives);
     _syncTools?.call(List.unmodifiable(record.tools), const []);
     _rebuildPrompt?.call();
   }
@@ -611,6 +689,11 @@ final class JsExtensionHost {
   /// Disposes every engine and clears all registration state. Idempotent.
   Future<void> dispose() async {
     final runtimes = [for (final record in _loaded) record.runtime];
+    if (driveBridge != null) {
+      for (final record in _loaded) {
+        driveBridge!.unregisterExtension(record.ext.name);
+      }
+    }
     _loaded.clear();
     _toolOwners.clear();
     _slashOwners.clear();
@@ -637,6 +720,12 @@ final class JsExtensionHost {
   /// Creates and starts the extension's engine. `null` (with a skip/error
   /// entry recorded) on any failure; a factory throwing
   /// [ExtEngineUnavailableException] is a skip, not an error (E1).
+  ///
+  /// gh-2589: extensions whose manifest declares `capabilities.drive` get
+  /// `globalThis.__extCaps = {drive: true}` composed BEFORE the core
+  /// bootstrap, so the `jsr.ext.drives` namespace exists only for granted
+  /// extensions (trust was already established above). The host-side gate
+  /// in [_registerDrives] re-checks the capability regardless.
   Future<JsrRuntime?> _startRuntime(
     StoredExtension ext,
     Map<String, String> skipped,
@@ -647,7 +736,7 @@ final class JsExtensionHost {
       runtime = runtimeFactory(ext);
       await runtime
           .start(
-            bootstrapJs: bootstrapJs,
+            bootstrapJs: _bootstrapFor(ext),
             mainJs: ext.mainJs,
             bridges: _bridgeHandler(ext),
           )
@@ -663,6 +752,14 @@ final class JsExtensionHost {
     if (runtime != null) await _disposeQuietly(runtime);
     return null;
   }
+
+  /// The bootstrap source for [ext]: the shared composition, prefixed with
+  /// the drive capability snapshot when (and only when) the manifest
+  /// declares `capabilities.drive` — the core reads `g.__extCaps` while it
+  /// builds the `jsr.ext` surface.
+  String _bootstrapFor(StoredExtension ext) => ext.manifest.capabilities.drive
+      ? 'globalThis.__extCaps = { drive: true };\n$bootstrapJs'
+      : bootstrapJs;
 
   Future<ExtCommit?> _fetchCommit(
     String name,
@@ -1086,6 +1183,7 @@ final class JsExtensionHost {
     'fs' => caps.fs,
     'tools' => caps.tools,
     'menus' => caps.menus,
+    'drive' => caps.drive,
     _ => false,
   };
 

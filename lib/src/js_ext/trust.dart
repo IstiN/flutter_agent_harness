@@ -204,6 +204,12 @@ final class ExtTrustRequest {
     if (capabilities['menus'] == true) {
       lines.add('menus: register provider flows');
     }
+    if (capabilities['drive'] == true) {
+      lines.add(
+        'drive: register a drive provider '
+        '(receives connection session tokens per call)',
+      );
+    }
     return lines;
   }
 }

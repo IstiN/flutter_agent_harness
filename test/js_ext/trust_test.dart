@@ -192,6 +192,31 @@ void main() {
       expect(request.humanSummary(), ['tools: register agent tools']);
     });
 
+    test('drive capability renders its grant line (gh-2589 AC9)', () {
+      final request = ExtTrustRequest(
+        name: 'ain-drive',
+        source: ExtTrustSource.github,
+        sourceRef: 'IstiN/aiin@main',
+        contentSha256: 'feed',
+        capabilities: const {'drive': true, 'network': true},
+      );
+      expect(request.humanSummary(), [
+        'network: make network requests',
+        'drive: register a drive provider (receives connection session tokens per call)',
+      ]);
+    });
+
+    test('manifest without drive never shows a drive grant (AC9)', () {
+      final request = ExtTrustRequest(
+        name: 'plain',
+        source: ExtTrustSource.local,
+        sourceRef: '/tmp/ext',
+        contentSha256: 'beef',
+        capabilities: const {'drive': false, 'tools': true},
+      );
+      expect(request.humanSummary(), ['tools: register agent tools']);
+    });
+
     test('no capabilities => empty summary', () {
       final request = ExtTrustRequest(
         name: 'none',
