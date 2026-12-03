@@ -151,6 +151,60 @@ void main() {
         isTrue,
       );
     });
+
+    test('an absent drive key equals drive: false (gh-2589 legacy)', () {
+      // Trust snapshots granted before the gh-2589 schema growth carry no
+      // `drive` key; the parser default (false) is the same grant.
+      expect(
+        extCapabilitiesEqual(
+          const {
+            'network': false,
+            'allowedCommands': <String>[],
+            'keys': false,
+            'fs': false,
+            'tools': true,
+            'menus': false,
+            'hooks': <String>[],
+          },
+          const {
+            'network': false,
+            'allowedCommands': <String>[],
+            'keys': false,
+            'fs': false,
+            'tools': true,
+            'menus': false,
+            'drive': false,
+            'hooks': <String>[],
+          },
+        ),
+        isTrue,
+      );
+      // ... and the comparison is symmetric.
+      expect(
+        extCapabilitiesEqual(
+          const {'tools': true, 'drive': false},
+          const {'tools': true},
+        ),
+        isTrue,
+      );
+    });
+
+    test('an absent drive key is NOT a granted drive (gh-2589)', () {
+      expect(
+        extCapabilitiesEqual(
+          const {'tools': true, 'drive': true},
+          const {'tools': true},
+        ),
+        isFalse,
+      );
+      expect(
+        extCapabilitiesEqual(
+          const {'tools': true},
+          const {'tools': true, 'drive': true},
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('ExtTrustRequest.humanSummary', () {

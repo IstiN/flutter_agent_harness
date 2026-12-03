@@ -109,15 +109,18 @@ final class TrustRecord {
 
 /// Deep equality of two capability-snapshot maps, ignoring key ORDER (and
 /// recursive through nested maps; list ELEMENT order is significant).
+///
+/// An absent `drive` key (trust snapshots granted before the gh-2589
+/// schema growth) equals an explicit `drive: false` — the parser default —
+/// so legacy snapshots never read as a capability diff against the
+/// current-schema snapshot.
 bool extCapabilitiesEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
   if (identical(a, b)) return true;
-  if (a.length != b.length) return false;
-  for (final key in a.keys) {
-    if (!b.containsKey(key)) return false;
-    if (!_deepValueEqual(a[key], b[key])) return false;
-  }
-  return true;
+  return _deepMapEqual(_withDriveDefault(a), _withDriveDefault(b));
 }
+
+Map<String, dynamic> _withDriveDefault(Map<String, dynamic> caps) =>
+    caps.containsKey('drive') ? caps : {...caps, 'drive': false};
 
 bool _deepValueEqual(Object? a, Object? b) {
   if (identical(a, b)) return true;

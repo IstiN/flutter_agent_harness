@@ -518,6 +518,72 @@ void main() {
     });
   });
 
+  group('gh-2589 rework — upload-flow method without a bound handle', () {
+    test(
+        'fails typed host-side naming the method; JS is never handed a null '
+        'handle', () async {
+      final bridge = JsrDriveBridge(onLog: logs.add);
+      final mirror = DriveExtMirror()
+        ..commitOverride = {
+          'drives': [
+            {
+              'id': 'partial-upload',
+              'capabilities': {'openUpload': true},
+              // list + quota satisfy the required-method gate; openUpload
+              // alone unlocks the adapter's upload flow, but uploadChunk /
+              // commitUpload / abortUpload are NOT bound.
+              'methods': {'list': 1, 'quota': 2, 'openUpload': 3},
+            },
+          ],
+        };
+      final (host, runtime) = await installDriveExt(
+        mirror,
+        name: 'partial-upload-ext',
+        driveCapability: true,
+        logs: logs,
+        driveBridge: bridge,
+      );
+      // Track EVERY handle the host closure forwards into JS, nulls
+      // included (the default mirror would crash casting a null handle).
+      final jsHandles = <Object?>[];
+      runtime.onGlobal('__extInvoke', (args) async {
+        jsHandles.add(args.isEmpty ? '<no args>' : args[0]);
+        return args.isNotEmpty && args[0] == 3
+            ? {'uploadId': 'up1'}
+            : {'items': [], 'hasMore': false};
+      });
+      final provider = providerFor(
+        bridge,
+        'partial-upload-ext',
+        credentials: () async => kTokenA,
+      );
+      final handle = await provider.openUpload(
+        DriveUploadIntent(
+          path: '/f1',
+          size: 5,
+          sha256:
+              'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+          operationId: 'op-12345678',
+        ),
+      );
+      expect(jsHandles, [3], reason: 'openUpload reached JS through handle 3');
+      await expectLater(
+        handle.upload(Stream.value(utf8.encode('hello'))),
+        throwsA(
+          isA<DriveInvalidResponseError>().having(
+            (error) => error.message,
+            'message',
+            'provider "partial-upload" does not implement "uploadChunk"',
+          ),
+        ),
+      );
+      // The missing-handle call failed HOST-side: no JS invoke with a null
+      // handle, no retryable-looking transient from the JS crash path.
+      expect(jsHandles, [3]);
+      await host.dispose();
+    });
+  });
+
   group('AC8 — in-band envelopes map to typed errors via the JS path', () {
     test('each known code maps exactly as the Dart path does', () async {
       final bridge = JsrDriveBridge();

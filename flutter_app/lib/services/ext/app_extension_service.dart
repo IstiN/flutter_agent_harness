@@ -25,7 +25,7 @@ import 'ext_runtime_factory.dart';
 /// Owns the extension store, host, and loaded extensions for the app.
 ///
 /// Store roots (v1): project scope at `<env.cwd>/.fah/js-ext` and user scope
-/// under [userDir] (default `<env.cwd>/fa-user`), so the store root becomes
+/// under [userDir] (default `<env.cwd>/.fa-user`), so the store root becomes
 /// `<env.cwd>/.fa-user/.fah/js-ext` — inside the app sandbox because the app
 /// has no real HOME directory yet. When the app gains an App Group container
 /// (contract section 14), pass it as [userDir].

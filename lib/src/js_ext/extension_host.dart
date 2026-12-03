@@ -18,6 +18,7 @@ import '../agent/agent.dart';
 import '../agent/agent_loop.dart';
 import '../agent/agent_tool.dart';
 import '../approval/approval.dart';
+import '../drive/drive_provider.dart';
 import '../drive/jsr_drive_bridge.dart';
 import '../env/execution_env.dart';
 import '../plugins/plugin.dart';
@@ -424,8 +425,23 @@ final class JsExtensionHost {
       bridge.registerProvider(
         extensionId: ext.name,
         descriptor: def.descriptor,
-        invoke: (method, args) =>
-            runtime.invoke(ExtJsGlobals.invoke, [handles[method], args]),
+        invoke: (method, args) {
+          final handle = handles[method];
+          if (handle == null) {
+            // The adapter's upload rule (jsr_drive_bridge.dart, _call)
+            // allows uploadChunk/commitUpload/abortUpload whenever
+            // openUpload is bound, and descriptor validation does not
+            // require those names. Forwarding a null handle would surface
+            // a permanent provider gap as a retryable-looking transient
+            // mid-upload — fail typed host-side instead, mirroring the
+            // adapter's own wording (provider id, not extension id).
+            throw DriveInvalidResponseError(
+              'provider "${(def.descriptor as Map)['id']}" '
+              'does not implement "$method"',
+            );
+          }
+          return runtime.invoke(ExtJsGlobals.invoke, [handle, args]);
+        },
       );
     }
   }
