@@ -12,13 +12,14 @@ library;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show AgentTool, ExecutionEnv;
+    show AgentTool, ExecutionEnv, JsrDriveBridge;
 import 'package:flutter_agent_harness/src/js_ext/ext_bootstrap_js.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_manifest.dart';
 import 'package:flutter_agent_harness/src/js_ext/extension_host.dart';
 import 'package:flutter_agent_harness/src/js_ext/extension_store.dart';
 import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
 
+import '../drive/drive_provider_factory.dart' show appDriveBridge;
 import 'ext_runtime_factory.dart';
 
 /// Owns the extension store, host, and loaded extensions for the app.
@@ -30,12 +31,19 @@ import 'ext_runtime_factory.dart';
 /// (contract section 14), pass it as [userDir].
 final class AppExtensionService {
   /// Creates the service over [env].
+  ///
+  /// [driveBridge] receives the `jsr.ext.drives` registrations of
+  /// extensions granted the `drive` capability (gh-2589) — default
+  /// [appDriveBridge], the same bridge the drive factory resolves
+  /// providers from (BR1/BR2), so a JS-registered provider and the Dart
+  /// reference share one resolution space.
   AppExtensionService({
     required ExecutionEnv env,
     String? userDir,
     JsrRuntime Function(StoredExtension ext)? runtimeFactory,
     ExtHostConfig config = const ExtHostConfig(),
-  }) {
+    JsrDriveBridge? driveBridge,
+  }) : driveBridge = driveBridge ?? appDriveBridge {
     store = ExtensionStore(
       env: env,
       projectDir: env.cwd,
@@ -47,6 +55,7 @@ final class AppExtensionService {
       runtimeFactory: runtimeFactory ?? defaultJsrRuntimeFactory,
       bootstrapJs: kExtBootstrapJs,
       config: config,
+      driveBridge: this.driveBridge,
     );
   }
 
@@ -57,6 +66,9 @@ final class AppExtensionService {
 
   /// Where installed extensions are read from (and [store.write] targets).
   late final ExtensionStore store;
+
+  /// The JSR drive bridge JS drive registrations land in (gh-2589).
+  final JsrDriveBridge driveBridge;
 
   /// The loaded-extension manager; the AgentService wiring attaches from
   /// here (tools/hooks/sinks — see [JsExtensionHost]).
