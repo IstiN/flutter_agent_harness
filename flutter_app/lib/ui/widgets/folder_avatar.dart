@@ -146,9 +146,13 @@ String? defaultHostToMountPath(ExecutionEnv env, String folderId) {
   while (true) {
     if (current case final SecretsExecutionEnv secrets) {
       current = secrets.delegate;
-    } else if (current case final SessionVarsExecutionEnv sessionVars) {
+      continue;
+    }
+    if (current case final SessionVarsExecutionEnv sessionVars) {
       current = sessionVars.delegate;
-    } else if (current case final ProjectMountEnv mount) {
+      continue;
+    }
+    if (current case final ProjectMountEnv mount) {
       final root = mount.mountedRoot;
       if (root == null || root.isEmpty || folderId.isEmpty) return null;
       if (folderId == root) return projectMountSegment;

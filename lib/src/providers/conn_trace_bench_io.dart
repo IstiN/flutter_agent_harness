@@ -390,19 +390,7 @@ final class TracedProviderClient extends http.BaseClient {
       final ioResponse = await ioRequest.close();
       final info = ioResponse.connectionInfo;
       localPort = info?.localPort ?? 0;
-      final firstSeen = _ports[localPort];
-      if (localPort != 0) {
-        if (firstSeen == null) {
-          _ports[localPort] = _PortRecord(
-            since: DateTime.now(),
-            origin: origin,
-          );
-        } else {
-          reused = true;
-        }
-        _lastUsedPort = localPort;
-        _lastUsedOrigin = origin;
-      }
+      reused = _recordPortUse(localPort, origin);
       final firstByteSec = stopwatch.elapsedMicroseconds / 1e6;
       ConnTrace.instance.firstByte(
         seq: seq,
@@ -440,15 +428,35 @@ final class TracedProviderClient extends http.BaseClient {
       // SocketException (connection reset/refused) and HttpException
       // ("Connection closed before response") — the traced client must
       // never leak a dart:io exception type.
-      switch (error) {
-        case SocketException(:final message):
-        case HttpException(:final message):
-          _blameSendFailure(request.url, message, connectPhase: false);
-          throw http.ClientException(message, request.url);
-        default:
-          rethrow;
+      if (error case SocketException(:final message) ||
+          HttpException(:final message)) {
+        _blameSendFailure(request.url, message, connectPhase: false);
+        throw http.ClientException(message, request.url);
       }
+      rethrow;
     }
+  }
+
+  /// Registers the pooled-socket first-byte bookkeeping for [localPort]
+  /// (issue #1392 AC9): port 0 (no connection info) leaves the pool
+  /// untouched; a port seen for the first time is recorded as fresh; an
+  /// already-pooled port signals keep-alive reuse. Returns true when
+  /// [localPort] was pooled before (the fresh-vs-reused trace flag).
+  bool _recordPortUse(int localPort, String origin) {
+    if (localPort == 0) return false;
+    final firstSeen = _ports[localPort];
+    var reused = false;
+    if (firstSeen == null) {
+      _ports[localPort] = _PortRecord(
+        since: DateTime.now(),
+        origin: origin,
+      );
+    } else {
+      reused = true;
+    }
+    _lastUsedPort = localPort;
+    _lastUsedOrigin = origin;
+    return reused;
   }
 
   /// Attributes a send-phase transport failure WITHOUT fabricating stale

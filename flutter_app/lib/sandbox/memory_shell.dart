@@ -91,10 +91,14 @@ Iterable<ExecutionEnv> _executionEnvChain(ExecutionEnv env) sync* {
   final seen = <ExecutionEnv>{};
   while (seen.add(current)) {
     yield current;
-    // SandboxedExecutionEnv extends ForwardingFs, so one test covers
-    // both decorator layers.
-    if (current is ForwardingFs) {
-      current = current.delegate;
+    // Two independent decorator layers expose a `delegate`: the core SDK
+    // cube env (SandboxedExecutionEnv implements ExecutionEnv only — it is
+    // NOT a ForwardingFs) and the ForwardingFs wrappers (secrets, session
+    // vars, project mount, persistent web). The or-pattern keeps one walk
+    // over both without duplicating the identical hop arm.
+    if (current case ForwardingFs(:final delegate) ||
+        SandboxedExecutionEnv(:final delegate)) {
+      current = delegate;
     } else {
       break;
     }
