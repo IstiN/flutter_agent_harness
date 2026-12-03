@@ -334,9 +334,11 @@ Map<String, dynamic>? jwtPayloadClaims(String jwt) {
     claims = jsonDecode(
       utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
     );
-  } on FormatException {
-    return null;
-  } on ArgumentError {
+  } on Object catch (error) {
+    // Both a malformed JWT (base64 FormatException) and a non-string
+    // segment (ArgumentError) mean "not a decodable JWT" — null, never
+    // a thrown error through the caller.
+    if (error is! FormatException && error is! ArgumentError) rethrow;
     return null;
   }
   return claims is Map ? claims.cast<String, dynamic>() : null;

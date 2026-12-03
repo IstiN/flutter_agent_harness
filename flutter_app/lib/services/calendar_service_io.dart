@@ -63,7 +63,7 @@ final class MethodChannelCalendarApi implements CalendarApi {
       return value == null || value.isEmpty ? null : value;
     }
 
-    return (
+    return CalendarEvent(
       id: textOf('id') ?? '',
       title: textOf('title') ?? '(no title)',
       start: DateTime.fromMillisecondsSinceEpoch(msOf('startMs')),
@@ -92,7 +92,7 @@ final class MethodChannelCalendarApi implements CalendarApi {
   /// The record for an already-validated recurrence map.
   static CalendarRecurrence _recurrence(String frequency, Map raw) {
     final untilMs = (raw['untilMs'] as num?)?.toInt();
-    return (
+    return CalendarRecurrence(
       frequency: frequency,
       interval: (raw['interval'] as num?)?.toInt() ?? 1,
       daysOfWeek: (raw['daysOfWeek'] as List?)

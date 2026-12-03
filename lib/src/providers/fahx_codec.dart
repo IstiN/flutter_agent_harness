@@ -47,14 +47,23 @@ final class FahxException implements Exception {
 
 /// One decoded `providers` list entry: the required fields plus the
 /// optional keyName/key (null unless a non-empty String).
-typedef FahxProviderEntry = ({
-  String name,
-  String apiType,
-  String baseUrl,
-  String modelId,
-  String? keyName,
-  String? key,
-});
+final class FahxProviderEntry {
+  const FahxProviderEntry({
+    required this.name,
+    required this.apiType,
+    required this.baseUrl,
+    required this.modelId,
+    required this.keyName,
+    required this.key,
+  });
+
+  final String name;
+  final String apiType;
+  final String baseUrl;
+  final String modelId;
+  final String? keyName;
+  final String? key;
+}
 
 /// Validates one `providers` list entry and decodes its fields; a missing
 /// or non-string name/apiType/baseUrl/modelId (or an empty name/baseUrl)
@@ -77,7 +86,7 @@ FahxProviderEntry parseFahxProviderEntry(Object? raw) {
   }
   final keyName = raw['keyName'];
   final key = raw['key'];
-  return (
+  return FahxProviderEntry(
     name: name,
     apiType: apiType,
     baseUrl: baseUrl,

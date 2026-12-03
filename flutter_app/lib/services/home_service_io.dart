@@ -254,7 +254,7 @@ final class MethodChannelHomeApi implements HomeApi {
   }
 
   static HomeAccessory _parseAccessory(Map<dynamic, dynamic> map) {
-    return (
+    return HomeAccessory(
       id: map['id']?.toString() ?? '',
       name: map['name']?.toString() ?? '(unnamed)',
       room: map['room']?.toString() ?? '',

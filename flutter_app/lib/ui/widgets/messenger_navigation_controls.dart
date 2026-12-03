@@ -843,14 +843,25 @@ class MessengerCategoryChip extends StatelessWidget {
 }
 
 typedef _SegmentPosition = ({double left, double width});
-typedef _SegmentGeometry = ({
-  double gap,
-  double slot,
-  double selectedWidth,
-  double selectedExtraWidth,
-  bool selectedCategoryVisible,
-  bool selectedExtraVisible,
-});
+
+final class _SegmentGeometry {
+  const _SegmentGeometry({
+    required this.gap,
+    required this.slot,
+    required this.selectedWidth,
+    required this.selectedExtraWidth,
+    required this.selectedCategoryVisible,
+    required this.selectedExtraVisible,
+  });
+
+  final double gap;
+  final double slot;
+  final double selectedWidth;
+  final double selectedExtraWidth;
+  final bool selectedCategoryVisible;
+  final bool selectedExtraVisible;
+}
+
 typedef _SegmentPositions = ({
   List<_SegmentPosition> categories,
   List<_SegmentPosition> extras,
@@ -931,7 +942,7 @@ class _SegmentLayout extends StatelessWidget {
       selectedCategoryVisible,
       selectedExtraVisible,
     );
-    return (
+    return _SegmentGeometry(
       gap: gap,
       slot: widths.slot,
       selectedWidth: widths.selectedWidth,

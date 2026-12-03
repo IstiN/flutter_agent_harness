@@ -163,10 +163,11 @@ final class ToolAvailabilityGate {
     for (final name in names) {
       final id = _idByName[name];
       if (id == null) continue;
-      if (resolution.discoverableIds.contains(id) && _mounted.add(id)) {
-        mountedNow.add(name);
-      } else if (resolution.discoverableNames.contains(name) &&
-          _mountedNames.add(name)) {
+      // Newly mounted under either identity (by registry id or by raw
+      // name) — the same "first sighting" act marks it mounted.
+      if ((resolution.discoverableIds.contains(id) && _mounted.add(id)) ||
+          (resolution.discoverableNames.contains(name) &&
+              _mountedNames.add(name))) {
         mountedNow.add(name);
       }
     }

@@ -40,6 +40,11 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 final class GemmaLeftoverCleanupReport {
   const GemmaLeftoverCleanupReport(this.deleted, this.failed);
 
+  /// Nothing found, nothing failed — the clean-boot baseline.
+  const GemmaLeftoverCleanupReport.empty()
+    : deleted = const [],
+      failed = const [];
+
   /// Deleted artifact paths/names (IO: absolute sandbox paths; web: OPFS
   /// entry names).
   final List<String> deleted;
@@ -137,7 +142,7 @@ Future<GemmaLeftoverCleanupReport> _cleanupIo(ExecutionEnv env) async {
   if (root == projectMountSegment || root.startsWith('$projectMountSegment/')) {
     // Unwrapping failed to leave the mounted-user-project namespace —
     // never walk it (the plugin stored nothing there anyway).
-    return GemmaLeftoverCleanupReport(const [], const []);
+    return const GemmaLeftoverCleanupReport.empty();
   }
   if (!root.endsWith('/')) root = '$root/';
 
@@ -187,7 +192,7 @@ Future<GemmaLeftoverCleanupReport> _cleanupWeb(
     entries = await store.listRoot();
   } on Object {
     // The storage root itself is unreadable: nothing to clean, non-fatal.
-    return const GemmaLeftoverCleanupReport([], []);
+    return const GemmaLeftoverCleanupReport.empty();
   }
   for (final entry in entries) {
     final isArtifact =

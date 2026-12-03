@@ -231,7 +231,7 @@ AgentTool calendarAddTool(CalendarApi calendar) {
         recurrence: recurrence.rule,
       );
       return ToolExecutionResult.text(
-        'Created ${_renderEvent((id: id, title: title, start: slot.start, end: slot.end, allDay: slot.allDay, calendar: _text(arguments, 'calendar'), location: _text(arguments, 'location'), notes: _text(arguments, 'notes'), url: _text(arguments, 'url'), alarms: alarms, recurrence: recurrence.rule))} (id: $id).',
+        'Created ${_renderEvent(CalendarEvent(id: id, title: title, start: slot.start, end: slot.end, allDay: slot.allDay, calendar: _text(arguments, 'calendar'), location: _text(arguments, 'location'), notes: _text(arguments, 'notes'), url: _text(arguments, 'url'), alarms: alarms, recurrence: recurrence.rule))} (id: $id).',
       );
     },
   );
@@ -309,7 +309,7 @@ AgentTool calendarUpdateTool(CalendarApi calendar) {
         span: span,
       );
       return ToolExecutionResult.text(
-        'Updated ${_renderEvent((id: event.id, title: title, start: start, end: end, allDay: allDay, calendar: calendarName, location: location, notes: notes, url: url, alarms: alarms ?? event.alarms, recurrence: recurrence.rule ?? (recurrence.remove ? null : event.recurrence)), showDate: true)}.',
+        'Updated ${_renderEvent(CalendarEvent(id: event.id, title: title, start: start, end: end, allDay: allDay, calendar: calendarName, location: location, notes: notes, url: url, alarms: alarms ?? event.alarms, recurrence: recurrence.rule ?? (recurrence.remove ? null : event.recurrence)), showDate: true)}.',
       );
     },
   );

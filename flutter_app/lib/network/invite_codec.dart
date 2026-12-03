@@ -200,7 +200,7 @@ int _effectivePort(Uri uri, String wsScheme) =>
 String buildPublicAgentInvite({required Uri hubUri, required String channel}) {
   if (hubUri.scheme != 'wss') {
     throw AgentInviteFormatException(
-      "agent invite scheme must be wss, got '\${hubUri.scheme}'",
+      "agent invite scheme must be wss, got '${hubUri.scheme}'",
     );
   }
   if (hubUri.host.isEmpty) {

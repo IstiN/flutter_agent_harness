@@ -24,6 +24,7 @@ import '../providers/provider_common.dart' show messagesContainImages;
 import '../providers/provider_tuning.dart'
     show describeRunIdleWindow, stallNoticeThreshold;
 import 'fa_tui_stub.dart' if (dart.library.io) 'fa_tui.dart';
+
 final class PendingSteering {
   PendingSteering({
     required this.message,
@@ -806,7 +807,7 @@ extension AgentCliSteering on AgentCli {
   @internal
   Future<void> queueRecoveredSteering(Session session) async {
     final recovered = await _recoverSessionSteering(session);
-    if (!identical(session, session)) return; // switched away mid-scan
+    if (!identical(session, this.session)) return; // switched away mid-scan
     if (recovered.isEmpty) {
       recoveredSteering = null;
       return;

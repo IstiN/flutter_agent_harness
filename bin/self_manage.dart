@@ -1845,9 +1845,9 @@ Future<void> _maybeRemoveDataDir(
 void _removeFromUserPath(String binDir) {
   final script =
       '\$p = [Environment]::GetEnvironmentVariable("Path", "User"); '
-      '\$parts = \$p -split ";" | Where-Object { \$_ -and '
+      '\$parts = \$p -split ";" | Where-Object { \$_ -and ' // crap:ignore: literal $ for PowerShell variables — intentional escaping, not Dart interpolation
       '(\$_.TrimEnd("\\") -ne "$binDir".TrimEnd("\\")) }; '
-      '[Environment]::SetEnvironmentVariable('
+      '[Environment]::SetEnvironmentVariable(' // crap:ignore: same PowerShell literal-$ script (see above)
       '"Path", (\$parts -join ";"), "User")';
   try {
     Process.runSync('powershell', ['-NoProfile', '-Command', script]);

@@ -362,10 +362,9 @@ bool _sedToggleFlag(String arg, _SedArgsState s) {
     s.quiet = true;
   } else if (arg.startsWith('-i')) {
     s.inPlace = true;
-  } else if (arg == '-E' || arg == '-r') {
-    // Extended regex is the only syntax this subset supports anyway.
-  } else if (arg == '--') {
-    // End of options.
+  } else if (arg == '-E' || arg == '-r' || arg == '--') {
+    // Extended regex (`-E`/`-r`) is the only syntax this subset supports
+    // anyway; `--` ends options. Both are accepted no-ops here.
   } else {
     return false;
   }

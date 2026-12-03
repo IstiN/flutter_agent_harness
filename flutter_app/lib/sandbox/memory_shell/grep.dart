@@ -9,21 +9,32 @@
 library;
 
 /// The match options compiled from the grep flag set.
-typedef GrepQuery = ({
-  RegExp regex,
-  bool invert,
-  bool lineNumber,
-  bool countOnly,
-  bool filesOnly,
-  bool quiet,
+final class GrepQuery {
+  const GrepQuery({
+    required this.regex,
+    required this.invert,
+    required this.lineNumber,
+    required this.countOnly,
+    required this.filesOnly,
+    required this.quiet,
+    required this.maxCount,
+    required this.onlyMatching,
+  });
+
+  final RegExp regex;
+  final bool invert;
+  final bool lineNumber;
+  final bool countOnly;
+  final bool filesOnly;
+  final bool quiet;
 
   /// `-m N`: stop emitting after N selected lines per file (with `-o`:
   /// N matches). Null = unbounded.
-  int? maxCount,
+  final int? maxCount;
 
   /// `-o`: print each match on its own line instead of the whole line.
-  bool onlyMatching,
-});
+  final bool onlyMatching;
+}
 
 /// Compiles the flag set into a [RegExp] plus the per-line match options.
 /// Throws [FormatException]-wrapped [ArgumentError]-free: returns the error
@@ -61,7 +72,7 @@ GrepCompiled compileGrepQuery(
     );
   }
   return (
-    query: (
+    query: GrepQuery(
       regex: regex,
       invert: invert,
       lineNumber: lineNumber,

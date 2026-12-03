@@ -146,6 +146,28 @@ final class _ManifestEntry {
 /// as a license to write unlocked, and the resulting lost update erased
 /// a live job's running.json entry: never re-adopted, never reaped,
 /// invisible across runs.
+/// The boot reconcile outcome: what the sweep killed ([dropped], of
+/// which [aged] were past the stale belt), what survived for boot
+/// re-adoption ([kept]), the own-pid kill set ([pids]), and whether
+/// the platform could verify liveness at all ([probed]).
+final class _RegistryReconcile {
+  const _RegistryReconcile({
+    required this.pids,
+    required this.quarantined,
+    required this.dropped,
+    required this.aged,
+    required this.kept,
+    required this.probed,
+  });
+
+  final List<int> pids;
+  final bool quarantined;
+  final int dropped;
+  final int aged;
+  final List<_ManifestEntry> kept;
+  final bool probed;
+}
+
 final class ManifestLockTimeout implements Exception {
   const ManifestLockTimeout(this.bound);
 
@@ -511,27 +533,16 @@ final class WaitingCoordinator {
   /// survived get one warning line, then are reaped.
   Future<void> captureLostJobs() async {
     lostJobs = 0;
-    final ({
-      List<int> pids,
-      bool quarantined,
-      int dropped,
-      int aged,
-      List<_ManifestEntry> kept,
-      bool probed,
-    })
-    reconcile;
+    _RegistryReconcile reconcile;
     try {
       reconcile = await _reconcileRegistry();
-    } on ManifestLockTimeout catch (error) {
-      // The boot reconcile itself is skipped — never raced unlocked over
-      // a rival's registry (issue #2266): surface the named failure and
+    } on Object catch (error) {
+      // Both the lock timeout and a real fs failure mean the boot
+      // reconcile itself is skipped — never raced unlocked over a
+      // rival's registry (issue #2266): surface the named failure and
       // keep the honest "reconcile unavailable" state instead of a
       // silently partial boot. A later boot retries.
-      _noteRegistryLockFailure('boot reconcile skipped: $error');
-      return;
-    } on FileError catch (error) {
-      // An unoccupied lock path makes the claim refusal a real fs failure,
-      // not contention. Surface its errno + OS detail without the wait.
+      if (error is! ManifestLockTimeout && error is! FileError) rethrow;
       _noteRegistryLockFailure('boot reconcile skipped: $error');
       return;
     }
@@ -605,17 +616,7 @@ final class WaitingCoordinator {
   /// [kept] carries the verified-live entries for boot re-adoption
   /// (issue #2201 AC5); [probed] says whether the platform could actually
   /// verify (a null table = unverifiable — nothing may adopt on it).
-  Future<
-    ({
-      List<int> pids,
-      bool quarantined,
-      int dropped,
-      int aged,
-      List<_ManifestEntry> kept,
-      bool probed,
-    })
-  >
-  _reconcileRegistry() async {
+  Future<_RegistryReconcile> _reconcileRegistry() async {
     var pids = const <int>[];
     var quarantined = false;
     var dropped = 0;
@@ -662,7 +663,7 @@ final class WaitingCoordinator {
       }
       kept = live;
     });
-    return (
+    return _RegistryReconcile(
       pids: pids,
       quarantined: quarantined,
       dropped: dropped,
@@ -753,9 +754,11 @@ final class WaitingCoordinator {
       await _withRegistryLock(() async {
         await _writeRegistryEntries(await mutate(await _readRegistryEntries()));
       });
-    } on ManifestLockTimeout catch (error) {
-      _noteRegistryLockFailure(error);
-    } on FileError catch (error) {
+    } on Object catch (error) {
+      // A lock-bound timeout (issue #2266) and a real fs failure share
+      // the same contract: the mutation is SKIPPED and the named
+      // failure surfaces, rather than racing the winner unlocked.
+      if (error is! ManifestLockTimeout && error is! FileError) rethrow;
       _noteRegistryLockFailure(error);
     }
   }
@@ -1662,8 +1665,7 @@ extension AgentCliWaitingSeams on AgentCli {
   /// reconcile adopts by, without opening a session. Null restores the
   /// live `session.cachedId`.
   @visibleForTesting
-  set waitingOwnerTagForTest(String? owner) =>
-      waiting.ownerTagOverride = owner;
+  set waitingOwnerTagForTest(String? owner) => waiting.ownerTagOverride = owner;
 
   /// Test seam (gh-2413): the boot sweep's `ps -ax -o pid=,pgid=` fixture
   /// (`reapOrphanJobGroups`' group table). Null restores the real probe.

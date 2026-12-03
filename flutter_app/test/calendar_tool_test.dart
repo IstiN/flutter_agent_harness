@@ -141,7 +141,7 @@ CalendarEvent _event({
   String? url,
   List<int>? alarms,
   CalendarRecurrence? recurrence,
-}) => (
+}) => CalendarEvent(
   id: id,
   title: title,
   start: start,
@@ -213,7 +213,7 @@ void main() {
             title: 'Sync',
             start: day.add(const Duration(hours: 9)),
             end: day.add(const Duration(hours: 9, minutes: 30)),
-            recurrence: (
+            recurrence: CalendarRecurrence(
               frequency: 'weekly',
               interval: 1,
               daysOfWeek: const ['MO', 'TH'],
@@ -229,7 +229,7 @@ void main() {
             title: 'Report',
             start: day.add(const Duration(hours: 17)),
             end: day.add(const Duration(hours: 18)),
-            recurrence: (
+            recurrence: CalendarRecurrence(
               frequency: 'daily',
               interval: 1,
               daysOfWeek: null,
@@ -272,7 +272,7 @@ void main() {
         int interval = 1,
         List<String>? daysOfWeek,
         List<int>? daysOfMonth,
-      }) => (
+      }) => CalendarRecurrence(
         frequency: frequency,
         interval: interval,
         daysOfWeek: daysOfWeek,
@@ -856,7 +856,7 @@ void main() {
             title: 'Gym',
             start: DateTime(2026, 7, 25, 18),
             end: DateTime(2026, 7, 25, 19),
-            recurrence: (
+            recurrence: CalendarRecurrence(
               frequency: 'daily',
               interval: 1,
               daysOfWeek: null,
@@ -1152,7 +1152,7 @@ CalendarEvent ev(
   DateTime end, {
   String? calendar,
   String? location,
-}) => (
+}) => CalendarEvent(
   id: id,
   title: title,
   start: start,

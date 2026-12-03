@@ -144,9 +144,8 @@ final class EnvLocalDriveStore implements LocalDriveStore {
     if (entry is! Map) return null;
     try {
       return DriveItemMeta.fromJson(entry.cast<String, Object?>());
-    } on FormatException {
-      return null;
-    } on TypeError {
+    } on Object catch (error) {
+      if (error is! FormatException && error is! TypeError) rethrow;
       return null;
     }
   }

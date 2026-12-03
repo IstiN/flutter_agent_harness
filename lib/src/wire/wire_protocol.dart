@@ -693,11 +693,10 @@ class AgentWireProtocol {
       if (kind == 'unknown_event') return _decodeUnknownEvent(frame);
       // Forward-compat passthrough (E3): unknown kinds keep the run alive.
       return UnknownWireEvent(kind, frame);
-    } on TypeError catch (error) {
-      throw WireProtocolException('malformed "$kind" event frame: $error');
-    } on FormatException catch (error) {
-      // Nested fromJson layers signal malformed payloads as FormatException
-      // (e.g. an unknown message role) — surface the declared type.
+    } on Object catch (error) {
+      // A decoding TypeError (shape drift) and a nested FormatException
+      // (e.g. an unknown message role) are both "malformed frame".
+      if (error is! TypeError && error is! FormatException) rethrow;
       throw WireProtocolException('malformed "$kind" event frame: $error');
     }
   }
@@ -1122,9 +1121,10 @@ class AgentWireProtocol {
     try {
       if (decoder != null) return decoder(frame);
       return WireUnknownCommand(kind: kind, raw: frame);
-    } on TypeError catch (error) {
-      throw WireProtocolException('malformed "$kind" command frame: $error');
-    } on FormatException catch (error) {
+    } on Object catch (error) {
+      // A decoding TypeError (shape drift) and a nested FormatException
+      // are both "malformed command frame".
+      if (error is! TypeError && error is! FormatException) rethrow;
       throw WireProtocolException('malformed "$kind" command frame: $error');
     }
   }

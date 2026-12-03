@@ -638,7 +638,7 @@ final class SessionChunkReader {
     if (info.size == 0) return null;
     if (info.size <= _nameProbeBytes) {
       // One window covers the file - the whole name history is probed.
-      return _newestSessionInfoInWindow(0, info.size, info.size);
+      return _newestSessionInfoInWindow(0, info.size);
     }
     final head = await _newestSessionInfoInWindow(
       0,
@@ -648,7 +648,6 @@ final class SessionChunkReader {
     final tail = await _newestSessionInfoInWindow(
       info.size - _nameProbeBytes,
       info.size,
-      info.size,
     );
     return tail ?? head;
   }
@@ -656,25 +655,27 @@ final class SessionChunkReader {
   /// The newest `session_info` record whose LINE starts inside
   /// [start, end), probed with a needle-length overlap past each edge
   /// so a gate hit on a line crossing the boundary still resolves
-  /// through the line-seek parse. `null` when the window sees no
-  /// session_info.
+  /// through the line-seek parse. [size] is the file size; it defaults
+  /// to [end] (the window covering the whole tail of the file).
+  /// `null` when the window sees no session_info.
   Future<SessionInfoRecord?> _newestSessionInfoInWindow(
     int start,
-    int end,
-    int size,
-  ) async {
+    int end, [
+    int? size,
+  ]) async {
+    final fileSize = size ?? end;
     if (end <= start) return null;
     final needle = ascii.encode(_sessionInfoNeedle);
     final overlap = needle.length - 1;
     final readStart = start > overlap ? start - overlap : 0;
-    final readEnd = end + overlap < size ? end + overlap : size;
+    final readEnd = end + overlap < fileSize ? end + overlap : fileSize;
     final bytes = await _readRange(readStart, readEnd);
     for (var i = bytes.length - needle.length; i >= 0; i--) {
       if (bytes[i] != needle[0]) continue;
       if (!_matchesAsciiAt(bytes, i, needle)) continue;
       final (lineStart, record) = await _parseLineContaining(
         readStart + i,
-        size,
+        fileSize,
       );
       if (lineStart >= end) continue; // the record lives beyond the window
       if (record is SessionInfoRecord) return record;

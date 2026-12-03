@@ -223,24 +223,42 @@ String? resolveSshIdentityPem({
 
 /// Parsed `ssh` command line (see `SandboxSshBuiltins._parseSshArgs`); the
 /// error field carries the usage result for a malformed invocation.
-typedef _SshArgs = ({
-  SandboxBuiltinResult? error,
-  String? identity,
-  String user,
-  String host,
-  int port,
-  List<String> command,
-});
+final class _SshArgs {
+  const _SshArgs({
+    required this.error,
+    required this.identity,
+    required this.user,
+    required this.host,
+    required this.port,
+    required this.command,
+  });
+
+  final SandboxBuiltinResult? error;
+  final String? identity;
+  final String user;
+  final String host;
+  final int port;
+  final List<String> command;
+}
 
 /// Parsed `sftp` command line (see `SandboxSshBuiltins._parseSftpArgs`).
-typedef _SftpArgs = ({
-  SandboxBuiltinResult? error,
-  String? identity,
-  String? batchFile,
-  String user,
-  String host,
-  int port,
-});
+final class _SftpArgs {
+  const _SftpArgs({
+    required this.error,
+    required this.identity,
+    required this.batchFile,
+    required this.user,
+    required this.host,
+    required this.port,
+  });
+
+  final SandboxBuiltinResult? error;
+  final String? identity;
+  final String? batchFile;
+  final String user;
+  final String host;
+  final int port;
+}
 
 /// Mutable `ssh`/`sftp` leading-option scan state: the identity, batch
 /// file, login user, port, and where the operands start. [error] carries
@@ -525,7 +543,7 @@ final class SandboxSshBuiltins {
     List<String> args, {
     required Map<String, String> env,
   }) {
-    _SshArgs usage([SandboxBuiltinResult? result]) => (
+    _SshArgs usage([SandboxBuiltinResult? result]) => _SshArgs(
       error: result ?? _error(_sshUsage, 2),
       identity: null,
       user: '',
@@ -552,7 +570,7 @@ final class SandboxSshBuiltins {
     }
     final remote = _parseDestination(destination, user: scan.user, env: env);
     if (remote == null) return usage();
-    return (
+    return _SshArgs(
       error: null,
       identity: scan.identity,
       user: remote.user,
@@ -1235,7 +1253,7 @@ final class SandboxSshBuiltins {
     List<String> args, {
     required Map<String, String> env,
   }) {
-    _SftpArgs usage([SandboxBuiltinResult? result]) => (
+    _SftpArgs usage([SandboxBuiltinResult? result]) => _SftpArgs(
       error: result ?? _error(_sftpUsage, 2),
       identity: null,
       batchFile: null,
@@ -1252,7 +1270,7 @@ final class SandboxSshBuiltins {
     final destination = args[i];
     final remote = _parseDestination(destination, env: env);
     if (remote == null) return usage();
-    return (
+    return _SftpArgs(
       error: null,
       identity: scan.identity,
       batchFile: scan.batchFile,

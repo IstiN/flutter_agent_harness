@@ -867,12 +867,12 @@ int _lastRenumberingBoundaryIndex(List<Message> messages) {
 
 /// The riding-set selection result.
 final class _RidingSelection {
-  const _RidingSelection(
-    this.currentKeys,
-    this.ridingKeys,
-    this.indexByKey,
-    this.drops,
-    this.currentImageCount, {
+  const _RidingSelection({
+    this.currentKeys = const {},
+    this.ridingKeys = const {},
+    this.indexByKey = const {},
+    required this.drops,
+    required this.currentImageCount,
     this.evictedKeys = const {},
     this.strippedCount = 0,
     this.evictedCount = 0,
@@ -962,11 +962,8 @@ _RidingSelection _selectRiding(
       evict(key, fromCurrent: currentSet.contains(key), strip: true);
     }
     return _RidingSelection(
-      const {},
-      const {},
-      const {},
-      evictedDrops,
-      currentOrdered.length,
+      drops: evictedDrops,
+      currentImageCount: currentOrdered.length,
       evictedKeys: evicted,
       strippedCount: strippedCount,
       evictedCount: evictedCount,
@@ -1021,11 +1018,11 @@ _RidingSelection _selectRiding(
   final drops = [...evictedDrops, ...current.drops, ...history.drops];
   final ridingKeys = {...current.ride, ...history.ride};
   return _RidingSelection(
-    current.ride,
-    ridingKeys,
-    {for (final key in ridingKeys) key: entryByKey[key]!.index},
-    drops,
-    currentOrdered.length,
+    currentKeys: current.ride,
+    ridingKeys: ridingKeys,
+    indexByKey: {for (final key in ridingKeys) key: entryByKey[key]!.index},
+    drops: drops,
+    currentImageCount: currentOrdered.length,
     evictedKeys: evicted,
     strippedCount: strippedCount,
     evictedCount: evictedCount,

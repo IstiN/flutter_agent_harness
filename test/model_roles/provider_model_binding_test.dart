@@ -584,10 +584,28 @@ void main() {
     });
   });
 
-  group('BindingProvenance.label (issue #1992 CRAP tier)', () {
-    test('every provenance renders its own enum name', () {
+  group('BindingProvenance.value stability (enum_name_contract)', () {
+    test('every provenance pins its persisted keyword byte-identical', () {
+      const expected = <BindingProvenance, String>{
+        BindingProvenance.env: 'env',
+        BindingProvenance.flag: 'flag',
+        BindingProvenance.restore: 'restore',
+        BindingProvenance.command: 'command',
+        BindingProvenance.queue: 'queue',
+        BindingProvenance.media: 'media',
+        BindingProvenance.app: 'app',
+      };
       for (final provenance in BindingProvenance.values) {
-        expect(provenance.label, provenance.name, reason: '$provenance');
+        expect(provenance.value, expected[provenance], reason: '$provenance');
+        // The identifier must stay aligned with the persisted keyword —
+        // if a rename is ever wanted, the value string must NOT follow.
+        expect(provenance.name, expected[provenance], reason: '$provenance');
+      }
+    });
+
+    test('label still renders the persisted value (issue #1992/#1713)', () {
+      for (final provenance in BindingProvenance.values) {
+        expect(provenance.label, provenance.value, reason: '$provenance');
       }
     });
   });

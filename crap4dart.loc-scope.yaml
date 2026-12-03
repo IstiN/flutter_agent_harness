@@ -37,8 +37,9 @@ coverage:
   branch_coverage: false
 
 # 0.9.5 default-enables ALL built-in gates; only loc is enforced here,
-# everything else disabled explicitly so a bare `check` means exactly
-# the ≤2800-line ceiling over test/ + example/.
+# and every other gate — including every 0.32.0 addition — is disabled
+# EXPLICITLY so a bare `check` means exactly the ≤2800-line ceiling over
+# test/ + example/.
 gates:
   loc:
     enabled: true
@@ -74,3 +75,18 @@ gates:
   accessibility: {enabled: false}
   hardcoded_strings: {enabled: false}
   broken_goldens: {enabled: false}
+  # crap4dart 0.32.0 gates: this config stays loc-ONLY by design (the
+  # package configs own the product-code gates). The structural and mass
+  # gates are pinned OFF explicitly — test/ + example/ findings for them
+  # are a separate follow-up decision (owner, 2026-12-02), never silently
+  # enforced here.
+  identical_branches: {enabled: false}
+  collapsible_flow: {enabled: false}
+  implicit_state: {enabled: false}
+  record_size: {enabled: false}
+  enum_name_contract: {enabled: false}
+  string_hazards: {enabled: false}
+  scattered_constants: {enabled: false}
+  record_named_fields: {enabled: false}
+  inline_record_types: {enabled: false}
+  non_null_assertion: {enabled: false}

@@ -110,9 +110,7 @@ final class FileNetworkCredentialStore implements NetworkCredentialStore {
   Future<void> _bestEffortMode(FileSystemEntity entity, int mode) async {
     if (Platform.isWindows) return;
     try {
-      if (entity is File) {
-        await Process.run('chmod', [mode.toRadixString(8), entity.path]);
-      } else if (entity is Directory) {
+      if (entity is File || entity is Directory) {
         await Process.run('chmod', [mode.toRadixString(8), entity.path]);
       }
     } on Object {
