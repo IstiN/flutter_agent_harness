@@ -20,6 +20,7 @@ import '../exceptions.dart';
 import '../model.dart';
 import '../model_roles/model_roles.dart';
 import '../model_roles/provider_model_binding.dart';
+import '../providers/copilot_oauth.dart' show copilotChainProviderKind;
 import '../session/session_record.dart';
 import '../session/session_repo.dart';
 import '../session_repair.dart' show SessionRepairReport, repairSessionLedgers;
@@ -1702,22 +1703,49 @@ extension AgentCliSessionCommands on AgentCli {
   }) async {
     if (!config.folderModelStateApplies) return;
     // 1. The session's own name-bound leaf binding wins.
-    if (leafModel != null &&
-        (leafModel.baseUrl != null || leafModel.customProvider != null)) {
-      final spec = resolveCliProviderSpec(leafModel.provider);
-      if (spec != null) {
-        await _applyRestoredModelBinding(
-          session,
-          providerKind: spec.kind,
-          modelId: leafModel.modelId,
-          baseUrl: leafModel.baseUrl,
-          customProviderName: leafModel.customProvider,
-        );
-        return;
-      }
-      // An unresolvable leaf provider falls through to the folder state.
-    }
+    if (await _restoreLeafPinBinding(session, leafModel: leafModel)) return;
     // 2. The folder state.
+    await _restoreFolderStateBinding(session, leafModel: leafModel);
+  }
+
+  /// Restore step 1: the session's own name-bound leaf binding. Returns
+  /// true when it bound (the caller stops); an unresolvable leaf provider
+  /// falls through to the folder state (E1 — the model is kept).
+  Future<bool> _restoreLeafPinBinding(
+    Session session, {
+    ProviderModelIdBaseUrlCustomProvider? leafModel,
+  }) async {
+    if (leafModel == null ||
+        (leafModel.baseUrl == null && leafModel.customProvider == null)) {
+      return false;
+    }
+    final spec = resolveCliProviderSpec(leafModel.provider);
+    if (spec == null) return false;
+    await _applyRestoredModelBinding(
+      session,
+      // gh-2602: the leaf pin of an older build can carry the generic
+      // kind too — the credential rule heals it before it binds, the
+      // same way step 2 heals the folder state (the healed provider
+      // lands in the session's model_change via _finishRestoreBinding).
+      providerKind: _restoreChainKind(
+        providerKind: spec.kind,
+        baseUrl: leafModel.baseUrl,
+        entry: leafModel.customProvider == null
+            ? null
+            : config.customProviders?.find(leafModel.customProvider!),
+      ),
+      modelId: leafModel.modelId,
+      baseUrl: leafModel.baseUrl,
+      customProviderName: leafModel.customProvider,
+    );
+    return true;
+  }
+
+  /// Restore step 2: the per-folder model state.
+  Future<void> _restoreFolderStateBinding(
+    Session session, {
+    required ProviderModelIdBaseUrlCustomProvider? leafModel,
+  }) async {
     final state = await loadFolderModelState(
       env,
       sessionsRoot: config.sessionRoot,
@@ -1726,12 +1754,74 @@ extension AgentCliSessionCommands on AgentCli {
     if (state == null) return;
     final pin = folderStateProviderEntry(state, config.customProviders);
     if (pin.note != null) io.writeln(style.dim('note: ${pin.note}'));
+    // gh-2602 AC9: a resume whose boundary-bounded walk left the
+    // session's model_change OUTSIDE the resident window derives NO leaf
+    // pin — the folder state wins here. The silent fallthrough was the
+    // v1.0.821→v1.0.823 regression window (the poisoned state won
+    // invisibly), so a tail projection with no pin says so. A fully
+    // resident session with no pin never had one — the folder's per-folder
+    // memory applying silently is the designed behavior.
+    final walk = session.resumeWalkReport();
+    if (leafModel == null &&
+        agent.state.messages.isNotEmpty &&
+        (walk.droppedByBudget > 0 || walk.hasOlder)) {
+      io.writeln(
+        style.dim(
+          "note: resumed a trimmed transcript with no model pin — this "
+          "folder's saved model binding applies",
+        ),
+      );
+    }
+    final restoredKind = _restoreChainKind(
+      providerKind: state.providerKind,
+      baseUrl: state.baseUrl,
+      entry: pin.entry,
+    );
+    if (restoredKind != state.providerKind) {
+      // gh-2602: persist the healed kind back — the folder state was the
+      // re-poison vector (every boot restored the generic kind onto the
+      // Copilot host and rewrote it from the unhealed fields). The state
+      // file is a per-folder cache, not the stored config: healing it is
+      // the convergence the restore's own 'restored ... (copilot)' line
+      // announces.
+      await saveFolderModelState(
+        env,
+        sessionsRoot: config.sessionRoot,
+        cwd: env.cwd,
+        providerKind: restoredKind,
+        modelId: state.modelId,
+        baseUrl: state.baseUrl,
+        customProvider: state.customProvider,
+      );
+    }
     await _applyRestoredModelBinding(
       session,
-      providerKind: state.providerKind,
+      providerKind: restoredKind,
       modelId: state.modelId,
       baseUrl: state.baseUrl,
       customProviderName: pin.entry?.name,
+    );
+  }
+
+  /// The provider kind a restore must serve for its persisted triple
+  /// (gh-2602): the pinned entry's own `apiType` kind when one is named
+  /// (the entry IS the credential's identity), judged by the Copilot
+  /// credential rule — a Copilot host or `FA_KEY_COPILOT_*` key slot
+  /// under a generic kind is healed to `copilot` BEFORE the binding
+  /// applies. Everything else returns the persisted kind byte-identically:
+  /// the restore never rewrites a kind the credential rule does not move.
+  String _restoreChainKind({
+    required String providerKind,
+    required String? baseUrl,
+    required CustomProviderEntry? entry,
+  }) {
+    final entryKind = entry == null
+        ? null
+        : resolveCliProviderSpec(entry.apiType)?.kind;
+    return copilotChainProviderKind(
+      entryKind ?? providerKind,
+      baseUrl: baseUrl,
+      apiKeyName: entry?.keyName,
     );
   }
 
@@ -2009,7 +2099,15 @@ extension AgentCliSessionCommands on AgentCli {
     try {
       resolver.setDefaultChain([
         ModelRef(
-          provider: spec.name,
+          // gh-2602: the boot restore re-pins with the credential's kind —
+          // a persisted triple carrying a generic kind onto a Copilot
+          // host/key slot (an older build's or the app's write) must not
+          // re-enter the 401-bound shape on every boot.
+          provider: copilotChainProviderKind(
+            spec.name,
+            baseUrl: built.baseUrl,
+            apiKeyName: pinnedKeyName,
+          ),
           modelId: built.id,
           baseUrl: built.baseUrl,
           contextWindow: built.contextWindow,

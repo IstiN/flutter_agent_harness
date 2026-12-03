@@ -267,6 +267,26 @@ CopilotTokenManager _manager(
 );
 
 void main() {
+  group('isCopilotBaseUrl', () {
+    test('the real Copilot API hosts and the apex domain match', () {
+      expect(isCopilotBaseUrl(copilotIndividualBaseUrl), isTrue);
+      expect(isCopilotBaseUrl(copilotBusinessBaseUrl), isTrue);
+      expect(isCopilotBaseUrl(copilotEnterpriseBaseUrl), isTrue);
+      expect(isCopilotBaseUrl('https://githubcopilot.com/v1'), isTrue);
+    });
+
+    test('a host merely ENDING in the suffix is not a Copilot endpoint '
+        '(dot boundary)', () {
+      expect(isCopilotBaseUrl('https://notgithubcopilot.com/v1'), isFalse);
+      expect(isCopilotBaseUrl('https://fakegithubcopilot.com'), isFalse);
+      expect(isCopilotBaseUrl('https://xgithubcopilot.com.evil.test'), isFalse);
+    });
+
+    test('unparseable input is not a Copilot endpoint', () {
+      expect(isCopilotBaseUrl(''), isFalse);
+    });
+  });
+
   group('fetchCopilotApiToken', () {
     test(
       'exchanges the GitHub token with the editor identity headers',

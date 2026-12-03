@@ -535,6 +535,95 @@ void main() {
 
       expect(line, contains('verify it is valid'));
       expect(line, contains(zaiKeyName));
+      });
+  });
+
+  group('gh-2602 AC5: a mismatched Copilot chain names the kind, never '
+      'blames the key', () {
+    const enterpriseUrl = 'https://api.enterprise.githubcopilot.com';
+    const proxyUrl = 'https://copilot-proxy.corp.example.com/v1';
+    const copilotKey = 'FA_KEY_COPILOT_COPILOT_ULADZIMIR_KLYSHEVICH_EPAM';
+
+    Future<KeyStatusRenderer> rendererOf({
+      bool rolesDriven = true,
+      String providerKind = 'openai-completions',
+      CustomProviderRegistry? registry,
+      String? activeCustomName,
+    }) async {
+      final store = FakeSecureKeyStore()..map[copilotKey] = 'ghu_valid';
+      final keys = SecureKeyCache(store);
+      await keys.preload(store.map.keys.toList());
+      return KeyStatusRenderer(
+        rolesDriven: rolesDriven,
+        providerKind: providerKind,
+        explicitToken: false,
+        activeCustomName: activeCustomName,
+        red: (message) => message,
+        secureKeys: keys,
+        customProviders: registry,
+        envVarIsSet: (name) => false,
+        envVarValue: (name) => null,
+      );
+    }
+
+    test('a copilot-host chain under a non-copilot kind says the entry kind '
+        'must be copilot — before any «verify it is valid»', () async {
+      final renderer = await rendererOf(
+        registry: CustomProviderRegistry([
+          CustomProviderEntry(
+            name: 'copilot-work',
+            apiType: 'copilot',
+            baseUrl: enterpriseUrl,
+            modelId: 'gemini-4-carbon',
+            keyName: copilotKey,
+          ),
+        ]),
+        activeCustomName: 'copilot-work',
+      );
+      final hint = renderer.authHint(enterpriseUrl);
+      expect(hint, contains('must be copilot (token exchange required)'));
+      expect(hint, contains('/model to re-pin as copilot'));
+      // The key is VALID — the enrichment must not blame it.
+      expect(hint, isNot(contains('verify it is valid')));
+    });
+
+    test(
+      'the key-name rule fires on a proxy baseUrl too (gh-2602 E2)',
+      () async {
+        final renderer = await rendererOf(
+          registry: CustomProviderRegistry([
+            CustomProviderEntry(
+              name: 'copilot-proxy',
+              apiType: 'openai',
+              baseUrl: proxyUrl,
+              modelId: 'gemini-4-carbon',
+              keyName: copilotKey,
+            ),
+          ]),
+          activeCustomName: 'copilot-proxy',
+        );
+        final hint = renderer.authHint(proxyUrl);
+        expect(hint, contains('must be copilot (token exchange required)'));
+        expect(hint, isNot(contains('verify it is valid')));
+      },
+    );
+
+    test('a correct copilot chain with a dead GitHub token keeps the '
+        're-issue path — no kind-mismatch suffix (REG)', () async {
+      final renderer = await rendererOf(providerKind: 'copilot');
+      final line = renderer.errorLine(
+        'Copilot token exchange failed: GitHub token rejected (401)',
+        enterpriseUrl,
+      );
+      expect(line, contains('Copilot token exchange'));
+      expect(line, isNot(contains('must be copilot')));
+    });
+
+    test('non-roles mode gets the same kind-naming enrichment', () async {
+      final renderer = await rendererOf(rolesDriven: false);
+      final hint = renderer.authHint(enterpriseUrl);
+      expect(hint, contains('must be copilot (token exchange required)'));
+      expect(hint, isNot(contains('verify it is valid')));
     });
   });
 }
