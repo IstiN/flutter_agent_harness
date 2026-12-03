@@ -31,6 +31,9 @@ import 'hub_identity.dart';
 import 'hub_transport.dart';
 import 'messaging_repository.dart';
 
+typedef NameId = ({String name, String id});
+typedef TextSender = ({String text, ({String name, String id})? sender});
+
 /// The link state surfaced for host UI (the app's "Agent network" row):
 /// honest connection status, never a silent half-state.
 enum HubLinkState {
@@ -983,7 +986,7 @@ final class HubMessagingRepository
 /// relayed frame is the fa_network relay's hub agent id — without this
 /// block the human author is invisible to DAP agents. Null when the
 /// payload predates the convention or names no one.
-({String name, String id})? _payloadSender(String plaintext) {
+NameId? _payloadSender(String plaintext) {
   if (!plaintext.startsWith('{')) return null;
   try {
     final decoded = jsonDecode(plaintext);
@@ -1002,9 +1005,7 @@ final class HubMessagingRepository
 /// Unwraps the channel-payload envelope: the text, plus the human sender
 /// when present. Raw plaintext (pure-DAP agents, older apps) passes
 /// through untouched — the text IS the payload.
-({String text, ({String name, String id})? sender}) _unwrapChannelPayload(
-  String plaintext,
-) {
+TextSender _unwrapChannelPayload(String plaintext) {
   if (plaintext.startsWith('{')) {
     try {
       final decoded = jsonDecode(plaintext);

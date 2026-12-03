@@ -29,6 +29,10 @@ import 'extension_store.dart';
 import 'jsr_runtime.dart';
 import 'trust.dart';
 
+typedef LoadedExtExtHookDefPair = (_LoadedExt, ExtHookDef);
+typedef ListBoolPair = (List<ContentBlock>, bool);
+typedef StringDurationPair = (String, Duration?);
+
 /// A bridge call was refused by the host: the capability was never declared
 /// in the manifest (fs/keys), the exec allowlist rejected the command, or the
 /// host cannot serve the method here (unknown method, fs path escape).
@@ -506,7 +510,7 @@ final class JsExtensionHost {
 
   /// Every (extension, hook) pair for [event] across enabled extensions,
   /// in registration order.
-  Iterable<(_LoadedExt, ExtHookDef)> _hooksFor(ExtHookEvent event) sync* {
+  Iterable<LoadedExtExtHookDefPair> _hooksFor(ExtHookEvent event) sync* {
     for (final record in _enabledLoaded()) {
       for (final hook in record.commit.hooks) {
         if (hook.event == event) yield (record, hook);
@@ -518,7 +522,7 @@ final class JsExtensionHost {
   /// appending each returned `append` text (redacted) onto [content];
   /// anything else a hook returns is ignored with a log line. Returns the
   /// final content and whether anything was appended.
-  Future<(List<ContentBlock>, bool)> _runAfterHooks(
+  Future<ListBoolPair> _runAfterHooks(
     AfterToolCallContext context,
     String baseText,
     bool isError,
@@ -1040,7 +1044,7 @@ final class JsExtensionHost {
   /// The shell line and optional budget for one `exec.run`: extra
   /// arguments append to the command, a positive `timeoutMs` becomes a
   /// [Duration].
-  (String, Duration?) _execRequest(String command, Map<String, dynamic> args) {
+  StringDurationPair _execRequest(String command, Map<String, dynamic> args) {
     final extra = [
       for (final argument in (args['args'] as List? ?? const []))
         if (argument != null) '$argument',
