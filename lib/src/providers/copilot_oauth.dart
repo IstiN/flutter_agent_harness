@@ -36,10 +36,51 @@ const copilotBusinessBaseUrl = 'https://api.business.githubcopilot.com';
 const copilotEnterpriseBaseUrl = 'https://api.enterprise.githubcopilot.com';
 
 /// Whether [baseUrl] points at a Copilot API endpoint (any account type).
-/// The one detection shared by model listing and by surface code that must
-/// recognize a connected Copilot entry (e.g. key cleanup on delete).
-bool isCopilotBaseUrl(String baseUrl) =>
-    Uri.tryParse(baseUrl)?.host.endsWith('githubcopilot.com') == true;
+/// The one detection shared by model listing, by surface code that must
+/// recognize a connected Copilot entry (e.g. key cleanup on delete), and
+/// by the gh-2602 chain-kind rule — which now gates CONFIG WRITES, so the
+/// match carries a dot boundary: a host merely ENDING in
+/// `githubcopilot.com` (`notgithubcopilot.com`, a typo-squat, a corporate
+/// proxy domain) is not a Copilot endpoint, and a write keyed on it would
+/// flip a working plain-OpenAI setup onto the token-exchange adapter.
+bool isCopilotBaseUrl(String baseUrl) {
+  final host = Uri.tryParse(baseUrl)?.host;
+  if (host == null) return false;
+  return host == 'githubcopilot.com' || host.endsWith('.githubcopilot.com');
+}
+
+/// The secure-store/env key-slot prefix minted for connected Copilot
+/// accounts (`FA_KEY_COPILOT_<NAME>` — minted by
+/// `CustomProviderRegistry.copilotEntryKeyName`). A slot carrying this
+/// prefix holds a GitHub OAuth credential that authenticates ONLY through
+/// the Copilot token exchange — gh-2602's credential-kind marker.
+const copilotEntryKeyNamePrefix = 'FA_KEY_COPILOT_';
+
+/// Whether [name] is a Copilot-account key slot (`FA_KEY_COPILOT_*`) —
+/// the credential-marker half of the gh-2602 chain sanity rule (a proxy
+/// baseUrl in front of Copilot carries no githubcopilot.com host; the key
+/// slot still names the credential kind).
+bool isCopilotEntryKeyName(String? name) =>
+    name != null && name.startsWith(copilotEntryKeyNamePrefix);
+
+/// The provider identity a role-chain entry must carry for its
+/// credential (gh-2602 I1): a Copilot host or `FA_KEY_COPILOT_*` key slot
+/// under a non-copilot [provider] cannot authenticate — the `ghu_` OAuth
+/// token would ride as a static Bearer with no token exchange and no
+/// `proxy-ep` host derivation — so the chain must carry `copilot`. Every
+/// other pair returns [provider] unchanged (byte-identical writes, I3).
+/// Shared by the chain writers, the resolver's boot sanity rule, and the
+/// key-status 401 enrichment so all three judge ONE predicate.
+String copilotChainProviderKind(
+  String provider, {
+  String? baseUrl,
+  String? apiKeyName,
+}) {
+  final copilotCredential =
+      (baseUrl != null && isCopilotBaseUrl(baseUrl)) ||
+      isCopilotEntryKeyName(apiKeyName);
+  return copilotCredential && provider != 'copilot' ? 'copilot' : provider;
+}
 
 /// The GitHub credential was rejected by the token exchange (HTTP 401/403):
 /// the GitHub token is dead and must be re-issued (`/provider copilot`),

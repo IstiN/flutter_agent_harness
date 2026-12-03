@@ -19,6 +19,7 @@ import '../env/execution_env.dart';
 import '../mcp/mcp_manager.dart';
 import '../model_roles/model_roles.dart';
 import '../model_roles/vision_models.dart';
+import '../providers/copilot_oauth.dart' show copilotChainProviderKind;
 import '../providers/provider_common.dart';
 import '../config/config_service.dart';
 import 'cli_config.dart';
@@ -164,7 +165,11 @@ extension SettingsFlow on AgentCli {
           (
             'saved:${entry.name}',
             entry.name,
-            '${entry.baseUrl} · ${entry.modelId}',
+            // gh-2602: the candidate NAMES the provider kind the pick
+            // writes — a Copilot credential must never surprise the user
+            // with a generic-OpenAI chain entry again.
+            '${entry.baseUrl} · ${entry.modelId}'
+                ' · ${resolveCliProviderSpec(entry.apiType)?.kind ?? 'openai'}',
           ),
       for (final spec in enabledProviders())
         if (mediaOk(spec))
@@ -306,7 +311,16 @@ extension SettingsFlow on AgentCli {
       apply: (choice) async {
         final entry = choice.savedEntry;
         final ref = ModelRef(
-          provider: choice.spec.name,
+          // gh-2602: the chain carries the CREDENTIAL's kind, never a
+          // generic spec name — a saved entry on a Copilot host / key slot
+          // writes `copilot` (its ghu_ token authenticates only through
+          // the token exchange); every other candidate keeps today's
+          // spelling byte-identical.
+          provider: copilotChainProviderKind(
+            choice.spec.name,
+            baseUrl: choice.baseUrl,
+            apiKeyName: entry?.keyName,
+          ),
           modelId: choice.modelId,
           // The catalog default URL is implicit; a saved custom entry (or a
           // non-default endpoint) pins its URL explicitly.

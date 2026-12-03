@@ -16,6 +16,7 @@ import '../model.dart';
 import '../model_roles/model_roles.dart';
 import '../providers/codemie_sso.dart';
 import '../providers/dial.dart';
+import '../providers/copilot_oauth.dart' show copilotChainProviderKind;
 import '../providers/models_for_endpoint.dart';
 import '../secrets/secure_key_store.dart';
 
@@ -1167,7 +1168,15 @@ extension AgentCliProviderCommands on AgentCli {
         try {
           rolesResolver.setDefaultChain([
             ModelRef(
-              provider: spec.name,
+              // gh-2602: a Copilot credential (host or key slot) under a
+              // non-copilot kind cannot authenticate — the written chain
+              // carries the credential's kind; every other pair keeps
+              // spec.name byte-identical.
+              provider: copilotChainProviderKind(
+                spec.name,
+                baseUrl: baseUrl,
+                apiKeyName: pinnedKeyName,
+              ),
               modelId: modelId,
               baseUrl: baseUrl,
               apiKeyName: pinnedKeyName,
