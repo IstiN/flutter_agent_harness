@@ -11,6 +11,15 @@ import 'package:path/path.dart' as p;
 import 'package:fa/sandbox/sandbox_builtins.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef ParamsError = ({
+  SandboxSshConnectParams? params,
+  SandboxBuiltinResult? error,
+});
+typedef UserHost = ({String user, String host});
+typedef ListSandboxBuiltinResultPair = (List<String>, SandboxBuiltinResult?);
+typedef ErrorBatch = ({SandboxBuiltinResult? error, String batch});
+typedef LineCommandArgs = ({String line, String command, List<String> args});
+
 /// Result of one remote command executed over SSH.
 final class SandboxSshExecResult {
   /// Creates a result with raw [stdout]/[stderr] bytes and the remote
@@ -582,8 +591,7 @@ final class SandboxSshBuiltins {
 
   /// Resolves the identity and builds connect params, or returns the error
   /// result to send back. [command] is the builtin name for messages.
-  Future<({SandboxSshConnectParams? params, SandboxBuiltinResult? error})>
-  _connectParams({
+  Future<ParamsError> _connectParams({
     required String? identity,
     required String user,
     required String host,
@@ -631,7 +639,7 @@ final class SandboxSshBuiltins {
   /// `-l`) priority over the destination part, then applies the `USER` env
   /// fallback (`Fa` when unset or empty). Returns null for an empty host or
   /// an empty explicit user.
-  static ({String user, String host})? _parseDestination(
+  static UserHost? _parseDestination(
     String destination, {
     String? user,
     required Map<String, String> env,
@@ -1014,7 +1022,7 @@ final class SandboxSshBuiltins {
   }
 
   /// Lists [localDir], or maps the failure to an scp error result.
-  Future<(List<String>, SandboxBuiltinResult?)> _listLocalEntries(
+  Future<ListSandboxBuiltinResultPair> _listLocalEntries(
     String localDir,
   ) async {
     try {
@@ -1282,7 +1290,7 @@ final class SandboxSshBuiltins {
 
   /// Resolves the batch text: the `-b` file (a sandbox path) or piped
   /// [stdin]. Returns the usage-error result when neither is available.
-  Future<({SandboxBuiltinResult? error, String batch})> _sftpBatchInput({
+  Future<ErrorBatch> _sftpBatchInput({
     required String? batchFile,
     required List<int>? stdin,
   }) async {
@@ -1377,8 +1385,7 @@ final class SandboxSshBuiltins {
 
   /// Tokenizes a batch: one command per line, blank lines and `#` comments
   /// skipped, whitespace-split tokens.
-  static List<({String line, String command, List<String> args})>
-  _parseSftpBatchLines(String batch) {
+  static List<LineCommandArgs> _parseSftpBatchLines(String batch) {
     final lines = <({String line, String command, List<String> args})>[];
     for (final rawLine in const LineSplitter().convert(batch)) {
       final line = rawLine.trim();
