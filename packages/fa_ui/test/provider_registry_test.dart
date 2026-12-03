@@ -10,10 +10,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ProviderRegistry persistence', () {
-
-
-
-
     test(
       'the connect-flow identity kind round-trips; plain entries stay null',
       () async {
@@ -84,11 +80,6 @@ void main() {
       expect(reloaded.providers.single.kind, 'chatgpt-codex');
     });
 
-
-
-
-
-
     test(
       'mutations notify listeners (in-memory registry persists nothing)',
       () async {
@@ -116,12 +107,6 @@ void main() {
         expect(registry.providers, isEmpty);
       },
     );
-
-
-
-
-
-
   });
 
   group('ProviderRegistry with a Keychain backend', () {
@@ -155,7 +140,6 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
     });
-
 
     test('load hydrates a Copilot entry from its entry-scoped slot', () async {
       // The connect flow persists the GitHub token entry-scoped
@@ -207,7 +191,6 @@ void main() {
       expect(reloaded.providers.single.kind, 'chatgpt-codex');
       expect(reloaded.keyFor(reloaded.providers.single.id), 'blob');
     });
-
 
     test(
       'removing a copilot entry deletes its entry-scoped token too',
@@ -458,6 +441,146 @@ void main() {
       // An empty value forgets, same convention as rememberKey.
       registry.rememberSessionKey('host', '');
       expect(registry.keyFor('host'), isNull);
+    });
+  });
+
+  // gh-2597 — the editor quick-select resolves a saved entry's stored
+  // credential through the SAME secure-store slots the boot hydration
+  // uses: host-scoped normally, the entry-scoped Copilot slot as the
+  // fallback. Read-only (the bridged-key invariant keeps the store
+  // untouched) and degrading to '' on any store error (E10).
+  group('storedKeyFor (gh-2597)', () {
+    const channel = MethodChannel('fah/keychain');
+    final backend = <String, String>{};
+    var failReads = false;
+    var writes = 0;
+    var deletes = 0;
+
+    setUp(() {
+      backend.clear();
+      failReads = false;
+      writes = 0;
+      deletes = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'isAvailable':
+                return true;
+              case 'readAll':
+                if (failReads) {
+                  throw PlatformException(code: 'keychain_locked');
+                }
+                return Map<String, String>.of(backend);
+              case 'set':
+                writes++;
+                backend[call.arguments['name'] as String] =
+                    call.arguments['value'] as String;
+                return true;
+              case 'delete':
+                deletes++;
+                backend.remove(call.arguments['name'] as String);
+                return true;
+            }
+            return null;
+          });
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('resolves the host-scoped slot of the entry', () async {
+      final baseUrl = 'https://codemie.lab.epam.com/code-assistant-api/v1';
+      backend[ProviderRegistry.keyNameFor(baseUrl)] = 'stored-cookie';
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const KeychainStore(),
+      );
+      final entry = await registry.add(
+        name: 'codemie_personal',
+        baseUrl: baseUrl,
+        modelId: 'claude-sonnet-4-5',
+      );
+      expect(await registry.storedKeyFor(entry.id), 'stored-cookie');
+    });
+
+    test('Copilot entries fall back to their entry-scoped slot', () async {
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const KeychainStore(),
+      );
+      final copilot = await registry.add(
+        name: 'copilot-octocat',
+        baseUrl: 'https://api.githubcopilot.com',
+        modelId: 'gpt-4.1',
+      );
+      backend['FA_KEY_COPILOT_COPILOT_OCTOCAT'] = 'gh-token';
+      expect(await registry.storedKeyFor(copilot.id), 'gh-token');
+    });
+
+    test('a missing slot answers the empty string', () async {
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const KeychainStore(),
+      );
+      final entry = await registry.add(
+        name: 'keyless',
+        baseUrl: 'https://ollama.local:11434/v1',
+        modelId: 'llama3',
+      );
+      expect(await registry.storedKeyFor(entry.id), '');
+    });
+
+    test('an in-memory registry answers the empty string', () async {
+      final registry = ProviderRegistry.inMemory();
+      final entry = await registry.add(
+        name: 'x',
+        baseUrl: 'https://api.example.com/v1',
+        modelId: 'm',
+      );
+      expect(await registry.storedKeyFor(entry.id), '');
+    });
+
+    test('a failing store read degrades to the empty string (E10)', () async {
+      final baseUrl = 'https://codemie.lab.epam.com/code-assistant-api/v1';
+      backend[ProviderRegistry.keyNameFor(baseUrl)] = 'stored-cookie';
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const KeychainStore(),
+      );
+      final entry = await registry.add(
+        name: 'codemie_personal',
+        baseUrl: baseUrl,
+        modelId: 'claude-sonnet-4-5',
+      );
+      failReads = true;
+      expect(await registry.storedKeyFor(entry.id), '');
+    });
+
+    test('the read never writes or deletes a secure-store slot (E4)', () async {
+      final baseUrl = 'https://codemie.lab.epam.com/code-assistant-api/v1';
+      backend[ProviderRegistry.keyNameFor(baseUrl)] = 'stored-cookie';
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const KeychainStore(),
+      );
+      final entry = await registry.add(
+        name: 'codemie_personal',
+        baseUrl: baseUrl,
+        modelId: 'claude-sonnet-4-5',
+      );
+      registry.rememberSessionKey(entry.id, 'bridged-secret');
+      expect(await registry.storedKeyFor(entry.id), 'stored-cookie');
+      expect(writes, 0);
+      expect(deletes, 0);
     });
   });
 }

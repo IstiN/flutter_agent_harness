@@ -37,7 +37,7 @@ import 'settings.dart';
 /// Internal: shared across the settings facade files.
 /// Connect/re-auth/reset flow helpers of [SettingsScreenState].
 extension SettingsFlowHelpers on SettingsScreenState {
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The non-AIIN re-auth dispatch (gh-1848 tier-3 split): the Copilot
   /// connect flow for Copilot base URLs, the Codemie SSO flow otherwise.
   Future<bool> reauthenticateOther(
@@ -63,7 +63,7 @@ extension SettingsFlowHelpers on SettingsScreenState {
     );
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// AIIN entries re-run the AIIN sign-in flow in re-auth mode
   /// (gh-1848 split).
   Future<bool> reauthenticateAiin(
@@ -81,7 +81,7 @@ extension SettingsFlowHelpers on SettingsScreenState {
     );
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Runs one connect flow after a registry guard — the shared shape of
   /// the section's connect callbacks: a null registry renders the
   /// section but the flows do nothing (gh-1848 split).
@@ -104,7 +104,7 @@ extension SettingsFlowHelpers on SettingsScreenState {
 extension SettingsFormFlowHelpers on AgentSettingsFormState {
   // ─── build (gh-1848 tier-4) ──────────────────────────────────────────────
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The CORS note of the current selection; custom providers share the
   /// custom preset's note.
   String? corsNoteFor(Object selection) => switch (selection) {
@@ -116,7 +116,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
   bool get _keyIsOptional =>
       selection is CustomProvider || selection == ProviderPreset.custom;
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The provider-first flow header: the picker (visible unless a
   /// provider was forced — the on-device settings route locks to its
   /// engine: no provider list, no change-provider detour) and the
@@ -149,7 +149,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
     ),
   );
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The fields section of the picked provider kind: the on-device
   /// engines have dedicated pickers, the rest share the key/model/URL
   /// form.
@@ -221,6 +221,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
     loading: models.loading,
     fromBundledCatalog: models.fromBundledCatalog,
     emptyReason: models.emptyReason,
+    provenanceNote: models.fetchProvenance,
   );
 
   Widget _buildVisionCheckbox() => SettingsSwitchRow(
@@ -260,7 +261,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
     ],
   );
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   List<Widget> buildConfigNotes(ThemeData theme, String? corsNote) => [
     if (corsNote != null) _infoNote(theme, corsNote),
     if (staleModelNote != null) _infoNote(theme, staleModelNote!),
@@ -279,7 +280,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
     ],
   );
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   Widget buildErrorText(ThemeData theme) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Text(
@@ -288,7 +289,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
     ),
   );
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   Widget buildConnectButton(ThemeData theme) => faui.FaButton(
     label: _connectButtonLabel(),
     busy: loading,
@@ -302,7 +303,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
 
   // ─── _applyLastConnection (gh-1848 tier-4) ───────────────────────────────
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// WebLLM record: Web-only; a record written on web must not resurrect
   /// the row on host platforms where the picker hides it.
   void applyWebLlmLastConnection(LastConnection connection) {
@@ -316,7 +317,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
     unawaited(verifyWebLlmCache(preset));
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// transformers.js record: web-only, like the picker entry.
   void applyTransformersJsLastConnection(LastConnection connection) {
     if (!transformersJsProviderVisible(isWeb: isWeb)) return;
@@ -329,7 +330,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
     unawaited(verifyTransformersJsCache(preset));
   }
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// Hosted/custom record: re-select the saved custom provider with the
   /// same endpoint+model when there is one, else fall back to the preset
   /// for the base URL and prefill model/key from it.
@@ -357,7 +358,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
 
   // ─── connect (gh-1848 tier-4) ───────────────────────────────────────────
 
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The hosted connect: validate the form, flip into the loading state,
   /// hand the config to onConnect; analytics + the session key remember
   /// ride the success path, failures surface in [SettingsScreenState.error].
@@ -461,7 +462,7 @@ extension SettingsFormFlowHelpers on AgentSettingsFormState {
 /// moved out of the class body into the library's extension, same
 /// members, same callers).
 extension SettingsCategoryHelpers on SettingsScreenState {
-/// Internal: shared across the settings facade files.
+  /// Internal: shared across the settings facade files.
   /// The connect-a-provider CTA shown only when there is no active
   /// service AND no saved provider to fall back on — if the user already
   /// configured one (just hasn't applied it yet) the hint is noise.
