@@ -161,13 +161,6 @@ final class HubPluginHost implements FahPlugin {
   /// at boot, after a session replay becomes visible, after join/leave.
   bool _runtimeSyncPending = true;
 
-  /// Single mutation point of [_runtimeSyncPending]: the session-ready
-  /// listener and join/leave re-arm it; a completed membership join
-  /// consumes it.
-  void _setRuntimeSyncPending(bool pending) {
-    _runtimeSyncPending = pending;
-  }
-
   /// Rate limit for the post-replay remote dial (10 s between attempts).
   DateTime? _runtimeConnectNotBefore;
 
@@ -363,7 +356,7 @@ final class HubPluginHost implements FahPlugin {
       // Registration happens before the resumed JSONL is loaded. Its
       // session-scoped records become visible now, so the next inbox drain
       // or idle probe must rebuild and join the effective membership set.
-      _setRuntimeSyncPending(true);
+      _runtimeSyncPending = true;
       // Do not wait for an inbox probe: with no connected hub the fabric
       // probe short-circuits to "empty" BEFORE the membership sync, so
       // the remote dial would never happen (deadlock found live on
@@ -625,7 +618,7 @@ final class HubPluginHost implements FahPlugin {
     // No live client yet (hub down / still connecting): RETRY on the next
     // drain instead of consuming the one-shot sync.
     if (client == null) return;
-    _setRuntimeSyncPending(false);
+    _runtimeSyncPending = false;
     await _joinRuntimeMemberships(scoped, client);
   }
 
@@ -1193,7 +1186,7 @@ final class HubPluginHost implements FahPlugin {
         'on reconnect',
       );
     }
-    _setRuntimeSyncPending(true);
+    _runtimeSyncPending = true;
     await _syncRuntimeMemberships();
     final live = _activeRepository?.client.connected ?? false;
     if (!live) {
@@ -1329,7 +1322,7 @@ final class HubPluginHost implements FahPlugin {
       membership.channelId,
       DapChannelScope.values.firstWhere((scope) => scope.name == scopeName),
     );
-    _setRuntimeSyncPending(true);
+    _runtimeSyncPending = true;
     context.io.writeln(
       'network: left #${membership.channelId} [$scopeName] — '
       'other scopes keep the channel',

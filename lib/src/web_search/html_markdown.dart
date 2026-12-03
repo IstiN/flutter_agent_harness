@@ -90,13 +90,6 @@ final class _Converter {
   final _lists = <_ListContext>[];
 
   bool _preActive = false;
-
-  /// Single mutation point of [_preActive]: set on a <pre> open
-  /// tag, cleared when the matching close tag drains the buffer.
-  void _setPreActive(bool active) {
-    _preActive = active;
-  }
-
   final _preBuffer = StringBuffer();
   String? _preLanguage;
 
@@ -266,7 +259,7 @@ final class _Converter {
     if (tag.closing) {
       _closePre();
     } else if (!tag.selfClosing) {
-      _setPreActive(true);
+      _preActive = true;
       _preLanguage = null;
     }
   }
@@ -411,7 +404,7 @@ final class _Converter {
   }
 
   void _closePre() {
-    _setPreActive(false);
+    _preActive = false;
     var code = _preBuffer.toString();
     _preBuffer.clear();
     // Trim one structural newline around the code, keep the rest verbatim.

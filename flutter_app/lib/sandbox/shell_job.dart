@@ -46,12 +46,6 @@ final class SandboxShellJob implements ShellJob {
   /// Whether the log writer failed once (issue #925): stop feeding it —
   /// the job keeps running headless, mirroring the local shell job.
   bool _logBroken = false;
-
-  /// Single mutation point of [_logBroken]: set when a log append
-  /// throws, so the job degrades to memory-only output.
-  void _setLogBroken(bool broken) {
-    _logBroken = broken;
-  }
   int? _exitCode;
   String? _stopReason;
 
@@ -108,7 +102,7 @@ final class SandboxShellJob implements ShellJob {
       _writeChain = _writeChain.then((_) => _logWriter(chunk)).catchError((
         Object _,
       ) {
-        _setLogBroken(true);
+        _logBroken = true;
       });
       return;
     }
@@ -126,7 +120,7 @@ final class SandboxShellJob implements ShellJob {
           }
         })
         .catchError((Object _) {
-          _setLogBroken(true);
+          _logBroken = true;
         });
   }
 
@@ -149,7 +143,7 @@ final class SandboxShellJob implements ShellJob {
           final finalOp = _ceiling?.settleFlush();
           if (finalOp != null) await _applyLogOp?.call(finalOp);
         } on Object {
-          _setLogBroken(true);
+          _logBroken = true;
         }
       }
       await _closeLogQuietly();

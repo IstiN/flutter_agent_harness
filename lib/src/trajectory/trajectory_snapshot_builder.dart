@@ -131,13 +131,6 @@ final class TrajectorySnapshotBuilder {
   UnmodifiableListView<TrajectoryRequestNumber>? _reqPublished;
   int _reqDirtyFrom = _reqUntouched;
   bool _reqDirty = true;
-
-  /// Single mutation point of [_reqDirty]: re-armed when the request
-  /// anchor resets, consumed by the next snapshot build.
-  void _setReqDirty(bool dirty) {
-    _reqDirty = dirty;
-  }
-
   bool _reqResort = false;
 
   /// Dirty-position sentinel: no cached position touched yet.
@@ -427,7 +420,7 @@ final class TrajectorySnapshotBuilder {
     _reqNumberRows.reset();
     _reqPublished = null;
     _reqDirtyFrom = _reqUntouched;
-    _setReqDirty(true);
+    _reqDirty = true;
     _reqResort = false;
   }
 
@@ -1161,7 +1154,7 @@ final class TrajectorySnapshotBuilder {
       _rebuildRequestsSuffix(from);
     }
     _reqAdded.clear();
-    _setReqDirty(false);
+    _reqDirty = false;
     _reqResort = false;
     _reqDirtyFrom = _reqUntouched;
     _reqPublished = UnmodifiableListView(_reqNumberRows.publish());
@@ -1245,14 +1238,14 @@ final class TrajectorySnapshotBuilder {
   /// Registers a request fact created since the last snapshot — it has no
   /// cached sorted position yet.
   void _requestFactAdded(_RequestFacts fact) {
-    _setReqDirty(true);
+    _reqDirty = true;
     _reqAdded.add(fact);
   }
 
   /// Invalidates the cached requests for a fact whose projected fields
   /// changed.
   void _requestFactTouched(_RequestFacts fact) {
-    _setReqDirty(true);
+    _reqDirty = true;
     final position = _reqPositions[fact];
     if (position == null) return; // Not built into a cached order yet.
     final sorted = _reqSorted!;
