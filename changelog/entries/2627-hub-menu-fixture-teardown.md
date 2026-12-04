@@ -1,5 +1,5 @@
 ---
-type: test
+type: other
 scope: hub
 issue: 2627
 ---
