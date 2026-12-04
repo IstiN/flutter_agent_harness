@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/js_ext/trust.dart';
 import 'package:test/test.dart';
 
 import '../../scripts/build_product_web.dart';
@@ -1200,6 +1201,287 @@ void main() {
       );
     });
   });
+
+  group('gh-2608 — the --ext builder input', () {
+    /// A valid extension dir with a minimal manifest plus [files].
+    Directory writeExt(
+      String path, {
+      String name = 'ain-drive',
+      String version = '1.0.0',
+      Map<String, Object?> capabilities = const {
+        'drive': true,
+        'network': true,
+      },
+      List<String> platforms = const ['web'],
+      Map<String, String> files = const {'main.js': '// drive ext\n'},
+      String? manifestOverride,
+    }) {
+      final dir = Directory('${temp.path}/$path')..createSync(recursive: true);
+      File('${dir.path}/manifest.json').writeAsStringSync(
+        manifestOverride ??
+            jsonEncode({
+              'name': name,
+              'version': version,
+              'platforms': platforms,
+              'capabilities': capabilities,
+            }),
+      );
+      for (final entry in files.entries) {
+        final file = File('${dir.path}/${entry.key}');
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync(entry.value);
+      }
+      return dir;
+    }
+
+    Future<void> buildBranded(
+      String output, {
+      List<String> extDirs = const [],
+      bool validateOnly = false,
+    }) => buildProductWeb(
+      profilePath: profile.path,
+      assetsPath: assets.path,
+      outputPath: output,
+      validateOnly: validateOnly,
+      extDirs: extDirs,
+      builder: (path) async => _fixtureShell(Directory(path)),
+    );
+
+    test(
+      'UT-build-1: --ext stages ext/<name>/ files, trust.json, and the index',
+      () async {
+        final ext = writeExt(
+          'ext-src/drive',
+          files: {'main.js': '// drive ext\n', 'assets/readme.txt': 'docs\n'},
+        );
+        final output = '${temp.path}/web-ext';
+        await buildBranded(output, extDirs: [ext.path]);
+
+        final stagedDir = Directory('$output/ext/ain-drive');
+        expect(stagedDir.existsSync(), isTrue);
+        final stagedManifest = File('${stagedDir.path}/manifest.json');
+        expect(
+          stagedManifest.readAsStringSync(),
+          File('${ext.path}/manifest.json').readAsStringSync(),
+          reason: 'staged bytes equal source bytes',
+        );
+        expect(
+          File('${stagedDir.path}/main.js').readAsStringSync(),
+          '// drive ext\n',
+        );
+        expect(
+          File('${stagedDir.path}/assets/readme.txt').readAsStringSync(),
+          'docs\n',
+          reason: 'extra files stage as-is (E8, no pruning)',
+        );
+
+        // trust.json: derived capability snapshot, product source.
+        final trust = TrustRecord.fromJson(
+          jsonDecode(File('${stagedDir.path}/trust.json').readAsStringSync())
+              as Map<String, dynamic>,
+        );
+        expect(trust.source, ExtTrustSource.product);
+        expect(trust.sourceRef, 'host-product');
+        expect(trust.capabilities, const {
+          'network': true,
+          'allowedCommands': <String>[],
+          'keys': false,
+          'fs': false,
+          'tools': false,
+          'menus': false,
+          'drive': true,
+          'hooks': <String>[],
+        });
+        final stagedFiles = {
+          'main.js': '// drive ext\n',
+          'manifest.json': File('${ext.path}/manifest.json').readAsStringSync(),
+          'assets/readme.txt': 'docs\n',
+        };
+        expect(trust.contentSha256, stagedExtContentHash(stagedFiles));
+
+        // The index lists exactly the staged extension.
+        final index =
+            jsonDecode(File('$output/ext/ext_manifest.json').readAsStringSync())
+                as Map<String, dynamic>;
+        expect(index['schemaVersion'], 1);
+        expect(index['extensions'], [
+          {'name': 'ain-drive', 'version': '1.0.0'},
+        ]);
+      },
+    );
+
+    test('UT-build-2: multiple --ext dirs stage name-sorted; without --ext no '
+        'ext/ exists and the shell is byte-identical (AC1 REG)', () async {
+      final drive = writeExt('src/drive', name: 'ain-drive');
+      final guard = writeExt(
+        'src/guard',
+        name: 'crap-guard',
+        capabilities: const {'tools': true},
+        files: {'main.js': '// no drive here\n'},
+      );
+      final withExts = '${temp.path}/web-with';
+      final withoutExts = '${temp.path}/web-without';
+      await buildBranded(withExts, extDirs: [drive.path, guard.path]);
+      await buildBranded(withoutExts);
+
+      final index =
+          jsonDecode(File('$withExts/ext/ext_manifest.json').readAsStringSync())
+              as Map<String, dynamic>;
+      expect((index['extensions'] as List).map((entry) => entry['name']), [
+        'ain-drive',
+        'crap-guard',
+      ], reason: 'the index (and staging) is name-sorted');
+      expect(
+        Directory('$withExts/ext/crap-guard').existsSync(),
+        isTrue,
+        reason: 'the manifest name (not the source dir name) stages',
+      );
+
+      expect(
+        Directory('$withoutExts/ext').existsSync(),
+        isFalse,
+        reason: 'AC1: without --ext nothing extension-shaped exists',
+      );
+      _expectSameShell(withExts, withoutExts);
+    });
+
+    test('UT-build-3: a malformed manifest fails the build before any output; '
+        '--validate-only fails identically (AC2)', () async {
+      final outputs = <String>[];
+      for (final (label, manifestText) in <(String, String)>[
+        ('bad-json', '{"name": "broken", "version": '),
+        ('bad-name', jsonEncode({'name': 'Bad Name!', 'version': '1.0.0'})),
+      ]) {
+        final ext = writeExt('src/$label', manifestOverride: manifestText);
+        final output = '${temp.path}/web-$label';
+
+        await expectLater(
+          buildBranded(output, extDirs: [ext.path]),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('manifest.json'),
+            ),
+          ),
+          reason: 'the failure names the manifest problem',
+        );
+        outputs.add(output);
+
+        await expectLater(
+          buildBranded(
+            '$output-validate',
+            extDirs: [ext.path],
+            validateOnly: true,
+          ),
+          throwsA(isA<FormatException>()),
+          reason: '--validate-only fails identically',
+        );
+        outputs.add('$output-validate');
+      }
+      for (final output in outputs) {
+        expect(
+          Directory(output).existsSync(),
+          isFalse,
+          reason: 'no output is written when validation fails',
+        );
+      }
+
+      // A missing manifest fails the same way.
+      final manifestLess = Directory('${temp.path}/src/empty')..createSync();
+      await expectLater(
+        buildBranded('${temp.path}/web-empty', extDirs: [manifestLess.path]),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('missing manifest.json'),
+          ),
+        ),
+      );
+      expect(Directory('${temp.path}/web-empty').existsSync(), isFalse);
+    });
+
+    test(
+      'E1: two --ext dirs with the same manifest name fail the build',
+      () async {
+        final a = writeExt('src/a', name: 'twin');
+        final b = writeExt('src/b', name: 'twin');
+        await expectLater(
+          buildBranded('${temp.path}/web-dup', extDirs: [a.path, b.path]),
+          throwsA(
+            isA<FormatException>().having(
+              (e) => e.message,
+              'message',
+              contains('duplicate extension name "twin"'),
+            ),
+          ),
+        );
+        expect(Directory('${temp.path}/web-dup').existsSync(), isFalse);
+      },
+    );
+
+    test('--ext without --profile fails', () async {
+      final ext = writeExt('src/lonely');
+      await expectLater(
+        buildProductWeb(
+          outputPath: '${temp.path}/web-stock-ext',
+          extDirs: [ext.path],
+          builder: (path) async => _fixtureShell(Directory(path)),
+        ),
+        throwsA(
+          isA<FormatException>().having(
+            (e) => e.message,
+            'message',
+            contains('--ext requires --profile'),
+          ),
+        ),
+      );
+    });
+
+    test('UT-build-4: staged files are byte-scanned for token shapes; a '
+        'violation fails the build (AC7)', () async {
+      for (final (label, body) in <(String, String)>[
+        ('bearer', 'const auth = "Bearer abc123def456";\n'),
+        (
+          'jwt',
+          'const t = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SflKxwRJSMeKKF2QT4f";\n',
+        ),
+        ('bearer-case', '// bearer  xyz\n'),
+      ]) {
+        final ext = writeExt('src/leaky-$label', files: {'main.js': body});
+        final output = '${temp.path}/web-leaky-$label';
+        await expectLater(
+          buildBranded(output, extDirs: [ext.path]),
+          throwsA(
+            isA<FormatException>()
+                .having((e) => e.message, 'message', contains('token-shaped'))
+                .having(
+                  (e) => e.message,
+                  'names the file',
+                  contains('main.js'),
+                ),
+          ),
+          reason: 'shape "$label" must fail the build',
+        );
+        expect(Directory(output).existsSync(), isFalse);
+      }
+
+      // E8: the scan covers extra non-referenced files too.
+      final stray = writeExt(
+        'src/stray',
+        files: {
+          'main.js': '// clean\n',
+          'notes.txt':
+              'paste: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SflKxwRJSMeKKF2QT4f!!\n',
+        },
+      );
+      await expectLater(
+        buildBranded('${temp.path}/web-stray', extDirs: [stray.path]),
+        throwsA(isA<FormatException>()),
+      );
+    });
+  });
 }
 
 /// Byte-stability snapshot (AC3): the branded drive-less profile script
@@ -1314,4 +1596,26 @@ Directory _fixtureShell(Directory directory) {
     "});\n",
   );
   return directory;
+}
+
+/// Every non-`ext/` file of the two outputs must be byte-identical, and the
+/// `--ext`-less one must carry nothing extension-shaped (AC1 REG).
+void _expectSameShell(String withExts, String withoutExts) {
+  Map<String, List<int>> collect(String root) {
+    final files = <String, List<int>>{};
+    for (final entity in Directory(root).listSync(recursive: true)) {
+      if (entity is! File) continue;
+      files[entity.path.substring(root.length)] = entity.readAsBytesSync();
+    }
+    return files;
+  }
+
+  final a = collect(withExts);
+  final b = collect(withoutExts);
+  final shellFiles = a.keys.where((path) => !path.startsWith('/ext')).toList()
+    ..sort();
+  for (final path in shellFiles) {
+    expect(b[path], a[path], reason: 'shell file $path identical');
+  }
+  expect(b.keys.where((path) => path.startsWith('/ext')), isEmpty);
 }

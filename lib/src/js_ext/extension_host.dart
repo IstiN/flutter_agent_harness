@@ -194,8 +194,10 @@ final class JsExtensionHost {
   /// exec runs).
   final ExecutionEnv env;
 
-  /// Store the extensions are loaded from.
-  final ExtensionStore store;
+  /// Store the extensions are loaded from (the read-only reader contract —
+  /// gh-2608: the filesystem [ExtensionStore] on CLI/desktop, the
+  /// asset-backed read-only store on product web builds).
+  final ExtStore store;
 
   /// Creates one engine per extension. Factories should report a missing
   /// engine by throwing [ExtEngineUnavailableException] (skip, not error).
@@ -717,6 +719,13 @@ final class JsExtensionHost {
       await _disposeQuietly(runtime);
     }
   }
+
+  /// App-shutdown teardown (gh-2608 AC9): unregisters every loaded
+  /// extension's drive providers and disposes every engine — after this a
+  /// drive factory resolution returns null with the usual BR1/BR2 reason.
+  /// Same contract as [dispose]; the distinct name marks the teardown
+  /// intent at call sites (unload, not engine GC). Idempotent.
+  Future<void> unloadAll() => dispose();
 
   // --- load pipeline helpers -----------------------------------------------
 
