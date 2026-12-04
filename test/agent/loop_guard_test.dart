@@ -487,6 +487,109 @@ void main() {
       );
     });
 
+    test(
+      'a cap-exempt system notice at EVERY boundary poll does NOT reset '
+      'the streak — the honest abort still lands at 8 (gh-2623 review)',
+      () async {
+        // gh-2623 added the cap-exempt notice lane
+        // (`getPendingSystemNotices`) and merged it into `pollSteering`'s
+        // return — the gh-2461 streak reset keyed on the MERGED list, so
+        // a machine notice pending at every boundary poll (the gh-2620
+        // production shape: a bash job settling under every turn) reset
+        // the streak at every boundary and the honest abort never fired.
+        // Machine notices are not steering evidence — same doctrine as
+        // the `takePendingNotices` test above; the streak must survive
+        // them and the guard must still land the abort on the 8th
+        // identical exchange.
+        final turns = [...identicalReads(9), textTurn('done')];
+        final run = await drive(
+          turns,
+          config: AgentLoopConfig(
+            model: model,
+            getPendingSystemNotices: () => [
+              UserMessage.text(
+                '<system-notice>[bash] sh-1 exited(0)</system-notice>',
+              ),
+            ],
+          ),
+        );
+        // The streak survived the notice drip: the honest abort lands on
+        // the 8th identical exchange and the scripted tail never runs.
+        expect(run.executed, hasLength(8));
+        final last = run.transcript.last as AssistantMessage;
+        expect(last.stopReason, StopReason.error);
+        expect(last.errorMessage, contains('identical tool-call loop guard'));
+        // The notices really rode the requests (delivered at every
+        // boundary — they just never reset the streak).
+        expect(
+          run.lastUserTextAtRequest.any(
+            (t) => t?.contains('[bash] sh-1 exited(0)') ?? false,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test('a notice landing in the stop-check window does not hold a settled '
+        'run open and is not lost — the next run delivers it', () async {
+      // gh-2623 review: the final stop-check poll reopened the turn on
+      // the merged notice lane — an unbounded machine drip could never
+      // let the run settle (pre-gh-2623 this loop was bounded by
+      // `maxSteeringTurns`). The reopen keys on the STEERING lane only;
+      // the settling poll must not even DRAIN the notice lane (a poll
+      // that decides to settle must not consume records it will not
+      // deliver) — the notice waits in the lane and rides the next
+      // run's start poll.
+      const noticeText = '<system-notice>[bash] sh-9 exited(0)</system-notice>';
+      var polls = 0;
+      var laneDrained = 0;
+      final first = await drive(
+        [textTurn('done')],
+        config: AgentLoopConfig(
+          model: model,
+          getPendingSystemNotices: () {
+            // Poll #1 = the pre-loop check, #2 = the end-of-turn
+            // boundary poll, #3 = the final stop-check — the notice
+            // lands in that last window (a job settled right after the
+            // last boundary poll).
+            final hit = ++polls == 3;
+            if (hit) laneDrained++;
+            return hit ? [UserMessage.text(noticeText)] : const <Message>[];
+          },
+        ),
+      );
+      // The run settled at its natural stop: ONE provider call, no
+      // extra turn bought by the notice.
+      expect(first.requestRoles, hasLength(1));
+      expect(
+        (first.transcript.last as AssistantMessage).stopReason,
+        StopReason.stop,
+      );
+      // The settling poll did NOT consume the notice lane.
+      expect(laneDrained, 0);
+      // The notice survives in the lane and the NEXT run delivers it
+      // at its start poll.
+      var nextRunPolls = 0;
+      final second = await drive(
+        [textTurn('done')],
+        config: AgentLoopConfig(
+          model: model,
+          getPendingSystemNotices: () {
+            return ++nextRunPolls == 1
+                ? [UserMessage.text(noticeText)]
+                : const <Message>[];
+          },
+        ),
+      );
+      expect(
+        second.lastUserTextAtRequest.first,
+        contains('[bash] sh-9 exited(0)'),
+      );
+      expect(
+        (second.transcript.last as AssistantMessage).stopReason,
+        StopReason.stop,
+      );
+    });
     test('the guard is fully disabled with noticeThreshold 0', () async {
       final turns = [...identicalReads(12), textTurn('done')];
       final run = await drive(

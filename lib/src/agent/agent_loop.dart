@@ -886,6 +886,17 @@ Future<List<Message>> runAgentLoopContinue({
   );
 }
 
+/// gh-2623 review: the steering-poll result with its two lanes kept
+/// DISTINCT — [steering] is real user/agent steering (budgeted by
+/// `maxSteeringTurns`; resets the gh-2461 identical-call streak and
+/// reopens a settling run); [notices] is the cap-exempt machine-notice
+/// lane ([AgentLoopConfig.getPendingSystemNotices], delivery-only).
+/// Consumers that DELIVER merge the lanes (the mid-stream interrupt
+/// drain and the start / end-of-turn boundary polls); consumers that
+/// make LOOP DECISIONS (streak resets, stop-check reopens) key on
+/// [steering] alone.
+typedef _SteeringPoll = ({List<Message> steering, List<Message> notices});
+
 /// Port of pi's `runAgentLoop` + `runLoop`.
 Future<List<Message>> _runAgentLoop({
   required List<Message> prompts,
@@ -955,23 +966,50 @@ Future<List<Message>> _runAgentLoop({
   bool canInterruptForSteering(AgentLoopConfig config) =>
       steeringExtensions < config.maxSteeringTurns ||
       (config.hasPendingSystemNotices?.call() ?? false);
-  Future<List<Message>> pollSteering(AgentLoopConfig config) async {
+  // gh-2623 review: the two poll lanes stay DISTINCT in the result —
+  // the steering lane is real user/agent input (budgeted by
+  // `maxSteeringTurns`, resets the gh-2461 identical-call streak,
+  // reopens a settling run); the exempt notice lane is DELIVERY-only
+  // (it never resets the streak and never holds a settling run open —
+  // see the stop-check drain below). The lanes merge only where they
+  // are consumed FOR DELIVERY: the mid-stream interrupt drain
+  // ([drainSteeringMessages]) and the start / end-of-turn boundary
+  // polls.
+  Future<_SteeringPoll> pollSteering(
+    AgentLoopConfig config, {
+    bool includeNotices = true,
+  }) async {
     // gh-2623: cap-exempt system notices (shell-job lifecycle records)
     // drain at EVERY poll regardless of the cap and never count toward
     // `steeringExtensions` — 20+ background bash jobs in one dev leg must
-    // never starve or abort the run.
-    final notices =
-        await config.getPendingSystemNotices?.call() ?? const <Message>[];
-    if (steeringExtensions >= config.maxSteeringTurns) {
-      return notices;
+    // never starve or abort the run. `includeNotices: false` marks a poll
+    // that may DECIDE TO SETTLE: it must not consume records it will not
+    // deliver, so the lane stays untouched for the next run's start poll.
+    final notices = includeNotices
+        ? await config.getPendingSystemNotices?.call() ?? const <Message>[]
+        : const <Message>[];
+    var messages = const <Message>[];
+    if (steeringExtensions < config.maxSteeringTurns) {
+      messages = await _steeringMessages(config);
+      if (messages.isNotEmpty) steeringExtensions++;
     }
-    final messages = await _steeringMessages(config);
-    if (messages.isNotEmpty) steeringExtensions++;
-    return [...messages, ...notices];
+    return (steering: messages, notices: notices);
   }
 
-  // Check for steering messages at start (user may have typed while waiting).
-  var pendingMessages = await pollSteering(currentConfig);
+  /// gh-2623 review: merged-lane drain for the mid-stream steering
+  /// interrupt — an exempt notice that fired the watch must ride the
+  /// same resubmit payload, so both lanes deliver merged here.
+  Future<List<Message>> drainSteeringMessages(AgentLoopConfig config) async {
+    final poll = await pollSteering(config);
+    return [...poll.steering, ...poll.notices];
+  }
+
+  // Check for steering messages at start (user may have typed while
+  // waiting). Both lanes deliver at this run's first boundary: queued
+  // notices from a previous run ride the start poll (the stop-check
+  // never consumes them).
+  var pendingPoll = await pollSteering(currentConfig);
+  var pendingMessages = [...pendingPoll.steering, ...pendingPoll.notices];
 
   // Outer loop: continues when queued follow-up messages arrive after the
   // agent would stop. Inner loop: tool calls and steering messages.
@@ -983,7 +1021,11 @@ Future<List<Message>> _runAgentLoop({
 
       // Inject queued messages before the next assistant response
       // (gh-2423 C3 boundary drain + the gh-2461 steering-only streak
-      // reset — see [_injectTurnBoundaryMessages]).
+      // reset — see [_injectTurnBoundaryMessages]). gh-2623 review: the
+      // streak resets on the STEERING lane only — a cap-exempt notice
+      // batch is machine content, not user evidence (the doctrine
+      // [_injectTurnBoundaryMessages] already applies to gh-2423
+      // context notices).
       pendingMessages = await _injectTurnBoundaryMessages(
         pendingMessages,
         currentConfig,
@@ -991,6 +1033,7 @@ Future<List<Message>> _runAgentLoop({
         emit,
         currentContext,
         newMessages,
+        steeringArrived: pendingPoll.steering.isNotEmpty,
       );
       AssistantMessage message;
       (message, currentContext) = await streamAssistantResponse(
@@ -1000,7 +1043,7 @@ Future<List<Message>> _runAgentLoop({
         streamFunction,
         cancelToken,
         newMessages: newMessages,
-        drainSteering: () => pollSteering(currentConfig),
+        drainSteering: () => drainSteeringMessages(currentConfig),
         cancelTokenSource: cancelTokenSource,
         canInterruptForSteering: () => canInterruptForSteering(currentConfig),
       );
@@ -1012,7 +1055,7 @@ Future<List<Message>> _runAgentLoop({
         streamFunction,
         cancelToken,
         newMessages: newMessages,
-        drainSteering: () => pollSteering(currentConfig),
+        drainSteering: () => drainSteeringMessages(currentConfig),
         cancelTokenSource: cancelTokenSource,
         canInterruptForSteering: () => canInterruptForSteering(currentConfig),
       );
@@ -1076,7 +1119,8 @@ Future<List<Message>> _runAgentLoop({
         turnUpdate,
       );
 
-      pendingMessages = await pollSteering(currentConfig);
+      pendingPoll = await pollSteering(currentConfig);
+      pendingMessages = [...pendingPoll.steering, ...pendingPoll.notices];
     }
 
     // Agent would stop here. Check for follow-up messages.
@@ -1085,13 +1129,28 @@ Future<List<Message>> _runAgentLoop({
     if (followUpMessages.isNotEmpty) {
       // Set as pending so the inner loop processes them.
       pendingMessages = followUpMessages;
+      // gh-2623 review bookkeeping: follow-ups are queued USER prompts —
+      // they arrived as non-empty pending at this boundary pre-gh-2623
+      // and so reset the guard streak; they count as steering evidence.
+      pendingPoll = (steering: followUpMessages, notices: const <Message>[]);
       continue;
     }
     // Final steering drain (issue #314): a steer landing between the last
     // boundary poll and this stop-check would otherwise sit queued with no
     // run left to deliver it - the loop is still alive here, so open the
     // turn now. Cap-exhausted steering stays queued for the next run.
-    pendingMessages = await pollSteering(currentConfig);
+    //
+    // gh-2623 review: this reopen keys on the STEERING lane only — the
+    // exempt notice lane never holds a settling run open (a machine
+    // notice pending at every poll would otherwise never let the run
+    // settle; pre-gh-2623 this loop was bounded by `maxSteeringTurns`).
+    // The notice lane is deliberately NOT drained here (`includeNotices:
+    // false`): a poll that decides to settle must not consume records it
+    // will not deliver — anything landing in this window waits in the
+    // lane and rides the next run's start poll (or a mid-run boundary
+    // poll when steering keeps the loop alive).
+    pendingPoll = await pollSteering(currentConfig, includeNotices: false);
+    pendingMessages = pendingPoll.steering;
     if (pendingMessages.isNotEmpty) continue;
 
     break;
@@ -1187,15 +1246,21 @@ ContextAgentLoopConfigPair _applyTurnUpdate(
 /// evidence, and a reset on it would buy a degenerate loop 5 fresh
 /// identical calls exactly where notices fire most (near-limit reads).
 /// Always returns `const []`: the boundary queue is fully consumed.
+///
+/// gh-2623 review: [steeringArrived] is the caller's STEERING-lane
+/// verdict (whether that poll's steering lane was non-empty) — the
+/// merged [pendingMessages] may also carry cap-exempt system notices,
+/// which are machine content and must never reset the streak (the
+/// doctrine this function already applies to gh-2423 context notices).
 Future<List<Message>> _injectTurnBoundaryMessages(
   List<Message> pendingMessages,
   AgentLoopConfig config,
   IdenticalCallLoopGuard? loopGuard,
   AgentEventSink emit,
   Context currentContext,
-  List<Message> newMessages,
-) async {
-  final steeringArrived = pendingMessages.isNotEmpty;
+  List<Message> newMessages, {
+  required bool steeringArrived,
+}) async {
   final pendingNotices = config.takePendingNotices?.call() ?? const <Message>[];
   if (steeringArrived) loopGuard?.resetStreak();
   if (pendingNotices.isNotEmpty) {
