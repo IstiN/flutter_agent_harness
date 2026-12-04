@@ -18,19 +18,16 @@ import 'package:test/test.dart';
 /// machinery (store cache, offline queue, revisit reports) stays ignored.
 void main() {
   late Directory workspace;
-  late Directory workspaceB;
 
   setUp(() async {
     workspace = await Directory.systemTemp.createTemp('fah_gitmirror_');
-    workspaceB = await Directory.systemTemp.createTemp('fah_gitmirror_b_');
   });
 
   tearDown(() {
-    // Sync deletes: the async recursive delete raced its own tree walk
+    // Sync delete: the async recursive delete raced its own tree walk
     // once (PathNotFound on a child between list and unlink) — sync is
     // deterministic here.
     if (workspace.existsSync()) workspace.deleteSync(recursive: true);
-    if (workspaceB.existsSync()) workspaceB.deleteSync(recursive: true);
   });
 
   Future<ProcessResult> git(Directory repo, List<String> args, {String? cwd}) =>
