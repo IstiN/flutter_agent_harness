@@ -741,4 +741,110 @@ void main() {
       expect(io.out.toString(), contains('carried default'));
     });
   });
+
+  group('gh-2614 — the no-pin binding is loud (runner-env regression)', () {
+    // The runner env was rewritten between the gh-2588 leg and the
+    // 47290434655 leg; the rewrite dropped `"contextWindow":700000` and
+    // the leg silently rode the 200k catalog default with NO diagnostic
+    // naming the missing pin. The wiring must say so.
+    test('an unpinned serving entry names itself and the carried value '
+        'at wiring; no pin line, no registry write', () async {
+      final runtime = _runtime([_entry('glm-5.3-flash')]);
+      final cli = _queueCli(io, runtime, env: env);
+      // The zai catalog default — the value the leg actually rode.
+      expect(cli.agent.state.model.contextWindow, 200000);
+      final out = io.out.toString();
+      expect(out, contains('declares no contextWindow'));
+      expect(out, contains('zai/glm-5.3-flash'));
+      expect(out, contains('200000'));
+      expect(out, isNot(contains('queue entry pin')));
+      expect(
+        cli.contextWindowRegistry.windowFor(cli.agent.state.model),
+        isNull,
+      );
+    });
+
+    test('the real runner env JSON (2 entries, no pins) parsed through '
+        'parseProviderQueueEnv serves the catalog default and says so; '
+        'the same JSON with the pin restored serves the pin', () async {
+      // The EXACT env this bug ticket was filed from (both entries, the
+      // media-modality rewrite, no window field anywhere).
+      const runnerQueueNoPin =
+          '[{"provider_type":"zai","provider_config":{"baseUrl":'
+          '"https://api.z.ai/api/coding/paas/v4","model":"glm-5.3-flash",'
+          '"apiKeyEnv":"ZAI_CODE_KEY","input":["text","image"]}},'
+          '{"provider_type":"openai-completions","provider_config":'
+          '{"baseUrl":"https://api.kimi.com/coding/v1","model":'
+          '"kimi-for-coding","apiKeyEnv":"KIMI_REVIEW_KEY",'
+          '"input":["text","image"]}}]';
+      final secrets = const {
+        'ZAI_CODE_KEY': 'zai-key',
+        'KIMI_REVIEW_KEY': 'kimi-key',
+      };
+      ProviderQueueRuntime build(String json) {
+        final parsed = parseProviderQueueEnv(json);
+        return ProviderQueueRuntime.build(
+          ProviderQueueResolution(
+            scope: ProviderQueueScope.env,
+            entries: parsed.entries,
+            notices: const [],
+          ),
+          secrets: secrets,
+          policy: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+          streamFactory: _servingFactory(),
+        );
+      }
+
+      // No pin in the env → the zai catalog default serves, loudly named.
+      final unpinned = _queueCli(io, build(runnerQueueNoPin), env: env);
+      expect(unpinned.agent.state.model.contextWindow, 200000);
+      expect(unpinned.agent.state.model.id, 'glm-5.3-flash');
+      expect(io.out.toString(), contains('declares no contextWindow'));
+
+      // The SAME env with the pin re-added → 700000 serves + the pin
+      // line. Nothing between the env and the serving model drops it.
+      final pinnedJson = runnerQueueNoPin.replaceFirst(
+        '"apiKeyEnv":"ZAI_CODE_KEY"',
+        '"apiKeyEnv":"ZAI_CODE_KEY","contextWindow":700000',
+      );
+      final pinned = _queueCli(io, build(pinnedJson), env: env);
+      expect(pinned.agent.state.model.contextWindow, 700000);
+      expect(
+        io.out.toString(),
+        contains('model context window: 700000 (queue entry pin)'),
+      );
+    });
+
+    test('the note fires once per entry, and a failover onto another '
+        'unpinned entry names THAT entry', () async {
+      var served = <String, int>{};
+      final runtime = _runtime(
+        [
+          _entry('glm-first', apiKeyEnv: 'KEY_A'),
+          _entry('glm-second', apiKeyEnv: 'KEY_B'),
+        ],
+        secrets: const {'KEY_A': 'a-key', 'KEY_B': 'b-key'},
+        streamFactory: _failoverFactory(dyingKey: 'a-key', served: served),
+      );
+      final cli = _queueCli(io, runtime, env: env);
+      final out = io.out.toString();
+      expect('declares no contextWindow'.allMatches(out).length, 1);
+      expect(out, contains('zai/glm-first'));
+
+      final run = cli.run();
+      io.sendLine('start');
+      await io.out.waitUntilContains(
+        'zai/glm-second declares no contextWindow',
+        reason: 'failover note names the new entry',
+      );
+      await waitForIt(() => !cli.isBusy, reason: 'run completed');
+      io.sendLine('/exit');
+      await run;
+      expect(
+        'declares no contextWindow'.allMatches(io.out.toString()).length,
+        2,
+        reason: 'one per entry label — the wiring note plus the failover',
+      );
+    });
+  });
 }
