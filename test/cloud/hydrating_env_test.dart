@@ -65,6 +65,61 @@ void main() {
         identity: identity,
       );
 
+  /// Whole-sandbox mount (`sandboxRoot: '/'`) — the owner's scope decision:
+  /// `sessions/` + `apps/` + `memory/` + uploads all map into `/drive`.
+  HydratingEnv wholeSandboxEnvFor(ExecutionEnv inner, DriveSyncEngine engine) =>
+      HydratingEnv(
+        inner: inner,
+        engine: engine,
+        scope: scope,
+        identity: identity,
+        sandboxRoot: '/',
+      );
+
+  test(
+    'whole-sandbox mount: a memory/ write is captured (gh-2618 owner scope)',
+    () async {
+      final (engine, store, inner) = await wired();
+      final env = wholeSandboxEnvFor(inner, engine);
+
+      await env.writeFile('/memory/notes.md', 'remember this');
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.pending, hasLength(1));
+      expect(snapshot.pending.first.delete, isFalse);
+      expect(snapshot.pending.first.path.absolute, '/drive/memory/notes.md');
+      expect(utf8.decode(snapshot.pending.first.bytes), 'remember this');
+      await engine.flush(scope, identity);
+      final flushed = await store.load(scope.mountKey);
+      expect(flushed.pending, isEmpty);
+    },
+  );
+
+  test('whole-sandbox mount: a memory/ placeholder hydrates on read', () async {
+    final provider = LazyFakeProvider()
+      ..seed(DrivePath.parse('/drive/memory/long-term.md'), bytesOf('fact'));
+    final (engine, store, inner) = await wired(provider: provider);
+    final env = wholeSandboxEnvFor(inner, engine);
+    await engine.pull(scope, identity);
+    expect(provider.downloadCalls, 0, reason: 'pull records placeholders only');
+
+    final content = await env.readTextFile('/memory/long-term.md');
+    expect(content.getOrThrow(), 'fact');
+    expect(provider.downloadCalls, 1, reason: 'the read hydrated once');
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.files['/drive/memory/long-term.md']!.contentLocal, isTrue);
+  });
+
+  test('whole-sandbox mount: an apps/ write is captured too', () async {
+    final (engine, store, inner) = await wired();
+    final env = wholeSandboxEnvFor(inner, engine);
+
+    await env.writeFile('/apps/board/state.json', '{}');
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending.map((op) => op.path.absolute), [
+      '/drive/apps/board/state.json',
+    ]);
+  });
+
   test(
     'metadata of a placeholder lists with cloud size/mtime, zero downloads',
     () async {

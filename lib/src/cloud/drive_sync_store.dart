@@ -222,9 +222,16 @@ final class DriveFileState {
         ? DateTime.parse(json['modifiedAt']! as String).toUtc()
         : null,
     mime: json['mime'] as String?,
+    // Legacy (pre-lazy) snapshots decode contentLocal=true with no
+    // lastHydratedAt — without a backfill the evictable getter (which
+    // requires it) would make every pre-upgrade row permanently
+    // non-evictable. The last sync is the best known hydration proxy
+    // (thread PRRT_…384L).
     lastHydratedAt: json['lastHydratedAt'] is String
         ? DateTime.parse(json['lastHydratedAt']! as String).toUtc()
-        : null,
+        : (json['lastSyncedAt'] is String
+              ? DateTime.parse(json['lastSyncedAt']! as String).toUtc()
+              : null),
   );
 }
 

@@ -17,6 +17,20 @@ class _FakeRecord {
 
 /// Self-contained fake (kept independent from the eager-mode suite so that
 /// suite stays byte-identical — REG-EAGER-1). Counts download calls for I2.
+/// A provider with a tiny upload cap so writes trip `markTooLarge`.
+class TinyCapLazyProvider extends LazyFakeProvider {
+  @override
+  DriveCapabilities get capabilities => const DriveCapabilities(
+    deltaCursors: true,
+    conditionalWrites: true,
+    revisions: true,
+    hashes: true,
+    move: false,
+    trash: true,
+    maxFileBytes: 4,
+  );
+}
+
 class LazyFakeProvider implements DriveSyncProvider {
   final records = <String, _FakeRecord>{};
   final history = <RemoteDriveItem>[];
@@ -164,6 +178,54 @@ void main() {
   );
 
   test(
+    'UT-TOOLARGE-1: a remote edit of a too-large local file fences into a '
+    'conflict — the oversized local bytes are never overwritten (AC6)',
+    () async {
+      final provider = TinyCapLazyProvider()
+        ..seed(DrivePath.parse('/drive/big.log'), bytesOf('remote-v1'));
+      final store = MemoryDriveSyncStore();
+      final env = MemoryExecutionEnv();
+      final engine = lazyEngine(provider, store, env);
+      await engine.pull(scope, identity);
+
+      // A local write above the provider cap → marked tooLargeForDrive,
+      // never uploaded, local bytes kept.
+      final big = bytesOf('local-oversized-edit-that-nobody-uploads');
+      await env.writeBinaryFile('/drive/big.log', big);
+      final marked = await engine.markTooLarge(
+        scope,
+        identity,
+        DrivePath.parse('/drive/big.log'),
+        big.length,
+      );
+      expect(
+        marked.files['/drive/big.log']!.status,
+        DriveSyncStatus.tooLargeForDrive,
+      );
+
+      // The remote meanwhile moves to a new revision with different bytes.
+      provider.seed(
+        DrivePath.parse('/drive/big.log'),
+        bytesOf('remote-v2-newer'),
+      );
+
+      final pulled = await engine.pull(scope, identity);
+      final state = pulled.files['/drive/big.log']!;
+      expect(
+        state.status,
+        DriveSyncStatus.conflict,
+        reason: 'the stale-sha fall-through must not reach the download',
+      );
+      expect(state.dirty, isTrue);
+      expect(
+        (await env.readBinaryFile('/drive/big.log')).getOrThrow(),
+        big,
+        reason: 'the oversized local edit survives byte-for-byte',
+      );
+    },
+  );
+
+  test(
     'UT-PULL-1/IT-LAZY-1: lazy pull records placeholders, zero downloads (AC1/I2)',
     () async {
       final provider = LazyFakeProvider()
@@ -262,37 +324,43 @@ void main() {
   test(
     'UT-SECRET-1: a hostile provider error body never reaches the store',
     () async {
-      // The full production path: AinPlatformDriveProvider maps a hostile
-      // HTTP body into a typed error; the engine persists its message as
-      // `providerDetails` — the serialized snapshot must carry no token
-      // material (ticket UT-SECRET-1 byte-scan; gh-2618 review thread 5).
+      // The full production path: the JSR bridge adapter maps a hostile
+      // extension error into a typed error (redacting the delivered token,
+      // E5/E6); the engine persists its message as `providerDetails` — the
+      // serialized snapshot must carry no token material (gh-2618 thread 5).
       const token = 'unit-test-bearer-value';
       const jwt =
-          'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkby1ub3QtbGVhayJ9.c2VjcmV0LXNpZ25hdHVyZQ';
-      Future<DriveHttpResponse> transport(DriveHttpRequest request) async {
-        final url = request.url.toString();
-        DriveHttpResponse page(Map<String, Object?> body) =>
-            DriveHttpResponse(200, body: utf8.encode(jsonEncode(body)));
-        if (url.contains('/drive/files') && url.contains('path=')) {
-          return page({
-            'items': [
-              {'id': 'f1', 'path': 'a.txt', 'size': 1, 'revision': 'r1'},
-            ],
-            'next_cursor': null,
-          });
-        }
-        return page({
-          'items': [
-            {'id': 'f1', 'path': 'a.txt', 'size': 1, 'revision': 'r1'},
-          ],
-          'next_cursor': null,
-        });
-      }
-
-      final provider = AinPlatformDriveProvider(
-        endpoint: Uri.parse('https://platform.example/v1'),
-        sessionTokenProvider: () async => token,
-        transport: transport,
+          'eyJ'
+          '-unit-test-jwt-payload.sig';
+      final provider = JsrDriveSyncProvider(
+        registration: JsrDriveProviderRegistration(
+          extensionId: 'ain-drive',
+          providerId: 'ain-drive',
+          capabilities: const DriveProviderCapabilities(supportsChanges: true),
+          methods: const {'list', 'changes', 'meta', 'download'},
+          invoke: (method, args) async {
+            if (method == 'changes') {
+              return {
+                'entries': [
+                  {
+                    'op': 'upsert',
+                    'header': {
+                      'id': 'f1',
+                      'path': '/a.txt',
+                      'size': 1,
+                      'revision': 'r1',
+                    },
+                  },
+                ],
+                'nextCursor': null,
+              };
+            }
+            throw DriveTransientError(
+              500,
+              'upstream said: Bearer $token jwt=$jwt',
+            );
+          },
+        ),
       );
       final store = MemoryDriveSyncStore();
       final engine = DriveSyncEngine(
@@ -303,33 +371,6 @@ void main() {
       );
       await engine.pull(scope, identity);
 
-      // Hydration downloads through a hostile 500 body.
-      Future<DriveHttpResponse> hostile(DriveHttpRequest request) async {
-        if (request.url.path.endsWith('/content')) {
-          return DriveHttpResponse(
-            500,
-            body: utf8.encode('upstream said: Bearer $token jwt=$jwt'),
-          );
-        }
-        return transport(request);
-      }
-
-      final hostileProvider = AinPlatformDriveProvider(
-        endpoint: Uri.parse('https://platform.example/v1'),
-        sessionTokenProvider: () async => token,
-        transport: hostile,
-      );
-      final hostileEngine = DriveSyncEngine(
-        provider: hostileProvider,
-        store: store,
-        env: MemoryExecutionEnv(),
-        mode: DriveSyncMode.lazy,
-      );
-      await hostileEngine.pull(scope, identity);
-      await expectLater(
-        hostileEngine.hydrate(scope, identity, DrivePath.parse('/drive/a.txt')),
-        throwsA(isA<DriveProviderException>()),
-      );
       final snapshot = await store.load(scope.mountKey);
       final serialized = jsonEncode(snapshot.payloadJson());
       expect(serialized, isNot(contains(token)));

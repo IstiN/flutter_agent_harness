@@ -316,27 +316,41 @@ final class DriveSyncEngine {
     );
     if (!result.isOk) throw result.error!;
     final files = {...snapshot.files};
+    final mutations = <(DrivePath, Uint8List?)>[];
     for (final remote in result.value!.items) {
       final update = await _pullRemoteItem(scope, snapshot, remote);
       if (update == null) continue;
-      final (key, state) = update;
+      final (key, state, mutation) = update;
+      if (mutation != null) mutations.add(mutation);
       if (state == null) {
         files.remove(key);
       } else {
         files[key] = state;
       }
     }
-    return store.save(
+    // Store FIRST (CAS), sandbox bytes second (thread PRRT_…38wu): a
+    // concurrent-writer CAS failure must never leave mutated bytes behind a
+    // stale `contentLocal=true` row. A post-save env failure is healed by
+    // the contentLocal-miss probe in [_hydrate].
+    final saved = store.save(
       snapshot.copyWith(files: files, cursor: result.value!.nextCursor),
       expectedStorageRevision: snapshot.storageRevision,
     );
+    for (final (path, bytes) in mutations) {
+      if (bytes == null) {
+        (await env.remove(path.absolute, force: true)).getOrThrow();
+      } else {
+        await _writeLocal(path, bytes);
+      }
+    }
+    return saved;
   }
 
-  /// `null` → no change; `(key, null)` → drop the entry (placeholder delete);
-  /// `(key, state)` → upsert. Decomposed into the three decision families
-  /// (CRAP gate): a dirty path raced by a remote delta, a remote deletion,
-  /// and a content update.
-  Future<(String, DriveFileState?)?> _pullRemoteItem(
+  /// `null` → no change; otherwise `(key, state|null, mutation|null)`:
+  /// `state` null → drop the entry (placeholder delete); `mutation`
+  /// `(path, null)` → remove sandbox bytes, `(path, bytes)` → write them —
+  /// applied by [pull] AFTER the store CAS save.
+  Future<(String, DriveFileState?, (DrivePath, Uint8List?)?)?> _pullRemoteItem(
     DriveMountScope scope,
     DriveWorkspaceSnapshot snapshot,
     RemoteDriveItem remote,
@@ -344,17 +358,11 @@ final class DriveSyncEngine {
     final path = remote.path;
     final current = snapshot.files[path.absolute] ?? _emptyFile(path);
     final raced = _pullRaceConflict(snapshot, path, remote, current);
-    if (raced != null) return raced;
+    if (raced != null) return (raced.$1, raced.$2, null);
     if (remote.deleted) {
-      return (
-        path.absolute,
-        await _pullRemoteDeleted(scope, snapshot, remote, current),
-      );
+      return _pullRemoteDeleted(scope, snapshot, remote, current);
     }
-    return (
-      path.absolute,
-      await _pullRemoteUpdate(scope, path, snapshot, remote, current),
-    );
+    return _pullRemoteUpdate(scope, path, snapshot, remote, current);
   }
 
   /// A dirty path whose remote revision moved is an explicit conflict —
@@ -383,8 +391,10 @@ final class DriveSyncEngine {
 
   /// Remote deletion: a dirty lazy entry becomes an explicit conflict (E2),
   /// a clean never/under-hydrated placeholder is dropped with no ghost row
-  /// (E8), everything else removes through the sandbox env.
-  Future<DriveFileState?> _pullRemoteDeleted(
+  /// (E8), everything else removes through the sandbox env — as a deferred
+  /// mutation, after the store CAS save.
+  Future<(String, DriveFileState?, (DrivePath, Uint8List?)?)?>
+  _pullRemoteDeleted(
     DriveMountScope scope,
     DriveWorkspaceSnapshot snapshot,
     RemoteDriveItem remote,
@@ -392,27 +402,36 @@ final class DriveSyncEngine {
   ) async {
     final path = remote.path;
     if (mode == DriveSyncMode.lazy && current.dirty) {
-      return current.copyWith(
-        remoteRevision: remote.revision,
-        remoteSha256: null,
-        status: DriveSyncStatus.conflict,
-        dirty: true,
-        providerDetails: 'remote deleted while a local edit is pending',
+      return (
+        path.absolute,
+        current.copyWith(
+          remoteRevision: remote.revision,
+          remoteSha256: null,
+          status: DriveSyncStatus.conflict,
+          dirty: true,
+          providerDetails: 'remote deleted while a local edit is pending',
+        ),
+        null,
       );
     }
     final known = snapshot.files[path.absolute] != null;
     if (mode == DriveSyncMode.lazy &&
         !current.dirty &&
         (!current.contentLocal || !known)) {
-      return null;
+      return (path.absolute, null, null);
     }
-    return _pullRemoteDelete(path, current, remote);
+    final (state, _) = await _pullRemoteDelete(path, current, remote);
+    final (DrivePath, Uint8List?) mutation = (path, null);
+    return (path.absolute, state, mutation);
   }
 
-  /// Content update: an unchanged entry is a no-op; a lazy entry without
-  /// local bytes records/updates the placeholder with metadata only (I2);
-  /// everything else downloads through [_pullRemoteDownload].
-  Future<DriveFileState?> _pullRemoteUpdate(
+  /// Content update: an unchanged entry is a no-op; a remote-revision change
+  /// on a `tooLargeForDrive` entry is fenced into an explicit conflict (AC6
+  /// data-loss edge — the oversized local edit is never silently replaced);
+  /// a lazy entry without local bytes records/updates the placeholder with
+  /// metadata only (I2); everything else downloads as a deferred mutation.
+  Future<(String, DriveFileState?, (DrivePath, Uint8List?)?)?>
+  _pullRemoteUpdate(
     DriveMountScope scope,
     DrivePath path,
     DriveWorkspaceSnapshot snapshot,
@@ -423,42 +442,64 @@ final class DriveSyncEngine {
         remote.revision == current.remoteRevision) {
       return null;
     }
-    final known = snapshot.files[path.absolute] != null;
-    if (mode == DriveSyncMode.lazy && (!current.contentLocal || !known)) {
-      return DriveFileState(
-        collisionKey: current.collisionKey,
-        localRevision: current.localRevision,
-        localSha256: current.localSha256,
-        remoteRevision: remote.revision,
-        remoteSha256: remote.sha256,
-        status: DriveSyncStatus.cloudOnly,
-        dirty: false,
-        contentLocal: false,
-        size: remote.size,
-        modifiedAt: remote.modifiedAt,
-        mime: remote.mime ?? current.mime,
-        lastSyncedAt: now(),
+    if (current.status == DriveSyncStatus.tooLargeForDrive &&
+        remote.revision != current.remoteRevision) {
+      return (
+        path.absolute,
+        current.copyWith(
+          status: DriveSyncStatus.conflict,
+          dirty: true,
+          providerDetails: 'remote changed a too-large local file',
+        ),
+        null,
       );
     }
-    return _pullRemoteDownload(scope, path, current, remote);
+    final known = snapshot.files[path.absolute] != null;
+    if (mode == DriveSyncMode.lazy && (!current.contentLocal || !known)) {
+      return (
+        path.absolute,
+        DriveFileState(
+          collisionKey: current.collisionKey,
+          localRevision: current.localRevision,
+          localSha256: current.localSha256,
+          remoteRevision: remote.revision,
+          remoteSha256: remote.sha256,
+          status: DriveSyncStatus.cloudOnly,
+          dirty: false,
+          contentLocal: false,
+          size: remote.size,
+          modifiedAt: remote.modifiedAt,
+          mime: remote.mime ?? current.mime,
+          lastSyncedAt: now(),
+        ),
+        null,
+      );
+    }
+    final (state, bytes) = await _pullRemoteDownload(
+      scope,
+      path,
+      current,
+      remote,
+    );
+    return (path.absolute, state, (path, bytes));
   }
 
-  Future<DriveFileState> _pullRemoteDelete(
+  Future<(DriveFileState, Uint8List?)> _pullRemoteDelete(
     DrivePath path,
     DriveFileState current,
     RemoteDriveItem remote,
-  ) async {
-    (await env.remove(path.absolute, force: true)).getOrThrow();
-    return current.copyWith(
+  ) async => (
+    current.copyWith(
       remoteRevision: remote.revision,
       remoteSha256: null,
       status: DriveSyncStatus.synced,
       dirty: false,
       lastSyncedAt: now(),
-    );
-  }
+    ),
+    null,
+  );
 
-  Future<DriveFileState> _pullRemoteDownload(
+  Future<(DriveFileState, Uint8List)> _pullRemoteDownload(
     DriveMountScope scope,
     DrivePath path,
     DriveFileState current,
@@ -468,17 +509,19 @@ final class DriveSyncEngine {
     if (!result.isOk) throw result.error!;
     final download = result.value!;
     _validateDownloadHash(download);
-    await _writeLocal(path, download.bytes);
-    return current.copyWith(
-      localSha256: cryptoSha256(download.bytes),
-      remoteRevision: remote.revision,
-      remoteSha256: remote.sha256,
-      status: DriveSyncStatus.synced,
-      dirty: false,
-      size: download.bytes.length,
-      mime: remote.mime ?? current.mime,
-      lastHydratedAt: now(),
-      lastSyncedAt: now(),
+    return (
+      current.copyWith(
+        localSha256: cryptoSha256(download.bytes),
+        remoteRevision: remote.revision,
+        remoteSha256: remote.sha256,
+        status: DriveSyncStatus.synced,
+        dirty: false,
+        size: download.bytes.length,
+        mime: remote.mime ?? current.mime,
+        lastHydratedAt: now(),
+        lastSyncedAt: now(),
+      ),
+      download.bytes,
     );
   }
 
@@ -525,8 +568,12 @@ final class DriveSyncEngine {
     }
     if (current.contentLocal) {
       // Already on the device (hydrated or written here): the local copy is
-      // the truth — no download (AC2 second-read case).
-      return snapshot;
+      // the truth — no download (AC2 second-read case). Self-heal (thread
+      // PRRT_…38wu): if a post-save sandbox failure stranded the row as
+      // contentLocal with no bytes behind it, fall through and re-download
+      // instead of failing typed notFound forever.
+      final local = await env.exists(path.absolute);
+      if (local.isOk && local.valueOrNull == true) return snapshot;
     }
     try {
       final result = await provider.download(scope, path);
@@ -600,6 +647,7 @@ final class DriveSyncEngine {
     );
     if (tracked <= budgetBytes) return snapshot;
     final files = {...snapshot.files};
+    final evicted = <String>[];
     for (final candidate in candidates) {
       if (tracked <= budgetBytes) break;
       final value = candidate.value;
@@ -618,12 +666,20 @@ final class DriveSyncEngine {
         lastSyncedAt: value.lastSyncedAt,
       );
       tracked -= value.size ?? 0;
-      (await env.remove(candidate.key, force: true)).getOrThrow();
+      evicted.add(candidate.key);
     }
-    return store.save(
+    // Store FIRST (CAS), sandbox bytes second (thread PRRT_…38wu): on a
+    // concurrent-writer CAS failure the bytes are still behind their
+    // contentLocal=true rows — the old order stranded them as permanent
+    // typed notFounds.
+    final saved = await store.save(
       snapshot.copyWith(files: files),
       expectedStorageRevision: snapshot.storageRevision,
     );
+    for (final key in evicted) {
+      (await env.remove(key, force: true)).getOrThrow();
+    }
+    return saved;
   }
 
   static void _validateDownloadHash(RemoteDriveDownload download) {

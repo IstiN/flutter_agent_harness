@@ -415,7 +415,7 @@ export 'src/product/fa_product_config.dart';
 export 'src/product/product_storage_coordinator.dart';
 
 // ── cloud drive ──
-export 'src/cloud/ain_platform_drive_provider.dart';
+export 'src/cloud/jsr_drive_sync_provider.dart';
 export 'src/cloud/drive_contract.dart';
 export 'src/cloud/drive_sync_store.dart';
 export 'src/cloud/drive_sync_engine.dart';

@@ -48,26 +48,36 @@ final class HydratingEnv extends ForwardingFs
 
   bool get _driveWired => engine != null && scope != null && identity != null;
 
-  /// Whether [path] is inside the mounted sessions tree.
-  bool _inMount(String path) =>
-      _driveWired && (path == sandboxRoot || path.startsWith('$sandboxRoot/'));
+  /// Whether [path] is inside the mounted sandbox tree. The default mount
+  /// root is `/sessions`; `sandboxRoot: '/'` mounts the WHOLE sandbox
+  /// (`sessions/` + `apps/` + `memory/` + uploads — the owner's whole-sandbox
+  /// scope decision) into the single `/drive` namespace.
+  bool _inMount(String path) {
+    if (!_driveWired) return false;
+    if (sandboxRoot == '/') return path.startsWith('/');
+    return path == sandboxRoot || path.startsWith('$sandboxRoot/');
+  }
 
-  /// `/sessions/a/b.md` → `/drive/a/b.md` (null when outside the mount or
-  /// not a valid drive path — sensitive names, escapes, control characters).
+  /// The mounted path relative to [sandboxRoot]: `/sessions/a/b.md` →
+  /// `a/b.md`; root-mounted `/sessions/a/b.md` → `sessions/a/b.md`.
+  String _relativeOf(String path) {
+    if (path == sandboxRoot) return '';
+    final rest = sandboxRoot == '/' ? path : path.substring(sandboxRoot.length);
+    return rest.startsWith('/') ? rest.substring(1) : rest;
+  }
+
+  /// `<mountRoot>/a/b.md` → `/drive/<relative>` (null when outside the mount
+  /// or not a valid drive path — sensitive names, escapes, control
+  /// characters).
   DrivePath? _drivePath(String path) {
     final eng = engine;
     final sc = scope;
     if (!_inMount(path) || eng == null || sc == null) return null;
-    if (path == sandboxRoot) {
-      try {
-        return DrivePath.parse(driveRoot);
-      } on FormatException {
-        return null;
-      }
-    }
-    final relative = path.substring(sandboxRoot.length + 1);
+    final relative = _relativeOf(path);
     try {
-      return DrivePath.parse('$driveRoot/$relative');
+      return relative.isEmpty
+          ? DrivePath.parse(driveRoot)
+          : DrivePath.parse('$driveRoot/$relative');
     } on FormatException {
       // DrivePath's portable-name rules (escapes, device names, sensitive
       // names) keep such files local-only: capture and hydration skip them.
@@ -75,8 +85,13 @@ final class HydratingEnv extends ForwardingFs
     }
   }
 
-  String _sandboxPath(DrivePath path) =>
-      path.isRoot ? sandboxRoot : '$sandboxRoot/${path.relativePath}';
+  String _sandboxPath(DrivePath path) {
+    if (path.isRoot) return sandboxRoot;
+    final relative = path.relativePath;
+    return sandboxRoot.endsWith('/')
+        ? '$sandboxRoot$relative'
+        : '$sandboxRoot/$relative';
+  }
 
   /// Presents the sandbox view: inner env content lives under the drive
   /// namespace (`$driveRoot/...`), callers see `$sandboxRoot/...`.
@@ -84,7 +99,8 @@ final class HydratingEnv extends ForwardingFs
   String mapPath(String path) {
     if (!_inMount(path)) return path;
     if (path == sandboxRoot) return driveRoot;
-    return '$driveRoot${path.substring(sandboxRoot.length)}';
+    final rest = sandboxRoot == '/' ? path : path.substring(sandboxRoot.length);
+    return rest.startsWith('/') ? '$driveRoot$rest' : '$driveRoot/$rest';
   }
 
   /// Loads the drive snapshot, or null when drive is not wired.
