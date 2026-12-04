@@ -460,6 +460,84 @@ void main() {
     });
   });
 
+  group('gh-2600 host-mismatch error line', () {
+    const proxyUrl = 'https://copilot-proxy.corp.example/v1';
+    const mismatchFailure =
+        'Copilot account host mismatch (HTTP 401): the token exchange '
+        'succeeded — the key is valid. This account is served by '
+        'https://api.business.githubcopilot.com but the entry points at '
+        '$proxyUrl — fix: /provider copilot → business, or edit the '
+        'entry baseUrl.';
+    const deadTokenFailure =
+        'GitHub token rejected (401) by the Copilot token exchange — '
+        're-authorize Copilot (CLI: /provider copilot).';
+    const zaiFailure = '401 Unauthorized: invalid key for api.z.ai';
+
+    // The evidence wiring: a Copilot entry whose key lives in the secure
+    // store — the exact state that produced the «verify it is valid» 401
+    // for a perfectly valid credential.
+    Future<KeyStatusRenderer> copilotRenderer() => rendererOf(
+      env: const {},
+      store: FakeSecureKeyStore()..map['FA_KEY_COPILOT_EPAM'] = 'ghu_store',
+      providerKind: 'copilot',
+      activeCustomName: 'copilot-epam',
+      registry: CustomProviderRegistry([
+        CustomProviderEntry(
+          name: 'copilot-epam',
+          apiType: 'copilot',
+          baseUrl: proxyUrl,
+          modelId: 'gemini-4-carbon',
+          keyName: 'FA_KEY_COPILOT_EPAM',
+        ),
+      ]),
+    );
+
+    test('a named host-mismatch 401 never blames the key (AC4, I2)', () async {
+      final renderer = await copilotRenderer();
+
+      final line = renderer.errorLine(mismatchFailure, proxyUrl);
+
+      expect(line, contains('Copilot account host mismatch'));
+      expect(line, contains('api.business.githubcopilot.com'));
+      expect(line, contains('/provider copilot'));
+      expect(line.contains('verify it is valid'), isFalse);
+      expect(line.contains('FA_KEY_COPILOT_EPAM'), isFalse);
+    });
+
+    test('REG: a dead GitHub token keeps the provenance suffix (the key '
+        'IS the problem there)', () async {
+      final renderer = await copilotRenderer();
+
+      final line = renderer.errorLine(deadTokenFailure, proxyUrl);
+
+      expect(line, contains('verify it is valid'));
+      expect(line, contains('FA_KEY_COPILOT_EPAM'));
+    });
+
+    test('REG: a non-Copilot 401 keeps the provenance suffix', () async {
+      final renderer = await rendererOf(
+        env: const {},
+        store: FakeSecureKeyStore()..map[zaiKeyName] = 'sk-zai',
+        providerKind: 'zai',
+        activeCustomName: 'z.ai',
+        registry: CustomProviderRegistry([
+          CustomProviderEntry(
+            name: 'z.ai',
+            apiType: 'zai',
+            baseUrl: zaiUrl,
+            modelId: 'glm-5.3-flash',
+            keyName: zaiKeyName,
+          ),
+        ]),
+      );
+
+      final line = renderer.errorLine(zaiFailure, zaiUrl);
+
+      expect(line, contains('verify it is valid'));
+      expect(line, contains(zaiKeyName));
+      });
+  });
+
   group('gh-2602 AC5: a mismatched Copilot chain names the kind, never '
       'blames the key', () {
     const enterpriseUrl = 'https://api.enterprise.githubcopilot.com';
