@@ -132,16 +132,17 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
     _chat = null;
     _chatFor = null;
     if (wanted != null) {
+      final (boundSession, boundChannelId, boundDmSessionId) = wanted;
       _chat = ChannelChatService(
-        session: wanted.$1,
-        channelId: wanted.$2,
-        dmSessionId: wanted.$3,
+        session: boundSession,
+        channelId: boundChannelId,
+        dmSessionId: boundDmSessionId,
         dmUndecryptablePlaceholder: () =>
             context.l10n.networkDmEncryptedOnAnotherDevice,
         dmEncryptedHistoryDivider: () => context.l10n.networkDmEarlierEncrypted,
       );
       _chatFor = wanted;
-      unawaited(wanted.$1.openChannel(wanted.$2));
+      unawaited(boundSession.openChannel(boundChannelId));
     }
     return true;
   }
@@ -365,13 +366,14 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
     if (chat == null || chatFor == null) {
       return Center(child: Text(context.l10n.networkSelectChannel));
     }
-    final session = chatFor.$1;
+    final (chatSession, chatChannelId, chatDmSessionId) = chatFor;
+    final session = chatSession;
     return ListenableBuilder(
       listenable: session,
       builder: (context, _) {
-        final channel = _channel(session, chatFor.$2);
-        final label = _channelLabel(session, chatFor.$2);
-        final busyPeer = _whileBusy(_peerRunFor(session, chatFor.$2));
+        final channel = _channel(chatSession, chatChannelId);
+        final label = _channelLabel(chatSession, chatChannelId);
+        final busyPeer = _whileBusy(_peerRunFor(chatSession, chatChannelId));
         return Column(
           children: [
             if (widget.showChannelHeader)
@@ -387,9 +389,9 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                 ),
                 child: FaChatScreen(
                   key: ValueKey(
-                    chatFor.$3 == null
-                        ? 'channelChat:${chatFor.$2}'
-                        : 'channelChat:${chatFor.$2}:${chatFor.$3}',
+                    chatDmSessionId == null
+                        ? 'channelChat:$chatChannelId'
+                        : 'channelChat:$chatChannelId:$chatDmSessionId',
                   ),
                   service: chat,
                   features: const FaChatFeatures(
@@ -431,7 +433,7 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                   projectIcon: widget.showAppBar
                       ? (channel?.isPublic == true ? Icons.public : Icons.tag)
                       : null,
-                  projectLabel: isDmChannel(chatFor.$2)
+                  projectLabel: isDmChannel(chatChannelId)
                       ? null
                       : widget.projectLabel,
                   dynamicWidgetTileBuilder: _dynamicTile,
@@ -441,15 +443,15 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                   // Writable channels use the SAME shared composer as local
                   // sessions. Only a read-only showcase or a missing E2E key
                   // replaces it with the corresponding explanation.
-                  composerBuilder: _isReadOnlyShowcase(session, chatFor.$2)
+                  composerBuilder: _isReadOnlyShowcase(session, chatChannelId)
                       ? (context, service, drop) =>
                             const _ShowcaseReadOnlyNote()
-                      : _isMissingPrivateKey(session, chatFor.$2)
+                      : _isMissingPrivateKey(session, chatChannelId)
                       ? (context, service, drop) => _MissingChannelKeyComposer(
                           manager: widget.manager,
                           session: session,
                           networkId: widget.controller.networkId!,
-                          channelId: chatFor.$2,
+                          channelId: chatChannelId,
                           // A successful import swaps this composer for
                           // the real one; rebuild deterministically from
                           // the dialog result instead of relying on the

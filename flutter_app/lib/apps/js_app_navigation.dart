@@ -47,7 +47,10 @@ JsAppPanelPresenter? jsAppPanelPresenter;
 Future<AgentService?> resolveAppBoundSession(
   FlutterSessionManager manager,
   String appId,
-) async => (await _resolveAppBinding(manager, appId)).$1;
+) async {
+  final (service, _) = await _resolveAppBinding(manager, appId);
+  return service;
+}
 
 /// How [_resolveAppBinding] ended (issue #864): the distinction decides
 /// whether the caller may MINT. `firstContact` covers "no binding yet" AND

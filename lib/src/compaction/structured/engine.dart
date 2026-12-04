@@ -562,7 +562,11 @@ final class StructuredCompactor {
       if (!hasResult) continue;
       candidates.add((view.seqs.seqOf(record.id) ?? 0, group, tokens));
     }
-    candidates.sort((a, b) => a.$1.compareTo(b.$1));
+    candidates.sort((a, b) {
+      final (aSeq, _, _) = a;
+      final (bSeq, _, _) = b;
+      return aSeq.compareTo(bSeq);
+    });
     return candidates;
   }
 

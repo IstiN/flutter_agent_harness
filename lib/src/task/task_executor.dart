@@ -1582,11 +1582,12 @@ final class TaskExecutor {
     // the spawn result instead of letting it sit in the registry. The
     // warning text is single-sourced in the shared helper so both child
     // -result paths can't drift.
-    store.put(id, capped.$1);
+    final (cappedContent, cappedOutputTruncated) = capped;
+    store.put(id, cappedContent);
     _surfaceDuplicateRegistrationNotes(
       childRegistry.duplicateNotes,
       id,
-      existingOutput: capped.$1,
+      existingOutput: cappedContent,
     );
     // The stored artifact IS the source of truth for the result output:
     // base content, or base + the single-sourced warning. The duplicate
@@ -1647,7 +1648,7 @@ final class TaskExecutor {
       task: item.task,
       status: failed ? TaskSpawnStatus.failed : TaskSpawnStatus.completed,
       output: output,
-      truncated: capped.$2,
+      truncated: cappedOutputTruncated,
       duration: stopwatch.elapsed,
       tokens: usage.tokens,
       requests: usage.requests,
@@ -1868,7 +1869,8 @@ final class TaskExecutor {
     final failed = settled.state == A2aTaskState.failed;
     final aborted = settled.state == A2aTaskState.canceled;
     final capped = _capOutput(A2aManager.renderArtifacts(settled));
-    store.put(id, capped.$1);
+    final (cappedOutput, cappedTruncated) = capped;
+    store.put(id, cappedOutput);
     onProgress?.call(
       index,
       id,
@@ -1886,8 +1888,8 @@ final class TaskExecutor {
       agent: 'a2a:$serverName',
       task: item.task,
       status: _a2aSpawnStatus(settled.state),
-      output: capped.$1,
-      truncated: capped.$2,
+      output: cappedOutput,
+      truncated: cappedTruncated,
       duration: stopwatch.elapsed,
       tokens: 0,
       requests: 1,
@@ -2427,9 +2429,9 @@ final class TaskExecutor {
   /// The first parseable JSON document spanning the outermost `{…}` or
   /// `[…]` of [trimmed].
   static Object? _jsonFromOutermostSpan(String trimmed) {
-    for (final pair in const [('{', '}'), ('[', ']')]) {
-      final start = trimmed.indexOf(pair.$1);
-      final end = trimmed.lastIndexOf(pair.$2);
+    for (final (open, close) in const [('{', '}'), ('[', ']')]) {
+      final start = trimmed.indexOf(open);
+      final end = trimmed.lastIndexOf(close);
       if (start >= 0 && end > start) {
         final value = _tryParseJson(trimmed.substring(start, end + 1));
         if (value != null) return value;

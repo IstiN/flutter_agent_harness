@@ -257,9 +257,11 @@ final class _LayoutFold {
         [
           ...turns.entries.map((entry) => (entry.key as int?, entry.value)),
           ...standaloneCompactions.map((entry) => (null, entry)),
-        ]..sort(
-          (left, right) => _firstCellIndex(left.$2) - _firstCellIndex(right.$2),
-        );
+        ]..sort((left, right) {
+          final (_, leftEntry) = left;
+          final (_, rightEntry) = right;
+          return _firstCellIndex(leftEntry) - _firstCellIndex(rightEntry);
+        });
     return [
       for (final (turn, entry) in models)
         TrajectoryTurnModel(

@@ -303,12 +303,18 @@ bool _kept(
   RedactionConfig cfg,
   String text,
 ) {
-  if (protected.any((p) => match.start < p.$2 && p.$1 < match.end)) {
+  if (protected.any((p) {
+    final (start, end) = p;
+    return match.start < end && start < match.end;
+  })) {
     return false;
   }
   if (_allowlisted(match, text, cfg)) return false;
   if (match.layer != RedactionLayer.registered &&
-      markers.any((m) => match.start < m.$2 && m.$1 < match.end)) {
+      markers.any((m) {
+        final (start, end) = m;
+        return match.start < end && start < match.end;
+      })) {
     return false;
   }
   return true;

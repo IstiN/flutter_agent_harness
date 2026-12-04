@@ -378,7 +378,8 @@ ListIntPair? _parseHunkBody(
 ) {
   final counted = _parseCountedHunkBody(lines, i, oldCount, newCount);
   if (counted == null) return null;
-  return (counted.$1, _absorbNoNewlineMarkers(counted.$1, lines, counted.$2));
+  final (nextIndex, addedLines) = counted;
+  return (nextIndex, _absorbNoNewlineMarkers(nextIndex, lines, addedLines));
 }
 
 /// Whether [kind] starts a valid hunk body line.
@@ -416,9 +417,9 @@ ListIntPair? _parseCountedHunkBody(
     final kind = _hunkBodyLineKind(lines, i);
     if (kind == null) return null;
     body.add(lines[i]);
-    final delta = _hunkLineDelta(kind);
-    oldSeen += delta.$1;
-    newSeen += delta.$2;
+    final (oldDelta, newDelta) = _hunkLineDelta(kind);
+    oldSeen += oldDelta;
+    newSeen += newDelta;
     i++;
   }
   return (body, i);

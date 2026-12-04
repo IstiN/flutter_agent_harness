@@ -220,7 +220,8 @@ final class EmergencyRelief {
         busterFloor: busterFloor,
       )) {
         if (freed >= over) break;
-        final group = view.ledger.groupOf(candidate.$1);
+        final (candidateId, _) = candidate;
+        final group = view.ledger.groupOf(candidateId);
         if (group.any(ids.contains)) continue;
         ids.addAll(group);
         freed += _netGroupTokens(view, tokensById, group);
