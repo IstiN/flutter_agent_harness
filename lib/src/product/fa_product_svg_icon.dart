@@ -105,9 +105,13 @@ final class FaProductSvgIcon {
           ? utf8.decode(base64.decode(rest.trim()))
           : utf8.decode(_percentDecoder.decodeBytes(rest.codeUnits));
       return decoded;
-    } on FormatException {
-      throw const FaProductSvgIconException('undecodable data URI');
-    } on ArgumentError {
+    } catch (error) {
+      // FormatException (utf8/base64 codecs) and ArgumentError (bad
+      // percent-escape sequences) are the two decode failure shapes; a
+      // single guard keeps the mapping to the typed icon exception in
+      // one place (crap4dart identical_branches: no duplicated catch
+      // bodies).
+      if (error is! FormatException && error is! ArgumentError) rethrow;
       throw const FaProductSvgIconException('undecodable data URI');
     }
   }

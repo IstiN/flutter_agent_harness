@@ -353,80 +353,16 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     if (!mounted) {
       return {'__error': 'the shell is not ready'};
     }
+    // One case per seam keeps every branch in a small, separately
+    // testable piece (app-crap-gate: each CC stays ≤ 12).
     switch (method) {
       case 'panels.open':
-        final side = switch (args['side']) {
-          'right' => FaProductPanelDock.right,
-          _ => FaProductPanelDock.left,
-        };
-        final embedded = ProductConfigScope.of(
-          context,
-        ).flutterApps.where((app) => app.id == appId).singleOrNull;
-        final kind = embedded != null ? PanelKind.flutter : PanelKind.jsr;
-        if (kind == PanelKind.jsr && panelJsrApps[appId] == null) {
-          final service = widget.manager.active?.service;
-          if (service != null) {
-            try {
-              final apps = await AppsStore(service.env).listApps();
-              final resolved = apps
-                  .where((app) => app.id == appId)
-                  .singleOrNull;
-              if (resolved == null) {
-                return {'__error': 'unknown app "$appId"'};
-              }
-              panelJsrApps[appId] = resolved;
-            } on Object catch (error) {
-              return {'__error': error.toString()};
-            }
-          }
-        }
-        // T5: the declared docks gate the app's own open call too — a
-        // product that declared `docks: ["left"]` cannot bridge its way
-        // right.
-        final allowedDock = _enforceDeclaredDocks(
-          appId,
-          panelRegistry.resolveDock(side, appId),
-          declared: _declaredDocksFor(appId, embedded: embedded),
-        );
-        if (allowedDock == PanelDock.right && appPresentation != null) {
-          unawaited(dismissPresentedSurface());
-        }
-        panelRegistry.open(
-          appId: appId,
-          kind: kind,
-          dock: allowedDock == PanelDock.left
-              ? FaProductPanelDock.left
-              : FaProductPanelDock.right,
-        );
-        return {'open': true};
+        return _panelsBridgeOpen(appId, args);
       case 'panels.close':
         panelRegistry.close(appId);
         return {'open': false};
       case 'panels.dock':
-        final side = switch (args['side']) {
-          'right' => PanelDock.right,
-          _ => PanelDock.left,
-        };
-        if (!panelRegistry.isOpen(appId)) {
-          return {'__error': 'the app has no open panel to move'};
-        }
-        // T5: a move to an undeclared dock rejects typed (the app
-        // cannot relocate itself outside its product declaration).
-        final declared = _declaredDocksFor(
-          appId,
-          embedded: ProductConfigScope.of(
-            context,
-          ).flutterApps.where((app) => app.id == appId).singleOrNull,
-        );
-        final requested = switch (side) {
-          PanelDock.left => FaProductPanelDock.left,
-          PanelDock.right => FaProductPanelDock.right,
-        };
-        if (!declared.contains(requested)) {
-          return {'__error': 'dock-not-declared'};
-        }
-        panelRegistry.moveTo(appId, side);
-        return {'side': side.name};
+        return _panelsBridgeDock(appId, args);
       case 'panels.isOpen':
         return {'open': panelRegistry.isOpen(appId)};
       case 'panels.post':
@@ -438,6 +374,95 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         return {'listening': args['registered'] == true};
     }
     return {'__error': 'unknown panels method "$method"'};
+  }
+
+  /// `jsr.fa.panels.open` — the app asks the shell to dock itself.
+  Future<Map<String, Object?>> _panelsBridgeOpen(
+    String appId,
+    Map<String, Object?> args,
+  ) async {
+    final side = switch (args['side']) {
+      'right' => FaProductPanelDock.right,
+      _ => FaProductPanelDock.left,
+    };
+    final embedded = ProductConfigScope.of(
+      context,
+    ).flutterApps.where((app) => app.id == appId).singleOrNull;
+    final kind = embedded != null ? PanelKind.flutter : PanelKind.jsr;
+    final blocked = kind == PanelKind.jsr
+        ? await _resolvePanelJsrApp(appId)
+        : null;
+    if (blocked != null) return blocked;
+    // T5: the declared docks gate the app's own open call too — a
+    // product that declared `docks: ["left"]` cannot bridge its way
+    // right.
+    final allowedDock = _enforceDeclaredDocks(
+      appId,
+      panelRegistry.resolveDock(side, appId),
+      declared: _declaredDocksFor(appId, embedded: embedded),
+    );
+    if (allowedDock == PanelDock.right && appPresentation != null) {
+      unawaited(dismissPresentedSurface());
+    }
+    panelRegistry.open(
+      appId: appId,
+      kind: kind,
+      dock: allowedDock == PanelDock.left
+          ? FaProductPanelDock.left
+          : FaProductPanelDock.right,
+    );
+    return {'open': true};
+  }
+
+  /// The JSR app info for a bridge open — cached, else resolved from the
+  /// store. Returns an error map when the app is unknown/unresolvable
+  /// (the caller short-circuits), null when nothing blocks the open.
+  Future<Map<String, Object?>?> _resolvePanelJsrApp(String appId) async {
+    if (panelJsrApps[appId] != null) return null;
+    final service = widget.manager.active?.service;
+    if (service == null) return null;
+    try {
+      final apps = await AppsStore(service.env).listApps();
+      final resolved = apps.where((app) => app.id == appId).singleOrNull;
+      if (resolved == null) {
+        return {'__error': 'unknown app "$appId"'};
+      }
+      panelJsrApps[appId] = resolved;
+    } on Object catch (error) {
+      return {'__error': error.toString()};
+    }
+    return null;
+  }
+
+  /// `jsr.fa.panels.dock` — move this app's open panel to a dock.
+  Future<Map<String, Object?>> _panelsBridgeDock(
+    String appId,
+    Map<String, Object?> args,
+  ) async {
+    final side = switch (args['side']) {
+      'right' => PanelDock.right,
+      _ => PanelDock.left,
+    };
+    if (!panelRegistry.isOpen(appId)) {
+      return {'__error': 'the app has no open panel to move'};
+    }
+    // T5: a move to an undeclared dock rejects typed (the app
+    // cannot relocate itself outside its product declaration).
+    final declared = _declaredDocksFor(
+      appId,
+      embedded: ProductConfigScope.of(
+        context,
+      ).flutterApps.where((app) => app.id == appId).singleOrNull,
+    );
+    final requested = switch (side) {
+      PanelDock.left => FaProductPanelDock.left,
+      PanelDock.right => FaProductPanelDock.right,
+    };
+    if (!declared.contains(requested)) {
+      return {'__error': 'dock-not-declared'};
+    }
+    panelRegistry.moveTo(appId, side);
+    return {'side': side.name};
   }
 
   /// `jsr.fa.panels.post` — the app posts one message to another open
