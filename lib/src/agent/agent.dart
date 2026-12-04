@@ -1210,9 +1210,10 @@ class Agent {
   /// byte-for-byte.
   WindowSourceRaised get runIdleWindow {
     final explicit = explicitStreamIdleForModel(_state.model);
+    final (explicitIdle, explicitSource) = explicit ?? (null, null);
     final resolved = runIdleWatchdogWindow(
       floor: runIdleTimeout,
-      explicitIdle: explicit?.$1,
+      explicitIdle: explicitIdle,
     );
     final scale = payloadStallScaleFor(lastOutboundEstimateBytes);
     final window = Duration(
@@ -1224,7 +1225,7 @@ class Agent {
         : '';
     return (
       window: window,
-      source: '${explicit?.$2 ?? 'default'}$payloadNote',
+      source: '${explicitSource ?? 'default'}$payloadNote',
       raised: window > runIdleTimeout,
     );
   }

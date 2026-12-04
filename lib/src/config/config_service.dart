@@ -517,7 +517,8 @@ final class ConfigService {
     final knob = _compactionKnobOf(segments);
     if (knob == null) return null;
     final active = await _queueActiveEntry();
-    final activeTuning = active?.$2.compaction;
+    final (activeFile, activeEntry) = active ?? (null, null);
+    final activeTuning = activeEntry?.compaction;
     // The block wins WHOLESALE (gh-2582): a present, non-empty block owns
     // every knob — an unset knob stays on the default curve, it does not
     // fall through to the file/env layers authored for another model.
@@ -528,7 +529,7 @@ final class ConfigService {
         found: true,
         display: value != null ? _display(value) : knobDefaults[knob]!,
         scope: 'queue',
-        file: active!.$1,
+        file: activeFile!,
       );
     }
     final envVar = knobEnvVars[knob]!;

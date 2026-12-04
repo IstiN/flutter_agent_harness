@@ -1179,7 +1179,10 @@ final class LaidSegment {
   const LaidSegment(this.id, this.spans);
 
   /// Raw text (spans concatenated).
-  String get text => spans.map((s) => s.$1).join();
+  String get text => spans.map((s) {
+    final (spanText, _) = s;
+    return spanText;
+  }).join();
 
   /// Terminal-cell width of the raw text.
   int get width => tuiTextWidth(text);
@@ -1715,7 +1718,10 @@ final class _Group {
     return out;
   }();
 
-  late final int width = spans.fold(0, (w, s) => w + tuiTextWidth(s.$1));
+  late final int width = spans.fold(0, (w, s) {
+    final (spanText, _) = s;
+    return w + tuiTextWidth(spanText);
+  });
 }
 
 /// Renders one status-bar frame as role-keyed spans.
@@ -1946,7 +1952,10 @@ List<String> renderStatusLine(
 ) {
   final spans = renderStatusLineSpans(snapshot, spec, width);
   if (spans.isEmpty) return const [];
-  final line = spans.map((s) => s.$1).join();
+  final line = spans.map((s) {
+    final (spanText, _) = s;
+    return spanText;
+  }).join();
   // E1 invariant belt: the ladder is width-exact, but a pathological
   // single-huge-segment run truncates as the last resort.
   return [tuiTextWidth(line) > width ? tuiFitWidth(line, width) : line];

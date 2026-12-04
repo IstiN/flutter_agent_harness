@@ -778,7 +778,11 @@ class JsAppEngine {
     }
 
     await walk(dir);
-    files.sort((a, b) => a.$1.compareTo(b.$1));
+    files.sort((a, b) {
+      final (aPath, _) = a;
+      final (bPath, _) = b;
+      return aPath.compareTo(bPath);
+    });
     final buffer = StringBuffer('$dir/$entryFile\n');
     for (final (path, text) in files) {
       buffer.write('$path\n$text\n');

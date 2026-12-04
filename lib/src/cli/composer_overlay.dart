@@ -70,11 +70,12 @@ FaTuiModel updateMenuForInput(FaTuiModel model, FaTuiCallbacks callbacks) {
   // (issue #275 AC1): fuzzy-ranked, spliced back into place on accept.
   final token = completionToken(text, model.cursor);
   if (token != null) {
-    final candidates = callbacks.pathCandidates?.call(token.$2) ?? const [];
+    final (tokenStart, tokenText) = token;
+    final candidates = callbacks.pathCandidates?.call(tokenText) ?? const [];
     final items = fuzzyMenu([
       for (final path in candidates)
         MenuItem(key: path, label: path, group: 'paths'),
-    ], token.$2);
+    ], tokenText);
     if (items.isEmpty) {
       return model.copyWith(menuOpen: false, menuTokenStart: -1);
     }
@@ -83,7 +84,7 @@ FaTuiModel updateMenuForInput(FaTuiModel model, FaTuiCallbacks callbacks) {
       menuModelMode: false,
       menuItems: items,
       menuSelected: 0,
-      menuTokenStart: token.$1,
+      menuTokenStart: tokenStart,
     );
   }
   return model.copyWith(menuOpen: false, menuTokenStart: -1);
@@ -138,7 +139,11 @@ List<MenuItem> fuzzyMenu(
     final match = scoreFuzzy(item.label, needle);
     if (match != null) scored.add((match, item));
   }
-  scored.sort((a, b) => a.$1.compareTo(b.$1));
+  scored.sort((a, b) {
+    final (aScore, _) = a;
+    final (bScore, _) = b;
+    return aScore.compareTo(bScore);
+  });
   return [
     for (final (match, item) in scored.take(limit))
       MenuItem(

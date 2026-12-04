@@ -32,11 +32,14 @@ CopilotConnectCallbacks defaultCopilotCallbacks() => CopilotConnectCallbacks(
   pollAccessToken: (deviceCode) =>
       pollCopilotAccessToken(deviceCode: deviceCode.deviceCode),
   fetchLogin: (token) => fetchGithubLogin(githubToken: token),
-  fetchModels: (token, baseUrl) async => (await fetchModelsForEndpoint(
-    baseUrl,
-    apiKey: token,
-    provider: 'copilot',
-  )).$1,
+  fetchModels: (token, baseUrl) async {
+    final (models, _, _, _) = await fetchModelsForEndpoint(
+      baseUrl,
+      apiKey: token,
+      provider: 'copilot',
+    );
+    return models;
+  },
   fetchModelsReport: (token, baseUrl) async {
     final report = await fetchModelsForEndpointReport(
       baseUrl,
@@ -45,8 +48,9 @@ CopilotConnectCallbacks defaultCopilotCallbacks() => CopilotConnectCallbacks(
     );
     // reasonText joins the remediation hint (gh-1990); null exactly when
     // the dialect named nothing.
+    final (reportModelIds, _, _, _) = report.info;
     return (
-      report.info.$1,
+      reportModelIds,
       report.diagnostic == null ? null : report.reasonText,
     );
   },
