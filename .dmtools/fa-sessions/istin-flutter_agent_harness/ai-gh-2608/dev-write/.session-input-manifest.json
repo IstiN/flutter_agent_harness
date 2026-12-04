@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T05:22:49.310Z",
+  "ticketKey": "gh-2608",
+  "headSha": "36558664dbffb5aadf34113244bd33083c159f9e",
+  "baseBranch": "main",
+  "reviewDecision": "APPROVED",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:7e4402a29811845f",
+      "size": 1297
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:8660343026fb7491",
+      "size": 484
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:fb3259be1d9b4579",
+      "size": 63655
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:4dd6f9918af8c158",
+      "size": 344241
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:b41b2a0e7a43732f",
+      "size": 509
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:c97c78d912720215",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:098c5abae02c43f2",
+      "size": 11220
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:edbbe67a137ef3f9",
+      "size": 555
+    },
+    "request.md": {
+      "hash": "fnv1a64:8c798c3ffefc3361",
+      "size": 20187
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:85fa8981535f85ac",
+      "size": 608
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:70fc81ccc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:c087c4b4014d6766",
+      "size": 20489
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:8c798c3ffefc3361",
+      "size": 20187
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:a0bad7a2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: pagehide teardown bricks extensions after a bfcache restore**\n\n`extension_boot_lifecycle_web.dart:17` unconditionally runs `unload()` on `pagehide`. But `pagehide` also fires when the page enters the back/forward cache (bfcache) — the browser keeps the Dart app alive in memory and restores it on Back **without** a reboot. On restore:\n\n- `_service` is null, `unloadAll()` already disposed every engine and unregistered every drive provider;\n- nothing reloads (the boot pipeline ran once; a bfcache restore is not a reload, so E5's \"registrations replay from scratch\" does not apply);\n- the extension tools synced into the agent wiring at boot now point at disposed engines (every call errors), and the drive slot resolves null permanently.\n\nWithout this hook the bfcache case actually worked (extensions stayed alive through the restore), so the hook is a regression for that navigation pattern — leave → Back in the same tab. Ticket E5 (`input/gh-2608/ticket.md`, \"Edge / border cases\") only covers full page reloads; bfcache restore is the uncovered sibling.\n\nSuggested fix: guard on the event — `html.window.onPageHide.listen((event) { if (!event.persisted) unawaited(unload()); })` — and/or reload on `pageshow` when `event.persisted` is true. The `persisted` flag is exactly the bfcache signal the current listener discards."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:52c8b2b2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — the re-resolve now has a real trigger.\n\n- `ProductExtensionRuntime` (`flutter_app/lib/services/ext/extension_boot.dart`) is now a `ChangeNotifier`: `load()` notifies after the attempt completes — on success **and** on typed failure (a failed load re-hides the slot via BR1/BR2 instead of leaving a stale wait). The idempotent-boot early return does not notify (nothing changed).\n- The wide shell (`flutter_app/lib/ui/widgets/wide_layout_shell.dart`) subscribes to `kProductExtensions` in `initState` and rebuilds in the listener (`_onProductExtensionsLoaded` → `setState`); the listener is removed in `dispose`. The rebuild makes the already-existing path run: `buildDriveArea` → `ensureDriveController()` → warmup cleared → `_createDriveController` re-attempts → `createDriveProvider` now resolves the registered extension → `mountDriveController`. No new creation machinery — only the missing trigger.\n- The comment at `wide_layout_shell_drive.dart:98-101` is corrected: it now names the actual mechanism (the `kProductExtensions` notification) instead of the asserted-but-unwired \"after ExtLoadReport\" re-resolve.\n\n**Test** (`flutter_app/test/drive/drive_shell_wiring_test.dart` — \"E3: the drive slot re-resolves when the boot extension load completes (no further interaction)\"): pumps the shell with a product whose `extensionId` is not registered, selects the Drive rail row (first creation resolves null, slot hidden), then runs the **real** `kProductExtensions.load()` over a staged-asset store + fake engine that registers the drive, and asserts the panel mounts with no further interaction. It reproduced the reported race before the fix (load completed, `driveController` stayed null) and passes after."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:b935d477",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — the hook now reads the `persisted` flag instead of discarding it.\n\n`extension_boot_lifecycle_web.dart`:\n\n```dart\nhtml.window.onPageHide.listen((event) {\n  final persisted = event is html.PageTransitionEvent ? event.persisted : null;\n  if (persisted ?? false) return; // bfcache entry — keep everything alive\n  unawaited(unload());\n});\n```\n\n- A persisted pagehide (bfcache entry) no longer tears down: the app stays alive through the Back-restore exactly as it did before the hook existed, so there is no disposed-engine / unregistered-drive state with no reload path. I took the guard option, not `pageshow`-reload — with the guard the restore path simply keeps the live runtime, which is the smaller and sufficient change (a reload on restore would also re-run the whole boot pipeline for a case that needs nothing).\n- A non-persisted pagehide (real navigation away / reload) tears down as before (E5: registrations replay from scratch). A pagehide that is not a `PageTransitionEvent` carries no signal and tears down (safe default). The type check is needed because dart:html's `window.onPageHide` stream is typed `Event`, not `PageTransitionEvent`.\n\n**Test** (`flutter_app/test/web/extension_boot_lifecycle_web_test.dart`, `@TestOn('browser')` — runs with `flutter test test/web --platform chrome`, picked up by the ci.yml web shard / office-addin chrome job): attaches the hook to a spy and dispatches synthetic `pagehide` events — `persisted: true` → no unload (failed before the fix: the persisted teardown ran, `unloads == 1`), plain `pagehide` → unload. A second case pins the per-registration (no double-fire) semantics of re-attaching."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:37384e4a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: gh-2608 is well-built — the build-time trust derivation, read-only web store and boot wiring all match the ticket invariants and the new suites pass (SDK 93 tests, app 31 passed / 5 pre-existing skips, analyze clean) — but two ⚠️ web-lifecycle gaps remain: the drive slot's post-load re-resolve has no trigger (ticket E3), and the pagehide teardown bricks extensions after a bfcache Back-restore.\n\n**Key Issues**:\n1. ⚠️ `wide_layout_shell_drive.dart:102` — nothing links the boot extension load completion to a shell rebuild; the Drive slot can stay empty until an unrelated rebuild when opened before the async load lands (ticket E3: \"never a race where the slot hides permanently\").\n2. ⚠️ `extension_boot_lifecycle_web.dart:17` — unconditional `pagehide` teardown; a bfcache restore (Back button) resumes the app with disposed engines, dead extension tools and no drive provider, and nothing reloads.\n\n**Next Steps**:\n1. Expose the runtime's load completion (e.g. a `Listenable` on `kProductExtensions`) and rebuild the shell on it; fix the inaccurate \"after ExtLoadReport\" comment.\n2. Guard the pagehide hook with `event.persisted` (skip teardown on bfcache entry) or reload on `pageshow`.\n3. Non-blocking digest: AC5's \"loaded gated\" wording vs. the implementation's full exclusion (the safer direction; matches UT-trust-1 and the changelog); `stagedExtContentHash` hashes all staged files while the SDK `extContentHash` pins `main.js` only — no load-time consumer compares them, but the naming invites confusion; `grantedAt: DateTime.now()` makes `--ext` builds non-reproducible; a valid-JSON non-object `trust.json` tombstones without a logged reason."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:a32159a2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: E3 re-resolve has no trigger — nothing links the boot load completion to a shell rebuild**\n\nThe warmup-clear fix removes the *permanent* park (`ensureDriveController` can now re-attempt), but the comment's claimed mechanism does not exist: nothing subscribes to the boot load report, so no rebuild is scheduled when extensions finish loading. `ensureDriveController()` only runs inside build methods (`buildDriveArea`/`buildDriveSidebarBody`), so the slot re-resolves solely on incidental rebuilds. Concrete race (exactly the ticket's E3, `input/gh-2608/ticket.md`, \"Edge / border cases\": *\"the drive slot resolves after ExtLoadReport (never a race where the slot hides permanently)\"*): the user taps the Drive rail row while the async staged-index fetch + engine start is still in flight → `createDriveProvider` resolves null → area renders `SizedBox.shrink()` → load completes → no `setState` anywhere → the Drive section stays empty until some unrelated interaction rebuilds the shell. On a quiet web app that can be arbitrarily long.\n\nSuggested fix (cheap): expose the runtime's load completion as a `Listenable` (e.g. `kProductExtensions` implements `Listenable`, notified after `load`), and have the shell rebuild on it — or have the shell pass an `onLoadCompleted` callback that runs `setState`. Please also correct the comment at `wide_layout_shell_drive.dart:98-101`, which asserts a re-resolve \"after ExtLoadReport\" that is not wired."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-03:7e67f374",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework closes both previously raised ⚠️ findings with exactly the suggested mechanisms, plus regression tests, and every re-run suite passes locally (app suites 39 passed / 5 pre-existing flutter_js skips; the new chrome browser test 2 passed; the merged gh-2606 watchdog suite 28 passed; analyzer clean on the rework files).\n\n**Key Issues**: None open. F1 (E3 re-resolve had no trigger) — fixed: `ProductExtensionRuntime` is now a `ChangeNotifier` that notifies on load completion (success and typed failure), the wide shell subscribes in `initState` / unsubscribes in `dispose` and rebuilds, the inaccurate \"after ExtLoadReport\" comment now names the real mechanism, and `drive_shell_wiring_test.dart` reproduces the reported race and proves the slot re-resolves with no further interaction. F2 (pagehide teardown bricked extensions after a bfcache restore) — fixed: the hook now skips teardown on a persisted pagehide and still tears down on real navigations, with a chrome-platform test and confirmed CI wiring (`ci.yml:2641`).\n\n**Next Steps**: None required for merge. Advisory digest carried from the first round (all on frozen lines, unchanged, none merge-blocking): AC5's \"loaded gated\" wording vs. the implementation's full exclusion (the safer direction; matches UT-trust-1 and the changelog); `stagedExtContentHash` hashes all staged files while the SDK `extContentHash` pins `main.js` only; `grantedAt: DateTime.now()` makes `--ext` builds non-reproducible; a valid-JSON non-object `trust.json` tombstones without a logged reason. Note: the ci.yml/watchdog hunks in this round's range are main's own gh-2606 content pulled in via the merge — the PR diff vs `origin/main` (27 files, +2292/−194) does not include them; no scope violation."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-03:0eb10fff",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-03",
+      "updatedAt": "2026-12-03",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 8ddf1da3001abea8355d227128d7fd216accf31b — stale base at 2026-12-03T23:33:06.606Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:3f383069",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel ff1d55394cdd9430a6bc6b08202d5d537edd3dd8 — stale base at 2026-12-04T03:37:12.636Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
