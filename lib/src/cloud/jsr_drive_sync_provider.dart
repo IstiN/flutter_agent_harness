@@ -236,8 +236,12 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
           ),
         );
       }
+      // Full-listing fallback until ain #217 ships `changes` (E4 cap). A
+      // live listing carries no tombstones — the page is marked as a full
+      // listing so the engine sweeps rows absent from it through the same
+      // deleted fence as feed items (thread PRRT_…6NPw).
       return DriveResult.ok(
-        DriveChangesPage(items: _itemsFromMetas(page.items)),
+        DriveChangesPage(items: _itemsFromMetas(page.items), fullListing: true),
       );
     } on DriveProviderError catch (error) {
       return DriveResult.failure(_failureFor(error));

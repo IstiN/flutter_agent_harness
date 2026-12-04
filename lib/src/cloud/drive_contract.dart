@@ -326,10 +326,19 @@ final class DriveChangesPage {
     required this.items,
     this.nextCursor,
     this.hasMore = false,
+    this.fullListing = false,
   });
   final List<RemoteDriveItem> items;
   final String? nextCursor;
   final bool hasMore;
+
+  /// Thread PRRT_…6NPw: true when the page is not a delta but the FULL live
+  /// namespace listing (the no-`changes` fallback of the JSR adapter — the
+  /// `list` seam has no deleted-rows channel). The engine sweeps rows synced
+  /// from the drive but absent from such a page through the same deleted
+  /// fence as feed items, so remote deletions surface until the extension
+  /// ships `changes` (ain #217).
+  final bool fullListing;
 }
 
 enum DriveErrorKind {

@@ -178,6 +178,13 @@ void main() {
         '/drive/sessions/a/report.md',
       );
       expect(page.valueOrNull!.nextCursor, isNull);
+      expect(
+        page.valueOrNull!.fullListing,
+        isTrue,
+        reason:
+            'thread PRRT_…6NPw: the engine sweeps absent rows against a '
+            'full listing — remote deletions surface without `changes`',
+      );
     },
   );
 

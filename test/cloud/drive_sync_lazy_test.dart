@@ -738,4 +738,212 @@ void main() {
       expect(lazy.cursor, eager.cursor);
     },
   );
+
+  test('UT-CAS-PULL-1: a store CAS failure mid-pull applies no sandbox '
+      'mutations — store-first ordering (thread PRRT_…6NMS)', () async {
+    final gonePath = DrivePath.parse('/drive/gone.md');
+    final stayPath = DrivePath.parse('/drive/stay.md');
+    final provider = LazyFakeProvider()
+      ..seed(gonePath, bytesOf('gone-v1'))
+      ..seed(stayPath, bytesOf('stay-v1'));
+    final store = CasRejectingStore(MemoryDriveSyncStore());
+    final env = MemoryExecutionEnv();
+    final engine = lazyEngine(provider, store, env);
+
+    await engine.pull(scope, identity);
+    await engine.hydrate(scope, identity, gonePath);
+    await engine.hydrate(scope, identity, stayPath);
+
+    // The remote moves while the device is offline: one file deleted,
+    // one updated to new bytes.
+    await provider.delete(
+      DriveDeleteRequest(
+        scope: scope,
+        path: gonePath,
+        operationId: 'op-cas-del-1',
+      ),
+    );
+    provider.seed(stayPath, bytesOf('stay-v2-updated'));
+    final stayV1 = (await env.readBinaryFile(stayPath.absolute)).getOrThrow();
+    store.failOnCall = 4; // the pull's CAS save — after pull+2 hydrates.
+
+    await expectLater(
+      engine.pull(scope, identity),
+      throwsA(isA<DriveStoreConcurrencyException>()),
+    );
+
+    expect(store.saveCalls, 4, reason: 'the CAS save rejected');
+    expect(
+      (await env.exists(gonePath.absolute)).getOrThrow(),
+      isTrue,
+      reason:
+          'the deferred env.remove must never run past a failed CAS '
+          'save — the bytes must not be stranded behind a stale '
+          'contentLocal=true row',
+    );
+    expect(
+      (await env.readBinaryFile(stayPath.absolute)).getOrThrow(),
+      stayV1,
+      reason:
+          'the deferred download write must never run past a failed '
+          'CAS save',
+    );
+  });
+
+  test(
+    'UT-CHANGES-3a: the no-changes fallback sweep drops a clean placeholder '
+    'whose path vanished from the full listing (thread PRRT_…6NPw)',
+    () async {
+      final pathA = DrivePath.parse('/drive/alive.md');
+      final pathB = DrivePath.parse('/drive/removed.md');
+      final provider = FallbackListingProvider()
+        ..seed(pathA, bytesOf('a'))
+        ..seed(pathB, bytesOf('b'));
+      final store = MemoryDriveSyncStore();
+      final env = MemoryExecutionEnv();
+      final engine = lazyEngine(provider, store, env);
+
+      await engine.pull(scope, identity); // placeholders for a + b
+      provider.records.remove(
+        '/drive/removed.md',
+      ); // deleted remotely; the listing
+      // seam carries no tombstones.
+
+      final pulled = await engine.pull(scope, identity);
+
+      expect(
+        pulled.files.containsKey('/drive/removed.md'),
+        isFalse,
+        reason: 'no ghost placeholder — the remotely deleted row is dropped',
+      );
+      expect(pulled.files['/drive/alive.md'], isNotNull);
+      expect(
+        provider.downloadCalls,
+        0,
+        reason: 'the sweep is metadata-only, like the changes path',
+      );
+      expect(
+        (await env.exists(pathB.absolute)).getOrThrow(),
+        isFalse,
+        reason: 'a never-materialized placeholder leaves no bytes to remove',
+      );
+    },
+  );
+
+  test('UT-CHANGES-3b: the fallback sweep fences a dirty entry into a conflict '
+      '— local bytes survive (thread PRRT_…6NPw)', () async {
+    final pathA = DrivePath.parse('/drive/edited.md');
+    final provider = FallbackListingProvider()
+      ..seed(pathA, bytesOf('remote-v1'));
+    final store = MemoryDriveSyncStore();
+    final env = MemoryExecutionEnv();
+    final engine = lazyEngine(provider, store, env);
+
+    await engine.pull(scope, identity);
+    final localEdit = bytesOf('local-offline-edit');
+    await engine.enqueueUpload(scope, identity, pathA, localEdit);
+    provider.records.remove('/drive/edited.md'); // deleted remotely
+
+    final pulled = await engine.pull(scope, identity);
+
+    final state = pulled.files['/drive/edited.md']!;
+    expect(
+      state.status,
+      DriveSyncStatus.conflict,
+      reason: 'the same fence the deleted-changes path uses',
+    );
+    expect(state.dirty, isTrue);
+    expect(
+      (await env.readBinaryFile(pathA.absolute)).getOrThrow(),
+      localEdit,
+      reason: 'the offline edit is never dropped by the sweep',
+    );
+  });
+
+  test('UT-CHANGES-3c: the fallback sweep removes hydrated bytes through the '
+      'same deferred fence as the changes path (thread PRRT_…6NPw)', () async {
+    final pathA = DrivePath.parse('/drive/hydrated.md');
+    final provider = FallbackListingProvider()
+      ..seed(pathA, bytesOf('remote-v1'));
+    final store = MemoryDriveSyncStore();
+    final env = MemoryExecutionEnv();
+    final engine = lazyEngine(provider, store, env);
+
+    await engine.pull(scope, identity);
+    await engine.hydrate(scope, identity, pathA);
+    expect(
+      (await env.exists(pathA.absolute)).getOrThrow(),
+      isTrue,
+      reason: 'precondition: hydrated bytes are on the device',
+    );
+    provider.records.remove('/drive/hydrated.md'); // deleted remotely
+
+    final pulled = await engine.pull(scope, identity);
+
+    expect(
+      (await env.exists(pathA.absolute)).getOrThrow(),
+      isFalse,
+      reason: 'the deletion reaches the sandbox after the store save',
+    );
+    expect(
+      pulled.files['/drive/hydrated.md']!.status,
+      DriveSyncStatus.synced,
+      reason: 'same state the changes path records for a clean delete',
+    );
+  });
+}
+
+/// gh-2618 thread PRRT_…6NPw: mimics the JSR adapter while the extension has
+/// no `changes` method (ain #217 pending) — every pull answers with the FULL
+/// live listing (no tombstones, no delta cursor).
+class FallbackListingProvider extends LazyFakeProvider {
+  @override
+  DriveCapabilities get capabilities => const DriveCapabilities(
+    deltaCursors: false,
+    conditionalWrites: true,
+    revisions: true,
+    hashes: true,
+    move: false,
+    trash: true,
+    maxFileBytes: 1024 * 1024,
+  );
+
+  @override
+  Future<DriveResult<DriveChangesPage>> changes(DriveChangesRequest r) async =>
+      DriveResult.ok(
+        DriveChangesPage(
+          items: records.values.map((record) => record.item).toList(),
+          fullListing: true,
+        ),
+      );
+}
+
+/// A store that rejects the Nth [DriveSyncStore.save] with
+/// [DriveStoreConcurrencyException] (two web tabs on IndexedDB) and passes
+/// everything else through to an in-memory record.
+class CasRejectingStore implements DriveSyncStore {
+  CasRejectingStore(this._inner, {this.failOnCall = 0});
+  final DriveSyncStore _inner;
+
+  /// 1-based index of the save() call to reject; 0 = never reject.
+  int failOnCall;
+  int saveCalls = 0;
+
+  @override
+  Future<DriveWorkspaceSnapshot> load(String scopeKey) => _inner.load(scopeKey);
+
+  @override
+  Future<DriveWorkspaceSnapshot> save(
+    DriveWorkspaceSnapshot snapshot, {
+    required int expectedStorageRevision,
+  }) async {
+    saveCalls++;
+    if (saveCalls == failOnCall) {
+      throw DriveStoreConcurrencyException(snapshot.scopeKey);
+    }
+    return _inner.save(
+      snapshot,
+      expectedStorageRevision: expectedStorageRevision,
+    );
+  }
 }
