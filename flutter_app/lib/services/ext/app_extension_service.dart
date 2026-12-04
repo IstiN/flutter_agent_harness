@@ -40,18 +40,21 @@ final class AppExtensionService {
   AppExtensionService({
     required ExecutionEnv env,
     String? userDir,
+    ExtStore? store,
     JsrRuntime Function(StoredExtension ext)? runtimeFactory,
     ExtHostConfig config = const ExtHostConfig(),
     JsrDriveBridge? driveBridge,
   }) : driveBridge = driveBridge ?? appDriveBridge {
-    store = ExtensionStore(
-      env: env,
-      projectDir: env.cwd,
-      userDir: userDir ?? '${env.cwd}/.fa-user',
-    );
+    this.store =
+        store ??
+        ExtensionStore(
+          env: env,
+          projectDir: env.cwd,
+          userDir: userDir ?? '${env.cwd}/.fa-user',
+        );
     host = JsExtensionHost(
       env: env,
-      store: store,
+      store: this.store,
       runtimeFactory: runtimeFactory ?? defaultJsrRuntimeFactory,
       bootstrapJs: kExtBootstrapJs,
       config: config,
@@ -64,8 +67,16 @@ final class AppExtensionService {
   static const String kExtBootstrapJs =
       '$kExtTransportSendMessageJs\n;\n$kExtBootstrapCoreJs';
 
-  /// Where installed extensions are read from (and [store.write] targets).
-  late final ExtensionStore store;
+  /// Where installed extensions are read from. The default is the
+  /// filesystem [ExtensionStore] over the sandbox env; product web builds
+  /// inject the read-only asset-backed store (gh-2608) — trust on web
+  /// comes only from the product build, never a runtime write.
+  late final ExtStore store;
+
+  /// The filesystem store when this service owns one (the default); null
+  /// over an injected read-only [ExtStore].
+  ExtensionStore? get fsStore =>
+      store is ExtensionStore ? store as ExtensionStore : null;
 
   /// The JSR drive bridge JS drive registrations land in (gh-2589).
   final JsrDriveBridge driveBridge;

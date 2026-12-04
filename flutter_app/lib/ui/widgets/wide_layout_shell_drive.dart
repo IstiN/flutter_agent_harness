@@ -95,7 +95,18 @@ extension WideLayoutShellDrive on WideLayoutShellState {
       credentials: () async => widget.networkSessions?.sessionToken,
       store: store,
     );
-    if (controller == null || !mounted) return;
+    // gh-2608 E3: a null controller (extension not yet loaded / provider
+    // not registered) must not park the slot forever — clear the warmup so
+    // a later attempt re-resolves. The re-attempt is triggered by the
+    // shell's `kProductExtensions` subscription (the runtime notifies when
+    // the boot extension load completes — success or failure): that
+    // notification rebuilds the shell and `ensureDriveController` runs
+    // again. A real controller stays mounted.
+    if (controller == null) {
+      driveControllerWarmup = null;
+      return;
+    }
+    if (!mounted) return;
     mountDriveController(controller);
     unawaited(controller.refresh());
   }
