@@ -985,8 +985,14 @@ class AgentCli {
       queueRuntime.addNoticeListener((notice) {
         agent.state.model = queueRuntime.streamFunction.currentModel;
         // The NEW entry's pin rides the same way (gh-2584 AC5): a
-        // failover onto a pinned entry keeps children on the pin.
-        publishQueueWindowPin(queueRuntime);
+        // failover onto a pinned entry keeps children on the pin. The
+        // republish is unconditional, but the LINE is a switch marker
+        // (gh-2598 review r2) — it names the window only on a genuine
+        // failover, never on retry/rotation notices.
+        publishQueueWindowPin(
+          queueRuntime,
+          announce: notice.kind == FallbackNoticeKind.modelFallback,
+        );
       });
       this.streamFunction = agent.streamFunction;
       rolesDriven = true;
@@ -2226,6 +2232,12 @@ class AgentCli {
   /// per id per process, never a per-refresh spam.
   @internal
   final Set<String> undetectedWindowNoteIds = <String>{};
+
+  /// Model ids the queue pin's "endpoint reported nothing" note already
+  /// fired for (gh-2598 AC2, see `_applyQueuePinnedContextWindow`) — the
+  /// same once-per-id-per-process discipline as [undetectedWindowNoteIds].
+  @internal
+  final Set<String> queueNoReportNoteIds = <String>{};
 
   /// Max-output-token caps reported by the endpoint's `/models` payload
   /// (same source as [modelContextWindows]); drives automatic `maxTokens`
