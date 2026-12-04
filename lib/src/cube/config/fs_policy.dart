@@ -202,7 +202,12 @@ final class CubeFsPolicy {
     }
     final head = _splitHead(path, homeDir: homeDir);
     if (head == null) return (access: CubePathAccess.deny, resolved: null);
-    final resolved = _resolveReal(head: head.$1, rest: head.$2, probe: probe);
+    final (headSegments, restSegments) = head;
+    final resolved = _resolveReal(
+      head: headSegments,
+      rest: restSegments,
+      probe: probe,
+    );
     if (resolved == null) return (access: CubePathAccess.deny, resolved: null);
     return (access: _classify(resolved, homeDir: homeDir), resolved: resolved);
   }

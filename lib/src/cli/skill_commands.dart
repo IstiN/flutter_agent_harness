@@ -360,7 +360,8 @@ extension AgentCliSkillsExt on AgentCli {
       if (number != null &&
           number >= 1 &&
           number <= _skillsAccessOptions.length) {
-        return _skillsAccessOptions[number - 1].$1;
+        final (choice, _, _) = _skillsAccessOptions[number - 1];
+        return choice;
       }
       if (answer.isEmpty) return null;
       io.writeln('invalid selection: $answer');

@@ -554,7 +554,8 @@ String _renderRecurrence(CalendarRecurrence rule) {
 String _frequencyText(CalendarRecurrence rule) {
   final unit = _frequencyUnits[rule.frequency];
   if (unit == null) return '';
-  return rule.interval > 1 ? 'every ${rule.interval} ${unit.$2}' : unit.$1;
+  final (unitLabel, unitEvery) = unit;
+  return rule.interval > 1 ? 'every ${rule.interval} $unitEvery' : unitLabel;
 }
 
 /// The comma-joined day list with [prefix], or '' when absent/empty.

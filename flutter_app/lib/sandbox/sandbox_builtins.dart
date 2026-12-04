@@ -826,7 +826,10 @@ final class SandboxBuiltins {
     if (arg != '-H' && arg != '--header') return false;
     if (next == null) return false;
     final pair = _curlHeaderPair(next);
-    if (pair != null) c.headers[pair.$1] = pair.$2;
+    if (pair != null) {
+      final (name, value) = pair;
+      c.headers[name] = value;
+    }
     return true;
   }
 
