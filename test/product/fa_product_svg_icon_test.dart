@@ -84,12 +84,15 @@ void main() {
     });
 
     test('exactly the node budget is accepted', () {
-      final shapes = List.generate(199, (i) => '<rect x="$i" width="1"/>');
+      // gh-2620 E3 documents ≤ 2 000 nodes (the review caught the const at
+      // 200 — 10x stricter than the ticket); the boundary rides the new
+      // budget in both directions.
+      final shapes = List.generate(1999, (i) => '<rect x="$i" width="1"/>');
       final out = FaProductSvgIcon.sanitize(
         '<svg viewBox="0 0 64 64">${shapes.join()}</svg>',
         inline: false,
       );
-      expect('<rect'.allMatches(out), hasLength(199));
+      expect('<rect'.allMatches(out), hasLength(1999));
     });
   });
 
@@ -204,6 +207,28 @@ void main() {
       expectRejected('<svg viewBox="0 0 65 24"/>', 'viewBox');
     });
 
+    test('a negative viewBox SIZE (width/height) is rejected', () {
+      // gh-2620 T3: the size constraint stays on values[2]/[3]; a negative
+      // width or height pins no geometry and is rejected.
+      expectRejected('<svg viewBox="0 0 -24 24"/>', 'viewBox');
+      expectRejected('<svg viewBox="-12 -12 -24 24"/>', 'viewBox');
+    });
+
+    test('a negative viewBox origin is accepted (centered coordinates)', () {
+      // gh-2620 review T3: min-x/min-y are an origin, not a size — centered
+      // coordinate systems (viewBox="-12 -12 24 24", the 0 -960 960 960
+      // style) are widespread in product icon sets and were falsely
+      // rejected. Only width/height carry the non-negativity + ≤64 checks.
+      final out = FaProductSvgIcon.sanitize(
+        '<svg viewBox="-12 -12 24 24"><circle cx="-6" cy="0" r="6"/></svg>',
+      );
+      expect(out, contains('viewBox="-12 -12 24 24"'));
+      final material = FaProductSvgIcon.sanitize(
+        '<svg viewBox="0 -960 960 960"><path d="M0 0h960v960H0z"/></svg>',
+      );
+      expect(material, contains('viewBox="0 -960 960 960"'));
+    });
+
     test('oversized inline sources are rejected at the 4 KiB budget', () {
       final big = '<svg viewBox="0 0 24 24"><path d="${'a' * 5000}"/></svg>';
       expectRejected(big, '4 KiB');
@@ -222,7 +247,8 @@ void main() {
     });
 
     test('more nodes than the budget are rejected', () {
-      final shapes = List.generate(201, (i) => '<rect x="$i" width="1"/>');
+      // gh-2620 E3: the budget is 2 000 — 2001 nodes fit, 2001+ do not.
+      final shapes = List.generate(2001, (i) => '<rect x="$i" width="1"/>');
       try {
         FaProductSvgIcon.sanitize(
           '<svg viewBox="0 0 64 64">${shapes.join()}</svg>',
