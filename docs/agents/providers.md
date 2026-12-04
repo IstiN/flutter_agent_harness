@@ -44,7 +44,7 @@ asserts the endpoint speaks it) and is echoed in every binding report
 | `anthropic` | env `ANTHROPIC_API_KEY` | `api: 'anthropic-messages'`, `https://api.anthropic.com` | context window 200k / max 16k |
 | `google` | env `GOOGLE_API_KEY` | `api: 'google-generative-ai'`, `https://generativelanguage.googleapis.com/v1beta` (also Gemini media — see `MediaGateway`) | context window 1M / max 16k |
 | `openrouter` | env `OPENROUTER_API_KEY` (or `OPENAI_API_KEY`); OAuth PKCE via `lib/src/providers/openrouter_oauth.dart` + `services/openrouter_oauth_*` | `api: 'openai-completions'`, `https://openrouter.ai/api/v1` | `/api/v1/models` |
-| `copilot` | GitHub credential → short-lived Copilot API token exchange (`copilot_internal/v2/token`); see the Copilot section below | `api: 'openai-completions'` over the plan host (individual/business/enterprise/custom); token `proxy-ep` picks the tenant API host | `/models` (picker-enabled, tool-call capable, `/chat/completions`-capable entries) |
+| `copilot` | GitHub credential → short-lived Copilot API token exchange (`copilot_internal/v2/token`); see the Copilot section below | `api: 'openai-completions'` over the plan host (individual/business/enterprise/custom); the exchange's `endpoints.api` picks the account's API host (gh-260) — a disagreeing `*.githubcopilot.com` tier entry auto-routes (with a correction note), a custom proxy baseUrl is kept but its post-exchange 401/403 names the mismatch; the token `proxy-ep` and the saved tier host are the fallbacks | `/models` (picker-enabled, tool-call capable, `/chat/completions`-capable entries) |
 
 ## GitHub Copilot credentials
 
