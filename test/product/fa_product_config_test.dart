@@ -1208,6 +1208,124 @@ Map<String, Object?> _hostConnection({
   // the recursive secret rejection is what fires.
   if (apiKeyValue != null) json['apiKeyValue'] = apiKeyValue;
   return json;
+
+  group('driveSync profile block (gh-2618)', () {
+    test('parses mode/endpoint/budgets; lazy is the default mode', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(
+          mode: 'eager',
+          cacheBudgetBytes: 1024,
+          maxFileBytes: 2048,
+        ),
+      });
+      expect(config.driveSyncConfig, isNotNull);
+      expect(config.driveSyncConfig!.mode, DriveSyncMode.eager);
+      expect(
+        config.driveSyncConfig!.endpoint,
+        Uri.parse('https://platform.example/v1'),
+      );
+      expect(config.driveSyncConfig!.cacheBudgetBytes, 1024);
+      expect(config.driveSyncConfig!.maxFileBytes, 2048);
+      expect(config.driveSyncEnabled, isTrue);
+
+      final defaults = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(),
+      });
+      expect(
+        defaults.driveSyncConfig!.mode,
+        DriveSyncMode.lazy,
+        reason: 'lazy is the profile default',
+      );
+      expect(
+        defaults.driveSyncConfig!.cacheBudgetBytes,
+        FaDriveSyncConfig.defaultCacheBudgetBytes,
+      );
+      expect(
+        defaults.driveSyncConfig!.maxFileBytes,
+        FaDriveSyncConfig.defaultMaxFileBytes,
+      );
+    });
+
+    test('flag-gated: config without the driveSync flag is not enabled', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'driveSync': _validDriveSync(),
+      });
+      expect(config.driveSyncConfig, isNotNull);
+      expect(config.driveSyncEnabled, isFalse);
+      expect(FaProductConfig.stock.driveSyncEnabled, isFalse);
+    });
+
+    test('I7: enabling driveSync suppresses the legacy Drive rail slot', () {
+      final driveSyncProduct = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'drive', 'driveSync'],
+        'drive': {'provider': 'jsr', 'extensionId': 'ext-1'},
+        'driveSync': _validDriveSync(),
+      });
+      expect(
+        driveSyncProduct.driveEnabled,
+        isFalse,
+        reason: 'products with driveSync MUST NOT render the Drive section',
+      );
+
+      final jsrOnlyProduct = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'drive'],
+        'drive': {'provider': 'jsr', 'extensionId': 'ext-1'},
+      });
+      expect(
+        jsrOnlyProduct.driveEnabled,
+        isTrue,
+        reason: 'legacy jsr browser products keep the slot',
+      );
+    });
+
+    test('malformed blocks drop the feature with a warning, not a crash', () {
+      String? warning;
+      final dropped = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(endpoint: 'http://insecure.example/v1'),
+      }, onWarning: (message) => warning = message);
+      expect(
+        dropped.driveSyncConfig,
+        isNull,
+        reason: 'non-HTTPS endpoint drops the block (exfiltration gate)',
+      );
+      expect(warning, isNotNull);
+
+      final notAMap = FaProductConfig.fromJson({
+        ..._valid(),
+        'driveSync': 'lazy',
+      }, onWarning: (message) => warning = message);
+      expect(notAMap.driveSyncConfig, isNull);
+      expect(warning, isNotNull);
+
+      final noEndpoint = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(endpoint: null),
+      }, onWarning: (message) => warning = message);
+      expect(noEndpoint.driveSyncConfig, isNull);
+
+      final badMode = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(mode: 'turbo'),
+      });
+      expect(badMode.driveSyncConfig, isNotNull);
+      expect(
+        badMode.driveSyncConfig!.mode,
+        DriveSyncMode.lazy,
+        reason: 'unknown mode falls back to the lazy default',
+      );
+    });
+  });
 }
 
 Map<String, Object?> _valid({
@@ -1253,3 +1371,15 @@ Map<String, Object?> _valid({
   if (extension case final value?) json['extension'] = value;
   return json;
 }
+
+Map<String, Object?> _validDriveSync({
+  Object? mode,
+  Object? endpoint = 'https://platform.example/v1',
+  Object? cacheBudgetBytes,
+  Object? maxFileBytes,
+}) => {
+  if (mode != null) 'mode': mode,
+  if (endpoint != null) 'endpoint': endpoint,
+  if (cacheBudgetBytes != null) 'cacheBudgetBytes': cacheBudgetBytes,
+  if (maxFileBytes != null) 'maxFileBytes': maxFileBytes,
+};

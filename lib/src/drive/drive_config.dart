@@ -1,5 +1,7 @@
 import 'dart:developer' as developer;
 
+import '../cloud/drive_sync_mode.dart';
+
 /// The product.json `drive:` block (gh-2573, v4): a JSR-extension provider
 /// reference. The harness never learns any endpoint, URL or payload
 /// contract — those live INSIDE the host's drive-provider extension. The
@@ -81,5 +83,108 @@ final class FaDriveConfig {
       }
     }
     return FaDriveConfig._(extensionId, budget);
+  }
+}
+
+/// The product.json `driveSync:` block (gh-2618): the Files = Drive lazy
+/// cross-device sync over the AIN platform drive routes. Unlike
+/// [FaDriveConfig] (a JSR-extension cloud *browser*), this block turns the
+/// sandbox itself into the synced surface through `DriveSyncEngine` in
+/// lazy mode — bytes download only when something reads them.
+///
+/// Parsing follows the gh-2567 conventions: malformed entries are DROPPED
+/// with a warning (the sync feature stays hidden), never a crashed boot.
+/// The endpoint MUST be HTTPS (exfiltration gate, UT-SECRET-2).
+final class FaDriveSyncConfig {
+  const FaDriveSyncConfig._(
+    this.endpoint,
+    this.mode,
+    this.cacheBudgetBytes,
+    this.maxFileBytes,
+  );
+
+  static const defaultCacheBudgetBytes = 200 * 1024 * 1024;
+
+  /// Per-file upload cap (ticket proposal: 50 MiB — files above it stay
+  /// local-only with the `tooLargeForDrive` badge).
+  static const defaultMaxFileBytes = 50 * 1024 * 1024;
+
+  final Uri endpoint;
+
+  /// `lazy` (default) records placeholders and hydrates on demand; `eager`
+  /// keeps the byte-identical historical pull behaviour.
+  final DriveSyncMode mode;
+
+  final int cacheBudgetBytes;
+  final int maxFileBytes;
+
+  /// Parse-or-drop: null when the block is absent or malformed.
+  static FaDriveSyncConfig? fromJson(
+    Object? node, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (node == null) return null;
+    if (node is! Map) {
+      warn('product driveSync must be a map — ignoring drive sync');
+      return null;
+    }
+    final rawEndpoint = node['endpoint'];
+    if (rawEndpoint is! String) {
+      warn('product driveSync.endpoint must be a URI — ignoring drive sync');
+      return null;
+    }
+    final uri = Uri.tryParse(rawEndpoint);
+    if (uri == null || uri.scheme != 'https') {
+      warn(
+        'product driveSync.endpoint must be an HTTPS endpoint: '
+        '$rawEndpoint — ignoring drive sync',
+      );
+      return null;
+    }
+    final rawMode = node['mode'];
+    var mode = DriveSyncMode.lazy;
+    if (rawMode != null) {
+      if (rawMode == 'eager') {
+        mode = DriveSyncMode.eager;
+      } else if (rawMode != 'lazy') {
+        warn(
+          'product driveSync.mode must be "lazy" or "eager" '
+          '(got: $rawMode) — the lazy default stays',
+        );
+      }
+    }
+    var budget = defaultCacheBudgetBytes;
+    final rawBudget = node['cacheBudgetBytes'];
+    if (rawBudget != null) {
+      if (rawBudget is! int || rawBudget <= 0) {
+        warn(
+          'product driveSync.cacheBudgetBytes must be a positive integer — '
+          'the default ($defaultCacheBudgetBytes) stays',
+        );
+      } else {
+        budget = rawBudget;
+      }
+    }
+    var maxFileBytes = defaultMaxFileBytes;
+    final rawMax = node['maxFileBytes'];
+    if (rawMax != null) {
+      if (rawMax is! int || rawMax <= 0) {
+        warn(
+          'product driveSync.maxFileBytes must be a positive integer — '
+          'the default ($defaultMaxFileBytes) stays',
+        );
+      } else {
+        maxFileBytes = rawMax;
+      }
+    }
+    return FaDriveSyncConfig._(uri, mode, budget, maxFileBytes);
   }
 }

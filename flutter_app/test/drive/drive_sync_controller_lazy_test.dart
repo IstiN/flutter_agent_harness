@@ -1,0 +1,240 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:fa/services/cloud/drive_sync_controller.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../drive_sync_test_helper.dart'
+    show testDriveIdentity, testDriveScope, testDrivePath;
+
+/// gh-2618 T7 — lazy-mode triggers and the signed-out contract on
+/// [DriveSyncController]: debounced flush after a captured write, pull on
+/// Files-open / focus / a 60 s timer while Files is visible, and signed-out
+/// = zero network with queued writes flushed after sign-in (IT-TRIG-1,
+/// IT-AUTH-1 / AC8).
+final class CountingProvider implements DriveSyncProvider {
+  int downloadCalls = 0;
+  int uploadCalls = 0;
+  int deleteCalls = 0;
+  int listCalls = 0;
+
+  final records = <String, Uint8List>{};
+  final tombstones = <String>{};
+
+  @override
+  String get providerId => 'counting';
+
+  @override
+  DriveCapabilities get capabilities => const DriveCapabilities(
+    deltaCursors: true,
+    conditionalWrites: true,
+    revisions: true,
+    hashes: true,
+    move: false,
+    trash: true,
+    maxFileBytes: 1024 * 1024,
+  );
+
+  @override
+  Future<DriveResult<List<RemoteDriveItem>>> list(DriveListRequest r) async {
+    listCalls++;
+    final items = <RemoteDriveItem>[];
+    records.forEach((absolute, bytes) {
+      final item = RemoteDriveItem(
+        path: DrivePath.parse(absolute),
+        revision: 'r${bytes.length}',
+        sha256: cryptoSha256(bytes),
+        size: bytes.length,
+        modifiedAt: DateTime.utc(2026),
+      );
+      if (!tombstones.contains(absolute)) items.add(item);
+    });
+    return DriveResult.ok(items);
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> get(
+    DriveMountScope scope,
+    DrivePath path,
+  ) async {
+    final bytes = records[path.absolute];
+    if (bytes == null || tombstones.contains(path.absolute)) {
+      return const DriveResult.failure(
+        DriveProviderException(DriveErrorKind.notFound, 'missing'),
+      );
+    }
+    return DriveResult.ok(_item(path, bytes));
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveDownload>> download(
+    DriveMountScope scope,
+    DrivePath path,
+  ) async {
+    downloadCalls++;
+    final bytes = records[path.absolute];
+    if (bytes == null || tombstones.contains(path.absolute)) {
+      return const DriveResult.failure(
+        DriveProviderException(DriveErrorKind.notFound, 'missing'),
+      );
+    }
+    return DriveResult.ok(RemoteDriveDownload(item: _item(path, bytes), bytes: bytes));
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> upload(DriveUploadRequest r) async {
+    uploadCalls++;
+    records[r.path.absolute] = r.bytes;
+    tombstones.remove(r.path.absolute);
+    return DriveResult.ok(_item(r.path, r.bytes));
+  }
+
+  @override
+  Future<DriveResult<RemoteDriveItem>> delete(DriveDeleteRequest r) async {
+    deleteCalls++;
+    tombstones.add(r.path.absolute);
+    return DriveResult.ok(_item(r.path, Uint8List(0), deleted: true));
+  }
+
+  @override
+  Future<DriveResult<DriveChangesPage>> changes(DriveChangesRequest r) async {
+    final page = await list(
+      DriveListRequest(scope: r.scope, path: DrivePath.parse('/drive')),
+    );
+    return DriveResult.ok(
+      DriveChangesPage(
+        items: page.valueOrNull ?? const [],
+        nextCursor: 'c-${listCalls}',
+      ),
+    );
+  }
+
+  RemoteDriveItem _item(DrivePath path, Uint8List bytes, {bool deleted = false}) =>
+      RemoteDriveItem(
+        path: path,
+        revision: 'r${records[path.absolute]?.length ?? 0}',
+        sha256: cryptoSha256(bytes),
+        size: bytes.length,
+        modifiedAt: DateTime.utc(2026),
+        deleted: deleted,
+      );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  Uint8List bytesOf(String text) => Uint8List.fromList(text.codeUnits);
+
+  Future<(DriveSyncController, DriveSyncEngine, CountingProvider, MemoryDriveSyncStore)>
+  makeController({
+    Duration flushDebounce = const Duration(milliseconds: 20),
+    Duration pullInterval = const Duration(milliseconds: 30),
+  }) async {
+    final provider = CountingProvider();
+    final store = MemoryDriveSyncStore();
+    final engine = DriveSyncEngine(
+      provider: provider,
+      store: store,
+      env: MemoryExecutionEnv(),
+      mode: DriveSyncMode.lazy,
+      operationId: () => 'op-ctrl-${store.hashCode}-${provider.uploadCalls}',
+    );
+    final controller = DriveSyncController(
+      engine: engine,
+      scope: testDriveScope,
+      initialIdentity: testDriveIdentity,
+      autoLoad: false,
+      flushDebounce: flushDebounce,
+      pullInterval: pullInterval,
+    );
+    return (controller, engine, provider, store);
+  }
+
+  test('scheduleFlush debounces a captured write into one flush (IT-TRIG-1)', () async {
+    final (controller, engine, provider, _) = await makeController();
+    addTearDown(controller.dispose);
+
+    await controller.enqueueUpload(testDrivePath, bytesOf('one'));
+    controller
+      ..scheduleFlush()
+      ..scheduleFlush()
+      ..scheduleFlush();
+    expect(provider.uploadCalls, 0, reason: 'the debounce window has not elapsed');
+
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(provider.uploadCalls, 1, reason: 'coalesced into a single flush');
+    final snapshot = await engine.store.load(testDriveScope.mountKey);
+    expect(snapshot.pending, isEmpty);
+  });
+
+  test('notifyFilesVisible pulls immediately and every interval while visible', () async {
+    final (controller, _, provider, _) = await makeController();
+    addTearDown(controller.dispose);
+    provider.records['/drive/report.md'] = bytesOf('from A');
+
+    controller.notifyFilesVisible(true);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final pullsAfterOpen = provider.listCalls;
+    expect(pullsAfterOpen, greaterThan(0), reason: 'Files open pulls once');
+
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(provider.listCalls, greaterThan(pullsAfterOpen),
+        reason: '60 s cadence (contracted to 30 ms in this test)');
+
+    final beforeHide = provider.listCalls;
+    controller.notifyFilesVisible(false);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(provider.listCalls, beforeHide,
+        reason: 'no pulls once Files is hidden');
+  });
+
+  test('notifyFocus pulls once when signed in', () async {
+    final (controller, _, provider, _) = await makeController();
+    addTearDown(controller.dispose);
+
+    controller.notifyFocus();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    expect(provider.listCalls, 1);
+  });
+
+  test('IT-AUTH-1: signed out — zero network, writes queue, sign-in flushes (AC8)', () async {
+    final (controller, engine, provider, _) = await makeController(
+      flushDebounce: const Duration(milliseconds: 10),
+    );
+    addTearDown(controller.dispose);
+
+    controller.signOut();
+    expect(controller.signedOut, isTrue);
+    expect(controller.overallState.status, DriveSyncStatus.localOnly);
+    expect(controller.overallState.providerDetails, 'signed out');
+
+    // Writes still capture locally; flush/pull are silent no-ops.
+    await controller.enqueueUpload(testDrivePath, bytesOf('offline edit'));
+    await controller.flush();
+    await controller.pull();
+    await controller.notifyFocus();
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(provider.uploadCalls, 0, reason: 'signed out: zero network');
+    expect(provider.listCalls, 0, reason: 'signed out: zero network');
+    final queued = await engine.store.load(testDriveScope.mountKey);
+    expect(queued.pending, hasLength(1), reason: 'the write stays queued');
+
+    // Sign back in (fence advances) → the queued write flushes.
+    const reauthIdentity = CloudIdentity(
+      tenantId: 'tenant-test',
+      subject: 'subject-test',
+      deviceId: 'device-test',
+      authGeneration: 2,
+    );
+    controller.signIn(reauthIdentity);
+    expect(controller.signedOut, isFalse);
+    // signIn refences the queue and flushes internally; give it a beat.
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(provider.uploadCalls, 1, reason: 'flush after sign-in');
+    final flushed = await engine.store.load(testDriveScope.mountKey);
+    expect(flushed.pending, isEmpty);
+    final file = flushed.files[testDrivePath.absolute]!;
+    expect(file.status, DriveSyncStatus.synced);
+  });
+}

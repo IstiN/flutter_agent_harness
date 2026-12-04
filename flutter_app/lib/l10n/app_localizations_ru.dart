@@ -3756,4 +3756,10 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get settingsContextCapWebNote =>
       'Недоступно на этой платформе — нет ~/.fah/config.yaml.';
+
+  @override
+  String get driveStatusCloudOnly => 'Только в облаке';
+
+  @override
+  String get driveStatusTooLarge => 'Слишком велик для диска';
 }

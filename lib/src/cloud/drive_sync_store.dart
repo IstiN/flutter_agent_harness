@@ -43,6 +43,22 @@ final class DriveOperationRecord {
     delete: delete,
   );
 
+  /// gh-2618 AC8: same-account re-authentication re-fences the queued
+  /// operation onto the new auth generation (the payload and idempotency
+  /// key stay identical).
+  DriveOperationRecord refence(int authGeneration) => DriveOperationRecord(
+    operationId: operationId,
+    path: path,
+    bytes: bytes,
+    sha256: sha256,
+    fingerprint: fingerprint,
+    baseRevision: baseRevision,
+    localRevision: localRevision,
+    authGeneration: authGeneration,
+    createdAt: createdAt,
+    delete: delete,
+  );
+
   Map<String, Object?> toJson() => {
     'operationId': operationId,
     'path': path.absolute,
@@ -90,6 +106,11 @@ final class DriveFileState {
     this.providerDetails,
     this.retryAt,
     this.lastSyncedAt,
+    this.contentLocal = true,
+    this.size,
+    this.modifiedAt,
+    this.mime,
+    this.lastHydratedAt,
   });
 
   final String collisionKey;
@@ -103,6 +124,32 @@ final class DriveFileState {
   final DateTime? retryAt;
   final DateTime? lastSyncedAt;
 
+  /// gh-2618 lazy mode: false for placeholders — the cloud entry is known,
+  /// the bytes are not local. Legacy snapshots decode as `true`.
+  final bool contentLocal;
+
+  /// Cloud/local content size in bytes (placeholder metadata or the last
+  /// known local size). Null when unknown.
+  final int? size;
+
+  /// Cloud modification timestamp for placeholders.
+  final DateTime? modifiedAt;
+
+  /// Cloud media type for placeholders.
+  final String? mime;
+
+  /// LRU stamp: last time local content was written (hydrate or captured
+  /// upload). Eviction is ordered by it and only considers hydrated entries.
+  final DateTime? lastHydratedAt;
+
+  /// True when the entry can return to placeholder state under cache
+  /// pressure (gh-2618 I3): synced, not dirty, bytes on the device.
+  bool get evictable =>
+      status == DriveSyncStatus.synced &&
+      !dirty &&
+      contentLocal &&
+      lastHydratedAt != null;
+
   DriveFileState copyWith({
     int? localRevision,
     String? localSha256,
@@ -113,6 +160,11 @@ final class DriveFileState {
     String? providerDetails,
     DateTime? retryAt,
     DateTime? lastSyncedAt,
+    bool? contentLocal,
+    int? size,
+    DateTime? modifiedAt,
+    String? mime,
+    DateTime? lastHydratedAt,
   }) => DriveFileState(
     collisionKey: collisionKey,
     localRevision: localRevision ?? this.localRevision,
@@ -124,6 +176,11 @@ final class DriveFileState {
     providerDetails: providerDetails ?? this.providerDetails,
     retryAt: retryAt ?? this.retryAt,
     lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+    contentLocal: contentLocal ?? this.contentLocal,
+    size: size ?? this.size,
+    modifiedAt: modifiedAt ?? this.modifiedAt,
+    mime: mime ?? this.mime,
+    lastHydratedAt: lastHydratedAt ?? this.lastHydratedAt,
   );
 
   Map<String, Object?> toJson() => {
@@ -137,6 +194,11 @@ final class DriveFileState {
     'providerDetails': providerDetails,
     'retryAt': retryAt?.toUtc().toIso8601String(),
     'lastSyncedAt': lastSyncedAt?.toUtc().toIso8601String(),
+    'contentLocal': contentLocal,
+    'size': size,
+    'modifiedAt': modifiedAt?.toUtc().toIso8601String(),
+    'mime': mime,
+    'lastHydratedAt': lastHydratedAt?.toUtc().toIso8601String(),
   };
 
   factory DriveFileState.fromJson(Map<String, Object?> json) => DriveFileState(
@@ -153,6 +215,15 @@ final class DriveFileState {
         : null,
     lastSyncedAt: json['lastSyncedAt'] is String
         ? DateTime.parse(json['lastSyncedAt']! as String).toUtc()
+        : null,
+    contentLocal: (json['contentLocal'] as bool?) ?? true,
+    size: json['size'] as int?,
+    modifiedAt: json['modifiedAt'] is String
+        ? DateTime.parse(json['modifiedAt']! as String).toUtc()
+        : null,
+    mime: json['mime'] as String?,
+    lastHydratedAt: json['lastHydratedAt'] is String
+        ? DateTime.parse(json['lastHydratedAt']! as String).toUtc()
         : null,
   );
 }

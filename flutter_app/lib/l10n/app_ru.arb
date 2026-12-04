@@ -1733,5 +1733,7 @@
   "settingsContextCapWebNote": "Недоступно на этой платформе — нет ~/.fah/config.yaml.",
   "@settingsContextCapWebNote": {
     "description": "Web-unsupported note (gh-2479)"
-  }
+  },
+  "driveStatusCloudOnly": "Только в облаке",
+  "driveStatusTooLarge": "Слишком велик для диска"
 }

@@ -415,9 +415,11 @@ export 'src/product/fa_product_config.dart';
 export 'src/product/product_storage_coordinator.dart';
 
 // ── cloud drive ──
+export 'src/cloud/ain_platform_drive_provider.dart';
 export 'src/cloud/drive_contract.dart';
 export 'src/cloud/drive_sync_store.dart';
 export 'src/cloud/drive_sync_engine.dart';
+export 'src/cloud/hydrating_env.dart';
 export 'src/cloud/session_sync_contract.dart';
 export 'src/cloud/cloud_session_synchronizer.dart';
 export 'src/cloud/cloud_session_repo.dart';

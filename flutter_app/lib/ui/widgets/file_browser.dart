@@ -1087,6 +1087,8 @@ class _FileBrowserState extends State<FileBrowser> {
     DriveSyncStatus.localOnly => context.l10n.driveStatusLocalOnly,
     DriveSyncStatus.syncing => context.l10n.driveStatusSyncing,
     DriveSyncStatus.synced => context.l10n.driveStatusSynced,
+    DriveSyncStatus.cloudOnly => context.l10n.driveStatusCloudOnly,
+    DriveSyncStatus.tooLargeForDrive => context.l10n.driveStatusTooLarge,
     DriveSyncStatus.conflict => context.l10n.driveStatusConflict,
     DriveSyncStatus.planInactive => context.l10n.driveStatusPlanInactive,
     DriveSyncStatus.quotaExceeded => context.l10n.driveStatusQuotaExceeded,
