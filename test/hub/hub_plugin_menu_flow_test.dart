@@ -118,7 +118,24 @@ void main() {
   });
 
   tearDown(() async {
-    if (await tempHome.exists()) tempHome.deleteSync(recursive: true);
+    if (!await tempHome.exists()) return;
+    // register() seeds the scoped memberships fire-and-forget (sweep +
+    // connect → seedOverlay's atomic channels.json rename), and /dap
+    // start keeps driving that chain after the body returned. A recursive
+    // delete that listed the tree before a straggler rename lands throws
+    // errno 39 ENOTEMPTY (red'd v1.0.832 hostile-env, run 47425985444).
+    // Give the in-flight write a bounded chance to settle — same
+    // convention as hub_plugin_host_test.dart — rather than failing the
+    // whole run in tearDown.
+    for (var attempt = 0; attempt < 10; attempt++) {
+      try {
+        await tempHome.delete(recursive: true);
+        return;
+      } on FileSystemException {
+        if (attempt == 9 || !await tempHome.exists()) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
   });
 
   (SlashCommand, _CapturingIo, Map<String, String>, hub.HubPlugin)
