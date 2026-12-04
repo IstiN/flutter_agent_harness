@@ -5548,6 +5548,17 @@
       "requests": 114,
       "source": "",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-04T21:47:34Z",
+      "prompt": 353198,
+      "completion": 16831,
+      "total": 370029,
+      "cacheRead": 3874752,
+      "requests": 50,
+      "source": "",
+      "model": "glm-5.3-flash"
     }
   ]
 }
