@@ -12,6 +12,17 @@ import 'dart:async';
 typedef ExtBridgeHandler =
     Future<Object?> Function(String method, Map<String, dynamic> args);
 
+/// Engines whose bootstrap composition is owned by the adapter (not by the
+/// host's configured `bootstrapJs`) implement this: the host prefers
+/// [extBootstrapJs] over its configured default whenever the created runtime
+/// implements it (gh-2615 — the web worker needs the post-message transport,
+/// while the host's default may be the flutter_js send-message one).
+abstract interface class ExtRuntimeBootstrap {
+  /// The bootstrap source this engine requires: transport + shared core,
+  /// composed per `ext_bootstrap_js.dart` (e.g. `kExtBootstrapWebWorkerJs`).
+  String get extBootstrapJs;
+}
+
 /// A running JS engine evaluating one extension. Implementations must be safe
 /// to `dispose()` from any state; [invoke] after [dispose] fails.
 abstract interface class JsrRuntime {

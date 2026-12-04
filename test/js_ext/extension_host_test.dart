@@ -7,6 +7,7 @@ import 'package:flutter_agent_harness/src/agent/agent.dart';
 import 'package:flutter_agent_harness/src/agent/agent_loop.dart';
 import 'package:flutter_agent_harness/src/approval/approval.dart';
 import 'package:flutter_agent_harness/src/context.dart';
+import 'package:flutter_agent_harness/src/drive/jsr_drive_bridge.dart';
 import 'package:flutter_agent_harness/src/env/execution_env.dart';
 import 'package:flutter_agent_harness/src/env/memory_execution_env.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_manifest.dart';
@@ -108,6 +109,41 @@ Map<String, dynamic> _commit({
   List<Map<String, dynamic>> slash = const [],
   List<Map<String, dynamic>> flows = const [],
 }) => {'tools': tools, 'hooks': hooks, 'slash': slash, 'flows': flows};
+
+/// A fake engine that owns its bootstrap — the `ExtRuntimeBootstrap` shape
+/// the web worker implements (gh-2615); everything else delegates to a plain
+/// [FakeJsrRuntime].
+final class _OwningFake implements JsrRuntime, ExtRuntimeBootstrap {
+  _OwningFake(this.extBootstrapJs);
+
+  final FakeJsrRuntime inner = FakeJsrRuntime('owning');
+
+  @override
+  final String engineId = 'owning';
+
+  @override
+  final String extBootstrapJs;
+
+  /// Registers a minimal `__extCommit` payload so the load completes.
+  void bindCommit() => inner.onGlobal(
+    ExtJsGlobals.commit,
+    (_) async => _commit(tools: [_tool(11, 'tool', tier: 'read')]),
+  );
+
+  @override
+  Future<void> start({
+    required String bootstrapJs,
+    required String mainJs,
+    required ExtBridgeHandler bridges,
+  }) => inner.start(bootstrapJs: bootstrapJs, mainJs: mainJs, bridges: bridges);
+
+  @override
+  Future<Object?> invoke(String fn, List<Object?> args, {Duration? timeout}) =>
+      inner.invoke(fn, args, timeout: timeout);
+
+  @override
+  Future<void> dispose() => inner.dispose();
+}
 
 /// Per-extension fake engines with a scripted commit payload and a test
 /// provided `__extInvoke` dispatcher.
@@ -472,6 +508,84 @@ void main() {
         expect(host.tools, hasLength(1));
       },
     );
+  });
+
+  group('bootstrap selection (gh-2615)', () {
+    Future<JsrRuntime> loadWith(
+      ExecutionEnv env,
+      JsExtensionHost host,
+      Map<String, JsrRuntime> byExt,
+    ) async {
+      final report = await host.loadAll();
+      expect(report.errors, isEmpty, reason: '${report.errors}');
+      expect(report.loaded, hasLength(1));
+      return byExt[report.loaded.single]!;
+    }
+
+    test(
+      'host prefers the runtime-owned bootstrap over its configured one',
+      () async {
+        final env = await _env();
+        await _seedExt(env, 'webbie', capabilities: {'tools': true});
+        final owning = _OwningFake('owned-post-message')..bindCommit();
+        final byExt = <String, JsrRuntime>{'webbie': owning};
+        final host = JsExtensionHost(
+          env: env,
+          store: ExtensionStore(
+            env: env,
+            projectDir: '/proj',
+            userDir: '/home',
+          ),
+          runtimeFactory: (ext) => byExt[ext.name]!,
+          bootstrapJs: '// bootstrap',
+        );
+        final runtime = await loadWith(env, host, byExt) as _OwningFake;
+        expect(runtime.inner.lastBootstrapJs, 'owned-post-message');
+      },
+    );
+
+    test(
+      'drive-capability prefix composes over the runtime-owned source',
+      () async {
+        final env = await _env();
+        await _seedExt(
+          env,
+          'webbie',
+          capabilities: {'tools': true, 'drive': true},
+        );
+        final owning = _OwningFake('owned-post-message')..bindCommit();
+        final byExt = <String, JsrRuntime>{'webbie': owning};
+        final host = JsExtensionHost(
+          env: env,
+          store: ExtensionStore(
+            env: env,
+            projectDir: '/proj',
+            userDir: '/home',
+          ),
+          runtimeFactory: (ext) => byExt[ext.name]!,
+          bootstrapJs: '// bootstrap',
+          driveBridge: JsrDriveBridge(),
+        );
+        final runtime = await loadWith(env, host, byExt) as _OwningFake;
+        expect(
+          runtime.inner.lastBootstrapJs,
+          'globalThis.__extCaps = { drive: true };\nowned-post-message',
+        );
+      },
+    );
+
+    test('a plain runtime keeps the host-configured bootstrap', () async {
+      final env = await _env();
+      await _seedExt(env, 'plain', capabilities: {'tools': true});
+      final engines = _Engines({
+        'plain': _commit(tools: [_tool(11, 'tool', tier: 'read')]),
+      });
+      final host = _host(env, engines);
+      final report = await host.loadAll();
+      expect(report.errors, isEmpty, reason: '${report.errors}');
+      expect(report.loaded, ['plain']);
+      expect(engines.byExt['plain']!.lastBootstrapJs, '// bootstrap');
+    });
   });
 
   group('tool execution result shapes', () {
