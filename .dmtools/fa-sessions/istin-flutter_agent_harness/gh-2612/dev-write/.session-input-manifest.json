@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T12:06:15.037Z",
+  "ticketKey": "gh-2612",
+  "headSha": "35e342d4f8de1f77eae9741f355eb7946fdc92e6",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:f9ae67121e40e17f",
+      "size": 3601
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:bbb6bd0780a5d1b6",
+      "size": 478
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:516e2ca7022984f8",
+      "size": 121250
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:fea1d02463528cf2",
+      "size": 2930324
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:a5e96bc82d3ce6e8",
+      "size": 503
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:fcf76a4dbab6fe63",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:1bebd1c436cba3c8",
+      "size": 5653
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:6ded45ad024f8738",
+      "size": 3350
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:c875fcbc4705260b",
+      "size": 4326
+    },
+    "request.md": {
+      "hash": "fnv1a64:1d640a8005face41",
+      "size": 776
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:6fb7faee1184764e",
+      "size": 534
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:c79642e6c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:b32f1b43dac2ca3c",
+      "size": 835
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:1d640a8005face41",
+      "size": 776
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The fix is a faithful, tested copy of the already-burned-in gh-1644/gh-2453/gh-1600-rework mirror-checkout pattern (verified line-for-line against the build-macos.yml precedent, incl. the bootstrapped `scripts/update_git_mirror.sh` contract and its STALL_GUARD values); the two macOS `binaries` legs get mirror-seeded blobless-FULL checkout with ~60s stall guard, 3 bounded attempts per network phase, detached at `$GITHUB_SHA`, and the hosted windows/linux legs keep the raw checkout (`matrix.os != 'macos'`). Verified on this tree: new AC guard test 9/9 green, `ci_2453` regression 8/8, selfhosted/fetch-shape guard suites 16+38 green (85 total), workflow YAML parses, changelog entry follows the `changelog/entries/` convention, and the PR's \"pre-existing integration failure\" claim holds (the flaky PTY test is untouched by this diff and exists on `origin/main`).\n\n**Key Issues**: none blocking. Ranked digest (not thread-worthy per §7):\n\n- `.github/workflows/ci.yml:4820` — 💡 this is now the FOURTH verbatim inline copy of the mirror-update + mirror-checkout block (build-macos.yml ×2, build-mobile.yml, ci.yml). Each copy has its own dedicated guard suite (this PR adds 9 ACs), but cross-copy sync is unpinned — a future semantics edit to one copy can silently diverge from the others. A small parity guard test asserting the four copies stay semantically identical (or sourcing one shared script) would close that cheaply; fine to follow up in a separate ticket.\n\nInformational (not a finding): the remaining macos-m5 jobs in ci.yml (`binaries-pr`, `build-ios`, `build-macos` debug, `cube-kernel-live`, flutter-app legs) keep the raw `actions/checkout` — but all use the DEFAULT shallow checkout (tip-only transfer), a materially different and much smaller exposure than the full-history blobless fetch that stalled 44m40s; their ceilings already carry the gh-2070/gh-2013 doctrine. The PR's claim that `binaries` was the last job on the raw full-history path checks out.\n\n**Next Steps**:\n1. Merge — the change is safe for the train and matches the ticket's root cause.\n2. The v1.0.828 recovery itself (rerun-failed / supersede the draft via the next green train) stays with the release leg, as described in the PR notes.\n3. Optional follow-up ticket: cross-copy parity guard for the four inline mirror-checkout blocks (digest item above)."
+    },
+    {
+      "id": "thread-2",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "🛑 stale-cancel a17f20dde0a225023e8c24088bf5f6636bb46ed7 — stale base at 2026-12-04T11:25:56.510Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:0ece25a0",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The fix is a faithful, tested copy of the already-burned-in gh-1644/gh-2453/gh-1600-rework mirror-checkout pattern (verified line-for-line against the build-macos.yml precedent, incl. the bootstrapped `scripts/update_git_mirror.sh` contract and its STALL_GUARD values); the two macOS `binaries` legs get mirror-seeded blobless-FULL checkout with ~60s stall guard, 3 bounded attempts per network phase, detached at `$GITHUB_SHA`, and the hosted windows/linux legs keep the raw checkout (`matrix.os != 'macos'`). Verified on this tree: new AC guard test 9/9 green, `ci_2453` regression 8/8, selfhosted/fetch-shape guard suites 16+38 green (85 total), workflow YAML parses, changelog entry follows the `changelog/entries/` convention, and the PR's \"pre-existing integration failure\" claim holds (the flaky PTY test is untouched by this diff and exists on `origin/main`).\n\n**Key Issues**: none blocking. Ranked digest (not thread-worthy per §7):\n\n- `.github/workflows/ci.yml:4820` — 💡 this is now the FOURTH verbatim inline copy of the mirror-update + mirror-checkout block (build-macos.yml ×2, build-mobile.yml, ci.yml). Each copy has its own dedicated guard suite (this PR adds 9 ACs), but cross-copy sync is unpinned — a future semantics edit to one copy can silently diverge from the others. A small parity guard test asserting the four copies stay semantically identical (or sourcing one shared script) would close that cheaply; fine to follow up in a separate ticket.\n\nInformational (not a finding): the remaining macos-m5 jobs in ci.yml (`binaries-pr`, `build-ios`, `build-macos` debug, `cube-kernel-live`, flutter-app legs) keep the raw `actions/checkout` — but all use the DEFAULT shallow checkout (tip-only transfer), a materially different and much smaller exposure than the full-history blobless fetch that stalled 44m40s; their ceilings already carry the gh-2070/gh-2013 doctrine. The PR's claim that `binaries` was the last job on the raw full-history path checks out.\n\n**Next Steps**:\n1. Merge — the change is safe for the train and matches the ticket's root cause.\n2. The v1.0.828 recovery itself (rerun-failed / supersede the draft via the next green train) stays with the release leg, as described in the PR notes.\n3. Optional follow-up ticket: cross-copy parity guard for the four inline mirror-checkout blocks (digest item above)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:a4b944ed",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel a17f20dde0a225023e8c24088bf5f6636bb46ed7 — stale base at 2026-12-04T11:25:56.510Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
