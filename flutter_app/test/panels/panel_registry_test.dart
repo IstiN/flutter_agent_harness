@@ -112,6 +112,28 @@ void main() {
       expect(registry.singlePanel, isFalse);
     });
 
+    test('opening without `available` yields to the chat readable minimum '
+        '(I1: a persisted 720 width on a 1100px viewport)', () {
+      final registry = PanelRegistry(viewportWidth: 1100)
+        // Simulate the persisted geometry: the app is known with a 720
+        // width, then re-opened on the narrow viewport.
+        ..setViewport(1100);
+      registry.open(
+        appId: 'wide-app',
+        kind: PanelKind.jsr,
+        dock: FaProductPanelDock.left,
+        width: 720,
+      );
+      final width = registry.placements[PanelDock.left]?.width ?? 0;
+      // available = 1100 - 480 (chat minimum) - 320 (chrome budget).
+      expect(width, lessThanOrEqualTo(1100 - panelChatMinWidth));
+      // The chat keeps at least its readable minimum.
+      expect(
+        1100 - panelChromeWidthBudget - width,
+        greaterThanOrEqualTo(panelChatMinWidth),
+      );
+    });
+
     test('collapsing to a narrow viewport keeps the left dock (I2)', () {
       final registry = PanelRegistry(viewportWidth: 1600);
       registry.open(

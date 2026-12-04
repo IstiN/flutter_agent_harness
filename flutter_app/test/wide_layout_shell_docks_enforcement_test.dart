@@ -90,7 +90,6 @@ void main() {
       service.abort();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
-      manager.dispose();
       service.dispose();
     });
     await tester.pumpWidget(

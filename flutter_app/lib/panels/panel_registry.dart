@@ -114,6 +114,18 @@ double clampPanelWidth(double requested, {required double available}) {
   return requested.clamp(panelMinWidth, ceiling).toDouble();
 }
 
+/// The chrome (rail + sidebar + gutters) the open seams cannot account
+/// for precisely — the registry's fallback budget when a caller opens a
+/// panel without an explicit [clampPanelWidth] `available` (gh-2620 I1:
+/// a persisted width must never push the chat below its readable
+/// minimum).
+const double panelChromeWidthBudget = 320;
+
+/// The registry's fallback available: everything left of the chat's
+/// readable minimum and the chrome budget.
+double fallbackPanelAvailable(double viewportWidth) =>
+    math.max(0, viewportWidth - panelChatMinWidth - panelChromeWidthBudget);
+
 /// The panel state machine (gh-2620): at most one panel per side, one
 /// instance per app, single-panel fallback (I2), geometry persisted per
 /// app id (AC7) via [PanelStore].
@@ -160,6 +172,9 @@ class PanelRegistry extends ChangeNotifier {
     _enforceSingleMode();
     notifyListeners();
   }
+
+  /// The configured panel mode (profile `panels`).
+  FaProductPanelMode get mode => _mode;
 
   /// The current viewport width; shrinking into single-panel mode keeps
   /// the LEFT dock and drops the right one (I2: left wins).
@@ -220,7 +235,7 @@ class PanelRegistry extends ChangeNotifier {
       dock: resolvedDock,
       width: clampPanelWidth(
         width ?? persisted?.width ?? panelDefaultWidth,
-        available: available ?? double.infinity,
+        available: available ?? fallbackPanelAvailable(_viewportWidth),
       ),
       collapsed: persisted?.collapsed ?? false,
     );
@@ -284,7 +299,10 @@ class PanelRegistry extends ChangeNotifier {
     final placement = placementFor(appId);
     if (placement == null) return;
     final clamped = placement.withWidth(
-      clampPanelWidth(width, available: available ?? double.infinity),
+      clampPanelWidth(
+        width,
+        available: available ?? fallbackPanelAvailable(_viewportWidth),
+      ),
     );
     _placements[clamped.dock] = clamped;
     _persist(clamped);

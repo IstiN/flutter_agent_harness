@@ -18,6 +18,8 @@ import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -26,6 +28,19 @@ import 'package:flutter_test/flutter_test.dart';
 const _clockSvg =
     '<svg viewBox="0 0 24 24">'
     '<circle cx="12" cy="12" r="10" fill="#f00"/></svg>';
+
+const _singleModeProduct = FaProductConfig(
+  productId: 'panels-single',
+  displayName: 'Panels Single',
+  featureFlags: <String>{},
+  panelMode: FaProductPanelMode.single,
+  rail: [
+    FaProductRailApp(appId: 'clock', icon: FaProductSvgIconRef(_clockSvg)),
+  ],
+  flutterApps: [
+    FaProductFlutterApp(id: 'clock', entry: 'clock', title: 'Clock'),
+  ],
+);
 
 const _panelProduct = FaProductConfig(
   productId: 'panels',
@@ -155,6 +170,21 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('productRailApp-clock')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('panelDock-left')), findsNothing);
+  });
+
+  testWidgets('profile panels: "single" pins one dock on a wide viewport '
+      '(AC5 config path)', (tester) async {
+    await _pumpShell(tester, productConfig: _singleModeProduct);
+    await tester.tap(find.byKey(const ValueKey('productRailApp-clock')));
+    await tester.pumpAndSettle();
+    // The single profile mode forces the registry into single-panel mode
+    // — one dock even at 1280px (above the 1080 auto breakpoint).
+    final state = tester.state<WideLayoutShellState>(
+      find.byType(WideLayoutShell),
+    );
+    expect(state.panelRegistry.singlePanel, isTrue);
+    expect(find.byKey(const ValueKey('panelDock-left')), findsOneWidget);
+    expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
   });
 
   testWidgets('stock shell renders no rail app rows and no dock slots '

@@ -173,24 +173,90 @@ void main() {
       expect(delivered.single['payload'], 'x' * (64 * 1024 - 2));
     });
 
-    test('a non-JSON-serializable payload rejects (I6: data, never code)',
-        () async {
-      hub.register(target('detail'));
-      final outcome = await hub.send(
-        from: 'sender',
-        to: 'detail',
-        type: 'selection',
-        payload: Object(),
-      );
-      expect(outcome.rejection, PanelSendRejection.invalidArgument);
-      expect(delivered, isEmpty);
-    });
+    test(
+      'a non-JSON-serializable payload rejects (I6: data, never code)',
+      () async {
+        hub.register(target('detail'));
+        final outcome = await hub.send(
+          from: 'sender',
+          to: 'detail',
+          type: 'selection',
+          payload: Object(),
+        );
+        expect(outcome.rejection, PanelSendRejection.invalidArgument);
+        expect(delivered, isEmpty);
+      },
+    );
   });
 
   group('PanelMessageHub backpressure (E9)', () {
+    test('unregister-with-backlog keeps the per-pair counters honest — '
+        'the next flood on the pair caps again at 32', () async {
+      hub = PanelMessageHub();
+      var hold = Completer<void>();
+      final deliveries = <Map<String, Object?>>[];
+      void registerHeld() {
+        hub.register(
+          PanelMessageTarget(
+            appId: 'detail',
+            acceptsFrom: const ['sender'],
+            deliver: (envelope) async {
+              deliveries.add(envelope);
+              if (envelope['type'] == 'hold') await hold.future;
+            },
+          ),
+        );
+      }
+
+      registerHeld();
+      // Park one delivery in flight and queue 3 more: the pair's counter
+      // sits at 3 while the target holds.
+      final parked = hub.send(
+        from: 'sender',
+        to: 'detail',
+        type: 'hold',
+        payload: 0,
+      );
+      final queued = <Future<PanelSendOutcome>>[
+        for (var i = 1; i <= 3; i++)
+          hub.send(from: 'sender', to: 'detail', type: 'm', payload: i),
+      ];
+      // Close the panel WITH the backlog: the pending queue drops
+      // (at-most-once for a live target) and the pair's counter must
+      // unwind to 0 — not stick at −3.
+      hub.unregister('detail');
+      hold.complete();
+      await parked;
+      await Future.wait(queued);
+      // Re-open the panel and flood the same pair: park one delivery in
+      // flight (so posts actually queue), then the backpressure drop
+      // must trip EXACTLY at the cap again (32 survivors), which a −3
+      // counter would delay by one message of extra grace.
+      hold = Completer<void>();
+      deliveries.clear();
+      registerHeld();
+      final parkedHold = hub.send(
+        from: 'sender',
+        to: 'detail',
+        type: 'hold',
+        payload: 0,
+      );
+      final flood = <Future<PanelSendOutcome>>[
+        for (var i = 1; i <= PanelMessageHub.pairQueueCap + 1; i++)
+          hub.send(from: 'sender', to: 'detail', type: 'm', payload: i),
+      ];
+      hold.complete();
+      await parkedHold;
+      await Future.wait(flood);
+      final queuedNow = [
+        for (final envelope in deliveries)
+          if (envelope['type'] == 'm') envelope['payload'] as int,
+      ];
+      expect(queuedNow, hasLength(PanelMessageHub.pairQueueCap));
+    });
+
     test('the per-pair queue caps at 32 — the oldest drops, the target '
-        'gets the backpressure notice, the sender gets a typed flag',
-        () async {
+        'gets the backpressure notice, the sender gets a typed flag', () async {
       final gate = Completer<void>();
       hub = PanelMessageHub();
       // A target that holds the FIRST delivery in flight, so posts queue.
@@ -224,9 +290,7 @@ void main() {
       // The notice rides the queue ahead of the flood tail: hold →
       // __backpressure → the 32 survivors (payloads 2..33; payload 1 —
       // the oldest — dropped).
-      final types = [
-        for (final envelope in delivered) envelope['type'],
-      ];
+      final types = [for (final envelope in delivered) envelope['type']];
       expect(types.first, 'hold');
       expect(types[1], PanelMessageHub.backpressureNoticeType);
       expect(delivered[1]['payload'], containsPair('dropped', 1));
@@ -272,41 +336,44 @@ void main() {
       expect(delivered.where((e) => e['type'] == 'a'), hasLength(32));
       expect(delivered.where((e) => e['type'] == 'b'), hasLength(32));
       expect(
-        delivered.where((e) => e['type'] == PanelMessageHub
-            .backpressureNoticeType),
+        delivered.where(
+          (e) => e['type'] == PanelMessageHub.backpressureNoticeType,
+        ),
         isEmpty,
       );
     });
   });
 
   group('PanelMessaging (the embedded Dart twin)', () {
-    test('send routes through the hub and listen receives the envelope',
-        () async {
-      final hub = PanelMessageHub();
-      final messaging = PanelMessaging(hub: hub, appId: 'clock');
-      hub.register(
-        PanelMessageTarget(
-          appId: 'clock',
-          acceptsFrom: const ['sender'],
-          deliver: messaging.deliver,
-        ),
-      );
-      final received = <Map<String, Object?>>[];
-      final subscription = messaging.listen(received.add);
-      // Another app posts to the clock: the envelope lands on the twin's
-      // listener (host-stamped from, delivered in-order).
-      await hub.send(
-        from: 'sender',
-        to: 'clock',
-        type: 'tick',
-        payload: {'n': 1},
-      );
-      expect(received, hasLength(1));
-      expect(received.single['from'], 'sender');
-      expect(received.single['type'], 'tick');
-      expect(received.single['payload'], {'n': 1});
-      subscription.cancel();
-    });
+    test(
+      'send routes through the hub and listen receives the envelope',
+      () async {
+        final hub = PanelMessageHub();
+        final messaging = PanelMessaging(hub: hub, appId: 'clock');
+        hub.register(
+          PanelMessageTarget(
+            appId: 'clock',
+            acceptsFrom: const ['sender'],
+            deliver: messaging.deliver,
+          ),
+        );
+        final received = <Map<String, Object?>>[];
+        final subscription = messaging.listen(received.add);
+        // Another app posts to the clock: the envelope lands on the twin's
+        // listener (host-stamped from, delivered in-order).
+        await hub.send(
+          from: 'sender',
+          to: 'clock',
+          type: 'tick',
+          payload: {'n': 1},
+        );
+        expect(received, hasLength(1));
+        expect(received.single['from'], 'sender');
+        expect(received.single['type'], 'tick');
+        expect(received.single['payload'], {'n': 1});
+        subscription.cancel();
+      },
+    );
 
     test('send from the twin resolves the typed outcome', () async {
       final hub = PanelMessageHub();
@@ -331,7 +398,9 @@ void main() {
         from: 'sender',
         to: 'detail',
         type: 'selection',
-        payload: {'nested': [1, 'two', null, true]},
+        payload: {
+          'nested': [1, 'two', null, true],
+        },
       );
       // Round-trips through jsonEncode losslessly — the whole envelope is
       // plain data.

@@ -244,9 +244,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       panelRegistry.resolveDock(entry.dock, entry.appId),
       declared: _declaredDocksFor(
         entry.appId,
-        embedded: ProductConfigScope.of(context).flutterApps
-            .where((app) => app.id == entry.appId)
-            .singleOrNull,
+        embedded: ProductConfigScope.of(
+          context,
+        ).flutterApps.where((app) => app.id == entry.appId).singleOrNull,
       ),
     );
     if (resolvedDock == PanelDock.right && appPresentation != null) {
@@ -310,8 +310,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
   List<FaProductPanelDock> _declaredDocksFor(
     String appId, {
     required FaProductFlutterApp? embedded,
-  }) => embedded?.docks ?? const [FaProductPanelDock.left,
-      FaProductPanelDock.right];
+  }) =>
+      embedded?.docks ??
+      const [FaProductPanelDock.left, FaProductPanelDock.right];
 
   /// T5: the declared docks gate every open seam. A request outside the
   /// declaration falls back to the first declared dock (logged) — a
@@ -413,9 +414,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         // cannot relocate itself outside its product declaration).
         final declared = _declaredDocksFor(
           appId,
-          embedded: ProductConfigScope.of(context).flutterApps
-              .where((app) => app.id == appId)
-              .singleOrNull,
+          embedded: ProductConfigScope.of(
+            context,
+          ).flutterApps.where((app) => app.id == appId).singleOrNull,
         );
         final requested = switch (side) {
           PanelDock.left => FaProductPanelDock.left,
@@ -467,11 +468,15 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       PanelSendRejection.payloadTooLarge => {'__error': 'payload-too-large'},
       PanelSendRejection.invalidArgument => {'__error': 'invalid-argument'},
       // E8: messaging to self resolves as a typed no-op, not a loop.
-      PanelSendRejection.selfNoOp => {'delivered': false, 'reason':
-          'self-no-op'},
+      PanelSendRejection.selfNoOp => {
+        'delivered': false,
+        'reason': 'self-no-op',
+      },
       // I7: dropped host-side with a log — never delivered.
-      PanelSendRejection.notAccepted => {'delivered': false, 'reason':
-          'not-accepted'},
+      PanelSendRejection.notAccepted => {
+        'delivered': false,
+        'reason': 'not-accepted',
+      },
     };
   }
 

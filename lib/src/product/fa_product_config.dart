@@ -131,6 +131,11 @@ sealed class FaProductRailIcon {
   const FaProductRailIcon();
 }
 
+/// `_parseRailIcon` result: the parsed icon (null = absent/invalid) and
+/// whether the entry survives (`false` = declared but invalid — the
+/// caller drops the whole entry).
+typedef FaProductRailIconParse = ({FaProductRailIcon? icon, bool valid});
+
 /// A Material icon name (gh-2567 rail contract, unchanged).
 final class FaProductMaterialIcon extends FaProductRailIcon {
   const FaProductMaterialIcon(this.name);
@@ -881,12 +886,8 @@ final class FaProductConfig {
       );
       return null;
     }
-    final dock = _parseRailDock(
-      entry['dock'],
-      index: index,
-      warn: warn,
-    );
-    final (icon, iconOk) = _parseRailIcon(
+    final dock = _parseRailDock(entry['dock'], index: index, warn: warn);
+    final (:icon, valid: iconOk) = _parseRailIcon(
       entry['icon'],
       warn: warn,
       where: 'rail[$index] app',
@@ -917,25 +918,22 @@ final class FaProductConfig {
     return FaProductPanelDock.auto;
   }
 
-  /// A rail/flutterApps icon: a Material name, a `{svg: …}` map carrying a
-  /// build-validated source (runtime defensive re-validation, I4), or
-  /// null (absent). The bool is `false` when the icon was DECLARED but
-  /// invalid — the caller drops the whole entry.
-  static (FaProductRailIcon?, bool) _parseRailIcon(
+  /// `_parseRailIcon` result — see [FaProductRailIconParse].
+  static FaProductRailIconParse _parseRailIcon(
     Object? icon, {
     required void Function(String message) warn,
     required String where,
   }) {
-    if (icon == null) return (null, true);
+    if (icon == null) return (icon: null, valid: true);
     if (icon is String) {
       if (!faProductRailIconNames.contains(icon)) {
         warn(
           'product $where icon dropped: "$icon" is not in '
           'faProductRailIconNames',
         );
-        return (null, false);
+        return (icon: null, valid: false);
       }
-      return (FaProductMaterialIcon(icon), true);
+      return (icon: FaProductMaterialIcon(icon), valid: true);
     }
     if (icon is Map && icon['svg'] is String) {
       final source = (icon['svg'] as String).trim();
@@ -943,17 +941,17 @@ final class FaProductConfig {
         // The runtime only ever sees build-staged sanitized sources (I4);
         // this re-validation is defense in depth at the 64 KiB budget.
         final sanitized = FaProductSvgIcon.sanitize(source, inline: false);
-        return (FaProductSvgIconRef(sanitized), true);
+        return (icon: FaProductSvgIconRef(sanitized), valid: true);
       } on FaProductSvgIconException catch (error) {
         warn('product $where svg icon rejected: ${error.reason}');
-        return (null, false);
+        return (icon: null, valid: false);
       }
     }
     warn(
       'product $where icon must be a Material name from '
       'faProductRailIconNames or a {"svg": …} map',
     );
-    return (null, false);
+    return (icon: null, valid: false);
   }
 
   /// The embedded Flutter modules (gh-2620 `flutterApps`). Malformed
@@ -1012,9 +1010,7 @@ final class FaProductConfig {
         ? (entry['title'] as String).trim()
         : '';
     final idOk = id.isNotEmpty && !RegExp(r'\s').hasMatch(id);
-    final entryOk = RegExp(
-      r'^[A-Za-z_$][A-Za-z0-9_$]*$',
-    ).hasMatch(entrySymbol);
+    final entryOk = RegExp(r'^[A-Za-z_$][A-Za-z0-9_$]*$').hasMatch(entrySymbol);
     final titleOk = title.isNotEmpty;
     if (!idOk || !entryOk || !titleOk) {
       warn(
@@ -1030,7 +1026,7 @@ final class FaProductConfig {
       );
       return null;
     }
-    final (icon, iconOk) = _parseRailIcon(
+    final (:icon, valid: iconOk) = _parseRailIcon(
       entry['icon'],
       warn: warn,
       where: 'flutterApps[$index]',

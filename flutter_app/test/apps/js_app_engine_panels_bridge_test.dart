@@ -302,8 +302,9 @@ jsr.fa.panels.post({to: 'other', type: 'tick', payload: {n: 1}}).then(
       final engine = await _booted(
         env,
         permissions: const AppPermissions(),
-        panelsHost: (appId, {required method, required args}) async =>
-            {'delivered': true},
+        panelsHost: (appId, {required method, required args}) async => {
+          'delivered': true,
+        },
         script: '''
 jsr.fa.panels.post({to: 'other', type: 't', payload: 1}).then(
   function(result) { jsr.exportState({result: result}); },

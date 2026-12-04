@@ -87,36 +87,33 @@ void main() {
       ]);
     });
 
-    test(
-      'the dock result text stays truthful about the fallback (gh-2620 '
-      'review T6)',
-      () async {
-        final env = MemoryExecutionEnv();
-        await _seedDemoApp(env);
-        final tool = openAppTool(env, launcher: (app, {dock}) {});
-        // The shell may fall back to the center push (narrow host, or a
-        // presenter that declined) — the tool result must not CLAIM a
-        // dock that may not have happened.
-        final result = await tool.execute(
-          {'id': 'demo', 'dock': 'left'},
-          null,
-          null,
-        );
-        final text = result.content
-            .whereType<TextContent>()
-            .map((b) => b.text)
-            .join();
-        expect(text, contains('Requested dock'));
-        expect(text, contains('left'));
-        expect(text, isNot(contains('Opened app')));
-        // The undocked path keeps its plain text.
-        final plain = await tool.execute({'id': 'demo'}, null, null);
-        expect(
-          plain.content.whereType<TextContent>().map((b) => b.text).join(),
-          "Opened app 'Demo App'",
-        );
-      },
-    );
+    test('the dock result text stays truthful about the fallback (gh-2620 '
+        'review T6)', () async {
+      final env = MemoryExecutionEnv();
+      await _seedDemoApp(env);
+      final tool = openAppTool(env, launcher: (app, {dock}) {});
+      // The shell may fall back to the center push (narrow host, or a
+      // presenter that declined) — the tool result must not CLAIM a
+      // dock that may not have happened.
+      final result = await tool.execute(
+        {'id': 'demo', 'dock': 'left'},
+        null,
+        null,
+      );
+      final text = result.content
+          .whereType<TextContent>()
+          .map((b) => b.text)
+          .join();
+      expect(text, contains('Requested dock'));
+      expect(text, contains('left'));
+      expect(text, isNot(contains('Opened app')));
+      // The undocked path keeps its plain text.
+      final plain = await tool.execute({'id': 'demo'}, null, null);
+      expect(
+        plain.content.whereType<TextContent>().map((b) => b.text).join(),
+        "Opened app 'Demo App'",
+      );
+    });
 
     test('an invalid dock value fails the tool call', () async {
       final env = MemoryExecutionEnv();

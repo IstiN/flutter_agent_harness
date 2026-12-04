@@ -73,7 +73,8 @@ final class PanelMessageHub {
     final queue = _pending.remove(appId);
     if (queue == null) return;
     for (final message in queue) {
-      _pendingByPair[_pairKey(message.from, appId)] =- 1;
+      final pair = _pairKey(message.from, appId);
+      _pendingByPair[pair] = (_pendingByPair[pair] ?? 0) - 1;
     }
   }
 
@@ -107,15 +108,19 @@ final class PanelMessageHub {
     }
     // I7: the `panels` permission must hold on BOTH sides.
     if (!target.panelsPermitted) {
-      _log('panel message "$type" from "$from" to "$to" dropped: the '
-          'target has no panels permission');
+      _log(
+        'panel message "$type" from "$from" to "$to" dropped: the '
+        'target has no panels permission',
+      );
       return PanelSendOutcome.rejected(PanelSendRejection.notAccepted);
     }
     // I7: addressing is gated by the target's acceptsFrom declaration —
     // undeclared senders drop with a host log.
     if (!target.acceptsFrom.contains(from)) {
-      _log('panel message "$type" from "$from" dropped: "$to" does not '
-          'declare it in acceptsFrom');
+      _log(
+        'panel message "$type" from "$from" dropped: "$to" does not '
+        'declare it in acceptsFrom',
+      );
       return PanelSendOutcome.rejected(PanelSendRejection.notAccepted);
     }
     final backpressured = _enforcePairCap(from, to);
@@ -124,10 +129,7 @@ final class PanelMessageHub {
       'type': type,
       'payload': payload,
     };
-    _enqueue(
-      target,
-      _PendingPanelMessage(from: from, envelope: envelope),
-    );
+    _enqueue(target, _PendingPanelMessage(from: from, envelope: envelope));
     await _draining[to];
     return backpressured
         ? PanelSendOutcome.acceptedBackpressured()
@@ -142,15 +144,15 @@ final class PanelMessageHub {
     final queue = _pending[to];
     if (queue == null) return false;
     if ((_pendingByPair[key] ?? 0) < pairQueueCap) return false;
-    final oldest = queue.indexWhere(
-      (message) => message.from == from,
-    );
+    final oldest = queue.indexWhere((message) => message.from == from);
     if (oldest < 0) return false;
     queue.removeAt(oldest);
     _pendingByPair[key] = (_pendingByPair[key] ?? 1) - 1;
-    _log('panel message queue for pair "$from"→"$to" overflowed '
-        '(${PanelMessageHub.pairQueueCap} cap) — the oldest message '
-        'dropped');
+    _log(
+      'panel message queue for pair "$from"→"$to" overflowed '
+      '(${PanelMessageHub.pairQueueCap} cap) — the oldest message '
+      'dropped',
+    );
     // The typed notice rides the same queue (front) so the target learns
     // about the drop in order.
     queue.insert(

@@ -1028,6 +1028,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // The profile's `panels: "single"` pins the registry to one dock on
+    // any viewport (gh-2620 AC5 config path — I3 in the first review).
+    final mode = ProductConfigScope.of(context).panelMode;
+    if (panelRegistry.mode != mode) panelRegistry.mode = mode;
     final narrow = isNarrow;
     final wasNarrow = _wasNarrow;
     _wasNarrow = narrow;

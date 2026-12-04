@@ -121,7 +121,7 @@ AgentTool openAppTool(
         dock == null
             ? "Opened app '${app.name}'"
             : "Requested dock '${dock.name}' for app '${app.name}' — docked "
-                "when the shell can dock; otherwise opened in the center",
+                  "when the shell can dock; otherwise opened in the center",
       );
     },
   );

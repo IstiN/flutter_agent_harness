@@ -156,8 +156,9 @@ void main() {
     await tester.pump();
 
     // The JSR panel closed with its caches; the embedded panel stayed.
-    expect(state.panelRegistry.placements.values.map((p) => p.kind),
-        [PanelKind.flutter]);
+    expect(state.panelRegistry.placements.values.map((p) => p.kind), [
+      PanelKind.flutter,
+    ]);
     expect(state.panelRegistry.isOpen('demo'), isFalse);
     expect(state.panelApps.containsKey('demo'), isFalse);
     expect(state.panelJsrApps.containsKey('demo'), isFalse);
