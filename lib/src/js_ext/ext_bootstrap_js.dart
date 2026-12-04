@@ -431,3 +431,12 @@ const String kExtTransportPostMessageJs = '''
   };
 })(globalThis);
 ''';
+
+/// Composed web-worker bootstrap: the post-message transport + the shared
+/// core. The engine a web build must evaluate (gh-2615) — a browser `Worker`
+/// has no flutter_js `sendMessage` global, so the send-message composition
+/// throws during script evaluation and no extension can ever commit there.
+/// `WebWorkerExtRuntime` (app) declares it via `ExtRuntimeBootstrap`; the
+/// host prefers the runtime-owned source over its configured default.
+const String kExtBootstrapWebWorkerJs =
+    '$kExtTransportPostMessageJs\n;\n$kExtBootstrapCoreJs';
