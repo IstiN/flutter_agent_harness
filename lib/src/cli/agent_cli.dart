@@ -2246,6 +2246,13 @@ class AgentCli {
   @internal
   final Set<String> queueNoReportNoteIds = <String>{};
 
+  /// Queue entry labels the "declares no contextWindow" bind note
+  /// already fired for (gh-2614, see `publishQueueWindowPin`) — once per
+  /// entry label per process: the wiring prints it, a failover names the
+  /// NEW unpinned entry, retry notices never echo it.
+  @internal
+  final Set<String> queueNoPinNoteLabels = <String>{};
+
   /// Max-output-token caps reported by the endpoint's `/models` payload
   /// (same source as [modelContextWindows]); drives automatic `maxTokens`
   /// correction so the conservative catalog floor stops truncating answers.
