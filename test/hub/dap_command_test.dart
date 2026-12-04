@@ -400,8 +400,12 @@ void main() {
     test(
       'start detects a non-DAP /healthz answer and refuses to enroll',
       () async {
-        final port = await freePort();
-        final server = await HttpServer.bind('127.0.0.1', port);
+        // Bind an OS-assigned port (the idiom at the file's other
+        // HttpServer/ServerSocket sites): a freePort() probe + rebind leaves
+        // a TOCTOU window where a sibling isolate claims the port first —
+        // CI run 47423823485 hit exactly that (errno 98, port 39309).
+        final server = await HttpServer.bind('127.0.0.1', 0);
+        final port = server.port;
         addTearDown(() => server.close(force: true));
         unawaited(
           server.listen((request) {
