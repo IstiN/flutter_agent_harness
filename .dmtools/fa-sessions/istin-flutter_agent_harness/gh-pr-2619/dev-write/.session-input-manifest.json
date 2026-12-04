@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T17:18:34.341Z",
+  "ticketKey": "pr-2619",
+  "headSha": "767c9cd32f64bd0b0c7e769b54be71eefce3ee28",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:28d34992e5d2a24a",
+      "size": 12306
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:a759c680ec4248ea",
+      "size": 4885
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:741138386811e11a",
+      "size": 1634
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:3d2eefdaaf9789a3",
+      "size": 2006
+    },
+    "request.md": {
+      "hash": "fnv1a64:0d5d1f9ffa95666d",
+      "size": 1656
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:5267cf846d46fc1c",
+      "size": 721
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:2663e017c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:bdaa773c58407442",
+      "size": 1722
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:0d5d1f9ffa95666d",
+      "size": 1656
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_zhUK",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".fah/memory/notes/n_0550_b83b_f58a9117.md:4",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: operator PII / credential pointers become HEAD-visible in the working tree**\n\nThe restored corpus now surfaces operator-personal context at HEAD visibility (already present in git history — the recovery source — so nothing *new* is disclosed, but a checkout is far more prominent than git archaeology):\n\n- `.fah/memory/notes/n_0550_b83b_f58a9117.md:4` — names the pub.dev login account (`istin2007@gmail.com`) and its package-ownership role.\n- `.fah/memory/notes/n_0926_2b02_2f1dad81.md:4` — points at a local file containing an actual API key on a named personal machine (`/Users/Uladzimir_Klyshevich/Documents/test_key.rtf`); the key itself is not in the repo, but the pointer is.\n- `.fah/memory/notes/n_0971_a3f2_8b29f16e.md:4` — internal SSH host `agents@192.168.1.11`.\n\nNo literal credentials were found anywhere in the 21942 added lines (scanned for PAT/key/AWS/Slack/private-key/URL-credential patterns — clean).\n\nSince the AC5 revisit sweep (stale-note sweep) \"runs next on this corpus as a separate leg\", consider folding a privacy redaction pass into it: genericize account emails, machine paths, and host addresses in restored notes. Not merge-blocking — the data was already in this repository's history."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:045d1a92",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: operator PII / credential pointers become HEAD-visible in the working tree**\n\nThe restored corpus now surfaces operator-personal context at HEAD visibility (already present in git history — the recovery source — so nothing *new* is disclosed, but a checkout is far more prominent than git archaeology):\n\n- `.fah/memory/notes/n_0550_b83b_f58a9117.md:4` — names the pub.dev login account (`istin2007@gmail.com`) and its package-ownership role.\n- `.fah/memory/notes/n_0926_2b02_2f1dad81.md:4` — points at a local file containing an actual API key on a named personal machine (`/Users/Uladzimir_Klyshevich/Documents/test_key.rtf`); the key itself is not in the repo, but the pointer is.\n- `.fah/memory/notes/n_0971_a3f2_8b29f16e.md:4` — internal SSH host `agents@192.168.1.11`.\n\nNo literal credentials were found anywhere in the 21942 added lines (scanned for PAT/key/AWS/Slack/private-key/URL-credential patterns — clean).\n\nSince the AC5 revisit sweep (stale-note sweep) \"runs next on this corpus as a separate leg\", consider folding a privacy redaction pass into it: genericize account emails, machine paths, and host addresses in restored notes. Not merge-blocking — the data was already in this repository's history."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:90e5d1b2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: Data-only restore verified clean (955 notes + 6 tombstones = 961 files, zero code changes, ids/fingerprints/ignores/secrets all consistent). One important issue: the recovery's provenance accounting does not reconcile with the pushed repository — 26 of the 955 notes cannot be traced to any origin ref.\n\n**Key Issues**:\n- ⚠️ Evidence claims — \"314 commits scanned, 962 paths seen, restored 955\" is not reproducible from origin: all origin branches hold 298 memory-touching commits (117 on main), 941 unique `memory/` paths = 935 unique note ids → 929 restored + exactly the 6 tombstoned. The other 26 restored ids (`n_0972_4a03` … `n_1010_a55a`, dated 2026-09-16→10-24, pre-gh-2185) exist in no pushed ref, nor in the final `memory/MEMORY.md`/`DELETIONS.md` aggregates, and `.fah/memory/` was never committed pre-PR — their only source is operator-local store/WIP history. Please reconcile the counts in the PR description (e.g. \"929 from pushed history + 26 from the local store\") or record the split durably, and name the 1 unreadable path — \"zero silent losses\" must stay auditable from origin alone.\n\n**Digest**:\n- `n_0303_88eb85fe.md:4`, `n_0250_f68f550a.md:4`, `n_0304_5b4c79e5.md:4`, `n_0971_a3f2_8b29f16e.md:4` — title frontmatter quote quirks (multi-line scalar / unterminated ×2 / escaped); tolerated by the store's own reader per the idempotency claim, but strict YAML parsers reject — normalize in the AC5 leg.\n\n**Verified clean**: counts 955+6 ✓ · 955 unique ids, filenames↔frontmatter 955/955 ✓ · tombstone fp8↔fingerprint 6/6 ✓ · no tombstone/live collisions ✓ · no literal secrets ✓ · no CRLF/conflict markers/control chars ✓ · gitignore interplay ✓ · history had no `question`/`answer` records ✓.\n\n**Next Steps**:\n1. Reconcile recovery counts with pushed history (929 + 26 split); name the 1 unreadable path.\n2. Fold a privacy/PII redaction pass into the AC5 revisit leg (see inline thread)."
+    }
+  ]
+}
