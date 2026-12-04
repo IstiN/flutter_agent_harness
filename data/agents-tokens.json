@@ -12,19 +12,6 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "pr-2349": [
-    {
-      "leg": "review",
-      "at": "2026-11-20T13:00:56Z",
-      "prompt": 88206,
-      "completion": 24594,
-      "total": 112800,
-      "cacheRead": 1796608,
-      "requests": 35,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-2348": [
     {
       "leg": "review",
@@ -5377,6 +5364,17 @@
       "total": 858262,
       "cacheRead": 12589504,
       "requests": 133,
+      "source": "",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-04T13:01:05Z",
+      "prompt": 258473,
+      "completion": 31369,
+      "total": 289842,
+      "cacheRead": 3024576,
+      "requests": 63,
       "source": "",
       "model": "glm-5.3-flash"
     }
