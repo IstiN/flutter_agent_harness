@@ -44,6 +44,7 @@ import 'package:fa/services/platform_http_client.dart';
 import 'package:fa/services/quota_store.dart';
 import 'package:fa/services/settings_env.dart';
 import 'package:fa/services/skills_access_store.dart';
+import 'package:fa/services/ext/extension_boot.dart';
 import 'package:fa/services/theme_controller.dart';
 import 'package:fa/services/theme_pack_store.dart';
 import 'package:fa/services/theme_packs.dart';
@@ -222,6 +223,11 @@ final class FaAppBoot {
     BootSteps.mark('telemetry');
     await routes(stores, analytics);
     BootSteps.mark('routes-mounted');
+    // gh-2608: product web extensions load AFTER routes mount, off the
+    // boot critical path — the boot sequence and timing of products
+    // without staged extensions are unchanged (no blocking, no writes;
+    // failures are typed and non-fatal inside the loader).
+    unawaited(bootProductExtensions(env: env, productConfig: productConfig));
   }
 }
 
@@ -368,8 +374,8 @@ Future<BootStores> loadBootStores(
   // Stock installs the same builder — FaBrandTile renders the stock logo
   // unchanged when the scope is stock, so there is exactly one code path.
   FaUiHost.agentName = productConfig.agentName;
-  FaUiHost.brandAvatarBuilder =
-      ({required size, dark}) => FaBrandTile(size: size, dark: dark);
+  FaUiHost.brandAvatarBuilder = ({required size, dark}) =>
+      FaBrandTile(size: size, dark: dark);
   // Network mode (issue #955): the device wallet (keychain-first, file
   // fallback), the persisted mode picker state, and the session manager.
   BootSteps.begin('storage:networkWallet');

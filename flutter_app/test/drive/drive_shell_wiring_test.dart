@@ -7,20 +7,30 @@
 /// injection pattern as `uploadPicker`); this test passes an
 /// [EnvLocalDriveStore] over a [MemoryExecutionEnv] and asserts the
 /// mounted controller exposes exactly that store. (The restart proof for
-/// the queued bytes themselves lives at the engine level —
+/// the queued bytes themselves live at the engine level —
 /// test/drive/env_local_drive_store_test.dart.)
+///
+/// gh-2608 E3: opening Drive while the boot extension load is still in
+/// flight resolves the first creation null; when the load completes the
+/// shell must re-resolve the slot — without any further interaction.
 library;
+
+import 'dart:convert';
 
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/drive/drive_panel_controller.dart';
+import 'package:fa/services/ext/extension_boot.dart';
+import 'package:fa/services/ext/web_ext_store.dart';
+import 'package:fa/ui/widgets/drive_panel.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
 import 'package:fa_ui/fa_ui.dart'
     show buildFaTheme, debugFaGlassAlwaysFake, FaVisualDirection;
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 AgentService _service(ExecutionEnv env) => AgentService(
@@ -61,7 +71,16 @@ AgentService _service(ExecutionEnv env) => AgentService(
   ),
 );
 
-Future<DrivePanelController> pumpDriveShell(WidgetTester tester) async {
+/// Pumps the wide shell for a drive-enabled product whose provider comes
+/// from [extensionId] (default: the built-in reference `example-drive`,
+/// registered into the app bridge at build time). Selects the Drive rail
+/// row and returns (shell state, boot env, product config) so a test can
+/// drive the boot extension runtime against the same scope.
+Future<(WideLayoutShellState, MemoryExecutionEnv, FaProductConfig)>
+pumpDriveShell(
+  WidgetTester tester, {
+  String extensionId = 'example-drive',
+}) async {
   debugFaGlassAlwaysFake = true;
   addTearDown(() => debugFaGlassAlwaysFake = false);
   tester.view.devicePixelRatio = 1;
@@ -80,16 +99,17 @@ Future<DrivePanelController> pumpDriveShell(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 100));
   });
 
-  // `example-drive` is the app bridge's built-in reference provider
-  // (drive_provider_factory.dart), so the product profile below resolves
-  // a live provider through the SAME seam the app boots with.
+  // The product resolves its drive provider through the SAME seam the
+  // app boots with (`appDriveBridge`): [extensionId] names the bridge
+  // registration it needs — `example-drive` ships registered; any other
+  // id is absent until an extension registers (the E3 race window).
   final product = FaProductConfig(
     productId: 'drive-host',
     displayName: 'Drive Host',
     featureFlags: const {'drive'},
-    driveConfig: FaDriveConfig.fromJson(const {
+    driveConfig: FaDriveConfig.fromJson(<String, String>{
       'provider': 'jsr',
-      'extensionId': 'example-drive',
+      'extensionId': extensionId,
     }),
   );
 
@@ -123,19 +143,104 @@ Future<DrivePanelController> pumpDriveShell(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 400));
   await tester.pump();
 
-  // The panel keeps its controller private; read it through the shell's
-  // shared slot (the exact instance the panel was built with).
-  final shell = tester.state<WideLayoutShellState>(
-    find.byType(WideLayoutShell),
+  return (
+    tester.state<WideLayoutShellState>(find.byType(WideLayoutShell)),
+    env,
+    product,
   );
-  return shell.driveController!;
 }
+
+/// The staged `ain-drive` extension the E3 test loads through the boot
+/// runtime (manifest + derived product trust, the IT-boot-1 shape).
+Map<String, String> stagedDriveExt() => {
+  'ext/ext_manifest.json': jsonEncode({
+    'schemaVersion': 1,
+    'extensions': [
+      {'name': 'ain-drive', 'version': '1.0.0'},
+    ],
+  }),
+  'ext/ain-drive/manifest.json': jsonEncode({
+    'name': 'ain-drive',
+    'version': '1.0.0',
+    'capabilities': {'drive': true, 'network': true},
+  }),
+  'ext/ain-drive/main.js': '// drive extension (mirrored)\n',
+  'ext/ain-drive/trust.json': jsonEncode({
+    'source': 'product',
+    'sourceRef': 'host-product',
+    'contentSha256': 'deadbeef',
+    'capabilities': <String, dynamic>{
+      'network': true,
+      'allowedCommands': <String>[],
+      'keys': false,
+      'fs': false,
+      'tools': false,
+      'menus': false,
+      'drive': true,
+      'hooks': <String>[],
+    },
+    'grantedAt': '2026-12-03T00:00:00.000Z',
+  }),
+};
 
 void main() {
   testWidgets('the drive controller mounts the injected persistent store', (
     tester,
   ) async {
-    final controller = await pumpDriveShell(tester);
-    expect(controller.store, isA<EnvLocalDriveStore>());
+    final (shell, _, _) = await pumpDriveShell(tester);
+    expect(shell.driveController!.store, isA<EnvLocalDriveStore>());
   });
+
+  testWidgets(
+    'E3: the drive slot re-resolves when the boot extension load completes '
+    '(no further interaction)',
+    (tester) async {
+      // The product needs a drive provider that is NOT registered yet —
+      // `ain-drive` is absent until the staged extension loads.
+      addTearDown(kProductExtensions.unload);
+      final (shell, env, product) = await pumpDriveShell(
+        tester,
+        extensionId: 'ain-drive',
+      );
+      // The user opened Drive while the async staged-index fetch + engine
+      // start were still in flight: the first creation resolved null and
+      // the slot renders hidden (BR1/BR2) — the E3 race window.
+      expect(shell.driveController, isNull);
+      expect(find.byType(DrivePanel), findsNothing);
+
+      // The boot load completes now: the staged extension registers its
+      // drive through the app bridge and the runtime reports the load.
+      final runtime = FakeJsrRuntime('fake');
+      runtime.onGlobal(
+        '__extCommit',
+        (_) async => <String, Object?>{
+          'drives': [
+            {
+              'id': 'ain-drive',
+              'capabilities': {'changes': true},
+              'methods': {'list': 11, 'quota': 12, 'changes': 14},
+            },
+          ],
+        },
+      );
+      runtime.onGlobal('__extInvoke', (args) async => {'items': <Object?>[]});
+      final report = await kProductExtensions.load(
+        env: env,
+        productConfig: product,
+        web: true,
+        store: WebExtStore(readAsset: (path) async => stagedDriveExt()[path]),
+        runtimeFactory: (_) => runtime,
+      );
+      expect(report?.loaded, ['ain-drive']);
+
+      // NO user interaction — the load completion itself must rebuild the
+      // shell and mount the panel (ticket E3: never a race where the slot
+      // hides permanently).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump();
+      expect(shell.driveController, isNotNull);
+      expect(find.byType(DrivePanel), findsOneWidget);
+    },
+  );
 }

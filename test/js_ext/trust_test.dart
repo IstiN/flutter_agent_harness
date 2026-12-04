@@ -207,6 +207,157 @@ void main() {
     });
   });
 
+  group('extCapabilitiesWithin (gh-2608 product trust verification)', () {
+    const manifestCaps = {
+      'network': true,
+      'allowedCommands': <String>[],
+      'keys': false,
+      'fs': false,
+      'tools': true,
+      'menus': false,
+      'drive': true,
+      'hooks': <String>[],
+    };
+
+    test('byte-equal snapshots pass (builder-derived, gh-2608 AC5)', () {
+      expect(extCapabilitiesWithin(manifestCaps, manifestCaps), isTrue);
+    });
+
+    test('key order is irrelevant', () {
+      expect(
+        extCapabilitiesWithin(
+          Map.fromEntries(manifestCaps.entries.toList().reversed),
+          manifestCaps,
+        ),
+        isTrue,
+      );
+    });
+
+    test('a narrower grant passes (absent key == manifest default)', () {
+      // A legacy-shaped granted snapshot without the drive key is within a
+      // manifest that declares drive — the parser default (false) is the
+      // trust.dart semantics, and false ⊆ true holds.
+      expect(
+        extCapabilitiesWithin(const {
+          'network': true,
+          'allowedCommands': <String>[],
+          'keys': false,
+          'fs': false,
+          'tools': true,
+          'menus': false,
+          'hooks': <String>[],
+        }, manifestCaps),
+        isTrue,
+      );
+    });
+
+    test('a granted key exceeding the manifest fails (gh-2608 AC5)', () {
+      expect(
+        extCapabilitiesWithin({...manifestCaps, 'keys': true}, manifestCaps),
+        isFalse,
+      );
+      // A narrowed MANIFEST (hand-edited downward) with the original grant:
+      // grant drive:true vs manifest drive:false — elevation, fails.
+      expect(
+        extCapabilitiesWithin(
+          {...manifestCaps, 'drive': true},
+          {...manifestCaps, 'drive': false},
+        ),
+        isFalse,
+      );
+    });
+
+    test('an unknown granted key fails (never an implicit grant)', () {
+      expect(
+        extCapabilitiesWithin({...manifestCaps, 'shells': true}, manifestCaps),
+        isFalse,
+      );
+    });
+
+    test('nested and list values compare deeply', () {
+      expect(
+        extCapabilitiesWithin(
+          const {
+            'network': false,
+            'allowedCommands': ['git', 'ls'],
+            'keys': false,
+            'fs': false,
+            'tools': false,
+            'menus': false,
+            'drive': false,
+            'hooks': ['onSessionEnd'],
+          },
+          const {
+            'network': false,
+            'allowedCommands': ['git', 'ls', 'cat'],
+            'keys': false,
+            'fs': false,
+            'tools': false,
+            'menus': false,
+            'drive': false,
+            'hooks': ['onSessionEnd'],
+          },
+        ),
+        isTrue,
+      );
+      expect(
+        extCapabilitiesWithin(
+          const {
+            'network': false,
+            'allowedCommands': ['git', 'ls', 'rm'],
+            'keys': false,
+            'fs': false,
+            'tools': false,
+            'menus': false,
+            'drive': false,
+            'hooks': <String>[],
+          },
+          const {
+            'network': false,
+            'allowedCommands': ['git', 'ls'],
+            'keys': false,
+            'fs': false,
+            'tools': false,
+            'menus': false,
+            'drive': false,
+            'hooks': <String>[],
+          },
+        ),
+        isFalse,
+      );
+    });
+
+    test('an empty grant is within any manifest', () {
+      expect(extCapabilitiesWithin(const {}, const {'tools': true}), isTrue);
+      // ... but an empty MANIFEST accepts only empty/false grants.
+      expect(extCapabilitiesWithin(const {'tools': true}, const {}), isFalse);
+    });
+
+    test('an absent drive key in BOTH maps is within (legacy)', () {
+      expect(
+        extCapabilitiesWithin(
+          const {'tools': true},
+          const {'tools': true, 'menus': false},
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('ExtTrustSource.product (gh-2608)', () {
+    test('exists and round-trips through TrustRecord JSON', () {
+      final record = _record(source: ExtTrustSource.product);
+      final decoded = TrustRecord.fromJson(record.toJson());
+      expect(decoded.source, ExtTrustSource.product);
+    });
+
+    test('fromJson accepts the product source name', () {
+      final json = _record(source: ExtTrustSource.product).toJson();
+      expect(json['source'], 'product');
+      expect(TrustRecord.fromJson(json).source, ExtTrustSource.product);
+    });
+  });
+
   group('ExtTrustRequest.humanSummary', () {
     test('one line per capability', () {
       final request = ExtTrustRequest(

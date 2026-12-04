@@ -230,7 +230,7 @@ void main() {
       runtimeFactory: engines.factory,
     );
 
-    expect(service.store.userDir, '/user');
+    expect(service.fsStore!.userDir, '/user');
     final report = await service.load(platform: ExtPlatformTag.ios);
     expect(report.loaded, ['dup', 'user-only']);
     // The winning 'dup' came from the project scope.

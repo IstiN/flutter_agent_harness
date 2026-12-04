@@ -470,6 +470,15 @@ Future<ExtInstallPlan> _replan(
   ExtTrustSource.bundled => Future<ExtInstallPlan>.value(
     planBundledInstall(ext.name),
   ),
+  // gh-2608: a product-trusted extension is authored by the product build
+  // (the staged trust.json is the manifest capability snapshot) — there is
+  // nothing to re-install or re-grant from the CLI; a staged dir goes
+  // through `--local` + the normal prompt instead.
+  ExtTrustSource.product => throw ArgumentError(
+    'extension "${ext.name}" is trusted by the product build '
+    '(ExtTrustSource.product); the CLI manages user-installed extensions '
+    'only',
+  ),
 };
 
 Future<ExtInstallPlan> _boundedNetwork(

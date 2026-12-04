@@ -65,8 +65,24 @@ final class ExtStoreListResult {
   ExtStoreListResult({required this.extensions, this.problems = const {}});
 }
 
+/// Read-only reader over installed extensions: everything
+/// [JsExtensionHost] consumes at load time.
+///
+/// The filesystem [ExtensionStore] implements it for CLI/desktop; product
+/// web builds provide the asset-backed read-only twin (gh-2608) — trust on
+/// web comes only from the product build, so the web implementation has no
+/// write path at all (compile-time: no method).
+abstract class ExtStore {
+  /// Lists installed extensions (see [ExtensionStore.list] for the
+  /// contract: extensions plus the reasons invalid entries were skipped).
+  Future<ExtStoreListResult> list({ExtPlatformTag? forPlatform});
+
+  /// Finds an installed extension by name; `null` when absent or invalid.
+  Future<StoredExtension?> find(String name);
+}
+
 /// Reads and writes installed extensions through [ExecutionEnv].
-final class ExtensionStore {
+final class ExtensionStore implements ExtStore {
   /// Manifest file name inside an extension directory.
   static const String kManifestFile = 'manifest.json';
 
@@ -99,6 +115,7 @@ final class ExtensionStore {
   /// skipped and reported in the returned [ExtStoreListResult.problems] map.
   /// With [forPlatform], only extensions whose manifest supports that
   /// platform are returned.
+  @override
   Future<ExtStoreListResult> list({ExtPlatformTag? forPlatform}) async {
     final extensions = <StoredExtension>[];
     final problems = <String, String>{};
@@ -124,6 +141,7 @@ final class ExtensionStore {
 
   /// Finds an installed extension by name; project scope wins. `null` when
   /// not installed (or its manifest is invalid).
+  @override
   Future<StoredExtension?> find(String name) async {
     final problems = <String, String>{};
     for (final scope in ExtStoreScope.values) {

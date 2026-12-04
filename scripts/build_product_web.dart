@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/js_ext/ext_manifest.dart';
+import 'package:flutter_agent_harness/src/js_ext/trust.dart';
 
 /// Builds stock Fa, or a branded static web shell from a host-owned profile.
 ///
@@ -18,6 +21,19 @@ Future<void> main(List<String> args) async {
     return args[index + 1];
   }
 
+  // Every value of a repeatable flag, in argument order (--ext, gh-2608).
+  List<String> values(String name) {
+    final result = <String>[];
+    for (var i = 0; i < args.length; i++) {
+      if (args[i] != name) continue;
+      if (i + 1 >= args.length) {
+        throw FormatException('$name requires a value');
+      }
+      result.add(args[++i]);
+    }
+    return result;
+  }
+
   final validateOnly = args.contains('--validate-only');
   await buildProductWeb(
     profilePath: value('--profile'),
@@ -25,6 +41,7 @@ Future<void> main(List<String> args) async {
     outputPath: value('--output') ?? 'flutter_app/build/web',
     baseHref: value('--base-href'),
     validateOnly: validateOnly,
+    extDirs: values('--ext'),
   );
 }
 
@@ -39,9 +56,16 @@ Future<void> buildProductWeb({
   bool validateOnly = false,
   FlutterWebBuild? builder,
   FinalRename? finalRename,
+  List<String> extDirs = const [],
 }) async {
   final build = builder ?? _flutterBuild;
   if (profilePath == null) {
+    if (extDirs.isNotEmpty) {
+      throw const FormatException(
+        '--ext requires --profile: extensions are product-sourced trust '
+        '(gh-2608); stock Fa ships none',
+      );
+    }
     if (assetsPath != null) {
       throw const FormatException('--assets requires --profile');
     }
@@ -55,6 +79,10 @@ Future<void> buildProductWeb({
     throw const FormatException('--assets is required for a branded build');
   }
   final config = await loadExternalProductConfig(profilePath);
+  // gh-2608: every --ext manifest is validated with the SDK parser BEFORE
+  // any output is written (and before Flutter runs) — invalid input fails
+  // the build, never silently drops (same discipline as the drive block).
+  final extensions = await validateProductExtensions(extDirs);
   final assets = await validateProductAssets(config, assetsPath);
   if (baseHref != null &&
       !RegExp(r'^/(?:[A-Za-z0-9._~-]+/)*$').hasMatch(baseHref)) {
@@ -79,6 +107,11 @@ Future<void> buildProductWeb({
       stagingPath: staging.path,
       config: config,
       assets: assets,
+    );
+    stageProductExtensions(
+      stagingPath: staging.path,
+      extensions: extensions,
+      sourceRef: config.productId,
     );
     if (baseHref != null) {
       _stageBaseHref(staging.path, baseHref);
@@ -202,6 +235,187 @@ final class ValidatedProductAssets {
     final file = files[slot];
     if (file == null) throw FormatException('missing brand asset: $slot');
     return file;
+  }
+}
+
+/// One validated `--ext` product extension (gh-2608): its parser-approved
+/// manifest and every source file (relative path → file) the build stages
+/// byte-for-byte.
+final class ValidatedProductExtension {
+  const ValidatedProductExtension(this.manifest, this.files);
+
+  final ExtensionManifest manifest;
+  final Map<String, File> files;
+
+  /// Manifest-declared extension name (the staged directory name).
+  String get name => manifest.name;
+}
+
+/// Validates every `--ext` directory BEFORE anything is written (gh-2608
+/// AC2, E1, E6, E8): the dir must exist and carry a `manifest.json` that
+/// the SDK parser accepts (its message fails the build verbatim), two dirs
+/// may not stage the same extension name, a source dir may not carry its
+/// own `trust.json` (the build derives it), and no staged byte may be
+/// token-shaped (AC7 — a staged file never carries a secret).
+Future<List<ValidatedProductExtension>> validateProductExtensions(
+  List<String> dirs,
+) async {
+  if (dirs.isEmpty) return const [];
+  final byName = <String, ValidatedProductExtension>{};
+  for (final dirPath in dirs) {
+    final dir = Directory(dirPath).absolute;
+    if (!dir.existsSync()) {
+      throw FormatException('extension directory not found: $dirPath');
+    }
+    final manifestFile = File('${dir.path}/manifest.json');
+    if (!manifestFile.existsSync()) {
+      throw FormatException('missing manifest.json in extension dir: $dirPath');
+    }
+    Object? decoded;
+    try {
+      decoded = jsonDecode(await manifestFile.readAsString());
+    } on FormatException catch (error) {
+      throw FormatException(
+        'invalid manifest.json in extension dir $dirPath: '
+        '${error.message}',
+      );
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw FormatException(
+        'invalid manifest.json in extension dir $dirPath: '
+        'manifest must be a JSON object',
+      );
+    }
+    ExtensionManifest manifest;
+    try {
+      manifest = ExtensionManifest.fromJson(decoded);
+    } on ExtManifestException catch (error) {
+      throw FormatException(
+        'invalid manifest.json in extension dir $dirPath: '
+        '${error.problems.join('; ')}',
+      );
+    }
+    if (byName.containsKey(manifest.name)) {
+      throw FormatException(
+        'duplicate extension name "${manifest.name}": '
+        '${byName[manifest.name]!.files.keys.first} and $dirPath both '
+        'declare it',
+      );
+    }
+    final files = <String, File>{};
+    _collectExtensionFiles(dir, dir, files);
+    if (files.containsKey('trust.json')) {
+      throw FormatException(
+        'extension dir $dirPath must not contain its own trust.json — '
+        'the build derives it from the manifest capabilities (gh-2608)',
+      );
+    }
+    for (final entry in files.entries) {
+      final shaped = _tokenShaped(
+        utf8.decode(await entry.value.readAsBytes(), allowMalformed: true),
+      );
+      if (shaped != null) {
+        throw FormatException(
+          'token-shaped string in extension "${manifest.name}" '
+          '(${entry.key} in $dirPath): $shaped — a staged file never '
+          'carries a secret (gh-2608 AC7); remove it or ship the value '
+          'through a connection instead',
+        );
+      }
+    }
+    byName[manifest.name] = ValidatedProductExtension(manifest, files);
+  }
+  final extensions = byName.values.toList()
+    ..sort((a, b) => a.name.compareTo(b.name));
+  return extensions;
+}
+
+/// Stages the validated extensions into the web output (gh-2608 AC1):
+/// `ext/<name>/` byte-copies (extra files included, never pruned), one
+/// derived `trust.json` per extension — the manifest capability snapshot
+/// with `ExtTrustSource.product` (the host that builds the product is the
+/// trust boundary) — and the `ext/ext_manifest.json` index. Exported for
+/// deterministic script tests.
+void stageProductExtensions({
+  required String stagingPath,
+  required List<ValidatedProductExtension> extensions,
+  String? sourceRef,
+  DateTime? grantedAt,
+}) {
+  if (extensions.isEmpty) return;
+  final root = Directory('$stagingPath/ext')..createSync(recursive: true);
+  final index = <Map<String, Object?>>[];
+  for (final extension in extensions) {
+    final name = extension.name;
+    final dir = Directory('${root.path}/$name')..createSync(recursive: true);
+    final contents = <String, List<int>>{};
+    for (final rel in extension.files.keys.toList()..sort()) {
+      final target = File('${dir.path}/$rel');
+      target.parent.createSync(recursive: true);
+      extension.files[rel]!.copySync(target.path);
+      contents[rel] = target.readAsBytesSync();
+    }
+    final trust = TrustRecord(
+      source: ExtTrustSource.product,
+      sourceRef: sourceRef ?? 'product',
+      contentSha256: stagedExtContentHashBytes(contents),
+      capabilities: extension.manifest.capabilities.toJson(),
+      grantedAt: grantedAt ?? DateTime.now().toUtc(),
+    );
+    File('${dir.path}/trust.json').writeAsStringSync(
+      '${const JsonEncoder.withIndent('  ').convert(trust.toJson())}\n',
+    );
+    index.add({'name': name, 'version': extension.manifest.version});
+  }
+  File('${root.path}/ext_manifest.json').writeAsStringSync(
+    '${const JsonEncoder.withIndent('  ').convert({'schemaVersion': 1, 'extensions': index})}\n',
+  );
+}
+
+/// The pinned content hash over staged extension files: sha256 hex of, for
+/// each rel-path sorted lexicographically, `utf8(path) + 0x00 + <raw
+/// bytes>` concatenated (the [extContentHash] layout with raw bytes so
+/// binary staged assets hash truthfully).
+String stagedExtContentHash(Map<String, String> files) =>
+    stagedExtContentHashBytes({
+      for (final entry in files.entries) entry.key: utf8.encode(entry.value),
+    });
+
+String stagedExtContentHashBytes(Map<String, List<int>> files) {
+  final bytes = <int>[];
+  for (final path in files.keys.toList()..sort()) {
+    bytes.addAll(utf8.encode(path));
+    bytes.add(0x00);
+    bytes.addAll(files[path]!);
+  }
+  return sha256.convert(bytes).toString();
+}
+
+/// Token shapes a staged extension file must never carry (gh-2608 AC7, the
+/// #258 scan discipline): a `bearer ` credential prefix or a JWT-like
+/// `eyJ` base64url segment. Returns the matched shape for the error text.
+String? _tokenShaped(String text) {
+  if (RegExp('bearer\\s', caseSensitive: false).hasMatch(text)) {
+    return 'a "Bearer " credential prefix';
+  }
+  if (RegExp(r'eyJ[A-Za-z0-9_=-]{16,}').hasMatch(text)) {
+    return 'a JWT-like eyJ segment';
+  }
+  return null;
+}
+
+void _collectExtensionFiles(
+  Directory root,
+  Directory dir,
+  Map<String, File> into,
+) {
+  for (final entity in dir.listSync()) {
+    if (entity is Directory) {
+      _collectExtensionFiles(root, entity, into);
+    } else if (entity is File) {
+      final rel = entity.path.substring(root.path.length + 1);
+      into[rel] = entity;
+    }
   }
 }
 

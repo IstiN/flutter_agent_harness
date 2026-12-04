@@ -15,6 +15,12 @@ enum ExtTrustSource {
 
   /// Shipped with the harness (`sourceRef` = `bundled`).
   bundled,
+
+  /// Derived by the product build itself (`sourceRef` = the product id):
+  /// the host that built the web bundle is the trust boundary (gh-2608) —
+  /// the staged `trust.json` is the manifest capability snapshot, never an
+  /// authored grant, and there is no runtime trust prompt on web (v1).
+  product,
 }
 
 /// A user-granted trust decision for one extension content hash.
@@ -117,6 +123,45 @@ final class TrustRecord {
 bool extCapabilitiesEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
   if (identical(a, b)) return true;
   return _deepMapEqual(_withDriveDefault(a), _withDriveDefault(b));
+}
+
+/// Whether [granted] capabilities stay WITHIN [manifest] capabilities
+/// (gh-2608 load-time verification of a product-staged `trust.json`).
+///
+/// Every key present in [granted] must exist in [manifest] and compare
+/// deeply equal — an absent manifest key is never a match (an unknown or
+/// undeclared grant is elevation by definition, never an implicit allow).
+/// The trust.dart legacy rule applies on the MANIFEST side only: an absent
+/// `drive` key reads as the parser default `false`, so a grant of
+/// `drive: false` (or an absent drive key) stays within a manifest that
+/// declares `drive: true` — while a granted `drive: true` against a
+/// drive-less manifest is rejected.
+bool extCapabilitiesWithin(
+  Map<String, dynamic> granted,
+  Map<String, dynamic> manifest,
+) {
+  final normalizedManifest = _withDriveDefault(manifest);
+  final normalizedGranted = _withDriveDefault(granted);
+  for (final key in normalizedGranted.keys) {
+    if (!normalizedManifest.containsKey(key)) return false;
+    if (!_withinValue(normalizedGranted[key], normalizedManifest[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Containment of one capability value: a granted `true` requires a
+/// declared `true`; a granted list requires every entry to be declared
+/// (order-insensitive); anything else compares deeply equal.
+bool _withinValue(Object? granted, Object? manifest) {
+  if (granted is bool) return granted != true || manifest == true;
+  if (granted is List && manifest is List) {
+    return granted.every(
+      (entry) => manifest.any((declared) => _deepValueEqual(entry, declared)),
+    );
+  }
+  return _deepValueEqual(granted, manifest);
 }
 
 Map<String, dynamic> _withDriveDefault(Map<String, dynamic> caps) =>
