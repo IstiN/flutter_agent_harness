@@ -62,8 +62,11 @@ final class AppExtensionService {
     );
   }
 
-  /// Engine bootstrap every app extension evaluates: the flutter_js
-  /// send-message transport + the shared engine-agnostic core.
+  /// Default bootstrap for engines that do not own their transport: the
+  /// flutter_js send-message composition (the IO/mobile default engine).
+  /// Engines declaring `ExtRuntimeBootstrap` override it per runtime —
+  /// gh-2615: the web worker requires the post-message composition
+  /// (`kExtBootstrapWebWorkerJs`), selected inside the host.
   static const String kExtBootstrapJs =
       '$kExtTransportSendMessageJs\n;\n$kExtBootstrapCoreJs';
 

@@ -761,7 +761,7 @@ final class JsExtensionHost {
       runtime = runtimeFactory(ext);
       await runtime
           .start(
-            bootstrapJs: _bootstrapFor(ext),
+            bootstrapJs: _bootstrapFor(ext, runtime),
             mainJs: ext.mainJs,
             bridges: _bridgeHandler(ext),
           )
@@ -778,13 +778,22 @@ final class JsExtensionHost {
     return null;
   }
 
-  /// The bootstrap source for [ext]: the shared composition, prefixed with
-  /// the drive capability snapshot when (and only when) the manifest
-  /// declares `capabilities.drive` — the core reads `g.__extCaps` while it
-  /// builds the `jsr.ext` surface.
-  String _bootstrapFor(StoredExtension ext) => ext.manifest.capabilities.drive
-      ? 'globalThis.__extCaps = { drive: true };\n$bootstrapJs'
-      : bootstrapJs;
+  /// The bootstrap source for [ext] on [runtime]: engines that own their
+  /// transport ([ExtRuntimeBootstrap] — gh-2615: the web worker needs the
+  /// post-message composition, not this host's configured default) supply it
+  /// themselves; every other engine evaluates the host's `bootstrapJs`.
+  /// Either source is prefixed with the drive capability snapshot when (and
+  /// only when) the manifest declares `capabilities.drive` — the core reads
+  /// `g.__extCaps` while it builds the `jsr.ext` surface.
+  String _bootstrapFor(StoredExtension ext, JsrRuntime runtime) {
+    final base = switch (runtime) {
+      ExtRuntimeBootstrap owner => owner.extBootstrapJs,
+      _ => bootstrapJs,
+    };
+    return ext.manifest.capabilities.drive
+        ? 'globalThis.__extCaps = { drive: true };\n$base'
+        : base;
+  }
 
   Future<ExtCommit?> _fetchCommit(
     String name,

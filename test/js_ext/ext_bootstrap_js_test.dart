@@ -196,4 +196,26 @@ void main() {
     expect(lines, lessThan(700), reason: 'JS sources total $lines lines');
     expect(total, greaterThan(0));
   });
+
+  group('kExtBootstrapWebWorkerJs (gh-2615)', () {
+    const composed = kExtBootstrapWebWorkerJs;
+
+    test('is the post-message transport + the shared core', () {
+      expect(composed, '$kExtTransportPostMessageJs\n;\n$kExtBootstrapCoreJs');
+      expect(composed.contains(kExtTransportPostMessageJs.trim()), isTrue);
+      expect(composed.contains(kExtBootstrapCoreJs.trim()), isTrue);
+    });
+
+    test('never carries the flutter_js send-message transport', () {
+      // A browser Worker has no `sendMessage` global: the send-message
+      // composition throws during script evaluation and no product
+      // extension could ever commit on web (the drive pane stayed blank).
+      expect(composed.contains('sendMessage'), isFalse);
+      expect(composed.contains(kExtTransportSendMessageJs.trim()), isFalse);
+    });
+
+    test('keeps the web-worker engine identity', () {
+      expect(composed, contains("g.__extEngineId = 'web-worker';"));
+    });
+  });
 }
