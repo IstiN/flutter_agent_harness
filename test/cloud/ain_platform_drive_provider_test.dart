@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -171,7 +172,10 @@ void main() {
     expect(defaults.revisions, isTrue);
     expect(defaults.hashes, isTrue);
     expect(defaults.maxFileBytes, AinPlatformDriveProvider.defaultMaxFileBytes);
-    expect(AinPlatformDriveProvider.defaultMaxFileBytes, 50 * 1024 * 1024);
+    expect(
+      AinPlatformDriveProvider.defaultMaxFileBytes,
+      4 * 1024 * 1024 * 1024,
+    );
 
     final custom = AinPlatformDriveProvider(
       endpoint: endpoint,
@@ -412,6 +416,113 @@ void main() {
     );
     expect(result.error!.kind, DriveErrorKind.quotaExceeded);
   });
+
+  test('UT-CAPS-1b: the default upload cap is the platform 4 GiB', () {
+    // Ticket #2618 (AIN card): 4 GiB default — the real gate is the
+    // account quota, never a small fixed cap (review thread 2).
+    expect(
+      AinPlatformDriveProvider.defaultMaxFileBytes,
+      4 * 1024 * 1024 * 1024,
+    );
+    expect(
+      FaDriveSyncConfig.defaultMaxFileBytes,
+      AinPlatformDriveProvider.defaultMaxFileBytes,
+    );
+  });
+
+  test(
+    'UT-CURSOR-1: the pagination cursor rides the page, not shared state',
+    () async {
+      // An overlapping hydrate/list used to overwrite the shared
+      // `_nextCursor` between changes()' fetch and its read (review
+      // thread 4) — the feed silently skipped a page. Scripted so both
+      // responses complete before either continuation reads the cursor:
+      // the interleaving order below is exactly the corruption window.
+      final changesPage = Completer<DriveHttpResponse>();
+      final listPage = Completer<DriveHttpResponse>();
+      Future<DriveHttpResponse> transport(DriveHttpRequest request) async {
+        if (request.url.path.endsWith('/drive/changes')) {
+          return changesPage.future;
+        }
+        return listPage.future;
+      }
+
+      final p = AinPlatformDriveProvider(
+        endpoint: endpoint,
+        sessionTokenProvider: () async => sessionTokenValue,
+        transport: transport,
+      );
+      final changesFuture = p.changes(
+        DriveChangesRequest(scope: scope, cursor: 'seed'),
+      );
+      final listFuture = p.list(
+        DriveListRequest(scope: scope, path: DrivePath.parse('/drive')),
+      );
+      // Complete changes FIRST, list SECOND — both before their
+      // continuations re-read the (formerly shared) field.
+      changesPage.complete(
+        jsonOk({
+          'items': [
+            {
+              'id': 'c1',
+              'path': 'sessions/changed.md',
+              'size': 1,
+              'revision': 'r1',
+            },
+          ],
+          'next_cursor': 'cursor-from-changes',
+        }),
+      );
+      listPage.complete(
+        jsonOk({
+          'items': [
+            {
+              'id': 'l1',
+              'path': 'sessions/listed.md',
+              'size': 2,
+              'revision': 'r2',
+            },
+          ],
+          'next_cursor': 'cursor-from-list',
+        }),
+      );
+      final page = await changesFuture;
+      expect(page.isOk, isTrue);
+      expect(
+        page.valueOrNull!.nextCursor,
+        'cursor-from-changes',
+        reason: 'an overlapping list() must not corrupt the changes cursor',
+      );
+      expect((await listFuture).isOk, isTrue);
+    },
+  );
+
+  test(
+    'UT-SECRET-1: hostile error bodies are redacted before they persist',
+    () async {
+      const jwt =
+          'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkby1ub3QtbGVhayJ9.c2VjcmV0LXNpZ25hdHVyZQ';
+      final transport = recording([
+        DriveHttpResponse(
+          500,
+          body: utf8.encode(
+            'upstream said: Bearer $sessionTokenValue jwt=$jwt "Bearer deadbeef-secret"',
+          ),
+        ),
+      ]);
+      final result = await provider(
+        transport,
+      ).list(DriveListRequest(scope: scope, path: DrivePath.parse('/drive')));
+      expect(result.isOk, isFalse);
+      final message = result.error!.message;
+      expect(message, isNot(contains(sessionTokenValue)));
+      expect(message, isNot(contains('eyJ')));
+      expect(message, isNot(contains('deadbeef-secret')));
+      expect(message.length, lessThan(240));
+      // Same redaction bar for the typed failure path the engine persists:
+      // `providerDetails` comes straight from this message.
+    },
+  );
 }
 
 /// Scripted transport capturing every request (test fake, no network).

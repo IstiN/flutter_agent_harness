@@ -86,11 +86,16 @@ final class DriveSyncController extends ChangeNotifier {
   void signIn(CloudIdentity next) {
     updateIdentity(next);
     _signedOutIdentity = null;
-    unawaited(_guarded(() async {
-      // Re-fence the writes captured while signed out, then push them.
-      await engine.refencePending(scope, next);
-      return engine.flush(scope, next);
-    }));
+    // Scheduled (not user-inspected): an unknown store error is recorded
+    // and surfaced through [lastError], never rethrown into an unobserved
+    // future (gh-2618 review: fire-and-forget arms swallow-and-record).
+    unawaited(
+      _guarded(() async {
+        // Re-fence the writes captured while signed out, then push them.
+        await engine.refencePending(scope, next);
+        return engine.flush(scope, next);
+      }, rethrowUnknown: false),
+    );
   }
 
   /// Pull trigger: Files tab opened / app start.
@@ -99,12 +104,20 @@ final class DriveSyncController extends ChangeNotifier {
       _stopPullTimer();
       return;
     }
-    await pull();
+    // Arm the cadence FIRST (gh-2618 digest): a slow or transiently
+    // failing initial pull must not kill the periodic rhythm — every
+    // scheduled pull is quiet (errors land in [lastError], listeners
+    // refresh), so a thrown StateError can never become an unhandled
+    // zone error from a Timer callback.
     _stopPullTimer();
     _pullTimer = Timer.periodic(pullInterval, (_) {
-      unawaited(pull());
+      unawaited(_pullQuiet());
     });
+    await _pullQuiet();
   }
+
+  Future<void> _pullQuiet() =>
+      _guarded(() => engine.pull(scope, _identity!), rethrowUnknown: false);
 
   /// Pull trigger: window focus.
   Future<void> notifyFocus() => pull();
@@ -116,7 +129,11 @@ final class DriveSyncController extends ChangeNotifier {
     _flushTimer?.cancel();
     _flushTimer = Timer(flushDebounce, () {
       _flushTimer = null;
-      unawaited(_guarded(() => engine.flush(scope, _identity!)));
+      // Timer arm: swallow-and-record — the store failing here (web
+      // IndexedDB quota) must not reject an unobserved future.
+      unawaited(
+        _guarded(() => engine.flush(scope, _identity!), rethrowUnknown: false),
+      );
     });
   }
 
@@ -227,7 +244,16 @@ final class DriveSyncController extends ChangeNotifier {
   /// Network op wrapper honouring the signed-out contract (AC8): signed out
   /// every network op is a silent no-op — zero transport calls, the queue
   /// stays exactly as it was.
-  Future<void> _guarded(Future<DriveWorkspaceSnapshot> Function() action) async {
+  ///
+  /// [rethrowUnknown] — user-initiated arms ([flush], [pull],
+  /// [synchronize], resolves) keep the rethrow so the caller can inspect
+  /// the failure; scheduled arms (timers, sign-in) pass `false` and the
+  /// unknown error is recorded ([lastError]) + notified instead, never an
+  /// unhandled async exception in the zone (gh-2618 review).
+  Future<void> _guarded(
+    Future<DriveWorkspaceSnapshot> Function() action, {
+    bool rethrowUnknown = true,
+  }) async {
     if (signedOut) return;
     try {
       _snapshot = await action();
@@ -240,7 +266,7 @@ final class DriveSyncController extends ChangeNotifier {
     } on Object catch (error) {
       await refresh();
       lastError = error;
-      rethrow;
+      if (rethrowUnknown) rethrow;
     } finally {
       notifyListeners();
     }

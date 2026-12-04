@@ -1,6 +1,7 @@
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
+import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -54,6 +55,23 @@ const double kFileBrowserPanelWidth = 300;
 /// resolve against the sandbox root on every backend, whereas returned
 /// absolute paths are not portable across envs (e.g. the mobile sandbox maps
 /// `/`-rooted paths onto a host directory).
+/// gh-2618 review (CRAP descent): one entry per [DriveSyncStatus] — the
+/// label builders were a 10-arm switch (CC 11, CRAP 12.56 > 12.0); as
+/// data they cost CC 1.
+final _driveStatusLabel = <DriveSyncStatus, String Function(AppLocalizations)>{
+  DriveSyncStatus.localOnly: (l10n) => l10n.driveStatusLocalOnly,
+  DriveSyncStatus.syncing: (l10n) => l10n.driveStatusSyncing,
+  DriveSyncStatus.synced: (l10n) => l10n.driveStatusSynced,
+  DriveSyncStatus.cloudOnly: (l10n) => l10n.driveStatusCloudOnly,
+  DriveSyncStatus.tooLargeForDrive: (l10n) => l10n.driveStatusTooLarge,
+  DriveSyncStatus.conflict: (l10n) => l10n.driveStatusConflict,
+  DriveSyncStatus.planInactive: (l10n) => l10n.driveStatusPlanInactive,
+  DriveSyncStatus.quotaExceeded: (l10n) => l10n.driveStatusQuotaExceeded,
+  DriveSyncStatus.providerReauthRequired: (l10n) =>
+      l10n.driveStatusReauthRequired,
+  DriveSyncStatus.permanentError: (l10n) => l10n.driveStatusPermanentError,
+};
+
 class FileBrowser extends StatefulWidget {
   const FileBrowser({
     super.key,
@@ -115,6 +133,14 @@ class FileBrowser extends StatefulWidget {
 
   /// Optional product cloud state; null preserves stock local-only Files.
   final DriveSyncController? driveSyncController;
+
+  /// gh-2618 review (CRAP descent, `_connectionDisplayName` pattern): the
+  /// 10-arm switch collapsed into a status → label data table — the
+  /// method's cyclomatic complexity drops 11 → 1, under the 12.0 ratchet.
+  static String driveStatusLabel(
+    DriveSyncStatus status,
+    AppLocalizations l10n,
+  ) => _driveStatusLabel[status]!(l10n);
 
   /// Total-byte cap for one upload batch; oversized batches are refused
   /// with a message before anything is written.
@@ -1083,19 +1109,11 @@ class _FileBrowserState extends State<FileBrowser> {
     }
   }
 
-  String _driveStatusText(DriveSyncStatus status) => switch (status) {
-    DriveSyncStatus.localOnly => context.l10n.driveStatusLocalOnly,
-    DriveSyncStatus.syncing => context.l10n.driveStatusSyncing,
-    DriveSyncStatus.synced => context.l10n.driveStatusSynced,
-    DriveSyncStatus.cloudOnly => context.l10n.driveStatusCloudOnly,
-    DriveSyncStatus.tooLargeForDrive => context.l10n.driveStatusTooLarge,
-    DriveSyncStatus.conflict => context.l10n.driveStatusConflict,
-    DriveSyncStatus.planInactive => context.l10n.driveStatusPlanInactive,
-    DriveSyncStatus.quotaExceeded => context.l10n.driveStatusQuotaExceeded,
-    DriveSyncStatus.providerReauthRequired =>
-      context.l10n.driveStatusReauthRequired,
-    DriveSyncStatus.permanentError => context.l10n.driveStatusPermanentError,
-  };
+  /// gh-2618 review (CRAP descent, `_connectionDisplayName` pattern): the
+  /// 10-arm switch collapsed into a status → label data table — the
+  /// method's cyclomatic complexity drops 11 → 1, under the 12.0 ratchet.
+  String _driveStatusText(DriveSyncStatus status) =>
+      FileBrowser.driveStatusLabel(status, context.l10n);
 
   /// Recent chat folders as quick-jump chips (owner call). Falls back to
   /// the legacy mounted-identity chip when the host supplies no recents.

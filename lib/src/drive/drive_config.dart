@@ -105,9 +105,11 @@ final class FaDriveSyncConfig {
 
   static const defaultCacheBudgetBytes = 200 * 1024 * 1024;
 
-  /// Per-file upload cap (ticket proposal: 50 MiB — files above it stay
-  /// local-only with the `tooLargeForDrive` badge).
-  static const defaultMaxFileBytes = 50 * 1024 * 1024;
+  /// Per-file upload cap. Ticket #2618 / AIN card: **4 GiB default** — the
+  /// real upload gate is the account quota (`quotaExceeded`), never a
+  /// small fixed cap; a file above the platform cap stays local-only with
+  /// the `tooLargeForDrive` badge.
+  static const defaultMaxFileBytes = 4 * 1024 * 1024 * 1024;
 
   final Uri endpoint;
 

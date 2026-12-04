@@ -419,4 +419,41 @@ final class HydratingEnv extends ForwardingFs
     }
     await eng.enqueueUpload(sc, identity!, path, bytes);
   }
+
+  /// gh-2618 review (write capture): the exclusive-create seam is a write
+  /// like any other — the created (empty) file is captured as an upload so
+  /// it reaches the user's other devices. The one in-repo caller is the
+  /// CLI manifest lock (outside the sessions mount), which stays a pure
+  /// passthrough via [_inMount]; anything created INSIDE the mount syncs.
+  @override
+  Future<Result<void, FileError>> createFileExclusive(String path) async {
+    final result = await switch (delegate) {
+      final ExclusiveCreateFileSystem exclusive =>
+        exclusive.createFileExclusive(mapPath(path)),
+      _ => Future<Result<void, FileError>>.value(
+        Err(
+          FileError(
+            FileErrorCode.notSupported,
+            'createFileExclusive not supported by $delegate',
+            path: path,
+          ),
+        ),
+      ),
+    };
+    if (!result.isOk) return result;
+    if (_drivePath(path) == null) return result;
+    return _captureWrite(path, () async => result);
+  }
+
+  /// Directories are created but NOT captured: the platform namespace has
+  /// no folder items — a folder exists implicitly once its first file
+  /// lands (ticket wording: "createDir → provider folder item **or
+  /// implicit**"). Documented decision (gh-2618 review), not an omission:
+  /// the listing still shows the folder locally, and the first file
+  /// written inside it syncs the whole path chain.
+  @override
+  Future<Result<void, FileError>> createDir(
+    String path, {
+    bool recursive = true,
+  }) => delegate.createDir(mapPath(path), recursive: recursive);
 }

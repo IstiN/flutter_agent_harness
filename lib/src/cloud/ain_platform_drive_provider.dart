@@ -10,6 +10,10 @@ import 'drive_contract.dart';
 typedef DriveHttpTransport =
     Future<DriveHttpResponse> Function(DriveHttpRequest request);
 
+/// One listing page: items plus the platform's `next_cursor` — the cursor
+/// travels with the page (gh-2618 review: never shared mutable state).
+typedef _Page = ({List<RemoteDriveItem> items, String? nextCursor});
+
 /// A minimal HTTP request description.
 final class DriveHttpRequest {
   const DriveHttpRequest({
@@ -87,7 +91,11 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
   /// Upper bound for the full-listing changes fallback (ticket: 10 000).
   final int fallbackChangesCap;
 
-  static const defaultMaxFileBytes = 50 * 1024 * 1024;
+  /// AIN platform per-file cap (ticket #2618 / AIN card: 4 GiB — the real
+  /// upload gate is the account quota surfaced as `quotaExceeded`, never a
+  /// small fixed cap; files above the platform cap stay local-only with
+  /// the `tooLargeForDrive` badge).
+  static const defaultMaxFileBytes = 4 * 1024 * 1024 * 1024;
 
   final DrivePath _driveRoot;
 
@@ -117,7 +125,9 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
       'prefix': _platformPath(request.path),
       if (request.cursor != null) 'cursor': request.cursor!,
     });
-    return _mapPage(_get(url));
+    final page = await _mapPage(_get(url));
+    if (!page.isOk) return DriveResult.failure(page.error!);
+    return DriveResult.ok(page.value!.items);
   }
 
   @override
@@ -131,7 +141,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     if (!page.isOk) {
       return DriveResult.failure(page.error!);
     }
-    final items = page.value!;
+    final items = page.value!.items;
     if (items.isEmpty) {
       return const DriveResult.failure(
         DriveProviderException(
@@ -152,7 +162,9 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     if (!item.isOk) {
       return DriveResult.failure(item.error!);
     }
-    final id = (await _rawId(path)) ?? _idFromItem(item.value!);
+    // One cache read — `_rawId` and `_idFromItem` walk the same map and
+    // `get()` above already populated it (gh-2618 digest).
+    final id = await _rawId(path);
     if (id == null) {
       return const DriveResult.failure(
         DriveProviderException(
@@ -229,7 +241,9 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
   ) async {
     final item = await get(request.scope, request.path);
     if (!item.isOk) return DriveResult.failure(item.error!);
-    final id = _idFromItem(item.value!);
+    // `_rawId` and the item lookup hit the same id cache — one read, no
+    // duplicated map walk (gh-2618 digest).
+    final id = await _rawId(request.path);
     if (id == null) {
       return const DriveResult.failure(
         DriveProviderException(
@@ -262,8 +276,14 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
       ),
     );
     if (direct.isOk) {
+      // gh-2618 review: the cursor rides the PAGE, never shared mutable
+      // state — an overlapping hydrate/list on the same instance used to
+      // overwrite the field between this call's fetch and its read.
       return DriveResult.ok(
-        DriveChangesPage(items: direct.value!, nextCursor: _nextCursor),
+        DriveChangesPage(
+          items: direct.value!.items,
+          nextCursor: direct.value!.nextCursor,
+        ),
       );
     }
     if (direct.error!.kind != DriveErrorKind.notFound) {
@@ -278,7 +298,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
       if (cursor != null) query['cursor'] = cursor;
       final page = await _mapPage(_get(_route('/drive/files', query)));
       if (!page.isOk) return DriveResult.failure(page.error!);
-      items.addAll(page.value!);
+      items.addAll(page.value!.items);
       if (items.length > fallbackChangesCap) {
         return const DriveResult.failure(
           DriveProviderException(
@@ -288,7 +308,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
           ),
         );
       }
-      cursor = _nextCursor;
+      cursor = page.value!.nextCursor;
       if (cursor == null) break;
     }
     return DriveResult.ok(DriveChangesPage(items: items));
@@ -334,9 +354,20 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     return absolute == root ? '' : absolute.substring(root.length + 1);
   }
 
-  String? _idFromItem(RemoteDriveItem item) => _lastIds[item.path.absolute];
+  /// path → platform id, populated by [`_itemFromJson`]. Capped: an
+  /// unbounded map over a long-lived session is a slow leak (gh-2618
+  /// digest) — the oldest entries (insertion order) drop first; a dropped
+  /// id costs one extra `get` to re-resolve, never correctness.
+  static const _idCacheCap = 512;
 
   final _lastIds = <String, String>{};
+
+  void _rememberId(String pathKey, String id) {
+    while (_lastIds.length >= _idCacheCap) {
+      _lastIds.remove(_lastIds.keys.first);
+    }
+    _lastIds[pathKey] = id;
+  }
 
   Future<String?> _rawId(DrivePath path) async => _lastIds[path.absolute];
 
@@ -378,7 +409,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
         ),
       );
     }
-    final failure = _failureFor(response);
+    final failure = _failureFor(response, bearer);
     if (failure != null) return DriveResult.failure(failure);
     if (expectJson && response.body.isNotEmpty) {
       try {
@@ -395,12 +426,13 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     return DriveResult.ok(response.body);
   }
 
-  /// The `next_cursor` of the most recent listing/changes response body —
-  /// a side channel because the engine cursor must flow from the raw
-  /// platform body into [DriveChangesPage].
-  String? _nextCursor;
-
-  Future<DriveResult<List<RemoteDriveItem>>> _mapPage(
+  /// One listing page: items plus the platform's `next_cursor`.
+  ///
+  /// gh-2618 review: the cursor travels WITH the page instead of an
+  /// instance field — `_nextCursor` used to be overwritten by any
+  /// overlapping call (a hydrate's `list` mid-`changes`) between fetch
+  /// and read, silently skipping a feed page.
+  Future<DriveResult<_Page>> _mapPage(
     Future<DriveResult<List<int>>> response,
   ) async {
     final resolved = await response;
@@ -424,7 +456,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
         ),
       );
     }
-    _nextCursor = json['next_cursor'] as String?;
+    final nextCursor = json['next_cursor'] as String?;
     final items = <RemoteDriveItem>[];
     for (final raw in json['items'] as List) {
       if (raw is! Map) continue;
@@ -441,7 +473,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
         _logSkip('invalid drive item path');
       }
     }
-    return DriveResult.ok(items);
+    return DriveResult.ok((items: items, nextCursor: nextCursor));
   }
 
   RemoteDriveItem _itemFromJson(Map raw) {
@@ -459,7 +491,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     final deletedAt = raw['deleted_at'];
     final updatedAt = raw['updated_at'];
     final id = raw['id'];
-    if (id is String) _lastIds[drivePath.absolute] = id;
+    if (id is String) _rememberId(drivePath.absolute, id);
     return RemoteDriveItem(
       path: drivePath,
       revision: raw['revision'] as String?,
@@ -513,7 +545,15 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     }
   }
 
-  DriveProviderException? _failureFor(DriveHttpResponse response) {
+  /// gh-2618 review (E6/UT-SECRET-1): the echoed body is platform- or
+  /// attacker-controlled and reaches the durable `DriveWorkspaceSnapshot`
+  /// (`providerDetails`) and the UI (`lastError`) — redact token material
+  /// (the session token, `Bearer …` headers, JWT shapes) and bound the
+  /// length, the same bar the JSR bridge's `_redactError` applies.
+  DriveProviderException? _failureFor(
+    DriveHttpResponse response,
+    String bearer,
+  ) {
     final status = response.statusCode;
     if (status >= 200 && status < 300) return null;
     final kind = switch (status) {
@@ -528,9 +568,29 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     };
     return DriveProviderException(
       kind,
-      'drive $status: ${response.bodyAsText.trim()}',
+      'drive $status: ${_redactBody(response.bodyAsText, bearer)}',
       statusCode: status,
     );
+  }
+
+  /// Bounds and sanitizes a server-provided error body before it can be
+  /// persisted: the session token, `Bearer <secret>` headers and JWT
+  /// (`eyJ…`) blobs never survive; the echo is capped at 200 chars.
+  static String _redactBody(String body, String bearer) {
+    var text = body.trim();
+    if (bearer.isNotEmpty) {
+      text = text.replaceAll(bearer, '[redacted:session-token]');
+    }
+    text = text.replaceAll(
+      RegExp(r'Bearer\s+[A-Za-z0-9._~+/=-]+'),
+      'Bearer [redacted]',
+    );
+    text = text.replaceAll(
+      RegExp(r'eyJ[A-Za-z0-9_-]{4,}(?:\.[A-Za-z0-9_-]+){0,2}'),
+      '[redacted:jwt]',
+    );
+    if (text.length > 200) text = '${text.substring(0, 200)}…';
+    return text;
   }
 }
 

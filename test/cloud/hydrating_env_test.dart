@@ -317,4 +317,57 @@ void main() {
       expect(result.errorOrNull!.code, FileErrorCode.notSupported);
     },
   );
+
+  test(
+    'createFileExclusive inside the mount captures the file (gh-2618 review)',
+    () async {
+      // The exclusive-create seam is a write like any other: the created
+      // (empty) file must reach the queue, or it silently never syncs.
+      final (engine, store, inner) = await wired();
+      final env = envFor(_ExclusiveMemoryEnv(inner), engine);
+
+      final result = await env.createFileExclusive('/sessions/lockfile');
+      expect(result.isOk, isTrue);
+      final snapshot = await store.load(scope.mountKey);
+      final uploads = snapshot.pending.where((op) => !op.delete).toList();
+      expect(uploads, hasLength(1));
+      expect(uploads.first.path.absolute, '/drive/lockfile');
+      expect(utf8.decode(uploads.first.bytes), isEmpty);
+      expect(snapshot.files['/drive/lockfile'], isNotNull);
+    },
+  );
+
+  test(
+    'createDir is implicit — no drive call, no drive state (documented)',
+    () async {
+      final (engine, store, inner) = await wired();
+      final env = envFor(inner, engine);
+
+      final result = await env.createDir('/sessions/folder');
+      expect(result.isOk, isTrue);
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.pending, isEmpty, reason: 'dirs are implicit in drive');
+      expect(snapshot.files, isEmpty);
+      expect((await env.exists('/sessions/folder')).getOrThrow(), isTrue);
+    },
+  );
+}
+
+/// Memory inner + the exclusive-create capability the real sandbox envs
+/// (IoExecutionEnv) carry — enough to exercise the capture seam.
+class _ExclusiveMemoryEnv extends ForwardingFs
+    with
+        ForwardingRangedReadFs,
+        ForwardingRenamableFs,
+        ForwardingExclusiveCreateFs {
+  _ExclusiveMemoryEnv(super.inner);
+
+  @override
+  Future<Result<void, FileError>> createFileExclusive(String path) async {
+    final exists = await delegate.exists(path);
+    if (exists.getOrThrow()) {
+      return Err(FileError(FileErrorCode.exists, 'path exists', path: path));
+    }
+    return delegate.writeBinaryFile(path, Uint8List(0));
+  }
 }

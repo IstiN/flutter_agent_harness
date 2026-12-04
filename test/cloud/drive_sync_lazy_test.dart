@@ -260,6 +260,84 @@ void main() {
   );
 
   test(
+    'UT-SECRET-1: a hostile provider error body never reaches the store',
+    () async {
+      // The full production path: AinPlatformDriveProvider maps a hostile
+      // HTTP body into a typed error; the engine persists its message as
+      // `providerDetails` — the serialized snapshot must carry no token
+      // material (ticket UT-SECRET-1 byte-scan; gh-2618 review thread 5).
+      const token = 'unit-test-bearer-value';
+      const jwt =
+          'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJkby1ub3QtbGVhayJ9.c2VjcmV0LXNpZ25hdHVyZQ';
+      Future<DriveHttpResponse> transport(DriveHttpRequest request) async {
+        final url = request.url.toString();
+        DriveHttpResponse page(Map<String, Object?> body) =>
+            DriveHttpResponse(200, body: utf8.encode(jsonEncode(body)));
+        if (url.contains('/drive/files') && url.contains('path=')) {
+          return page({
+            'items': [
+              {'id': 'f1', 'path': 'a.txt', 'size': 1, 'revision': 'r1'},
+            ],
+            'next_cursor': null,
+          });
+        }
+        return page({
+          'items': [
+            {'id': 'f1', 'path': 'a.txt', 'size': 1, 'revision': 'r1'},
+          ],
+          'next_cursor': null,
+        });
+      }
+
+      final provider = AinPlatformDriveProvider(
+        endpoint: Uri.parse('https://platform.example/v1'),
+        sessionTokenProvider: () async => token,
+        transport: transport,
+      );
+      final store = MemoryDriveSyncStore();
+      final engine = DriveSyncEngine(
+        provider: provider,
+        store: store,
+        env: MemoryExecutionEnv(),
+        mode: DriveSyncMode.lazy,
+      );
+      await engine.pull(scope, identity);
+
+      // Hydration downloads through a hostile 500 body.
+      Future<DriveHttpResponse> hostile(DriveHttpRequest request) async {
+        if (request.url.path.endsWith('/content')) {
+          return DriveHttpResponse(
+            500,
+            body: utf8.encode('upstream said: Bearer $token jwt=$jwt'),
+          );
+        }
+        return transport(request);
+      }
+
+      final hostileProvider = AinPlatformDriveProvider(
+        endpoint: Uri.parse('https://platform.example/v1'),
+        sessionTokenProvider: () async => token,
+        transport: hostile,
+      );
+      final hostileEngine = DriveSyncEngine(
+        provider: hostileProvider,
+        store: store,
+        env: MemoryExecutionEnv(),
+        mode: DriveSyncMode.lazy,
+      );
+      await hostileEngine.pull(scope, identity);
+      await expectLater(
+        hostileEngine.hydrate(scope, identity, DrivePath.parse('/drive/a.txt')),
+        throwsA(isA<DriveProviderException>()),
+      );
+      final snapshot = await store.load(scope.mountKey);
+      final serialized = jsonEncode(snapshot.payloadJson());
+      expect(serialized, isNot(contains(token)));
+      expect(serialized, isNot(contains('eyJ')));
+    },
+  );
+
+  test(
     'IT-LAZY-3: hydration failure is typed, state carries it, never an empty file (AC3/I1)',
     () async {
       final provider = LazyFakeProvider()
