@@ -62,8 +62,7 @@ final class MemorySyncController {
     onRemoteDelete,
     this.maxNoteBytes = 64 * 1024,
     this.onDegrade,
-  }) : // ignore: prefer_initializing_formals
-       _replica = replica,
+  }) : _replica = replica, // ignore: prefer_initializing_formals
        // ignore: prefer_initializing_formals
        _queue = queue,
        // ignore: prefer_initializing_formals
