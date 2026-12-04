@@ -17,6 +17,7 @@ import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
+import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,6 +88,10 @@ void main() {
     final service = _fakeService(env);
     final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions');
     manager.addSession('a', service);
+    // The tearDown owns disposal: it runs after the body's unmount pump
+    // (timers cancelled) and survives a failing expectation leaking a
+    // live manager into later tests (the F10 flake class).
+    addTearDown(manager.dispose);
     FlutterPanelApps.register('clock', (context) => const _FixedClockPanel());
     final product = FaProductConfig.fromJson({
       'productId': 'host',
@@ -138,7 +143,6 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
-    manager.dispose();
   });
 
   testWidgets('panels.open on a JSR app resolves it from the store and '
@@ -155,6 +159,7 @@ void main() {
     final service = _fakeService(env);
     final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions');
     manager.addSession('a', service);
+    addTearDown(manager.dispose);
     final product = FaProductConfig.fromJson({
       'productId': 'host',
       'displayName': 'Host',
@@ -186,14 +191,22 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
-    manager.dispose();
   });
 
   testWidgets('panels.post maps the typed hub outcomes', (tester) async {
     final env = MemoryExecutionEnv();
+    await env.writeFile(
+      'apps/noter/manifest.json',
+      '{"id":"noter","name":"Noter"}',
+    );
+    await env.writeFile(
+      'apps/noter/widget.js',
+      '(function(){jsr.render({type:"text",data:"n"});})();',
+    );
     final service = _fakeService(env);
     final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions');
     manager.addSession('a', service);
+    addTearDown(manager.dispose);
     FlutterPanelApps.register('clock', (context) => const _FixedClockPanel());
     final product = FaProductConfig.fromJson({
       'productId': 'host',
@@ -211,6 +224,11 @@ void main() {
     });
     final state = await _pumpShell(tester, manager, product);
     await state.panelsBridgeCall('clock', method: 'panels.open', args: {});
+    // A second open panel — the oversized-payload probe needs a target
+    // OTHER than the caller (the hub checks the self no-op before the
+    // payload budget, E8, so a self-post would never reach the size
+    // check).
+    await state.panelsBridgeCall('noter', method: 'panels.open', args: {});
 
     // E8: posting to self is a typed no-op.
     expect(
@@ -232,10 +250,11 @@ void main() {
       {'__error': 'target-not-open'},
     );
 
-    // An oversized payload rejects typed before any routing.
+    // An oversized payload rejects typed before any routing (a
+    // non-self target so the size check is the gate that fires).
     expect(
       await state.panelsBridgeCall('clock', method: 'panels.post', args: {
-        'to': 'clock',
+        'to': 'noter',
         'type': 'ping',
         'payload': <String, Object?>{'blob': 'x' * (65 * 1024)},
       }),
@@ -244,6 +263,5 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
-    manager.dispose();
   });
 }
