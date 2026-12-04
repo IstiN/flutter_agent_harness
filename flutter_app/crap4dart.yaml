@@ -269,9 +269,10 @@ gates:
     enabled: true
     severity: warning
   # ── crap4dart 0.32.0 gates (2026-12-02 small-gates campaign) ────────────
-  # FIVE structural gates are ENFORCED at error (identical_branches,
+  # SIX structural gates are ENFORCED at error (identical_branches,
   # record_size, enum_name_contract, string_hazards,
-  # inline_record_types (gh-2586) — collapsible_flow
+  # inline_record_types (gh-2586), record_named_fields (#2594) —
+  # collapsible_flow
   # disabled and sent upstream for rework, implicit_state pinned warning
   # after its refactor was reverted): every app-code
   # finding was fixed to zero (no `// crap:ignore` used in the app — the
@@ -319,6 +320,8 @@ gates:
   # Mass gates, deliberately not ratcheted (owner decision 2026-12-02;
   # scattered_constants explicitly out of scope). Pinned at warning — a
   # future default-on severity flip cannot red the pipeline silently.
+  # record_named_fields moved into the enforced set at error (issue
+  # #2594, 2026-12-03): the positional remainder was destructured to zero.
+  record_named_fields: {enabled: true, severity: error}
   scattered_constants: {enabled: true, severity: warning}
-  record_named_fields: {enabled: true, severity: warning}
   non_null_assertion: {enabled: true, severity: warning}

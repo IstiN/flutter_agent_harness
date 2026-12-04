@@ -620,11 +620,16 @@ String _tailKeep(String text, int width) {
   final budget = width - ellipsisCells;
   var kept = 0;
   var i = cells.length;
-  while (i > 0 && kept + cells[i - 1].$2 <= budget) {
-    kept += cells[i - 1].$2;
+  while (i > 0) {
+    final (_, graphemeCells) = cells[i - 1];
+    if (kept + graphemeCells > budget) break;
+    kept += graphemeCells;
     i--;
   }
-  final tail = cells.skip(i).map((c) => c.$1).join();
+  final tail = cells.skip(i).map((c) {
+    final (grapheme, _) = c;
+    return grapheme;
+  }).join();
   return i == 0 ? tail : '…$tail';
 }
 

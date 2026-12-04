@@ -62,7 +62,8 @@ List<RedactionMatch> layerCredential(String text, RedactionConfig config) {
   for (final tag in _inputTag.allMatches(text)) {
     final span = _credentialValueSpan(tag.group(0)!);
     if (span == null) continue;
-    add(tag.start + span.$1, tag.start + span.$2);
+    final (spanStart, spanEnd) = span;
+    add(tag.start + spanStart, tag.start + spanEnd);
   }
   for (final m in _jsonCred.allMatches(text)) {
     final value = m.group(1)!;

@@ -86,7 +86,8 @@ void _scanContextValues(String text, void Function(int, int, String) add) {
   for (final anchor in _contextAnchor.allMatches(text)) {
     final span = _valueSpan(text, anchor.end);
     if (span == null) continue;
-    add(span.$1, span.$2, sensitiveValueLabel);
+    final (spanStart, spanEnd) = span;
+    add(spanStart, spanEnd, sensitiveValueLabel);
   }
 }
 
@@ -140,7 +141,8 @@ void _scanCertValues(String text, void Function(int, int, String) add) {
     for (var k = 0; k < anchors.length; k++) {
       final span = _dnSpan(chunk, anchors, k);
       if (span == null) continue;
-      add(base + span.$1, base + span.$2, certificateDnLabel);
+      final (spanStart, spanEnd) = span;
+      add(base + spanStart, base + spanEnd, certificateDnLabel);
     }
   }
 }

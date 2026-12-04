@@ -1222,8 +1222,9 @@ String _errorText(Object error) =>
 StringStringPair? minimaxVideoSizeRequest(String? size) {
   final dims = minimaxVideoDims(size);
   if (dims == null) return null;
-  final g = _minimaxGcd(dims.$1, dims.$2);
-  return (dims.$1 >= 1920 ? '2K' : '1080P', '${dims.$1 ~/ g}:${dims.$2 ~/ g}');
+  final (width, height) = dims;
+  final g = _minimaxGcd(width, height);
+  return (width >= 1920 ? '2K' : '1080P', '${width ~/ g}:${height ~/ g}');
 }
 
 /// Parses a `WIDTHxHEIGHT` string (case-insensitive) into positive

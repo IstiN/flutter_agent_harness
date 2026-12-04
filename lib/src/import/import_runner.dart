@@ -177,7 +177,8 @@ Future<IntIntPair> _importSummary({
       limits: limits,
       homeDir: homeDir,
     );
-    emit(faId.$2);
+    final (_, faExternalId) = faId;
+    emit(faExternalId);
     return (1, 0);
   } on Object catch (error) {
     // Both a foreign-file refusal and a session-repo exception skip the

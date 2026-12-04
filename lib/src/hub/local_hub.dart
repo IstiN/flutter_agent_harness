@@ -1120,7 +1120,8 @@ Future<void> handleRelayBody(
 }) async {
   final parsed = await _relayEnvelope(request, allowedOrigin, limits, log: log);
   if (parsed == null) return;
-  if (!relayDestinationAllowed(parsed.$1, allowAnyHost: allowAnyHost)) {
+  final (parsedDestination, parsedEnvelope) = parsed;
+  if (!relayDestinationAllowed(parsedDestination, allowAnyHost: allowAnyHost)) {
     request.response.headers.set(HttpHeaders.connectionHeader, 'close');
     _relayMarkRejection(request);
     request.response.statusCode = 403;
@@ -1131,8 +1132,8 @@ Future<void> handleRelayBody(
   }
   await _relayForward(
     request,
-    parsed.$1,
-    parsed.$2,
+    parsedDestination,
+    parsedEnvelope,
     allowedOrigin,
     allowAnyHost: allowAnyHost,
     limits: limits,

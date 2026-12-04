@@ -96,10 +96,12 @@ MapStringPair? _decodePayload(Object? data) {
 /// Routes a delivered payload into the coordinator.
 void _completeFromData(Object? data) {
   final decoded = _decodePayload(data);
-  if (decoded == null || decoded.$2 != 'aiin_oauth_code') return;
+  if (decoded == null) return;
+  final (payload, type) = decoded;
+  if (type != 'aiin_oauth_code') return;
   AiinWebAuthCoordinator.instance.complete(
-    code: decoded.$1['code'],
-    state: decoded.$1['state'],
+    code: payload['code'],
+    state: payload['state'],
   );
 }
 

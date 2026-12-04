@@ -54,6 +54,7 @@ final class HostWebToolError extends StateError {
     final safeType = _safeHostText(errorType, 64);
     final safeMessage = _safeHostText(serverMessage, 200);
     final capped = _capHostRetryAfter(retryAfter);
+    final (cappedRetryAfter, retryAfterWasCapped) = capped;
     final message = statusCode == 401
         ? 'Host session expired (HTTP 401) — sign in again to use web tools'
         : _hostErrorSummary(safeOperation, statusCode, safeType, safeMessage);
@@ -62,8 +63,8 @@ final class HostWebToolError extends StateError {
       statusCode: statusCode,
       errorType: safeType,
       serverMessage: safeMessage,
-      retryAfter: capped.$1,
-      retryAfterCapped: retryAfterCapped || capped.$2,
+      retryAfter: cappedRetryAfter,
+      retryAfterCapped: retryAfterCapped || retryAfterWasCapped,
       message: message,
     );
   }
@@ -157,13 +158,14 @@ final class HostWebToolErrorDecoder {
       retryAfter = _parseNestedRetryAfter(nestedRetry);
     }
     final capped = _capHostRetryAfter(retryAfter);
+    final (cappedRetryAfter, retryAfterWasCapped) = capped;
     return HostWebToolError(
       operation: operation,
       statusCode: response.statusCode,
       errorType: _redactSensitiveHostText(errorType, _sensitiveValues),
       serverMessage: _redactSensitiveHostText(serverMessage, _sensitiveValues),
-      retryAfter: capped.$1,
-      retryAfterCapped: capped.$2,
+      retryAfter: cappedRetryAfter,
+      retryAfterCapped: retryAfterWasCapped,
     );
   }
 }

@@ -261,7 +261,10 @@ final class ModelsFetchReport {
   final List<(String, String)> droppedModels;
 
   /// Whether the fetch answered no models.
-  bool get isEmpty => info.$1.isEmpty;
+  bool get isEmpty {
+    final (modelIds, _, _, _) = info;
+    return modelIds.isEmpty;
+  }
 
   /// The one-line user-facing reason for an empty answer, with the
   /// remediation hint appended when present.
@@ -961,7 +964,8 @@ final class _CopilotDialect extends ModelListDialect {
     }
     final (info, fetchedCount, dropped, dataIsList, keptByTierFallback) =
         parsed;
-    if (info.$1.isNotEmpty) {
+    final (modelIds, _, _, _) = info;
+    if (modelIds.isNotEmpty) {
       // Models listed — the partial-filter summary rides the note
       // (AC2), and so does the tier-aware keep (gh-2003): the
       // fallback rescued flag-absent entries and the note names it.
@@ -1337,7 +1341,8 @@ final class _OpenAiCompatibleDialect extends ModelListDialect {
           ),
         );
       }
-      if (info.$1.isEmpty) {
+      final (modelIds, _, _, _) = info;
+      if (modelIds.isEmpty) {
         return ModelsFetchReport(
           info: info,
           diagnostic: ModelsFetchDiagnostic(

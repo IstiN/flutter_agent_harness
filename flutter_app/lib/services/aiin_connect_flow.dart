@@ -735,6 +735,7 @@ Future<bool> _finishAiinConnect(
     aiinModelsFetcher: aiinModelsFetcher,
   );
   if (pick == null) return false;
+  final (pickedModelId, pickedSupportsImages) = pick;
   await _registerAiinProvider(
     registry: registry,
     service: service,
@@ -743,8 +744,8 @@ Future<bool> _finishAiinConnect(
     keychainStore: keychainStore,
     apiKey: apiKey,
     accountLabel: accountLabel ?? 'AIIN',
-    modelId: pick.$1,
-    supportsImages: pick.$2,
+    modelId: pickedModelId,
+    supportsImages: pickedSupportsImages,
   );
   return true;
 }

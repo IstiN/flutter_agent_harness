@@ -86,7 +86,8 @@ extension AgentCliAinCommands on AgentCli {
         noBrowser: noBrowser,
       );
       if (credential != null) {
-        await _applyAiinCredentials(credential.$1, email: credential.$2);
+        final (credentialKey, credentialEmail) = credential;
+        await _applyAiinCredentials(credentialKey, email: credentialEmail);
       }
     } finally {
       providerFlowActive = false;

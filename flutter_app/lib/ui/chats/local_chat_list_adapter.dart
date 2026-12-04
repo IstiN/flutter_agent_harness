@@ -426,7 +426,8 @@ final class LocalChatPreviewReader implements LocalChatPreviewSource {
       message is UserMessage || message is AssistantMessage ? message : null;
 
   static String? _messagePreview(Message message) {
-    final preview = AgentService.tailMessagePairs([message], 1).first.$2.trim();
+    final (_, firstText) = AgentService.tailMessagePairs([message], 1).first;
+    final preview = firstText.trim();
     // System notices are agent bookkeeping, not the conversation's last
     // human-readable reply. Keep walking the persisted tail.
     return preview.isNotEmpty && !isFaSystemNoticeContent(preview)

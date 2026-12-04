@@ -79,8 +79,10 @@ class OnboardingScreen extends StatefulWidget {
 // semantic state colors come from the active Fa 2.0 direction below.
 /// Internal: shared across the onboarding facade files.
 const kNavy = Color(0xFF191B2E);
+
 /// Internal: shared across the onboarding facade files.
 const kGreen = Color(0xFF10B981);
+
 /// Internal: shared across the onboarding facade files.
 const kCardShadow = [
   BoxShadow(color: Color(0x0A172033), blurRadius: 10, offset: Offset(0, 3)),
@@ -97,8 +99,7 @@ Color _onbBg(BuildContext context) =>
     faui.FaDesignTokens.of(context).background;
 
 /// Internal: shared across the onboarding facade files.
-Color onbCard(BuildContext context) =>
-    faui.FaDesignTokens.of(context).surface1;
+Color onbCard(BuildContext context) => faui.FaDesignTokens.of(context).surface1;
 
 /// Internal: shared across the onboarding facade files.
 Color onbInk(BuildContext context) => faui.FaDesignTokens.of(context).ink1;
@@ -1044,11 +1045,7 @@ class _P1 extends StatelessWidget {
                               '1',
                             ),
                             (AppKind.settings, l10n.settingsTitle, null),
-                            (
-                              AppKind.addApp,
-                              l10n.onboardingMockupAddApp,
-                              null,
-                            ),
+                            (AppKind.addApp, l10n.onboardingMockupAddApp, null),
                           ],
                         ),
                       ),
@@ -1359,6 +1356,7 @@ class _FeaturesRow extends StatelessWidget {
         ],
       );
     }
+    final (_, lastItemLabel, _) = items.last;
     return Row(
       children: [
         for (final (icon, label, color) in items) ...[
@@ -1389,7 +1387,7 @@ class _FeaturesRow extends StatelessWidget {
               ),
             ),
           ),
-          if (label != items.last.$2) const SizedBox(width: 8),
+          if (label != lastItemLabel) const SizedBox(width: 8),
         ],
       ],
     );

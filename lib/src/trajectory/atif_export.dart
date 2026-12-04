@@ -155,13 +155,12 @@ Map<String, dynamic>? _metrics(TrajectoryAssistantRecord record) {
 }
 
 Map<String, dynamic> _toolStep(TrajectoryToolRecord record) {
-  final arguments = _toolArguments(record.argsRaw);
+  final (argumentsJson, raw) = _toolArguments(record.argsRaw);
   final call = <String, dynamic>{
     'tool_call_id': record.callId,
     'function_name': record.name,
-    'arguments': arguments.$1,
+    'arguments': argumentsJson,
   };
-  final raw = arguments.$2;
   if (raw != null) call['extra'] = {'raw_arguments': raw};
   final result = record.result;
   return {

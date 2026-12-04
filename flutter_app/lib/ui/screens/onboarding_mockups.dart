@@ -1181,7 +1181,7 @@ class _TimelineCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (var i = 0; i < entries.length; i++) ...[
+          for (final (i, (icon, title, body)) in entries.indexed) ...[
             if (i > 0) const SizedBox(height: 14),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1197,7 +1197,7 @@ class _TimelineCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
-                    entries[i].$1,
+                    icon,
                     size: 16,
                     color: i == 1 ? onbGray(context) : onbPrimary(context),
                   ),
@@ -1208,7 +1208,7 @@ class _TimelineCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        entries[i].$2,
+                        title,
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -1217,7 +1217,7 @@ class _TimelineCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        entries[i].$3,
+                        body,
                         style: TextStyle(
                           fontSize: 11.5,
                           color: onbGray(context),
@@ -1501,11 +1501,7 @@ class MyAppsPanel extends StatelessWidget {
                 l10n.onboardingMockupNotes,
                 size: tileSize,
               ),
-              AppTile(
-                AppKind.maps,
-                l10n.onboardingMockupMaps,
-                size: tileSize,
-              ),
+              AppTile(AppKind.maps, l10n.onboardingMockupMaps, size: tileSize),
               AppTile(
                 AppKind.utilities,
                 l10n.onboardingMockupUtilities,

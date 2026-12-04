@@ -235,10 +235,11 @@ final class CompactExpandController {
     }
 
     final (expandable, _) = await _expandabilityOf(live);
+    final (rangeStart, rangeEnd) = range;
     final (blocks, skipped, blocked, label) = _gatherBlocks(
       seqs,
-      range.$1,
-      range.$2,
+      rangeStart,
+      rangeEnd,
       (record) => expandable(record.id),
     );
     if (blocks.isEmpty) {
@@ -313,7 +314,8 @@ final class CompactExpandController {
         ),
       );
     }
-    return ((range.$1, range.$2, _rangeLabel(range.$1, range.$2)), null);
+    final (rangeStart, rangeEnd) = range;
+    return ((rangeStart, rangeEnd, _rangeLabel(rangeStart, rangeEnd)), null);
   }
 
   /// The target records of the validated seq range in order — or the
@@ -605,7 +607,11 @@ final class CompactExpandController {
     }
     // seq is the tiebreak so equal ranks stay in file order regardless
     // of sort stability.
-    rows.sort((a, b) => a.$1 != b.$1 ? b.$1 - a.$1 : a.$2 - b.$2);
+    rows.sort((a, b) {
+      final (aRank, aSeq, _) = a;
+      final (bRank, bSeq, _) = b;
+      return aRank != bRank ? bRank - aRank : aSeq - bSeq;
+    });
     return _formatIndex(rows, query, validIds);
   }
 
@@ -670,7 +676,9 @@ final class CompactExpandController {
     List<IntIntStringTriple> rows, {
     String hint = 'narrow with query',
   }) {
-    final lines = [for (final row in rows.take(maxDiscoverRows)) row.$3];
+    final lines = [
+      for (final (_, _, marker) in rows.take(maxDiscoverRows)) marker,
+    ];
     if (rows.length > maxDiscoverRows) {
       lines.add('…and ${rows.length - maxDiscoverRows} more — $hint');
     }

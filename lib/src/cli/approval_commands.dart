@@ -1242,7 +1242,11 @@ extension ApprovalCommands on AgentCli {
         // Issue #2226: chatter and cap-off rapid-self wake runs book their
         // usage against the autonomous-chain budget (AC7).
         if (activeChainWakeBooksSpend) {
-          chainState?.$2.recordSpend(message.usage.totalTokens);
+          final chain = chainState;
+          if (chain != null) {
+            final (_, chainGuard) = chain;
+            chainGuard.recordSpend(message.usage.totalTokens);
+          }
           unawaited(persistChainState());
         }
       },

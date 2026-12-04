@@ -16,7 +16,6 @@ import 'provider_flow.dart';
 import 'tui_prompt.dart';
 import 'tui_repl.dart';
 
-
 /// Internal: shared across the agent_cli facade files.
 extension AgentCliFlowPrompts on AgentCli {
   /// The flow's free-form questions: a TUI text prompt when the controller
@@ -131,7 +130,8 @@ extension AgentCliFlowPrompts on AgentCli {
       if (answer == null) return null;
       final number = int.tryParse(answer.trim());
       if (number != null && number >= 1 && number <= options.length) {
-        return options[number - 1].$1;
+        final (choice, _, _) = options[number - 1];
+        return choice;
       }
       io.writeln(
         'invalid selection: ${answer.trim()} '

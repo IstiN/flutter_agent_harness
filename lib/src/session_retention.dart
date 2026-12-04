@@ -938,7 +938,8 @@ final class SessionRetentionSweeper {
     final appliedFreed = applied
         ? await _applyDeletions(usage, deletions, freed, spillFreed, logLines)
         : (freed, spillFreed);
-    final remaining = usage.totalBytes - appliedFreed.$1;
+    final (rootFreedBytes, spillFreedBytes) = appliedFreed;
+    final remaining = usage.totalBytes - rootFreedBytes;
     final blockers = _collectBlockers(
       usage,
       deletions,
@@ -955,8 +956,8 @@ final class SessionRetentionSweeper {
       totalBytes: usage.totalBytes,
       capBytes: cap,
       actions: [...deletions, ...blockers],
-      rootFreedBytes: appliedFreed.$1,
-      spillFreedBytes: appliedFreed.$2,
+      rootFreedBytes: rootFreedBytes,
+      spillFreedBytes: spillFreedBytes,
       logLines: List.unmodifiable(logLines),
       notes: usage.notes,
       applied: applied,

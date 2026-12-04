@@ -461,9 +461,10 @@ final class _TokenizerState {
     final heredocOp = _scanHeredocOperator(input, i);
     if (heredocOp != null) {
       flushWord();
-      tokens.addAll(heredocOp.$1);
-      pendingHeredocs.addAll(heredocOp.$1.whereType<_Heredoc>());
-      return heredocOp.$2;
+      final (heredocTokens, nextIndex) = heredocOp;
+      tokens.addAll(heredocTokens);
+      pendingHeredocs.addAll(heredocTokens.whereType<_Heredoc>());
+      return nextIndex;
     }
 
     // Shell metacharacters always start a new token, even when they touch a
@@ -471,8 +472,9 @@ final class _TokenizerState {
     final meta = _metaToken(input, i);
     if (meta != null) {
       flushWord();
-      tokens.addAll(meta.$1);
-      return meta.$2;
+      final (metaTokens, nextIndex) = meta;
+      tokens.addAll(metaTokens);
+      return nextIndex;
     }
 
     // File-descriptor redirects: N> N>> N>&1 (basic forms); a digit run
@@ -715,9 +717,13 @@ String _peekChar(String input, int i) =>
 ListIntPair? _metaToken(String input, int i) {
   if (!_isMetaChar(input[i])) return null;
   final operator = _operatorAt(input, i);
-  if (operator != null) return ([operator.$1], operator.$2);
+  if (operator != null) {
+    final (operatorToken, nextIndex) = operator;
+    return ([operatorToken], nextIndex);
+  }
   final redirect = _redirectAt(input, i);
-  return ([redirect.$1], redirect.$2);
+  final (redirectToken, nextIndex) = redirect;
+  return ([redirectToken], nextIndex);
 }
 
 /// Resolves the operator forms (`||`, `&&`, `|`, `;`) at [i], or null.

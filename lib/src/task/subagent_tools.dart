@@ -1342,7 +1342,7 @@ AgentTool _taskObserveTool(
         if (messages.isEmpty) {
           return ToolExecutionResult.text('no messages in session for "$id"');
         }
-        final lines = [for (final m in messages) '${m.$1}: ${m.$2}'];
+        final lines = [for (final (role, text) in messages) '$role: $text'];
         return ToolExecutionResult.text(lines.join('\n'));
       } on Object catch (error) {
         // gh-1948: a read-only observation must degrade to a structured

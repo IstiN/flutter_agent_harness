@@ -82,7 +82,12 @@ extension AgentCliAccessors on AgentCli {
 
   /// Test seam: the chain guard's spend counter (issue #2226).
   @visibleForTesting
-  int get chainSpendForTest => chainState?.$2.tokensSpent ?? 0;
+  int get chainSpendForTest {
+    final chain = chainState;
+    if (chain == null) return 0;
+    final (_, guard) = chain;
+    return guard.tokensSpent;
+  }
 
   /// Test seam for the persisted wake-receipt trail (gh-1180 AC4): reads
   /// the non-nullable [scheduledReceipts] the production wake path

@@ -164,8 +164,9 @@ extension WideLayoutShellDrive on WideLayoutShellState {
   Future<void> pickDriveUpload() async {
     final target = _resolveDriveUploadTarget();
     if (target == null) return;
-    final files = await target.$2.pick();
-    _stagePickedDriveFiles(target.$1, files);
+    final (controller, picker) = target;
+    final files = await picker.pick();
+    _stagePickedDriveFiles(controller, files);
   }
 
   /// The controller + picker pair for an upload, or null when the drive
