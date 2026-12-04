@@ -98,9 +98,11 @@ void main() {
         redactionConfig: const RedactionConfig(enabled: false),
       );
       // A shape MY pipeline catches but the package's built-in
-      // KBSecretRedactionAgent does not (Slack token) — with the guard
-      // off it lands raw.
-      final secret = ['xoxb-', 'a1b2c3d4e5f6g7h8i9j0k1l2m3n4'].join();
+      // KBSecretRedactionAgent does not: flutter_agent_memory 0.2.4
+      // covers xox*/GitHub fine-grained/Google/AWS-secret/Bearer shapes,
+      // but a prefix-less high-entropy token below its bare 40-char
+      // floor has no layer there — with the guard off it lands raw.
+      final secret = ['xK9mTq2Wp8Rv4Lb7Ns3Zd6Yh1Jc5Fg0XeA2u'].join();
       await raw.add(text: 'token $secret kept');
       final dir = await env.listDir('/work-runner-b/.fah/memory/note');
       final stored = await env.readTextFile(
