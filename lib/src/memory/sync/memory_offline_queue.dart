@@ -18,8 +18,7 @@ const _queueDirName = 'queue';
 /// Durable at-least-once queue over an [ExecutionEnv].
 final class MemoryOfflineQueue {
   MemoryOfflineQueue({required ExecutionEnv env, required String root})
-    :
-      // ignore: prefer_initializing_formals
+    : // ignore: prefer_initializing_formals
       _env = env,
       _root = '$root/$_queueDirName';
 
@@ -53,8 +52,7 @@ final class MemoryOfflineQueue {
     if (listing == null) return const [];
     final events = <MemorySyncEvent>[];
     for (final entry in listing.where((e) => e.name.endsWith('.json'))) {
-      final raw = (await _env.readTextFile('$_root/${entry.name}'))
-          .valueOrNull;
+      final raw = (await _env.readTextFile('$_root/${entry.name}')).valueOrNull;
       if (raw == null || raw.isEmpty) continue;
       try {
         events.add(
@@ -62,11 +60,12 @@ final class MemoryOfflineQueue {
             (jsonDecode(raw) as Map).cast<String, dynamic>(),
           ),
         );
-      } on FormatException {
+      } catch (error) {
         // A torn write (crash mid-write) must not strand the drain —
         // skip the unreadable file; the next enqueue re-serializes.
-        continue;
-      } on ArgumentError {
+        // Only the JSON decode errors are skippable; anything else
+        // (storage I/O) must still fail loudly.
+        if (error is! FormatException && error is! ArgumentError) rethrow;
         continue;
       }
     }
