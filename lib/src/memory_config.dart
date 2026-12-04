@@ -9,7 +9,10 @@ library;
 import 'exceptions.dart';
 
 /// The `memory.sync:` sub-section: the hosted memory store pointer plus
-/// the runner identity the legs already carry. The token rides as an
+/// the runner identity the legs already carry (a pinned identity:
+/// [runnerId] here or the `FAH_RUNNER_ID` env var; without either every
+/// replica mints a machine-unique default and says so via onDegrade).
+/// The token rides as an
 /// env-var NAME ([tokenEnv]) — the io host resolves the value at boot and
 /// no secret value ever lands in a config file. With no [url] the sync
 /// stays disabled and the tools keep working on the local store.

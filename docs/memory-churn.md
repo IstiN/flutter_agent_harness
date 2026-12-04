@@ -101,23 +101,28 @@ disappear — lives here too (the lifecycle rule this card cites):
 - **Supersede = delete + add.** A fact that no longer holds is deleted
   (a tombstone, see below) and the replacement is a NEW note with a NEW
   id — never an in-place edit of the old fact into a new one.
-- **Solved problems must rot.** A note that only held while a problem
-  was unsolved ("currently", "for now", "temporary workaround",
-  "superseded") is exactly what the revisit pass deletes. Time-bounded
-  facts are not durable facts.
+- **Solved problems must rot — but the solver decides.** A note that
+  declares its own expiry ("for now", "temporary workaround",
+  "superseded by") is what the revisit pass flags. Broad word matches
+  ("currently", "broken", "workaround") deliberately do NOT delete:
+  they appear in genuinely durable facts, and a regex cannot tell
+  "still true" from "stale" while the deletion propagates irreversibly
+  to every replica.
 - **Conflict-free deletion.** `memory_delete` writes a tombstone event
   (Lamport stamp: counter, kind, runnerId — a delete beats an add at an
   equal-or-older stamp, so a stale add racing a delete never
   resurrects). Tombstones propagate through the hosted store (gh-2607
   sync): every replica converges to deleted, and the local cache drops
   the note on the next pull.
-- **The reap pass** runs inside `/memory maintain` (the revisit pass):
-  one sweep over all notes — duplicates (same normalized content
-  fingerprint) and time-bounded facts are deleted, and a removal report
-  (what + why) is appended under `.fah/memory/revisit/report-*.md`. It
-  is deterministic (no wall clock, no LLM) so a curated corpus test can
-  pin it: after the pass the store holds zero notes matching the stale
-  criteria.
+- **The revisit pass** runs inside `/memory maintain`: one sweep over
+  all notes — duplicates (same normalized content fingerprint) and
+  explicitly self-timed facts are NAMED in a removal report (what +
+  why) appended under `.fah/memory/revisit/report-*.md`. It is
+  deterministic (no wall clock, no LLM) so a curated corpus test can
+  pin it. The tombstoning is the explicit `/memory maintain --reap`
+  opt-in: the reap deletes exactly the reported list, so a scheduled
+  maintain never silently deletes across replicas. After a reap the
+  store holds zero notes matching the stale criteria.
 - **Git preservation is deliberately absent.** Deleted notes must stay
   deleted everywhere; preserving deleted notes in git would break the
   lifecycle rule forever. This is one reason `.fah/memory` stays out of

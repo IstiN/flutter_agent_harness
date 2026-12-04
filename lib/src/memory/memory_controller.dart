@@ -18,6 +18,7 @@ import 'memory_revisit.dart';
 import 'sync/memory_offline_queue.dart';
 import 'sync/memory_replica.dart';
 import 'sync/memory_sync_controller.dart';
+import 'sync/memory_sync_endpoint.dart';
 import 'sync/memory_sync_event.dart';
 
 /// Formats the `/memory` stats block (pure, testable): counts per type,
@@ -192,13 +193,21 @@ final class MemoryController {
     final replica = syncReplica;
     if (replica == null) return null;
     if (_syncController != null) return _syncController;
+    // The identity must be globally unique (gh-2607 review): a bare
+    // `fa-<projectRoot>` collides across ephemeral legs that checked out
+    // the same absolute path, and the colliding op ids silently dropped
+    // the second offline-queued note. The default therefore carries a
+    // per-process nonce; falling back is a visible degrade, not a silent
+    // choice.
+    final explicitRunnerId = syncRunnerId;
+    final runnerId = explicitRunnerId ?? _defaultSyncRunnerId();
     return _syncController = MemorySyncController(
       replica: replica,
       queue: MemoryOfflineQueue(
         env: _env,
         root: '$_projectRoot/.fah/memory/sync',
       ),
-      clock: MemoryClock(runnerId: syncRunnerId ?? 'fa-$_projectRoot'),
+      clock: MemoryClock(runnerId: runnerId),
       onDegrade: onDegrade,
       onRemoteAdd: (event) async {
         final storage = _projectStorage;
@@ -217,6 +226,21 @@ final class MemoryController {
     );
   }
 
+  /// The machine-unique default sync identity: the shared project-root
+  /// stem plus a per-process nonce (gh-2607 review — two legs that
+  /// checked out the same absolute path minted colliding op ids). The
+  /// fallback is a visible degrade: a runner that wants a stable identity
+  /// pins it via `$fahRunnerIdEnv` or `memory.sync.runnerId`.
+  String _defaultSyncRunnerId() {
+    final runnerId = MemorySyncEndpoint.defaultRunnerId('fa-$_projectRoot');
+    onDegrade?.call(
+      'memory sync: no explicit runner id — using the machine-unique '
+      'default "$runnerId" (set $fahRunnerIdEnv or memory.sync.runnerId '
+      'to pin one)',
+    );
+    return runnerId;
+  }
+
   /// One connect round against the hosted store: drains the offline queue,
   /// pulls remote deltas into the local cache. Null when no replica is
   /// wired (plain local memory); never throws on a degraded backend — the
@@ -230,13 +254,17 @@ final class MemoryController {
   }
 
   /// The full revisit pass (gh-2607 AC5): one sweep over ALL project
-  /// notes — duplicates (same content fingerprint) and time-bounded
-  /// facts (solved problems) are deleted through the tombstone path
-  /// (which also propagates them via sync), and a removal report (what
-  /// and why) is appended under `.fah/memory/revisit/`. Returns the
-  /// report; never throws on a broken note (the raw first line stands in
-  /// for an unparseable body).
-  Future<MemoryRevisitReport> revisit() async {
+  /// notes — duplicates (same content fingerprint) and explicitly
+  /// self-timed facts are NAMED in a removal report appended under
+  /// `.fah/memory/revisit/`. The tombstoning itself is gated: by default
+  /// the pass only reports (gh-2607 review — a regex cannot tell "still
+  /// true" from "stale", and the deletion is irreversible across all
+  /// replicas, so an ordinary scheduled maintain must never reap); pass
+  /// `reap: true` (`/memory maintain --reap`) to delete exactly the
+  /// reported list through the tombstone path (which also propagates the
+  /// deletions via sync). Returns the report; never throws on a broken
+  /// note (the raw first line stands in for an unparseable body).
+  Future<MemoryRevisitReport> revisit({bool reap = false}) async {
     await _refreshConfig();
     await projectStore;
     final storage = _projectStorage!;
@@ -246,16 +274,16 @@ final class MemoryController {
       final raw = await storage.readEntity('note', id);
       if (raw == null) continue;
       try {
-        notes.add(
-          MemoryRevisitNote(id: id, text: parser.parseNote(raw).text),
-        );
+        notes.add(MemoryRevisitNote(id: id, text: parser.parseNote(raw).text));
       } on Object {
         notes.add(MemoryRevisitNote(id: id, text: _firstLine(raw)));
       }
     }
     final report = MemoryRevisit.revisit(notes);
-    for (final removal in report.removals) {
-      await delete(removal.id, scope: 'project');
+    if (reap) {
+      for (final removal in report.removals) {
+        await delete(removal.id, scope: 'project');
+      }
     }
     await _appendRevisitReport(report);
     return report;
@@ -267,8 +295,10 @@ final class MemoryController {
     final existing = (await _env.listDir(_revisitDir)).valueOrNull;
     final seq = (existing?.length ?? 0) + 1;
     final buffer = StringBuffer()..writeln('# Memory revisit report');
-    buffer.writeln('removed: ${report.removals.length}, '
-        'kept: ${report.keptIds.length}');
+    buffer.writeln(
+      'removed: ${report.removals.length}, '
+      'kept: ${report.keptIds.length}',
+    );
     for (final removal in report.removals) {
       buffer.writeln('- ${removal.id}: ${removal.reason}');
     }
@@ -518,10 +548,7 @@ final class MemoryController {
       );
       final plain = scope == 'user'
           ? (_userPlainStore ??= KBMemoryStore(
-              _userStorage ??= ExecutionEnvKbStorage(
-                _env,
-                _resolvedUserPath(),
-              ),
+              _userStorage ??= ExecutionEnvKbStorage(_env, _resolvedUserPath()),
             ))
           : (_projectPlainStore ??= KBMemoryStore(
               _projectStorage ??= ExecutionEnvKbStorage(
@@ -639,7 +666,9 @@ final class MemoryController {
       return;
     } on Object catch (error) {
       // LLM-backed search unusable — fall through to keyword-only search.
-      onDegrade?.call('memory_search: $scope scope degraded to keywords: $error');
+      onDegrade?.call(
+        'memory_search: $scope scope degraded to keywords: $error',
+      );
     }
     try {
       final found = await engine.searchByKeywords(query);
@@ -722,21 +751,25 @@ final class MemoryController {
   /// Phase 2: runs `maintainMemoryLevels()` + `consolidate()` on both
   /// scopes sequentially (smol-role cost class). Guarded: a second call
   /// while one runs is a no-op returning `false`. Consolidation needs an
-  /// LLM provider — without one only level maintenance runs.
-  Future<bool> maintain() => _redirectPackagePrints(_maintainImpl);
+  /// LLM provider — without one only level maintenance runs. The revisit
+  /// pass runs REPORT-only here; pass `reap: true` to also tombstone the
+  /// reported stale notes (the `/memory maintain --reap` opt-in).
+  Future<bool> maintain({bool reap = false}) =>
+      _redirectPackagePrints(() => _maintainImpl(reap: reap));
 
-  Future<bool> _maintainImpl() async {
+  Future<bool> _maintainImpl({bool reap = false}) async {
     await _refreshConfig();
     if (_maintaining) return false;
     _maintaining = true;
     try {
-      // The gh-2607 reap pass runs FIRST: stale/superseded notes and
-      // duplicates are tombstoned (and propagate via sync) before the
-      // level maintenance / consolidation sweep — a revisit deletion must
-      // not re-enter consolidation as a live note. Never fatal: a broken
+      // The gh-2607 revisit pass runs FIRST: the removal report names
+      // duplicates and self-timed notes; actual tombstoning happens only
+      // with the explicit reap opt-in (a scheduled maintain must never
+      // silently delete across replicas). A revisit deletion must not
+      // re-enter consolidation as a live note. Never fatal: a broken
       // revisit degrades, maintenance continues.
       try {
-        await revisit();
+        await revisit(reap: reap);
       } on Object catch (error) {
         onDegrade?.call('memory maintain: revisit pass failed: $error');
       }

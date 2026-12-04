@@ -9,6 +9,8 @@
 /// never the value — no new secrets on runners, no interactive auth.
 library;
 
+import 'dart:math';
+
 import 'package:flutter_agent_memory/flutter_agent_memory.dart';
 
 import '../../memory_config.dart';
@@ -16,12 +18,33 @@ import 'memory_replica.dart';
 
 /// Environment variable the legs already carry for runner identity
 /// (explicit config wins over it, the host fallback wins last).
-const fahRunnerIdEnv = 'FAH_RUNER_ID';
+const fahRunnerIdEnv = 'FAH_RUNNER_ID';
+
+/// The per-process instance nonce behind [MemorySyncEndpoint
+/// .defaultRunnerId]: minted ONCE per process from a secure RNG, so every
+/// replica this process creates shares one stable, unique identity even
+/// when the host fallback (a shared checked-out absolute path) collides.
+final String _processNonce = () {
+  final random = Random.secure();
+  return List.generate(
+    6,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}();
 
 /// The sync endpoint factory (see the library docs).
 abstract final class MemorySyncEndpoint {
+  /// A machine-unique default runner id: [stem] (the shared project root
+  /// / cwd) plus a per-process nonce. Two ephemeral legs that check out
+  /// the SAME absolute path must never mint colliding op ids — with the
+  /// old `fa-<cwd>` default, `fa-<cwd>@1:add` collided across legs and
+  /// the merge engine silently dropped the second offline-queued note.
+  /// Stable within one process (the header resolution and the controller
+  /// clock must agree on the identity).
+  static String defaultRunnerId(String stem) => '$stem#$_processNonce';
+
   /// The identity headers for [config]: the runner id (explicit config →
-  /// `FAH_RUNER_ID` → [fallbackRunnerId]) under `x-fa-runner`, and the
+  /// `FAH_RUNNER_ID` → [fallbackRunnerId]) under `x-fa-runner`, and the
   /// bearer token read from the environment under `authorization` (only
   /// when the env var NAME resolves to a non-empty value).
   static Map<String, String> resolveHeaders(

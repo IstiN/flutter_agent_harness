@@ -5,21 +5,29 @@
 /// store today, `HttpKbStorage` for the hosted backend) to the replica
 /// contract:
 ///
-/// - an append-only `sync/events.jsonl` replication log (at-least-once:
-///   events are never rewritten, pulls are replayable);
+/// - **per-op event objects** under `sync/events/<sha256(opId)>.md` —
+///   one whole-object write per op, never a read-modify-write of a
+///   shared log (gh-2607 review: the original single `sync/events.jsonl`
+///   file lost events when two runners pushed concurrently, because
+///   `HttpKbStorage.writeFile` is a plain whole-file PUT — last writer
+///   wins). Two runners pushing different ops touch different objects;
+///   re-pushing the same op rewrites identical content (idempotent,
+///   at-least-once safe);
 /// - materialized `note/` entities so the store keeps working for every
 ///   other reader (search, list, the `<memory>` prompt section) — an add
 ///   writes the note, a delete removes the materialized copy while the
-///   tombstone stays in the log;
-/// - cursored pagination over the log: cursors are post-parse indexes,
-///   so a delete racing a pull never yields the deleted id twice (E3)
-///   and corrupt (torn) log lines are skipped, never fatal.
+///   tombstone object stays;
+/// - cursored pagination over the stamp-sorted op list: cursors are
+///   post-parse indexes, so a delete racing a pull never yields the
+///   deleted id twice (E3) and corrupt (torn) objects are skipped, never
+///   fatal.
 ///
 /// Pure Dart: the storage adapter does all I/O, so web stays compileable.
 library;
 
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_agent_memory/flutter_agent_memory.dart';
 
 import 'memory_sync_event.dart';
@@ -35,9 +43,9 @@ abstract interface class MemoryReplica {
   /// events (at-least-once pulls).
   Future<ReplicaPullPage> pull({int cursor = 0, int pageSize = 200});
 
-  /// Appends [events] to the replication log (and materializes/retires the
-  /// note entities). At-least-once: re-pushing an applied op id is deduped
-  /// downstream by the merge engine, not here.
+  /// Appends [events] to the replication store (and materializes/retires
+  /// the note entities). At-least-once: re-pushing an applied op id is
+  /// deduped downstream by the merge engine, not here.
   Future<void> push(Iterable<MemorySyncEvent> events);
 }
 
@@ -55,8 +63,18 @@ final class ReplicaPullPage {
 final class KbMemoryReplica implements MemoryReplica {
   KbMemoryReplica(this._storage);
 
-  /// The replication log path, relative to the store root.
-  static const eventLogPath = 'sync/events.jsonl';
+  /// The per-op event prefix: each op is its OWN object — one
+  /// whole-object write per op, never a read-modify-write of a shared
+  /// file (the old single `sync/events.jsonl` log lost events when two
+  /// runners pushed concurrently over a plain whole-file PUT).
+  static const eventDirPrefix = 'sync/events/';
+
+  /// The per-op object path for [opId]: the URL/filename-safe sha256
+  /// digest (op ids carry `@`/`:`/path characters; the JSON payload
+  /// carries the verbatim opId). The same op always maps to the same
+  /// object, so a re-push is an idempotent content rewrite.
+  static String eventPath(String opId) =>
+      '$eventDirPrefix${sha256.convert(utf8.encode(opId))}.md';
 
   /// Deterministic epoch for the materialized notes' date frontmatter:
   /// the logical stamp counter orders notes (no wall clock anywhere, E7).
@@ -76,21 +94,30 @@ final class KbMemoryReplica implements MemoryReplica {
 
   @override
   Future<ReplicaPullPage> pull({int cursor = 0, int pageSize = 200}) async {
-    final events = await _readLog();
+    final events = await _readAll();
     final end = cursor + pageSize;
     final slice = <MemorySyncEvent>[];
     var i = cursor;
     for (; i < events.length && i < end; i++) {
       slice.add(events[i]);
     }
-    return ReplicaPullPage(events: slice, nextCursor: i < events.length ? i : null);
+    return ReplicaPullPage(
+      events: slice,
+      nextCursor: i < events.length ? i : null,
+    );
   }
 
   @override
   Future<void> push(Iterable<MemorySyncEvent> events) async {
-    final lines = await _readLog();
     for (final event in events) {
-      lines.add(event);
+      // One whole-object write per op: two runners pushing different ops
+      // touch different objects, so a concurrent push can never lose an
+      // event (last-writer-wins over one shared file could). Re-pushing
+      // the same op rewrites identical content — idempotent.
+      await _storage.writeFile(
+        eventPath(event.opId),
+        jsonEncode(event.toJson()),
+      );
       switch (event.kind) {
         case SyncOpKind.add:
           await _storage.writeEntity('note', event.noteId, _renderNote(event));
@@ -98,33 +125,39 @@ final class KbMemoryReplica implements MemoryReplica {
           await _storage.deleteEntity('note', event.noteId);
       }
     }
-    await _writeLog(lines);
   }
 
-  /// The parsed log (corrupt lines skipped — a torn write must not strand
-  /// pulls; the log is append-only so a re-push re-serializes cleanly).
-  Future<List<MemorySyncEvent>> _readLog() async {
-    final raw = await _storage.readFile(eventLogPath);
-    if (raw == null || raw.isEmpty) return <MemorySyncEvent>[];
+  /// Every stored op, in stamp order — the merge engine's total order
+  /// (counter, kind, runner id), op id as the final tie-break. Per-op
+  /// objects have no inherent sequence, so the sort makes pulls
+  /// deterministic on every storage. Corrupt (torn) objects are skipped,
+  /// never fatal; only pages of this list are parsed per pull, so a page
+  /// never re-reads the whole store's payloads.
+  Future<List<MemorySyncEvent>> _readAll() async {
+    final paths = await _storage.listFilePaths(eventDirPrefix);
     final events = <MemorySyncEvent>[];
-    for (final line in raw.split('\n')) {
-      if (line.trim().isEmpty) continue;
+    for (final path in paths) {
+      if (!path.startsWith(eventDirPrefix)) continue;
+      final raw = await _storage.readFile(path);
+      if (raw == null || raw.isEmpty) continue;
       try {
-        final decoded = (jsonDecode(line) as Map).cast<String, dynamic>();
-        events.add(MemorySyncEvent.fromJson(decoded));
+        events.add(
+          MemorySyncEvent.fromJson(
+            (jsonDecode(raw) as Map).cast<String, dynamic>(),
+          ),
+        );
       } on Object {
-        continue; // corrupt line — skip, never fatal
+        continue; // corrupt object — skip, never fatal
       }
     }
+    events.sort(_stampOrder);
     return events;
   }
 
-  Future<void> _writeLog(List<MemorySyncEvent> events) async {
-    final buffer = StringBuffer();
-    for (final event in events) {
-      buffer.writeln(jsonEncode(event.toJson()));
-    }
-    await _storage.writeFile(eventLogPath, buffer.toString());
+  static int _stampOrder(MemorySyncEvent a, MemorySyncEvent b) {
+    final byStamp = a.stamp.compareTo(b.stamp);
+    if (byStamp != 0) return byStamp;
+    return a.opId.compareTo(b.opId);
   }
 
   /// Materializes an add event as the package's note markdown so any

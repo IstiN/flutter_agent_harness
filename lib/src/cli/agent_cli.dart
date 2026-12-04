@@ -505,16 +505,19 @@ class AgentCli {
       // gh-2607: sync degradations (offline boot note, queued-after-failure
       // warnings) are visible in the diagnostic log, never silent.
       onDegrade: (message) => logDiagnostic('[memory] $message'),
+      // gh-2607 review: the fallback identity carries a per-process nonce
+      // — a bare `fa-<cwd>` collides across legs that checked out the
+      // same absolute path and silently dropped offline-queued notes.
       syncReplica: MemorySyncEndpoint.replicaFor(
         syncConfig,
         environment: environment,
-        fallbackRunnerId: 'fa-${env.cwd}',
+        fallbackRunnerId: MemorySyncEndpoint.defaultRunnerId('fa-${env.cwd}'),
       ),
       syncRunnerId: MemorySyncEndpoint.resolveHeaders(
-            syncConfig ?? const MemorySyncConfig(),
-            environment: environment,
-            fallbackRunnerId: 'fa-${env.cwd}',
-          )['x-fa-runner'],
+        syncConfig ?? const MemorySyncConfig(),
+        environment: environment,
+        fallbackRunnerId: MemorySyncEndpoint.defaultRunnerId('fa-${env.cwd}'),
+      )['x-fa-runner'],
       // gh-1510: the memory package logs via print(); in TUI mode that
       // writes raw bytes into the CellRenderer's frame stream and desyncs
       // the screen (visibly eaten characters). Route those lines to the

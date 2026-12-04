@@ -36,10 +36,7 @@ final class MemoryRevisitRemoval {
 
 /// The pass outcome: removals (with reasons) and what survived.
 final class MemoryRevisitReport {
-  const MemoryRevisitReport({
-    required this.removals,
-    required this.keptIds,
-  });
+  const MemoryRevisitReport({required this.removals, required this.keptIds});
 
   final List<MemoryRevisitRemoval> removals;
   final List<String> keptIds;
@@ -49,13 +46,19 @@ final class MemoryRevisitReport {
 
 /// The revisit engine (see the library docs).
 abstract final class MemoryRevisit {
-  /// Time-bounded fact markers: the note only held while the problem was
-  /// unsolved (solved problems must rot). Word-bound anchored, plain case
-  /// — no wall clock, no LLM, deterministic by construction.
+  /// Time-bounded fact markers: ONLY explicitly self-timed phrases —
+  /// text that declares its own expiry ("for now", "temporary
+  /// workaround", "superseded by"). The gh-2607 review rejected the
+  /// original broad word list: "currently", "broken", "workaround",
+  /// "obsolete" appear in genuinely durable facts ("auth is currently
+  /// broken on Windows runners — use Linux"), and a substring match
+  /// cannot tell "still true" from "stale" while the deletion propagates
+  /// irreversibly to every replica. Word-bound anchored, plain case — no
+  /// wall clock, no LLM, deterministic by construction. Deletions on
+  /// these markers still require the explicit reap opt-in (the report
+  /// alone names the candidates).
   static final _temporalMarkers = RegExp(
-    r'\b(currently|right\s+now|for\s+now|temporary|temp\s+fix|workaround|'
-    r'work\s+around|superseded|obsolete|no\s+longer|until\s+the\s+fix|'
-    r'broken)\b',
+    r'\b(temporary\s+workaround|for\s+now|superseded\s+by)\b',
     caseSensitive: false,
   );
 

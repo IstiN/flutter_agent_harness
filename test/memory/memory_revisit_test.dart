@@ -47,15 +47,16 @@ void main() {
         temporal1,
         temporal2,
       ]);
-      expect(report.removedIds, unorderedEquals([dup1.id, dup2.id, temporal1.id, temporal2.id]));
+      expect(
+        report.removedIds,
+        unorderedEquals([dup1.id, dup2.id, temporal1.id, temporal2.id]),
+      );
       expect(report.keptIds, unorderedEquals([durable.id, durable2.id]));
       // Every removal carries a reason.
       for (final r in report.removals) {
         expect(r.reason, isNotEmpty);
       }
-      final reasons = {
-        for (final r in report.removals) r.id: r.reason,
-      };
+      final reasons = {for (final r in report.removals) r.id: r.reason};
       expect(reasons[dup1.id]!.toLowerCase(), contains('duplicate'));
       expect(reasons[temporal1.id]!.toLowerCase(), contains('time-bounded'));
     });
@@ -69,83 +70,171 @@ void main() {
     test('an empty corpus revisits to nothing', () {
       expect(MemoryRevisit.revisit(const []).removals, isEmpty);
     });
+
+    test('gh-2607 review regression: ordinary words never delete durable '
+        'facts — only explicitly self-timed phrases rot', () {
+      final durable = const MemoryRevisitNote(
+        id: 'n_0101_1111',
+        text: 'auth is currently broken on Windows runners — use Linux',
+      );
+      final durable2 = const MemoryRevisitNote(
+        id: 'n_0102_2222',
+        text: 'workaround for gh-9999 is to pin the SDK version',
+      );
+      final durable3 = const MemoryRevisitNote(
+        id: 'n_0103_3333',
+        text: 'the flag is obsolete, but the note explains why it existed',
+      );
+      final report = MemoryRevisit.revisit([durable, durable2, durable3]);
+      expect(
+        report.removedIds,
+        isEmpty,
+        reason:
+            '"currently"/"broken"/"workaround"/"obsolete" appear in '
+            'genuinely durable facts — the solver must decide, not a regex',
+      );
+      // The explicitly self-timed phrases still rot.
+      final selfTimed = MemoryRevisit.revisit([
+        const MemoryRevisitNote(
+          id: 'n_0104_4444',
+          text: 'for now the leg needs a manual retry',
+        ),
+        const MemoryRevisitNote(
+          id: 'n_0105_5555',
+          text: 'a temporary workaround until the endpoint ships',
+        ),
+        const MemoryRevisitNote(
+          id: 'n_0106_6666',
+          text: 'superseded by gh-9999 — safe to drop',
+        ),
+      ]);
+      expect(selfTimed.removedIds, hasLength(3));
+    });
   });
 
   group('MemoryController.revisit (AC5 curated corpus)', () {
-    test('the pass deletes stale notes and writes the removal report',
-        () async {
-      final env = MemoryExecutionEnv(cwd: '/work');
-      final controller = MemoryController(env: env);
-      final durable = await controller.add(text: 'the durable convention fact');
-      final temporal = await controller.add(
-        text: 'Currently broken: use this workaround for now, retry the leg',
-      );
-      // A near-duplicate as the sync/migration path produces them: two
-      // stores held the same fact under different ids (concurrent offline
-      // adds, E6 migration) — the package's capture-time dedup never sees
-      // those, so the note lands as a distinct file and revisit must
-      // recognize it as the same fact.
-      const dupId = 'n_9999_zzzz';
-      await env.writeFile(
-        '/work/.fah/memory/note/$dupId.md',
-        '---\n'
-        'id: "$dupId"\n'
-        'type: "note"\n'
-        'author: "fa-sync"\n'
-        'date: "2026-12-01"\n'
-        'tags: []\n'
-        '---\n'
-        '# Note: $dupId\n'
-        '\n'
-        'The durable convention fact\n',
-      );
+    test(
+      'the pass deletes stale notes and writes the removal report',
+      () async {
+        final env = MemoryExecutionEnv(cwd: '/work');
+        final controller = MemoryController(env: env);
+        final durable = await controller.add(
+          text: 'the durable convention fact',
+        );
+        final temporal = await controller.add(
+          text: 'Currently broken: use this workaround for now, retry the leg',
+        );
+        // A near-duplicate as the sync/migration path produces them: two
+        // stores held the same fact under different ids (concurrent offline
+        // adds, E6 migration) — the package's capture-time dedup never sees
+        // those, so the note lands as a distinct file and revisit must
+        // recognize it as the same fact.
+        const dupId = 'n_9999_zzzz';
+        await env.writeFile(
+          '/work/.fah/memory/note/$dupId.md',
+          '---\n'
+              'id: "$dupId"\n'
+              'type: "note"\n'
+              'author: "fa-sync"\n'
+              'date: "2026-12-01"\n'
+              'tags: []\n'
+              '---\n'
+              '# Note: $dupId\n'
+              '\n'
+              'The durable convention fact\n',
+        );
 
-      final report = await controller.revisit();
-      expect(
-        report.removedIds,
-        unorderedEquals([temporal.id, dupId]),
-      );
-      expect(report.keptIds, contains(durable.id));
+        final report = await controller.revisit(reap: true);
+        expect(report.removedIds, unorderedEquals([temporal.id, dupId]));
+        expect(report.keptIds, contains(durable.id));
 
-      // The store holds ZERO notes matching the stale criteria afterwards.
-      final remaining = (await controller.list(limit: 50)).map((e) => e.id);
-      expect(remaining, [durable.id]);
+        // The store holds ZERO notes matching the stale criteria afterwards.
+        final remaining = (await controller.list(limit: 50)).map((e) => e.id);
+        expect(remaining, [durable.id]);
 
-      // The removal report persists (what and why).
-      final reportFile = await controller.lastRevisitReport();
-      expect(reportFile, isNotNull);
-      expect(reportFile!, contains(temporal.id));
-      expect(reportFile, contains(dupId));
-      expect(reportFile, contains('time-bounded'));
-      expect(reportFile, contains('duplicate'));
-    });
+        // The removal report persists (what and why).
+        final reportFile = await controller.lastRevisitReport();
+        expect(reportFile, isNotNull);
+        expect(reportFile!, contains(temporal.id));
+        expect(reportFile, contains(dupId));
+        expect(reportFile, contains('time-bounded'));
+        expect(reportFile, contains('duplicate'));
+      },
+    );
 
-    test('a second pass is a no-op (idempotent, nothing to rot)', () async {
-      final env = MemoryExecutionEnv(cwd: '/work');
-      final controller = MemoryController(env: env);
-      await controller.add(text: 'Currently a temporary workaround');
-      await controller.revisit();
-      final second = await controller.revisit();
-      expect(second.removedIds, isEmpty);
-      expect(second.keptIds, isEmpty);
-    });
+    test(
+      'gh-2607 review regression: the default pass never tombstones — '
+      'the removal list is a REPORT, deletes need the explicit reap',
+      () async {
+        final env = MemoryExecutionEnv(cwd: '/work');
+        final controller = MemoryController(env: env);
+        final durable = await controller.add(
+          text: 'the durable convention fact',
+        );
+        final temporal = await controller.add(
+          text: 'a temporary workaround, superseded by the pinned SDK',
+        );
+        const dupId = 'n_9998_yyyy';
+        await env.writeFile(
+          '/work/.fah/memory/note/$dupId.md',
+          '---\n'
+              'id: "$dupId"\n'
+              'type: "note"\n'
+              'author: "fa-sync"\n'
+              'date: "2026-12-01"\n'
+              'tags: []\n'
+              '---\n'
+              '# Note: $dupId\n'
+              '\n'
+              'The durable convention fact\n',
+        );
 
-    test('maintain() runs the revisit as the reap pass first', () async {
-      final env = MemoryExecutionEnv(cwd: '/work');
-      final controller = MemoryController(env: env);
-      await controller.add(text: 'the durable fact stays');
-      await controller.add(text: 'temporary workaround, superseded already');
-      final ran = await controller.maintain();
-      expect(ran, isTrue);
-      final remaining = (await controller.list(limit: 50)).map((e) => e.text);
-      expect(
-        remaining.join(' | '),
-        contains('the durable fact stays'),
-      );
-      expect(
-        remaining.join(' | '),
-        isNot(contains('superseded')),
-      );
-    });
+        // Default: the report names the stale notes, the store keeps them.
+        final report = await controller.revisit();
+        expect(report.removedIds, unorderedEquals([temporal.id, dupId]));
+        final afterReport = (await controller.list(limit: 50)).map((e) => e.id);
+        expect(
+          afterReport,
+          containsAll([temporal.id, dupId]),
+          reason: 'irreversible cross-replica deletion needs the opt-in',
+        );
+
+        // The explicit reap tombstones exactly the reported list.
+        final reaped = await controller.revisit(reap: true);
+        expect(reaped.removedIds, unorderedEquals([temporal.id, dupId]));
+        final remaining = (await controller.list(limit: 50)).map((e) => e.id);
+        expect(remaining, [durable.id]);
+      },
+    );
+
+    test(
+      'maintain() runs the revisit report pass — it does NOT reap',
+      () async {
+        final env = MemoryExecutionEnv(cwd: '/work');
+        final controller = MemoryController(env: env);
+        await controller.add(text: 'the durable fact stays');
+        await controller.add(text: 'temporary workaround, superseded already');
+        final ran = await controller.maintain();
+        expect(ran, isTrue);
+        final remaining = (await controller.list(limit: 50)).map((e) => e.text);
+        expect(
+          remaining.join(' | '),
+          contains('superseded'),
+          reason: 'scheduled maintenance must never silently tombstone',
+        );
+      },
+    );
+
+    test(
+      'a second reap pass is a no-op (idempotent, nothing to rot)',
+      () async {
+        final env = MemoryExecutionEnv(cwd: '/work');
+        final controller = MemoryController(env: env);
+        await controller.add(text: 'a temporary workaround for now');
+        await controller.revisit(reap: true);
+        final second = await controller.revisit(reap: true);
+        expect(second.removedIds, isEmpty);
+      },
+    );
   });
 }

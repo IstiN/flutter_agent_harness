@@ -62,8 +62,7 @@ final class MemorySyncController {
     onRemoteDelete,
     this.maxNoteBytes = 64 * 1024,
     this.onDegrade,
-  }) :
-       // ignore: prefer_initializing_formals
+  }) : // ignore: prefer_initializing_formals
        _replica = replica,
        // ignore: prefer_initializing_formals
        _queue = queue,
@@ -109,7 +108,7 @@ final class MemorySyncController {
         text.length,
         'text',
         'memory note exceeds the $maxNoteBytes-byte limit (E4: explicit '
-        'error, never truncation)',
+            'error, never truncation)',
       );
     }
     final event = _clock.mintAdd(noteId: noteId, text: text, tags: tags);
@@ -147,20 +146,12 @@ final class MemorySyncController {
         'memory: offline — the hosted store is unreachable; writes stay '
         'in the local cache and queue (nothing is dropped)',
       );
-      return const MemorySyncOutcome(
-        offline: true,
-        pushed: 0,
-        pulled: 0,
-      );
+      return const MemorySyncOutcome(offline: true, pushed: 0, pulled: 0);
     }
     final pushed = await _drain();
     final pulled = await _pull();
     _state.observeInto(_clock);
-    return MemorySyncOutcome(
-      offline: false,
-      pushed: pushed,
-      pulled: pulled,
-    );
+    return MemorySyncOutcome(offline: false, pushed: pushed, pulled: pulled);
   }
 
   /// Drains the queue in mint order; a mid-drain failure stops the drain
@@ -172,8 +163,7 @@ final class MemorySyncController {
         await _replica.push([event]);
       } on Object catch (error) {
         onDegrade?.call(
-          'memory sync: drain stopped at ${event.noteId}, ${await _queue
-              .count()} op(s) stay queued: $error',
+          'memory sync: drain stopped at ${event.noteId}, ${await _queue.count()} op(s) stay queued: $error',
         );
         break;
       }
@@ -184,13 +174,17 @@ final class MemorySyncController {
   }
 
   /// Pulls pages until the end, applying each event through the merge
-  /// rules and firing the local-cache callbacks for the deltas.
+  /// rules and firing the local-cache callbacks for the deltas. The
+  /// callbacks are awaited (gh-2607 review: a fire-and-forget remote
+  /// materialization turned an I/O failure into an unhandled async
+  /// exception, and [MemorySyncController.sync] reported its outcome
+  /// before the cache writes completed).
   Future<int> _pull() async {
     var pulled = 0;
     while (true) {
       final page = await _replica.pull(cursor: _pullCursor);
       for (final event in page.events) {
-        _applyRemote(event);
+        await _applyRemote(event);
         pulled++;
       }
       final next = page.nextCursor;
@@ -201,21 +195,37 @@ final class MemorySyncController {
   }
 
   /// Applies one remote event; callbacks fire only for the deltas (a
-  /// re-delivered event is a no-op — exactly-once).
-  void _applyRemote(MemorySyncEvent event) {
+  /// re-delivered event is a no-op — exactly-once). A failed cache
+  /// materialization degrades visibly like every other write path, never
+  /// throws out of the sync round.
+  Future<void> _applyRemote(MemorySyncEvent event) async {
     switch (event.kind) {
       case SyncOpKind.add:
         final wasLive = _state.isLive(event.noteId);
         _state.apply(event);
         final winning = _state.liveEvent(event.noteId);
         if (!wasLive && winning != null && winning.opId == event.opId) {
-          _onRemoteAdd(event);
+          try {
+            await _onRemoteAdd(event);
+          } on Object catch (error) {
+            onDegrade?.call(
+              'memory sync: remote add of ${event.noteId} failed to '
+              'materialize in the local cache: $error',
+            );
+          }
         }
       case SyncOpKind.delete:
         final wasLive = _state.isLive(event.noteId);
         _state.apply(event);
         if (wasLive && !_state.isLive(event.noteId)) {
-          _onRemoteDelete(event.noteId, event.stamp);
+          try {
+            await _onRemoteDelete(event.noteId, event.stamp);
+          } on Object catch (error) {
+            onDegrade?.call(
+              'memory sync: remote delete of ${event.noteId} failed to '
+              'materialize in the local cache: $error',
+            );
+          }
         }
     }
   }

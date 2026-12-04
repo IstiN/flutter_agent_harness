@@ -19,11 +19,16 @@ import 'memory_sync_event.dart';
 final class MemoryReplicaState {
   final Map<String, MemorySyncEvent> _adds = {};
   final Map<String, SyncStamp> _deletes = {};
-  final Set<String> _appliedOpIds = {};
+  final Set<String> _appliedOps = {};
 
-  /// Applies one event. Re-applying an op id is a no-op.
+  /// Applies one event. Re-applying an op is a no-op. The dedup key is
+  /// opId + noteId: at-least-once redelivery of the same op is exactly
+  /// once, and two events that collide on opId but carry DIFFERENT note
+  /// ids (the same default identity minted on two ephemeral legs that
+  /// share a checked-out path) are different facts — neither may be
+  /// silently dropped.
   void apply(MemorySyncEvent event) {
-    if (!_appliedOpIds.add(event.opId)) return;
+    if (!_appliedOps.add('${event.opId}\u{241F}${event.noteId}')) return;
     switch (event.kind) {
       case SyncOpKind.add:
         final current = _adds[event.noteId];
@@ -64,8 +69,7 @@ final class MemoryReplicaState {
   SyncStamp? tombstoneStamp(String noteId) => _deletes[noteId];
 
   /// The live note ids, sorted (stable list/search order).
-  List<String> get liveNoteIds =>
-      _adds.keys.where(isLive).toList()..sort();
+  List<String> get liveNoteIds => _adds.keys.where(isLive).toList()..sort();
 
   /// All events applied so far (adds + deletes), in first-application
   /// order — what a fresh replica needs to converge.
@@ -87,8 +91,9 @@ final class MemoryReplicaState {
     }
   }
 
-  /// The op ids this state has already applied (exactly-once accounting).
-  Set<String> get appliedOpIds => Set.unmodifiable(_appliedOpIds);
+  /// The op identities this state has already applied (exactly-once
+  /// accounting; each entry is `<opId>␟<noteId>`).
+  Set<String> get appliedOpIds => Set.unmodifiable(_appliedOps);
 
   /// Lifts [clock] past every stamp in this state (the Lamport receive
   /// rule — the next local event outranks everything merged so far).
