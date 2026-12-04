@@ -1736,5 +1736,6 @@
   },
   "panelCloseTooltip": "Закрыть панель",
   "panelCollapseTooltip": "Свернуть панель",
-  "panelSwapDockTooltip": "Перенести панель на другую сторону"
+  "panelSwapDockTooltip": "Перенести панель на другую сторону",
+  "panelCrashedMessage": "Панель аварийно завершилась"
 }

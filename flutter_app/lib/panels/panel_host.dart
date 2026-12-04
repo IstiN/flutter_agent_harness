@@ -67,7 +67,13 @@ class PanelHost extends StatelessWidget {
             child: Visibility(
               visible: !collapsed,
               maintainState: true,
-              child: PanelAppSurface(app: app, errorBuilder: _errorSlate),
+              child: PanelAppSurface(
+                app: app,
+                // gh-2620 review T7: the crash slate follows the shell
+                // locale like the header copy (the l10n guard also
+                // red-blocks hardcoded user-facing English here).
+                errorBuilder: (error) => _errorSlate(context, error),
+              ),
             ),
           ),
         ],
@@ -163,14 +169,14 @@ final class _PanelHeader extends StatelessWidget {
   }
 }
 
-Widget _errorSlate(Object error) => Center(
+Widget _errorSlate(BuildContext context, Object error) => Center(
   key: const ValueKey('panelHostErrorSlate'),
   child: Column(
     mainAxisSize: MainAxisSize.min,
     children: [
       const Icon(Icons.error_outline),
       const SizedBox(height: 8),
-      const Text('This panel has crashed'),
+      Text(context.l10n.panelCrashedMessage),
     ],
   ),
 );

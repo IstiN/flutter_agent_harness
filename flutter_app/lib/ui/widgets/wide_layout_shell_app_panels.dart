@@ -5,12 +5,14 @@
 import 'dart:async';
 
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/panels/flutter_panel_app.dart';
 import 'package:fa/panels/panel_app.dart';
 import 'package:fa/panels/panel_host.dart';
+import 'package:fa/panels/panel_messaging.dart';
 import 'package:fa/panels/panel_registry.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
@@ -68,7 +70,24 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       title: declared.title,
       entry: declared,
       widgetBuilder: builder,
+      // gh-2620 messaging: the embedded twin over the shell hub — gated
+      // by the module's declared `panels` permission (I7 both sides).
+      messaging: declared.permissions.contains('panels')
+          ? PanelMessaging(hub: panelMessages, appId: declared.id)
+          : null,
     );
+    // The module is a messaging target only when it declared the panels
+    // permission; acceptsFrom is deny-by-default (its own declaration).
+    if (app.messaging != null) {
+      panelMessages.register(
+        PanelMessageTarget(
+          appId: declared.id,
+          acceptsFrom: declared.acceptsFrom,
+          panelsPermitted: true,
+          deliver: app.messaging!.deliver,
+        ),
+      );
+    }
     return panelApps[appId] = app;
   }
 
@@ -92,8 +111,28 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       fsRevision: service.fsRevision,
       appService: service,
       onClose: () => panelRegistry.close(placement.appId),
+      // gh-2620 messaging: the live engine registers as a message target
+      // (re-armed on every reload — the map always holds the running
+      // engine).
+      onEngine: (engine) => _registerJsrPanelTarget(info, engine),
     );
     return panelApps[placement.appId] = app;
+  }
+
+  /// gh-2620 messaging: wires the JSR panel app into the message hub —
+  /// the engine handle delivers `panels.message` events; `acceptsFrom`
+  /// and the `panels` permission come from the app's manifest (I7: the
+  /// fence is deny-by-default).
+  void _registerJsrPanelTarget(JsAppInfo info, JsAppEngine engine) {
+    panelEngines[info.id] = engine;
+    panelMessages.register(
+      PanelMessageTarget(
+        appId: info.id,
+        acceptsFrom: info.acceptsFrom,
+        panelsPermitted: info.declaredPermissions.panels,
+        deliver: (envelope) => engine.callEvent('panels.message', envelope),
+      ),
+    );
   }
 
   AppPermissionsStore _panelPermissionsStore(AgentService service) =>
@@ -200,11 +239,26 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     _closeCenterInstance(entry.appId);
     // Last wins (OQ-1): docking on the right displaces a docked right
     // presentation; the left dock and the right presentation coexist.
-    final resolvedDock = panelRegistry.resolveDock(entry.dock, entry.appId);
+    final resolvedDock = _enforceDeclaredDocks(
+      entry.appId,
+      panelRegistry.resolveDock(entry.dock, entry.appId),
+      declared: _declaredDocksFor(
+        entry.appId,
+        embedded: ProductConfigScope.of(context).flutterApps
+            .where((app) => app.id == entry.appId)
+            .singleOrNull,
+      ),
+    );
     if (resolvedDock == PanelDock.right && appPresentation != null) {
       unawaited(dismissPresentedSurface());
     }
-    panelRegistry.toggle(appId: entry.appId, kind: kind, dock: entry.dock);
+    panelRegistry.toggle(
+      appId: entry.appId,
+      kind: kind,
+      dock: resolvedDock == PanelDock.left
+          ? FaProductPanelDock.left
+          : FaProductPanelDock.right,
+    );
   }
 
   /// gh-2620 E1: docking an app that is open in the center closes the
@@ -233,7 +287,11 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     if (embedded != null && FlutterPanelApps.builderFor(app.id) == null) {
       return false;
     }
-    final resolvedDock = panelRegistry.resolveDock(dock, app.id);
+    final resolvedDock = _enforceDeclaredDocks(
+      app.id,
+      panelRegistry.resolveDock(dock, app.id),
+      declared: _declaredDocksFor(app.id, embedded: embedded),
+    );
     if (resolvedDock == PanelDock.right && appPresentation != null) {
       unawaited(dismissPresentedSurface());
     }
@@ -242,9 +300,44 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     panelRegistry.open(
       appId: app.id,
       kind: embedded != null ? PanelKind.flutter : PanelKind.jsr,
-      dock: dock,
+      dock: FaProductPanelDock.values.byName(resolvedDock.name),
     );
     return true;
+  }
+
+  /// The declared docks for [appId] (review T5): an embedded module's
+  /// profile declaration, or both docks for a JSR app (no declaration).
+  List<FaProductPanelDock> _declaredDocksFor(
+    String appId, {
+    required FaProductFlutterApp? embedded,
+  }) => embedded?.docks ?? const [FaProductPanelDock.left,
+      FaProductPanelDock.right];
+
+  /// T5: the declared docks gate every open seam. A request outside the
+  /// declaration falls back to the first declared dock (logged) — a
+  /// product that said `docks: ["left"]` is never opened right, no
+  /// matter which seam asked (rail, open_app, or the app's own bridge).
+  PanelDock _enforceDeclaredDocks(
+    String appId,
+    PanelDock requested, {
+    required List<FaProductPanelDock> declared,
+  }) {
+    final dock = switch (requested) {
+      PanelDock.left => FaProductPanelDock.left,
+      PanelDock.right => FaProductPanelDock.right,
+    };
+    if (declared.contains(dock)) return requested;
+    final fallback = switch (declared.first) {
+      FaProductPanelDock.left => PanelDock.left,
+      _ => PanelDock.right,
+    };
+    AppLog.i(
+      'panels',
+      'app "$appId" declared docks '
+          '[${declared.map((d) => d.name).join(', ')}] — the "$dock" '
+          'request falls back to "${fallback.name}"',
+    );
+    return fallback;
   }
 
   /// The `jsr.fa.panels.*` bridge host seam: the CALLING app asks the
@@ -286,10 +379,24 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
             }
           }
         }
-        if (side == FaProductPanelDock.right && appPresentation != null) {
+        // T5: the declared docks gate the app's own open call too — a
+        // product that declared `docks: ["left"]` cannot bridge its way
+        // right.
+        final allowedDock = _enforceDeclaredDocks(
+          appId,
+          panelRegistry.resolveDock(side, appId),
+          declared: _declaredDocksFor(appId, embedded: embedded),
+        );
+        if (allowedDock == PanelDock.right && appPresentation != null) {
           unawaited(dismissPresentedSurface());
         }
-        panelRegistry.open(appId: appId, kind: kind, dock: side);
+        panelRegistry.open(
+          appId: appId,
+          kind: kind,
+          dock: allowedDock == PanelDock.left
+              ? FaProductPanelDock.left
+              : FaProductPanelDock.right,
+        );
         return {'open': true};
       case 'panels.close':
         panelRegistry.close(appId);
@@ -302,12 +409,70 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         if (!panelRegistry.isOpen(appId)) {
           return {'__error': 'the app has no open panel to move'};
         }
+        // T5: a move to an undeclared dock rejects typed (the app
+        // cannot relocate itself outside its product declaration).
+        final declared = _declaredDocksFor(
+          appId,
+          embedded: ProductConfigScope.of(context).flutterApps
+              .where((app) => app.id == appId)
+              .singleOrNull,
+        );
+        final requested = switch (side) {
+          PanelDock.left => FaProductPanelDock.left,
+          PanelDock.right => FaProductPanelDock.right,
+        };
+        if (!declared.contains(requested)) {
+          return {'__error': 'dock-not-declared'};
+        }
         panelRegistry.moveTo(appId, side);
         return {'side': side.name};
       case 'panels.isOpen':
         return {'open': panelRegistry.isOpen(appId)};
+      case 'panels.post':
+        return _panelsPost(appId, args);
+      case 'panels.onMessage':
+        // The JS bootstrap calls this when the app assigns its listener.
+        // Registration itself is bookkeeping — the hub delivers to any
+        // registered TARGET; a miss drops harmlessly host-side.
+        return {'listening': args['registered'] == true};
     }
     return {'__error': 'unknown panels method "$method"'};
+  }
+
+  /// `jsr.fa.panels.post` — the app posts one message to another open
+  /// app. The hub stamps `from` (the engine passes the CALLING app's id;
+  /// a `from` can never be spoofed), enforces the I7 fence (the target's
+  /// `acceptsFrom` + the `panels` permission on both sides), the 64 KiB
+  /// JSON budget, E8 (self = typed no-op) and E9 (per-pair backpressure).
+  Future<Map<String, Object?>> _panelsPost(
+    String appId,
+    Map<String, Object?> args,
+  ) async {
+    final to = (args['to'] ?? '').toString();
+    final type = (args['type'] ?? '').toString();
+    final outcome = await panelMessages.send(
+      from: appId,
+      to: to,
+      type: type,
+      payload: args['payload'],
+    );
+    if (outcome.accepted) {
+      return {
+        'delivered': true,
+        if (outcome.backpressured) 'backpressured': true,
+      };
+    }
+    return switch (outcome.rejection!) {
+      PanelSendRejection.targetNotOpen => {'__error': 'target-not-open'},
+      PanelSendRejection.payloadTooLarge => {'__error': 'payload-too-large'},
+      PanelSendRejection.invalidArgument => {'__error': 'invalid-argument'},
+      // E8: messaging to self resolves as a typed no-op, not a loop.
+      PanelSendRejection.selfNoOp => {'delivered': false, 'reason':
+          'self-no-op'},
+      // I7: dropped host-side with a log — never delivered.
+      PanelSendRejection.notAccepted => {'delivered': false, 'reason':
+          'not-accepted'},
+    };
   }
 
   /// The rail label for an app entry: the flutterApps title or the JSR

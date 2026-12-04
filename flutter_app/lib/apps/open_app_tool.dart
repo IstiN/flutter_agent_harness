@@ -113,10 +113,15 @@ AgentTool openAppTool(
         }
       }
       await launcher(app, dock: dock);
+      // gh-2620 review T6: the shell may fall back to the classic center
+      // push (narrow host, or the dock presenter declined) — the tool
+      // result stays truthful about that instead of claiming a dock that
+      // may not have happened.
       return ToolExecutionResult.text(
         dock == null
             ? "Opened app '${app.name}'"
-            : "Opened app '${app.name}' docked (${dock.name})",
+            : "Requested dock '${dock.name}' for app '${app.name}' — docked "
+                "when the shell can dock; otherwise opened in the center",
       );
     },
   );

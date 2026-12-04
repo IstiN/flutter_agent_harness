@@ -8,6 +8,7 @@
 library;
 
 import 'package:fa/panels/flutter_panel_app.dart';
+import 'package:fa_ui/fa_ui.dart' show debugFaGlassAlwaysFake;
 import 'package:fa/panels/panel_app.dart';
 import 'package:fa/panels/panel_host.dart';
 import 'package:flutter/material.dart';
@@ -70,6 +71,15 @@ final class _CrashingPanelApp implements PanelApp {
 
 void main() {
   setUpAll(ensureGoldenFonts);
+  // HOST-INDEPENDENCE (gh-2620 CI): the panel card renders REAL backdrop
+  // glass (GlassQuality.standard — a BackdropFilter group whose output is
+  // platform-specific: the macOS runner's blur drifted 0.16-0.94% from
+  // the Linux capture). Goldens pin the minimal glass quality (the same
+  // seam debugFaGlassAlwaysFake gives the widget tests) so the four
+  // baselines are pixel-identical on every host; the visual language is
+  // covered by the widget/glass suites, not by cross-host blur noise.
+  setUp(() => debugFaGlassAlwaysFake = true);
+  tearDown(() => debugFaGlassAlwaysFake = false);
 
   testWidgets('an open panel renders header + app surface', (tester) async {
     await _pump(

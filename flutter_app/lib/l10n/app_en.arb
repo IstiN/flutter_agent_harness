@@ -2595,5 +2595,6 @@
   },
   "panelCloseTooltip": "Close panel",
   "panelCollapseTooltip": "Collapse panel",
-  "panelSwapDockTooltip": "Move panel to the other side"
+  "panelSwapDockTooltip": "Move panel to the other side",
+  "panelCrashedMessage": "This panel has crashed"
 }

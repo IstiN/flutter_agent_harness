@@ -6571,6 +6571,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Move panel to the other side'**
   String get panelSwapDockTooltip;
+
+  /// No description provided for @panelCrashedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This panel has crashed'**
+  String get panelCrashedMessage;
 }
 
 class _AppLocalizationsDelegate

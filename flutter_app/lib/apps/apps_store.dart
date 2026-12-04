@@ -63,6 +63,14 @@ Set<String> _platformList(Object? value) => {
     if (item.toString().trim().isNotEmpty) item.toString().trim().toLowerCase(),
 };
 
+/// The manifest `acceptsFrom` list (gh-2620 I7): the app ids whose panel
+/// messages this app accepts. Non-string and blank entries drop silently
+/// (an allowlist item never poisons the field).
+List<String> _acceptsFromList(Object? value) => [
+  for (final item in (value as List?) ?? const <Object?>[])
+    if (item is String && item.trim().isNotEmpty) item.trim(),
+];
+
 /// Declared capabilities of a JS app, parsed from its `manifest.json`.
 ///
 /// Mirrors YoLoIT's widget manifest (`network`, `allowedCommands`) and adds
@@ -319,6 +327,7 @@ class JsAppInfo {
     this.dirOverride,
     this.error,
     this.installSource,
+    this.acceptsFrom = const [],
   });
 
   factory JsAppInfo.fromManifest(
@@ -360,6 +369,10 @@ class JsAppInfo {
       platforms: json.containsKey('platforms')
           ? _platformList(json['platforms'])
           : null,
+      // gh-2620 I7: the app ids whose panel messages this app accepts
+      // (inter-panel messaging fence). Empty accepts NOTHING — deny by
+      // default, like every manifest gate.
+      acceptsFrom: _acceptsFromList(json['acceptsFrom']),
     );
   }
 
@@ -446,6 +459,12 @@ class JsAppInfo {
   /// gallery), `unpacked` (a local folder load, gh-1616), or null when
   /// there is no install record (agent-created apps).
   final String? installSource;
+
+  /// gh-2620 I7: the app ids whose panel messages this app accepts
+  /// (its manifest `acceptsFrom`). Empty accepts NOTHING — the
+  /// inter-panel messaging fence is deny-by-default; undeclared senders
+  /// drop host-side with a log.
+  final List<String> acceptsFrom;
 
   final String icon;
   final String version;

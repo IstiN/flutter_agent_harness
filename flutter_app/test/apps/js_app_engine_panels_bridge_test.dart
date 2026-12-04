@@ -223,4 +223,100 @@ jsr.fa.call('panels.bogus', {}).then(function(result) {
       }
     });
   });
+
+  testWidgets(
+    'panels.post/onMessage ride the same permission+host seam (gh-2620 '
+    'AC10/AC11); a panels.message event reaches the registered listener',
+    (tester) async {
+      await tester.runAsync(() async {
+        final calls = <Map<String, Object?>>[];
+        final env = MemoryExecutionEnv();
+        var engineRef = null;
+        final engine = await _booted(
+          env,
+          permissions: const AppPermissions(panels: true),
+          panelsHost: (appId, {required method, required args}) async {
+            calls.add({
+              'appId': appId,
+              'method': method,
+              'to': (args['to'] ?? '').toString(),
+              'type': (args['type'] ?? '').toString(),
+            });
+            return switch (method) {
+              'panels.post' => {'delivered': true},
+              _ => {'listening': true},
+            };
+          },
+          script: '''
+var got = null;
+jsr.fa.panels.onMessage(function(envelope) {
+  got = envelope;
+  jsr.exportState({got: envelope});
+});
+jsr.fa.panels.post({to: 'other', type: 'tick', payload: {n: 1}}).then(
+  function(result) { jsr.exportState({post: result}); },
+  function(error) { jsr.exportState({post: {__error: '' + error}}); });
+''',
+        );
+        engineRef = engine;
+        try {
+          final post = jsonEncode(engine.exportedState?['post']);
+          expect(post, contains('delivered'));
+          // The host seam receives the CALLING app id (host-stamped
+          // sender — the JS cannot name another from) and the payload.
+          final postCall = calls.singleWhere(
+            (call) => call['method'] == 'panels.post',
+          );
+          expect(postCall['appId'], 'demo');
+          expect(postCall['to'], 'other');
+          expect(postCall['type'], 'tick');
+          final registration = calls.singleWhere(
+            (call) => call['method'] == 'panels.onMessage',
+          );
+          expect(registration['appId'], 'demo');
+          // The reserved event carries the host-stamped envelope into
+          // the JS listener.
+          await engineRef.callEvent('panels.message', {
+            'from': 'sender',
+            'type': 'tick',
+            'payload': {'n': 2},
+          });
+          await Future<void>.delayed(settle);
+          final got = engine.exportedState?['got'];
+          expect(got, isNotNull);
+          expect(got['from'], 'sender');
+          expect(got['type'], 'tick');
+          expect(got['payload'], {'n': 2});
+        } finally {
+          await engineRef.dispose();
+        }
+      });
+    },
+  );
+
+  testWidgets('panels.post without the permission resolves with a denial', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final env = MemoryExecutionEnv();
+      final engine = await _booted(
+        env,
+        permissions: const AppPermissions(),
+        panelsHost: (appId, {required method, required args}) async =>
+            {'delivered': true},
+        script: '''
+jsr.fa.panels.post({to: 'other', type: 't', payload: 1}).then(
+  function(result) { jsr.exportState({result: result}); },
+  function(error) { jsr.exportState({result: {__error: '' + error}}); });
+''',
+      );
+      try {
+        final result = jsonEncode(engine.exportedState?['result']);
+        expect(result, contains('__error'));
+        expect(result, contains('panels permission'));
+      } finally {
+        await engine.dispose();
+      }
+    });
+  });
 }

@@ -5,7 +5,8 @@
 import 'package:flutter/material.dart';
 
 import 'package:fa/apps/apps_store.dart';
-import 'package:fa/apps/js_app_engine.dart' show FaLlmHandler, FaPanelsHost;
+import 'package:fa/apps/js_app_engine.dart'
+    show FaLlmHandler, FaPanelsHost, JsAppEngine;
 import 'package:fa/apps/js_app_view.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -97,6 +98,7 @@ class JsrPanelApp implements PanelApp {
     this.onSendToAgent,
     this.fsRevision,
     this.appService,
+    this.onEngine,
   });
 
   final JsAppInfo app;
@@ -111,6 +113,10 @@ class JsrPanelApp implements PanelApp {
   final ValueNotifier<int>? fsRevision;
   final AgentService? appService;
   final VoidCallback onClose;
+
+  /// gh-2620 messaging: surfaces the live engine to the panel host (the
+  /// `panels.message` delivery handle). Fires on every boot/reload.
+  final void Function(JsAppEngine engine)? onEngine;
 
   @override
   String get appId => app.id;
@@ -129,6 +135,7 @@ class JsrPanelApp implements PanelApp {
       onSendToAgent: onSendToAgent,
       fsRevision: fsRevision,
       agentService: appService,
+      onEngine: onEngine,
       // Panel-hosted: no shell route chrome; the PanelHost owns the header.
       embeddedInPanel: true,
       panelChrome: JsAppPanelChrome(

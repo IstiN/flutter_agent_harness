@@ -60,7 +60,9 @@ typedef FaPlatformHandler =
 /// gh-2620 dock-panels host seam behind `jsr.fa.panels.*`. The shell
 /// installs it only where a panel-capable wide shell is running; it
 /// receives the CALLING app's id (I5: an app may dock only its own
-/// content) plus the bridge method and args.
+/// content) plus the bridge method and args. `panels.post` /
+/// `panels.onMessage` ride the same seam — the host routes inter-panel
+/// messages and stamps the real sender (a `from` can never be spoofed).
 typedef FaPanelsHost =
     Future<Map<String, Object?>> Function(
       String appId, {
@@ -121,6 +123,10 @@ abstract interface class FaThemeBridge {
 ///   (docks the app's OWN content in a shell panel; the wide shell
 ///   installs the [FaPanelsHost] — other hosts reject with "not
 ///   available on this host")
+/// - `jsr.fa.panels.post` / `jsr.fa.panels.onMessage(fn)` →
+///   [AppPermissions.panels] too (gh-2620 inter-panel messaging: the
+///   host routes `{from, type, payload}` envelopes between open apps —
+///   the receiver's manifest `acceptsFrom` gates the sender).
 /// - `jsr.fa.asr.record` / `jsr.fa.asr.transcribe` →
 ///   [AppPermissions.microphone] (real backend via [AsrApi]; requests OS
 ///   microphone access on first use; transcription rides the configured
@@ -1084,6 +1090,34 @@ jsr.fa.panels = {
   isOpen: function() { return jsr.fa.call('panels.isOpen', {}); },
 };
 
+// Inter-panel messaging (gh-2620 AC10/AC11): post({to, type, payload})
+// resolves {delivered[, backpressured]} or a typed {'__error': code}
+// (target-not-open / payload-too-large / invalid-argument). The HOST
+// stamps the real sender — a `from` can never be spoofed — and delivers
+// {from, type, payload} envelopes through the reserved 'panels.message'
+// event to the handler registered via onMessage(fn). The receiving app's
+// manifest `acceptsFrom` gates who may address it (undeclared senders
+// are dropped host-side with a log); payloads are JSON data ≤ 64 KiB
+// (I6: data, never code).
+jsr._panelsMessageFn = null;
+jsr.fa.panels.post = function(message) {
+  message = message || {};
+  return jsr.fa.call('panels.post', {
+    to: message.to,
+    type: message.type,
+    payload: message.payload === undefined ? null : message.payload,
+  });
+};
+jsr.fa.panels.onMessage = function(handler) {
+  jsr._panelsMessageFn = (typeof handler === 'function') ? handler : null;
+  return jsr.fa.call('panels.onMessage', {registered: jsr._panelsMessageFn !== null});
+};
+jsr._dispatchPanelMessage = function(envelope) {
+  var handler = jsr._panelsMessageFn;
+  if (!handler) return;
+  try { handler(envelope); } catch (e) { console.error('jsr.fa.panels.onMessage: ' + e); }
+};
+
 // Microphone capture + speech-to-text, gated on the `microphone` manifest
 // flag. record({seconds}) → {path, durationMs, sampleRate};
 // transcribe({path}) → {text}.
@@ -1187,6 +1221,10 @@ Object.defineProperty(jsr, 'onBack', {
     baseOnEvent(function(actionId, payload) {
       if (actionId === 'llm.delta') {
         jsr._dispatchLlmDelta(payload);
+        return;
+      }
+      if (actionId === 'panels.message') {
+        jsr._dispatchPanelMessage(payload);
         return;
       }
       if (actionId === 'back') {
@@ -1364,6 +1402,8 @@ Object.defineProperty(jsr, 'onBack', {
     'panels.close': (args) => _faPanels('panels.close', args),
     'panels.dock': (args) => _faPanels('panels.dock', args),
     'panels.isOpen': (args) => _faPanels('panels.isOpen', args),
+    'panels.post': (args) => _faPanels('panels.post', args),
+    'panels.onMessage': (args) => _faPanels('panels.onMessage', args),
     'llm': (args) => _faLlm('llm', args),
     'llm.chat': (args) => _faLlm('llm.chat', args),
     'llm.stream': (args) => _faLlm('llm.stream', args),

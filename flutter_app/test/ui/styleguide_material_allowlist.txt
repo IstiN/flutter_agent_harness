@@ -15,6 +15,7 @@ lib/apps/js_app_view.dart 22
 lib/apps/js_theme_bridge_host.dart 1
 lib/apps/unpacked_load_flow.dart 5
 lib/apps/widgets_catalog_sheet.dart 5
+lib/panels/panel_host.dart 5
 lib/services/aiin_connect_flow.dart 2
 lib/ui/activity/activity_surface.dart 7
 lib/ui/apps/apps_directory_panel.dart 8
@@ -63,12 +64,12 @@ lib/ui/widgets/messenger_nav_rail.dart 1
 lib/ui/widgets/messenger_navigation_controls.dart 1
 lib/ui/widgets/messenger_section_header.dart 2
 lib/ui/widgets/model_cache_section.dart 1
-lib/ui/widgets/product_rail.dart 35
+lib/ui/widgets/product_rail.dart 36
 lib/ui/widgets/provider_selection_list.dart 5
 lib/ui/widgets/session_search_field.dart 2
 lib/ui/widgets/sidebar_sessions_list.dart 7
 lib/ui/widgets/subagent_chat_badge.dart 1
-lib/ui/widgets/wide_layout_shell.dart 9
+lib/ui/widgets/wide_layout_shell.dart 10
 lib/ui/widgets/wide_layout_shell_chat_area.dart 1
 lib/ui/widgets/wide_layout_shell_drive.dart 2
 lib/ui/widgets/wide_layout_shell_narrow.dart 6
@@ -107,6 +108,7 @@ lib/apps/js_theme_bridge_host.dart 2
 lib/apps/unpacked_load_flow.dart 3
 lib/apps/widgets_catalog_sheet.dart 11
 lib/main.dart 4
+lib/panels/panel_host.dart 3
 lib/services/aiin_connect_flow.dart 7
 lib/services/codemie_sso_flow_steps.dart 4
 lib/ui/activity/activity_surface.dart 2

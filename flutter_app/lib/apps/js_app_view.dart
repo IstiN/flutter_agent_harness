@@ -177,6 +177,7 @@ class JsAppView extends StatefulWidget {
     this.webViewHost,
     this.embeddedInPanel = false,
     this.panelChrome,
+    this.onEngine,
   });
 
   final JsAppInfo app;
@@ -240,6 +241,12 @@ class JsAppView extends StatefulWidget {
 
   /// Non-null replaces route chrome with the messenger panel header.
   final JsAppPanelChrome? panelChrome;
+
+  /// gh-2620: called with the engine once it boots (and again on every
+  /// reload) — the panel host uses the handle to route inter-panel
+  /// messages (`panels.message` events) into the running app. Null args
+  /// never fire: only successfully-started engines surface here.
+  final void Function(JsAppEngine engine)? onEngine;
 
   @override
   State<JsAppView> createState() => _JsAppViewState();
@@ -467,6 +474,9 @@ class _JsAppViewState extends State<JsAppView> {
       return;
     }
     setState(() => _engine = engine);
+    // gh-2620: the panel host learns the live engine here (re-fires on
+    // reload — the handle it holds is always the running one).
+    widget.onEngine?.call(engine);
     // Restart ONLY when this app's files change afterwards (see
     // [_restartIfAppChanged]) — record the signature we booted from.
     _appSignature = await _readAppSignature();

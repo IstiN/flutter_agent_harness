@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
@@ -14,6 +15,7 @@ import 'package:fa/network/network_session_manager.dart';
 import 'package:fa/network/device_connector_service.dart';
 import 'package:fa/network/device_dm_session_host.dart';
 import 'package:fa/panels/panel_app.dart';
+import 'package:fa/panels/panel_messaging.dart';
 import 'package:fa/panels/panel_registry.dart';
 import 'package:fa/panels/panel_store.dart';
 import 'package:fa/sandbox/env_factory.dart';
@@ -449,7 +451,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// gh-2620: panel registry changes rebuild the dock slots.
   void _onPanelsChanged() {
+    _syncPanelMessageTargets();
     if (mounted) setState(() {});
+  }
+
+  /// gh-2620: a closed panel's messaging target drops with it — the next
+  /// post to that app resolves typed `target-not-open` (AC10's offline
+  /// state). Runs on every registry change (close, toggle, swap
+  /// displacement, single-mode eviction, the AC9 fence).
+  void _syncPanelMessageTargets() {
+    final openIds = panelRegistry.placements.values
+        .map((placement) => placement.appId)
+        .toSet();
+    for (final id in panelMessages.registeredIds.toList()) {
+      if (!openIds.contains(id)) panelMessages.unregister(id);
+    }
+    for (final id in panelEngines.keys.toList()) {
+      if (!openIds.contains(id)) panelEngines.remove(id);
+    }
   }
 
   /// Wires the geometry store once the active service's env exists; also
@@ -460,6 +479,46 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (service == null) return;
     panelRegistry.attachStore(PanelStore(service.env));
     await panelRegistry.restore();
+  }
+
+  /// The env-rooted identity the panel caches were built against (null =
+  /// nothing cached yet). Sign-out/account switch changes it — the AC9
+  /// fence then closes every JSR panel and clears the caches, so a
+  /// re-docked app rebuilds against the NEW service (a cached
+  /// [JsrPanelApp] captures the old `AgentService` at construction).
+  String? _panelIdentityKey;
+
+  /// gh-2620 AC9 session fence, run on every active-service change
+  /// (review T2: the old fence ran only on full sign-out, so a DIRECT
+  /// account switch kept the old identity's panel running, and the
+  /// sign-out path left the cached panel apps alive for re-docking).
+  /// Embedded Flutter panels stay — they re-resolve identity from the
+  /// product session.
+  void _fencePanelIdentity() {
+    final service = widget.manager.active?.service;
+    final key = service?.env.cwd;
+    // A non-null equal key is the steady state; a null key (sign-out)
+    // always fences — it must never read as "unchanged" just because no
+    // fence ran before it.
+    if (key != null && key == _panelIdentityKey) return;
+    _panelIdentityKey = key;
+    // The JSR panel ids before the clears — their messaging targets must
+    // drop with the fence (embedded modules keep theirs).
+    final jsrIds = <String>{...panelEngines.keys, ...panelJsrApps.keys};
+    panelRegistry.closeAllJsr();
+    // Dispose the cached JSR apps with the fence (embedded Flutter panels
+    // stay — their instances carry no identity-captured service): unmount
+    // releases what the app owns, and the maps must not resurrect the
+    // old-identity instances on the next dock.
+    for (final app in panelApps.values.whereType<JsrPanelApp>()) {
+      app.unmount();
+    }
+    panelApps.removeWhere((_, app) => app is JsrPanelApp);
+    panelJsrApps.clear();
+    panelEngines.clear();
+    for (final id in jsrIds) {
+      panelMessages.unregister(id);
+    }
   }
 
   /// Every launched app stays mounted until its explicit Close action.
@@ -479,6 +538,15 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Resolved JSR app infos per rail-app id (cached for the slot build).
   final Map<String, JsAppInfo> panelJsrApps = {};
+
+  /// gh-2620 inter-panel messaging: the host-side router between open
+  /// panel apps (`jsr.fa.panels.post/onMessage` + the embedded
+  /// [PanelMessaging] twin).
+  final PanelMessageHub panelMessages = PanelMessageHub();
+
+  /// Live engines of open JSR panel apps (the `panels.message` delivery
+  /// handle — re-armed on every engine reload via [JsAppView.onEngine]).
+  final Map<String, JsAppEngine> panelEngines = {};
 
   /// The permissions store behind docked JSR apps (loaded lazily).
   AppPermissionsStore? panelPermissionsStore;
@@ -688,11 +756,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     unawaited(_ensureChatStores());
     // gh-2620 AC9: the session fence — sign-out/account switch closes
     // every JSR panel (embedded flutter panels stay; they re-resolve
-    // identity from the product session), and the geometry store
-    // re-wires to the new identity's namespace (a sign-out no-ops).
-    if (manager?.hasAccount != true && panelRegistry.placements.isNotEmpty) {
-      panelRegistry.closeAllJsr();
-    }
+    // identity from the product session), clears the cached panel apps
+    // (a cached JsrPanelApp captures the old AgentService) and re-wires
+    // the geometry store to the new identity's namespace (a sign-out
+    // no-ops).
+    _fencePanelIdentity();
     unawaited(_wirePanelStore());
     if (mounted) setState(() {});
   }
@@ -727,6 +795,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     unawaited(_ensureNamesStore());
     unawaited(_ensureChatStores());
     unawaited(_ensureUiPrefs());
+    // gh-2620 AC9 (review T2): the fence rides EVERY active-service
+    // change, not only the full sign-out — a direct account switch must
+    // not keep the old identity's panel apps cached or running.
+    _fencePanelIdentity();
+    unawaited(_wirePanelStore());
     if (pendingOpenId != null &&
         widget.manager.hostedLiveId.value == pendingOpenId) {
       pendingOpenId = null; // the broadcast landed — the live id took over
@@ -1606,7 +1679,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
                 icon: Icons.extension_outlined,
                 iconWidget: productRailIconWidget(appEntry.icon),
                 label: panelRailLabel(appEntry),
-                selected: false,
+                // gh-2620 review T8: the row reflects the open panel —
+                // the tap toggles, the highlight makes that discoverable.
+                selected: panelRegistry.isOpen(appEntry.appId),
                 onTap: (_) => unawaited(togglePanelApp(appEntry)),
               ),
             ),

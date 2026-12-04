@@ -3724,4 +3724,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get panelSwapDockTooltip => 'Move panel to the other side';
+
+  @override
+  String get panelCrashedMessage => 'This panel has crashed';
 }

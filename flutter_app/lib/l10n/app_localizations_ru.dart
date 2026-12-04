@@ -3765,4 +3765,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get panelSwapDockTooltip => 'Перенести панель на другую сторону';
+
+  @override
+  String get panelCrashedMessage => 'Панель аварийно завершилась';
 }

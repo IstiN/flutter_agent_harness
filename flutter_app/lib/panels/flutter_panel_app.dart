@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'panel_app.dart';
+import 'panel_messaging.dart';
 
 /// Build-time registry of embedded Flutter panel modules (gh-2620 I3):
 /// products register their `flutterApps` builders while compiling — there
@@ -39,6 +40,7 @@ class FlutterPanelApp implements PanelApp {
     required this.title,
     required this.entry,
     required this.widgetBuilder,
+    this.messaging,
   }) : docks = entry.docks
            .where(
              (dock) =>
@@ -63,6 +65,12 @@ class FlutterPanelApp implements PanelApp {
 
   /// The build-registered widget factory (the `entry` symbol's target).
   final WidgetBuilder widgetBuilder;
+
+  /// gh-2620: this module's [PanelMessaging] twin (send/listen over the
+  /// shell's message hub) — the module receives it from its registered
+  /// builder closure at product-build time. Null = the module opted out
+  /// of messaging.
+  final PanelMessaging? messaging;
 
   bool unmounted = false;
 
