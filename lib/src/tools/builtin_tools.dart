@@ -99,6 +99,7 @@ export 'builtin_tools_bash.dart'
         shellTool,
         timeoutSecondsFromMessage;
 
+
 /// Default line limit for tool output truncation (pi's `DEFAULT_MAX_LINES`).
 const defaultToolMaxLines = 2000;
 

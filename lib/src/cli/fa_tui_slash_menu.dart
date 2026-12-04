@@ -3,10 +3,14 @@
 // Standalone library now: the members it touches are `@internal`; zero
 // API surface change.
 
+
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 
+
+
 import 'fa_tui.dart';
+
 
 extension FaTuiModelSlashMenu on FaTuiModel {
   /// Slash/menu mode: arrows navigate, enter/tab accept, esc closes, and

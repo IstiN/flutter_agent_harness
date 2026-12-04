@@ -317,9 +317,7 @@ Future<void> _probeUntilForwarded(
 /// delivery fake for the at-least-once dedup proof.
 final class _DuplicatingPrimary
     implements
-        MessagingRepository,
-        RoutingMessagingRepository,
-        RosterSettleness {
+        MessagingRepository, RoutingMessagingRepository, RosterSettleness {
   _DuplicatingPrimary(this._inner);
 
   final HubFabricRepository _inner;

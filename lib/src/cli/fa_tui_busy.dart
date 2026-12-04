@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 
+
 import 'fa_tui.dart';
 
 extension FaTuiModelBusy on FaTuiModel {

@@ -19,7 +19,8 @@ import 'network_presence.dart';
 import '../messaging/messaging_repository.dart';
 import '../messaging/scheduled_messages.dart';
 import '../messaging/scheduled_receipts.dart';
-import '../network/connector/device_dm.dart' show deviceDmReplyAddressPrefix;
+import '../network/connector/device_dm.dart'
+    show deviceDmReplyAddressPrefix;
 import 'agent_hub_panel.dart';
 import '../session/session_repo.dart';
 import '../task/subagent_scope.dart';
@@ -68,14 +69,18 @@ extension AgentCliMessagingFlow on AgentCli {
       for (final notice in deadline.pollNotices())
         UserMessage.text('<system-notice>\n${notice.text}\n</system-notice>'),
     ];
-    final queued = await subagentManager.drainMessages(subagentManager.selfId);
+    final queued = await subagentManager.drainMessages(
+      subagentManager.selfId,
+    );
     // `run_deliver` (docs/dm-tracing.md): every drained network DM enters
     // the run here — `ageMs` since the phone sent it is the whole inbound
     // latency in one number.
     for (final message in queued) {
       final msgId = networkDmMsgIdOfSender(message.fromId);
       if (msgId != null) {
-        logDmTrace(DmHop.runDeliver, msgId, {'ageMs': dmAgeMs(message.sentAt)});
+        logDmTrace(DmHop.runDeliver, msgId, {
+          'ageMs': dmAgeMs(message.sentAt),
+        });
       }
     }
     // A delivered `user`-kind message IS real user input: it resets the
@@ -434,7 +439,9 @@ extension AgentCliMessagingFlow on AgentCli {
     // delivered scheduled self-mail is EXEMPT from the cap (a deliberate
     // agent-chosen cadence — the night-watch lane); foreign agent-to-agent
     // chatter stays capped (anti-storm).
-    final pending = await subagentManager.pendingInbox(subagentManager.selfId);
+    final pending = await subagentManager.pendingInbox(
+      subagentManager.selfId,
+    );
     _traceDmPickup(pending);
     final pluginPending = await _anyPluginInboxPending();
     if (pending.isEmpty && !pluginPending) return;
@@ -458,7 +465,9 @@ extension AgentCliMessagingFlow on AgentCli {
       final msgId = networkDmMsgIdOfSender(message.fromId);
       if (msgId == null || !seen.add(msgId)) continue;
       if (seen.length > dmPickupSeenCapacity) seen.remove(seen.first);
-      logDmTrace(DmHop.inboxPickup, msgId, {'ageMs': dmAgeMs(message.sentAt)});
+      logDmTrace(DmHop.inboxPickup, msgId, {
+        'ageMs': dmAgeMs(message.sentAt),
+      });
     }
   }
 

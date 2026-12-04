@@ -35,8 +35,8 @@ final _optedIn = Platform.environment['FA_GLM_LIVE'] == '1';
 final _skip = !_optedIn
     ? 'live GLM is opt-in; set FA_GLM_LIVE=1 to run'
     : (_apiKey?.isEmpty ?? true)
-    ? 'GLM_API_KEY not set'
-    : false;
+        ? 'GLM_API_KEY not set'
+        : false;
 
 /// Cheap coding model on the z.ai OpenAI-compatible endpoint.
 const _model = Model(
@@ -74,10 +74,8 @@ bool _regionBlockedIn(Iterable<Object?> events) => events.any(_isRegionBlock);
 
 void _noteRegionBlock() {
   // ignore: avoid_print
-  print(
-    '⏭️ upstream provider rejects this region (403 '
-    'unsupported_country_region_territory) — vacuous pass',
-  );
+  print('⏭️ upstream provider rejects this region (403 '
+      'unsupported_country_region_territory) — vacuous pass');
 }
 
 Future<String?> _resolveKey() async {
@@ -102,7 +100,10 @@ Future<void> main() async {
         final stream = streamOpenAICompletions(
           _model,
           Context(messages: [UserMessage.text('Say hello in three words.')]),
-          OpenAICompletionsOptions(apiKey: key, maxTokens: 64),
+          OpenAICompletionsOptions(
+            apiKey: key,
+            maxTokens: 64,
+          ),
         );
 
         final events = await stream.toList();

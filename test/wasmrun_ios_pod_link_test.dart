@@ -34,7 +34,9 @@ void main() {
         // the LIBRARY_SEARCH_PATHS injection must reuse the SAME path root,
         // not restate a divergent copy of it.
         expect(
-          podfile.contains("xcframework = '$xcframeworkSetting'"),
+          podfile.contains(
+            "xcframework = '$xcframeworkSetting'",
+          ),
           isTrue,
           reason:
               '$podfilePath must keep the xcframework = constant pointing at '
@@ -90,7 +92,9 @@ void main() {
         );
         expect(
           podfile.contains('key = "LIBRARY_SEARCH_PATHS[sdk=#{sdk}]"') &&
-              RegExp(r'config\.build_settings\[key\] = \[').hasMatch(podfile),
+              RegExp(
+                r'config\.build_settings\[key\] = \[',
+              ).hasMatch(podfile),
           isTrue,
           reason:
               '\$podfilePath post_install must WRITE '
@@ -175,11 +179,7 @@ void main() {
           );
         }
         expect(
-          pbxproj
-              .split(
-                'vendor/wasm_run_flutter/ios/Frameworks/WasmRun.xcframework/ios-arm64"',
-              )
-              .length,
+          pbxproj.split('vendor/wasm_run_flutter/ios/Frameworks/WasmRun.xcframework/ios-arm64"').length,
           greaterThan(3),
           reason:
               '$pbxprojPath must reference the restored device slice dir in '
@@ -190,34 +190,31 @@ void main() {
       },
     );
 
-    test(
-      'load side is unchanged: force_load stays pinned to the same slices',
-      () {
-        final podfile = File(podfilePath).readAsStringSync();
-        // The -l fix resolves the name; the force_load + exported_symbol
-        // machinery is what actually loads/keeps the FFI surface. Guard both
-        // so a future edit cannot trade one for the other.
-        expect(
-          RegExp(r'-Wl,-force_load,#\{slice\}').hasMatch(podfile),
-          isTrue,
-          reason:
-              '$podfilePath must keep appending -Wl,-force_load,#{slice} per '
-              'SDK — the dlsym-resolved wasm_run FFI symbols only reach the '
-              'binary via force_load (gh-2106 keeps the existing mechanism; '
-              'LIBRARY_SEARCH_PATHS only fixes the -l name resolution).',
-        );
-        expect(
-          RegExp(
-            r"'iphoneos\*' => device_slice, 'iphonesimulator\*' => simulator_slice",
-          ).hasMatch(podfile),
-          isTrue,
-          reason:
-              '$podfilePath must keep the OTHER_LDFLAGS loop mapping '
-              'iphoneos* → device_slice and iphonesimulator* → '
-              'simulator_slice (the archive FILE paths, distinct from the '
-              'gh-2106 slice DIR mapping).',
-        );
-      },
-    );
+    test('load side is unchanged: force_load stays pinned to the same slices',
+        () {
+      final podfile = File(podfilePath).readAsStringSync();
+      // The -l fix resolves the name; the force_load + exported_symbol
+      // machinery is what actually loads/keeps the FFI surface. Guard both
+      // so a future edit cannot trade one for the other.
+      expect(
+        RegExp(r'-Wl,-force_load,#\{slice\}').hasMatch(podfile),
+        isTrue,
+        reason:
+            '$podfilePath must keep appending -Wl,-force_load,#{slice} per '
+            'SDK — the dlsym-resolved wasm_run FFI symbols only reach the '
+            'binary via force_load (gh-2106 keeps the existing mechanism; '
+            'LIBRARY_SEARCH_PATHS only fixes the -l name resolution).',
+      );
+      expect(
+        RegExp(r"'iphoneos\*' => device_slice, 'iphonesimulator\*' => simulator_slice")
+            .hasMatch(podfile),
+        isTrue,
+        reason:
+            '$podfilePath must keep the OTHER_LDFLAGS loop mapping '
+            'iphoneos* → device_slice and iphonesimulator* → '
+            'simulator_slice (the archive FILE paths, distinct from the '
+            'gh-2106 slice DIR mapping).',
+      );
+    });
   });
 }

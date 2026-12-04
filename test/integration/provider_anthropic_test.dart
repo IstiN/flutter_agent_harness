@@ -31,8 +31,8 @@ final _optedIn = Platform.environment['FA_ANTHROPIC_LIVE'] == '1';
 final _skip = !_optedIn
     ? 'live Anthropic is opt-in; set FA_ANTHROPIC_LIVE=1 to run'
     : (_apiKey?.isEmpty ?? true)
-    ? 'ANTHROPIC_API_KEY not set'
-    : false;
+        ? 'ANTHROPIC_API_KEY not set'
+        : false;
 
 /// Cheapest current Anthropic chat model.
 const _model = Model(

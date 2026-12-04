@@ -100,7 +100,6 @@ void main() {
         visit(match[1]!);
       }
     }
-
     visit('fah.dart');
     final source = library.toString();
     expect(source, contains("import 'fah_boot_restore.dart';"));

@@ -25,7 +25,10 @@ extension ChatGptImportCommand on AgentCli {
     providerFlowActive = true;
     try {
       final home = config.homeDir ?? config.env.cwd;
-      final path = expandHomePath(pathOption ?? '$home/.codex/auth.json', home);
+      final path = expandHomePath(
+        pathOption ?? '$home/.codex/auth.json',
+        home,
+      );
       final String body;
       switch (await config.env.readTextFile(path)) {
         case Ok(:final value):

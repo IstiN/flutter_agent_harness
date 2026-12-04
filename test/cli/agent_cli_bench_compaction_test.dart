@@ -576,10 +576,7 @@ void main() {
 
     ProviderQueueRuntime runtimeWithEntries(
       List<ProviderQueueEntry> entries, {
-      Map<String, String> secrets = const {
-        'K_API_KEY': 'k',
-        'K2_API_KEY': 'k2',
-      },
+      Map<String, String> secrets = const {'K_API_KEY': 'k', 'K2_API_KEY': 'k2'},
     }) => ProviderQueueRuntime.build(
       ProviderQueueResolution(
         scope: ProviderQueueScope.env,
@@ -625,7 +622,10 @@ void main() {
         ),
       ]);
       runtime.state.recordCurrentIndex(1);
-      expect(agent(runtime).config.effectiveCompactionTuning?.softRatio, 0.6);
+      expect(
+        agent(runtime).config.effectiveCompactionTuning?.softRatio,
+        0.6,
+      );
     });
 
     test('an entry without a block falls through to the session tuning', () {

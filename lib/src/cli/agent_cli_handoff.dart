@@ -7,7 +7,6 @@
 // deleted, the branch stays reachable (the lossless guarantee) — the
 // receipt prints its resume link.
 library;
-
 import 'dart:async';
 import 'package:meta/meta.dart';
 import '../cancel_token.dart';
@@ -19,6 +18,7 @@ import 'host_shell_stub.dart' if (dart.library.io) 'host_shell_io.dart';
 import '../context.dart';
 
 import 'agent_cli.dart';
+
 
 /// The `/handoff` scratch digest file name marker (the editor simulator in
 /// tests keys off it; the file lives under `<cwd>/.fah/` and is removed

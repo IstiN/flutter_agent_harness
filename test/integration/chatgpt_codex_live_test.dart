@@ -35,8 +35,8 @@ final _optedIn = Platform.environment['FA_CHATGPT_CODEX_LIVE'] == '1';
 final _skip = !_optedIn
     ? 'live ChatGPT codex is opt-in; set FA_CHATGPT_CODEX_LIVE=1 to run'
     : (_credentials?.isEmpty ?? true)
-    ? 'CHATGPT_OAUTH_CREDENTIALS not set — run `/provider chatgpt oauth` first and export the stored blob'
-    : false;
+        ? 'CHATGPT_OAUTH_CREDENTIALS not set — run `/provider chatgpt oauth` first and export the stored blob'
+        : false;
 
 final _model = Model(
   id: 'gpt-5-codex',

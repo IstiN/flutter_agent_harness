@@ -470,7 +470,10 @@ void main() {
     test('a conflicting env pair (ratio + reserve) is a strict error', () {
       expect(
         () => mergeCompactionTuning(
-          env: const CompactionTuning(triggerRatio: 0.75, reserveTokens: 50000),
+          env: const CompactionTuning(
+            triggerRatio: 0.75,
+            reserveTokens: 50000,
+          ),
         ),
         throwsA(isA<ConfigException>()),
       );
@@ -487,110 +490,100 @@ void main() {
     });
   });
 
-  group(
-    'compaction tuning decision — the winning layer per knob (gh-2582 AC3)',
-    () {
-      test('absent everywhere → default layer, default knobs', () {
-        final decision = compactionTuningDecision();
-        expect(decision.tuning, isNull);
-        expect(decision.source('softRatio'), CompactionTuningLayer.default_);
-        expect(decision.source('triggerRatio'), CompactionTuningLayer.default_);
-      });
+  group('compaction tuning decision — the winning layer per knob (gh-2582 AC3)', () {
+    test('absent everywhere → default layer, default knobs', () {
+      final decision = compactionTuningDecision();
+      expect(decision.tuning, isNull);
+      expect(decision.source('softRatio'), CompactionTuningLayer.default_);
+      expect(decision.source('triggerRatio'), CompactionTuningLayer.default_);
+    });
 
-      test('queue entry block wins wholesale over every other layer', () {
-        final decision = compactionTuningDecision(
-          queueEntry: const CompactionTuning(softRatio: 0.3),
-          env: const CompactionTuning(softRatio: 0.5, keepRecentTokens: 9000),
-          project: const CompactionTuning(triggerRatio: 0.7),
-          global: const CompactionTuning(keepRecentTokens: 1000),
-        );
-        final tuning = decision.tuning!;
-        expect(tuning.softRatio, 0.3);
-        expect(
-          tuning.keepRecentTokens,
-          isNull,
-          reason: 'no cross-scope mixing',
-        );
-        expect(decision.source('softRatio'), CompactionTuningLayer.queue);
-        expect(
-          decision.source('keepRecentTokens'),
-          CompactionTuningLayer.queueBlockUnset,
-        );
-      });
+    test('queue entry block wins wholesale over every other layer', () {
+      final decision = compactionTuningDecision(
+        queueEntry: const CompactionTuning(softRatio: 0.3),
+        env: const CompactionTuning(softRatio: 0.5, keepRecentTokens: 9000),
+        project: const CompactionTuning(triggerRatio: 0.7),
+        global: const CompactionTuning(keepRecentTokens: 1000),
+      );
+      final tuning = decision.tuning!;
+      expect(tuning.softRatio, 0.3);
+      expect(tuning.keepRecentTokens, isNull, reason: 'no cross-scope mixing');
+      expect(decision.source('softRatio'), CompactionTuningLayer.queue);
+      expect(
+        decision.source('keepRecentTokens'),
+        CompactionTuningLayer.queueBlockUnset,
+      );
+    });
 
-      test('env beats project beats global per knob', () {
-        final decision = compactionTuningDecision(
-          env: const CompactionTuning(softRatio: 0.5),
-          project: const CompactionTuning(
-            softRatio: 0.6,
-            keepRecentTokens: 12000,
-          ),
-          global: const CompactionTuning(keepRecentTokens: 1000),
-        );
-        expect(decision.tuning!.softRatio, 0.5);
-        expect(decision.source('softRatio'), CompactionTuningLayer.env);
-        expect(decision.tuning!.keepRecentTokens, 12000);
-        expect(
-          decision.source('keepRecentTokens'),
-          CompactionTuningLayer.project,
-        );
-      });
+    test('env beats project beats global per knob', () {
+      final decision = compactionTuningDecision(
+        env: const CompactionTuning(softRatio: 0.5),
+        project: const CompactionTuning(
+          softRatio: 0.6,
+          keepRecentTokens: 12000,
+        ),
+        global: const CompactionTuning(keepRecentTokens: 1000),
+      );
+      expect(decision.tuning!.softRatio, 0.5);
+      expect(decision.source('softRatio'), CompactionTuningLayer.env);
+      expect(decision.tuning!.keepRecentTokens, 12000);
+      expect(decision.source('keepRecentTokens'), CompactionTuningLayer.project);
+    });
 
-      test('global-only knob reports global', () {
-        final decision = compactionTuningDecision(
-          global: const CompactionTuning(triggerRatio: 0.75),
-        );
-        expect(decision.tuning!.triggerRatio, 0.75);
-        expect(decision.source('triggerRatio'), CompactionTuningLayer.global);
-      });
+    test('global-only knob reports global', () {
+      final decision = compactionTuningDecision(
+        global: const CompactionTuning(triggerRatio: 0.75),
+      );
+      expect(decision.tuning!.triggerRatio, 0.75);
+      expect(decision.source('triggerRatio'), CompactionTuningLayer.global);
+    });
 
-      test('the provenance renderer names every knob and its layer', () {
-        final decision = compactionTuningDecision(
-          queueEntry: const CompactionTuning(softRatio: 0.3),
-        );
-        final lines = renderCompactionTuningProvenance(
-          decision: decision,
-          window: 200000,
-        );
-        expect(lines.first, contains('200000'));
-        expect(
-          lines.where((l) => l.contains('softRatio') && l.contains('queue')),
-          hasLength(1),
-        );
-        // Wholesale block: an unset knob stays on the default curve, no
-        // cross-scope mixing.
-        expect(
-          lines.where(
-            (l) =>
-                l.contains('keepRecentTokens') &&
-                l.contains('forWindow curve') &&
-                l.contains('(queue)'),
-          ),
-          hasLength(1),
-        );
-        expect(
-          lines.where(
-            (l) => l.contains('handOver.maxTokens') && l.contains('8192'),
-          ),
-          hasLength(1),
-        );
-      });
+    test('the provenance renderer names every knob and its layer', () {
+      final decision = compactionTuningDecision(
+        queueEntry: const CompactionTuning(softRatio: 0.3),
+      );
+      final lines = renderCompactionTuningProvenance(
+        decision: decision,
+        window: 200000,
+      );
+      expect(lines.first, contains('200000'));
+      expect(
+        lines.where((l) => l.contains('softRatio') && l.contains('queue')),
+        hasLength(1),
+      );
+      // Wholesale block: an unset knob stays on the default curve, no
+      // cross-scope mixing.
+      expect(
+        lines.where(
+          (l) =>
+              l.contains('keepRecentTokens') &&
+              l.contains('forWindow curve') &&
+              l.contains('(queue)'),
+        ),
+        hasLength(1),
+      );
+      expect(
+        lines.where(
+          (l) => l.contains('handOver.maxTokens') && l.contains('8192'),
+        ),
+        hasLength(1),
+      );
+    });
 
-      test('without a queue block the env layer shows per knob', () {
-        final decision = compactionTuningDecision(
-          env: const CompactionTuning(keepRecentTokens: 30000),
-        );
-        final lines = renderCompactionTuningProvenance(
-          decision: decision,
-          window: 200000,
-        );
-        expect(
-          lines.where(
-            (l) => l.contains('keepRecentTokens = 30000') && l.contains('env'),
-          ),
-          hasLength(1),
-        );
-      });
-    },
-  );
+    test('without a queue block the env layer shows per knob', () {
+      final decision = compactionTuningDecision(
+        env: const CompactionTuning(keepRecentTokens: 30000),
+      );
+      final lines = renderCompactionTuningProvenance(
+        decision: decision,
+        window: 200000,
+      );
+      expect(
+        lines.where(
+          (l) => l.contains('keepRecentTokens = 30000') && l.contains('env'),
+        ),
+        hasLength(1),
+      );
+    });
+  });
 }

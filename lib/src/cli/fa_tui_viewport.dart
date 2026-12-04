@@ -5,7 +5,6 @@
 /// `@internal` model members; the render state (`wrapCache`) is declared
 /// on [FaTuiModel] itself — extensions cannot add fields.
 library;
-
 import 'package:meta/meta.dart';
 
 import 'ansi_markdown.dart';

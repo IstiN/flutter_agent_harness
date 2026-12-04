@@ -888,8 +888,7 @@ exit 0
           expect(
             ct,
             contains('application/json'),
-            reason:
-                'Google rejects the form-typed body with '
+            reason: 'Google rejects the form-typed body with '
                 '"Cannot bind query parameter" (gh-2207)',
           );
         }

@@ -6,6 +6,7 @@
 // Lives in its own library to keep fa_tui.dart under the repo's
 // 2800-line gate (same pattern as fa_tui_rows.dart).
 
+
 import 'package:meta/meta.dart';
 
 import 'subagent_board.dart';

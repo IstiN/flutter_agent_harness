@@ -1,3 +1,4 @@
+
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 
@@ -6,10 +7,13 @@ import 'tui_prompt.dart';
 import 'tui_status_line.dart'
     show StatusLineRoleKey, kStatusLineRoles, statusLineStyle;
 import 'tui_theme.dart';
-import 'tui_text_width.dart' show tuiFitWidth, tuiPadRight, tuiTextWidth;
+import 'tui_text_width.dart'
+    show tuiFitWidth, tuiPadRight, tuiTextWidth;
 import 'sigint_action.dart';
 
+
 import 'fa_tui.dart';
+
 
 /// The optional sections' wanted row counts
 /// ([FaTuiModel._optionalSectionWants]): one carrier per frame-plan pass
@@ -486,9 +490,7 @@ extension TuiComposerLayout on FaTuiModel {
         // the border-colored `╰─ ` cue on the first, a plain indent on
         // the continuations (omp `gutter.continuation`).
         b.write(
-          i == 0
-              ? faTuiBorderMuted(faTuiComposerGutter)
-              : ' ' * activeGutterWidth,
+          i == 0 ? faTuiBorderMuted(faTuiComposerGutter) : ' ' * activeGutterWidth,
         );
       }
       b.write(visible[i]);

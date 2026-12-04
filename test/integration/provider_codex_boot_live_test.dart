@@ -36,30 +36,30 @@ void main() {
   group(
     'gh-760 AC1 live-wire codex boot',
     () {
-      late Directory tempHome;
-      late Directory workspace;
+    late Directory tempHome;
+    late Directory workspace;
 
-      setUp(() {
-        tempHome = Directory.systemTemp.createTempSync('fa_gh760_live_home_');
-        workspace = Directory.systemTemp.createTempSync('fa_gh760_live_ws_');
-      });
+    setUp(() {
+      tempHome = Directory.systemTemp.createTempSync('fa_gh760_live_home_');
+      workspace = Directory.systemTemp.createTempSync('fa_gh760_live_ws_');
+    });
 
-      tearDown(() {
-        tempHome.deleteSync(recursive: true);
-        workspace.deleteSync(recursive: true);
-      });
+    tearDown(() {
+      tempHome.deleteSync(recursive: true);
+      workspace.deleteSync(recursive: true);
+    });
 
-      test('persisted chatgpt-codex with its default endpoint passes the '
-          'key gate and reaches the provider call', () async {
-        // baseUrl = the codex endpoint itself (what /provider chatgpt
-        // writes): the pair is servable, the env creds resolve — the boot
-        // gets PAST the key gate into the provider call (which fails on the
-        // real wire; CI has no valid OAuth account). The URL must be written
-        // explicitly: loadCliConfig defaults an absent baseUrl to the
-        // openrouter endpoint, which the pair guard would reject.
-        File('${tempHome.path}/.fah/config.yaml')
-          ..createSync(recursive: true)
-          ..writeAsStringSync('''
+    test('persisted chatgpt-codex with its default endpoint passes the '
+        'key gate and reaches the provider call', () async {
+      // baseUrl = the codex endpoint itself (what /provider chatgpt
+      // writes): the pair is servable, the env creds resolve — the boot
+      // gets PAST the key gate into the provider call (which fails on the
+      // real wire; CI has no valid OAuth account). The URL must be written
+      // explicitly: loadCliConfig defaults an absent baseUrl to the
+      // openrouter endpoint, which the pair guard would reject.
+      File('${tempHome.path}/.fah/config.yaml')
+        ..createSync(recursive: true)
+        ..writeAsStringSync('''
 provider: chatgpt-codex
 model: gpt-5-codex
 baseUrl: https://chatgpt.com/backend-api/codex
@@ -67,26 +67,26 @@ mode: code
 approvalMode: yolo
 ''');
 
-        final result = await runFaHeadlessRaw(
-          workspace: workspace,
-          prompt: 'say something',
-          env: {'HOME': tempHome.path},
-          extraEnv: const {'CHATGPT_OAUTH_CREDENTIALS': 'dummy-creds'},
-        );
+      final result = await runFaHeadlessRaw(
+        workspace: workspace,
+        prompt: 'say something',
+        env: {'HOME': tempHome.path},
+        extraEnv: const {'CHATGPT_OAUTH_CREDENTIALS': 'dummy-creds'},
+      );
 
-        // The key gate PASSED (the injected creds resolved): neither the
-        // missing-key refusal nor any degrade warning fired, and there is
-        // no construction-time crash.
-        expect(result.stderr, isNot(contains('missing API key')));
-        expect(result.stderr, isNot(contains('unknown provider')));
-        expect(result.stderr, isNot(contains('only works with its own')));
-        expect(
-          File('${tempHome.path}/.fah/crash.log').existsSync(),
-          isFalse,
-          reason: result.output,
-        );
-      });
-    },
+      // The key gate PASSED (the injected creds resolved): neither the
+      // missing-key refusal nor any degrade warning fired, and there is
+      // no construction-time crash.
+      expect(result.stderr, isNot(contains('missing API key')));
+      expect(result.stderr, isNot(contains('unknown provider')));
+      expect(result.stderr, isNot(contains('only works with its own')));
+      expect(
+        File('${tempHome.path}/.fah/crash.log').existsSync(),
+        isFalse,
+        reason: result.output,
+      );
+    });
+  },
     skip: !_optedIn
         ? 'live codex boot is opt-in; set FA_CODEX_BOOT_LIVE=1 to run'
         : null,

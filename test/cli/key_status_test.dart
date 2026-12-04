@@ -535,7 +535,7 @@ void main() {
 
       expect(line, contains('verify it is valid'));
       expect(line, contains(zaiKeyName));
-    });
+      });
   });
 
   group('gh-2602 AC5: a mismatched Copilot chain names the kind, never '

@@ -71,13 +71,13 @@ void main() {
     });
 
     test('json round-trip preserves the stamp', () {
-      final stamp = SyncStamp(
-        counter: 7,
-        kind: SyncOpKind.delete,
-        runnerId: 'r1',
-      );
+      final stamp = SyncStamp(counter: 7, kind: SyncOpKind.delete, runnerId: 'r1');
       final json = stamp.toJson();
-      expect(json, {'counter': 7, 'kind': 'delete', 'runnerId': 'r1'});
+      expect(json, {
+        'counter': 7,
+        'kind': 'delete',
+        'runnerId': 'r1',
+      });
       expect(SyncStamp.fromJson(json), stamp);
     });
   });
@@ -206,8 +206,7 @@ void main() {
 
     test('a corrupt queue/stamp json with an unknown kind throws', () {
       expect(
-        () =>
-            SyncStamp.fromJson({'counter': 1, 'kind': 'noop', 'runnerId': 'r'}),
+        () => SyncStamp.fromJson({'counter': 1, 'kind': 'noop', 'runnerId': 'r'}),
         throwsArgumentError,
       );
       expect(

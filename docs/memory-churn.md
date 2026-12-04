@@ -123,7 +123,14 @@ disappear — lives here too (the lifecycle rule this card cites):
   opt-in: the reap deletes exactly the reported list, so a scheduled
   maintain never silently deletes across replicas. After a reap the
   store holds zero notes matching the stale criteria.
-- **Git preservation is deliberately absent.** Deleted notes must stay
-  deleted everywhere; preserving deleted notes in git would break the
-  lifecycle rule forever. This is one reason `.fah/memory` stays out of
-  git (gh-2185 discipline, unchanged by gh-2607).
+- **The git file layer keeps deletion real (gh-2607 revision v1.1).**
+  The committed `.fah/memory/` tree is the content-addressed mirror
+  projection (`notes/answers/questions/<id>_<fingerprint8>.md`,
+  tombstones under `deleted/`), not a preservation channel: a fresh
+  checkout imports the tree at boot with TOMBSTONES WINNING over live
+  content, so a deleted note travels with the tree only as its
+  tombstone file and no clone ever resurrects it. The store's
+  derived artifacts (ledger, clock, indexes) and the local sync
+  machinery (offline queue, revisit reports) stay out of git via the
+  store's own `.fah/memory/.gitignore` plus the root ignore rules —
+  the gh-2185 whitelist is amended for the memory subtree only.

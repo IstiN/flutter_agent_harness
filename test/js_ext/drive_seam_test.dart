@@ -160,11 +160,8 @@ Future<(JsExtensionHost, FakeJsrRuntime)> installDriveExt(
         .having((r) => r.loaded, 'loaded', [name]),
     reason: 'extension must load cleanly',
   );
-  expect(
-    report.errors,
-    isEmpty,
-    reason: 'no load errors expected: ${report.errors}',
-  );
+  expect(report.errors, isEmpty,
+      reason: 'no load errors expected: ${report.errors}');
   expect(report.skipped, isEmpty, reason: 'no skips expected');
   return (host, runtime!);
 }
@@ -180,7 +177,8 @@ JsrBridgeRemoteDriveProvider providerFor(
   expect(registration, isNotNull, reason: 'provider must be registered');
   return JsrBridgeRemoteDriveProvider(
     registration: registration!,
-    credentials: credentials ?? (() async => null) as ConnectionCredentials,
+    credentials:
+        credentials ?? (() async => null) as ConnectionCredentials,
   );
 }
 
@@ -227,20 +225,17 @@ void main() {
       await host.dispose();
     });
 
-    test(
-      'declared drive without a bridge is logged, not fatal (AC2)',
-      () async {
-        final (host, _) = await installDriveExt(
-          DriveExtMirror(),
-          name: 'drive-no-bridge',
-          driveCapability: true,
-          logs: logs,
-          driveBridge: null,
-        );
-        expect(logs.join('\n'), contains('drive-no-bridge'));
-        await host.dispose();
-      },
-    );
+    test('declared drive without a bridge is logged, not fatal (AC2)', () async {
+      final (host, _) = await installDriveExt(
+        DriveExtMirror(),
+        name: 'drive-no-bridge',
+        driveCapability: true,
+        logs: logs,
+        driveBridge: null,
+      );
+      expect(logs.join('\n'), contains('drive-no-bridge'));
+      await host.dispose();
+    });
   });
 
   group('AC3/AC4 — per-call session token', () {
@@ -268,41 +263,45 @@ void main() {
       await host.dispose();
     });
 
-    test('two interleaved connections never cross tokens (AC3)', () async {
-      final bridge = JsrDriveBridge();
-      // One extension serves both connections; each adapter resolves its
-      // own connection's credentials.
-      final (host, _) = await installDriveExt(
-        DriveExtMirror(),
-        name: 'shared-ext',
-        driveCapability: true,
-        logs: logs,
-        driveBridge: bridge,
-      );
-      final registration = bridge.resolve('shared-ext')!;
-      final providerA = JsrBridgeRemoteDriveProvider(
-        registration: registration,
-        credentials: () async => kTokenA,
-      );
-      final providerB = JsrBridgeRemoteDriveProvider(
-        registration: registration,
-        credentials: () async => kTokenB,
-      );
-      final results = await Future.wait([
-        providerA.list('/a'),
-        providerB.list('/b'),
-      ]);
-      expect(results, hasLength(2));
-      // Exactly two JS invokes happened, each with its own token.
-      expect(callsOf('shared-ext'), hasLength(2));
-      final tokens = callsOf(
-        'shared-ext',
-      ).map((call) => (call.$2! as Map)['sessionToken']).toList();
-      expect(tokens, unorderedEquals([kTokenA, kTokenB]));
-      // The adapter identity is the token's source: first call = A's.
-      expect((callsOf('shared-ext').first.$2! as Map)['sessionToken'], kTokenA);
-      await host.dispose();
-    }, timeout: const Timeout(Duration(seconds: 30)));
+    test(
+      'two interleaved connections never cross tokens (AC3)',
+      () async {
+        final bridge = JsrDriveBridge();
+        // One extension serves both connections; each adapter resolves its
+        // own connection's credentials.
+        final (host, _) = await installDriveExt(
+          DriveExtMirror(),
+          name: 'shared-ext',
+          driveCapability: true,
+          logs: logs,
+          driveBridge: bridge,
+        );
+        final registration = bridge.resolve('shared-ext')!;
+        final providerA = JsrBridgeRemoteDriveProvider(
+          registration: registration,
+          credentials: () async => kTokenA,
+        );
+        final providerB = JsrBridgeRemoteDriveProvider(
+          registration: registration,
+          credentials: () async => kTokenB,
+        );
+        final results = await Future.wait([
+          providerA.list('/a'),
+          providerB.list('/b'),
+        ]);
+        expect(results, hasLength(2));
+        // Exactly two JS invokes happened, each with its own token.
+        expect(callsOf('shared-ext'), hasLength(2));
+        final tokens = callsOf(
+          'shared-ext',
+        ).map((call) => (call.$2! as Map)['sessionToken']).toList();
+        expect(tokens, unorderedEquals([kTokenA, kTokenB]));
+        // The adapter identity is the token's source: first call = A's.
+        expect((callsOf('shared-ext').first.$2! as Map)['sessionToken'], kTokenA);
+        await host.dispose();
+      },
+      timeout: const Timeout(Duration(seconds: 30)),
+    );
 
     test('null credentials → null sessionToken, call proceeds (AC4)', () async {
       final bridge = JsrDriveBridge();
@@ -370,21 +369,12 @@ void main() {
       final handlesJson = jsonEncode(kDriveHandles);
       // Host + bridge logs.
       final logText = logs.join('\n');
-      expect(
-        registrationJson.contains(kTokenA),
-        isFalse,
-        reason: 'registration message must not carry the token',
-      );
-      expect(
-        handlesJson.contains(kTokenA),
-        isFalse,
-        reason: 'handle table must not carry the token',
-      );
-      expect(
-        logText.contains(kTokenA),
-        isFalse,
-        reason: 'host/bridge logs must not carry the token',
-      );
+      expect(registrationJson.contains(kTokenA), isFalse,
+          reason: 'registration message must not carry the token');
+      expect(handlesJson.contains(kTokenA), isFalse,
+          reason: 'handle table must not carry the token');
+      expect(logText.contains(kTokenA), isFalse,
+          reason: 'host/bridge logs must not carry the token');
       // The ONLY place the token ever appeared is the invoke args
       // (args.sessionToken) — asserted in AC3's tests.
       await host.dispose();
@@ -392,76 +382,59 @@ void main() {
   });
 
   group('AC6 — unload unregisters', () {
-    test(
-      'disable unregisters; late invoke fails typed; no invoke attempted',
-      () async {
-        final bridge = JsrDriveBridge();
-        final (host, _) = await installDriveExt(
-          DriveExtMirror(),
-          name: 'unload-me',
-          driveCapability: true,
-          logs: logs,
-          driveBridge: bridge,
-        );
-        final stale = providerFor(
-          bridge,
-          'unload-me',
-          credentials: () async => kTokenA,
-        );
-        await host.disable('unload-me');
-        // Factory resolution is dead (BR1/BR2: disabled with reason = null).
-        expect(bridge.resolve('unload-me'), isNull);
-        expect(bridge.registeredProviderIds, isEmpty);
-        // A provider built before the unload fails typed; the JS side is
-        // never invoked again.
-        final callsBefore = callsOf('unload-me').length;
-        await expectLater(
-          stale.list('/late'),
-          throwsA(isA<DriveInvalidResponseError>()),
-        );
-        expect(callsOf('unload-me'), hasLength(callsBefore));
-        // Re-enable replays the registration (E9).
-        await host.enable('unload-me');
-        expect(bridge.resolve('unload-me'), isNotNull);
-        final revived = providerFor(bridge, 'unload-me');
-        await revived.list('/again');
-        expect(callsOf('unload-me'), hasLength(callsBefore + 1));
-        await host.dispose();
-      },
-    );
+    test('disable unregisters; late invoke fails typed; no invoke attempted',
+        () async {
+      final bridge = JsrDriveBridge();
+      final (host, _) = await installDriveExt(
+        DriveExtMirror(),
+        name: 'unload-me',
+        driveCapability: true,
+        logs: logs,
+        driveBridge: bridge,
+      );
+      final stale = providerFor(
+        bridge,
+        'unload-me',
+        credentials: () async => kTokenA,
+      );
+      await host.disable('unload-me');
+      // Factory resolution is dead (BR1/BR2: disabled with reason = null).
+      expect(bridge.resolve('unload-me'), isNull);
+      expect(bridge.registeredProviderIds, isEmpty);
+      // A provider built before the unload fails typed; the JS side is
+      // never invoked again.
+      final callsBefore = callsOf('unload-me').length;
+      await expectLater(
+        stale.list('/late'),
+        throwsA(isA<DriveInvalidResponseError>()),
+      );
+      expect(callsOf('unload-me'), hasLength(callsBefore));
+      // Re-enable replays the registration (E9).
+      await host.enable('unload-me');
+      expect(bridge.resolve('unload-me'), isNotNull);
+      final revived = providerFor(bridge, 'unload-me');
+      await revived.list('/again');
+      expect(callsOf('unload-me'), hasLength(callsBefore + 1));
+      await host.dispose();
+    });
   });
 
   group('AC7 — malformed descriptors via the JS path', () {
     for (final (name, descriptor) in [
-      (
-        'empty id',
-        {
-          'id': '',
-          'methods': {'list': 1, 'quota': 2},
-        },
-      ),
-      (
-        'missing list',
-        {
-          'id': 'p',
-          'methods': {'quota': 2},
-        },
-      ),
-      (
-        'unknown method name',
-        {
-          'id': 'p',
-          'methods': {'list': 1, 'quota': 2, 'reboot': 3},
-        },
-      ),
-      (
-        'changes without the changes method',
-        {
-          'id': 'p',
-          'capabilities': {'changes': true},
-          'methods': {'list': 1, 'quota': 2},
-        },
-      ),
+      ('empty id', {'id': '', 'methods': {'list': 1, 'quota': 2}}),
+      ('missing list', {
+        'id': 'p',
+        'methods': {'quota': 2},
+      }),
+      ('unknown method name', {
+        'id': 'p',
+        'methods': {'list': 1, 'quota': 2, 'reboot': 3},
+      }),
+      ('changes without the changes method', {
+        'id': 'p',
+        'capabilities': {'changes': true},
+        'methods': {'list': 1, 'quota': 2},
+      }),
     ]) {
       test('rejected + extension keeps running: $name', () async {
         final bridge = JsrDriveBridge(onLog: logs.add);
@@ -496,13 +469,10 @@ void main() {
         );
         final runtime = FakeJsrRuntime('fake');
         mirror.install(runtime);
-        runtime.onGlobal(
-          '__extCommit',
-          (_) async => {
-            'tools': mirror.commitPayload()['tools'],
-            'drives': [descriptor],
-          },
-        );
+        runtime.onGlobal('__extCommit', (_) async => {
+          'tools': mirror.commitPayload()['tools'],
+          'drives': [descriptor],
+        });
         final host = JsExtensionHost(
           env: env,
           store: store,
@@ -549,7 +519,8 @@ void main() {
   });
 
   group('gh-2589 rework — upload-flow method without a bound handle', () {
-    test('fails typed host-side naming the method; JS is never handed a null '
+    test(
+        'fails typed host-side naming the method; JS is never handed a null '
         'handle', () async {
       final bridge = JsrDriveBridge(onLog: logs.add);
       final mirror = DriveExtMirror()
@@ -629,54 +600,25 @@ void main() {
         'envelopes',
         credentials: () async => kTokenA,
       );
-      Object? envelope(String code, [Map<String, Object?> extra = const {}]) =>
-          {
-            'error': {'code': code, ...extra},
-          };
+      Object? envelope(String code, [Map<String, Object?> extra = const {}]) => {
+        'error': {'code': code, ...extra},
+      };
       final cases = <(String, Object?, Type, dynamic)>[
-        (
-          'conflict',
-          envelope('conflict', {'currentRevision': 'rev-7'}),
-          DriveConflictError,
-          'rev-7',
-        ),
-        (
-          'graceReadonly',
-          envelope('graceReadonly'),
-          DriveGraceReadonlyError,
-          null,
-        ),
-        (
-          'notFound',
-          envelope('notFound', {'id': 'f-1'}),
-          DriveNotFoundError,
-          'f-1',
-        ),
-        (
-          'unauthenticated',
-          envelope('unauthenticated'),
-          DriveUnauthenticatedError,
-          null,
-        ),
-        (
-          'fileTooLarge',
-          envelope('fileTooLarge', {'maxBytes': 99}),
-          DriveTooLargeError,
-          99,
-        ),
+        ('conflict', envelope('conflict', {'currentRevision': 'rev-7'}),
+            DriveConflictError, 'rev-7'),
+        ('graceReadonly', envelope('graceReadonly'), DriveGraceReadonlyError,
+            null),
+        ('notFound', envelope('notFound', {'id': 'f-1'}), DriveNotFoundError,
+            'f-1'),
+        ('unauthenticated', envelope('unauthenticated'),
+            DriveUnauthenticatedError, null),
+        ('fileTooLarge', envelope('fileTooLarge', {'maxBytes': 99}),
+            DriveTooLargeError, 99),
         ('staleCursor', envelope('staleCursor'), DriveStaleCursorError, null),
-        (
-          'retryable',
-          envelope('retryable', {'status': 503}),
-          DriveTransientError,
-          503,
-        ),
-        (
-          'mysteryCode',
-          envelope('mysteryCode'),
-          DriveInvalidResponseError,
-          null,
-        ),
+        ('retryable', envelope('retryable', {'status': 503}),
+            DriveTransientError, 503),
+        ('mysteryCode', envelope('mysteryCode'), DriveInvalidResponseError,
+            null),
       ];
       for (final (code, payload, type, field) in cases) {
         mirror.resultFor = (_) => payload;
@@ -702,11 +644,16 @@ void main() {
         }
       }
       // quotaExceeded flows through quota().
-      mirror.resultFor = (method) => method == 'quota'
-          ? {
-              'error': {'code': 'quotaExceeded', 'used': 90, 'limit': 100},
-            }
-          : null;
+      mirror.resultFor = (method) =>
+          method == 'quota'
+              ? {
+                'error': {
+                  'code': 'quotaExceeded',
+                  'used': 90,
+                  'limit': 100,
+                },
+              }
+              : null;
       await expectLater(
         provider.quota(),
         throwsA(
@@ -790,7 +737,10 @@ void main() {
       expect(result.items.single.id, 'f-1');
       // The next call still resolves the REAL connection token.
       await provider.list('/y');
-      expect((callsOf('echo-ext').last.$2! as Map)['sessionToken'], kTokenA);
+      expect(
+        (callsOf('echo-ext').last.$2! as Map)['sessionToken'],
+        kTokenA,
+      );
       await host.dispose();
     });
   });
@@ -835,7 +785,10 @@ void main() {
         credentials: () async => kTokenB,
       );
       await fresh.list('/fresh');
-      expect((callsOf('owner-b').last.$2! as Map)['sessionToken'], kTokenB);
+      expect(
+        (callsOf('owner-b').last.$2! as Map)['sessionToken'],
+        kTokenB,
+      );
       await hostA.dispose();
       await hostB.dispose();
     });

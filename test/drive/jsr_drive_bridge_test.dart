@@ -627,18 +627,15 @@ void main() {
       scanned = [];
     });
 
-    test(
-      'every invoke carries args.sessionToken from the connection',
-      () async {
-        final provider = await register(() async => 'sess-123');
-        await provider.list('/a');
-        await provider.quota();
-        expect(invocations, hasLength(2));
-        for (final (_, args) in invocations) {
-          expect((args! as Map)['sessionToken'], 'sess-123');
-        }
-      },
-    );
+    test('every invoke carries args.sessionToken from the connection', () async {
+      final provider = await register(() async => 'sess-123');
+      await provider.list('/a');
+      await provider.quota();
+      expect(invocations, hasLength(2));
+      for (final (_, args) in invocations) {
+        expect((args! as Map)['sessionToken'], 'sess-123');
+      }
+    });
 
     test('null credentials → null sessionToken, call proceeds', () async {
       final provider = await register(_noCredentials);
@@ -649,18 +646,21 @@ void main() {
       expect(args['sessionToken'], isNull);
     });
 
-    test(
-      'rotation between calls delivers the fresh token (no caching)',
-      () async {
-        var token = 'rot-1';
-        final provider = await register(() async => token);
-        await provider.list('/1');
-        token = 'rot-2';
-        await provider.list('/2');
-        expect((invocations[0].$2! as Map)['sessionToken'], 'rot-1');
-        expect((invocations[1].$2! as Map)['sessionToken'], 'rot-2');
-      },
-    );
+    test('rotation between calls delivers the fresh token (no caching)', () async {
+      var token = 'rot-1';
+      final provider = await register(() async => token);
+      await provider.list('/1');
+      token = 'rot-2';
+      await provider.list('/2');
+      expect(
+        (invocations[0].$2! as Map)['sessionToken'],
+        'rot-1',
+      );
+      expect(
+        (invocations[1].$2! as Map)['sessionToken'],
+        'rot-2',
+      );
+    });
 
     test('the caller args map is copied, not mutated', () async {
       final provider = await register(() async => 'tok');
@@ -685,10 +685,7 @@ void main() {
       bridge = JsrDriveBridge(onLog: (line) => scanned.add(line));
       bridge.registerProvider(
         extensionId: 'ext-crash',
-        descriptor: {
-          'id': 'p',
-          'methods': ['list', 'quota'],
-        },
+        descriptor: {'id': 'p', 'methods': ['list', 'quota']},
         invoke: (method, args) async =>
             throw Exception('bad args  cracked-tok-xyz  boom'),
       );
@@ -702,10 +699,8 @@ void main() {
           isA<DriveTransientError>().having(
             (e) => e.message,
             'message',
-            allOf(
-              isNot(contains('cracked-tok-xyz')),
-              contains('[redacted:session-token]'),
-            ),
+            allOf(isNot(contains('cracked-tok-xyz')),
+                contains('[redacted:session-token]')),
           ),
         ),
       );
@@ -715,12 +710,12 @@ void main() {
       bridge = JsrDriveBridge(onLog: (line) => scanned.add(line));
       bridge.registerProvider(
         extensionId: 'ext-echo',
-        descriptor: {
-          'id': 'p',
-          'methods': ['list', 'quota'],
-        },
+        descriptor: {'id': 'p', 'methods': ['list', 'quota']},
         invoke: (method, args) async => {
-          'error': {'code': 'conflict', 'currentRevision': 'leaky-tok-abc'},
+          'error': {
+            'code': 'conflict',
+            'currentRevision': 'leaky-tok-abc',
+          },
         },
       );
       final provider = JsrBridgeRemoteDriveProvider(
@@ -786,63 +781,48 @@ void main() {
       await handle.upload(Stream.value([104, 105]));
       for (final (method, args) in invocations) {
         if (method == 'quota') continue;
-        expect(
-          (args! as Map)['sessionToken'],
-          'upload-tok-9',
-          reason: 'method $method must carry the token',
-        );
+        expect((args! as Map)['sessionToken'], 'upload-tok-9',
+            reason: 'method $method must carry the token');
       }
     });
 
-    test(
-      'revoked registration (replaced) fails typed, no invoke (E1/E2)',
-      () async {
-        final bridge = JsrDriveBridge();
-        final calls = <String>[];
-        bridge.registerProvider(
-          extensionId: 'old-ext',
-          descriptor: {
-            'id': 'dupe',
-            'methods': ['list', 'quota'],
-          },
-          invoke: (method, args) async {
-            calls.add(method);
-            return {'items': []};
-          },
-        );
-        final staleRegistration = bridge.resolve('old-ext')!;
-        final stale = JsrBridgeRemoteDriveProvider(
-          registration: staleRegistration,
-          credentials: () async => 'stale-tok',
-        );
-        // A different extension re-registers the same provider id → the old
-        // registration is revoked (last wins).
-        bridge.registerProvider(
-          extensionId: 'new-ext',
-          descriptor: {
-            'id': 'dupe',
-            'methods': ['list', 'quota'],
-          },
-          invoke: (method, args) async => {'items': []},
-        );
-        await expectLater(
-          stale.list('/x'),
-          throwsA(isA<DriveInvalidResponseError>()),
-        );
-        expect(calls, isEmpty, reason: 'no JS invoke may happen after revoke');
-        expect(staleRegistration.isRevoked, isTrue);
-      },
-    );
+    test('revoked registration (replaced) fails typed, no invoke (E1/E2)', () async {
+      final bridge = JsrDriveBridge();
+      final calls = <String>[];
+      bridge.registerProvider(
+        extensionId: 'old-ext',
+        descriptor: {'id': 'dupe', 'methods': ['list', 'quota']},
+        invoke: (method, args) async {
+          calls.add(method);
+          return {'items': []};
+        },
+      );
+      final staleRegistration = bridge.resolve('old-ext')!;
+      final stale = JsrBridgeRemoteDriveProvider(
+        registration: staleRegistration,
+        credentials: () async => 'stale-tok',
+      );
+      // A different extension re-registers the same provider id → the old
+      // registration is revoked (last wins).
+      bridge.registerProvider(
+        extensionId: 'new-ext',
+        descriptor: {'id': 'dupe', 'methods': ['list', 'quota']},
+        invoke: (method, args) async => {'items': []},
+      );
+      await expectLater(
+        stale.list('/x'),
+        throwsA(isA<DriveInvalidResponseError>()),
+      );
+      expect(calls, isEmpty, reason: 'no JS invoke may happen after revoke');
+      expect(staleRegistration.isRevoked, isTrue);
+    });
 
     test('unregistered extension revoke stops delivery (unload)', () async {
       final bridge = JsrDriveBridge();
       var invoked = false;
       bridge.registerProvider(
         extensionId: 'bye-ext',
-        descriptor: {
-          'id': 'p',
-          'methods': ['list', 'quota'],
-        },
+        descriptor: {'id': 'p', 'methods': ['list', 'quota']},
         invoke: (method, args) async {
           invoked = true;
           return {'items': []};

@@ -32,11 +32,8 @@ void main() {
       );
 
       expect(readFile('fa.exe'), 'new-binary');
-      expect(
-        readFile('fa.exe.old'),
-        'old-binary',
-        reason: 'one generation is kept for a manual rollback',
-      );
+      expect(readFile('fa.exe.old'), 'old-binary',
+          reason: 'one generation is kept for a manual rollback');
       expect(exists('fa.exe.new'), isFalse);
     });
 
@@ -53,11 +50,8 @@ void main() {
       );
 
       expect(readFile('fa.exe'), 'old-binary');
-      expect(
-        exists('fa.exe.old'),
-        isFalse,
-        reason: 'the aside must not be created for a failed download',
-      );
+      expect(exists('fa.exe.old'), isFalse,
+          reason: 'the aside must not be created for a failed download');
     });
 
     test('an empty staging file aborts before the live binary is touched', () {
@@ -96,11 +90,8 @@ void main() {
         throwsA(isA<FileSystemException>()),
       );
 
-      expect(
-        readFile('fa.exe'),
-        'old-binary',
-        reason: 'the user must keep a runnable fa after a failed swap',
-      );
+      expect(readFile('fa.exe'), 'old-binary',
+          reason: 'the user must keep a runnable fa after a failed swap');
     });
 
     test('a swap that produces no target surfaces instead of lying', () {
@@ -139,37 +130,31 @@ void main() {
       expect(readFile('fa.exe'), 'new-binary');
     });
 
-    test(
-      'a locked previous-generation side copy aborts with a named error',
-      () {
-        writeFile('fa.exe', 'old-binary');
-        writeFile('fa.exe.new', 'new-binary');
-        // A directory where the aside FILE is expected: deleteSync throws
-        // FileSystemException — the shape an antivirus/indexer lock produces.
-        Directory(path('fa.exe.old')).createSync();
+    test('a locked previous-generation side copy aborts with a named error', () {
+      writeFile('fa.exe', 'old-binary');
+      writeFile('fa.exe.new', 'new-binary');
+      // A directory where the aside FILE is expected: deleteSync throws
+      // FileSystemException — the shape an antivirus/indexer lock produces.
+      Directory(path('fa.exe.old')).createSync();
 
-        expect(
-          () => swapBinary(
-            staging: path('fa.exe.new'),
-            target: path('fa.exe'),
-            isWindows: true,
+      expect(
+        () => swapBinary(
+          staging: path('fa.exe.new'),
+          target: path('fa.exe'),
+          isWindows: true,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('previous side copy'),
           ),
-          throwsA(
-            isA<StateError>().having(
-              (e) => e.message,
-              'message',
-              contains('previous side copy'),
-            ),
-          ),
-        );
+        ),
+      );
 
-        expect(
-          readFile('fa.exe'),
-          'old-binary',
-          reason: 'the running binary must survive the abort',
-        );
-      },
-    );
+      expect(readFile('fa.exe'), 'old-binary',
+          reason: 'the running binary must survive the abort');
+    });
 
     test('a previous generation aside is replaced, never accumulated', () {
       writeFile('fa.exe', 'older-binary');
@@ -183,11 +168,8 @@ void main() {
       );
 
       expect(readFile('fa.exe'), 'new-binary');
-      expect(
-        readFile('fa.exe.old'),
-        'older-binary',
-        reason: 'the aside holds exactly the previous generation',
-      );
+      expect(readFile('fa.exe.old'), 'older-binary',
+          reason: 'the aside holds exactly the previous generation');
     });
 
     test('neither target nor aside: a named error, not a silent no-op', () {

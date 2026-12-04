@@ -121,39 +121,34 @@ Future<Map<String, dynamic>> anthropicBody(Model model, Context context) async {
 
 void main() {
   group('VideoContent serialization', () {
-    test(
-      'round-trips through toJson/fromJson with the video discriminator',
-      () {
-        const block = VideoContent(data: 'aGk=', mimeType: 'video/mp4');
-        final json = block.toJson();
-        expect(json['type'], 'video');
-        final decoded = ContentBlock.fromJson(json);
-        expect(decoded, isA<VideoContent>());
-        final video = decoded as VideoContent;
-        expect(video.data, 'aGk=');
-        expect(video.mimeType, 'video/mp4');
-      },
-    );
+    test('round-trips through toJson/fromJson with the video discriminator', () {
+      const block = VideoContent(data: 'aGk=', mimeType: 'video/mp4');
+      final json = block.toJson();
+      expect(json['type'], 'video');
+      final decoded = ContentBlock.fromJson(json);
+      expect(decoded, isA<VideoContent>());
+      final video = decoded as VideoContent;
+      expect(video.data, 'aGk=');
+      expect(video.mimeType, 'video/mp4');
+    });
   });
 
   group('openai-completions shaping', () {
-    test(
-      'video rides as video_url with a data URL on a video-capable model',
-      () async {
-        final body = await openAiBody(videoModel, videoContext());
-        final messages = body['messages'] as List<dynamic>;
-        expect(messages.last, {
-          'role': 'user',
-          'content': [
-            {'type': 'text', 'text': 'Describe this video.'},
-            {
-              'type': 'video_url',
-              'video_url': {'url': 'data:video/mp4;base64,aGk='},
-            },
-          ],
-        });
-      },
-    );
+    test('video rides as video_url with a data URL on a video-capable model',
+        () async {
+      final body = await openAiBody(videoModel, videoContext());
+      final messages = body['messages'] as List<dynamic>;
+      expect(messages.last, {
+        'role': 'user',
+        'content': [
+          {'type': 'text', 'text': 'Describe this video.'},
+          {
+            'type': 'video_url',
+            'video_url': {'url': 'data:video/mp4;base64,aGk='},
+          },
+        ],
+      });
+    });
 
     test('tool-result videos ride the Attached video(s) turn on a '
         'video-capable model', () async {
@@ -201,46 +196,46 @@ void main() {
           )
           .toList();
       expect(attached, hasLength(1));
-      expect((attached.single['content'] as List).first, {
-        'type': 'text',
-        'text': 'Attached video(s) from tool result:',
-      });
+      expect(
+        (attached.single['content'] as List).first,
+        {
+          'type': 'text',
+          'text': 'Attached video(s) from tool result:',
+        },
+      );
     });
 
-    test(
-      'a no-video model downgrades the block to the omission note',
-      () async {
-        final body = await openAiBody(
-          Model(
-            id: 'gpt-4o-mini',
-            name: 'GPT-4o mini',
-            api: 'openai-completions',
-            provider: 'openai',
-            baseUrl: 'https://api.openai.com/v1',
-            input: const ['text', 'image'],
-            contextWindow: 128000,
-            maxTokens: 16384,
-          ),
-          videoContext(),
-        );
-        final messages = body['messages'] as List<dynamic>;
-        final content = (messages.last['content'] as List<dynamic>);
-        expect(
-          content.whereType<Map<String, dynamic>>().any(
-            (part) => part['type'] == 'video_url',
-          ),
-          isFalse,
-        );
-        expect(
-          content.any(
-            (part) =>
-                part is Map<String, dynamic> &&
-                (part['text'] as String?)!.contains('video omitted'),
-          ),
-          isTrue,
-        );
-      },
-    );
+    test('a no-video model downgrades the block to the omission note', () async {
+      final body = await openAiBody(
+        Model(
+          id: 'gpt-4o-mini',
+          name: 'GPT-4o mini',
+          api: 'openai-completions',
+          provider: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          input: const ['text', 'image'],
+          contextWindow: 128000,
+          maxTokens: 16384,
+        ),
+        videoContext(),
+      );
+      final messages = body['messages'] as List<dynamic>;
+      final content = (messages.last['content'] as List<dynamic>);
+      expect(
+        content.whereType<Map<String, dynamic>>().any(
+          (part) => part['type'] == 'video_url',
+        ),
+        isFalse,
+      );
+      expect(
+        content.any(
+          (part) =>
+              part is Map<String, dynamic> &&
+              (part['text'] as String?)!.contains('video omitted'),
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('google shaping', () {
@@ -258,9 +253,10 @@ void main() {
     test('video rides as inlineData on a video-capable model', () async {
       final body = await googleBody(googleVideoModel, videoContext());
       final contents = body['contents'] as List<dynamic>;
-      final parts = (contents.last['parts'] as List<dynamic>)
-          .whereType<Map<String, dynamic>>()
-          .toList();
+      final parts =
+          (contents.last['parts'] as List<dynamic>)
+              .whereType<Map<String, dynamic>>()
+              .toList();
       expect(
         parts.any(
           (part) =>
@@ -274,39 +270,38 @@ void main() {
       );
     });
 
-    test(
-      'a no-video google model downgrades the block to the omission note',
-      () async {
-        final body = await googleBody(
-          Model(
-            id: 'gemini-2.5-flash',
-            name: 'Gemini 2.5 Flash',
-            api: 'google-generative-ai',
-            provider: 'google',
-            baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-            input: const ['text', 'image'],
-            contextWindow: 1000000,
-            maxTokens: 65536,
-          ),
-          videoContext(),
-        );
-        final contents = body['contents'] as List<dynamic>;
-        final parts = (contents.last['parts'] as List<dynamic>)
-            .whereType<Map<String, dynamic>>()
-            .toList();
-        expect(
-          parts.every((part) => part['inlineData'] == null),
-          isTrue,
-          reason: 'video must be stripped, got: $parts',
-        );
-        expect(
-          parts.any(
-            (part) => (part['text'] as String?)!.contains('video omitted'),
-          ),
-          isTrue,
-        );
-      },
-    );
+    test('a no-video google model downgrades the block to the omission note',
+        () async {
+      final body = await googleBody(
+        Model(
+          id: 'gemini-2.5-flash',
+          name: 'Gemini 2.5 Flash',
+          api: 'google-generative-ai',
+          provider: 'google',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          input: const ['text', 'image'],
+          contextWindow: 1000000,
+          maxTokens: 65536,
+        ),
+        videoContext(),
+      );
+      final contents = body['contents'] as List<dynamic>;
+      final parts =
+          (contents.last['parts'] as List<dynamic>)
+              .whereType<Map<String, dynamic>>()
+              .toList();
+      expect(
+        parts.every((part) => part['inlineData'] == null),
+        isTrue,
+        reason: 'video must be stripped, got: $parts',
+      );
+      expect(
+        parts.any(
+          (part) => (part['text'] as String?)!.contains('video omitted'),
+        ),
+        isTrue,
+      );
+    });
   });
 
   group('anthropic (no video input)', () {
@@ -327,7 +322,8 @@ void main() {
       final content = messages.last['content'] as List<dynamic>;
       expect(
         content.any(
-          (block) => block is Map<String, dynamic> && block['type'] != 'text',
+          (block) =>
+              block is Map<String, dynamic> && block['type'] != 'text',
         ),
         isFalse,
         reason: 'no non-text block may reach the Anthropic wire: $content',
@@ -355,7 +351,10 @@ void main() {
         final out = downgradeUnsupportedImages(messages, model);
         final user = out.single as UserMessage;
         final blocks = user.content as List<ContentBlock>;
-        expect(blocks.any((block) => block is VideoContent), isFalse);
+        expect(
+          blocks.any((block) => block is VideoContent),
+          isFalse,
+        );
         expect(
           blocks.any(
             (block) =>
@@ -394,7 +393,10 @@ void main() {
         ),
       ], model);
       final tool = out.single as ToolResultMessage;
-      expect(tool.content.any((block) => block is VideoContent), isFalse);
+      expect(
+        tool.content.any((block) => block is VideoContent),
+        isFalse,
+      );
       expect(
         tool.content.any(
           (block) =>
@@ -412,9 +414,7 @@ void main() {
       );
       final user = out.single as UserMessage;
       expect(
-        (user.content as List<ContentBlock>).any(
-          (block) => block is VideoContent,
-        ),
+        (user.content as List<ContentBlock>).any((block) => block is VideoContent),
         isTrue,
       );
     });

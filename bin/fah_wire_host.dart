@@ -10,6 +10,7 @@ import 'fah_wire_serve.dart';
 import 'fah_util.dart';
 import 'fah_io.dart';
 
+
 /// `fa wire-serve` transport host (issue #1103). WS mode: binds the
 /// loopback port early (fail fast on an occupied port), and prints the
 /// one-time startup line only AFTER the boot — and its lease gate —

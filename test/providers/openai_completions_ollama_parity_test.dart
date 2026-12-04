@@ -99,7 +99,11 @@ final _helloSse = sseBody([
     ],
     // Ollama's flat usage: prompt/completion totals, NO reasoning-token
     // breakdown — the live suite asserts usage.reasoning stays null.
-    'usage': {'prompt_tokens': 24, 'completion_tokens': 9, 'total_tokens': 33},
+    'usage': {
+      'prompt_tokens': 24,
+      'completion_tokens': 9,
+      'total_tokens': 33,
+    },
   },
   'data: [DONE]\n\n',
 ]);
@@ -112,7 +116,9 @@ final _forcedToolCallSse = sseBody([
     'id': 'chatcmpl-ollama-2',
     'choices': [
       {
-        'delta': {'reasoning': 'Forced add: 40 + 2.'},
+        'delta': {
+          'reasoning': 'Forced add: 40 + 2.',
+        },
       },
     ],
   },
@@ -186,48 +192,46 @@ final _answerSse = sseBody([
 
 void main() {
   group('Ollama Cloud parity (openai-completions adapter, canned SSE)', () {
-    test(
-      'streams reasoning + text deltas, a done event, and non-zero usage',
-      () async {
-        final stream = streamOpenAICompletions(
-          _model,
-          Context(messages: [UserMessage.text('Say hello in three words.')]),
-          const OpenAICompletionsOptions(apiKey: 'key', maxTokens: 512),
-          sseClient(_helloSse),
-        );
+    test('streams reasoning + text deltas, a done event, and non-zero usage',
+        () async {
+      final stream = streamOpenAICompletions(
+        _model,
+        Context(messages: [UserMessage.text('Say hello in three words.')]),
+        const OpenAICompletionsOptions(apiKey: 'key', maxTokens: 512),
+        sseClient(_helloSse),
+      );
 
-        final events = await stream.toList();
-        expect(events.first, isA<StartEvent>());
+      final events = await stream.toList();
+      expect(events.first, isA<StartEvent>());
 
-        final thinkingDeltas = events.whereType<ThinkingDeltaEvent>().toList();
-        expect(
-          thinkingDeltas,
-          isNotEmpty,
-          reason: 'reasoning model should emit thinking deltas',
-        );
+      final thinkingDeltas = events.whereType<ThinkingDeltaEvent>().toList();
+      expect(
+        thinkingDeltas,
+        isNotEmpty,
+        reason: 'reasoning model should emit thinking deltas',
+      );
 
-        final deltas = events.whereType<TextDeltaEvent>().toList();
-        expect(deltas, isNotEmpty, reason: 'expected at least one text delta');
-        final fullText = deltas.map((delta) => delta.delta).join();
-        expect(fullText.trim(), 'Hello there, friend');
-        // Partial-first contract: the first incremental delta is a prefix of
-        // the accumulated final text.
-        expect(fullText.startsWith(deltas.first.delta), isTrue);
+      final deltas = events.whereType<TextDeltaEvent>().toList();
+      expect(deltas, isNotEmpty, reason: 'expected at least one text delta');
+      final fullText = deltas.map((delta) => delta.delta).join();
+      expect(fullText.trim(), 'Hello there, friend');
+      // Partial-first contract: the first incremental delta is a prefix of
+      // the accumulated final text.
+      expect(fullText.startsWith(deltas.first.delta), isTrue);
 
-        final done = events.last;
-        expect(done, isA<DoneEvent>());
-        final doneEvent = done as DoneEvent;
-        expect(doneEvent.reason, StopReason.stop);
+      final done = events.last;
+      expect(done, isA<DoneEvent>());
+      final doneEvent = done as DoneEvent;
+      expect(doneEvent.reason, StopReason.stop);
 
-        final message = await stream.result;
-        expect(message.stopReason, doneEvent.reason);
-        expect(message.usage.totalTokens, greaterThan(0));
-        expect(message.usage.output, greaterThan(0));
-        // Ollama Cloud does not break out reasoning tokens in
-        // completion_tokens_details, so usage.reasoning stays null here —
-        // same assertion as the live suite.
-      },
-    );
+      final message = await stream.result;
+      expect(message.stopReason, doneEvent.reason);
+      expect(message.usage.totalTokens, greaterThan(0));
+      expect(message.usage.output, greaterThan(0));
+      // Ollama Cloud does not break out reasoning tokens in
+      // completion_tokens_details, so usage.reasoning stays null here —
+      // same assertion as the live suite.
+    });
 
     test('streams a forced add() tool call with parsed arguments', () async {
       final stream = streamOpenAICompletions(
@@ -254,16 +258,10 @@ void main() {
       final args = end.toolCall.arguments;
       // The live suite names the payload so a live failure is diagnostic;
       // the canned fixture keeps the same reason strings.
-      expect(
-        args['a'],
-        isA<num>(),
-        reason: 'forced tool call arguments: $args',
-      );
-      expect(
-        args['b'],
-        isA<num>(),
-        reason: 'forced tool call arguments: $args',
-      );
+      expect(args['a'], isA<num>(),
+          reason: 'forced tool call arguments: $args');
+      expect(args['b'], isA<num>(),
+          reason: 'forced tool call arguments: $args');
       expect((args['a'] as num) + (args['b'] as num), 42);
 
       final done = events.last;

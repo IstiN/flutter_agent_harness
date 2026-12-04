@@ -27,7 +27,7 @@ extension AgentCliUsageLedger on AgentCli {
   /// drives, and its drive bypasses [_runPrompt]). A VIEWER must never
   /// append to the owner's chain. Failures are swallowed — the ledger is
   /// a best-effort artifact, never a boot blocker.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> markUsageSegmentStart() async {
     if (viewer != null) return;
@@ -63,9 +63,11 @@ extension AgentCliUsageLedger on AgentCli {
   /// (issue #774 AC3). The REPL exit/switch paths keep the default
   /// false: interactive transcripts (and PTY screen assertions) stay
   /// clean.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
-  Future<void> flushUsageLedger({bool mirrorTokensLineToRunLog = false}) async {
+  Future<void> flushUsageLedger({
+    bool mirrorTokensLineToRunLog = false,
+  }) async {
     if (viewer != null) return;
     final session = this.session;
     if (session == null) return;
@@ -167,7 +169,7 @@ extension AgentCliUsageLedger on AgentCli {
   /// The `/usage` command: `rebuild` re-folds the active session's chain
   /// onto disk (the rebuild-from-chain command path the IT suite drives),
   /// a bare `/usage` prints the current ledger.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> handleUsageCommand(String rest) async {
     final session = this.session;

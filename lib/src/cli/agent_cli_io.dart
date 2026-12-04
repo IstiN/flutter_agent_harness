@@ -96,7 +96,6 @@ final class TuiCliIO implements CliIO {
   TuiCliIO(this._delegate);
 
   final CliIO _delegate;
-
   /// Internal: shared across the agent_cli facade files.
   @internal
   FaTuiController? tui;
@@ -211,7 +210,7 @@ extension AgentCliRunNotices on AgentCli {
   /// `rate limited` instead of `connection lost` and appends the hidden
   /// `429_retry` record to the session JSONL — the post-mortem surface
   /// that shows a quota blip was absorbed instead of killing the trial.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void wireTransientRetryNotice() {
     // gh-2476: the per-attempt facts (elapsed + pooled-connection reuse)
@@ -268,7 +267,7 @@ extension AgentCliRunNotices on AgentCli {
   /// exchange's geo-restriction family surfaces LOUD — bold transcript
   /// line + fa.log entry. The 2026-11-19 incident's 403 existed only as a
   /// raw fa.log line; the user never saw why Copilot died.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void wireCopilotProviderCard() {
     copilotProviderCardNotice = (card) {
@@ -375,7 +374,7 @@ extension AgentCliRunNotices on AgentCli {
   /// the transcript shows ONE latched, aggregated notice per meaningful
   /// drop-situation change — the same dropped set on later requests is
   /// silence, a change or a recovery is one updated line.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void wireImageDropNotice() {
     imageDropReportNotice = (report) {
@@ -396,7 +395,7 @@ extension AgentCliRunNotices on AgentCli {
   /// advice line per stalled payload instead of endless silent retries —
   /// the dim `[net]` transcript line + fa.log entry, same as the other
   /// net notices.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void wirePayloadStallAdvice() {
     payloadStallAdvice = (bytes, fingerprint) {
@@ -456,7 +455,7 @@ extension AgentCliRunNotices on AgentCli {
   /// Skill-pin notice visibility (gh-1409 P4/P5/P6 "never silent"):
   /// budget drops, lifecycle supersedes/drops, and AC3 repairs get the
   /// same dim transcript line + fa.log entry as the image drops.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void wireOperativePinNotice() {
     operativePinNotice = (notice) {
@@ -483,7 +482,7 @@ extension AgentCliRunNotices on AgentCli {
   /// lands in fa.log; a BREACH additionally surfaces as a dim transcript
   /// line (stderr in headless mode, where writeln routes) naming the
   /// stalled stage — no silent queues.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void wireDeliverySloNotice() {
     deliverySloSink = (line) {
@@ -496,7 +495,7 @@ extension AgentCliRunNotices on AgentCli {
   /// dropped best-effort artifact row lands in fa.log AND surfaces as a
   /// dim transcript line — the degradation is otherwise only discovered
   /// when a post-resume pointer fails to resolve.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void wireDeliverableDurabilityLog() {
     deliverableDurabilityLog = (line) {

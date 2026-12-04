@@ -334,11 +334,7 @@ void main() {
   group('queue-entry compaction block (gh-2582)', () {
     Map<String, Object?> entry(Map<String, Object?> config) => {
       'provider_type': 'zai',
-      'provider_config': {
-        'model': 'glm-5.3-flash',
-        'apiKeyEnv': 'K_API_KEY',
-        ...config,
-      },
+      'provider_config': {'model': 'glm-5.3-flash', 'apiKeyEnv': 'K_API_KEY', ...config},
     };
 
     test('parses a compaction block through the shared strict parser', () {
@@ -363,11 +359,14 @@ void main() {
     });
 
     test('absent block → null tuning (no opinion)', () {
-      final parsed = parseProviderQueueJsonText(jsonEncode([entry(const {})]));
+      final parsed = parseProviderQueueJsonText(
+        jsonEncode([entry(const {})]),
+      );
       expect(parsed.entries.single.compaction, isNull);
     });
 
-    test('a typo in a block VALUE is a strict boot error naming the entry', () {
+    test('a typo in a block VALUE is a strict boot error naming the entry',
+        () {
       expect(
         () => parseProviderQueueJsonText(
           jsonEncode([
@@ -482,11 +481,9 @@ void main() {
       final body = providersQueueYamlBody(parsed.entries);
       expect(body, contains('compaction:'));
       expect(body, contains('softRatio: 0.3'));
-      final doc = loadYaml(
-        '- provider_type: zai\n  provider_config:\n'
-        '    model: m\n'
-        '${body.split('\n').skip(3).join('\n')}\n',
-      );
+      final doc = loadYaml('- provider_type: zai\n  provider_config:\n'
+          '    model: m\n'
+          '${body.split('\n').skip(3).join('\n')}\n');
       final reparsed = parseProviderQueueYaml(doc, source: 'test');
       expect(reparsed.entries.single.compaction?.softRatio, 0.3);
     });
@@ -1130,7 +1127,8 @@ void main() {
       expect(runtime.activeEntry!.model, 'm-1');
     });
 
-    test('failover switches the active entry (tuning follows the model)', () {
+    test('failover switches the active entry (tuning follows the model)',
+        () {
       final runtime = ProviderQueueRuntime.build(
         ProviderQueueResolution(
           scope: ProviderQueueScope.env,

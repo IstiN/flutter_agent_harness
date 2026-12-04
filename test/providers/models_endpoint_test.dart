@@ -51,7 +51,10 @@ void main() {
         '"input_modalities": ["text"], "output_modalities": ["text"]}'
         ']}',
       );
-      expect(modalities['mistralai/mistral-large-4-0'], ['text', 'image']);
+      expect(
+        modalities['mistralai/mistral-large-4-0'],
+        ['text', 'image'],
+      );
       expect(modalities['z-ai/glm-5.1'], ['text']);
     });
 
@@ -104,37 +107,32 @@ void main() {
         '{"models": [{"alias": "anthropic/claude-opus-4.5", '
         '"context_length": 200000}]}',
       );
-      expect(
-        normalizeAiinModelInfo(info).$2['anthropic/claude-opus-4.5'],
-        200000,
-      );
+      expect(normalizeAiinModelInfo(info).$2['anthropic/claude-opus-4.5'],
+          200000);
     });
 
-    test('gemini keeps its legitimate 1M (curated value equals the stamp)', () {
+    test('gemini keeps its legitimate 1M (curated value equals the stamp)',
+        () {
       final info = parseModelsResponse(
         '{"models": [{"alias": "google/gemini-3.5-flash", '
         '"context_length": 1048576}]}',
       );
-      expect(
-        normalizeAiinModelInfo(info).$2['google/gemini-3.5-flash'],
-        1048576,
-      );
+      expect(normalizeAiinModelInfo(info).$2['google/gemini-3.5-flash'],
+          1048576);
     });
 
-    test(
-      'uncurated families keep the endpoint report (no global 1M fallback)',
-      () {
-        final info = parseModelsResponse(
-          '{"models": ['
-          '{"alias": "minimax/minimax-m3", "context_length": 1048576}, '
-          '{"alias": "moonshotai/kimi-k3", "context_length": 1048576}'
-          ']}',
-        );
-        final windows = normalizeAiinModelInfo(info).$2;
-        expect(windows['minimax/minimax-m3'], 1048576);
-        expect(windows['moonshotai/kimi-k3'], 1048576);
-      },
-    );
+    test('uncurated families keep the endpoint report (no global 1M fallback)',
+        () {
+      final info = parseModelsResponse(
+        '{"models": ['
+        '{"alias": "minimax/minimax-m3", "context_length": 1048576}, '
+        '{"alias": "moonshotai/kimi-k3", "context_length": 1048576}'
+        ']}',
+      );
+      final windows = normalizeAiinModelInfo(info).$2;
+      expect(windows['minimax/minimax-m3'], 1048576);
+      expect(windows['moonshotai/kimi-k3'], 1048576);
+    });
 
     test('a missing window falls back to the curated per-family map', () {
       final info = parseModelsResponse(
@@ -150,19 +148,15 @@ void main() {
       expect(windows.containsKey('z-ai/glm-5.3'), isFalse);
     });
 
-    test(
-      'a zero-reported window is treated as absent (curated map applies)',
-      () {
-        final info = parseModelsResponse(
-          '{"models": [{"alias": "anthropic/claude-sonnet-4.6", '
-          '"context_length": 0}]}',
-        );
-        expect(
-          normalizeAiinModelInfo(info).$2['anthropic/claude-sonnet-4.6'],
-          200000,
-        );
-      },
-    );
+    test('a zero-reported window is treated as absent (curated map applies)',
+        () {
+      final info = parseModelsResponse(
+        '{"models": [{"alias": "anthropic/claude-sonnet-4.6", '
+        '"context_length": 0}]}',
+      );
+      expect(normalizeAiinModelInfo(info).$2['anthropic/claude-sonnet-4.6'],
+          200000);
+    });
 
     test('modalities ride the normalization untouched', () {
       final info = parseModelsResponse(
@@ -177,15 +171,14 @@ void main() {
       ]);
     });
 
-    test('family tokens match case-insensitively across provider prefixes', () {
+    test('family tokens match case-insensitively across provider prefixes',
+        () {
       final info = parseModelsResponse(
         '{"models": [{"alias": "SiliconFlow/anthropic/Claude-Sonnet-5", '
         '"context_length": 1048576}]}',
       );
       expect(
-        normalizeAiinModelInfo(
-          info,
-        ).$2['SiliconFlow/anthropic/Claude-Sonnet-5'],
+        normalizeAiinModelInfo(info).$2['SiliconFlow/anthropic/Claude-Sonnet-5'],
         200000,
       );
     });

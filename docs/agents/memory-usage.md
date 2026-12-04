@@ -18,10 +18,13 @@ difference between re-deriving a rule and silently violating it:
   of the hosted memory store (gh-2607): the tools write through to the
   hosted store when `memory.sync` is configured (a `url` plus the NAME
   of an env var carrying the runner token — `tokenEnv`; never the
-  secret value itself, and no interactive auth on runners). Backend
-  unreachable? Writes stay in the cache AND queue durably under
-  `.fah/memory/sync/queue/` (never a silent drop) and drain on the next
-  connect; the boot log says «memory: offline».
+  secret value itself, and no interactive auth on runners). The git
+  file layer mirrors the same store into the committed, content-
+  addressed `.fah/memory/notes/` tree, so a fresh checkout carries the
+  notes with no backend at all. Backend unreachable? Writes stay in
+  the cache AND queue durably under `.fah/memory/sync/queue/` (never a
+  silent drop) and drain on the next connect; the boot log says
+  «memory: offline».
 - **Deletion is real and conflict-free** (gh-2607): `memory_delete`
   tombstones everywhere — every replica holding a stale copy converges
   to deleted, a stale add racing a delete never resurrects (Lamport

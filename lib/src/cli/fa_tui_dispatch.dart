@@ -80,7 +80,10 @@ extension FaTuiModelDispatch on FaTuiModel {
     if (!next._hasCountdown) {
       return (next, null);
     }
-    return (next.copyWith(scheduledTickPending: true), scheduleScheduledTick());
+    return (
+      next.copyWith(scheduledTickPending: true),
+      scheduleScheduledTick(),
+    );
   }
 
   /// Internal: shared across the fa_tui facade files.

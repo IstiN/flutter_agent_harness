@@ -84,30 +84,28 @@ void main() {
     final job = jobsOf(workflowPath)['build-macos'] as YamlMap;
     final strategy = job['strategy'] as YamlMap?;
     final maxParallel = strategy?['max-parallel'];
-    expect(
-      maxParallel,
-      1,
-      reason:
-          'build-macos matrix is not serialized (max-parallel: '
-          '$maxParallel) — the two release legs run CONCURRENTLY on the '
-          'fa-m5 pool, which is ONE host under ONE user account '
-          '(fa-m5 / fa-m5-2 / fa-m5-3 registrations). Together with the '
-          'concurrent TestFlight iOS gym that is three ceiling-bounded '
-          'Xcode/Flutter builds on one Mac: each build crawls ~10x its '
-          'solo time (green 10-27 baseline: Fa.app built in 12m39s; run '
-          '41172095157: 2h14m of build silence, both legs killed by the '
-          '150m ceiling, gh-2013). Serialize the matrix, or first prove '
-          'the host fits 2× build-macos + build-mobile iOS inside every '
-          'job ceiling.',
-    );
+    expect(maxParallel, 1,
+        reason:
+            'build-macos matrix is not serialized (max-parallel: '
+            '$maxParallel) — the two release legs run CONCURRENTLY on the '
+            'fa-m5 pool, which is ONE host under ONE user account '
+            '(fa-m5 / fa-m5-2 / fa-m5-3 registrations). Together with the '
+            'concurrent TestFlight iOS gym that is three ceiling-bounded '
+            'Xcode/Flutter builds on one Mac: each build crawls ~10x its '
+            'solo time (green 10-27 baseline: Fa.app built in 12m39s; run '
+            '41172095157: 2h14m of build silence, both legs killed by the '
+            '150m ceiling, gh-2013). Serialize the matrix, or first prove '
+            'the host fits 2× build-macos + build-mobile iOS inside every '
+            'job ceiling.');
   });
 
   test('AC2 — audit: no multi-leg matrix job mutates keychain state '
       '(gh-1852 class)', () {
     final offenders = <String>[];
-    for (final wf in Directory(
-      '.github/workflows',
-    ).listSync().whereType<File>().where((f) => f.path.endsWith('.yml'))) {
+    for (final wf in Directory('.github/workflows')
+        .listSync()
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.yml'))) {
       final jobs = loadYaml(read(wf.path))['jobs'] as YamlMap? ?? YamlMap();
       jobs.forEach((name, job) {
         if (job is! YamlMap) return;
@@ -118,17 +116,14 @@ void main() {
         }
       });
     }
-    expect(
-      offenders,
-      isEmpty,
-      reason:
-          'a multi-leg matrix job still performs keychain lifecycle or '
-          'user-global keychain writes: $offenders. Matrix fan-outs '
-          'amplify every keychain race on the shared fa-m5 host/user '
-          '(gh-1852: intra-matrix eviction; gh-1866: cross-workflow '
-          'eviction; gh-1865: same-subject identity ambiguity). Signing '
-          'legs route through ci-sign against the persistent host '
-          'keychain instead.',
-    );
+    expect(offenders, isEmpty,
+        reason:
+            'a multi-leg matrix job still performs keychain lifecycle or '
+            'user-global keychain writes: $offenders. Matrix fan-outs '
+            'amplify every keychain race on the shared fa-m5 host/user '
+            '(gh-1852: intra-matrix eviction; gh-1866: cross-workflow '
+            'eviction; gh-1865: same-subject identity ambiguity). Signing '
+            'legs route through ci-sign against the persistent host '
+            'keychain instead.');
   });
 }

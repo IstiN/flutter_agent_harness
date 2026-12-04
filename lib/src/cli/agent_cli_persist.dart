@@ -29,7 +29,7 @@ extension AgentCliPersist on AgentCli {
   /// Persists a single message as soon as the agent adds it to the transcript.
   /// Keeps [persistedCount] aligned so [_afterRun] only writes anything the
   /// listener may have missed (e.g. a crash between the append and the await).
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> persistIncremental(AgentEvent event) async {
     if (event is! MessageEndEvent) return;
@@ -162,7 +162,7 @@ extension AgentCliPersist on AgentCli {
   /// tail, and a resident-view rehydration would let the next snapshot
   /// silently erase every entry under it (#488 class, review-blocking on
   /// this slice). Rebuilt lazily when the session switches.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<ObligationsLedgerWriter> obligationsWriterFor(Session session) async {
     final existing = obligationsWriter;
@@ -403,7 +403,7 @@ extension AgentCliPersist on AgentCli {
   /// elapsed, so the gate passes naturally. The reconciliation pass
   /// (issue #2384) rides every flush: it is the "next ledger pass" the
   /// fired-receipt auto-close and the stale age-out wait for.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> flushCoalescedObligations() async {
     if ((session, obligationsWriter) case (
@@ -421,7 +421,7 @@ extension AgentCliPersist on AgentCli {
   /// never hold the isolate at process exit. The reconciliation pass
   /// (issue #2384) runs first — the final state the flush lands is a
   /// reconciled one.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> flushObligationsLedger() async {
     obligationsPersistThrottle.dispose();
@@ -439,7 +439,7 @@ extension AgentCliPersist on AgentCli {
   /// Handles a CodeMie auth-session expiry if [message] matches one. Returns
   /// `true` when the expiry was handled and the turn is finished.
 
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> persistMessages() async {
     final session = this.session;
@@ -460,7 +460,7 @@ extension AgentCliPersist on AgentCli {
   /// partial-output pointer) pass through the host's redaction pipeline
   /// first: the session JSONL is an audit surface and must not leak
   /// secrets the in-run hooks already mask elsewhere (gh-1054 review).
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> persistToolLivenessRecord(
     String customType,
@@ -483,7 +483,7 @@ extension AgentCliPersist on AgentCli {
   /// The args summary for a liveness record: the command for shell calls,
   /// otherwise the truncated JSON of the arguments — the record must name
   /// WHAT was stuck without bloating the ledger.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Object? stuckArgsSummary(Map<String, dynamic> args) {
     const cap = 500;
@@ -499,7 +499,7 @@ extension AgentCliPersist on AgentCli {
   /// Persists one in-memory [message] at the session leaf on demand (the
   /// checkpoint/rewind controller's sink), keeping [persistedCount] aligned
   /// so the run-end batch persistence skips it. Returns the new record id.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<String> persistOneMessage(Message message) async {
     final session = this.session;
@@ -515,7 +515,7 @@ extension AgentCliPersist on AgentCli {
   /// `ttsr_injection` record of the rule names for session restore. Bumps
   /// [persistedCount] by one — the in-memory injection message then counts
   /// as persisted.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> persistTtsrInjection(
     String content,
@@ -545,7 +545,7 @@ extension AgentCliPersist on AgentCli {
   /// recording — a silently-dropped ledger note must stay discoverable
   /// (it used to be constructed and discarded, indistinguishable from
   /// success).
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   void attachObligationPendingWaits() {
     final priorAfter = agent.afterToolCall;

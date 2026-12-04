@@ -18,7 +18,8 @@ const _queueDirName = 'queue';
 /// Durable at-least-once queue over an [ExecutionEnv].
 final class MemoryOfflineQueue {
   MemoryOfflineQueue({required ExecutionEnv env, required String root})
-    : // ignore: prefer_initializing_formals
+    :
+      // ignore: prefer_initializing_formals
       _env = env,
       _root = '$root/$_queueDirName';
 
@@ -52,7 +53,8 @@ final class MemoryOfflineQueue {
     if (listing == null) return const [];
     final events = <MemorySyncEvent>[];
     for (final entry in listing.where((e) => e.name.endsWith('.json'))) {
-      final raw = (await _env.readTextFile('$_root/${entry.name}')).valueOrNull;
+      final raw = (await _env.readTextFile('$_root/${entry.name}'))
+          .valueOrNull;
       if (raw == null || raw.isEmpty) continue;
       try {
         events.add(

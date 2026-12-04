@@ -16,7 +16,7 @@ extension ThemeCommands on AgentCli {
   /// The `/theme` arm: bare opens the picker (TUI) or prints the table
   /// (line mode); `<name>` switches + persists `tui.theme`; `reset` returns
   /// to the default. Unknown names are a named error listing what exists.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> themeSlash(String rest) async {
     final name = rest.trim();
@@ -53,7 +53,7 @@ extension ThemeCommands on AgentCli {
   /// Switches the session theme to [name] and (optionally) persists it to
   /// `tui.theme`; confirms with the swatch line. The TUI repaints on the
   /// next frame boundary (E1 — never a torn frame).
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> applyThemeChoice(String name, {required bool persist}) async {
     final controller = FaThemeController.instance;
@@ -98,7 +98,7 @@ extension ThemeCommands on AgentCli {
   /// COLORFGBG decides here — the TUI's OSC 11 reply re-resolves later
   /// via [FaThemeController.reapplyAutoLightDark]. No persist
   /// round-trip.
-  /// Internal: shared across the agent_cli facade files.
+    /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> applyBootTheme() async {
     // Arm the auto tier BEFORE the async user-theme IO (review k6LHR): the

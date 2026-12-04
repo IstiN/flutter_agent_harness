@@ -177,28 +177,31 @@ StreamFunction failThriceWithDetailThenCompletes() {
 }
 
 void main() {
-  AgentCli cli(StreamFunction stream, FakeCliIO io, {int maxAttempts = 3}) =>
-      AgentCli(
-        config: AgentCliConfig(
-          model: const Model(
-            id: 'test-model',
-            api: 'test-api',
-            provider: 'test-provider',
-            baseUrl: 'https://api.example.test',
-            contextWindow: 32000,
-            maxTokens: 4096,
-          ),
-          apiKey: 'k',
-          env: MemoryExecutionEnv(cwd: '/work'),
-          sessionRoot: '/sessions',
-          providerKind: 'openai-completions',
-        ),
-        io: io,
-        streamFunction: transientRetryStreamFunction(
-          stream,
-          maxAttempts: maxAttempts,
-        ),
-      );
+  AgentCli cli(
+    StreamFunction stream,
+    FakeCliIO io, {
+    int maxAttempts = 3,
+  }) => AgentCli(
+    config: AgentCliConfig(
+      model: const Model(
+        id: 'test-model',
+        api: 'test-api',
+        provider: 'test-provider',
+        baseUrl: 'https://api.example.test',
+        contextWindow: 32000,
+        maxTokens: 4096,
+      ),
+      apiKey: 'k',
+      env: MemoryExecutionEnv(cwd: '/work'),
+      sessionRoot: '/sessions',
+      providerKind: 'openai-completions',
+    ),
+    io: io,
+    streamFunction: transientRetryStreamFunction(
+      stream,
+      maxAttempts: maxAttempts,
+    ),
+  );
 
   setUp(() {
     savedSleeper2476 = transientRetrySleeper;
@@ -267,24 +270,22 @@ void main() {
       expect(
         data['elapsed_ms'],
         isA<int>(),
-        reason:
-            'the failed attempt\'s own duration — a start/end pair is '
+        reason: 'the failed attempt\'s own duration — a start/end pair is '
             'not derivable from the single ts',
       );
-      expect((data['elapsed_ms'] as int) >= 0, isTrue);
+      expect(
+        (data['elapsed_ms'] as int) >= 0,
+        isTrue,
+      );
     }
     // Attempts 1-2 rode the reused pooled keep-alive (the 2nd identical
     // failure schedules the re-dial), attempt 3 ran on the fresh dial.
     expect((retries[0].data as Map)['conn_reused'], isTrue);
     expect((retries[1].data as Map)['conn_reused'], isTrue);
-    expect(
-      (retries[2].data as Map)['conn_reused'],
-      isFalse,
-      reason:
-          'the re-dial (recycleProviderHttpClientAfterHeal) fired '
-          'before attempt 3 — the record tells the post-mortem story '
-          'without FA_CONN_DEBUG',
-    );
+    expect((retries[2].data as Map)['conn_reused'], isFalse,
+        reason: 'the re-dial (recycleProviderHttpClientAfterHeal) fired '
+            'before attempt 3 — the record tells the post-mortem story '
+            'without FA_CONN_DEBUG');
   });
 
   test('headless: a rate-limit replay still records `429_retry`, not '

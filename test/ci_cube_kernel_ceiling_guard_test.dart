@@ -76,7 +76,8 @@ List<YamlMap> cubeSteps() =>
     (cubeJob()['steps'] as YamlList).whereType<YamlMap>().toList();
 
 void main() {
-  group('gh-2070 — cube-kernel-live budget survives a degraded-box window', () {
+  group('gh-2070 — cube-kernel-live budget survives a degraded-box window',
+      () {
     final job = cubeJob();
     final steps = cubeSteps();
 

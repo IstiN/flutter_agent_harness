@@ -9,6 +9,7 @@ import 'tui_repl.dart' show MenuItem;
 import 'sigint_action.dart';
 import 'subagent_board.dart';
 
+
 /// Message carrying host output into the TUI.
 final class OutputMsg extends Msg {
   OutputMsg(this.text, {this.newline = false});

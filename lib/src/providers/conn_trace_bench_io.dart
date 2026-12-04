@@ -428,9 +428,8 @@ final class TracedProviderClient extends http.BaseClient {
       // SocketException (connection reset/refused) and HttpException
       // ("Connection closed before response") — the traced client must
       // never leak a dart:io exception type.
-      if (error
-          case SocketException(:final message) ||
-              HttpException(:final message)) {
+      if (error case SocketException(:final message) ||
+          HttpException(:final message)) {
         _blameSendFailure(request.url, message, connectPhase: false);
         throw http.ClientException(message, request.url);
       }
@@ -448,7 +447,10 @@ final class TracedProviderClient extends http.BaseClient {
     final firstSeen = _ports[localPort];
     var reused = false;
     if (firstSeen == null) {
-      _ports[localPort] = _PortRecord(since: DateTime.now(), origin: origin);
+      _ports[localPort] = _PortRecord(
+        since: DateTime.now(),
+        origin: origin,
+      );
     } else {
       reused = true;
     }

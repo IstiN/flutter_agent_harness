@@ -241,10 +241,16 @@ void main() {
     });
 
     test('parses drive capability (flat boolean, gh-2589)', () {
-      final caps = ExtCapabilities.fromJson({'network': true, 'drive': true});
+      final caps = ExtCapabilities.fromJson({
+        'network': true,
+        'drive': true,
+      });
       expect(caps.drive, isTrue);
       expect(caps.network, isTrue);
-      expect(ExtCapabilities.fromJson({'drive': false}).drive, isFalse);
+      expect(
+        ExtCapabilities.fromJson({'drive': false}).drive,
+        isFalse,
+      );
       // Absent key keeps the default (denied).
       expect(ExtCapabilities.fromJson({}).drive, isFalse);
     });

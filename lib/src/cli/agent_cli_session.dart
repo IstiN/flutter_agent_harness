@@ -3,7 +3,6 @@
 /// facade library importing `agent_cli.dart`, so the extension reaches
 /// the class's public/@internal surface with no other change.
 library;
-
 import '../session/session_repo.dart';
 import 'agent_cli.dart';
 
