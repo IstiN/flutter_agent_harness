@@ -37,6 +37,13 @@ typedef ReadStagedExtAsset = Future<String?> Function(String path);
 /// The staged-index asset path (relative to the app shell's base href).
 const String kExtIndexAsset = 'ext/ext_manifest.json';
 
+/// The outcome of staged-trust verification for one extension:
+/// [VerifiedTrust.trust] is the parsed trust record (null = the untrusted
+/// tombstone, AC6); [VerifiedTrust.rejected] gates the load (AC5 — a
+/// snapshot beyond the manifest excludes the extension from the load
+/// entirely).
+typedef VerifiedTrust = ({TrustRecord? trust, bool rejected});
+
 /// A read-only store over the product build's staged JS extensions.
 final class WebExtStore implements ExtStore {
   /// Creates the store over [readAsset]; [onLog] receives the rejected
@@ -161,7 +168,7 @@ final class WebExtStore implements ExtStore {
       onLog?.call('fa.product: staged extension "$name" has no main.js');
       return null;
     }
-    final (trust, rejected) = await _verifiedTrust(name, manifest, problems);
+    final (:trust, :rejected) = await _verifiedTrust(name, manifest, problems);
     if (rejected) return null; // excluded, reason logged + reported
     return StoredExtension(
       name: manifest.name,
@@ -175,18 +182,21 @@ final class WebExtStore implements ExtStore {
     );
   }
 
-  /// Reads and verifies the staged `trust.json`: `(null, false)` when
-  /// absent or unreadable (the untrusted tombstone — the host skips it,
-  /// AC6); `(record, false)` when verified; `(null, true)` when the
-  /// snapshot exceeds the manifest (rejected at load, AC5) — the rejected
-  /// extension is excluded from the load entirely.
-  Future<(TrustRecord?, bool)> _verifiedTrust(
+  /// Reads and verifies the staged `trust.json`: `trust: null, rejected:
+  /// false` when absent or unreadable (the untrusted tombstone — the host
+  /// skips it, AC6); `trust: record, rejected: false` when verified;
+  /// `trust: null, rejected: true` when the snapshot exceeds the manifest
+  /// (rejected at load, AC5) — the rejected extension is excluded from the
+  /// load entirely.
+  Future<VerifiedTrust> _verifiedTrust(
     String name,
     ExtensionManifest manifest,
     Map<String, String> problems,
   ) async {
     final text = await readAsset('ext/$name/trust.json');
-    if (text == null) return (null, false); // untrusted tombstone (AC6)
+    if (text == null) {
+      return (trust: null, rejected: false); // untrusted tombstone (AC6)
+    }
     TrustRecord? record;
     try {
       final decoded = jsonDecode(text);
@@ -198,9 +208,9 @@ final class WebExtStore implements ExtStore {
         'fa.product: staged extension "$name" has an unreadable trust.json '
         '(${error.message}) — treated as untrusted',
       );
-      return (null, false);
+      return (trust: null, rejected: false);
     }
-    if (record == null) return (null, false);
+    if (record == null) return (trust: null, rejected: false);
     // AC5: the granted snapshot must stay WITHIN the manifest's declared
     // capabilities — the builder derives byte-equal snapshots, so anything
     // beyond the manifest was hand-edited after the build and is rejected.
@@ -208,7 +218,7 @@ final class WebExtStore implements ExtStore {
       record.capabilities,
       manifest.capabilities.toJson(),
     );
-    if (within) return (record, false);
+    if (within) return (trust: record, rejected: false);
     problems[name] =
         'product trust rejected: the trust snapshot exceeds the manifest '
         'capabilities (hand-edited staged trust is never an implicit '
@@ -217,6 +227,6 @@ final class WebExtStore implements ExtStore {
       'fa.product: staged extension "$name" rejected — trust snapshot '
       'exceeds the manifest capabilities; loading gated (drives never)',
     );
-    return (null, true);
+    return (trust: null, rejected: true);
   }
 }
