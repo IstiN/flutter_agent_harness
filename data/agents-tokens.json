@@ -2,17 +2,6 @@
   "pr-2347": [
     {
       "leg": "review",
-      "at": "2026-11-20T11:40:07Z",
-      "prompt": 93596,
-      "completion": 24249,
-      "total": 117845,
-      "cacheRead": 1621760,
-      "requests": 29,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-20T15:07:04Z",
       "prompt": 81716,
       "completion": 24653,
@@ -5364,6 +5353,17 @@
       "total": 88020,
       "cacheRead": 2518144,
       "requests": 57,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-04T12:21:32Z",
+      "prompt": 233002,
+      "completion": 29179,
+      "total": 262181,
+      "cacheRead": 6369920,
+      "requests": 77,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
