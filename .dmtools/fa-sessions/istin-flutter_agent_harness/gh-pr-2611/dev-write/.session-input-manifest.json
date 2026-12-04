@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T09:36:17.916Z",
+  "ticketKey": "pr-2611",
+  "headSha": "ff0392ca9c6a51e7f7d3c92c41661d262c10457a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:c3d6890bf439d70f",
+      "size": 693
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:8e4d682f26414f5c",
+      "size": 401274
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:7fc362f9b5623f17",
+      "size": 3453344
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:4ca9f4a1181778c2",
+      "size": 2138
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:ab3e4a5c650860b5",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:e3f0b021c71906f7",
+      "size": 19065
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:acefb2bdbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:608cc88a95979328",
+      "size": 5622
+    },
+    "request.md": {
+      "hash": "fnv1a64:f898437f96239159",
+      "size": 5283
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:054e620ec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:e6c7827a3b54ebbb",
+      "size": 5387
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:f898437f96239159",
+      "size": 5283
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:c350be89",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: concurrent `push` is a lost-update race on the shared event log (data loss on the AC1/AC2 path)**\n\n`KbMemoryReplica.push` implements append as read-modify-write of the\nwhole log: `_readLog()` → add lines → `_writeLog(lines)` rewrites\n`sync/events.jsonl` entirely (`memory_replica.dart:89-106`). The storage\nbehind it in the hosted mode is `HttpKbStorage`, whose `writeFile` is a\nplain whole-file `PUT /files/{path}` with no append, no ETag/If-Match,\nno locking (flutter_agent_memory 0.2.3,\n`lib/src/storage/http_kb_storage.dart:119-123`).\n\nTwo runners pushing concurrently — the *normal* multi-leg state this\nticket exists for (dev/review/rework legs overlap; E2) — interleave as:\nA reads N lines, B reads N lines, A writes N+A, B writes N+B → **A's\nevent is gone from the log**. Pullers replay only the log\n(`_readLog`), so the lost event never propagates even though its\nmaterialized note entity survives in the store — cross-runner\nvisibility (AC1) and delete convergence (AC2) both fail, silently, with\nno error anywhere (the push \"succeeded\").\n\nThis is latent until the hosted endpoint is provisioned (concern 1),\nbut the code ships the defect now and the ticket's own E2E acceptance\nlegs would race on it.\n\nFix direction: per-op event objects (`sync/events/<opId>.json`) +\n`listEntityIds`-based pull, a server-side append endpoint, or\noptimistic concurrency (If-Match/ETag retry) — anything but\nwhole-file PUT of an append-only shared log."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:a35617dd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: remote callbacks are fired without `await` — failures become unhandled async exceptions**\n\n`_applyRemote` is a sync `void` method that calls\n`_onRemoteAdd(event)` (`memory_sync_controller.dart:212`) and\n`_onRemoteDelete(...)` (`:218`) without awaiting the returned futures.\nThe production callbacks (`memory_controller.dart:203-216`) do real\nstorage I/O (`storage.writeEntity`, `deleteRecord`) with no internal\ntry/catch, so any I/O failure escapes as an **unhandled async\nexception** — in a CLI that can tear down the zone — instead of the\n`onDegrade` breadcrumb every other memory failure path produces.\n`connectSync()` also reports its `MemorySyncOutcome` before the cache\nwrites actually complete (fire-and-forget ordering).\n\nMake `_applyRemote` async and `await` both callbacks (wrapped in the\nsame `try/on Object → onDegrade` pattern `_mintAndPush` uses), or wrap\nthe production callback bodies so a failed remote materialization\ndegrades visibly like the rest of the write path."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:03623e0d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the revisit temporal regex deletes durable notes on ordinary words**\n\n`_temporalMarkers` (`memory_revisit.dart:55-59`) deletes on the *first*\nmatch of `\\b(currently|right now|for now|temporary|temp fix|workaround|\nwork around|superseded|obsolete|no longer|until the fix|broken)\\b` —\nand `maintain()` now runs `revisit()` first on every `/memory maintain`\n(`memory_controller.dart:739`), tombstoning every match and propagating\nthe deletion to every replica via sync.\n\nThese words appear in genuinely durable facts: *\"auth is currently\nbroken on Windows runners — use Linux\"* or *\"workaround for gh-X is to\npin the SDK\"* are notes an agent must **keep** while the problem is\nopen, yet they are removed on the next maintain pass with no\nconfirmation (the report records the removal after the fact). The\nlifecycle rule is \"solved problems must rot\" — the solver knows a\nproblem is solved; a substring match cannot tell \"still true\" from\n\"stale\", and the deletion is irreversible across all replicas.\n\nFix direction: shrink the marker set to explicitly self-timed phrases\n(\"temporary workaround\", \"for now\", \"superseded by\") and/or require the\nmaintain invocation to confirm the removal list before tombstoning (the\nreport already computes exactly that list — gate the deletes behind it\nor behind a `/memory maintain --reap` opt-in)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:544230fa",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 **BLOCKING — fixed** (commit: the rework push on `ai/gh-2607`)\n\nBoth halves of the finding are fixed:\n\n1. **Globally unique identity.** The default runner id is now machine-unique: `MemorySyncEndpoint.defaultRunnerId(stem)` appends a per-process nonce (secure RNG, minted once per process) to the old shared stem — `fa-<cwd>` alone no longer exists anywhere. Both default sites use it (`memory_controller.dart` `_defaultSyncRunnerId()`, `agent_cli.dart` fallback) and they mint the SAME id within one process, so the `x-fa-runner` header and the clock identity agree. Two ephemeral legs that check out the same absolute path now mint different op ids, so the `fa-<cwd>@1:add` collision is gone at the source.\n2. **Env var renamed** `FAH_RUNER_ID` → `FAH_RUNNER_ID` (`fahRunnerIdEnv` in `memory_sync_endpoint.dart`), and the fallback is no longer silent: the controller fires an `onDegrade` note («no explicit runner id — using the machine-unique default … set FAH_RUNNER_ID or memory.sync.runnerId to pin one») when it falls back.\n\n**Defense in depth in the merge engine** (`memory_replica_merge.dart`): the dedup key is now `opId ␟ noteId` instead of bare `opId`. At-least-once redelivery of the same op still applies exactly once, but two events that collide on opId while carrying different note ids are recognized as different facts — neither can be silently dropped even if a legacy log holds such a pair. Regression tests: `UT-merge-7` (`memory_replica_merge_test.dart`) and the end-to-end AC1/E2 case in `memory_controller_sync_test.dart` (two default-identity controllers, same project root, both notes survive)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:92d33a9c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 **BLOCKING — fixed** (commit: the rework push on `ai/gh-2607`)\n\nThe shared-log read-modify-write is gone. `KbMemoryReplica` now stores **one object per op** — `sync/events/<sha256(opId)>.md` (your first suggested direction, per-op event objects + list-based pull):\n\n- `push` performs one whole-object write per op (`writeFile` of the event JSON). Two runners pushing different ops touch different objects, so no interleaving can lose an event; a re-push of the same opId rewrites identical content (idempotent under at-least-once delivery). No `readFile` on the replication path at all — nothing to race.\n- `pull` lists the per-op objects (`listFilePaths('sync/events/')`), reads only the page's objects, and sorts by the merge engine's total stamp order (counter, kind, runnerId, opId) so pulls are deterministic on every storage. Cursors stay post-parse indexes, so E3 (delete racing pagination) still holds; corrupt/torn objects are skipped, never fatal.\n- We used the sha256 digest of the opId as the object name because op ids carry `@`/`:`/path characters — unsafe as a plain `PUT /files/{path}` component on some backends — while the JSON payload carries the verbatim opId.\n\nMaterialized `note/` entities are unchanged (adds write the note, deletes retire it), so search/list/prompt-section readers are unaffected.\n\nThe O(n²) digest point (whole-log re-parse per page) also drops out: a page now reads only its own objects instead of re-parsing the entire log file.\n\nRegression test: `concurrent pushes both survive` in `test/memory/sync/memory_replica_test.dart` — a `_WriteBarrierStorage` holds the first event-store write until the second push completed its whole read+write window (a deterministic repro of the lost update); it fails on the old code (`['a@1:add']` — the second event silently gone) and passes with both events present now. A second test pins one-object-per-op and re-push idempotency."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:01c3f938",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ **IMPORTANT — fixed** (commit: the rework push on `ai/gh-2607`)\n\n`_applyRemote` is now `async` and awaits both callbacks, each wrapped in the same `try / on Object → onDegrade` pattern `_mintAndPush` uses: a failed remote materialization now produces a visible breadcrumb («memory sync: remote add/delete of `<noteId>` failed to materialize in the local cache: …») instead of an unhandled async exception that can tear the CLI zone down. `_pull` awaits every `_applyRemote`, and since `sync()` awaits `_pull`, `connectSync()` now reports its `MemorySyncOutcome` only after the cache writes have actually completed — the fire-and-forget ordering is gone.\n\nSemantics unchanged otherwise: the merge state still applies the event before the callback (at-least-once replay re-fires the materialization on the next fresh sync), and callbacks still fire only for the deltas.\n\nRegression test: `a failing remote callback degrades visibly — never an unhandled async exception` in `test/memory/sync/memory_sync_controller_test.dart` — the `onRemoteAdd` callback throws; on the old code the test fails with an unhandled async error and no warning, now `sync()` completes, `pulled == 1`, and the degrade note names the note id."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:169e5818",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ **IMPORTANT — fixed** (commit: the rework push on `ai/gh-2607`), both halves of the fix direction:\n\n1. **Marker set shrunk to explicitly self-timed phrases only**: `\\b(temporary workaround|for now|superseded by)\\b` (case-insensitive, word-anchored). The reviewer's durable examples are now safe: *\"auth is currently broken on Windows runners — use Linux\"*, *\"workaround for gh-X is to pin the SDK\"*, *\"obsolete, but the note explains why\"* all survive the pass — \"currently\", \"broken\", \"workaround\", \"obsolete\", \"no longer\" no longer match anything. Only text that declares its own expiry rots.\n2. **Deletions are gated behind an explicit opt-in.** `MemoryController.revisit({bool reap = false})` computes the removal report and writes it under `.fah/memory/revisit/` but **tombstones nothing by default**; `maintain()` passes report-only, so every scheduled/ordinary `/memory maintain` run only names candidates and never deletes across replicas. The reap happens only via `/memory maintain --reap` → `maintain(reap: true)` → `revisit(reap: true)`, exactly the \"gate the deletes behind a `/memory maintain --reap` opt-in\" direction, using the report as the confirmed removal list. The slash-menu hint documents the flag.\n\nThis matches the lifecycle rule as written: the solver knows a problem is solved — the deterministic pass narrows candidates to safe phrases, and a human/agent decision (the `--reap` invocation) makes the irreversible cross-replica deletion.\n\nRegression tests in `test/memory/memory_revisit_test.dart`: the durable-examples corpus is kept by the engine; `revisit()` default leaves the store intact while the report names the stale notes; `revisit(reap: true)` tombstones exactly the reported list; `maintain()` never deletes; a second reap is a no-op."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:42967d39",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: Two blocking correctness defects in the new sync engine — the dedup opId is not globally unique (identical default runner id + fresh Lamport clock per ephemeral leg silently drops offline-queued notes cross-runner) and `push` is a lost-update race on the shared `sync/events.jsonl` — plus two important issues (unawaited remote callbacks; the revisit regex deletes durable notes on words like \"currently\"/\"broken\"). 179 + 51 tests pass and analyzer is clean; `.gitignore` untouched as claimed.\n\n**Key Issues**:\n- 🚨 `memory_replica_merge.dart:25` — opId `runnerId@counter` collides across legs/runners (default id `fa-<cwd>`, `FAH_RUNER_ID` never set) → AC1/E2 fail silently.\n- 🚨 `memory_replica.dart:89` — whole-file read-modify-write of the shared log over plain `PUT` → concurrent pushes lose events.\n- ⚠️ `memory_sync_controller.dart:212` — remote cache callbacks fired without `await` → I/O failures become unhandled async exceptions.\n- ⚠️ `memory_revisit.dart:55` — temporal markers over-match durable facts; deletions propagate to all replicas with no confirmation.\n\n**Next Steps**:\n1. Make opId globally unique (per-process nonce or per-event UUID) or default the runner id to a machine-unique value; rename the env var to a correct, documented name.\n2. Replace the shared-log read-modify-write with per-op event objects, a server-side append, or optimistic concurrency (If-Match/ETag).\n3. `await` the remote add/delete callbacks behind the existing `onDegrade` pattern.\n4. Narrow the revisit markers / gate the reap behind an explicit confirmation.\n\n**Digest (ranked; below the thread bar)**:\n- `lib/src/memory/sync/memory_replica_merge.dart:75` — 💡 `events` synthesizes delete opIds with a `#id` suffix that diverges from minted opIds (`…:delete`), so the same tombstone dedups differently by path (slot-max masks it today; `merge()`/`events` are unused in production).\n- `lib/src/memory/sync/memory_replica.dart:60` — 💡 `pull` re-reads and re-parses the whole log on every page (O(n²)) and the append-only log has no compaction — unbounded growth once hosted.\n- `lib/src/memory/sync/memory_replica.dart:139` — 🪶 remote notes render with epoch-1970 dates (`epoch + counter` days) and empty topics vs enriched local adds — inconsistent metadata in list/search output.\n- `lib/src/cli/agent_cli.dart:508` — 🪶 sync config is boot-wired (`syncReplica` final) while `projectPath` hot-reloads every op; adding `memory.sync` mid-session silently stays local until restart (no degrade note)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:73963a30",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: opId is not globally unique — offline-queued notes are silently dropped cross-runner (breaks AC1/E2/AC4)**\n\n`MemoryReplicaState.apply` dedups purely by `event.opId`\n(`memory_replica_merge.dart:25`), and opId is minted as\n`'$runnerId@$counter:kind'` (`memory_sync_stamp.dart`). With the default\nidentity — `syncRunnerId ?? 'fa-$_projectRoot'`\n(`memory_controller.dart:201`) / fallback `'fa-${env.cwd}'\n(agent_cli.dart:513)` — two factory runners produce **identical runner\nids** (GH runners check out the same absolute path), and the only env\noverride is `FAH_RUNER_ID` (`memory_sync_endpoint.dart:19`) — a new name\n(reads as a typo of FAH_RUNNER_ID) that nothing in the fleet sets.\n\nFailure chain in the PR's own default mode (backend absent → offline\nqueue): leg A saves note X → mints `fa-<cwd>@1:add`; leg B (fresh\ncheckout, fresh `MemoryClock` seeded at 0) saves note Y → mints the\n**same** `fa-<cwd>@1:add`. Offline `sync()` returns before\n`observeInto`, so the clock never lifts. When both queues drain, the\nstore log holds two events with the same opId but different noteIds;\nevery replica (and every fresh puller replaying the log) applies the\nfirst and **silently drops the second** — `noteId` never participates in\nthe dedup. AC1/E2 fail silently; the same collision also hits the same\nrunner across legs when the offline queue survives.\n\nThe tests can't catch this because they all use distinct runner ids\n(`r1`, `runner-a`, `a`/`b`).\n\nFix direction: make opId globally unique (per-replica instance nonce\nminted once per process, or a UUID per event), or default the runner id\nto something machine-unique (hostname+pid+nonce) instead of the shared\ncwd — and give the env var a correct, documented name (FAH_RUNNER_ID)\nwith the runner id surfaced in a degrade note when it falls back."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:e08d7a50",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (re-review of rework 61ed876184)\n\n**Summary**: All four previously raised findings (2 blocking, 2 important) are verifiably fixed in the rework: op ids are machine-unique per process (stem + secure nonce, `FAH_RUNNER_ID` renamed correctly, visible degrade on the fallback, and the merge dedup key is now opId+noteId so a colliding opId can never drop a note), `push` writes one whole-object per op (`sync/events/<sha256(opId)>.md`) so concurrent runners cannot lose events, remote cache callbacks are awaited behind the `onDegrade` pattern, and the revisit pass is report-only by default with tombstoning gated behind the explicit `/memory maintain --reap` opt-in. Verification green at head 61ed876184: 190 tests passed / 3 pre-existing skips, `dart analyze` exit 0 (one info-level lint, see digest), `.gitignore` untouched by the PR.\n\n**Key Issues**: none at thread level. The re-review hunks carry only digest-grade items (below the thread bar per the necessity test).\n\n**Next Steps**:\n1. No action required for merge. Optional polish: address the digest items below in a follow-up.\n\n**Digest (ranked; below the thread bar)**:\n- `lib/src/memory/sync/memory_replica.dart:96` — 💡 `_readAll()` re-reads and re-parses EVERY event object on every pull page (the controller loops `pull(cursor)` per page), so a full sync costs O(pages × events) reads — and the doc comment claims the opposite (\"a page never re-reads the whole store's payloads\"); event objects also accumulate forever (no compaction), so this grows unbounded once hosted.\n- `lib/src/memory/sync/memory_sync_controller.dart:66` — 🪶 the reformat moved `// ignore: prefer_initializing_formals` onto the `}) :` line for `_replica = replica`, un-suppressing the info lint (analyze still exits 0; the other four initializers kept their own-line ignores).\n- `lib/src/memory/sync/memory_replica.dart:139` — 🪶 remote notes still render with epoch-1970 dates (`epoch + counter` days) and empty topics vs enriched local adds (carried unchanged from round 1; frozen code)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:e139fa57",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 61ed87618482df05150ca508ab32c2431e466ff7 — stale base at 2026-12-04T02:57:18.931Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:6867b713",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer aa41c3351bc6f18f31bcced169cd63d963f2abab — run 47299605154 still queued at 2026-12-04T08:45:08.147Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:df7a38c8",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 5b42a4cff5cd70b5d4ef095c30dcb19b86d1ff71 — stale base at 2026-12-04T04:39:21.465Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
