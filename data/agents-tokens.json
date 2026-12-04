@@ -5468,5 +5468,18 @@
       "source": "reported",
       "model": "glm-5.3-flash"
     }
+  ],
+  "issue-2623": [
+    {
+      "leg": "dev",
+      "at": "2026-12-04T19:51:36Z",
+      "prompt": 645923,
+      "completion": 61524,
+      "total": 707447,
+      "cacheRead": 21104128,
+      "requests": 191,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
