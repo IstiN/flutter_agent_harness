@@ -946,15 +946,40 @@ extension AgentCliModelPickers on AgentCli {
     bool announce = true,
   }) {
     final model = agent.state.model;
-    final window = runtime.entryForModel(model)?.contextWindow;
-    if (window == null) return;
-    contextWindowRegistry.publish(
-      model: model,
-      window: window,
-      source: ContextWindowSource.userPin,
-    );
-    if (announce) {
-      io.writeln(style.dim('model context window: $window (queue entry pin)'));
+    final entry = runtime.entryForModel(model);
+    final window = entry?.contextWindow;
+    if (window != null) {
+      contextWindowRegistry.publish(
+        model: model,
+        window: window,
+        source: ContextWindowSource.userPin,
+      );
+      if (announce) {
+        io.writeln(
+          style.dim('model context window: $window (queue entry pin)'),
+        );
+      }
+      return;
+    }
+    // gh-2614: the NO-PIN binding is loud too. An unpinned serving entry
+    // rides the catalog default silently today — the operator cannot
+    // tell a broken pin from a missing one (the 47290434655 leg ran and
+    // compacted at the 200k default with the fix shipped: the runner env
+    // had lost the `"contextWindow"` field in a rewrite, and nothing in
+    // the log could say so). Name the entry, the value it rides, and the
+    // key that pins it — once per entry label; the pin-present line
+    // above stays byte-identical (gh-2598 AC1), and the unpinned boot's
+    // registry/detection behavior stays byte-identical (gh-2598 AC6) —
+    // this is a note, never a registry write.
+    if (entry != null && announce && queueNoPinNoteLabels.add(entry.label)) {
+      io.writeln(
+        style.dim(
+          'note: queue entry ${entry.label} declares no contextWindow — '
+          'the serving model rides the carried default '
+          '(${model.contextWindow}); add "contextWindow": <n> to the '
+          'entry provider_config to pin it',
+        ),
+      );
     }
   }
 
