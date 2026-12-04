@@ -5465,6 +5465,17 @@
       "requests": 38,
       "source": "reported",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-04T21:39:23Z",
+      "prompt": 404130,
+      "completion": 41381,
+      "total": 445511,
+      "cacheRead": 6739392,
+      "requests": 85,
+      "source": "",
+      "model": "glm-5.3-flash"
     }
   ],
   "issue-2623": [
