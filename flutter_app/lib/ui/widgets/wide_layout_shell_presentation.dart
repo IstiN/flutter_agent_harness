@@ -15,6 +15,7 @@ import 'dart:math' as math;
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/session_ui_prefs_store.dart';
 
+import 'package:fa/panels/panel_host.dart';
 import 'package:fa/ui/activity/activity_surface.dart';
 import 'package:fa/ui/apps/files_presentation_panel.dart';
 import 'package:fa/ui/apps/messenger_app_panel.dart';
@@ -25,6 +26,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
+import 'wide_layout_shell_app_panels.dart';
 import 'wide_layout_shell_drive.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_navigation.dart';
@@ -422,6 +424,8 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
           colors,
           tokens,
           reveal,
+          constraints: constraints,
+          railLeading: railLeading,
           sidebarWidth: sidebarWidth,
           sidebarContent: sidebarContent,
           contentWidth: contentWidth,
@@ -450,6 +454,8 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
     FahColors colors,
     FaDesignTokens tokens,
     double reveal, {
+    required BoxConstraints constraints,
+    required double railLeading,
     required double sidebarWidth,
     required Widget sidebarContent,
     required double contentWidth,
@@ -471,8 +477,26 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
           contentOpacity: contentOpacity,
           contentInTransition: contentInTransition,
         ),
+        // gh-2620: the LEFT panel dock — null (nothing rendered) unless a
+        // rail `app` entry / panels bridge / open_app docked a panel left.
+        if (buildPanelDockSlot(
+          PanelDockSide.left,
+          constraints: constraints,
+          railLeading: railLeading,
+          sidebarWidthNow: sidebarWidth,
+        ) case final leftDock?)
+          leftDock,
         Expanded(child: _buildWideCenterColumn(colors, tokens)),
         if (slotVisible && !floatingPanel) buildDockedPresentationSlot(reveal),
+        // gh-2620: the RIGHT panel dock — the last tenant (a presentation
+        // displaces it on open).
+        if (buildPanelDockSlot(
+          PanelDockSide.right,
+          constraints: constraints,
+          railLeading: railLeading,
+          sidebarWidthNow: sidebarWidth,
+        ) case final rightDock?)
+          rightDock,
       ],
     );
   }

@@ -1168,6 +1168,231 @@ void main() {
       expect(faProductRailIconNames, isNot(contains('not_an_icon')));
     });
   });
+
+  group('product rail app entries, flutterApps and panel mode (gh-2620)', () {
+    test(
+      'stock has no app rail entries, no flutterApps and auto panel mode',
+      () {
+        final config = FaProductConfig.fromJson({
+          'productId': 'p',
+          'displayName': 'Test',
+        });
+        expect(config.rail, isNull);
+        expect(config.flutterApps, isEmpty);
+        expect(config.panelMode, FaProductPanelMode.auto);
+      },
+    );
+
+    test('an app rail entry parses id, dock and material icon', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app', 'id': 'pricing', 'dock': 'left', 'icon': 'payments'},
+        ],
+      });
+      final app = config.rail!.single as FaProductRailApp;
+      expect(app.appId, 'pricing');
+      expect(app.dock, FaProductPanelDock.left);
+      expect(app.icon, isA<FaProductMaterialIcon>());
+      expect((app.icon as FaProductMaterialIcon).name, 'payments');
+    });
+
+    test('dock defaults to auto and may be omitted with the icon', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app', 'id': 'pricing'},
+        ],
+      });
+      final app = config.rail!.single as FaProductRailApp;
+      expect(app.dock, FaProductPanelDock.auto);
+      expect(app.icon, isNull);
+    });
+
+    test('an svg rail icon carries the sanitized source', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'icon': {
+              'svg':
+                  '<svg xmlns="http://www.w3.org/2000/svg" '
+                  'viewBox="0 0 24 24"><path d="M1 1h4v4H1z"/></svg>',
+            },
+          },
+        ],
+      });
+      final app = config.rail!.single as FaProductRailApp;
+      final svg = app.icon! as FaProductSvgIconRef;
+      expect(svg.source, contains('<path'));
+    });
+
+    test('a dangerous svg icon drops the entry with a warning', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'icon': {
+              'svg':
+                  '<svg viewBox="0 0 24 24">'
+                  '<script>alert(1)</script></svg>',
+            },
+          },
+          {'type': 'brand'},
+        ],
+      }, onWarning: warnings.add);
+      expect(warnings, isNotEmpty);
+      expect(config.rail!.single, isA<FaProductRailBrand>());
+    });
+
+    test('app entries drop malformed ids with warnings', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app'},
+          {'type': 'app', 'id': '   '},
+          {'type': 'app', 'id': 'ok', 'dock': 'diagonal'},
+          {'type': 'app', 'id': 'ok2', 'icon': 'not_a_material_name'},
+        ],
+      }, onWarning: warnings.add);
+      // The invalid icon drops its whole entry (same rule as rail links).
+      expect(config.rail, hasLength(1));
+      expect(warnings, hasLength(4));
+      expect(
+        (config.rail![0] as FaProductRailApp).dock,
+        FaProductPanelDock.auto,
+      );
+    });
+
+    test('duplicate app ids keep the first entry and warn (E4)', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app', 'id': 'pricing', 'dock': 'left'},
+          {'type': 'app', 'id': 'pricing', 'dock': 'right'},
+        ],
+      }, onWarning: warnings.add);
+      final apps = config.rail!.whereType<FaProductRailApp>().toList();
+      expect(apps, hasLength(1));
+      expect(apps.single.dock, FaProductPanelDock.left);
+      expect(warnings.join(' '), contains('pricing'));
+    });
+
+    test('flutterApps parse ids, entries, docks and permissions', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'flutterApps': [
+          {
+            'id': 'clock',
+            'entry': 'clockPanelEntry',
+            'title': 'Clock',
+            'docks': ['left', 'right'],
+            'permissions': ['storage'],
+          },
+          {'id': 'crm', 'entry': 'crmPanelEntry', 'title': 'CRM'},
+        ],
+      });
+      expect(config.flutterApps, hasLength(2));
+      final clock = config.flutterApps.first;
+      expect(clock.id, 'clock');
+      expect(clock.entry, 'clockPanelEntry');
+      expect(clock.title, 'Clock');
+      expect(clock.docks, [FaProductPanelDock.left, FaProductPanelDock.right]);
+      expect(clock.permissions, ['storage']);
+      final crm = config.flutterApps.last;
+      expect(crm.docks, [FaProductPanelDock.left, FaProductPanelDock.right]);
+      expect(crm.permissions, isEmpty);
+    });
+
+    test('flutterApps drop malformed entries with warnings', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'flutterApps': [
+          {'id': '', 'entry': 'a', 'title': 'x'},
+          {'id': 'b', 'entry': '', 'title': 'x'},
+          {'id': 'c', 'entry': 'ok entry', 'title': 'x'},
+          {'id': 'ok', 'entry': 'okEntry', 'title': 'y'},
+          {'id': 'ok', 'entry': 'dupEntry', 'title': 'z'},
+        ],
+      }, onWarning: warnings.add);
+      expect(config.flutterApps, hasLength(1));
+      expect(config.flutterApps.single.entry, 'okEntry');
+      expect(warnings, hasLength(4));
+    });
+
+    test('flutterApps icon accepts material names and svg', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'flutterApps': [
+          {
+            'id': 'clock',
+            'entry': 'clockPanelEntry',
+            'title': 'Clock',
+            'icon': 'work',
+          },
+          {
+            'id': 'crm',
+            'entry': 'crmPanelEntry',
+            'title': 'CRM',
+            'icon': {
+              'svg':
+                  '<svg xmlns="http://www.w3.org/2000/svg" '
+                  'viewBox="0 0 24 24"><rect width="8" height="8"/></svg>',
+            },
+          },
+        ],
+      });
+      expect(config.flutterApps[0].icon, isA<FaProductMaterialIcon>());
+      expect(config.flutterApps[1].icon, isA<FaProductSvgIconRef>());
+    });
+
+    test('panels: single parses; unknown values fall back with a warning', () {
+      final single = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'panels': 'single',
+      });
+      expect(single.panelMode, FaProductPanelMode.single);
+      final warnings = <String>[];
+      final fallback = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'panels': 'triple',
+      }, onWarning: warnings.add);
+      expect(fallback.panelMode, FaProductPanelMode.auto);
+      expect(warnings, isNotEmpty);
+    });
+
+    test(
+      'flutterApps stay absent from stock profiles and stock stays byte-stable',
+      () {
+        final warnings = <String>[];
+        final config = FaProductConfig.fromJson({
+          'productId': 'p',
+          'displayName': 'Test',
+        }, onWarning: warnings.add);
+        expect(config.flutterApps, isEmpty);
+        expect(warnings, isEmpty);
+      },
+    );
+  });
 }
 
 /// The hostConnection section under test, with every field overridable.

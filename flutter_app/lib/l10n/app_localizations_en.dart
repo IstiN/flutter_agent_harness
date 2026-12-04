@@ -3715,4 +3715,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsContextCapWebNote =>
       'Not configurable on this platform — there is no ~/.fah/config.yaml.';
+
+  @override
+  String get panelCloseTooltip => 'Close panel';
+
+  @override
+  String get panelCollapseTooltip => 'Collapse panel';
+
+  @override
+  String get panelSwapDockTooltip => 'Move panel to the other side';
 }

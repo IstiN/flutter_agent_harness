@@ -2592,5 +2592,8 @@
   "settingsContextCapWebNote": "Not configurable on this platform — there is no ~/.fah/config.yaml.",
   "@settingsContextCapWebNote": {
     "description": "Web-unsupported note (gh-2479)"
-  }
+  },
+  "panelCloseTooltip": "Close panel",
+  "panelCollapseTooltip": "Collapse panel",
+  "panelSwapDockTooltip": "Move panel to the other side"
 }

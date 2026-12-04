@@ -3756,4 +3756,13 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get settingsContextCapWebNote =>
       'Недоступно на этой платформе — нет ~/.fah/config.yaml.';
+
+  @override
+  String get panelCloseTooltip => 'Закрыть панель';
+
+  @override
+  String get panelCollapseTooltip => 'Свернуть панель';
+
+  @override
+  String get panelSwapDockTooltip => 'Перенести панель на другую сторону';
 }

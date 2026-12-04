@@ -6553,6 +6553,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not configurable on this platform — there is no ~/.fah/config.yaml.'**
   String get settingsContextCapWebNote;
+
+  /// No description provided for @panelCloseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Close panel'**
+  String get panelCloseTooltip;
+
+  /// No description provided for @panelCollapseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse panel'**
+  String get panelCollapseTooltip;
+
+  /// No description provided for @panelSwapDockTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Move panel to the other side'**
+  String get panelSwapDockTooltip;
 }
 
 class _AppLocalizationsDelegate
