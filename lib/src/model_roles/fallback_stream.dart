@@ -1250,6 +1250,15 @@ final class FallbackStreamFunction {
     }
     final next = _failoverTarget(tried);
     if (next == null) return null;
+    // The sticky cursor must name `next` BEFORE the notice fires
+    // (gh-2598 r2): notice listeners resolve the serving entry through
+    // the cursor (`ProviderQueueRuntime.entryForModelId` /
+    // `activeEntry`), and a cursor still naming `from` lent the OLD
+    // entry's pin to the new entry's model when two entries share one
+    // model id (AC5/E3). Mirrors `_markMidAnswerDeath`'s advance —
+    // `_failOver`'s `state.entryIndex`/`_activeIndex` assignment below
+    // stays the drive-local mirror.
+    queueState?.recordCurrentIndex(next);
     onNotice?.call(
       FallbackNotice(
         kind: FallbackNoticeKind.modelFallback,

@@ -156,10 +156,12 @@ void main() {
       await run;
 
       expect(cli.agent.state.model.contextWindow, 700000);
+      // gh-2598: the boot also carries the bind-time pin line — select
+      // the DIVERGENCE note (the only line naming both numbers).
       final note = io.out
           .toString()
           .split('\n')
-          .firstWhere((line) => line.contains('queue entry pin'));
+          .firstWhere((line) => line.contains('endpoint reported'));
       expect(note, contains('700000'));
       expect(note, contains('200000'));
       // The registry keeps the PIN — the endpoint report did not displace it.
@@ -242,8 +244,12 @@ void main() {
 
     expect(cli.agent.state.model.contextWindow, 700000);
     expect(cli.agent.state.model.maxTokens, 32768);
-    expect(io.out.toString(), isNot(contains('queue entry pin')));
+    // gh-2598: the BIND line legitimately names the pin at wiring — the
+    // contract this test pins is the ABSENCE of a divergence note and of
+    // any endpoint-driven rebuild, not the absence of the pin marker.
+    expect(io.out.toString(), isNot(contains('endpoint reported')));
     expect(io.out.toString(), isNot(contains('(from endpoint)')));
+    expect(io.out.toString(), isNot(contains('endpoint reported nothing')));
     expect(cli.contextWindowRegistry.windowFor(cli.agent.state.model), 700000);
   });
 

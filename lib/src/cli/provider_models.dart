@@ -900,12 +900,14 @@ extension AgentCliModelPickers on AgentCli {
   /// `maxTokens` is the same deliberate user override a roles-chain
   /// entry is — the endpoint-reported values must not displace it.
   /// Entries riding the catalog defaults report both flags false, so
-  /// detection applies unchanged (AC2). [_rolesPinnedLimits] is the
-  /// roles-chain sibling.
+  /// detection applies unchanged (AC2). The entry resolves against the
+  /// live model identity ([ProviderQueueRuntime.entryForModel], gh-2598)
+  /// — a skipped head sharing the model id never lends its pin to the
+  /// serving entry (E3). [_rolesPinnedLimits] is the roles-chain sibling.
   WindowCap _queuePinnedLimits(Model model) {
     final runtime = config.providersQueueRuntime;
     if (runtime == null) return (window: false, cap: false);
-    final entry = runtime.entryForModelId(model.id);
+    final entry = runtime.entryForModel(model);
     if (entry == null) return (window: false, cap: false);
     return (window: entry.contextWindow != null, cap: entry.maxTokens != null);
   }
@@ -921,16 +923,39 @@ extension AgentCliModelPickers on AgentCli {
   /// endpoint report: the detection guard ([_queuePinnedLimits]) keeps
   /// the replacing write away from the pinned model, so this row stays
   /// the one children see.
+  ///
+  /// gh-2598: the publish is LOUD — the boot line reads
+  /// `model context window: <pin> (queue entry pin)` (AC1), so a fresh
+  /// model cache (no `/models` round-trip at all) still tells the
+  /// operator the pin is live, and a failover names the window that
+  /// took over. The entry is resolved against the LIVE model identity
+  /// ([ProviderQueueRuntime.entryForModel]) — the sticky cursor can lag
+  /// its mirror during a failover notice, and a cursor-first lookup lent
+  /// the old entry's pin to the new entry's model when two entries share
+  /// one model id (E3).
+  ///
+  /// gh-2598 review r2: [announce] gates only the LINE. The registry
+  /// publish is unconditional (a retry notice republishes the same
+  /// value — harmless), but the line prints at the wiring and on
+  /// `modelFallback` notices only: a fresh occurrence must stay a
+  /// switch marker, so retry/transportRetry/keyRotation notices do not
+  /// echo it.
   @internal
-  void publishQueueWindowPin(ProviderQueueRuntime runtime) {
+  void publishQueueWindowPin(
+    ProviderQueueRuntime runtime, {
+    bool announce = true,
+  }) {
     final model = agent.state.model;
-    final window = runtime.entryForModelId(model.id)?.contextWindow;
+    final window = runtime.entryForModel(model)?.contextWindow;
     if (window == null) return;
     contextWindowRegistry.publish(
       model: model,
       window: window,
       source: ContextWindowSource.userPin,
     );
+    if (announce) {
+      io.writeln(style.dim('model context window: $window (queue entry pin)'));
+    }
   }
 
   /// The endpoint report's verdict on a queue-pinned context window
@@ -939,12 +964,23 @@ extension AgentCliModelPickers on AgentCli {
   /// publishes as verification into the shared registry exactly like
   /// the confirming-report path ([_applyDetectedContextWindow]) — the
   /// provider just verified the window, so the AC6 badge must not keep
-  /// marking it unverified. No report → nothing: the carried value is
-  /// the user's pin, not an unverified default (no
-  /// [noteUndetectedContextWindow] line).
+  /// marking it unverified. A NO-REPORT answer states the silence
+  /// (gh-2598 AC2): the pin stands and the note says the endpoint
+  /// reported nothing — once per model id, and never the
+  /// «carried default» wording (the carried value is a deliberate pin,
+  /// not an unverified default).
   void _applyQueuePinnedContextWindow(Model model) {
     final detected = modelContextWindows[model.id];
-    if (detected == null) return;
+    if (detected == null) {
+      if (!queueNoReportNoteIds.add(model.id)) return;
+      io.writeln(
+        style.dim(
+          'model context window: ${model.contextWindow} (queue entry pin '
+          '— endpoint reported nothing; pin stands)',
+        ),
+      );
+      return;
+    }
     if (detected != model.contextWindow) {
       io.writeln(
         style.dim(
@@ -1875,11 +1911,21 @@ extension AgentCliModelPickers on AgentCli {
   Future<void> _applyModelLimitEdit(String field, int value) async {
     switch (field) {
       case 'contextWindow':
+        // gh-2598 AC7: when a queue entry pin is live, say the manual
+        // value displaces it — the manual escape hatch wins over the pin
+        // (as it does over roles pins), and the status line must not
+        // leave the operator guessing which number governs now.
+        final overridesQueuePin = _queuePinnedLimits(agent.state.model).window;
         await _replaceModelLimits(
           contextWindow: value,
           windowSource: ContextWindowSource.userPin,
         );
-        io.writeln('model context window set to $value');
+        io.writeln(
+          overridesQueuePin
+              ? 'model context window set to $value '
+                    '(overrides the queue entry pin)'
+              : 'model context window set to $value',
+        );
       case 'maxTokens':
         await _replaceModelLimits(maxTokens: value);
         io.writeln('model max tokens set to $value');
