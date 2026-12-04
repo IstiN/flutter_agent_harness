@@ -1168,47 +1168,6 @@ void main() {
       expect(faProductRailIconNames, isNot(contains('not_an_icon')));
     });
   });
-}
-
-/// The hostConnection section under test, with every field overridable.
-Map<String, Object?> _hostConnection({
-  Object? name = 'Host',
-  Object? baseUrl = 'https://api.example/v1',
-  Object? sessionBridge = const {
-    'storage': 'localStorage',
-    'key': 'host_agent_session',
-  },
-  Object? defaultModel = 'host/flash',
-  Object? modelRoles = const {
-    'default': 'host/flash',
-    'slow': 'host/pro',
-    'smol': 'host/flash',
-  },
-  Object? mediaSlots = const {
-    'imageGeneration': {'model': 'host/image_gen'},
-    'audioTts': {'model': 'host/tts'},
-  },
-  Object? quota = const {
-    'status': 429,
-    'errorCode': 'limit_reached',
-    'url': 'https://app.example/',
-  },
-  Object? apiKeyValue,
-}) {
-  final json = <String, Object?>{
-    'name': ?name,
-    'baseUrl': baseUrl,
-    'sessionBridge': ?sessionBridge,
-    'defaultModel': ?defaultModel,
-    'modelRoles': ?modelRoles,
-    'mediaSlots': ?mediaSlots,
-    'quota': ?quota,
-  };
-  // Placed at the TOP level of the section object (never a URL field) so
-  // the recursive secret rejection is what fires.
-  if (apiKeyValue != null) json['apiKeyValue'] = apiKeyValue;
-  return json;
-
   group('driveSync profile block (gh-2618)', () {
     test('parses mode/endpoint/budgets; lazy is the default mode', () {
       final config = FaProductConfig.fromJson({
@@ -1328,6 +1287,46 @@ Map<String, Object?> _hostConnection({
   });
 }
 
+/// The hostConnection section under test, with every field overridable.
+Map<String, Object?> _hostConnection({
+  Object? name = 'Host',
+  Object? baseUrl = 'https://api.example/v1',
+  Object? sessionBridge = const {
+    'storage': 'localStorage',
+    'key': 'host_agent_session',
+  },
+  Object? defaultModel = 'host/flash',
+  Object? modelRoles = const {
+    'default': 'host/flash',
+    'slow': 'host/pro',
+    'smol': 'host/flash',
+  },
+  Object? mediaSlots = const {
+    'imageGeneration': {'model': 'host/image_gen'},
+    'audioTts': {'model': 'host/tts'},
+  },
+  Object? quota = const {
+    'status': 429,
+    'errorCode': 'limit_reached',
+    'url': 'https://app.example/',
+  },
+  Object? apiKeyValue,
+}) {
+  final json = <String, Object?>{
+    'name': ?name,
+    'baseUrl': baseUrl,
+    'sessionBridge': ?sessionBridge,
+    'defaultModel': ?defaultModel,
+    'modelRoles': ?modelRoles,
+    'mediaSlots': ?mediaSlots,
+    'quota': ?quota,
+  };
+  // Placed at the TOP level of the section object (never a URL field) so
+  // the recursive secret rejection is what fires.
+  if (apiKeyValue != null) json['apiKeyValue'] = apiKeyValue;
+  return json;
+}
+
 Map<String, Object?> _valid({
   String productId = 'host-product',
   String displayName = 'Host Workspace',
@@ -1378,8 +1377,8 @@ Map<String, Object?> _validDriveSync({
   Object? cacheBudgetBytes,
   Object? maxFileBytes,
 }) => {
-  if (mode != null) 'mode': mode,
-  if (endpoint != null) 'endpoint': endpoint,
-  if (cacheBudgetBytes != null) 'cacheBudgetBytes': cacheBudgetBytes,
-  if (maxFileBytes != null) 'maxFileBytes': maxFileBytes,
+  'mode': ?mode,
+  'endpoint': ?endpoint,
+  'cacheBudgetBytes': ?cacheBudgetBytes,
+  'maxFileBytes': ?maxFileBytes,
 };
