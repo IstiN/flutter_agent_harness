@@ -1,18 +1,19 @@
-// gh-2607 — provenance record for the restored project-memory corpus.
+// gh-2607 + gh-2626 — provenance record for the project-memory corpus.
 //
 // PR #2619 restored the pre-gh-2185 project memory into the git file layer
-// (955 live notes + 6 tombstones). The automated review's IMPORTANT finding:
-// the recovery's evidence claims were not auditable from pushed refs — 26 of
-// the 955 notes exist in no origin branch (operator-local store/WIP history)
-// and the 1 unreadable path was unnamed, so "zero silent losses" could not be
-// reconciled from origin alone.
+// (955 live notes + 6 tombstones). The gh-2626 relevance pass then reviewed
+// all 955 notes against the current checkout and tombstoned the stale ones
+// via the real `memory delete` flow (165 permanent deletions + 1
+// delete-then-re-add with corrected wording: n_0004 → n_0451_138e).
 //
-// The durable reconciliation lives in `.fah/memory/PROVENANCE.md` (store dir,
-// whitelisted by the root .gitignore's gh-2607 block, inert for the mirror's
-// convergence sweep — it only walks notes/questions/answers/deleted). This
-// test pins the record to the actual corpus so it cannot silently drift:
-// counts must match the restored files, the local-only id list must be a
-// subset of the corpus, and the tombstone list must match `deleted/`.
+// The durable reconciliation lives in `.fah/memory/PROVENANCE.md` (store
+// dir, whitelisted by the root .gitignore's gh-2607 block, inert for the
+// mirror's convergence sweep — it only walks notes/questions/answers/
+// deleted). This test pins the record to the actual corpus so it cannot
+// silently drift: counts must match the files on disk, the kept local-only
+// id list must be a subset of the corpus, the six restored tombstone ids
+// must stay present in `deleted/`, and the gh-2626 deletion list must
+// enumerate exactly the non-restored tombstones.
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -39,7 +40,7 @@ Set<String> _idsIn(String subDir) {
       .toSet();
 }
 
-/// The claimed total counts, e.g. `955 live notes` / `6 tombstones`.
+/// The claimed total counts, e.g. `790 live notes` / `172 tombstones`.
 int? _count(String content, RegExp pattern) {
   final m = pattern.firstMatch(content);
   return m == null ? null : int.parse(m.group(1)!);
@@ -58,52 +59,62 @@ void main() {
       );
     });
 
-    test('record names the restored totals', () {
-      expect(_count(content, RegExp(r'(\d+) live notes')), 955);
-      expect(_count(content, RegExp(r'(\d+) tombstones?')), 6);
+    test('record names the current totals', () {
+      expect(_count(content, RegExp(r'(\d+) live notes')), 790);
+      expect(_count(content, RegExp(r'(\d+) tombstones')), 172);
     });
 
     test('record states the pushed-history vs local-only split', () {
-      final pushed = _count(content, RegExp(r'(\d+) ids? traced to pushed'));
+      final pushed = _count(content, RegExp(r'(\d+) ids traced to pushed'));
       final localOnly = _count(
         content,
-        RegExp(r'(\d+) ids? from (the )?local[- ]only'),
+        RegExp(r'(\d+) ids from (the )?local[- ]only'),
       );
       expect(pushed, isNotNull, reason: 'must state the pushed-history count');
       expect(localOnly, isNotNull, reason: 'must state the local-only count');
-      expect(pushed! + localOnly!, 955, reason: 'split must sum to the corpus');
+      expect(pushed! + localOnly!, 790, reason: 'split must sum to the corpus');
     });
 
-    test('record documents the unreadable path accounting', () {
+    test('record documents the gh-2626 revisit accounting', () {
+      expect(
+        _count(content, RegExp(r'(\d+) permanent deletions')),
+        165,
+        reason: 'the revisit deletion count must be recorded',
+      );
+      expect(
+        content.contains('n_0451_138e'),
+        isTrue,
+        reason:
+            'the delete-then-re-add of n_0004 must name its replacement id',
+      );
       expect(
         content.contains('unreadable'),
         isTrue,
-        reason:
-            'the 1 unreadable path must be accounted for — zero silent losses',
+        reason: 'the gh-2607 unreadable-path accounting must stay recorded',
       );
-      expect(_count(content, RegExp(r'(\d+) unreadable')), 1);
     });
   });
 
   group('provenance record matches the corpus', () {
-    test('local-only id list matches the recorded count and the corpus', () {
+    test('kept local-only id list matches the recorded count and the corpus',
+        () {
       final section = RegExp(
-        r'### Local-only notes.*?(?=\n### |\z)',
+        r'### Local-only notes kept.*?(?=\n### )',
         dotAll: true,
       ).firstMatch(content);
-      expect(section, isNotNull, reason: 'local-only section must exist');
+      expect(section, isNotNull, reason: 'kept local-only section must exist');
       final ids = RegExp(
         r'n_[0-9]{3,4}(?:_[0-9a-f]{4})?',
       ).allMatches(section!.group(0)!).map((m) => m.group(0)!).toSet();
 
       final recordedLocal = _count(
         content,
-        RegExp(r'(\d+) ids? from (the )?local[- ]only'),
+        RegExp(r'(\d+) ids from (the )?local[- ]only'),
       )!;
       expect(
         ids.length,
         recordedLocal,
-        reason: 'every local-only id must be listed, no extras',
+        reason: 'every kept local-only id must be listed, no extras',
       );
 
       final corpus = _idsIn('notes');
@@ -114,26 +125,60 @@ void main() {
       );
     });
 
-    test('tombstone id list matches deleted/', () {
+    test('tombstone section pins the six restored ids and the gh-2626 list',
+        () {
       final section = RegExp(
-        r'### Tombstones.*?(?=\n### |\z)',
+        r'### gh-2626 revisit — deleted ids with reasons.*?(?=\n## )',
         dotAll: true,
       ).firstMatch(content);
-      expect(section, isNotNull, reason: 'tombstone section must exist');
-      final ids = RegExp(
-        r'n_[0-9]{3,4}(?:_[0-9a-f]{4})?',
-      ).allMatches(section!.group(0)!).map((m) => m.group(0)!).toSet();
+      expect(section, isNotNull, reason: 'revisit deletion section must exist');
 
       final deleted = _idsIn('deleted');
-      expect(deleted, isNotEmpty);
-      expect(ids, deleted, reason: 'tombstone ids must match deleted/ exactly');
+      expect(deleted.length, 172, reason: '172 tombstones on disk');
+
+      const restoredSix = [
+        'n_0493_2cd3',
+        'n_0662_767e',
+        'n_0746_332c',
+        'n_0753_a4dc',
+        'n_0760_b3e5',
+        'n_0768_89ea',
+      ];
+      expect(
+        restoredSix.every(deleted.contains),
+        isTrue,
+        reason: 'the six gh-2607 restored tombstones must stay in deleted/',
+      );
+
+      final listed = RegExp(r'- (n_[0-9a-z_]+) —')
+          .allMatches(section!.group(0)!)
+          .map((m) => m.group(1)!)
+          .toSet();
+      expect(
+        listed.length,
+        165,
+        reason: 'the record must list 165 gh-2626 deletion ids',
+      );
+      final revisitDeleted = deleted
+          .difference(restoredSix.toSet())
+          .difference({'n_0004_428c0edd'});
+      expect(
+        listed.difference(revisitDeleted),
+        isEmpty,
+        reason: 'every listed id must be a gh-2626 tombstone on disk',
+      );
+      expect(
+        revisitDeleted.difference(listed),
+        isEmpty,
+        reason: 'every gh-2626 tombstone must be listed with a reason',
+      );
     });
 
     test('corpus size equals the recorded totals', () {
       final notes = _idsIn('notes');
       final deleted = _idsIn('deleted');
-      expect(notes.length, 955, reason: '955 unique live ids');
-      expect(deleted.length, 6, reason: '6 tombstones');
+      expect(notes.length, 790, reason: '790 unique live ids');
+      expect(deleted.length, 172, reason: '172 tombstones');
       expect(notes.intersection(deleted), isEmpty, reason: 'no collisions');
     });
   });
