@@ -274,10 +274,7 @@ final class AinPlatformDriveProvider implements DriveSyncProvider {
     final items = <RemoteDriveItem>[];
     var cursor = request.cursor;
     while (true) {
-      final query = <String, String>{
-        'include_deleted': '1',
-        'limit': '500',
-      };
+      final query = <String, String>{'include_deleted': '1', 'limit': '500'};
       if (cursor != null) query['cursor'] = cursor;
       final page = await _mapPage(_get(_route('/drive/files', query)));
       if (!page.isOk) return DriveResult.failure(page.error!);
