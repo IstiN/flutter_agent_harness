@@ -1341,7 +1341,8 @@ final class _OpenAiCompatibleDialect extends ModelListDialect {
           ),
         );
       }
-      if (info.$1.isEmpty) {
+      final (modelIds, _, _, _) = info;
+      if (modelIds.isEmpty) {
         return ModelsFetchReport(
           info: info,
           diagnostic: ModelsFetchDiagnostic(

@@ -1258,6 +1258,23 @@ final class SessionChunkReader {
     bool shallowGiantCustoms = false,
   }) async {
     final results = List<SessionChunkEntry?>.filled(lines.length, null);
+    final missIdx = _collectCacheHits(lines, results, shallowGiantCustoms);
+    // Full-parse semantics: every miss below is decoded + parsed now.
+    _parseCacheMisses += missIdx.length;
+    if (missIdx.isNotEmpty) {
+      await _parseMisses(lines, missIdx, results, shallowGiantCustoms);
+    }
+    return [for (final entry in results) ?entry];
+  }
+
+  /// The cache-hit/miss partition of [_parseAllLines]: cached entries splice
+  /// into [results] in place, the miss indexes come back for the decode +
+  /// parse pass (issue #1498: a re-read window pays for its new lines only).
+  List<int> _collectCacheHits(
+    List<IntUint8ListPair> lines,
+    List<SessionChunkEntry?> results,
+    bool shallowGiantCustoms,
+  ) {
     final missIdx = <int>[];
     for (var i = 0; i < lines.length; i++) {
       final (offset, raw) = lines[i];
@@ -1273,68 +1290,93 @@ final class SessionChunkReader {
         missIdx.add(i);
       }
     }
-    // Full-parse semantics: every miss below is decoded + parsed now.
-    _parseCacheMisses += missIdx.length;
-    if (missIdx.isNotEmpty) {
-      final decoded = _decodeLines([
-        for (final i in missIdx) lines[i],
-      ], shallowGiantCustoms: shallowGiantCustoms);
-      final decodedOffsets = {for (final (offset, _, _) in decoded) offset};
-      _storeUndecodableTorn(
-        lines,
-        missIdx,
-        decodedOffsets,
-        shallowGiantCustoms,
-      );
-      if (decoded.isNotEmpty) {
-        final (firstDecodedOffset, _, _) = decoded.first;
-        final parsed = await parseSessionLines(
-          [
-            for (final (_, text, _) in decoded)
-              // Byte-level truncation in _decodeLines handles the canonical
-              // shape; this string-level pass catches any line the byte twin
-              // declined (defense in depth, cheap on short lines).
-              if (shallowGiantCustoms &&
-                  text.length >= shallowCustomRecordThreshold &&
-                  text.startsWith('{"type":"custom"'))
-                shallowCustomHeader(text) ?? text
-              else
-                text,
-          ],
-          filePath: path,
-          firstLineNumber: firstDecodedOffset,
-          executor: parseExecutor,
-          shallowGiantCustoms: shallowGiantCustoms,
-        );
-        final lineIdxByOffset = <int, int>{};
-        for (final i in missIdx) {
-          final (offset, _) = lines[i];
-          if (decodedOffsets.contains(offset)) lineIdxByOffset[offset] = i;
-        }
-        for (var i = 0; i < parsed.length; i++) {
-          final record = parsed[i];
-          final (offset, _, weight) = decoded[i];
-          if (record == null) {
-            _parseCacheStoreTorn(offset, weight, shallowGiantCustoms);
-            continue;
-          }
-          final entry = SessionChunkEntry(
-            offset: offset,
-            bytes: weight,
-            record: record,
-          );
-          final slot = lineIdxByOffset[offset];
-          if (slot == null) {
-            throw StateError(
-              'parsed offset $offset missing from the scan index of $path',
-            );
-          }
-          results[slot] = entry;
-          _parseCacheStore(entry, shallowGiantCustoms);
-        }
-      }
+    return missIdx;
+  }
+
+  /// The miss pass of [_parseAllLines]: decode the miss lines, remember the
+  /// undecodable ones as torn, parse the rest through the executor, and
+  /// place every parsed record back into [results] (and the cache).
+  Future<void> _parseMisses(
+    List<IntUint8ListPair> lines,
+    List<int> missIdx,
+    List<SessionChunkEntry?> results,
+    bool shallowGiantCustoms,
+  ) async {
+    final decoded = _decodeLines([
+      for (final i in missIdx) lines[i],
+    ], shallowGiantCustoms: shallowGiantCustoms);
+    final decodedOffsets = {for (final (offset, _, _) in decoded) offset};
+    _storeUndecodableTorn(lines, missIdx, decodedOffsets, shallowGiantCustoms);
+    if (decoded.isEmpty) return;
+    final (firstDecodedOffset, _, _) = decoded.first;
+    final parsed = await parseSessionLines(
+      [
+        for (final (_, text, _) in decoded)
+          // Byte-level truncation in _decodeLines handles the canonical
+          // shape; this string-level pass catches any line the byte twin
+          // declined (defense in depth, cheap on short lines).
+          if (shallowGiantCustoms &&
+              text.length >= shallowCustomRecordThreshold &&
+              text.startsWith('{"type":"custom"'))
+            shallowCustomHeader(text) ?? text
+          else
+            text,
+      ],
+      filePath: path,
+      firstLineNumber: firstDecodedOffset,
+      executor: parseExecutor,
+      shallowGiantCustoms: shallowGiantCustoms,
+    );
+    _storeParsedMisses(
+      lines,
+      missIdx,
+      results,
+      decoded,
+      decodedOffsets,
+      parsed,
+      shallowGiantCustoms,
+    );
+  }
+
+  /// Places the executor's parsed miss records: torn records (null) are
+  /// remembered, live ones splice into [results] at their scan index and
+  /// land in the parse cache; a parsed offset without a scan slot is a
+  /// scanner/parser contract breach and throws.
+  void _storeParsedMisses(
+    List<IntUint8ListPair> lines,
+    List<int> missIdx,
+    List<SessionChunkEntry?> results,
+    List<IntStringIntTriple> decoded,
+    Set<int> decodedOffsets,
+    List<SessionRecord?> parsed,
+    bool shallowGiantCustoms,
+  ) {
+    final lineIdxByOffset = <int, int>{};
+    for (final i in missIdx) {
+      final (offset, _) = lines[i];
+      if (decodedOffsets.contains(offset)) lineIdxByOffset[offset] = i;
     }
-    return [for (final entry in results) ?entry];
+    for (var i = 0; i < parsed.length; i++) {
+      final record = parsed[i];
+      final (offset, _, weight) = decoded[i];
+      if (record == null) {
+        _parseCacheStoreTorn(offset, weight, shallowGiantCustoms);
+        continue;
+      }
+      final entry = SessionChunkEntry(
+        offset: offset,
+        bytes: weight,
+        record: record,
+      );
+      final slot = lineIdxByOffset[offset];
+      if (slot == null) {
+        throw StateError(
+          'parsed offset $offset missing from the scan index of $path',
+        );
+      }
+      results[slot] = entry;
+      _parseCacheStore(entry, shallowGiantCustoms);
+    }
   }
 
   /// Remembers decode-failed miss lines as torn (issue #1498 review):
