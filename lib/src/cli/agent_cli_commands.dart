@@ -555,12 +555,16 @@ extension SlashCommandDispatch on AgentCli {
     }
   }
 
-  /// `/memory [maintain]` — Phase 2 memory surface: stats by default,
-  /// `maintain` runs the consolidation pipeline now.
+  /// `/memory [maintain [--reap]]` — Phase 2 memory surface: stats by
+  /// default, `maintain` runs the consolidation pipeline now (the
+  /// gh-2607 revisit pass reports its removals); `--reap` is the
+  /// explicit opt-in that also tombstones the reported stale notes.
   Future<void> _handleMemoryCommand(String rest) async {
-    final sub = rest.split(commandWhitespace).first.trim();
+    final parts = rest.split(commandWhitespace).where((p) => p.isNotEmpty);
+    final sub = parts.firstOrNull?.trim() ?? '';
     if (sub == 'maintain') {
-      await _runMemoryMaintain();
+      final reap = parts.contains('--reap');
+      await _runMemoryMaintain(reap: reap);
       return;
     }
     await _printMemoryStats();
@@ -568,9 +572,13 @@ extension SlashCommandDispatch on AgentCli {
 
   /// The `/memory maintain` branch: runs maintenance with the running-guard
   /// feedback.
-  Future<void> _runMemoryMaintain() async {
-    io.writeln('maintaining memory (levels + consolidation)…');
-    final started = await memory.maintain();
+  Future<void> _runMemoryMaintain({bool reap = false}) async {
+    io.writeln(
+      reap
+          ? 'maintaining memory (revisit reap + levels + consolidation)…'
+          : 'maintaining memory (revisit report + levels + consolidation)…',
+    );
+    final started = await memory.maintain(reap: reap);
     if (!started) {
       io.writeln('maintenance already running — skipped');
       return;
