@@ -4802,7 +4802,169 @@ jobs:
             arch: arm64
             archive: tar
     steps:
+      # ── Prepare persistent local git mirrors + mirror checkout (gh-2612) ───
+      # The RAW actions/checkout below is BANNED on the self-hosted macos-m5
+      # legs: its un-guarded, un-retried full-history `git fetch` stalled
+      # ~44m40s on BOTH v1.0.828 legs (run 47270068196: x64 on fa-m5-1
+      # 05:52:09→06:36:49, arm64 on fa-m5-2 06:15:54→07:00:33) until the 45m
+      # ceiling cancelled them — the missing fa-macos-*.tar.gz assets then
+      # fail-closed the train (gh-1832 provenance gate + vpinned marker).
+      # Same gh-1644/gh-2453 class build-macos.yml (desktop matrix +
+      # build-macos-cli) and build-mobile.yml (iOS legs) already fixed: the
+      # macOS legs update the persistent local mirrors FIRST (bootstrapped
+      # scripts/update_git_mirror.sh — commit-pinned raw URL, mirror copy as
+      # the no-network fallback) and check out mirror-seeded with the
+      # gh-1644 stall guard + bounded retries. Gated `matrix.os == 'macos'`
+      # — both macOS legs are self-hosted fa-m5; the hosted windows/linux
+      # legs have no mirror and keep the raw checkout below.
+      - name: Update local git mirrors
+        if: matrix.os == 'macos'
+        run: |
+          set -euo pipefail
+          MIRROR_BASE="$HOME/actions-runner-yoloit/mirror"
+          mkdir -p "$MIRROR_BASE"
+          MIRROR="$MIRROR_BASE/flutter_agent_harness.git"
+          SCRIPT="$RUNNER_TEMP/update_git_mirror.sh"
+          RAW="https://raw.githubusercontent.com/IstiN/flutter_agent_harness/${{ github.sha }}/scripts/update_git_mirror.sh"
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$RAW" -o "$SCRIPT" \
+             || [ ! -s "$SCRIPT" ]; then
+            echo "raw bootstrap failed — syncing the mirror and falling back to its copy" >&2
+            if [ -d "$MIRROR" ] && git -C "$MIRROR" rev-parse --git-dir >/dev/null 2>&1; then
+              git -C "$MIRROR" fetch origin || true
+            else
+              rm -rf "$MIRROR"
+              git clone --mirror https://github.com/IstiN/flutter_agent_harness.git "$MIRROR" || true
+            fi
+            BRANCH="$(git --git-dir="$MIRROR" symbolic-ref --short HEAD 2>/dev/null || echo main)"
+            git --git-dir="$MIRROR" show "$BRANCH:scripts/update_git_mirror.sh" > "$SCRIPT" \
+              || { echo "::error::could not bootstrap update_git_mirror.sh (raw URL unreachable and mirror lacks the script)" >&2; exit 1; }
+          fi
+          bash "$SCRIPT" \
+            https://github.com/IstiN/flutter_agent_harness.git \
+            "$MIRROR"
+
+      # gh-1644 stall-guarded + bounded-retried; gh-1600 workspace-tolerant
+      # (the persistent shared workspace may hold a previous job's tree).
+      # BLOBLESS FULL — deliberately NOT shallow: the lazy draft create
+      # (gh-1801 rework) builds the release body via
+      # scripts/release_notes.sh, which falls back to conventional commits
+      # since the previous tag (gh-1477: the notes read commit MESSAGES,
+      # never historical file blobs — --filter=blob:none keeps them out of
+      # the transfer, the mirror supplies all commits/tags locally, so the
+      # network phase is the tip blobs only). A stalled attempt aborts in
+      # ~60s (http.lowSpeedLimit/http.lowSpeedTime — the
+      # update_git_mirror.sh STALL_GUARD values) and engages the retries
+      # instead of holding the step to the 45m ceiling. INLINE like the
+      # build-macos.yml copies: local `uses: ./...` actions resolve against
+      # $GITHUB_WORKSPACE at step time — on this box that is the PREVIOUS
+      # run's tree, and this step IS the checkout.
+      - name: Checkout repository from local mirrors
+        if: matrix.os == 'macos'
+        run: |
+          set -euo pipefail
+
+          MIRROR="$HOME/actions-runner-yoloit/mirror/flutter_agent_harness.git"
+          URL="https://github.com/IstiN/flutter_agent_harness.git"
+          echo "MIRROR=$MIRROR"
+          echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
+
+          # gh-1600: tolerate stale unremovable paths in the persistent
+          # shared workspace — log-and-prune, never fail the checkout.
+          cd /tmp
+          rm -rf "${RUNNER_TEMP:-/tmp}"/stale-workspace-* 2>/dev/null || true
+          if ! rm -rf "$GITHUB_WORKSPACE" 2>/dev/null; then
+            echo "::warning::$GITHUB_WORKSPACE not fully removable — stale paths held by another process (gh-1600); pruning what is removable"
+            rm -rf "$GITHUB_WORKSPACE" || true
+          fi
+          if [ -d "$GITHUB_WORKSPACE" ] && [ -n "$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null)" ]; then
+            STALE="${RUNNER_TEMP:-/tmp}/stale-workspace-$(date +%Y%m%d-%H%M%S)"
+            echo "::warning::$GITHUB_WORKSPACE still non-empty after prune — moving the remainder to $STALE (gh-1600)"
+            mkdir -p "$(dirname "$STALE")" 2>/dev/null || true
+            if ! mv "$GITHUB_WORKSPACE" "$STALE" 2>/dev/null; then
+              echo "::warning::$GITHUB_WORKSPACE could not be moved aside either — cloning around the stub (gh-1600)"
+              rm -rf "$GITHUB_WORKSPACE" || true
+            fi
+          fi
+          mkdir -p "$GITHUB_WORKSPACE"
+
+          CLONE_TARGET="$GITHUB_WORKSPACE"
+          if [ -n "$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null)" ]; then
+            CLONE_TARGET="$GITHUB_WORKSPACE.checkout"
+            rm -rf "$CLONE_TARGET"
+          fi
+
+          # gh-1644 STALL_GUARD: an attempt moving <1 KB/s for 60s is a
+          # dead connection — abort it and retry instead of hanging.
+          GUARD=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+
+          rm -rf "$CLONE_TARGET"
+          clone_attempts=3
+          clone_ok=0
+          for ((attempt = 1; attempt <= clone_attempts; attempt++)); do
+            echo "clone attempt ${attempt}/${clone_attempts}"
+            if git "${GUARD[@]}" clone --no-checkout --filter=blob:none \
+                 --reference "$MIRROR" "$URL" "$CLONE_TARGET"; then
+              clone_ok=1
+              break
+            fi
+            rm -rf "$CLONE_TARGET"
+            if [ "$attempt" -lt "$clone_attempts" ]; then sleep 10; fi
+          done
+          if [ "$clone_ok" -ne 1 ]; then
+            echo "::error::mirror-seeded clone failed after ${clone_attempts} attempt(s) — mirror: $MIRROR (gh-2453)" >&2
+            exit 1
+          fi
+
+          # Materialize the working tree at the tag's commit: the blobless
+          # clone lazily fetches the tip blobs from origin (the mirror
+          # carries commits/trees only, gh-1477 precedent). Guarded
+          # + retried like the clone; already-fetched blobs persist across
+          # attempts (promisor cache), so a retry resumes instead of
+          # restarting the transfer.
+          checkout_attempts=3
+          checkout_ok=0
+          for ((attempt = 1; attempt <= checkout_attempts; attempt++)); do
+            echo "checkout attempt ${attempt}/${checkout_attempts}: $GITHUB_SHA"
+            if git "${GUARD[@]}" -C "$CLONE_TARGET" checkout --detach "$GITHUB_SHA"; then
+              checkout_ok=1
+              break
+            fi
+            if [ "$attempt" -lt "$checkout_attempts" ]; then sleep 10; fi
+          done
+          if [ "$checkout_ok" -ne 1 ]; then
+            echo "::error::checkout of $GITHUB_SHA failed after ${checkout_attempts} attempt(s) (gh-2453)" >&2
+            exit 1
+          fi
+
+          if [ "$CLONE_TARGET" != "$GITHUB_WORKSPACE" ]; then
+            while IFS= read -r entry; do
+              name="$(basename "$entry")"
+              if [ -e "$GITHUB_WORKSPACE/$name" ]; then
+                # gh-1600 rework: fresh content must win — park the stale
+                # stub in the same $STALE sidecar and move the fresh entry
+                # in. Skip-with-warning remains only as the last-resort
+                # fallback when even parking the stub fails.
+                STALE_DIR="${STALE:-${RUNNER_TEMP:-/tmp}/stale-workspace-sidecar}"
+                if mkdir -p "$STALE_DIR" 2>/dev/null && mv "$GITHUB_WORKSPACE/$name" "$STALE_DIR/" 2>/dev/null; then
+                  mv "$entry" "$GITHUB_WORKSPACE/"
+                else
+                  echo "::warning::stub collision on '$name' — left in $CLONE_TARGET (gh-1600)"
+                fi
+              else
+                mv "$entry" "$GITHUB_WORKSPACE/"
+              fi
+            done < <(find "$CLONE_TARGET" -mindepth 1 -maxdepth 1)
+            rm -rf "$CLONE_TARGET"
+          fi
+
+          echo "Checked out: $(git -C "$GITHUB_WORKSPACE" log -1 --oneline)"
+          cd "$GITHUB_WORKSPACE"
+
+      # Hosted legs only (gh-2612): no mirror exists on the windows/linux
+      # runners, so the raw actions/checkout stays — now gated OFF the
+      # self-hosted macOS legs, whose checkout is the mirror-based one above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.os != 'macos'
         with:
           # Blobless full history: the lazy draft create (gh-1801 rework)
           # builds the release body via scripts/release_notes.sh, whose
@@ -4810,7 +4972,8 @@ jobs:
           # previous tag — same reason release-macos fetches full
           # (gh-1477: blobless, never historical file blobs). Whichever
           # matrix leg wins the create race must be able to produce the
-          # full curated body.
+          # full curated body. The mirror-based checkout above preserves
+          # the same contract on the macOS legs.
           fetch-depth: 0
           filter: blob:none
 
