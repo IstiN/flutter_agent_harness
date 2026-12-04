@@ -440,10 +440,12 @@ void main() {
       expect(lastAssistant.stopReason, StopReason.aborted);
     });
 
-    test('the interrupt respects maxSteeringTurns: over-cap steering ends '
-        'the run aborted with the mail left queued', () async {
+    test('UT-STEER-CAP-1: over-cap steering never cancels the in-flight '
+        'provider request — attempt 2 completes stop, the steer stays '
+        'queued', () async {
       final steering = StreamController<void>.broadcast(sync: true);
       final queue = <Message>[];
+      final cancelStates = <bool>[];
       var calls = 0;
 
       AssistantMessageEventStream streamFunction(
@@ -452,15 +454,51 @@ void main() {
         CancelToken? cancelToken,
       }) {
         calls++;
-        return _hangingStream(
-          cancelToken,
-          onStarted: () {
-            Timer(const Duration(milliseconds: 20), () {
-              queue.add(UserMessage.text('steer-$calls'));
-              steering.add(null);
-            });
-          },
-        );
+        if (cancelToken != null) {
+          unawaited(cancelToken.onCancel.then((_) => cancelStates.add(true)));
+        }
+        if (calls == 1) {
+          // Attempt 1: hang at 0 bytes; steer-1 arrives and (cap 1 allows
+          // exactly one extension) must interrupt and be delivered.
+          return _hangingStream(
+            cancelToken,
+            onStarted: () {
+              Timer(const Duration(milliseconds: 20), () {
+                queue.add(UserMessage.text('steer-1'));
+                steering.add(null);
+              });
+            },
+          );
+        }
+        // Attempt 2: steer-2 arrives while still at 0 bytes, but the cap
+        // is exhausted — the attempt must NOT be cancelled; it completes
+        // normally after a short delay.
+        final stream = AssistantMessageEventStream();
+        Timer(const Duration(milliseconds: 20), () {
+          queue.add(UserMessage.text('steer-2'));
+          steering.add(null);
+        });
+        Timer(const Duration(milliseconds: 400), () {
+          for (final event in _textTurn('capped-ok')) {
+            stream.push(event);
+          }
+          stream.end();
+        });
+        if (cancelToken != null) {
+          unawaited(
+            cancelToken.onCancel.then((_) {
+              final aborted = _assistant(
+                stopReason: StopReason.aborted,
+                errorMessage: 'Operation aborted',
+              );
+              stream.push(
+                ErrorEvent(reason: StopReason.aborted, error: aborted),
+              );
+              stream.end();
+            }),
+          );
+        }
+        return stream;
       }
 
       final runSource = CancelTokenSource();
@@ -481,13 +519,289 @@ void main() {
       );
 
       final messages = await run.result.timeout(const Duration(seconds: 10));
-      // Attempt 1 interrupted (cap 1 allows one extension), attempt 2's
-      // interrupt found the drain short-circuited by the cap — the run
-      // ended aborted instead of chasing the queue forever.
+      // Attempt 1 interrupted (cap 1 allows one extension) and steer-1 was
+      // delivered. Attempt 2 received steer-2 at 0 bytes but the cap was
+      // exhausted: the watch stayed inert, the attempt completed normally
+      // and the run settled at the boundary with steer-2 queued for the
+      // next run (gh-2623 — never a self-inflicted StopReason.aborted).
       expect(calls, 2);
+      expect(cancelStates, [true]); // exactly attempt 1's interrupt cancel
       final lastAssistant = messages.whereType<AssistantMessage>().last;
-      expect(lastAssistant.stopReason, StopReason.aborted);
-      expect(queue, isNotEmpty);
+      expect(lastAssistant.stopReason, StopReason.stop);
+      expect(_textOf(lastAssistant), 'capped-ok');
+      expect(queue.map((m) => (m as UserMessage).content), ['steer-2']);
+      steering.close();
+    });
+
+    test('UT-STEER-CAP-2: over-cap steering on a mid-stream stall does not '
+        'fire the interrupt — the stalled stream finishes when bytes '
+        'resume', () async {
+      final steering = StreamController<void>.broadcast(sync: true);
+      final queue = <Message>[];
+      final cancelStates = <bool>[];
+      var calls = 0;
+
+      AssistantMessageEventStream streamFunction(
+        Model model,
+        Context context, {
+        CancelToken? cancelToken,
+      }) {
+        calls++;
+        if (cancelToken != null) {
+          unawaited(cancelToken.onCancel.then((_) => cancelStates.add(true)));
+        }
+        if (calls == 1) {
+          // Attempt 1 consumes the single extension via the zero-byte
+          // interrupt.
+          return _hangingStream(
+            cancelToken,
+            onStarted: () {
+              Timer(const Duration(milliseconds: 20), () {
+                queue.add(UserMessage.text('steer-1'));
+                steering.add(null);
+              });
+            },
+          );
+        }
+        // Attempt 2: bytes early, then silence PAST the stall window; a
+        // steer arrives during the silence (the signal a pre-fix watch
+        // would fire on), then the stream resumes and finishes.
+        final stream = AssistantMessageEventStream();
+        final empty = _assistant();
+        stream.push(StartEvent(partial: empty));
+        Timer(const Duration(milliseconds: 10), () {
+          stream.push(
+            TextDeltaEvent(
+              contentIndex: 0,
+              delta: 'par',
+              partial: _assistant(content: [TextContent(text: 'par')]),
+            ),
+          );
+        });
+        Timer(const Duration(milliseconds: 80), () {
+          queue.add(UserMessage.text('steer-2'));
+          steering.add(null);
+        });
+        Timer(const Duration(milliseconds: 300), () {
+          final partial = _assistant(content: [TextContent(text: 'partail')]);
+          stream.push(
+            TextDeltaEvent(contentIndex: 0, delta: 'tail', partial: partial),
+          );
+          stream.push(DoneEvent(reason: StopReason.stop, message: partial));
+          stream.end();
+        });
+        if (cancelToken != null) {
+          unawaited(
+            cancelToken.onCancel.then((_) {
+              stream.push(
+                ErrorEvent(
+                  reason: StopReason.aborted,
+                  error: _assistant(
+                    content: [TextContent(text: 'par')],
+                    stopReason: StopReason.aborted,
+                    errorMessage: 'Operation aborted',
+                  ),
+                ),
+              );
+              stream.end();
+            }),
+          );
+        }
+        return stream;
+      }
+
+      final runSource = CancelTokenSource();
+      final run = agentLoop(
+        prompts: [UserMessage.text('hi')],
+        context: const Context(messages: []),
+        config: AgentLoopConfig(
+          model: _model,
+          getSteeringMessages: () async =>
+              queue.isEmpty ? const <Message>[] : [queue.removeAt(0)],
+          steeringNotifications: steering.stream,
+          steeringStallWindow: () => const Duration(milliseconds: 50),
+          maxSteeringTurns: 1,
+        ),
+        streamFunction: streamFunction,
+        toolExecutor: (_, _, _) async => ToolExecutionResult.text('unused'),
+        cancelToken: runSource.token,
+        cancelTokenSource: runSource,
+      );
+
+      final messages = await run.result.timeout(const Duration(seconds: 10));
+      expect(calls, 2);
+      expect(cancelStates, [true]); // exactly attempt 1's interrupt cancel
+      final lastAssistant = messages.whereType<AssistantMessage>().last;
+      expect(lastAssistant.stopReason, StopReason.stop);
+      expect(_textOf(lastAssistant), 'partail');
+      expect(queue.map((m) => (m as UserMessage).content), ['steer-2']);
+      steering.close();
+    });
+
+    test('UT-STEER-RACE-1: a fired interrupt whose drain returns empty '
+        'resets the token and resubmits cleanly — no abort, no AC4 '
+        'notices, no loop', () async {
+      final steering = StreamController<void>.broadcast(sync: true);
+      final notices = <String>[];
+      final cancelStates = <bool>[];
+      var calls = 0;
+
+      AssistantMessageEventStream streamFunction(
+        Model model,
+        Context context, {
+        CancelToken? cancelToken,
+      }) {
+        calls++;
+        if (cancelToken != null) {
+          unawaited(cancelToken.onCancel.then((_) => cancelStates.add(true)));
+        }
+        if (calls == 1) {
+          // Attempt 1: hang at 0 bytes; the steering NOTIFICATION fires
+          // but the drain (getSteeringMessages below) finds nothing — the
+          // lost-race shape (concurrent consumer, guard filter).
+          return _hangingStream(
+            cancelToken,
+            onStarted: () {
+              Timer(const Duration(milliseconds: 20), () => steering.add(null));
+            },
+          );
+        }
+        // Attempt 2 (the disarmed resubmit): completes normally.
+        final stream = AssistantMessageEventStream();
+        Timer(const Duration(milliseconds: 100), () {
+          for (final event in _textTurn('recovered-ok')) {
+            stream.push(event);
+          }
+          stream.end();
+        });
+        return stream;
+      }
+
+      final runSource = CancelTokenSource();
+      final run = agentLoop(
+        prompts: [UserMessage.text('hi')],
+        context: const Context(messages: []),
+        config: AgentLoopConfig(
+          model: _model,
+          getSteeringMessages: () async => const <Message>[],
+          steeringNotifications: steering.stream,
+          steeringInterruptNotice: notices.add,
+        ),
+        streamFunction: streamFunction,
+        toolExecutor: (_, _, _) async => ToolExecutionResult.text('unused'),
+        cancelToken: runSource.token,
+        cancelTokenSource: runSource,
+      );
+
+      final messages = await run.result.timeout(const Duration(seconds: 10));
+      // The interrupt fired once (Gate 1 saw budget), the drain came back
+      // empty, and Gate 2 reset the latch and resubmitted DISARMED: the
+      // rebuilt attempt completed the turn instead of leaking the
+      // self-inflicted abort.
+      expect(calls, 2);
+      expect(cancelStates, [true]); // exactly the one self-inflicted cancel
+      expect(notices, isEmpty);
+      expect(runSource.token.isCancelled, isFalse); // latch re-armed
+      final lastAssistant = messages.whereType<AssistantMessage>().last;
+      expect(lastAssistant.stopReason, StopReason.stop);
+      expect(_textOf(lastAssistant), 'recovered-ok');
+      steering.close();
+    });
+
+    test('UT-TOOL-YIELD-CAP-1: capped steering arriving mid-tool does not '
+        'cancel the phase yield token', () async {
+      final steering = StreamController<void>.broadcast(sync: true);
+      final queue = <Message>[];
+      var calls = 0;
+      CancelToken? seenYield;
+      var yieldCancelledWhenChecked = true;
+
+      AssistantMessageEventStream streamFunction(
+        Model model,
+        Context context, {
+        CancelToken? cancelToken,
+      }) {
+        calls++;
+        if (calls == 1) {
+          // Attempt 1: hang at 0 bytes; steer-1 consumes the single
+          // extension via the interrupt.
+          return _hangingStream(
+            cancelToken,
+            onStarted: () {
+              Timer(const Duration(milliseconds: 20), () {
+                queue.add(UserMessage.text('steer-1'));
+                steering.add(null);
+              });
+            },
+          );
+        }
+        if (calls == 2) {
+          // Attempt 2: a tool call — the executor below observes the
+          // phase yield token while steer-2 arrives mid-tool.
+          final stream = AssistantMessageEventStream();
+          final empty = _assistant();
+          final call = ToolCall(id: 'c1', name: 'bash', arguments: const {});
+          final partial = _assistant(
+            content: [call],
+            stopReason: StopReason.toolUse,
+          );
+          stream.push(StartEvent(partial: empty));
+          stream.push(ToolCallStartEvent(contentIndex: 0, partial: empty));
+          stream.push(
+            ToolCallEndEvent(contentIndex: 0, toolCall: call, partial: partial),
+          );
+          stream.push(DoneEvent(reason: StopReason.toolUse, message: partial));
+          stream.end();
+          return stream;
+        }
+        final stream = AssistantMessageEventStream();
+        for (final event in _textTurn('final-ok')) {
+          stream.push(event);
+        }
+        stream.end();
+        return stream;
+      }
+
+      final runSource = CancelTokenSource();
+      final run = agentLoop(
+        prompts: [UserMessage.text('hi')],
+        context: const Context(
+          messages: [],
+          tools: [Tool(name: 'bash', description: 'bash tool', parameters: {})],
+        ),
+        config: AgentLoopConfig(
+          model: _model,
+          getSteeringMessages: () async =>
+              queue.isEmpty ? const <Message>[] : [queue.removeAt(0)],
+          steeringNotifications: steering.stream,
+          maxSteeringTurns: 1,
+        ),
+        streamFunction: streamFunction,
+        toolExecutor: (toolCall, cancelToken, onUpdate) async {
+          seenYield = currentYieldToken();
+          // steer-2 lands mid-tool: at cap it must NOT background the
+          // tool for a steer that cannot be delivered this run.
+          Timer(const Duration(milliseconds: 60), () {
+            queue.add(UserMessage.text('steer-2'));
+            steering.add(null);
+          });
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          yieldCancelledWhenChecked = seenYield?.isCancelled ?? true;
+          return ToolExecutionResult.text('tool-ok');
+        },
+        cancelToken: runSource.token,
+        cancelTokenSource: runSource,
+      );
+
+      final messages = await run.result.timeout(const Duration(seconds: 10));
+      expect(seenYield, isNotNull);
+      expect(yieldCancelledWhenChecked, isFalse);
+      expect(seenYield!.isCancelled, isFalse);
+      // The capped steer stays queued for the next run.
+      expect(queue.map((m) => (m as UserMessage).content), ['steer-2']);
+      expect(calls, 3);
+      final lastAssistant = messages.whereType<AssistantMessage>().last;
+      expect(lastAssistant.stopReason, StopReason.stop);
       steering.close();
     });
 

@@ -1538,12 +1538,13 @@ extension AgentCliShellJobSettle on AgentCli {
   /// The shared delivery for every model-facing job notice (settle,
   /// adoption, liveness): after the run's exit wrap-up (gh-1589) or the
   /// REPL quit the notice is bookkeeping-only; mid-run it rides the
-  /// steering queue to the next step boundary; idle it starts a fresh
-  /// reaction run.
+  /// cap-exempt system-notice lane (gh-2623 — 20+ background jobs must
+  /// never exhaust `maxSteeringTurns` or abort the run); idle it starts a
+  /// fresh reaction run.
   void _deliverJobNotice(String message) {
     if (exited || reactionRunsSealed) return;
     if (isBusy) {
-      agent.steer(UserMessage.text(message));
+      agent.steerNotice(UserMessage.text(message));
     } else {
       startRun(message);
     }
@@ -1592,10 +1593,14 @@ extension AgentCliShellJobSettle on AgentCli {
 
   /// Still-running reminders never START a run — an idle reminder would
   /// burn a reaction run for nothing, and the waiting row already shows
-  /// the job continuously. Only a live run gets the steer.
+  /// the job continuously. Only a live run gets the steer — through the
+  /// cap-exempt notice lane (gh-2623): a liveness reminder must never eat
+  /// the run's `maxSteeringTurns` budget.
   void _steerAdoptedLiveness(String text) {
     if (!isBusy || reactionRunsSealed) return;
-    agent.steer(UserMessage.text('<system-notice>\n$text\n</system-notice>'));
+    agent.steerNotice(
+      UserMessage.text('<system-notice>\n$text\n</system-notice>'),
+    );
   }
 }
 

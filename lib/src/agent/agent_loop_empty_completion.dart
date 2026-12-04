@@ -48,6 +48,7 @@ Future<AssistantMessageContextPair> retryEmptyCompletion(
   required List<Message> newMessages,
   required Future<List<Message>> Function() drainSteering,
   CancelTokenSource? cancelTokenSource,
+  bool Function()? canInterruptForSteering,
 }) async {
   var generic = 0;
   var hiccup = 0;
@@ -127,6 +128,7 @@ Future<AssistantMessageContextPair> retryEmptyCompletion(
       newMessages: newMessages,
       drainSteering: drainSteering,
       cancelTokenSource: cancelTokenSource,
+      canInterruptForSteering: canInterruptForSteering,
     );
     cancelled = isCancelRequested(cancelToken);
   }
