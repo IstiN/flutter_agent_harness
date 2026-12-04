@@ -784,31 +784,32 @@ MessageBoolPair _extractEmbeddedImages(Message message) {
         if (!content.contains('data:image/')) return (message, false);
         final folded = foldBlocks([TextContent(text: content)]);
         if (folded == null) return (message, false);
-        return (UserMessage(content: folded.$1, timestamp: timestamp), true);
+        final (foldedBlocks, _) = folded;
+        return (UserMessage(content: foldedBlocks, timestamp: timestamp), true);
       }
       final folded = foldBlocks(content as List<ContentBlock>);
-      return folded == null
-          ? (message, false)
-          : (UserMessage(content: folded.$1, timestamp: timestamp), true);
+      if (folded == null) return (message, false);
+      final (foldedBlocks, _) = folded;
+      return (UserMessage(content: foldedBlocks, timestamp: timestamp), true);
     case ToolResultMessage():
       final folded = foldBlocks(message.content);
-      return folded == null
-          ? (message, false)
-          : (
-              ToolResultMessage(
-                toolCallId: message.toolCallId,
-                toolName: message.toolName,
-                content: folded.$1,
-                isError: message.isError,
-                timestamp: message.timestamp,
-              ),
-              true,
-            );
+      if (folded == null) return (message, false);
+      final (foldedBlocks, _) = folded;
+      return (
+        ToolResultMessage(
+          toolCallId: message.toolCallId,
+          toolName: message.toolName,
+          content: foldedBlocks,
+          isError: message.isError,
+          timestamp: message.timestamp,
+        ),
+        true,
+      );
     case AssistantMessage():
       final folded = foldBlocks(message.content);
-      return folded == null
-          ? (message, false)
-          : (message.copyWith(content: folded.$1), true);
+      if (folded == null) return (message, false);
+      final (foldedBlocks, _) = folded;
+      return (message.copyWith(content: foldedBlocks), true);
     default:
       return (message, false);
   }

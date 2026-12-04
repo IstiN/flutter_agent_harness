@@ -218,7 +218,8 @@ List<_RawSpan> _turnRawSpans(TrajectoryTurnModel turn) {
       if (_requestOnly(cell)) continue;
       final range = _cellRange(cell);
       if (range == null) continue;
-      rawSpans.add(_RawSpan(record: cell, start: range.$1, end: range.$2));
+      final (rangeStart, rangeEnd) = range;
+      rawSpans.add(_RawSpan(record: cell, start: rangeStart, end: rangeEnd));
     }
   }
   return rawSpans;

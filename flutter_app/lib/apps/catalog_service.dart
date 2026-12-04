@@ -284,9 +284,10 @@ class CatalogService {
     if (!force) {
       final cached = await _readCache();
       if (cached != null) {
-        final age = _clock().difference(cached.$1);
+        final (cachedAt, cachedEntries) = cached;
+        final age = _clock().difference(cachedAt);
         if (age < kCatalogCacheTtl) {
-          return CatalogFetchResult(entries: cached.$2, stale: false);
+          return CatalogFetchResult(entries: cachedEntries, stale: false);
         }
       }
     }
@@ -307,8 +308,9 @@ class CatalogService {
     } on CatalogError catch (error) {
       final cached = await _readCache();
       if (cached != null) {
+        final (cachedAt, cachedEntries) = cached;
         return CatalogFetchResult(
-          entries: cached.$2,
+          entries: cachedEntries,
           stale: true,
           error: error,
         );
@@ -318,8 +320,9 @@ class CatalogService {
       // Transport-level failure (offline, DNS, timeout…).
       final cached = await _readCache();
       if (cached != null) {
+        final (cachedAt, cachedEntries) = cached;
         return CatalogFetchResult(
-          entries: cached.$2,
+          entries: cachedEntries,
           stale: true,
           error: error,
         );

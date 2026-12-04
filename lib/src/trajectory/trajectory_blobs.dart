@@ -268,7 +268,8 @@ final class TrajectoryBlobPersister {
   /// row.
   bool shouldAppendModelChange(TrajectoryRequestDetail detail) {
     final pair = (detail.systemPromptHash, detail.toolManifestHash);
-    if (pair.$1 == null && pair.$2 == null) return false;
+    final (systemHash, toolHash) = pair;
+    if (systemHash == null && toolHash == null) return false;
     if (_lastModelChangePair == pair) return false;
     _lastModelChangePair = pair;
     return true;

@@ -54,13 +54,15 @@ List<LspTextEdit> sortAndValidateTextEdits(List<LspTextEdit> edits) {
 /// that, applied bottom-up, inserts at the same position land in array
 /// order (per the LSP spec the array order defines the result order).
 int _compareBottomToTop(LspTextEditIntPair a, LspTextEditIntPair b) {
-  final startA = a.$1.range.start;
-  final startB = b.$1.range.start;
+  final (editA, editAIndex) = a;
+  final (editB, editBIndex) = b;
+  final startA = editA.range.start;
+  final startB = editB.range.start;
   if (startA.line != startB.line) return startB.line - startA.line;
   if (startA.character != startB.character) {
     return startB.character - startA.character;
   }
-  return b.$2 - a.$2;
+  return editBIndex - editAIndex;
 }
 
 /// Collapses byte-identical non-empty range edits (idempotent, so duplicate

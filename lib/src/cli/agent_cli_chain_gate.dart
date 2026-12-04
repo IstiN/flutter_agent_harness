@@ -45,8 +45,9 @@ extension AgentCliChainGate on AgentCli {
     inboxWakePolicy;
     final chain = chainState;
     if (chain == null) return;
-    chainStateRestored = chain.$1.load().then((snapshot) {
-      if (snapshot != null) chain.$2.restore(snapshot);
+    final (chainStore, chainGuard) = chain;
+    chainStateRestored = chainStore.load().then((snapshot) {
+      if (snapshot != null) chainGuard.restore(snapshot);
     });
   }
 
@@ -54,6 +55,7 @@ extension AgentCliChainGate on AgentCli {
   Future<void> persistChainState() async {
     final chain = chainState;
     if (chain == null) return;
-    await chain.$1.save(chain.$2.snapshot());
+    final (chainStore, chainGuard) = chain;
+    await chainStore.save(chainGuard.snapshot());
   }
 }

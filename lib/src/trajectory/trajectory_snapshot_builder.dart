@@ -788,7 +788,8 @@ final class TrajectorySnapshotBuilder {
     AssistantStepSpan turnStep,
     TrajectoryRequestDetail detail,
   ) {
-    final key = '${turnStep.$1}\u0000${turnStep.$2}';
+    final (turn, step) = turnStep;
+    final key = '$turn\u0000$step';
     final facts = _assistantRequests[key];
     if (facts != null) {
       // requestDetail does not project into the snapshot's request list.
@@ -796,8 +797,8 @@ final class TrajectorySnapshotBuilder {
     } else {
       final created = _RequestFacts(
         order: _rows.length + 0.5,
-        turn: turnStep.$1,
-        step: turnStep.$2,
+        turn: turn,
+        step: step,
         purpose: TrajectoryRequestPurpose.assistant,
         provider: '',
         model: '',

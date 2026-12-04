@@ -209,17 +209,17 @@ final class EnvLocalDriveStore implements LocalDriveStore {
 
   static DriveOutboxRecord? _recordFromMap(Map<String, Object?> map) {
     final ids = _outboxIds(map);
-    return ids == null
-        ? null
-        : DriveOutboxRecord(
-            operationId: ids.$1,
-            kind: map['kind'] == 'delete'
-                ? DriveOutboxKind.delete
-                : DriveOutboxKind.upload,
-            path: ids.$2,
-            baseRevision: map['baseRevision'] as String?,
-            fileId: map['fileId'] as String?,
-          );
+    if (ids == null) return null;
+    final (operationId, path) = ids;
+    return DriveOutboxRecord(
+      operationId: operationId,
+      kind: map['kind'] == 'delete'
+          ? DriveOutboxKind.delete
+          : DriveOutboxKind.upload,
+      path: path,
+      baseRevision: map['baseRevision'] as String?,
+      fileId: map['fileId'] as String?,
+    );
   }
 
   static OutboxIdPair? _outboxIds(Map<String, Object?> map) {

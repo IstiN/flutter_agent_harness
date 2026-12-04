@@ -121,8 +121,9 @@ extension ProviderCodeMieSso on AgentCli {
       // (possibly user-chosen) identity's binding.
       providerName: name,
     );
-    final project = guided.$1 ?? (sameAccount ? existing.project : null);
-    final modelId = guided.$2 ?? existing?.modelId ?? agent.state.model.id;
+    final (guidedProject, guidedModelId) = guided;
+    final project = guidedProject ?? (sameAccount ? existing.project : null);
+    final modelId = guidedModelId ?? existing?.modelId ?? agent.state.model.id;
 
     if (registry != null) {
       registry.add(

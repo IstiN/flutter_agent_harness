@@ -405,11 +405,12 @@ Future<AttemptResult> streamAttempt(
   // zeroed exhaustion event.
   final recoveryPass = config.imageRecovery?.takeLoopEvent();
   if (recoveryPass != null) {
+    final (pass, dropped, stripped) = recoveryPass;
     await emit(
       ImagePayloadRecoveryEvent(
-        pass: recoveryPass.$1,
-        dropped: recoveryPass.$2,
-        stripped: recoveryPass.$3,
+        pass: pass,
+        dropped: dropped,
+        stripped: stripped,
       ),
     );
   }
