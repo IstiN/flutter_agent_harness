@@ -16,6 +16,7 @@ import 'package:fa/network/device_dm_session_host.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/drive/drive_panel_controller.dart';
+import 'package:fa/services/ext/extension_boot.dart' show kProductExtensions;
 import 'package:fa/services/upload.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/app_log.dart';
@@ -431,6 +432,16 @@ class WideLayoutShellState extends State<WideLayoutShell>
     });
   }
 
+  /// gh-2608 E3: the boot extension load completed (success or failure) —
+  /// rebuild so `ensureDriveController` re-resolves the drive slot. This is
+  /// the ONLY trigger for the post-load re-resolve: the slot's first
+  /// creation may have resolved null while the staged-index fetch + engine
+  /// start were still in flight, and nothing else schedules a rebuild.
+  /// A still-absent provider re-hides the slot (BR1/BR2, warmup cleared).
+  void _onProductExtensionsLoaded() {
+    if (mounted) setState(() {});
+  }
+
   /// Every launched app stays mounted until its explicit Close action.
   /// Minimizing or opening another app only changes the active presentation;
   /// each [MessengerAppPresentation.viewKey] preserves its JS runtime while
@@ -840,6 +851,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     super.initState();
     widget.manager.addListener(_onManagerChanged);
     widget.networkSessions?.addListener(_onNetworkSessionsChanged);
+    // gh-2608 E3: the drive slot re-resolves when the boot extension load
+    // lands — see _onProductExtensionsLoaded.
+    kProductExtensions.addListener(_onProductExtensionsLoaded);
     _subscribeToActiveService();
     _subscribeToNamesStore();
     _networkInboxEnabled = widget.networkSessions?.hasAccount == true;
@@ -923,6 +937,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   @override
   void dispose() {
     driveController?.dispose();
+    kProductExtensions.removeListener(_onProductExtensionsLoaded);
     widget.manager.removeListener(_onManagerChanged);
     widget.networkSessions?.removeListener(_onNetworkSessionsChanged);
     unawaited(_deviceConnector?.release());
