@@ -75,7 +75,7 @@ final class IoDapHubService implements DapHubService {
     final channels = (await loadChannelKeys(
       settings.channelsFile,
     )).keys.toList()..sort();
-    final binding = _readBinding();
+    final (inboundMode, boundSessionId, boundSessionTitle) = _readBinding();
     return DapHubSnapshot(
       supported: true,
       url: settings.url,
@@ -86,9 +86,9 @@ final class IoDapHubService implements DapHubService {
           environment.containsKey(HubConfig.envUrl) ||
           environment.containsKey(HubConfig.envName),
       connected: null,
-      inboundMode: binding.$1,
-      boundSessionId: binding.$2,
-      boundSessionTitle: binding.$3,
+      inboundMode: inboundMode,
+      boundSessionId: boundSessionId,
+      boundSessionTitle: boundSessionTitle,
     );
   }
 

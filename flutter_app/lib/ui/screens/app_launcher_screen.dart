@@ -1611,9 +1611,10 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
                                 onAcceptWithDetails: (details) {
                                   final target = _backgroundTarget;
                                   if (target != null) {
+                                    final (targetId, _) = target;
                                     _onDrop(
                                       details.data,
-                                      target.$1,
+                                      targetId,
                                       details.offset,
                                     );
                                   }

@@ -387,7 +387,8 @@ void _applyHiddenLedgerBudget(
 }) {
   final refs = <LedgerMarkerRef>[];
   for (var i = 0; i < emissions.length; i++) {
-    final ref = ledgerMarkerRef(i, emissions[i].$2);
+    final (_, emissionSeq, _) = emissions[i];
+    final ref = ledgerMarkerRef(i, emissionSeq);
     if (ref != null) refs.add(ref);
   }
   if (refs.length < 2) return;
@@ -413,13 +414,16 @@ void _applyHiddenLedgerBudget(
       // merged span's facts ride the presentation channel (gh-2554): the
       // chat renders it as an expand control over the whole span.
       final span = plan.mergedSpans[i];
-      result.add((
-        emissions[i].$1,
-        replacement,
-        span == null
-            ? null
-            : expandPointerPresentation(fromSeq: span.$1, toSeq: span.$2),
-      ));
+      final (emissionRecord, _, _) = emissions[i];
+      ChatRowPresentation? spanPresentation;
+      if (span != null) {
+        final (spanFrom, spanTo) = span;
+        spanPresentation = expandPointerPresentation(
+          fromSeq: spanFrom,
+          toSeq: spanTo,
+        );
+      }
+      result.add((emissionRecord, replacement, spanPresentation));
       continue;
     }
     result.add(emissions[i]);

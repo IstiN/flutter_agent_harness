@@ -336,7 +336,8 @@ final class WindowedSessionStorage
     for (var pass = 0; pass < maxChunks; pass++) {
       final chunk = await _readOlderChunk(maxRecords, maxBytes);
       if (chunk == null) break;
-      joined.addAll(_joinBranchUpward(chunk.$1, chunk.$2));
+      final (chunkRecords, chunkConnectId) = chunk;
+      joined.addAll(_joinBranchUpward(chunkRecords, chunkConnectId));
       if (joined.isNotEmpty || !_hasOlder) break;
     }
     _evictToBound(newestSide: true);

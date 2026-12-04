@@ -148,12 +148,13 @@ final class OmpAdapter implements HarnessAdapter {
     final branch = activeBranchIds(shells);
     counters.skippedRecords += branch.skippedOffPath;
     final records = <ForeignRecord>[];
-    if (slotTitle.$1.isNotEmpty) {
+    final (slotTitleText, slotTitleSource) = slotTitle;
+    if (slotTitleText.isNotEmpty) {
       records.add(
         ForeignTitleSlot(
           lineNumber: 1,
-          title: slotTitle.$1,
-          source: slotTitle.$2,
+          title: slotTitleText,
+          source: slotTitleSource,
         ),
       );
     }
@@ -308,14 +309,16 @@ final class OmpAdapter implements HarnessAdapter {
           if (id is! String || id.isEmpty) return null;
           final inlineTitle = json['title'] as String? ?? '';
           final inlineSource = json['titleSource'] as String? ?? 'auto';
-          final title = slotTitle.$1.isNotEmpty
+          final (slotTitleText, slotTitleSource) = slotTitle;
+          final title = slotTitleText.isNotEmpty
               ? slotTitle
               : (inlineTitle, inlineSource);
+          final (resolvedTitle, resolvedTitleSource) = title;
           return (
             id: id,
             cwd: json['cwd'] as String? ?? '',
-            title: title.$1,
-            titleSource: title.$2,
+            title: resolvedTitle,
+            titleSource: resolvedTitleSource,
           );
       }
     }

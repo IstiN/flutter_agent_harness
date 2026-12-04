@@ -205,11 +205,12 @@ Future<ExtCatalog> fetchExtCatalog(
 /// The parsed cached document when it exists and is inside the TTL.
 Future<ExtCatalog?> _freshCatalog(String cachePath, ExecutionEnv env) async {
   final cached = await readExtCatalogCache(cachePath, env);
-  if (cached == null ||
-      DateTime.now().toUtc().difference(cached.$1) >= kExtCatalogCacheTtl) {
+  if (cached == null) return null;
+  final (cachedAt, cachedDoc) = cached;
+  if (DateTime.now().toUtc().difference(cachedAt) >= kExtCatalogCacheTtl) {
     return null;
   }
-  return parseExtCatalog(cached.$2);
+  return parseExtCatalog(cachedDoc);
 }
 
 /// The parsed cached document regardless of age (stale-on-error fallback).
@@ -217,7 +218,8 @@ Future<ExtCatalog?> _cachedCatalog(String? cachePath, ExecutionEnv? env) async {
   if (cachePath == null || env == null) return null;
   final cached = await readExtCatalogCache(cachePath, env);
   if (cached == null) return null;
-  return parseExtCatalog(cached.$2);
+  final (_, cachedDoc) = cached;
+  return parseExtCatalog(cachedDoc);
 }
 
 /// The raw catalog document over the network; failures are returned, not

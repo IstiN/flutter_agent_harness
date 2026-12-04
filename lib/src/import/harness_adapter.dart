@@ -240,7 +240,11 @@ Future<List<StringIntIntTriple>> listSessionFiles(
     if (!entry.name.endsWith('.jsonl')) continue;
     files.add((entry.path, entry.size, entry.mtimeMs));
   }
-  files.sort((a, b) => b.$3.compareTo(a.$3));
+  files.sort((a, b) {
+    final (_, _, aMtimeMs) = a;
+    final (_, _, bMtimeMs) = b;
+    return bMtimeMs.compareTo(aMtimeMs);
+  });
   return files;
 }
 

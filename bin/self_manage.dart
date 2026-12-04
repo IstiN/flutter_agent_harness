@@ -857,11 +857,13 @@ Future<int> runSelfUpdate({
     }
 
     if (install.kind == InstallKind.pubGlobal) {
-      return (await _pubGlobalUpdate(
+      final update = await _pubGlobalUpdate(
         currentVersion: currentVersion,
         latest: latest,
         runProcess: runProcess,
-      )).$1;
+      );
+      final (updateExitCode, _) = update;
+      return updateExitCode;
     }
 
     return await _binaryUpdate(
@@ -1536,8 +1538,8 @@ Future<ApplyUpdateOutcome> _applyPubGlobalUpdate({
     latest: latest,
     runProcess: runProcess,
   );
-  if (pub.$1 != 0) return ApplyUpdateOutcome.downloadFailed;
-  final activated = pub.$2;
+  final (pubExitCode, activated) = pub;
+  if (pubExitCode != 0) return ApplyUpdateOutcome.downloadFailed;
   if (activated != null && compareVersions(activated, currentVersion) > 0) {
     log('fa update applied: v$currentVersion -> v$activated');
   } else {

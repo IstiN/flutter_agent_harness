@@ -157,17 +157,17 @@ extension AgentCliModelPickers on AgentCli {
     }
     final current = agent.state.model;
     final rows = <ModelRowSpec>[
-      for (var i = 0; i < entries.length; i++)
+      for (final (i, (provider, modelId)) in entries.indexed)
         ModelRowSpec(
-          provider: entries[i].$1,
-          modelId: entries[i].$2,
+          provider: provider,
+          modelId: modelId,
           recency: i,
-          contextWindow: _resolvedContextWindow(entries[i].$1, entries[i].$2),
-          cost: _resolvedPricing(entries[i].$1, entries[i].$2),
+          contextWindow: _resolvedContextWindow(provider, modelId),
+          cost: _resolvedPricing(provider, modelId),
           isCurrent:
-              canonicalProviderName(entries[i].$1) ==
+              canonicalProviderName(provider) ==
                   canonicalProviderName(current.provider) &&
-              entries[i].$2 == current.id,
+              modelId == current.id,
         ),
     ];
     return buildModelPickerTable(rows, width);
@@ -264,11 +264,11 @@ extension AgentCliModelPickers on AgentCli {
     if (lower.isEmpty) return true;
     if (name.toLowerCase().contains(lower)) return true;
     final id = canonicalProviderName(name);
-    return crossProviderCandidates('').any(
-      (e) =>
-          canonicalProviderName(e.$1) == id &&
-          e.$2.toLowerCase().contains(lower),
-    );
+    return crossProviderCandidates('').any((e) {
+      final (provider, modelId) = e;
+      return canonicalProviderName(provider) == id &&
+          modelId.toLowerCase().contains(lower);
+    });
   }
 
   /// The number of cached models for [name] (>= 1 — candidates always
@@ -276,9 +276,10 @@ extension AgentCliModelPickers on AgentCli {
   /// together: a folded row carries the union of its identities' models.
   int _providerModelCount(String name) {
     final id = canonicalProviderName(name);
-    return crossProviderCandidates(
-      '',
-    ).where((e) => canonicalProviderName(e.$1) == id).length;
+    return crossProviderCandidates('').where((e) {
+      final (provider, _) = e;
+      return canonicalProviderName(provider) == id;
+    }).length;
   }
 
   /// Step 2 of the two-step model pick: the chosen provider's model list
@@ -289,8 +290,8 @@ extension AgentCliModelPickers on AgentCli {
   void _openProviderModelPicker(String name) {
     final id = canonicalProviderName(name);
     final models = [
-      for (final entry in crossProviderCandidates(''))
-        if (canonicalProviderName(entry.$1) == id) entry,
+      for (final (provider, modelId) in crossProviderCandidates(''))
+        if (canonicalProviderName(provider) == id) (provider, modelId),
     ];
     if (models.isEmpty) return;
     tuiController?.openPicker(
@@ -509,11 +510,12 @@ extension AgentCliModelPickers on AgentCli {
       }
       final envKey = envKeyEntry(spec);
       if (envKey == null) continue;
+      final (envKeyName, envKeyValue) = envKey;
       try {
         final ids = await fetchProviderModelIds(
           spec.name,
           spec.defaultBaseUrl,
-          envKey.$2,
+          envKeyValue,
           // Same surface as the saved-entry path (gh-1990 review round
           // 2): an env-keyed Copilot's empty answer names its branch.
           onCopilotReport: (report) =>
@@ -648,12 +650,13 @@ extension AgentCliModelPickers on AgentCli {
     // marker lands on the folded row via the canonical compare).
     final seen = <String>{};
     final entries = <(String, String)>[
-      for (final e in [
+      for (final (provider, modelId) in [
         ...registryEntries,
         ...envCatalogEntries,
         ...activeEntries,
       ])
-        if (seen.add('${canonicalProviderName(e.$1)}|${e.$2}')) e,
+        if (seen.add('${canonicalProviderName(provider)}|$modelId'))
+          (provider, modelId),
     ];
     return _filterCandidates(entries, filter);
   }
@@ -786,13 +789,11 @@ extension AgentCliModelPickers on AgentCli {
   ) {
     if (filter.isEmpty) return entries;
     final lower = filter.toLowerCase();
-    return entries
-        .where(
-          (e) =>
-              e.$1.toLowerCase().contains(lower) ||
-              e.$2.toLowerCase().contains(lower),
-        )
-        .toList();
+    return entries.where((e) {
+      final (provider, modelId) = e;
+      return provider.toLowerCase().contains(lower) ||
+          modelId.toLowerCase().contains(lower);
+    }).toList();
   }
 
   /// refreshes the TUI picker if it is currently open. Failures are swallowed
@@ -1198,8 +1199,8 @@ extension AgentCliModelPickers on AgentCli {
   /// `lastModelList` snapshot powering `/model <n>` — pairs, so each
   /// numbered pick keeps its provider identity (gh-178 G1).
   void _printNumberedModels(List<StringStringPair> entries) {
-    for (var i = 0; i < entries.length; i++) {
-      io.writeln('  ${i + 1}) ${entries[i].$1}/${entries[i].$2}');
+    for (final (i, (provider, modelId)) in entries.indexed) {
+      io.writeln('  ${i + 1}) $provider/$modelId');
     }
     lastModelList = List.of(entries);
   }
@@ -1463,17 +1464,18 @@ extension AgentCliModelPickers on AgentCli {
   /// the cross-provider flow (or is refused there), never the same-provider
   /// reuse path.
   Future<void> _applyModelEntryPick(StringStringPair entry) async {
+    final (provider, modelId) = entry;
     if (sameProviderIdentity(
-      entry.$1,
+      provider,
       agent.state.model.provider,
       activeCustomName,
     )) {
       // The identity check already judged this pick same-provider with the
       // routing-layer predicate — skip the backstop's narrower re-parse.
-      await switchModel(entry.$2, preResolvedSameProvider: true);
+      await switchModel(modelId, preResolvedSameProvider: true);
       return;
     }
-    await _switchCrossProviderModel('${entry.$1}|${entry.$2}');
+    await _switchCrossProviderModel('$provider|$modelId');
   }
 
   /// The provider identity the active model belongs to: the active saved

@@ -394,11 +394,12 @@ _PromptKeyResult? _handleBufferBackspaceKey(
       resolved: null,
     );
   }
+  final (deletedValue, deletedCursor) = deleted;
   return (
     state: _withBufferEdit(
       state,
-      deleted.$1,
-      deleted.$2,
+      deletedValue,
+      deletedCursor,
       useAskCursor: useAskCursor,
     ),
     resolved: null,
@@ -753,8 +754,12 @@ _PromptKeyResult? _handleSecretBackspaceKey(
   if (state.secretCursor < 0) return _backspaceSecretName(state);
   final deleted = _backspacedBuffer(state.secretValue, state.secretCursor);
   if (deleted == null) return (state: state, resolved: null);
+  final (deletedValue, deletedCursor) = deleted;
   return (
-    state: state.copyWith(secretValue: deleted.$1, secretCursor: deleted.$2),
+    state: state.copyWith(
+      secretValue: deletedValue,
+      secretCursor: deletedCursor,
+    ),
     resolved: null,
   );
 }
@@ -875,7 +880,8 @@ _PromptKeyResult? _handleApprovalBackspaceKey(
     state.approvalInput.length,
   );
   if (deleted == null) return (state: state, resolved: null);
-  return (state: state.copyWith(approvalInput: deleted.$1), resolved: null);
+  final (deletedValue, _) = deleted;
+  return (state: state.copyWith(approvalInput: deletedValue), resolved: null);
 }
 
 /// The 1/2/3 decision keys — the layout-proof twin of y/a/n (a Cyrillic
