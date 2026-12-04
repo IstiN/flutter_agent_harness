@@ -180,6 +180,83 @@ void main() {
     expect(await webStore.find('nope'), isNull);
   });
 
+  // CRAP-ratchet coverage (app-crap-gate): _stagedNames' defensive
+  // branches were the only uncovered lines of the gate's worst offender
+  // (comp 9 @ 64.7% cov = CRAP 12.56 > 12.0). These pin each malformed
+  // index shape as a logged, empty result — never a crash, never a scan.
+  test('a malformed index JSON logs and stages nothing', () async {
+    final logs = <String>[];
+    final files = stagedFixture()..['ext/ext_manifest.json'] = '{ broken';
+    final result = await store(
+      files,
+      logs: logs,
+    ).list(forPlatform: ExtPlatformTag.web);
+    expect(result.extensions, isEmpty);
+    expect(result.problems, isEmpty);
+    expect(
+      logs.join('\n'),
+      contains('ext/ext_manifest.json is not valid JSON'),
+    );
+  });
+
+  test('a non-object index (array) logs and stages nothing', () async {
+    final logs = <String>[];
+    final files = stagedFixture()
+      ..['ext/ext_manifest.json'] = jsonEncode(['not-an-object']);
+    final result = await store(
+      files,
+      logs: logs,
+    ).list(forPlatform: ExtPlatformTag.web);
+    expect(result.extensions, isEmpty);
+    expect(result.problems, isEmpty);
+    expect(logs.join('\n'), contains('must be an object'));
+  });
+
+  test('an index without an extensions list logs and stages nothing', () async {
+    final logs = <String>[];
+    final files = stagedFixture()
+      ..['ext/ext_manifest.json'] = jsonEncode({'schemaVersion': 1});
+    final result = await store(
+      files,
+      logs: logs,
+    ).list(forPlatform: ExtPlatformTag.web);
+    expect(result.extensions, isEmpty);
+    expect(result.problems, isEmpty);
+    expect(logs.join('\n'), contains('carries no extensions list'));
+  });
+
+  test('index entries without a usable name are skipped with a log', () async {
+    final logs = <String>[];
+    final files = <String, String>{
+      'ext/ext_manifest.json': jsonEncode({
+        'schemaVersion': 1,
+        'extensions': [
+          'a-bare-string',
+          {'version': '1.0.0'},
+          {'name': ''},
+          42,
+          {'name': 'ain-drive', 'version': '1.0.0'},
+        ],
+      }),
+      'ext/ain-drive/manifest.json': jsonEncode(manifestJson),
+      'ext/ain-drive/main.js': mainJs,
+      'ext/ain-drive/trust.json': jsonEncode({
+        'source': 'product',
+        'sourceRef': 'host-product',
+        'contentSha256': 'beef',
+        'capabilities': manifestCaps,
+        'grantedAt': '2026-12-03T00:00:00.000Z',
+      }),
+    };
+    final result = await store(
+      files,
+      logs: logs,
+    ).list(forPlatform: ExtPlatformTag.web);
+    expect(result.extensions.map((ext) => ext.name), ['ain-drive']);
+    expect(result.problems, isEmpty);
+    expect(logs.join('\n'), contains('without a name skipped'));
+  });
+
   test('multiple staged extensions load in index order (2+ items)', () async {
     final guardManifest = const {
       'name': 'crap-guard',
