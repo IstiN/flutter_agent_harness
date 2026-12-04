@@ -4950,6 +4950,17 @@
       "requests": 80,
       "source": "",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-04T01:05:12Z",
+      "prompt": 111171,
+      "completion": 13589,
+      "total": 124760,
+      "cacheRead": 1604096,
+      "requests": 38,
+      "source": "",
+      "model": "glm-5.3-flash"
     }
   ],
   "issue-2602": [
