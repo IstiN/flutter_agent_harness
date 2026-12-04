@@ -19,6 +19,7 @@ import '../env/execution_env.dart';
 import '../memory_config.dart';
 import '../redact/redaction_pipeline.dart';
 import 'execution_env_kb_storage.dart';
+import 'git_mirror.dart';
 import 'memory_repo_git_support.dart';
 import 'memory_revisit.dart';
 import 'sync/memory_offline_queue.dart';
@@ -93,6 +94,7 @@ final class MemoryController {
     this.syncReplica,
     this.syncRunnerId,
     this.redactionConfig,
+    this.gitMirror,
   }) : _env = env,
        _projectRoot = projectRoot ?? env.cwd;
 
@@ -181,6 +183,22 @@ final class MemoryController {
   /// `RedactionConfig(enabled: false)`.
   final RedactionConfig? redactionConfig;
 
+  /// The git file layer (gh-2607 revision v1.1, AC8/AC10-12): when wired,
+  /// the committed `.fah/memory/` tree carries the notes as content-
+  /// addressed Markdown — boot import feeds a fresh checkout into the
+  /// store (tombstones win), and a mirror pass after every project-scope
+  /// mutation + sync round keeps the tree converged to the store's
+  /// winners. The io host binds it (the package's `MemoryFileMirror` is
+  /// `Directory`-based); null = no git layer (plain local cache + hosted
+  /// sync). Boot-fixed like [syncReplica]: a mid-session `memory:`
+  /// config swap does not re-bind it.
+  final MemoryGitMirror? gitMirror;
+
+  /// The boot import runs once per config generation (the first project
+  /// store build); reset by [_applyConfig] when the resolved store path
+  /// changes.
+  bool _gitBootImportDone = false;
+
   RedactionPipeline? _redactor;
 
   RedactionPipeline get _redaction {
@@ -256,7 +274,11 @@ final class MemoryController {
     final controller = syncController;
     if (controller == null) return null;
     await projectStore; // the local cache must exist to receive pulls
-    return controller.sync();
+    final outcome = await controller.sync();
+    // The pulled deltas materialized in the cache — project them into the
+    // git tree too (AC8: the checkout always mirrors the store's winners).
+    await _runGitMirrorPass();
+    return outcome;
   }
 
   /// The full revisit pass (gh-2607 AC5): one sweep over ALL project
@@ -290,6 +312,9 @@ final class MemoryController {
       for (final removal in report.removals) {
         await delete(removal.id, scope: 'project');
       }
+      // The reaped tombstones must land in the git tree too (deletion is
+      // real across checkouts, not only across replicas).
+      await _runGitMirrorPass();
     }
     await _appendRevisitReport(report);
     return report;
@@ -354,7 +379,40 @@ final class MemoryController {
     await ensureHarnessMergeDrivers(_projectStorage!);
     _projectStore = KBMemoryStore(_projectStorage!, provider: _llmProvider);
     _projectSearch = KBSearchEngine(_projectStorage!, provider: _llmProvider);
+    // Git file layer (AC8): the checkout feeds the store BEFORE its first
+    // use — a fresh runner leg sees prior legs' memory with no backend —
+    // then one pass projects the merged state back (idempotent no-op when
+    // the tree already matches the store).
+    await _runGitBootImport();
     return _projectStore!;
+  }
+
+  /// Boot import + one mirror pass, once per config generation. Degrades
+  /// visibly, never throws — the git layer is an optimization over the
+  /// checkout, and the memory tools must keep working without it.
+  Future<void> _runGitBootImport() async {
+    if (_gitBootImportDone) return;
+    final mirror = gitMirror;
+    if (mirror == null) return;
+    _gitBootImportDone = true;
+    try {
+      await mirror.importFromGit();
+      await mirror.projectToGit();
+    } on Object catch (error) {
+      onDegrade?.call('memory git mirror: boot import failed: $error');
+    }
+  }
+
+  /// Mirror pass (store → git tree) after a project-scope mutation or a
+  /// sync round. Degrades visibly, never throws.
+  Future<void> _runGitMirrorPass() async {
+    final mirror = gitMirror;
+    if (mirror == null) return;
+    try {
+      await mirror.projectToGit();
+    } on Object catch (error) {
+      onDegrade?.call('memory git mirror: pass failed: $error');
+    }
   }
 
   /// Lazily initializes the user-scope store + search engine.
@@ -424,6 +482,9 @@ final class MemoryController {
     _userStore = null;
     _userSearch = null;
     _userPlainStore = null;
+    // The store generation changed — the next project store build re-runs
+    // the git boot import against the NEW location.
+    _gitBootImportDone = false;
     onConfigChanged?.call();
   }
 
@@ -495,6 +556,7 @@ final class MemoryController {
         what: 'memory_add: sync rejected the note',
         noteId: record.id,
       );
+      await _runGitMirrorPass();
     }
     return MemoryEntry(
       id: record.id,
@@ -613,6 +675,7 @@ final class MemoryController {
             what: 'memory_delete: sync rejected the tombstone',
             noteId: id,
           );
+          await _runGitMirrorPass();
           return s;
         }
       }
