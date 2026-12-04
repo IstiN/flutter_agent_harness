@@ -35,8 +35,8 @@ final class FaProductSvgIcon {
   /// Budget for a staged `.svg` file source (build-time, gh-2620 E3).
   static const int sourceMaxBytes = 64 * 1024;
 
-  /// Node budget (elements, gh-2620 E3).
-  static const int maxNodes = 200;
+  /// Node budget (elements, gh-2620 E3: ≤ 2 000 nodes).
+  static const int maxNodes = 2000;
 
   /// The shell scales icons to 64×64; sources declaring more units are
   /// rejected so products declare their geometry, never a raster size.
@@ -126,13 +126,21 @@ final class FaProductSvgIcon {
         throw const FaProductSvgIconException('viewBox must have 4 values');
       }
       final values = [for (final part in parts) double.tryParse(part)];
-      if (values.any((value) => value == null || value.isNegative)) {
+      // gh-2620 review T3: min-x/min-y are an ORIGIN (centered coordinate
+      // systems like "-12 -12 24 24" are valid) — the non-negativity and
+      // ≤64 constraints are a SIZE constraint and ride width/height only.
+      final widthValue = values[2];
+      final heightValue = values[3];
+      if (widthValue == null ||
+          heightValue == null ||
+          widthValue.isNegative ||
+          heightValue.isNegative) {
         throw const FaProductSvgIconException(
-          'viewBox values must be non-negative numbers',
+          'viewBox width/height must be non-negative numbers',
         );
       }
-      width = values[2];
-      height = values[3];
+      width = widthValue;
+      height = heightValue;
     } else {
       width = _lengthValue(svg.attributes['width']);
       height = _lengthValue(svg.attributes['height']);
@@ -194,24 +202,27 @@ final class FaProductSvgIcon {
   /// flutter_svg never fetches them.
   static void _checkReference(String value) {
     final text = value.trim().toLowerCase();
-    if (text.startsWith('http://') ||
-        text.startsWith('https://') ||
-        text.startsWith('//')) {
+    if (RegExp(r'^(https?:)?//').hasMatch(text) ||
+        text.startsWith('http://') ||
+        text.startsWith('https://')) {
       throw const FaProductSvgIconException(
         'external reference (http/https) is not allowed',
       );
     }
     final scheme = RegExp(r'^([a-z][a-z0-9+.-]*):').firstMatch(text);
-    if (scheme != null &&
-        scheme.group(1) != 'data' &&
-        scheme.group(1) != 'http' &&
-        scheme.group(1) != 'https') {
+    if (scheme != null && _isExternalScheme(scheme.group(1)!)) {
       // Unknown schemes (javascript:, ftp:, …) are rejected outright.
       throw FaProductSvgIconException(
         'external reference (${scheme.group(1)}:) is not allowed',
       );
     }
   }
+
+  /// The schemes an href/src may carry: data URIs stay (flutter_svg
+  /// decodes them inline); http(s) already threw above; anything else is
+  /// rejected outright.
+  static bool _isExternalScheme(String scheme) =>
+      scheme != 'data' && scheme != 'http' && scheme != 'https';
 }
 
 /// Minimal percent-decoding for `data:image/svg+xml,…` payloads (the
@@ -409,26 +420,27 @@ final class _XmlParser {
 
   String _parseName() {
     final start = _pos;
-    while (!_eof) {
-      final code = _source.codeUnitAt(_pos);
-      final isDigit = code >= 0x30 && code <= 0x39;
-      final isUpper = code >= 0x41 && code <= 0x5A;
-      final isLower = code >= 0x61 && code <= 0x7A;
-      final ok =
-          isDigit ||
-          isUpper ||
-          isLower ||
-          code == 0x3A /* : */ ||
-          code == 0x2D /* - */ ||
-          code == 0x5F /* _ */ ||
-          code == 0x2E /* . */;
-      if (!ok) break;
+    while (!_eof && _isNameCodeUnit(_source.codeUnitAt(_pos))) {
       _pos++;
     }
     if (_pos == start) {
       throw FormatException('expected a name at $_pos');
     }
     return _source.substring(start, _pos);
+  }
+
+  /// The XML name character class the parser accepts (name + `:` `-` `_` `.`).
+  static bool _isNameCodeUnit(int code) {
+    final isDigit = code >= 0x30 && code <= 0x39;
+    final isUpper = code >= 0x41 && code <= 0x5A;
+    final isLower = code >= 0x61 && code <= 0x7A;
+    return isDigit ||
+        isUpper ||
+        isLower ||
+        code == 0x3A /* : */ ||
+        code == 0x2D /* - */ ||
+        code == 0x5F /* _ */ ||
+        code == 0x2E /* . */;
   }
 
   _XmlElement _parseElement() {
@@ -448,28 +460,7 @@ final class _XmlParser {
         _expect('>');
         return element; // self-closing
       }
-      final name = _parseName();
-      _skipWhitespace();
-      String value;
-      if (_peek == '=') {
-        _pos++;
-        _skipWhitespace();
-        final quote = _peek;
-        if (quote != '"' && quote != "'") {
-          throw FormatException('attribute $name needs a quoted value');
-        }
-        _pos++;
-        final start = _pos;
-        final end = _source.indexOf(quote!, _pos);
-        if (end < 0) {
-          throw FormatException('unterminated attribute $name');
-        }
-        value = _decodeEntities(_source.substring(start, end));
-        _pos = end + 1;
-      } else {
-        value = '';
-      }
-      element.attributes[name] = value;
+      element.attributes.addAll(_parseAttribute());
     }
     // Content until the matching close tag.
     while (!_eof) {
@@ -488,6 +479,30 @@ final class _XmlParser {
       element.children.add(child);
     }
     throw const FormatException('unterminated element');
+  }
+
+  /// One attribute (`name="value"` or a bare boolean `name` → ''). Split
+  /// out of [_parseElement] for the CRAP ratchet (CC ≤ 12); messages keep
+  /// the exact previous wording.
+  Map<String, String> _parseAttribute() {
+    final name = _parseName();
+    _skipWhitespace();
+    if (_peek != '=') return {name: ''};
+    _pos++;
+    _skipWhitespace();
+    final quote = _peek;
+    if (quote != '"' && quote != "'") {
+      throw FormatException('attribute $name needs a quoted value');
+    }
+    _pos++;
+    final start = _pos;
+    final end = _source.indexOf(quote!, _pos);
+    if (end < 0) {
+      throw FormatException('unterminated attribute $name');
+    }
+    final value = _decodeEntities(_source.substring(start, end));
+    _pos = end + 1;
+    return {name: value};
   }
 
   _SvgNode _parseContentNode() {

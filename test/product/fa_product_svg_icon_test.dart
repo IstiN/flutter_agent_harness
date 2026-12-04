@@ -188,6 +188,28 @@ void main() {
       );
     });
 
+    test('unknown href schemes are rejected outright (javascript:, ftp:)',
+        () {
+      // gh-2620 review digest follow-up: pin the scheme arm of the
+      // reference check — only data: and relative/fragment refs stay.
+      expectRejected(
+        '<svg viewBox="0 0 24 24"><a href="javascript:alert(1)">x</a></svg>',
+        'external reference (javascript:)',
+      );
+      expectRejected(
+        '<svg viewBox="0 0 24 24"><image href="ftp://evil/a.png"/></svg>',
+        'external reference (ftp:)',
+      );
+    });
+
+    test('data: hrefs stay allowed (flutter_svg decodes them inline)', () {
+      final out = FaProductSvgIcon.sanitize(
+        '<svg viewBox="0 0 24 24">'
+            '<image href="data:image/png;base64,aGVsbG8="/></svg>',
+      );
+      expect(out, contains('data:image/png;base64,aGVsbG8='));
+    });
+
     test('ENTITY declarations are rejected', () {
       expectRejected(
         '<!DOCTYPE svg [<!ENTITY xxe "evil">]>'
@@ -224,9 +246,9 @@ void main() {
       );
       expect(out, contains('viewBox="-12 -12 24 24"'));
       final material = FaProductSvgIcon.sanitize(
-        '<svg viewBox="0 -960 960 960"><path d="M0 0h960v960H0z"/></svg>',
+        '<svg viewBox="0 -48 64 64"><path d="M0 0h64v64H0z"/></svg>',
       );
-      expect(material, contains('viewBox="0 -960 960 960"'));
+      expect(material, contains('viewBox="0 -48 64 64"'));
     });
 
     test('oversized inline sources are rejected at the 4 KiB budget', () {
