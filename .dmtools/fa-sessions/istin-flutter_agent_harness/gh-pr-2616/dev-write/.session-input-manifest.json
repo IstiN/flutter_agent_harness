@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T13:33:24.580Z",
+  "ticketKey": "pr-2616",
+  "headSha": "ede3632cb1b735ef9e3d2650efd7d877ed4a844c",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b5954d909a45ceb5",
+      "size": 8088
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:f58fc772a7d98412",
+      "size": 4966
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:e821b61c003bda3d",
+      "size": 1568
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:34ef2f955b5c97e8",
+      "size": 5637
+    },
+    "request.md": {
+      "hash": "fnv1a64:5ccd22ea1bb08065",
+      "size": 5301
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:9d82a66e4923f116",
+      "size": 697
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:d14f2016c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:459666fd81707bb0",
+      "size": 5459
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:5ccd22ea1bb08065",
+      "size": 5301
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_s9Pa",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".fah/memory/.gitattributes",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: unrelated machine-generated memory-layer files swept into this commit**\n\n`.fah/memory/.gitattributes` and `.fah/memory/.gitignore` are auto-written by\nthe memory package's `MemoryRepoInit` (the root `.gitignore` comment at\n`.gitignore:141-142` explicitly anticipates \"the store's own\n.fah/memory/.gitignore (written by the package's MemoryRepoInit)\"). They are\nwhitelisted for commit by design (`!.fah/memory/**`), so nothing is broken —\nbut they are unrelated to gh-2614 and undeclared in the PR description (the\ndescription discusses only `provider_models.dart`, `agent_cli.dart` and the\ntest file).\n\nTwo acceptable resolutions, owner's pick:\n- keep them here and add one sentence to the PR description declaring them\n  (completes the gh-2607 git file layer for fresh checkouts); or\n- drop them from this branch and let the memory layer commit them itself.\n\nMinor observation, no action required: `DELETIONS.md merge=union` in the\n`.gitattributes` targets a file the paired `.gitignore` keeps uncommitted —\nthe attribute is inert for that path (both files are package-generated; both\nsingular `question/` and plural `questions/` patterns are declared\ndefensively)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:c6ae264e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: unrelated machine-generated memory-layer files swept into this commit**\n\n`.fah/memory/.gitattributes` and `.fah/memory/.gitignore` are auto-written by\nthe memory package's `MemoryRepoInit` (the root `.gitignore` comment at\n`.gitignore:141-142` explicitly anticipates \"the store's own\n.fah/memory/.gitignore (written by the package's MemoryRepoInit)\"). They are\nwhitelisted for commit by design (`!.fah/memory/**`), so nothing is broken —\nbut they are unrelated to gh-2614 and undeclared in the PR description (the\ndescription discusses only `provider_models.dart`, `agent_cli.dart` and the\ntest file).\n\nTwo acceptable resolutions, owner's pick:\n- keep them here and add one sentence to the PR description declaring them\n  (completes the gh-2607 git file layer for fresh checkouts); or\n- drop them from this branch and let the memory layer commit them itself.\n\nMinor observation, no action required: `DELETIONS.md merge=union` in the\n`.gitattributes` targets a file the paired `.gitignore` keeps uncommitted —\nthe attribute is inert for that path (both files are package-generated; both\nsingular `question/` and plural `questions/` patterns are declared\ndefensively)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:b4018f70",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The gh-2614 diagnostic fix is sound: the no-pin queue binding is now loud at wiring and on failover (`note: queue entry <label> declares no contextWindow …`), the gh-2598 pin-present line and AC6 unpinned registry/detection behavior stay byte-identical, and the new tests drive the exact runner-env JSON through `parseProviderQueueEnv` both without the pin (200000 + note) and with it restored (700000 + pin line). Verified locally: 18/18 bind-pin tests green, queue family green, full `test/cli` suite green, `dart analyze` and `dart format` clean on all touched files. The code path is confirmed correct end-to-end — the root cause (the factory runner env lost `\"contextWindow\"` in the media-modality rewrite) is owner-side config, which no code change can restore.\n\n**Key Issues**:\n- 🪶 NIT — `.fah/memory/.gitattributes` + `.fah/memory/.gitignore` are unrelated machine-generated memory-layer files swept into this commit; declare them in the description or drop them from the branch (see inline comment).\n\n**Next Steps**:\n1. Owner: restore `\"contextWindow\":700000` to the zai entry's `provider_config` in the factory runner's `FA_PROVIDERS_QUEUE` env — this is the ticket's actual close criterion (a green leg compacting at `/700000`).\n2. The next leg's log is now self-diagnosing: either `model context window: 700000 (queue entry pin)` or the loud no-pin note naming the entry.\n3. File the flagged same-class ticket: `_applyRestoredModelBinding` (session resume) has no queue guard and can silently un-wire the queue lane (documented in the PR concerns §2)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:3c944715",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 474a8abadb69331e0717f72cc04d3bfcb5fc95ed — run 47340269202 still queued at 2026-12-04T13:09:58.937Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
