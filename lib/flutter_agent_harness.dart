@@ -208,6 +208,7 @@ export 'src/kaomoji_faces.dart';
 export 'src/lsp/lsp.dart';
 export 'src/mcp/mcp.dart';
 export 'src/memory/harness_llm_provider.dart';
+export 'src/memory/git_mirror.dart';
 export 'src/memory_config.dart';
 export 'src/memory/memory_controller.dart';
 export 'src/memory/memory_tools.dart';

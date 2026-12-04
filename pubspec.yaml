@@ -61,7 +61,7 @@ dependencies:
   # `deleted/` files + set-difference consolidation progress, union merge
   # drivers for entity/deleted files. Our ExecutionEnvKbStorage implements
   # KbTombstoneCapable so the project store gets all of it.
-  flutter_agent_memory: ^0.2.3
+  flutter_agent_memory: ^0.2.4
   http: ^1.6.0
   image: ^4.9.1
   meta: ^1.18.0
