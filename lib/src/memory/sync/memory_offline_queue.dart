@@ -18,8 +18,7 @@ const _queueDirName = 'queue';
 /// Durable at-least-once queue over an [ExecutionEnv].
 final class MemoryOfflineQueue {
   MemoryOfflineQueue({required ExecutionEnv env, required String root})
-    : // ignore: prefer_initializing_formals
-      _env = env,
+    : _env = env, // ignore: prefer_initializing_formals
       _root = '$root/$_queueDirName';
 
   static final _unsafeChars = RegExp(r'[^a-zA-Z0-9._@-]');
