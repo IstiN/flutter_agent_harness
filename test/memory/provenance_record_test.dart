@@ -60,7 +60,7 @@ void main() {
     });
 
     test('record names the current totals', () {
-      expect(_count(content, RegExp(r'(\d+) live notes')), 790);
+      expect(_count(content, RegExp(r'(\d+) live notes')), 791);
       expect(_count(content, RegExp(r'(\d+) tombstones')), 172);
     });
 
@@ -72,7 +72,14 @@ void main() {
       );
       expect(pushed, isNotNull, reason: 'must state the pushed-history count');
       expect(localOnly, isNotNull, reason: 'must state the local-only count');
-      expect(pushed! + localOnly!, 790, reason: 'split must sum to the corpus');
+      expect(pushed, 766, reason: 'pushed-traced restored keepers');
+      expect(localOnly, 24, reason: 'local-only restored keepers');
+      expect(
+        pushed! + localOnly!,
+        790,
+        reason: 'the restored corpus contributes 790 keepers; the 791st is '
+            'a post-revisit re-add',
+      );
     });
 
     test('record documents the gh-2626 revisit accounting', () {
@@ -86,6 +93,19 @@ void main() {
         isTrue,
         reason:
             'the delete-then-re-add of n_0004 must name its replacement id',
+      );
+      expect(
+        content.contains('n_0452_49a4'),
+        isTrue,
+        reason:
+            'the rework-lap re-add restoring the fa1.dev Pages-deploy fact '
+            'must be recorded (review thread: n_0787/n_0789)',
+      );
+      expect(
+        content.contains('flutter_agent_memory#5'),
+        isTrue,
+        reason: 'the disclosed 0.2.5 CLI/gc defects must link their upstream '
+            'issue',
       );
       expect(
         content.contains('unreadable'),
@@ -177,7 +197,12 @@ void main() {
     test('corpus size equals the recorded totals', () {
       final notes = _idsIn('notes');
       final deleted = _idsIn('deleted');
-      expect(notes.length, 790, reason: '790 unique live ids');
+      expect(notes.length, 791, reason: '791 unique live ids');
+      expect(
+        notes.contains('n_0452_49a4'),
+        isTrue,
+        reason: 'the rework re-add must exist in notes/',
+      );
       expect(deleted.length, 172, reason: '172 tombstones');
       expect(notes.intersection(deleted), isEmpty, reason: 'no collisions');
     });

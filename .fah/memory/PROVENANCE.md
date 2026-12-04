@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **790 live notes and
+The project-memory corpus under `.fah/memory/` holds **791 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -9,17 +9,29 @@ deleted the stale ones via the real `memory delete` tombstone flow
 (`flutter_agent_memory` 0.2.5, `KBMemoryStore.deleteRecord` → tombstone file
 + `deleted/` record + DELETIONS.md ledger + revision bump; never `rm`).
 
-gh-2626 tombstoned 166 ids, of which one — n_0004 — was superseded the
-same leg by a re-add with corrected wording: n_0451_138e. Split: **766 ids traced to pushed
+gh-2626 tombstoned 166 ids, of which two were superseded by re-adds with
+corrected wording: n_0004 → n_0451_138e (same leg; its `fa-local/bundle`
+claim misread a gitignored path) and, in the gh-2626 rework lap,
+n_0789 (+ the fa1.dev half of n_0787) → n_0452_49a4 — review correctly
+flagged that the Pages deploy machinery still exists at HEAD
+(`.github/workflows/pages.yml` deploys on every push to main); only the
+extension-zip-via-Pages + Last-Modified-watcher part died with gh-1684
+(`pages.yml:109-114`: "the Chrome extension no longer ships on the site").
+The original corpus therefore contributes 790 kept notes; the 791st is a
+post-revisit re-add. Split: **766 ids traced to pushed
 refs** and **24 ids from local-only** operator history. This record is
 documentation pinned by `test/memory/provenance_record_test.dart` — update
 both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 790 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
-- gh-2626 pass: 165 permanent deletions + 1 delete-then-re-add; 3 notes
-  kept with open questions for the owner (see the revisit report).
+- 791 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- gh-2626 pass: 165 permanent deletions + 2 delete-then-re-add
+  (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
+  owner (see the revisit report).
+- gh-2626 rework lap: two disclosed flutter_agent_memory 0.2.5 defects
+  (`memory delete` CLI option mismatch; `gc` double-fingerprint blind
+  spot) filed upstream — IstiN/flutter_agent_memory#5.
 - Secrets byte-scan over every deletion candidate's text before execution:
   no credential-shaped values (only token-type prose like `github_pat_`
   prefixes and the public VS Code client id).
