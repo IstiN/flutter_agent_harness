@@ -24,6 +24,7 @@ import '../js_ext/extension_store.dart';
 import '../js_ext/jsr_runtime.dart';
 import '../logging/log_settings.dart';
 import '../lsp/lsp_tool.dart';
+import '../memory/git_mirror.dart';
 import '../memory_config.dart';
 import '../messaging/messaging_config.dart';
 import '../messaging/messaging_repository.dart';
@@ -152,6 +153,7 @@ final class AgentCliConfig {
     this.providerQueueEnv,
     this.ttsr,
     this.memoryConfig,
+    this.memoryGitMirror,
     this.redactionPipeline,
     this.jobLogDir,
     this.spills,
@@ -732,6 +734,17 @@ final class AgentCliConfig {
   /// storage path overrides (git-backed project memory). Null = the
   /// historical `.fah/memory` layout.
   final MemoryConfig? memoryConfig;
+
+  /// The git file layer of the project memory store (gh-2607 revision
+  /// v1.1, AC8/AC10-12): the io host binds the package's Directory-based
+  /// `MemoryFileMirror` over the resolved store dir. The controller boot
+  /// imports the checkout before the first memory use (a fresh runner leg
+  /// sees prior legs' notes with no hosted backend) and runs a mirror
+  /// pass after every project-scope mutation + sync round, so the
+  /// committed `.fah/memory/` tree always mirrors the store's winners.
+  /// Null = no git layer (plain local cache + hosted sync only) — the
+  /// default for embedders that never opted in.
+  final MemoryGitMirror? memoryGitMirror;
 
   /// The resolved `spills:` section (issue #678) — project yaml wins over
   /// the user one, wholesale. Null or inactive (`enabled: false` /

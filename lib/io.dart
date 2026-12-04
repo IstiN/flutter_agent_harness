@@ -34,6 +34,7 @@ export 'src/env/fd_limit_stub.dart'
 export 'src/env/bash_guard_io.dart';
 export 'src/env/shell_identity_io.dart';
 export 'src/env/io_execution_env.dart';
+export 'src/memory/git_mirror_io.dart';
 export 'src/hub/local_hub.dart';
 export 'src/messaging/hub_transport.dart';
 export 'src/messaging/io_hub_transport.dart';

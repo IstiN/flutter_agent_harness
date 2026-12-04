@@ -25,9 +25,13 @@ void main() {
       'running session', () async {
     final project = await Directory.systemTemp.createTemp('fah_ac4_proj');
     final home = await Directory.systemTemp.createTemp('fah_ac4_home');
-    addTearDown(() {
-      project.delete(recursive: true);
-      home.delete(recursive: true);
+    addTearDown(() async {
+      // Awaited: a dropped delete future races whatever the session still
+      // writes and surfaces as an unhandled isolate error AFTER the test
+      // completed (CI run 47309756990 shard 0 — "Directory not empty,
+      // errno = 39" on the fah_ac4_proj temp dir).
+      await project.delete(recursive: true);
+      await home.delete(recursive: true);
     });
     // Skip the boot-time maintenance sweep (its stamp check is the FIRST
     // thing a memory operation does).
@@ -142,8 +146,21 @@ void main() {
       () => newStore.existsSync(),
       reason: 'the live re-read swapped the store to the new path',
     );
+    // The add must COMPLETE before /exit: the store skeleton alone (dirs
+    // + .gitignore, created by the live re-read above) already makes mem2
+    // non-empty, so a bare non-empty check can pass while the memory_add
+    // tool is still mid-flight — /exit then abandons the tool and its
+    // note/journal writes land after the run, racing the teardown rmtree
+    // (CI run 47309756990 shard 0: "Directory not empty, errno = 39").
+    // ADD-DONE is the responder's end-of-turn marker after the tool
+    // RESULT, and controller.add awaits every store write before that
+    // result returns; the note file is the entry itself.
     await waitForIt(
-      () => newStore.listSync(recursive: true).isNotEmpty,
+      () => io.out.toString().contains('ADD-DONE'),
+      reason: 'the memory_add tool turn to finish',
+    );
+    await waitForIt(
+      () => Directory('${newStore.path}/note').listSync().isNotEmpty,
       reason: 'the memory entry to land in the new store',
     );
 
