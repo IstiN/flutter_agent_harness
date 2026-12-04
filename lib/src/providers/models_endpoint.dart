@@ -18,13 +18,12 @@ import 'dart:convert';
 
 /// The parsed `/models` payload: ids, per-id context windows, per-id output
 /// caps, per-id reported input modalities.
-typedef ModelsEndpointInfo =
-    (
-      List<String>,
-      Map<String, int>,
-      Map<String, int>,
-      Map<String, List<String>>,
-    );
+typedef ModelsEndpointInfo = (
+  List<String>,
+  Map<String, int>,
+  Map<String, int>,
+  Map<String, List<String>>,
+);
 
 /// Fetches and parses the `/models` payload of [baseUrl] (hosts inject fakes
 /// in tests; production defaults do the HTTP GET + [parseModelsResponse]).

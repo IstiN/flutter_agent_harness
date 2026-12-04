@@ -48,8 +48,8 @@ final _optedIn = Platform.environment['FA_OLLAMA_LIVE'] == '1';
 final _skip = !_optedIn
     ? 'live Ollama Cloud is opt-in; set FA_OLLAMA_LIVE=1 to run'
     : (_apiKey?.isEmpty ?? true)
-        ? 'OLLAMA_API_KEY not set'
-        : false;
+    ? 'OLLAMA_API_KEY not set'
+    : false;
 
 /// Cloud model known to work on a free Ollama key (see file header for why
 /// not ministral-3 / mistral-large-3); overridable via `OLLAMA_MODEL`.

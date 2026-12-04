@@ -31,8 +31,9 @@ void main() {
   // policy the regression to catch is exactly "one leg re-pinned to a
   // stale SHA or a random ref while the rest track main".
   final kicker = File('.github/workflows/sm-kicker.yml').readAsStringSync();
-  final mergeTrigger = File('.github/workflows/merge-trigger.yml')
-      .readAsStringSync();
+  final mergeTrigger = File(
+    '.github/workflows/merge-trigger.yml',
+  ).readAsStringSync();
 
   /// Every machine-loop stub -> the factory workflow it calls. New stubs
   /// MUST be added here: the lockstep, factory_ref-echo and per-callee
@@ -248,7 +249,8 @@ void main() {
     expect(
       issueLine,
       contains("github.event.inputs.pr != '' && ''"),
-      reason: 'issue: must resolve empty on PR-anchored dispatches '
+      reason:
+          'issue: must resolve empty on PR-anchored dispatches '
           '(exactly-one-anchor contract); line: $issueLine',
     );
     expect(prLine, contains("github.event.inputs.pr || ''"));

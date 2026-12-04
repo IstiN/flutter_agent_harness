@@ -11,12 +11,9 @@ import 'package:meta/meta.dart';
 
 import 'package:characters/characters.dart';
 import 'tui_hit_regions.dart';
-import 'tui_text_width.dart'
-    show tuiTextWidth;
-
+import 'tui_text_width.dart' show tuiTextWidth;
 
 import 'fa_tui.dart';
-
 
 /// Internal: shared across the fa_tui facade files.
 extension TuiMouseRegions on FaTuiModel {
@@ -55,11 +52,7 @@ extension TuiMouseRegions on FaTuiModel {
   @internal
   UiUpdate handleMouseRelease(MouseReleaseMsg msg) {
     if (!mouseCapture) return (this, null);
-    final gesture = mouseRouter.releaseAt(
-      msg.mouse.x,
-      msg.mouse.y,
-      hitRegions,
-    );
+    final gesture = mouseRouter.releaseAt(msg.mouse.x, msg.mouse.y, hitRegions);
     if (gesture is! MouseClickGesture) return (this, null);
     return _activateRegion(gesture.region, msg.mouse.x, msg.mouse.y);
   }

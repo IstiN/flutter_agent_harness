@@ -13,8 +13,7 @@ import 'tui_hit_regions.dart';
 import 'tui_theme.dart';
 import 'model_picker_table.dart' show modelPickerFooterHint;
 import 'tui_repl.dart' show MenuItem, stripAnsi;
-import 'tui_text_width.dart'
-    show tuiFitWidth, tuiPadRight, tuiTextWidth;
+import 'tui_text_width.dart' show tuiFitWidth, tuiPadRight, tuiTextWidth;
 import '../messaging/scheduled_messages.dart' show ScheduledMessageQueue;
 import 'tui_key_hints.dart';
 

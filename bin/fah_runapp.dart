@@ -1977,6 +1977,21 @@ Future<void> runApp(List<String> args) async {
         ttsr: resolveTtsr(saved, cwd),
         // Project-level .fah/config.yaml memory: wins over the user one.
         memoryConfig: loadProjectMemoryConfig(cwd) ?? saved.memory,
+        // gh-2607 revision v1.1: the git file layer — the committed
+        // `.fah/memory/` tree (content-addressed notes + tombstones) is
+        // imported at boot and re-projected on every project mutation,
+        // so a fresh checkout carries prior legs' memory with no backend
+        // (AC8). Bound with the boot cwd + the same resolved `memory:`
+        // section the controller uses; a failing layer degrades visibly
+        // (the controller's onDegrade), it never breaks memory ops.
+        memoryGitMirror: MemoryGitMirrorIo(
+          env: cliEnv,
+          storeDir:
+              (loadProjectMemoryConfig(cwd) ??
+                      saved.memory ??
+                      const MemoryConfig())
+                  .resolveProjectPath(cwd),
+        ),
         // The saved cube default (the `cube:` section): the settings-hub
         // Cube sandbox flow rewrites it — persisted via persistConfig.
         cubeSettings: saved.cube,

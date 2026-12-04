@@ -21,8 +21,7 @@ Uint8List _makeFakeMp4({int size = 64}) {
     0x69, 0x73, 0x6F, 0x6D, // 'isom'
     0x00, 0x00, 0x02, 0x00,
   ];
-  final bytes = Uint8List(size)
-    ..setRange(0, box.length, box);
+  final bytes = Uint8List(size)..setRange(0, box.length, box);
   for (var i = box.length; i < size; i++) {
     bytes[i] = i & 0x7F;
   }
@@ -66,10 +65,7 @@ final class _Calls {
           'choices': [
             {
               'index': 0,
-              'delta': {
-                'role': 'assistant',
-                'content': content,
-              },
+              'delta': {'role': 'assistant', 'content': content},
               'finish_reason': null,
             },
           ],
@@ -84,8 +80,10 @@ final class _Calls {
           ],
         });
         return http.StreamedResponse(
-          Stream.fromIterable(['data: $payload\n\n', 'data: $done\n\n'])
-              .transform(utf8.encoder),
+          Stream.fromIterable([
+            'data: $payload\n\n',
+            'data: $done\n\n',
+          ]).transform(utf8.encoder),
           200,
           headers: {'content-type': 'text/event-stream'},
         );
@@ -102,113 +100,138 @@ void main() {
   setUp(() => env = MemoryExecutionEnv());
 
   group('video-capable chat model', () {
-    test('read of an mp4 attaches VideoContent (bytes ride to the model)',
-        () async {
-      await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
-      final tool = readFileTool(
-        env,
-        model: () => videoChatModel,
-      );
-      final result = await tool.execute({'path': '/work/clip.mp4'}, null, null);
-      final blocks = result.content;
-      final videos = blocks.whereType<VideoContent>().toList();
-      expect(videos, hasLength(1));
-      expect(videos.single.mimeType, 'video/mp4');
-      expect(base64Decode(videos.single.data), _makeFakeMp4());
-      final text = _textOf(result);
-      expect(text, contains('[Video: /work/clip.mp4'));
-    });
-
-    test('a line selector on a video file is refused like on an image',
-        () async {
-      await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
-      final tool = readFileTool(env, model: () => videoChatModel);
-      await expectLater(
-        tool.execute({'path': '/work/clip.mp4:10-20'}, null, null),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('selectors'), contains('video')),
-          ),
-        ),
-      );
-    });
-
-    test('an oversized video is NOT attached — note names the size + hint',
-        () async {
-      await env.writeBinaryFile('/work/big.mp4', _makeFakeMp4(size: 4096));
-      final previous = imageRegistryConfig;
-      imageRegistryConfig = const ImageRegistryConfig(maxBytesPerRequest: 400);
-      try {
+    test(
+      'read of an mp4 attaches VideoContent (bytes ride to the model)',
+      () async {
+        await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
         final tool = readFileTool(env, model: () => videoChatModel);
-        final result = await tool.execute({'path': '/work/big.mp4'}, null, null);
+        final result = await tool.execute(
+          {'path': '/work/clip.mp4'},
+          null,
+          null,
+        );
         final blocks = result.content;
-        expect(blocks.whereType<VideoContent>(), isEmpty);
+        final videos = blocks.whereType<VideoContent>().toList();
+        expect(videos, hasLength(1));
+        expect(videos.single.mimeType, 'video/mp4');
+        expect(base64Decode(videos.single.data), _makeFakeMp4());
         final text = _textOf(result);
-        expect(text, contains('exceeds'));
-        expect(text.toLowerCase(), contains('trim'));
-      } finally {
-        imageRegistryConfig = previous;
-      }
-    });
+        expect(text, contains('[Video: /work/clip.mp4'));
+      },
+    );
+
+    test(
+      'a line selector on a video file is refused like on an image',
+      () async {
+        await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
+        final tool = readFileTool(env, model: () => videoChatModel);
+        await expectLater(
+          tool.execute({'path': '/work/clip.mp4:10-20'}, null, null),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('selectors'), contains('video')),
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'an oversized video is NOT attached — note names the size + hint',
+      () async {
+        await env.writeBinaryFile('/work/big.mp4', _makeFakeMp4(size: 4096));
+        final previous = imageRegistryConfig;
+        imageRegistryConfig = const ImageRegistryConfig(
+          maxBytesPerRequest: 400,
+        );
+        try {
+          final tool = readFileTool(env, model: () => videoChatModel);
+          final result = await tool.execute(
+            {'path': '/work/big.mp4'},
+            null,
+            null,
+          );
+          final blocks = result.content;
+          expect(blocks.whereType<VideoContent>(), isEmpty);
+          final text = _textOf(result);
+          expect(text, contains('exceeds'));
+          expect(text.toLowerCase(), contains('trim'));
+        } finally {
+          imageRegistryConfig = previous;
+        }
+      },
+    );
   });
 
   group('non-video chat model + vision slot (the auto-route)', () {
-    test('describes the video with attribution and ONE video_url call',
-        () async {
-      await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
-      final calls = _Calls();
-      final config = InspectImageConfig(
-        modelId: 'vmodel-x',
-        apiKey: 'k',
-        httpClient: calls.client('A cat walks.'),
-      );
-      final tool = readFileTool(
-        env,
-        model: () => plainChatModel,
-        vision: () async => config,
-      );
-      final result = await tool.execute({'path': '/work/clip.mp4'}, null, null);
-      final text = _textOf(result);
-      expect(text, contains('[via video model vmodel-x]'));
-      expect(text, contains('A cat walks.'));
-      expect(calls.bodies, hasLength(1));
-      final parts = ((calls.bodies.single['messages'] as List).last
-          as Map)['content'] as List;
-      expect(
-        parts.any(
-          (part) =>
-              part is Map<String, dynamic> && part['type'] == 'video_url',
-        ),
-        isTrue,
-        reason: 'the vision call must carry the video bytes',
-      );
-    });
+    test(
+      'describes the video with attribution and ONE video_url call',
+      () async {
+        await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
+        final calls = _Calls();
+        final config = InspectImageConfig(
+          modelId: 'vmodel-x',
+          apiKey: 'k',
+          httpClient: calls.client('A cat walks.'),
+        );
+        final tool = readFileTool(
+          env,
+          model: () => plainChatModel,
+          vision: () async => config,
+        );
+        final result = await tool.execute(
+          {'path': '/work/clip.mp4'},
+          null,
+          null,
+        );
+        final text = _textOf(result);
+        expect(text, contains('[via video model vmodel-x]'));
+        expect(text, contains('A cat walks.'));
+        expect(calls.bodies, hasLength(1));
+        final parts =
+            ((calls.bodies.single['messages'] as List).last as Map)['content']
+                as List;
+        expect(
+          parts.any(
+            (part) =>
+                part is Map<String, dynamic> && part['type'] == 'video_url',
+          ),
+          isTrue,
+          reason: 'the vision call must carry the video bytes',
+        );
+      },
+    );
 
-    test('autoInspect off → the honest note names the configured model',
-        () async {
-      await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
-      final config = InspectImageConfig(
-        modelId: 'vmodel-x',
-        apiKey: 'k',
-        httpClient: _Calls().client('x'),
-      );
-      final tool = readFileTool(
-        env,
-        model: () => plainChatModel,
-        vision: () async => config,
-        autoInspect: () => false,
-        mediaFileReadNotes: true,
-      );
-      final result = await tool.execute({'path': '/work/clip.mp4'}, null, null);
-      final text = _textOf(result);
-      expect(text, contains('vmodel-x'));
-      expect(blocks(result), isEmpty, reason: 'no bytes ride');
-    });
+    test(
+      'autoInspect off → the honest note names the configured model',
+      () async {
+        await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
+        final config = InspectImageConfig(
+          modelId: 'vmodel-x',
+          apiKey: 'k',
+          httpClient: _Calls().client('x'),
+        );
+        final tool = readFileTool(
+          env,
+          model: () => plainChatModel,
+          vision: () async => config,
+          autoInspect: () => false,
+          mediaFileReadNotes: true,
+        );
+        final result = await tool.execute(
+          {'path': '/work/clip.mp4'},
+          null,
+          null,
+        );
+        final text = _textOf(result);
+        expect(text, contains('vmodel-x'));
+        expect(blocks(result), isEmpty, reason: 'no bytes ride');
+      },
+    );
 
-    test('a slot failure degrades to an honest note (never throws)',
-        () async {
+    test('a slot failure degrades to an honest note (never throws)', () async {
       await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
       final client = http_testing.MockClient.streaming((request, _) async {
         return http.StreamedResponse(
@@ -236,8 +259,7 @@ void main() {
       expect(text, contains('failed'));
     });
 
-    test('a mid-flight cancel stays a cancel (CancelledException)',
-        () async {
+    test('a mid-flight cancel stays a cancel (CancelledException)', () async {
       await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
       final source = CancelTokenSource();
       final client = http_testing.MockClient.streaming((request, _) async {
@@ -300,8 +322,11 @@ void main() {
       await env.writeBinaryFile('/work/clip.mp4', _makeFakeMp4());
       final tool = readFileTool(env, model: () => plainChatModel);
       final result = await tool.execute({'path': '/work/clip.mp4'}, null, null);
-      expect(blocks(result), isEmpty,
-          reason: 'without notes and without capability nothing new rides');
+      expect(
+        blocks(result),
+        isEmpty,
+        reason: 'without notes and without capability nothing new rides',
+      );
     });
   });
   group('video mime ↔ extension agreement (gh-2007 thread 2)', () {

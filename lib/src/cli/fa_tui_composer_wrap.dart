@@ -6,12 +6,8 @@
 /// pattern as fa_tui_rows.dart / fa_tui_mouse.dart).
 library;
 
-
 import 'package:characters/characters.dart';
 import 'tui_text_width.dart';
-
-
-
 
 /// One soft-wrapped composer row with the buffer offset (UTF-16 code units
 /// into the SOURCE line) where it starts — the cursor maps back through

@@ -15,8 +15,11 @@ export 'package:flutter_agent_harness/src/memory/sync/memory_sync_event.dart'
 /// log, injectable reachability and push failures (E1/E5), shareable by
 /// several runners to exercise cross-runner propagation (AC1-AC3).
 final class FakeMemoryReplica implements MemoryReplica {
-  FakeMemoryReplica({this.reachable = true, Object? pushError, int pageSize = 200})
-    : pullPageSize = pageSize;
+  FakeMemoryReplica({
+    this.reachable = true,
+    Object? pushError,
+    int pageSize = 200,
+  }) : pullPageSize = pageSize;
 
   /// Whether the backend answers at all (E1).
   bool reachable;
@@ -73,7 +76,11 @@ final class RecordingAplier {
 
 /// A wired controller + durable queue + aplier triple over [replica];
 /// each runner gets its own env root so queues never collide.
-({MemorySyncController controller, MemoryOfflineQueue queue, RecordingAplier aplier})
+({
+  MemorySyncController controller,
+  MemoryOfflineQueue queue,
+  RecordingAplier aplier,
+})
 wired(
   FakeMemoryReplica replica, {
   required String runnerId,

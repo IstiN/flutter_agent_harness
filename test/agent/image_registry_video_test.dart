@@ -10,8 +10,7 @@ ToolResultMessage _videoResult(String id, {required bool withVideo}) =>
       isError: false,
       content: [
         const TextContent(text: '[Video: clip.mp4]'),
-        if (withVideo)
-          const VideoContent(data: 'aGk=', mimeType: 'video/mp4'),
+        if (withVideo) const VideoContent(data: 'aGk=', mimeType: 'video/mp4'),
       ],
       timestamp: _ts(),
     );
@@ -42,7 +41,10 @@ void main() {
     final rewritten = rewriteHistoryImages(messages);
     expect(identical(rewritten, messages), isTrue);
     expect(
-      rewritten.whereType<ToolResultMessage>().single.content
+      rewritten
+          .whereType<ToolResultMessage>()
+          .single
+          .content
           .whereType<VideoContent>(),
       hasLength(1),
     );
@@ -66,9 +68,9 @@ void main() {
     final toolResult = rewritten.whereType<ToolResultMessage>().single;
     expect(toolResult.content.whereType<VideoContent>(), isEmpty);
     expect(
-      toolResult.content
-          .whereType<TextContent>()
-          .any((block) => block.text.contains('tool video omitted')),
+      toolResult.content.whereType<TextContent>().any(
+        (block) => block.text.contains('tool video omitted'),
+      ),
       isTrue,
     );
     expect(payloadCarriesImageBytes(rewritten), isFalse);
@@ -86,12 +88,10 @@ void main() {
     expect(payloadCarriesImageBytes(rewritten), isFalse);
     expect(
       rewritten.whereType<UserMessage>().any(
-            (message) =>
-                message.content is List &&
-                (message.content as List)
-                    .whereType<ImageContent>()
-                    .isNotEmpty,
-          ),
+        (message) =>
+            message.content is List &&
+            (message.content as List).whereType<ImageContent>().isNotEmpty,
+      ),
       isFalse,
     );
   });

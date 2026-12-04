@@ -6,10 +6,8 @@ library;
 
 import 'dart:async';
 
-
 import 'agent_hub_tui.dart';
-import 'tui_status_line.dart'
-    show StatusLineSnapshot, TuiStatusLine;
+import 'tui_status_line.dart' show StatusLineSnapshot, TuiStatusLine;
 import 'tui_repl.dart' show MenuItem;
 import 'paste_image.dart';
 import 'sigint_action.dart';

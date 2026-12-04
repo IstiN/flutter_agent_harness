@@ -28,8 +28,7 @@ import 'package:http/http.dart' as http;
 import '../plugins/plugin.dart' show SlashCommand;
 import '../js_ext/extension_store.dart';
 import 'agent_cli.dart';
-import 'custom_providers.dart'
-    show CustomProviderEntry, CustomProviderRegistry;
+import 'custom_providers.dart' show CustomProviderEntry, CustomProviderRegistry;
 import 'slash_menu.dart';
 import 'tui_repl.dart' show MenuItem;
 
@@ -55,7 +54,7 @@ final class AgentCliExtState {
 
 /// Bootstraps, sinks, and the `/ext` surface on [AgentCli].
 extension AgentCliExt on AgentCli {
-    /// Internal: shared across the agent_cli facade files.
+  /// Internal: shared across the agent_cli facade files.
   @internal
   Map<String, dynamic> pluginConfig(String name) {
     final raw = config.pluginConfig[name];
@@ -145,7 +144,7 @@ extension AgentCliExt on AgentCli {
 
   /// Applies the host's enable/disable tool delta to the registry and the
   /// agent's tool list (the setToolSyncCallbacks seam).
-    /// Internal: shared across the agent_cli facade files.
+  /// Internal: shared across the agent_cli facade files.
   @internal
   void syncExtTools(List<AgentTool> add, List<String> remove) {
     for (final name in remove) {
@@ -249,7 +248,7 @@ extension AgentCliExt on AgentCli {
 
   /// Bounded [JsExtensionHost.sessionEnd] — teardown must never hang on a
   /// stuck extension hook.
-    /// Internal: shared across the agent_cli facade files.
+  /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> extSessionEndBounded() async {
     final host = ext.host;
@@ -264,7 +263,7 @@ extension AgentCliExt on AgentCli {
   // --- /ext ----------------------------------------------------------------
 
   /// `/ext [list|enable|disable|audit|remove|update|reload]`.
-    /// Internal: shared across the agent_cli facade files.
+  /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> extSlash(String rest) async {
     final parts = _extSlashParts(rest);
@@ -517,7 +516,7 @@ extension AgentCliExt on AgentCli {
   /// `'<title> (ext:<name>)'`, key the namespaced map key. Namespacing IS
   /// the E10 guarantee — a flow key can never equal a catalog or
   /// saved-provider bare id, so nothing can shadow core entries.
-    /// Internal: shared across the agent_cli facade files.
+  /// Internal: shared across the agent_cli facade files.
   @internal
   Iterable<MenuItem> extProviderItems() => [
     for (final MapEntry(key: key, value: flow) in _extProviderFlows.entries)
@@ -531,7 +530,7 @@ extension AgentCliExt on AgentCli {
   /// The `extension providers:` section of the line-mode `/provider`
   /// status. Nothing prints without flows; each row carries the
   /// `/provider <key>` invocation since line mode has no picker.
-    /// Internal: shared across the agent_cli facade files.
+  /// Internal: shared across the agent_cli facade files.
   @internal
   void printExtProviders() {
     final flows = _extProviderFlows;
@@ -551,7 +550,7 @@ extension AgentCliExt on AgentCli {
   /// picker selection) without awaiting it: the REPL loop must keep
   /// reading lines so the wizard's prompts can be answered — the same
   /// gate pattern as the custom-provider wizard.
-    /// Internal: shared across the agent_cli facade files.
+  /// Internal: shared across the agent_cli facade files.
   @internal
   void startExtProviderFlow(String key) {
     final flow = _extProviderFlows[key];

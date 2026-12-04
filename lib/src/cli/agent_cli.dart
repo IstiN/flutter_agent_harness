@@ -518,6 +518,13 @@ class AgentCli {
         environment: environment,
         fallbackRunnerId: MemorySyncEndpoint.defaultRunnerId('fa-${env.cwd}'),
       )['x-fa-runner'],
+      // gh-2607 revision v1.1: the git file layer rides the boot seam too
+      // (AC8) — a fresh checkout imports the committed `.fah/memory/`
+      // tree before the first memory use, and every project mutation +
+      // sync round projects the store back. The io host binds the
+      // Directory-based mirror; independent of `memory.sync` (the notes
+      // land as files even when the hosted backend is absent).
+      gitMirror: config.memoryGitMirror,
       // gh-1510: the memory package logs via print(); in TUI mode that
       // writes raw bytes into the CellRenderer's frame stream and desyncs
       // the screen (visibly eaten characters). Route those lines to the

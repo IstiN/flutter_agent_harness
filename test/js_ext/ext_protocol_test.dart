@@ -120,7 +120,9 @@ void main() {
             'methods': {'list': 7, 'quota': 8},
           },
           {'id': ''}, // bridge rejects: id must be a non-empty plain string
-          {'methods': ['list']}, // bridge rejects: missing required method
+          {
+            'methods': ['list'],
+          }, // bridge rejects: missing required method
           'junk', // non-map entry — passed through, bridge rejects
         ],
       });
@@ -131,7 +133,9 @@ void main() {
         'methods': {'list': 7, 'quota': 8},
       });
       expect(commit.drives[1].descriptor, {'id': ''});
-      expect(commit.drives[2].descriptor, {'methods': ['list']});
+      expect(commit.drives[2].descriptor, {
+        'methods': ['list'],
+      });
       expect(commit.drives[3].descriptor, 'junk');
     });
 

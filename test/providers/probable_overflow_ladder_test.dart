@@ -394,8 +394,7 @@ void main() {
 
     test('gh-2476 review: error chunks differing ONLY in the completion '
         '`id` still prove determinism — the 2nd identical failure '
-        're-dials (the fresh-id payload must not blind the gate)',
-        () async {
+        're-dials (the fresh-id payload must not blind the gate)', () async {
       var recoveries = 0;
       transientConnectionRecovery = () => recoveries++;
       final failing = finishReasonErrorFreshId();
@@ -414,9 +413,14 @@ void main() {
 
       final message = await wrapped(poisonedModel, smallContext()).result;
 
-      expect(recoveries, 1, reason: 'the HEADS are identical — the per-'
-          'attempt completion `id` in the detail must not read as '
-          'non-determinism and starve the stale-pool cure');
+      expect(
+        recoveries,
+        1,
+        reason:
+            'the HEADS are identical — the per-'
+            'attempt completion `id` in the detail must not read as '
+            'non-determinism and starve the stale-pool cure',
+      );
       expect(calls, 3, reason: '2 dead-pool failures + the re-dialed dial');
       expect(message.stopReason, isNot(StopReason.error));
     });
@@ -439,7 +443,8 @@ void main() {
       expect(
         isProbableOverflowError(message.errorMessage),
         isTrue,
-        reason: 'identical HEADS keep the chain deterministic — the '
+        reason:
+            'identical HEADS keep the chain deterministic — the '
             'poisonous history gets the probable-overflow terminal, not '
             'the generic "try again later" story',
       );

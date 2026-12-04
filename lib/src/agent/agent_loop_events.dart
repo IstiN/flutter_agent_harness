@@ -1,4 +1,3 @@
-
 import '../context.dart';
 import '../types.dart';
 import '../trajectory/trajectory_blobs.dart';
@@ -318,7 +317,6 @@ final class ToolCallStuckEvent extends AgentEvent {
   final DateTime timestamp;
 }
 
-
 /// Emitted when the outbound request context needed tool-pairing surgery
 /// (issue #85): orphaned tool results dropped, missing results synthesized,
 /// or duplicate ids renamed. Repairs are never silent — [report] carries
@@ -334,6 +332,7 @@ final class ToolPairingRepairEvent extends AgentEvent {
   /// retry path; null for the pre-request repair.
   final String? providerError;
 }
+
 /// Emitted when the gh-1680 message-cap self-heal ran: the provider refused
 /// the request because the message ARRAY exceeded its per-request cap
 /// (`array length N exceeds limit M`). The cap was learned per model, the
@@ -363,6 +362,7 @@ final class MessageCapRepairEvent extends AgentEvent {
   /// The raw provider error that triggered the heal.
   final String? providerError;
 }
+
 /// A budget-ladder action (issue #1786): an offer surfaced, a call moved to
 /// the background, or a call aborted with partial output — every rung lands
 /// here, session-visible, so no escalation is ever silent (AC6).
@@ -407,6 +407,7 @@ final class ToolCallBudgetEvent extends AgentEvent {
   /// When the rung fired.
   final DateTime timestamp;
 }
+
 /// Emitted when the gh-1934 recovery ladder ran: the request was refused
 /// for SIZE and a pass rebuilt the payload through the registry (pass
 /// events carry the real dropped/stripped counts the rebuilt request

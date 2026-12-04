@@ -93,6 +93,7 @@ String _executableSource() {
       if (next != 'fah_hub_plugin.dart') visit(next);
     }
   }
+
   visit('fah.dart');
   return buffer.toString();
 }

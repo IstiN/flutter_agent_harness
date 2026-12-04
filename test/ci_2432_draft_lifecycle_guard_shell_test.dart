@@ -73,9 +73,7 @@ bool windowsCapable(String runsOn, YamlMap job) {
 /// missed violation reintroduces the gh-2432 guard gap.
 List<(String, String, String)> windowsBashScriptSteps(String workflowPath) {
   final hits = <(String, String, String)>[];
-  final docShell = defaultsRunShell(
-    loadYaml(read(workflowPath))['defaults'],
-  );
+  final docShell = defaultsRunShell(loadYaml(read(workflowPath))['defaults']);
   final jobs = jobsOf(workflowPath);
   for (final jobEntry in jobs.entries) {
     final job = jobEntry.value;
@@ -91,7 +89,11 @@ List<(String, String, String)> windowsBashScriptSteps(String workflowPath) {
       if (run == null) continue;
       if (!run.contains('bash scripts/')) continue;
       final shell = step['shell']?.toString() ?? effDefault;
-      hits.add((jobEntry.key.toString(), step['name']?.toString() ?? '<unnamed>', shell));
+      hits.add((
+        jobEntry.key.toString(),
+        step['name']?.toString() ?? '<unnamed>',
+        shell,
+      ));
     }
   }
   return hits;
@@ -118,7 +120,11 @@ void main() {
         // windows-exposed step in the repo.
         final jobs = jobsOf('.github/workflows/ci.yml');
         final binaries = jobs['binaries'] as YamlMap?;
-        expect(binaries, isNotNull, reason: 'ci.yml must keep the binaries job');
+        expect(
+          binaries,
+          isNotNull,
+          reason: 'ci.yml must keep the binaries job',
+        );
         final steps = binaries!['steps'] as YamlList;
         final guard = steps.whereType<YamlMap>().where(
           (s) =>
@@ -149,7 +155,8 @@ void main() {
       // matching nothing) could silently zero the inventory above.
       final dir = Directory.systemTemp.createTempSync('gh-2432-probe-');
       addTearDown(() => dir.deleteSync(recursive: true));
-      final probe = File('${dir.path}/probe.yml')..writeAsStringSync('''
+      final probe = File('${dir.path}/probe.yml')
+        ..writeAsStringSync('''
 jobs:
   binaries:
     runs-on: \${{ matrix.runner }}
@@ -179,7 +186,8 @@ jobs:
     test('negative probe — job-level defaults.run.shell counts as bash', () {
       final dir = Directory.systemTemp.createTempSync('gh-2432-probe-');
       addTearDown(() => dir.deleteSync(recursive: true));
-      final probe = File('${dir.path}/probe.yml')..writeAsStringSync('''
+      final probe = File('${dir.path}/probe.yml')
+        ..writeAsStringSync('''
 defaults:
   run:
     shell: bash
@@ -205,25 +213,28 @@ jobs:
     for (final path in workflowPaths) {
       final steps = windowsBashScriptSteps(path);
       if (steps.isEmpty) continue;
-      test('${path.split('/').last}: every bash scripts/ step is shell-bash', () {
-        for (final (job, step, shell) in steps) {
-          expect(
-            shell,
-            'bash',
-            reason:
-                '$path job "$job" step "$step" invokes `bash scripts/…` with '
-                'effective shell "$shell" — on a windows-latest runner the '
-                'default shell is pwsh, where `\$GITHUB_REF_NAME`-style '
-                'expansions inside the command line interpolate an UNDEFINED '
-                'PowerShell variable (empty), so the bash script is invoked '
-                'without its arguments. That is exactly how the gh-2432 '
-                'release-draft lifecycle guard died on the v1.0.778 windows '
-                'leg (run 45643151796: `line 36: 1: usage: '
-                'release_draft_guard.sh <tag>`). Pin `shell: bash` on the '
-                'step (or `defaults.run.shell: bash` on the job/workflow).',
-          );
-        }
-      });
+      test(
+        '${path.split('/').last}: every bash scripts/ step is shell-bash',
+        () {
+          for (final (job, step, shell) in steps) {
+            expect(
+              shell,
+              'bash',
+              reason:
+                  '$path job "$job" step "$step" invokes `bash scripts/…` with '
+                  'effective shell "$shell" — on a windows-latest runner the '
+                  'default shell is pwsh, where `\$GITHUB_REF_NAME`-style '
+                  'expansions inside the command line interpolate an UNDEFINED '
+                  'PowerShell variable (empty), so the bash script is invoked '
+                  'without its arguments. That is exactly how the gh-2432 '
+                  'release-draft lifecycle guard died on the v1.0.778 windows '
+                  'leg (run 45643151796: `line 36: 1: usage: '
+                  'release_draft_guard.sh <tag>`). Pin `shell: bash` on the '
+                  'step (or `defaults.run.shell: bash` on the job/workflow).',
+            );
+          }
+        },
+      );
     }
   });
 

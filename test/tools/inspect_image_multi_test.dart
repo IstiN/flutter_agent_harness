@@ -17,7 +17,10 @@ Uint8List _makePng({int width = 2, int height = 2, int r = 255}) {
   final img = Image(width: width, height: height);
   for (var y = 0; y < height; y++) {
     for (var x = 0; x < width; x++) {
-      img.getPixel(x, y)..r = r..g = (x * 7) % 256..b = (y * 11) % 256;
+      img.getPixel(x, y)
+        ..r = r
+        ..g = (x * 7) % 256
+        ..b = (y * 11) % 256;
     }
   }
   return Uint8List.fromList(encodePng(img));
@@ -35,7 +38,10 @@ Uint8List _makeNoisyPng({int width = 600, int height = 600}) {
 
   for (var y = 0; y < height; y++) {
     for (var x = 0; x < width; x++) {
-      img.getPixel(x, y)..r = next()..g = next()..b = next();
+      img.getPixel(x, y)
+        ..r = next()
+        ..g = next()
+        ..b = next();
     }
   }
   return Uint8List.fromList(encodePng(img));
@@ -71,7 +77,10 @@ final class _CapturedCalls {
           {'index': 0, 'delta': {}, 'finish_reason': 'stop'},
         ],
       });
-      final sse = Stream.fromIterable(['data: $payload\n\n', 'data: $done\n\n']);
+      final sse = Stream.fromIterable([
+        'data: $payload\n\n',
+        'data: $done\n\n',
+      ]);
       return http.StreamedResponse(
         sse.transform(utf8.encoder),
         200,
@@ -190,77 +199,82 @@ void main() {
         httpClient: _CapturedCalls().client('x'),
       );
       expect(
-        () => runTool(config, {
-          'paths': <String>[],
-        }),
+        () => runTool(config, {'paths': <String>[]}),
         throwsA(isA<ToolValidationException>()),
       );
     });
 
-    test('a non-image member fails with the path named (graceful, no call)',
-        () async {
-      await env.writeBinaryFile('/work/a.png', _makePng());
-      await env.writeBinaryFile('/work/garbage.bin', Uint8List.fromList(
-        List.generate(64, (i) => i),
-      ));
-      final calls = _CapturedCalls();
-      final config = InspectImageConfig(
-        modelId: 'gpt-4o',
-        apiKey: 'k',
-        httpClient: calls.client('x'),
-      );
-      await expectLater(
-        runTool(config, {
-          'paths': ['/work/a.png', '/work/garbage.bin'],
-        }),
-        throwsA(
-          isA<StateError>().having(
-            (e) => e.message,
-            'message',
-            contains('/work/garbage.bin'),
+    test(
+      'a non-image member fails with the path named (graceful, no call)',
+      () async {
+        await env.writeBinaryFile('/work/a.png', _makePng());
+        await env.writeBinaryFile(
+          '/work/garbage.bin',
+          Uint8List.fromList(List.generate(64, (i) => i)),
+        );
+        final calls = _CapturedCalls();
+        final config = InspectImageConfig(
+          modelId: 'gpt-4o',
+          apiKey: 'k',
+          httpClient: calls.client('x'),
+        );
+        await expectLater(
+          runTool(config, {
+            'paths': ['/work/a.png', '/work/garbage.bin'],
+          }),
+          throwsA(
+            isA<StateError>().having(
+              (e) => e.message,
+              'message',
+              contains('/work/garbage.bin'),
+            ),
           ),
-        ),
-      );
-      expect(calls.bodies, isEmpty, reason: 'no model call may fire');
-    });
+        );
+        expect(calls.bodies, isEmpty, reason: 'no model call may fire');
+      },
+    );
   });
 
   group('array routing (AC3)', () {
-    test('paths [a, b] on an array-capable model → ONE call, two image parts',
-        () async {
-      await env.writeBinaryFile('/work/a.png', _makePng(r: 10));
-      await env.writeBinaryFile('/work/b.png', _makePng(r: 200));
-      final calls = _CapturedCalls();
-      final config = InspectImageConfig(
-        modelId: 'gpt-4o',
-        apiKey: 'k',
-        httpClient: calls.client('two images'),
-      );
-      final result = await runTool(config, {
-        'paths': ['/work/a.png', '/work/b.png'],
-      });
-      expect(calls.bodies, hasLength(1), reason: 'ONE model call');
-      expect(_imagePartCount(calls.bodies.single), 2);
-      expect(_resultText(result), 'two images');
-    });
+    test(
+      'paths [a, b] on an array-capable model → ONE call, two image parts',
+      () async {
+        await env.writeBinaryFile('/work/a.png', _makePng(r: 10));
+        await env.writeBinaryFile('/work/b.png', _makePng(r: 200));
+        final calls = _CapturedCalls();
+        final config = InspectImageConfig(
+          modelId: 'gpt-4o',
+          apiKey: 'k',
+          httpClient: calls.client('two images'),
+        );
+        final result = await runTool(config, {
+          'paths': ['/work/a.png', '/work/b.png'],
+        });
+        expect(calls.bodies, hasLength(1), reason: 'ONE model call');
+        expect(_imagePartCount(calls.bodies.single), 2);
+        expect(_resultText(result), 'two images');
+      },
+    );
 
-    test('default prompt for several paths names each image in order',
-        () async {
-      await env.writeBinaryFile('/work/a.png', _makePng());
-      await env.writeBinaryFile('/work/b.png', _makePng());
-      final calls = _CapturedCalls();
-      final config = InspectImageConfig(
-        modelId: 'gpt-4o',
-        apiKey: 'k',
-        httpClient: calls.client('desc'),
-      );
-      await runTool(config, {
-        'paths': ['/work/a.png', '/work/b.png'],
-      });
-      final prompt = _sentPrompt(calls.bodies.single);
-      expect(prompt, contains('/work/a.png'));
-      expect(prompt, contains('/work/b.png'));
-    });
+    test(
+      'default prompt for several paths names each image in order',
+      () async {
+        await env.writeBinaryFile('/work/a.png', _makePng());
+        await env.writeBinaryFile('/work/b.png', _makePng());
+        final calls = _CapturedCalls();
+        final config = InspectImageConfig(
+          modelId: 'gpt-4o',
+          apiKey: 'k',
+          httpClient: calls.client('desc'),
+        );
+        await runTool(config, {
+          'paths': ['/work/a.png', '/work/b.png'],
+        });
+        final prompt = _sentPrompt(calls.bodies.single);
+        expect(prompt, contains('/work/a.png'));
+        expect(prompt, contains('/work/b.png'));
+      },
+    );
 
     test('a compare question rides the compare prompt shape', () async {
       await env.writeBinaryFile('/work/a.png', _makePng());
@@ -309,8 +323,7 @@ void main() {
           .where((part) => part['type'] == 'image_url')
           .toList();
       final dataUrl = ((parts.single['image_url'] as Map)['url'] as String);
-      final compositeBytes =
-          base64Decode(dataUrl.split('base64,').last);
+      final compositeBytes = base64Decode(dataUrl.split('base64,').last);
       final composite = decodeImage(compositeBytes)!;
 
       final letters = ['A', 'B', 'C'];
@@ -368,7 +381,9 @@ void main() {
           .where((part) => part['type'] == 'image_url')
           .toList();
       final dataUrl = ((parts.single['image_url'] as Map)['url'] as String);
-      final composite = decodeImage(base64Decode(dataUrl.split('base64,').last))!;
+      final composite = decodeImage(
+        base64Decode(dataUrl.split('base64,').last),
+      )!;
       final a = stitchGlyphPixels('A');
       final origin = stitchTileOrigin(0, 2);
       expect(
@@ -382,25 +397,27 @@ void main() {
       );
     });
 
-    test('stitch: true with a single path → clear schema hint (needs ≥2)',
-        () async {
-      await env.writeBinaryFile('/work/a.png', _makePng());
-      final config = InspectImageConfig(
-        modelId: 'gpt-4o',
-        apiKey: 'k',
-        httpClient: _CapturedCalls().client('x'),
-      );
-      await expectLater(
-        runTool(config, {'path': '/work/a.png', 'stitch': true}),
-        throwsA(
-          isA<ToolValidationException>().having(
-            (e) => e.message,
-            'message',
-            allOf(contains('stitch'), contains('2')),
+    test(
+      'stitch: true with a single path → clear schema hint (needs ≥2)',
+      () async {
+        await env.writeBinaryFile('/work/a.png', _makePng());
+        final config = InspectImageConfig(
+          modelId: 'gpt-4o',
+          apiKey: 'k',
+          httpClient: _CapturedCalls().client('x'),
+        );
+        await expectLater(
+          runTool(config, {'path': '/work/a.png', 'stitch': true}),
+          throwsA(
+            isA<ToolValidationException>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('stitch'), contains('2')),
+            ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
 
     test('default (no stitch param) keeps array routing per AC3', () async {
       await env.writeBinaryFile('/work/a.png', _makePng());
@@ -456,37 +473,43 @@ void main() {
           .toList();
       final url = ((parts.single['image_url'] as Map)['url'] as String);
       final sent = base64Decode(url.split('base64,').last);
-      expect(sent.length, isNot(bytes.length),
-          reason: 'the ladder must re-encode an oversized image');
+      expect(
+        sent.length,
+        isNot(bytes.length),
+        reason: 'the ladder must re-encode an oversized image',
+      );
       final decoded = decodeImage(sent)!;
       expect(decoded.width, lessThanOrEqualTo(2000));
       final text = _resultText(result);
       expect(text, contains('desc'));
     });
 
-    test('resize: "original" sends the original bytes when within budget',
-        () async {
-      final bytes = _makeNoisyPng(width: 2100, height: 20);
-      await env.writeBinaryFile('/work/wide.png', bytes);
-      final calls = _CapturedCalls();
-      final config = InspectImageConfig(
-        modelId: 'gpt-4o',
-        apiKey: 'k',
-        httpClient: calls.client('desc'),
-      );
-      await runTool(config, {'path': '/work/wide.png', 'resize': 'original'});
-      final parts = _userParts(calls.bodies.single)
-          .whereType<Map<String, dynamic>>()
-          .where((part) => part['type'] == 'image_url')
-          .toList();
-      final url = ((parts.single['image_url'] as Map)['url'] as String);
-      expect(
-        url,
-        'data:image/png;base64,${base64Encode(bytes)}',
-        reason: 'resize=original keeps the original bytes verbatim '
-            'when within the per-request budget',
-      );
-    });
+    test(
+      'resize: "original" sends the original bytes when within budget',
+      () async {
+        final bytes = _makeNoisyPng(width: 2100, height: 20);
+        await env.writeBinaryFile('/work/wide.png', bytes);
+        final calls = _CapturedCalls();
+        final config = InspectImageConfig(
+          modelId: 'gpt-4o',
+          apiKey: 'k',
+          httpClient: calls.client('desc'),
+        );
+        await runTool(config, {'path': '/work/wide.png', 'resize': 'original'});
+        final parts = _userParts(calls.bodies.single)
+            .whereType<Map<String, dynamic>>()
+            .where((part) => part['type'] == 'image_url')
+            .toList();
+        final url = ((parts.single['image_url'] as Map)['url'] as String);
+        expect(
+          url,
+          'data:image/png;base64,${base64Encode(bytes)}',
+          reason:
+              'resize=original keeps the original bytes verbatim '
+              'when within the per-request budget',
+        );
+      },
+    );
 
     test('resize: "original" over budget → minimal downscale + note naming '
         'the applied size', () async {
@@ -529,19 +552,21 @@ void main() {
       }
     });
 
-    test('resize param is documented in the tool description the agent sees',
-        () {
-      final config = InspectImageConfig(modelId: 'gpt-4o', apiKey: 'k');
-      // The tool description must document both routing modes and the
-      // resize option (AC5b/AC6 doc requirements).
-      final description = inspectImageTool(
-        MemoryExecutionEnv(),
-        config,
-      ).description;
-      expect(description, contains('paths'));
-      expect(description, contains('stitch'));
-      expect(description, contains('original'));
-    });
+    test(
+      'resize param is documented in the tool description the agent sees',
+      () {
+        final config = InspectImageConfig(modelId: 'gpt-4o', apiKey: 'k');
+        // The tool description must document both routing modes and the
+        // resize option (AC5b/AC6 doc requirements).
+        final description = inspectImageTool(
+          MemoryExecutionEnv(),
+          config,
+        ).description;
+        expect(description, contains('paths'));
+        expect(description, contains('stitch'));
+        expect(description, contains('original'));
+      },
+    );
   });
 
   group('budgets (AC7)', () {
@@ -576,34 +601,38 @@ void main() {
   });
 
   group('stitch layout contract (deterministic)', () {
-    test('≤3 tiles stack vertically; 4+ tiles grid 2-wide, last row padded',
-        () {
-      expect(stitchColumns(1), 1);
-      expect(stitchColumns(3), 1);
-      expect(stitchColumns(4), 2);
-      expect(stitchColumns(8), 2);
-      // 3 tiles: one column, three cells.
-      expect(stitchCanvasSize(3), (stitchCell, stitchCell * 3));
-      expect(stitchTileOrigin(1, 3), (0, stitchCell));
-      expect(stitchTileOrigin(2, 3), (0, stitchCell * 2));
-      // 5 tiles: 2-wide grid, 3 rows (last row padded by the canvas size).
-      expect(stitchCanvasSize(5), (stitchCell * 2, stitchCell * 3));
-      // Tile 4 (label E) sits FIRST in the padded last row: x = 4 % 2, so
-      // the second cell of that row stays black.
-      expect(stitchTileOrigin(4, 5), (0, stitchCell * 2));
-      expect(stitchTileOrigin(3, 5), (stitchCell, stitchCell));
-      // Heterogeneous sizes normalize per tile, keeping aspect.
-      final wide = Image(width: 100, height: 40)..clear(ColorUint8.rgb(1, 2, 3));
-      final tall = Image(width: 40, height: 100)..clear(ColorUint8.rgb(4, 5, 6));
-      final composite = decodeImage(
-        stitchTiles([wide, tall, wide, tall, wide]),
-      )!;
-      expect(
-        composite.width,
-        stitchCell * 2,
-        reason: 'the composite canvas is exact — odd counts pad the last row',
-      );
-    });
+    test(
+      '≤3 tiles stack vertically; 4+ tiles grid 2-wide, last row padded',
+      () {
+        expect(stitchColumns(1), 1);
+        expect(stitchColumns(3), 1);
+        expect(stitchColumns(4), 2);
+        expect(stitchColumns(8), 2);
+        // 3 tiles: one column, three cells.
+        expect(stitchCanvasSize(3), (stitchCell, stitchCell * 3));
+        expect(stitchTileOrigin(1, 3), (0, stitchCell));
+        expect(stitchTileOrigin(2, 3), (0, stitchCell * 2));
+        // 5 tiles: 2-wide grid, 3 rows (last row padded by the canvas size).
+        expect(stitchCanvasSize(5), (stitchCell * 2, stitchCell * 3));
+        // Tile 4 (label E) sits FIRST in the padded last row: x = 4 % 2, so
+        // the second cell of that row stays black.
+        expect(stitchTileOrigin(4, 5), (0, stitchCell * 2));
+        expect(stitchTileOrigin(3, 5), (stitchCell, stitchCell));
+        // Heterogeneous sizes normalize per tile, keeping aspect.
+        final wide = Image(width: 100, height: 40)
+          ..clear(ColorUint8.rgb(1, 2, 3));
+        final tall = Image(width: 40, height: 100)
+          ..clear(ColorUint8.rgb(4, 5, 6));
+        final composite = decodeImage(
+          stitchTiles([wide, tall, wide, tall, wide]),
+        )!;
+        expect(
+          composite.width,
+          stitchCell * 2,
+          reason: 'the composite canvas is exact — odd counts pad the last row',
+        );
+      },
+    );
 
     test('glyph pixels are deterministic for every tile label A–H', () {
       for (var i = 0; i < stitchTileLabels.length; i++) {
@@ -622,10 +651,7 @@ void main() {
         );
         // Distinct letters must differ (labels are distinguishable).
         for (var j = 0; j < i; j++) {
-          expect(
-            pixels,
-            isNot(equals(stitchGlyphPixels(stitchTileLabels[j]))),
-          );
+          expect(pixels, isNot(equals(stitchGlyphPixels(stitchTileLabels[j]))));
         }
       }
     });
@@ -661,24 +687,26 @@ void main() {
       expect(calls.bodies, isEmpty, reason: 'no model call may fire');
     });
 
-    test('a single-element paths array still works (documented 1-8 range)',
-        () async {
-      // The schema documents 1-$inspectImageMaxPaths (a single-element
-      // array rides the single-image branch); the text and the code agree.
-      await env.writeBinaryFile('/work/a.png', _makePng());
-      final calls = _CapturedCalls();
-      final config = InspectImageConfig(
-        modelId: 'gpt-4o',
-        apiKey: '[REDACTED:Sensitive-Value]',
-        httpClient: calls.client('one'),
-      );
-      final result = await runTool(config, {
-        'paths': ['/work/a.png'],
-      });
-      expect(calls.bodies, hasLength(1));
-      expect(_imagePartCount(calls.bodies.single), 1);
-      expect(_resultText(result), 'one');
-    });
+    test(
+      'a single-element paths array still works (documented 1-8 range)',
+      () async {
+        // The schema documents 1-$inspectImageMaxPaths (a single-element
+        // array rides the single-image branch); the text and the code agree.
+        await env.writeBinaryFile('/work/a.png', _makePng());
+        final calls = _CapturedCalls();
+        final config = InspectImageConfig(
+          modelId: 'gpt-4o',
+          apiKey: '[REDACTED:Sensitive-Value]',
+          httpClient: calls.client('one'),
+        );
+        final result = await runTool(config, {
+          'paths': ['/work/a.png'],
+        });
+        expect(calls.bodies, hasLength(1));
+        expect(_imagePartCount(calls.bodies.single), 1);
+        expect(_resultText(result), 'one');
+      },
+    );
 
     test('the schema docs the 1-$inspectImageMaxPaths range the code '
         'enforces', () {
@@ -711,11 +739,7 @@ void main() {
           httpClient: _CapturedCalls().client('x'),
         ),
       );
-      expect(
-        tool.description,
-        contains('stitched'),
-        reason: 'sanity',
-      );
+      expect(tool.description, contains('stitched'), reason: 'sanity');
       expect(
         tool.description.toLowerCase(),
         contains('does not apply to the stitched composite'),

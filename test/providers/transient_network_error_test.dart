@@ -100,7 +100,8 @@ void main() {
           '502: upstream exploded',
         ),
         502,
-        reason: 'a start-anchored match loses the status exactly on the '
+        reason:
+            'a start-anchored match loses the status exactly on the '
             'replays where it matters most',
       );
       expect(

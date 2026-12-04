@@ -93,9 +93,8 @@ void main() {
 
     test('an unknown FA_COMPACTION__* var is a strict boot error', () {
       expect(
-        () => parseCompactionEnvOverrides({
-          'FA_COMPACTION__SOFT_RATION': '0.3',
-        }),
+        () =>
+            parseCompactionEnvOverrides({'FA_COMPACTION__SOFT_RATION': '0.3'}),
         throwsA(
           isA<ConfigException>().having(
             (e) => e.message,
@@ -119,10 +118,7 @@ void main() {
         'FA_COMPACTION__HANDOVER__HYSTERESIS_TURNS': '7',
       });
       expect(report, contains('FA_COMPACTION__SOFT_RATIO=0.3'));
-      expect(
-        report,
-        contains('FA_COMPACTION__HANDOVER__HYSTERESIS_TURNS=7'),
-      );
+      expect(report, contains('FA_COMPACTION__HANDOVER__HYSTERESIS_TURNS=7'));
       expect(compactionEnvOverridesReport(const {}), isEmpty);
     });
   });

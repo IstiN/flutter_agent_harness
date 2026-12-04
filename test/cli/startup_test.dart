@@ -298,7 +298,10 @@ void main() {
 
       expect(resolved.provider, 'google');
       expect(resolved.args.model, 'gemini-2.5-pro');
-      expect(resolved.args.baseUrl, 'https://generativelanguage.googleapis.com');
+      expect(
+        resolved.args.baseUrl,
+        'https://generativelanguage.googleapis.com',
+      );
     });
 
     test('explicit flags still beat the custom-provider default '

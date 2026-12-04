@@ -161,10 +161,11 @@ void main() {
           (tool) => tool.name == 'agent_message',
         );
         for (final target in [peer.id, peer.name]) {
-          final result = await message.execute({
-            'to': target,
-            'message': 'hello via $target',
-          }, null, null);
+          final result = await message.execute(
+            {'to': target, 'message': 'hello via $target'},
+            null,
+            null,
+          );
           expect(
             (result.content.single as dynamic).text,
             contains('message queued'),
@@ -179,10 +180,11 @@ void main() {
           name: peer.name,
           address: 'network-dm:v1:opaque-route-two',
         );
-        final ambiguous = await message.execute({
-          'to': peer.name,
-          'message': 'must choose an id',
-        }, null, null);
+        final ambiguous = await message.execute(
+          {'to': peer.name, 'message': 'must choose an id'},
+          null,
+          null,
+        );
         expect(
           (ambiguous.content.single as dynamic).text,
           contains('${peer.id}, ${duplicate.id}'),
@@ -221,24 +223,28 @@ void main() {
           (tool) => tool.name == 'agent_message',
         );
 
-        await message.execute({
-          'to': 'main',
-          'message': 'for parent',
-        }, null, null);
-        await message.execute({
-          'to': 'goal_builder',
-          'message': 'for local session',
-        }, null, null);
+        await message.execute(
+          {'to': 'main', 'message': 'for parent'},
+          null,
+          null,
+        );
+        await message.execute(
+          {'to': 'goal_builder', 'message': 'for local session'},
+          null,
+          null,
+        );
         expect(
           sent,
           isEmpty,
-          reason: 'local identities (selfId "main", fabric session '
+          reason:
+              'local identities (selfId "main", fabric session '
               'name) win over remote-supplied peer names',
         );
         expect(
           await fabric.peek('sess9/main'),
           hasLength(1),
-          reason: 'the session-named peer must not intercept the local '
+          reason:
+              'the session-named peer must not intercept the local '
               'mailbox delivery',
         );
 
@@ -248,19 +254,18 @@ void main() {
           name: 'remote_only',
           address: 'network-dm:v1:route-solo',
         );
-        await message.execute({
-          'to': 'remote_only',
-          'message': 'for peer',
-        }, null, null);
+        await message.execute(
+          {'to': 'remote_only', 'message': 'for peer'},
+          null,
+          null,
+        );
         // Exact peer ids (synthetic namespace) keep resolving first.
-        await message.execute({
-          'to': peerMain.id,
-          'message': 'by id',
-        }, null, null);
-        expect(sent, [
-          'network-dm:v1:route-solo',
-          'network-dm:v1:route-main',
-        ]);
+        await message.execute(
+          {'to': peerMain.id, 'message': 'by id'},
+          null,
+          null,
+        );
+        expect(sent, ['network-dm:v1:route-solo', 'network-dm:v1:route-main']);
       },
     );
 

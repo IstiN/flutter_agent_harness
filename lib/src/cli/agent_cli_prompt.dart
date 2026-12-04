@@ -56,9 +56,7 @@ extension AgentCliPromptComposition on AgentCli {
     agent.state.systemPrompt = mcp.composePrompt(
       _withFinalizeGate(
         config.systemPrompt ??
-            _withContextIncludes(
-              _withRecallContract(currentMode.systemPrompt),
-            ),
+            _withContextIncludes(_withRecallContract(currentMode.systemPrompt)),
       ),
       contextSection: formatProjectContext(context),
       skillsSection: formatSkillsForPrompt(

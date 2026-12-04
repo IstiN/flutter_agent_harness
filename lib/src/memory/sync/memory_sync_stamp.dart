@@ -122,7 +122,11 @@ final class MemoryClock {
       opId: '$runnerId@$counter:add',
       kind: SyncOpKind.add,
       noteId: noteId,
-      stamp: SyncStamp(counter: counter, kind: SyncOpKind.add, runnerId: runnerId),
+      stamp: SyncStamp(
+        counter: counter,
+        kind: SyncOpKind.add,
+        runnerId: runnerId,
+      ),
       text: text,
       tags: tags,
     );
@@ -170,9 +174,7 @@ final class MemorySyncEvent {
       opId: json['opId'] as String,
       kind: kind,
       noteId: json['noteId'] as String,
-      stamp: SyncStamp.fromJson(
-        (json['stamp'] as Map).cast<String, dynamic>(),
-      ),
+      stamp: SyncStamp.fromJson((json['stamp'] as Map).cast<String, dynamic>()),
       text: json['text'] as String?,
       tags: (json['tags'] as List?)?.cast<String>() ?? const [],
     );

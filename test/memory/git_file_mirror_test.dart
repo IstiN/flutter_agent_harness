@@ -25,16 +25,16 @@ void main() {
     workspaceB = await Directory.systemTemp.createTemp('fah_gitmirror_b_');
   });
 
-  tearDown(() async {
-    if (workspace.existsSync()) await workspace.delete(recursive: true);
-    if (workspaceB.existsSync()) await workspace.delete(recursive: true);
+  tearDown(() {
+    // Sync deletes: the async recursive delete raced its own tree walk
+    // once (PathNotFound on a child between list and unlink) — sync is
+    // deterministic here.
+    if (workspace.existsSync()) workspace.deleteSync(recursive: true);
+    if (workspaceB.existsSync()) workspaceB.deleteSync(recursive: true);
   });
 
-  Future<ProcessResult> git(
-    Directory repo,
-    List<String> args, {
-    String? cwd,
-  }) => Process.run('git', ['-C', cwd ?? repo.path, ...args]);
+  Future<ProcessResult> git(Directory repo, List<String> args, {String? cwd}) =>
+      Process.run('git', ['-C', cwd ?? repo.path, ...args]);
 
   /// A runner leg: a real io env rooted at the checkout + the controller
   /// wired with the same mirror binding the CLI boot uses.
@@ -92,9 +92,10 @@ void main() {
       // yet — and the store cache still holds its bare <id>.md form.
       final notes = liveMirrorFiles(workspace, 'notes');
       expect(notes, hasLength(1), reason: 'exactly one live mirror file');
+      final mirrorName = notes.single.uri.pathSegments.last;
       expect(
-        notes.single.uri.pathSegments.last,
-        matches(RegExp(r'^n_\d+_[0-9a-fA-F]{8}\.md$')),
+        mirrorName,
+        matches(RegExp('${RegExp.escape(entry.id)}_[0-9a-fA-F]{8}[.]md\$')),
         reason: 'content-addressed <id>_<fingerprint8>.md name (AC12)',
       );
       expect(
@@ -106,12 +107,15 @@ void main() {
       await commitAll(workspace, 'leg A memory');
 
       // Leg B: a FRESH CHECKOUT (git clone) — no hosted backend anywhere.
-      final clone = '${Directory.systemTemp.path}/fah_gitmirror_clone_'
+      final clone =
+          '${Directory.systemTemp.path}/fah_gitmirror_clone_'
           '${DateTime.now().microsecondsSinceEpoch}';
-      final cloneResult = await git(
-        workspace,
-        ['clone', '-q', workspace.path, clone],
-      );
+      final cloneResult = await git(workspace, [
+        'clone',
+        '-q',
+        workspace.path,
+        clone,
+      ]);
       expect(cloneResult.exitCode, 0, reason: cloneResult.stderr.toString());
       final cloneDir = Directory(clone);
       addTearDown(() {
@@ -210,17 +214,17 @@ void main() {
       expect(
         diff.stdout.toString().trim(),
         isEmpty,
-        reason:
-            'AC12: both trees converge — ${diff.stdout} ${diff.stderr}',
+        reason: 'AC12: both trees converge — ${diff.stdout} ${diff.stderr}',
       );
 
       // Exactly one live file per id: the deleted shared note is gone from
       // both trees (its tombstone file lives under deleted/), each
       // divergent note appears exactly once.
       for (final dir in [dirA, dirB]) {
-        final names = liveMirrorFiles(dir, 'notes')
-            .map((f) => f.uri.pathSegments.last)
-            .toList();
+        final names = liveMirrorFiles(
+          dir,
+          'notes',
+        ).map((f) => f.uri.pathSegments.last).toList();
         expect(names.where((n) => n.startsWith('${shared.id}_')), isEmpty);
         final aNames = names.where((n) => n.endsWith('.md')).toList();
         expect(aNames, hasLength(2), reason: 'one file per live id in $dir');
@@ -276,30 +280,32 @@ void main() {
       );
     });
 
-    test('a failing mirror degrades visibly and never breaks the tools',
-        () async {
-      final degrades = <String>[];
-      final env = LocalExecutionEnv(cwd: workspace.path);
-      final controller = MemoryController(
-        env: env,
-        projectRoot: workspace.path,
-        onDegrade: degrades.add,
-        gitMirror: _ThrowingMirror(),
-      );
-      final entry = await controller.add(text: 'survives the broken mirror');
-      expect(
-        entry.id,
-        isNot('no-store'),
-        reason: 'the add still lands in the local cache',
-      );
-      expect(
-        degrades.join('\n'),
-        contains('memory git mirror'),
-        reason: 'the failure is a visible breadcrumb, never a silent drop',
-      );
-      final ids = (await controller.list(limit: 10)).map((e) => e.id);
-      expect(ids, contains(entry.id));
-    });
+    test(
+      'a failing mirror degrades visibly and never breaks the tools',
+      () async {
+        final degrades = <String>[];
+        final env = LocalExecutionEnv(cwd: workspace.path);
+        final controller = MemoryController(
+          env: env,
+          projectRoot: workspace.path,
+          onDegrade: degrades.add,
+          gitMirror: _ThrowingMirror(),
+        );
+        final entry = await controller.add(text: 'survives the broken mirror');
+        expect(
+          entry.id,
+          isNot('no-store'),
+          reason: 'the add still lands in the local cache',
+        );
+        expect(
+          degrades.join('\n'),
+          contains('memory git mirror'),
+          reason: 'the failure is a visible breadcrumb, never a silent drop',
+        );
+        final ids = (await controller.list(limit: 10)).map((e) => e.id);
+        expect(ids, contains(entry.id));
+      },
+    );
   });
 }
 

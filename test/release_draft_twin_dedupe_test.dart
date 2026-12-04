@@ -585,8 +585,7 @@ void main() {
       expect(
         deletes.join('\n'),
         contains('releases/1001'),
-        reason:
-            'the newer same-marker twin (the retry mint) is deleted by id',
+        reason: 'the newer same-marker twin (the retry mint) is deleted by id',
       );
       expect(deletes, hasLength(1), reason: r.log.join('\n'));
       expect(

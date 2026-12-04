@@ -182,29 +182,32 @@ void main() {
       expect(out.contains('[REDACTED:Sensitive-Value]'), isTrue);
     });
 
-    test('a canonical network DM reply address survives and still validates', () {
-      final route = DeviceDmReplyRoute(
-        network: 'personal-1',
-        channel: 'dm:user:user-1:main@device-1',
-        replyRecipient: 'user:user-1',
-        agentAddress: 'main@device-1',
-        sessionId: 'session-1',
-        senderPubkey: base64Encode(List<int>.generate(32, (i) => i + 1)),
-        threaded: true,
-      );
-      final address = route.toAddress();
-      final prompt = '[reply with agent_message to: "$address"]';
+    test(
+      'a canonical network DM reply address survives and still validates',
+      () {
+        final route = DeviceDmReplyRoute(
+          network: 'personal-1',
+          channel: 'dm:user:user-1:main@device-1',
+          replyRecipient: 'user:user-1',
+          agentAddress: 'main@device-1',
+          sessionId: 'session-1',
+          senderPubkey: base64Encode(List<int>.generate(32, (i) => i + 1)),
+          threaded: true,
+        );
+        final address = route.toAddress();
+        final prompt = '[reply with agent_message to: "$address"]';
 
-      final redacted = pipe().redact(prompt);
+        final redacted = pipe().redact(prompt);
 
-      expect(redacted, prompt);
-      final redactedAddress = RegExp(
-        r'network-dm:v1:[A-Za-z0-9_-]+',
-      ).stringMatch(redacted);
-      expect(redactedAddress, address);
-      expect(DeviceDmReplyRoute.parse(redactedAddress!), route);
-      expect(pipe([address]).redact(prompt), isNot(contains(address)));
-    });
+        expect(redacted, prompt);
+        final redactedAddress = RegExp(
+          r'network-dm:v1:[A-Za-z0-9_-]+',
+        ).stringMatch(redacted);
+        expect(redactedAddress, address);
+        expect(DeviceDmReplyRoute.parse(redactedAddress!), route);
+        expect(pipe([address]).redact(prompt), isNot(contains(address)));
+      },
+    );
 
     test('the network DM exemption does not cover other token versions', () {
       const otherVersion =

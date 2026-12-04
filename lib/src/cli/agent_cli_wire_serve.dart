@@ -25,6 +25,7 @@ import '../session/attach/session_lease.dart';
 
 import 'agent_cli.dart';
 import 'tui_theme.dart';
+
 extension WireServeBoot on AgentCli {
   /// Runs the wire-serve loop until [serve] completes (stdin EOF, SIGTERM
   /// handling, or a fatal transport error — the transport decides). An

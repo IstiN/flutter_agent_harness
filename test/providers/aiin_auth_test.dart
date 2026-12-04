@@ -236,8 +236,7 @@ void main() {
   });
 
   group('buildAiinLoginUrl provider hint (gh-2466)', () {
-    test('carries the picked provider so the hosted page skips its picker',
-        () {
+    test('carries the picked provider so the hosted page skips its picker', () {
       final url = buildAiinLoginUrl(
         redirectUri: 'http://127.0.0.1:1/callback',
         state: 's',
@@ -245,8 +244,10 @@ void main() {
       );
       expect(url.queryParameters['provider'], 'github');
       // The established query contract stays intact.
-      expect(url.queryParameters['client_redirect_uri'],
-          'http://127.0.0.1:1/callback');
+      expect(
+        url.queryParameters['client_redirect_uri'],
+        'http://127.0.0.1:1/callback',
+      );
       expect(url.queryParameters['state'], 's');
       expect(url.queryParameters['client_type'], 'desktop');
     });

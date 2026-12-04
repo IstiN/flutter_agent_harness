@@ -10,6 +10,7 @@
 // the repo's line gate. A facade library importing `agent_cli.dart`, so the
 // extension reaches the class's public/@internal surface with no other change.
 library;
+
 import 'dart:async';
 import 'dart:convert';
 import 'package:meta/meta.dart';
@@ -21,18 +22,7 @@ import '../env/session_vars_execution_env.dart';
 import '../session_deadline.dart';
 import '../providers/codemie_sso.dart';
 import '../providers/provider_common.dart'
-    show
-        
-        authExpiredProvider,
-        
-        
-        
-        
-        
-        
-        
-        
-        stripAuthExpiredMarker;
+    show authExpiredProvider, stripAuthExpiredMarker;
 import '../tools/shell_jobs.dart';
 import '../redact/redaction_hooks.dart';
 import '../types.dart';
@@ -41,6 +31,7 @@ import '../types.dart';
 import 'paste_image.dart';
 import 'tui_theme.dart';
 import 'agent_cli.dart';
+
 extension AgentCliRun on AgentCli {
   /// Key-status and error-line rendering over the live config values; built
   /// per render so `/provider` switches and the active-entry marker stay
@@ -58,6 +49,7 @@ extension AgentCliRun on AgentCli {
     envVarIsSet: config.envVarIsSet,
     envVarValue: config.envVarValue,
   );
+
   /// Ctrl+C (issue #1085 M3): stop the streaming run AND any in-flight
   /// compaction. During pre-flight / post-run compaction `_activeRun` is
   /// null (and during relief the run token alone would not reach the
@@ -69,6 +61,7 @@ extension AgentCliRun on AgentCli {
     activeCompactionAbort?.cancel('interrupted by user');
     agent.abort();
   }
+
   /// Runs one prompt turn: pre-flight ([beginUserPrompt]) → the agent
   /// stream → outcome settle ([settleAfterPrompt], `true` = turn finished
   /// normally) → finalize ([afterRun]); thrown errors land in
@@ -84,6 +77,7 @@ extension AgentCliRun on AgentCli {
     if (pipeline == null) return text;
     return redactPrompt(pipeline, text);
   }
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> runPrompt(
@@ -146,6 +140,7 @@ extension AgentCliRun on AgentCli {
       await handleRunError(error);
     }
   }
+
   /// gh-1929: the ONE user-cancel rendering shared by the compaction
   /// cancel windows — a dim receipt line, never an `error:` line and
   /// never the process crash. The pre-flight cancel ([runPrompt]) kills
@@ -157,6 +152,7 @@ extension AgentCliRun on AgentCli {
   void renderUserCancel(String note) {
     io.writeln(style.dim(note));
   }
+
   /// [runPrompt] pre-flight, real user prompts only: fresh over-window
   /// resume budget (see [overWindowAutoResumed]) plus pre-flight
   /// compaction of an already-over-window transcript.
@@ -230,6 +226,7 @@ extension AgentCliRun on AgentCli {
       );
     }
   }
+
   /// Settles a finished agent stream: error-stop handling and the
   /// auto-continuations. Returns `true` when the turn completed and the
   /// caller should finalize with [afterRun].
@@ -277,6 +274,7 @@ extension AgentCliRun on AgentCli {
     }
     return true;
   }
+
   /// Handles a CodeMie auth-session expiry if [message] matches one. Returns
   /// `true` when the expiry was handled and the turn is finished.
   Future<bool> _maybeHandleCodeMieError(String message) async {
@@ -287,6 +285,7 @@ extension AgentCliRun on AgentCli {
     await _handleCodeMieAuthExpired(message);
     return true;
   }
+
   /// Renders ONE provider-failure console line (issue #2119): the raw
   /// payload lands in fa.log (AC4 — the console may classify, the log
   /// never loses content), the line itself is classified
@@ -325,6 +324,7 @@ extension AgentCliRun on AgentCli {
       ),
     );
   }
+
   /// One-line render of a run-level provider error over the LIVE model
   /// (the thrown-error call sites share it — the message-record path names
   /// the message's own provider/model instead).
@@ -335,6 +335,7 @@ extension AgentCliRun on AgentCli {
     provider: agent.state.model.provider,
     model: agent.state.model.id,
   );
+
   /// Handles provider/runtime errors thrown outside the assistant stream.
   /// Internal: shared across the agent_cli facade files.
   @internal
@@ -343,6 +344,7 @@ extension AgentCliRun on AgentCli {
     if (await _maybeHandleCodeMieError(message)) return;
     renderRunModelError(message);
   }
+
   /// Shared handler for a detected CodeMie auth-session expiry: strips the
   /// machine marker, prints a short error, launches the browser SSO flow, and
   /// tells the user to repeat the message.
@@ -360,6 +362,7 @@ extension AgentCliRun on AgentCli {
       io.writeln(tuiSuccess('Re-authorized. Repeat your message to continue.'));
     }
   }
+
   /// Delivers a background-subagent heartbeat digest (issue #383) through
   /// the SAME channel as completion notices: busy → the steering queue
   /// (delivered at the next step boundary, the turn is never aborted);
@@ -375,6 +378,7 @@ extension AgentCliRun on AgentCli {
       startRun(digest);
     }
   }
+
   /// Called at most once per session when a background-job log with the old
   /// pre-unique-id name (`sh-<n>.log`) is written after this process booted
   /// (see [ShellJobRegistry.onStaleJobLog]): another fa on an OLDER build is
@@ -394,6 +398,7 @@ extension AgentCliRun on AgentCli {
     );
     logDiagnostic('stale old-format job log detected: $path');
   }
+
   /// Low-disk guard fired at most once per background job (issue #919):
   /// its log writes stopped (free space under the safety threshold), the
   /// job itself keeps running with degraded capture.
@@ -403,6 +408,7 @@ extension AgentCliRun on AgentCli {
     io.writeln(tuiWarning('warning: $message'));
     logDiagnostic('job log guard: $message');
   }
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> afterRun() async {
@@ -431,6 +437,7 @@ extension AgentCliRun on AgentCli {
       renderUserCancel('compaction interrupted');
     }
   }
+
   /// gh-1556: the armed deadline rides along as `FA_DEADLINE_EPOCH_MS`, so
   /// a mid-session `/timer` adjustment is picked up by the next command —
   /// the chip, the request line and the shell all see the ONE clock.
@@ -458,6 +465,7 @@ extension AgentCliRun on AgentCli {
     };
   }
 }
+
 /// One AC3 post-tool narration segment (gh-1433): the text deltas that
 /// streamed after ONE tool-call block of the current message. [toolCallId]
 /// is stamped by the block's `ToolCallEndEvent` — the same id the
@@ -468,6 +476,7 @@ extension AgentCliRun on AgentCli {
 final class PostToolNarrationHold {
   /// The held narration deltas, in stream order.
   final StringBuffer text = StringBuffer();
+
   /// The tool call this segment follows; null until the call's
   /// `ToolCallEndEvent` stamps it (or never, on a degenerate stream).
   String? toolCallId;

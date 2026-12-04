@@ -2,7 +2,6 @@
 // fa_tui.dart to keep it under the repo's 2800-line gate (standalone
 // library; members shared across the facade files are @internal).
 
-
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 

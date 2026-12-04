@@ -171,9 +171,7 @@ void main() {
     // Multi-byte UTF-8 glyphs are what turn the mis-seek into executable
     // command fragments, so the batch body must stay pure ASCII.
     expect(
-      File('$root/site/install.bat')
-          .readAsBytesSync()
-          .where((b) => b >= 0x80),
+      File('$root/site/install.bat').readAsBytesSync().where((b) => b >= 0x80),
       isEmpty,
       reason:
           'site/install.bat must be ASCII-only — box drawing / em dashes in a '
@@ -209,7 +207,10 @@ void main() {
         "('LocalApplicationData')",
       ),
     );
-    expect(ps, contains(r'if (-not $env:LOCALAPPDATA -and $env:USERPROFILE) {'));
+    expect(
+      ps,
+      contains(r'if (-not $env:LOCALAPPDATA -and $env:USERPROFILE) {'),
+    );
     expect(ps, contains(r"if (-not $env:APPDATA -and $env:USERPROFILE) {"));
     expect(ps, contains('cannot resolve LOCALAPPDATA'));
     // TEMP is the same class of hazard: archive + extraction paths hang off it.
@@ -268,7 +269,10 @@ void main() {
     // fa.exe.old with no fa.exe: every shell then answers "command not found"
     // and nothing on the machine points at the copy. Re-running the documented
     // installer has to recover that state instead of reporting a fresh install.
-    expect(ps, contains(r'$asideExe = Join-Path $binDir "$BinaryName.exe.old"'));
+    expect(
+      ps,
+      contains(r'$asideExe = Join-Path $binDir "$BinaryName.exe.old"'),
+    );
     expect(
       ps,
       contains(r'if (-not (Test-Path $target) -and (Test-Path $asideExe)) {'),
@@ -282,17 +286,23 @@ void main() {
     // failed with a bare "being used by another process" and then slid into
     // the Dart fallback, telling the user no binary had been published.
     expect(ps, contains(r'Get-Process -Name fa, fah'));
-    expect(ps, contains('Close every Fa window, then run the installer again.'));
+    expect(
+      ps,
+      contains('Close every Fa window, then run the installer again.'),
+    );
     expect(ps, contains('catch [System.IO.IOException]'));
   });
 
-  test('setup.ps1 finds a just-installed CLI before PATH refreshes (gh-1945)', () {
-    final ps = rendered['site/setup.ps1']!;
-    // The installer writes the *user* PATH, which only new logons read: run
-    // right after it, the wizard used to report "fa is not installed".
-    expect(ps, contains(r"$faBin = Join-Path $faLocalRoot 'Fa\bin'"));
-    expect(ps, contains('PATH is refreshed for new windows only'));
-  });
+  test(
+    'setup.ps1 finds a just-installed CLI before PATH refreshes (gh-1945)',
+    () {
+      final ps = rendered['site/setup.ps1']!;
+      // The installer writes the *user* PATH, which only new logons read: run
+      // right after it, the wizard used to report "fa is not installed".
+      expect(ps, contains(r"$faBin = Join-Path $faLocalRoot 'Fa\bin'"));
+      expect(ps, contains('PATH is refreshed for new windows only'));
+    },
+  );
 
   test(
     'cmd set hint is paste-safe — no # tail on the printed line (gh-1945)',

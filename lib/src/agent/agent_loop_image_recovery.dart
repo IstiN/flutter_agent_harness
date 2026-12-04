@@ -29,8 +29,7 @@ library;
 import 'package:meta/meta.dart';
 import 'dart:async';
 
-import '../image_overflow.dart'
-    show isPayloadTooLargeError;
+import '../image_overflow.dart' show isPayloadTooLargeError;
 import 'image_recovery.dart'
     show ImagePayloadRecoveryState, ImageRecoveryEvent, imageRecoveryNotice;
 import '../context.dart';

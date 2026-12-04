@@ -298,35 +298,32 @@ void main() {
     },
   );
 
-  test(
-    'gh-2432: a deterministic 422 body-too-long is never retried',
-    () {
-      // gh-237 pins the loud single-attempt failure for the 422 cap —
-      // the retry must key on TRANSIENT 5xx only: a deterministic
-      // validation failure cannot answer differently on attempt 2.
-      final r = runReleaseMintFixture(
-        'scripts/release_lazy_draft.sh',
-        args: const ['v1.2.3'],
-        name: 'lazy-create-422-not-retried',
-        ghToken: 'pat-token-for-test',
-        seedTag: true,
-        ghCreateFails: true,
-        githubRunId: '222',
-        githubJob: 'build-extension',
-        extraEnv: const {
-          'RELEASE_LAZY_CREATE_TRIES': '3',
-          'RELEASE_LAZY_CREATE_SLEEP': '0',
-        },
-      );
-      expect(r.exitCode, isNot(0), reason: r.output);
-      expect(r.output, contains('::error::'));
-      expect(
-        r.ghLog.where((l) => l.contains('release create v1.2.3')),
-        hasLength(1),
-        reason: 'a 4xx failure is deterministic — attempted exactly once',
-      );
-    },
-  );
+  test('gh-2432: a deterministic 422 body-too-long is never retried', () {
+    // gh-237 pins the loud single-attempt failure for the 422 cap —
+    // the retry must key on TRANSIENT 5xx only: a deterministic
+    // validation failure cannot answer differently on attempt 2.
+    final r = runReleaseMintFixture(
+      'scripts/release_lazy_draft.sh',
+      args: const ['v1.2.3'],
+      name: 'lazy-create-422-not-retried',
+      ghToken: 'pat-token-for-test',
+      seedTag: true,
+      ghCreateFails: true,
+      githubRunId: '222',
+      githubJob: 'build-extension',
+      extraEnv: const {
+        'RELEASE_LAZY_CREATE_TRIES': '3',
+        'RELEASE_LAZY_CREATE_SLEEP': '0',
+      },
+    );
+    expect(r.exitCode, isNot(0), reason: r.output);
+    expect(r.output, contains('::error::'));
+    expect(
+      r.ghLog.where((l) => l.contains('release create v1.2.3')),
+      hasLength(1),
+      reason: 'a 4xx failure is deterministic — attempted exactly once',
+    );
+  });
 
   test(
     'gh-2432 rework: a landed-500 that resolves LATE mints a same-marker twin — the dedupe must keep exactly one own draft',
@@ -375,7 +372,9 @@ void main() {
             'landed-500 draft (id 100, first-created) keeps the tag',
       );
       expect(
-        r.ghLog.where((l) => l.contains('-X DELETE repos/OWNER/REPO/releases/')),
+        r.ghLog.where(
+          (l) => l.contains('-X DELETE repos/OWNER/REPO/releases/'),
+        ),
         hasLength(1),
         reason: 'one own twin deleted — never zero, never both',
       );

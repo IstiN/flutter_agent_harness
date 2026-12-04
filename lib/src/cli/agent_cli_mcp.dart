@@ -138,11 +138,7 @@ Future<void> _swapMcpWiring(
   for (final name in oldWiring.toolNames) {
     cli.toolRegistry.unregister(name);
   }
-  wiring.reRegister(
-    cli.toolRegistry,
-    cli.agent,
-    cli.applyPromptComposition,
-  );
+  wiring.reRegister(cli.toolRegistry, cli.agent, cli.applyPromptComposition);
   cli.io.writeln(
     'MCP config reloaded: ${newMcp?.servers.length ?? 0} server(s)'
     '${wiring.manager != null ? ' (connecting)' : ''}',

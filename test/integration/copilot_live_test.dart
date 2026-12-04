@@ -40,8 +40,8 @@ final _optedIn = Platform.environment['FA_COPILOT_LIVE'] == '1';
 final _skip = !_optedIn
     ? 'live Copilot is opt-in; set FA_COPILOT_LIVE=1 to run'
     : (_githubToken?.isEmpty ?? true)
-        ? 'COPILOT_GITHUB_TOKEN/GITHUB_TOKEN not set'
-        : false;
+    ? 'COPILOT_GITHUB_TOKEN/GITHUB_TOKEN not set'
+    : false;
 
 /// API host selected by `COPILOT_ACCOUNT_TYPE` (default: individual).
 final _baseUrl = switch (Platform.environment['COPILOT_ACCOUNT_TYPE'] ??

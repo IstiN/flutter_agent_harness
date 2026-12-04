@@ -1,13 +1,10 @@
-
 import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
 import 'package:meta/meta.dart';
 
 import 'tui_editor.dart';
 import 'tui_prompt.dart';
 
-
 import 'fa_tui.dart';
-
 
 extension FaTuiModelKeys on FaTuiModel {
   /// Internal: shared across the fa_tui facade files.

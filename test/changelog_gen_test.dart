@@ -38,8 +38,8 @@ void _entry(String dir, String name, String body) {
 const _fm = '---\ntype: %T\nscope: %S\nissue: %I\n---\n';
 
 String _entryBody(String type, String scope, String issue, String bullet) =>
-  '${_fm.replaceFirst('%T', type).replaceFirst('%S', scope).replaceFirst('%I', issue)}'
-  '\n$bullet\n';
+    '${_fm.replaceFirst('%T', type).replaceFirst('%S', scope).replaceFirst('%I', issue)}'
+    '\n$bullet\n';
 
 void main() {
   setUpAll(() {
@@ -51,7 +51,11 @@ void main() {
       final dir = _fixture('flat-order');
       // Added out of order on purpose: numeric prefixes drive the order,
       // not file creation time.
-      _entry(dir, '42-second-fix.md', _entryBody('fix', 'cli', '42', '- fix B'));
+      _entry(
+        dir,
+        '42-second-fix.md',
+        _entryBody('fix', 'cli', '42', '- fix B'),
+      );
       _entry(dir, '7-first-feat.md', _entryBody('feat', 'ui', '7', '- feat A'));
       _entry(dir, '100-third-docs.md', _entryBody('docs', '', '', '- docs C'));
       final r = _gen(['--stdout'], dir);
@@ -65,7 +69,7 @@ void main() {
         dir,
         '9-multi.md',
         '---\ntype: fix\nissue: 9\n---\n\n- wrapped bullet line one\n  '
-        'continuation stays glued to the bullet\n',
+            'continuation stays glued to the bullet\n',
       );
       final r = _gen(['--stdout'], dir);
       expect(r.exitCode, 0, reason: r.stderr);
@@ -86,8 +90,16 @@ void main() {
   group('issue dedupe (rework commits)', () {
     test('same issue twice → last-sorted file wins, loser reported', () {
       final dir = _fixture('dedupe');
-      _entry(dir, '5-initial.md', _entryBody('fix', 'x', '5', '- initial text'));
-      _entry(dir, '5-rework.md', _entryBody('fix', 'x', '5', '- reworked text'));
+      _entry(
+        dir,
+        '5-initial.md',
+        _entryBody('fix', 'x', '5', '- initial text'),
+      );
+      _entry(
+        dir,
+        '5-rework.md',
+        _entryBody('fix', 'x', '5', '- reworked text'),
+      );
       final r = _gen(['--stdout'], dir);
       expect(r.exitCode, 0, reason: r.stderr);
       expect(r.stdout, '- reworked text\n');
@@ -129,7 +141,11 @@ void main() {
   group('--validate', () {
     test('a well-formed set passes (exit 0)', () {
       final dir = _fixture('validate-ok');
-      _entry(dir, '11-ok.md', _entryBody('perf', 'redact', '11', '- fast path'));
+      _entry(
+        dir,
+        '11-ok.md',
+        _entryBody('perf', 'redact', '11', '- fast path'),
+      );
       expect(_gen(['--validate'], dir).exitCode, 0);
     });
 
@@ -191,8 +207,7 @@ void main() {
     test('stray non-md file in entries/ is ignored, not an error', () {
       final dir = _fixture('validate-stray');
       _entry(dir, '17-x.md', '---\ntype: fix\n---\n\n- bullet\n');
-      File('$dir/changelog/entries/.gitkeep')
-          .writeAsStringSync('');
+      File('$dir/changelog/entries/.gitkeep').writeAsStringSync('');
       expect(_gen(['--validate'], dir).exitCode, 0);
     });
 
@@ -227,7 +242,7 @@ void main() {
         dir,
         '19-x.md',
         '---\ntype: fix\nissue: 19\n---\n\n'
-        'Just a prose paragraph with no bullet lines at all.\n',
+            'Just a prose paragraph with no bullet lines at all.\n',
       );
       final r = _gen(['--validate'], dir);
       expect(r.exitCode, 1);
@@ -243,8 +258,9 @@ void main() {
       Directory('$dir/changelog/archive').createSync();
       _entry(dir, '21-f.md', _entryBody('feat', 'release', '21', '- new flow'));
       for (final v in ['1.0.506', '1.0.551', 'legacy-unreleased']) {
-        File('$dir/changelog/archive/$v.md')
-            .writeAsStringSync('## $v\n\n- old\n');
+        File(
+          '$dir/changelog/archive/$v.md',
+        ).writeAsStringSync('## $v\n\n- old\n');
       }
       final r = _gen(['--write-changelog'], dir);
       expect(r.exitCode, 0, reason: r.stderr);
@@ -275,14 +291,17 @@ void main() {
       expect(File('$dir/CHANGELOG.md').readAsStringSync(), first);
     });
 
-    test('no pending entries → explicit placeholder, never an empty section', () {
-      final dir = _fixture('write-empty');
-      Directory('$dir/changelog/archive').createSync();
-      expect(_gen(['--write-changelog'], dir).exitCode, 0);
-      final out = File('$dir/CHANGELOG.md').readAsStringSync();
-      expect(out, contains('## Unreleased'));
-      expect(out, contains('changelog/entries/'));
-    });
+    test(
+      'no pending entries → explicit placeholder, never an empty section',
+      () {
+        final dir = _fixture('write-empty');
+        Directory('$dir/changelog/archive').createSync();
+        expect(_gen(['--write-changelog'], dir).exitCode, 0);
+        final out = File('$dir/CHANGELOG.md').readAsStringSync();
+        expect(out, contains('## Unreleased'));
+        expect(out, contains('changelog/entries/'));
+      },
+    );
   });
 
   // gh-2463 AC1: two PRs touching the changelog in parallel must merge with
@@ -311,9 +330,7 @@ void main() {
 
 Map<String, String> _snapshot(String dir) {
   final out = <String, String>{};
-  for (final e in Directory(dir)
-      .listSync(recursive: true)
-      .whereType<File>()) {
+  for (final e in Directory(dir).listSync(recursive: true).whereType<File>()) {
     out[e.path] = e.readAsStringSync();
   }
   return out;

@@ -7,7 +7,6 @@ import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 /// Windows console code-page tables backing [ConsoleLineDecoder]: the
 /// line-REPL stdin decoder (`TerminalCliIO.lines` in `fah_io.dart`).
 ///

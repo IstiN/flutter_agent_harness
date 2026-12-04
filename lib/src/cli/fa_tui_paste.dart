@@ -4,6 +4,7 @@
 /// `outputLines`, `attachments`). Bracketed-paste routing lives here too
 /// (issue #1067): it grew this same zone instead of `fa_tui.dart`.
 library;
+
 import 'dart:async';
 import 'dart:convert' show latin1, utf8;
 
@@ -13,9 +14,7 @@ import 'package:meta/meta.dart';
 import 'tui_prompt.dart';
 import 'paste_image.dart';
 
-
 import 'fa_tui.dart';
-
 
 /// The async pasteboard read landed; carries image bytes or the named
 /// failure reason. [silentFailure] marks the bracketed-paste probes

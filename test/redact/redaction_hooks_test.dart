@@ -455,8 +455,7 @@ void main() {
 
       final persisted =
           persistRedactMessage(_pipeline(), message) as AssistantMessage;
-      final arguments =
-          (persisted.content.single as ToolCall).arguments;
+      final arguments = (persisted.content.single as ToolCall).arguments;
 
       expect(arguments['to'], address);
       expect(DeviceDmReplyRoute.parse(arguments['to'] as String), route);

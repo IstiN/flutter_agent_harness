@@ -141,9 +141,7 @@ void main() {
     test('a bad FA_COMPACTION__* value fails the boot pipeline naming '
         'the env var and the range (AC2)', () async {
       expect(
-        () => compactionTuningEnvOverride({
-          'FA_COMPACTION__SOFT_RATIO': '1.5',
-        }),
+        () => compactionTuningEnvOverride({'FA_COMPACTION__SOFT_RATIO': '1.5'}),
         throwsA(
           isA<ConfigException>().having(
             (e) => e.message,

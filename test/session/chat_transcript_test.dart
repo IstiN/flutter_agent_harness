@@ -29,7 +29,10 @@ import 'package:test/test.dart';
 
 AssistantMessage _assistant(String text, {List<ToolCall>? calls}) {
   return AssistantMessage(
-    content: [TextContent(text: text), ...?calls],
+    content: [
+      TextContent(text: text),
+      ...?calls,
+    ],
     api: 'anthropic-messages',
     provider: 'p',
     model: 'm1',
@@ -67,11 +70,23 @@ void main() {
   /// 2..8 (the header is line 1).
   Future<(Session, List<String>)> sessionWithHistory(Session session) async {
     final ids = <String>[];
-    ids.add(await session.appendMessage(UserMessage.text('fix the login crash')));
-    ids.add(await session.appendMessage(_assistant('looking', calls: [_call('c1', 'read')])));
+    ids.add(
+      await session.appendMessage(UserMessage.text('fix the login crash')),
+    );
+    ids.add(
+      await session.appendMessage(
+        _assistant('looking', calls: [_call('c1', 'read')]),
+      ),
+    );
     ids.add(await session.appendMessage(_result('c1', 'read', 'x' * 16000)));
-    ids.add(await session.appendMessage(_assistant('found it — token expiry check')));
-    ids.add(await session.appendMessage(_assistant('run tests', calls: [_call('c2', 'bash')])));
+    ids.add(
+      await session.appendMessage(_assistant('found it — token expiry check')),
+    );
+    ids.add(
+      await session.appendMessage(
+        _assistant('run tests', calls: [_call('c2', 'bash')]),
+      ),
+    );
     ids.add(await session.appendMessage(_result('c2', 'bash', 'y' * 12000)));
     ids.add(await session.appendMessage(UserMessage.text('thanks')));
     return (session, ids);
@@ -80,12 +95,11 @@ void main() {
   ChatRowPresentation? presentationOfKind(
     List<ChatTranscriptRow> rows,
     ChatRowKind kind,
-  ) =>
-      rows
-          .map((row) => row.presentation)
-          .whereType<ChatRowPresentation>()
-          .where((p) => p.kind == kind)
-          .firstOrNull;
+  ) => rows
+      .map((row) => row.presentation)
+      .whereType<ChatRowPresentation>()
+      .where((p) => p.kind == kind)
+      .firstOrNull;
 
   test('UT-1: checkpoint row carries range, token stats and summary', () async {
     final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
@@ -174,23 +188,26 @@ void main() {
     await sessionWithHistory(session);
 
     final rows = await session.buildChatTranscriptRows();
-    expect(rows, everyElement(predicate<ChatTranscriptRow>(
-      (row) => row.presentation == null,
-      'has null presentation',
-    )));
+    expect(
+      rows,
+      everyElement(
+        predicate<ChatTranscriptRow>(
+          (row) => row.presentation == null,
+          'has null presentation',
+        ),
+      ),
+    );
     // And the messages equal the wire context byte-for-byte in shape.
     final context = await session.buildContextMessages();
-    expect(
-      [for (final row in rows) row.message],
-      hasLength(context.length),
-    );
+    expect([for (final row in rows) row.message], hasLength(context.length));
   });
 
   test('UT-5: classic compaction record classifies as legacySummary', () async {
     final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
     final (_, ids) = await sessionWithHistory(session);
     await session.appendCompaction(
-      summary: '## Open User Requests\n- fix the login crash\n'
+      summary:
+          '## Open User Requests\n- fix the login crash\n'
           '## Hand-over\nFixed via token check.',
       firstKeptEntryId: ids[5],
       tokensBefore: 139000,
@@ -206,60 +223,68 @@ void main() {
   test('UT-6: branch summary classifies as branchSummary', () async {
     final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
     final (_, ids) = await sessionWithHistory(session);
-    await session.moveTo(ids[2], summary: 'explored the login path on a branch');
+    await session.moveTo(
+      ids[2],
+      summary: 'explored the login path on a branch',
+    );
 
     final rows = await session.buildChatTranscriptRows();
     expect(presentationOfKind(rows, ChatRowKind.branchSummary), isNotNull);
   });
 
-  test('UT-7: legacy in-place checkpoint (layout null) still classifies',
-      () async {
-    final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
-    final (_, ids) = await sessionWithHistory(session);
-    await session.appendCompactCheckpoint(
-      firstRecordId: ids[0],
-      lastRecordId: ids[4],
-      text: 'investigated login crash',
-      coversRecordIds: [ids[1], ids[2], ids[3], ids[4]],
-      flattenedRecordIds: const [],
-    );
+  test(
+    'UT-7: legacy in-place checkpoint (layout null) still classifies',
+    () async {
+      final session = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      final (_, ids) = await sessionWithHistory(session);
+      await session.appendCompactCheckpoint(
+        firstRecordId: ids[0],
+        lastRecordId: ids[4],
+        text: 'investigated login crash',
+        coversRecordIds: [ids[1], ids[2], ids[3], ids[4]],
+        flattenedRecordIds: const [],
+      );
 
-    final rows = await session.buildChatTranscriptRows();
-    expect(presentationOfKind(rows, ChatRowKind.checkpointCard), isNotNull);
-    expect(presentationOfKind(rows, ChatRowKind.expandPointer), isNull);
-  });
+      final rows = await session.buildChatTranscriptRows();
+      expect(presentationOfKind(rows, ChatRowKind.checkpointCard), isNotNull);
+      expect(presentationOfKind(rows, ChatRowKind.expandPointer), isNull);
+    },
+  );
 
-  test('UT-8: projectPathForChat mirrors the structured classification',
-      () async {
-    final session = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
-    final (_, ids) = await sessionWithHistory(session);
-    await session.appendCompactCheckpoint(
-      firstRecordId: ids[0],
-      lastRecordId: ids[4],
-      text: 'arc summary',
-      coversRecordIds: [ids[1], ids[2], ids[3], ids[4]],
-      flattenedRecordIds: const [],
-    );
-    final branch = await session.getBranch();
+  test(
+    'UT-8: projectPathForChat mirrors the structured classification',
+    () async {
+      final session = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      final (_, ids) = await sessionWithHistory(session);
+      await session.appendCompactCheckpoint(
+        firstRecordId: ids[0],
+        lastRecordId: ids[4],
+        text: 'arc summary',
+        coversRecordIds: [ids[1], ids[2], ids[3], ids[4]],
+        flattenedRecordIds: const [],
+      );
+      final branch = await session.getBranch();
 
-    final rows = await session.projectPathForChat(branch);
-    // Structured-aware: the same shape the context projection renders
-    // (cards/controls instead of the dropped-records classic arm).
-    final context = await session.buildContextMessages();
-    expect(rows, hasLength(context.length));
-    expect(presentationOfKind(rows, ChatRowKind.checkpointCard), isNotNull);
-    // Stock sessions stay byte-identical to the classic arm (AC6).
-    final plain = repo.create(JsonlSessionCreateOptions(cwd: '/work'));
-    final plainSession = await plain;
-    await sessionWithHistory(plainSession);
-    final plainRows = await plainSession.projectPathForChat(
-      await plainSession.getBranch(),
-    );
-    final plainContext = await plainSession.buildContextMessages();
-    expect(plainRows, hasLength(plainContext.length));
-    expect(
-      plainRows.every((row) => row.presentation == null),
-      isTrue,
-    );
-  });
+      final rows = await session.projectPathForChat(branch);
+      // Structured-aware: the same shape the context projection renders
+      // (cards/controls instead of the dropped-records classic arm).
+      final context = await session.buildContextMessages();
+      expect(rows, hasLength(context.length));
+      expect(presentationOfKind(rows, ChatRowKind.checkpointCard), isNotNull);
+      // Stock sessions stay byte-identical to the classic arm (AC6).
+      final plain = repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+      final plainSession = await plain;
+      await sessionWithHistory(plainSession);
+      final plainRows = await plainSession.projectPathForChat(
+        await plainSession.getBranch(),
+      );
+      final plainContext = await plainSession.buildContextMessages();
+      expect(plainRows, hasLength(plainContext.length));
+      expect(plainRows.every((row) => row.presentation == null), isTrue);
+    },
+  );
 }

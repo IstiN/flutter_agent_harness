@@ -32,8 +32,8 @@ final _optedIn = Platform.environment['FA_GOOGLE_LIVE'] == '1';
 final _skip = !_optedIn
     ? 'live Google is opt-in; set FA_GOOGLE_LIVE=1 to run'
     : (_apiKey?.isEmpty ?? true)
-        ? 'GOOGLE_API_KEY not set'
-        : false;
+    ? 'GOOGLE_API_KEY not set'
+    : false;
 
 /// Cheap current Gemini chat model. Thinking is disabled per-request via
 /// [GoogleThinking] so text deltas arrive without a thinking preface.

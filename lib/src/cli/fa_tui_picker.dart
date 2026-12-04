@@ -12,9 +12,7 @@ import 'package:meta/meta.dart';
 
 import 'tui_repl.dart' show MenuItem;
 
-
 import 'fa_tui.dart';
-
 
 /// Internal: shared across the fa_tui facade files.
 extension TuiPickerKeys on FaTuiModel {

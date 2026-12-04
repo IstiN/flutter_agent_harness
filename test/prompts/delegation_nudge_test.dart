@@ -33,53 +33,52 @@ void main() {
         }
       });
 
-      test(
-        'default-mode boot: the task tool defers; the nudge rides the '
-        'deferred tool + the others stub alone',
-        () async {
-          final env = MemoryExecutionEnv(cwd: '/work');
-          final io = FakeCliIO();
-          final fake = FakeStreamFunction([textTurn('ok')]);
-          final cli = AgentCli(
-            config: AgentCliConfig(
-              model: testModel,
-              apiKey: 'test-key',
-              env: env,
-              sessionRoot: '/sessions',
-              providerKind: 'openai-completions',
-            ),
-            io: io,
-            streamFunction: fake.call,
-          );
-          final run = cli.run();
-          await waitForIt(
-            () => cli.systemPrompt.contains('You are Fa'),
-            reason: 'default boot',
-          );
-          io.sendLine('/exit');
-          await run;
-          await io.close();
+      test('default-mode boot: the task tool defers; the nudge rides the '
+          'deferred tool + the others stub alone', () async {
+        final env = MemoryExecutionEnv(cwd: '/work');
+        final io = FakeCliIO();
+        final fake = FakeStreamFunction([textTurn('ok')]);
+        final cli = AgentCli(
+          config: AgentCliConfig(
+            model: testModel,
+            apiKey: 'test-key',
+            env: env,
+            sessionRoot: '/sessions',
+            providerKind: 'openai-completions',
+          ),
+          io: io,
+          streamFunction: fake.call,
+        );
+        final run = cli.run();
+        await waitForIt(
+          () => cli.systemPrompt.contains('You are Fa'),
+          reason: 'default boot',
+        );
+        io.sendLine('/exit');
+        await run;
+        await io.close();
 
-          // GOAL #28 (issue #2416): the default partition defers `task` —
-          // the nudge's carrier stays out of the boot manifest (one
-          // `others(tool_name: "task")` call loads it, nudge included).
-          final manifestCarriers = cli.agent.state.tools
-              .where(
-                (tool) => tool.description.contains(
-                  'Your session context is limited',
-                ),
-              )
-              .map((tool) => tool.name)
-              .toList();
-          expect(manifestCarriers, isEmpty, reason: 'task is deferred');
-          final others = cli.agent.state.tools
-              .where((tool) => tool.name == 'others')
-              .toList(growable: false);
-          expect(others, hasLength(1));
-          expect(others.single.description, contains('task'),
-              reason: 'the deferred carrier is named in the stub');
-        },
-      );
+        // GOAL #28 (issue #2416): the default partition defers `task` —
+        // the nudge's carrier stays out of the boot manifest (one
+        // `others(tool_name: "task")` call loads it, nudge included).
+        final manifestCarriers = cli.agent.state.tools
+            .where(
+              (tool) =>
+                  tool.description.contains('Your session context is limited'),
+            )
+            .map((tool) => tool.name)
+            .toList();
+        expect(manifestCarriers, isEmpty, reason: 'task is deferred');
+        final others = cli.agent.state.tools
+            .where((tool) => tool.name == 'others')
+            .toList(growable: false);
+        expect(others, hasLength(1));
+        expect(
+          others.single.description,
+          contains('task'),
+          reason: 'the deferred carrier is named in the stub',
+        );
+      });
     },
   );
 
