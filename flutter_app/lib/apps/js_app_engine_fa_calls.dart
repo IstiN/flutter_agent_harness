@@ -81,12 +81,29 @@ extension JsAppEngineFaDispatch on JsAppEngine {
     return {'emitted': sink != null};
   }
 
+  /// gh-2620 dock-panels calls (`panels.open/close/dock/isOpen`), gated
+  /// on [AppPermissions.panels]; the host seam must be installed by a
+  /// panel-capable shell. The caller's own app id rides along (I5).
+  Future<Object?> _faPanels(String method, Map<String, Object?> args) async {
+    if (!permissions.panels) throw StateError(_denied('panels'));
+    final host = panelsHost;
+    if (host == null) {
+      throw StateError('panels bridge is not available on this host');
+    }
+    return host(app.id, method: method, args: args);
+  }
+
   /// Platform-bridge fallback for `homekit.*` / `health.*` / `contacts.*`
   /// methods the map does not implement — permission-gated by prefix. A
   /// method with any other prefix (or an ungranted one) fails with the
   /// same permission-denied error the old chain produced.
   Future<Object?> _faPlatform(String method, Map<String, Object?> args) async {
     final prefix = method.split('.').first;
+    if (prefix == 'panels') {
+      // Unknown panels methods keep the SAME gate/rejection shape as the
+      // mapped ones (permission first, then the host seam).
+      return _faPanels(method, args);
+    }
     if (!_faPrefixGranted(prefix)) throw StateError(_denied(prefix));
     final handler = platformHandler;
     if (handler == null) {

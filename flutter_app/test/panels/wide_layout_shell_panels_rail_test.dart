@@ -1,0 +1,200 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+/// gh-2620 T7 shell integration: a product rail `app` entry renders a rail
+/// row (Material or build-staged SVG icon), its tap toggles the docked
+/// panel on the left/right dock slot, and a STOCK shell renders neither
+/// rows nor slots (REG-STOCK-1). Dock-slot behavior details (clamps,
+/// single-panel mode, persistence) live in the PanelRegistry unit tests;
+/// the bridge/open_app seams have their own suites.
+library;
+
+import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/main.dart' show faHomeScreen;
+import 'package:fa/panels/flutter_panel_app.dart';
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/flutter_session_manager.dart';
+import 'package:fa/services/provider_registry.dart';
+import 'package:fa/ui/app_theme.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _clockSvg =
+    '<svg viewBox="0 0 24 24">'
+    '<circle cx="12" cy="12" r="10" fill="#f00"/></svg>';
+
+const _panelProduct = FaProductConfig(
+  productId: 'panels',
+  displayName: 'Panels',
+  featureFlags: <String>{},
+  rail: [
+    FaProductRailSessionFilters(),
+    FaProductRailApp(appId: 'clock', icon: FaProductSvgIconRef(_clockSvg)),
+    FaProductRailApp(appId: 'crm', icon: FaProductMaterialIcon('extension')),
+  ],
+  flutterApps: [
+    FaProductFlutterApp(id: 'clock', entry: 'clock', title: 'Clock'),
+  ],
+);
+
+AgentService _fakeService(ExecutionEnv env) {
+  return AgentService(
+    agent: Agent(
+      model: Model(
+        id: 'test-model',
+        api: 'test-api',
+        provider: 'test',
+        baseUrl: 'https://example.com',
+        contextWindow: 100000,
+        maxTokens: 4096,
+      ),
+      systemPrompt: 'You are Fa.',
+      streamFunction: (model, context, {cancelToken}) =>
+          AssistantMessageEventStream()..end(),
+      toolRegistry: ToolRegistry(const []),
+    ),
+    env: env,
+    sessionsRoot: '/sessions',
+    config: AgentConfig(
+      providerKind: 'test',
+      modelId: 'test-model',
+      baseUrl: 'https://example.com',
+      apiKey: '',
+    ),
+  );
+}
+
+/// A deterministic stand-in for the product's build-registered clock
+/// module: the registry wires builders at compile time, tests register the
+/// same way ([FlutterPanelApps.register]).
+final class _FixedClockPanel extends StatelessWidget {
+  const _FixedClockPanel();
+
+  @override
+  Widget build(BuildContext context) => const Center(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [Icon(Icons.schedule), SizedBox(height: 8), Text('12:34')],
+    ),
+  );
+}
+
+Future<void> _pumpShell(
+  WidgetTester tester, {
+  required FaProductConfig productConfig,
+}) async {
+  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final env = MemoryExecutionEnv();
+  final registry = ProviderRegistry.inMemory();
+  final service = _fakeService(env);
+  final manager = FlutterSessionManager(env: env, sessionsRoot: '/sessions')
+    ..addSession('fake-session', service);
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildFahTheme(),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: ProductConfigScope(
+        productConfig: productConfig,
+        child: Builder(
+          builder: (context) => faHomeScreen(
+            context: context,
+            manager: manager,
+            registry: registry,
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUpAll(() {
+    FlutterPanelApps.register('clock', (context) => const _FixedClockPanel());
+  });
+  tearDownAll(() {
+    FlutterPanelApps.unregisterForTest('clock');
+  });
+
+  testWidgets('rail app rows render with SVG and material icons; tap docks the '
+      'embedded module on the LEFT slot; second tap undocks (gh-2620 AC1)', (
+    tester,
+  ) async {
+    await _pumpShell(tester, productConfig: _panelProduct);
+    // The rows exist; the clock row carries the staged SVG icon (the
+    // shell's brand logo is its own SvgPicture — scope to the row).
+    final clockRow = find.byKey(const ValueKey('productRailApp-clock'));
+    expect(clockRow, findsOneWidget);
+    expect(find.byKey(const ValueKey('productRailApp-crm')), findsOneWidget);
+    expect(
+      find.descendant(of: clockRow, matching: find.byType(SvgPicture)),
+      findsOneWidget,
+    );
+    // No dock slots before any toggle.
+    expect(find.byKey(const ValueKey('panelDock-left')), findsNothing);
+    expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('productRailApp-clock')));
+    await tester.pumpAndSettle();
+    final leftSlot = find.byKey(const ValueKey('panelDock-left'));
+    expect(leftSlot, findsOneWidget);
+    expect(
+      find.descendant(of: leftSlot, matching: find.text('Clock')),
+      findsWidgets,
+    );
+    expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
+
+    // The toggle undocks again (AC1 second tap).
+    await tester.tap(find.byKey(const ValueKey('productRailApp-clock')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('panelDock-left')), findsNothing);
+  });
+
+  testWidgets('stock shell renders no rail app rows and no dock slots '
+      '(REG-STOCK-1)', (tester) async {
+    await _pumpShell(tester, productConfig: FaProductConfig.stock);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget.key is ValueKey &&
+            (widget.key as ValueKey).value.toString().startsWith(
+              'productRailApp-',
+            ),
+      ),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('panelDock-left')), findsNothing);
+    expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
+  });
+
+  testWidgets(
+    'an app id with neither a flutterApps entry nor an installed JSR app '
+    'taps inertly — no slot, no crash (gh-2620)',
+    (tester) async {
+      await _pumpShell(
+        tester,
+        productConfig: const FaProductConfig(
+          productId: 'panels',
+          displayName: 'Panels',
+          featureFlags: <String>{},
+          rail: [
+            FaProductRailSessionFilters(),
+            FaProductRailApp(appId: 'missing'),
+          ],
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('productRailApp-missing')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('panelDock-left')), findsNothing);
+      expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

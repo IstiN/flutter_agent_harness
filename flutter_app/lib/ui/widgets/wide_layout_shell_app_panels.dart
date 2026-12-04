@@ -56,8 +56,11 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         .singleOrNull;
     final builder = FlutterPanelApps.builderFor(appId);
     if (declared == null || builder == null) {
-      AppLog.i('panels', 'flutter panel "$appId" has no build-registered '
-          'builder — the product build must register flutterApps entries');
+      AppLog.i(
+        'panels',
+        'flutter panel "$appId" has no build-registered '
+            'builder — the product build must register flutterApps entries',
+      );
       return null;
     }
     final app = FlutterPanelApp(
@@ -82,6 +85,8 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       env: service.env,
       permissionsStore: _panelPermissionsStore(service),
       llmHandler: service.completeOnce,
+      // gh-2620: the docked app may dock/move itself (jsr.fa.panels.*).
+      panelsHost: panelsBridgeCall,
       onSendToAgent: (message) =>
           forwardAppMessageToAgent(widget.manager, message),
       fsRevision: service.fsRevision,
@@ -92,8 +97,7 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
   }
 
   AppPermissionsStore _panelPermissionsStore(AgentService service) =>
-      panelPermissionsStore ??=
-          AppPermissionsStore(service.env, const {});
+      panelPermissionsStore ??= AppPermissionsStore(service.env, const {});
 
   /// The LEFT dock slot (between the sidebar and the chat) — null unless
   /// a panel is open.
@@ -155,7 +159,8 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       _toggleResolvedPanelApp(entry, PanelKind.flutter, embedded.title);
       return;
     }
-    final info = panelJsrApps[entry.appId] ??
+    final info =
+        panelJsrApps[entry.appId] ??
         runningApps
             .where((presentation) => presentation.app.id == entry.appId)
             .firstOrNull
@@ -175,7 +180,7 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         AppLog.i(
           'panels',
           'rail app "${entry.appId}" is neither a flutterApps id nor an '
-          'installed JSR app — nothing to dock',
+              'installed JSR app — nothing to dock',
         );
         return;
       }
@@ -195,10 +200,7 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     _closeCenterInstance(entry.appId);
     // Last wins (OQ-1): docking on the right displaces a docked right
     // presentation; the left dock and the right presentation coexist.
-    final resolvedDock = panelRegistry.resolveDock(
-      entry.dock,
-      entry.appId,
-    );
+    final resolvedDock = panelRegistry.resolveDock(entry.dock, entry.appId);
     if (resolvedDock == PanelDock.right && appPresentation != null) {
       unawaited(dismissPresentedSurface());
     }
@@ -210,9 +212,39 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
   /// persisted state (jsr.storage).
   void _closeCenterInstance(String appId) {
     if (section != WideShellSection.apps) return;
-    setState(() => section = WideShellSection.chats);
+    updateShell(() => section = WideShellSection.chats);
     final navigator = appsNavigatorKey.currentState;
     navigator?.popUntil((route) => route.isFirst);
+  }
+
+  /// gh-2620: the open_app `dock` arg seam — opens the app in the
+  /// requested dock (open, NOT toggle) and returns true; false lets the
+  /// caller keep its center push (e.g. the shell cannot dock right now).
+  Future<bool> presentDockedJsApp({
+    required BuildContext context,
+    required JsAppInfo app,
+    required FaProductPanelDock dock,
+  }) async {
+    if (!mounted) return false;
+    final product = ProductConfigScope.of(context);
+    final embedded = product.flutterApps
+        .where((candidate) => candidate.id == app.id)
+        .singleOrNull;
+    if (embedded != null && FlutterPanelApps.builderFor(app.id) == null) {
+      return false;
+    }
+    final resolvedDock = panelRegistry.resolveDock(dock, app.id);
+    if (resolvedDock == PanelDock.right && appPresentation != null) {
+      unawaited(dismissPresentedSurface());
+    }
+    _closeCenterInstance(app.id);
+    panelJsrApps[app.id] = app;
+    panelRegistry.open(
+      appId: app.id,
+      kind: embedded != null ? PanelKind.flutter : PanelKind.jsr,
+      dock: dock,
+    );
+    return true;
   }
 
   /// The `jsr.fa.panels.*` bridge host seam: the CALLING app asks the
@@ -233,12 +265,10 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
           'right' => FaProductPanelDock.right,
           _ => FaProductPanelDock.left,
         };
-        final embedded = ProductConfigScope.of(context).flutterApps
-            .where((app) => app.id == appId)
-            .singleOrNull;
-        final kind = embedded != null
-            ? PanelKind.flutter
-            : PanelKind.jsr;
+        final embedded = ProductConfigScope.of(
+          context,
+        ).flutterApps.where((app) => app.id == appId).singleOrNull;
+        final kind = embedded != null ? PanelKind.flutter : PanelKind.jsr;
         if (kind == PanelKind.jsr && panelJsrApps[appId] == null) {
           final service = widget.manager.active?.service;
           if (service != null) {

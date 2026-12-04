@@ -124,7 +124,9 @@ void main() {
         final outcome = await runAppPreflight(
           'demo',
           env,
-          testRunner: _FakeRunner(FlutterTestResult(passed: false, output: huge)),
+          testRunner: _FakeRunner(
+            FlutterTestResult(passed: false, output: huge),
+          ),
         );
         expect(outcome, isA<AppPreflightFailed>());
         expect(outcome!.gate, 'flutter-test');
@@ -183,7 +185,7 @@ void main() {
       final launched = <String>[];
       final tool = openAppTool(
         env,
-        launcher: (app) => launched.add(app.id),
+        launcher: (app, {dock}) => launched.add(app.id),
         preflight: (id) async =>
             const AppPreflightFailed(gate: 'flutter-test', excerpt: 'RED'),
       );
@@ -204,7 +206,7 @@ void main() {
       final launched = <String>[];
       final tool = openAppTool(
         env,
-        launcher: (app) => launched.add(app.id),
+        launcher: (app, {dock}) => launched.add(app.id),
         preflight: (id) async => const AppPreflightPassed(gate: 'smoke'),
       );
       await tool.execute({'id': 'demo'}, null, null);
@@ -217,7 +219,7 @@ void main() {
       await _seedDemoApp(env);
       final service = _fakeService(env);
       addTearDown(service.dispose);
-      service.appLauncher = (app) {};
+      service.appLauncher = (app, {dock}) {};
       final tool = service.toolsForTest
           .where((t) => t.name == openAppToolName)
           .cast<AgentTool>()
@@ -269,8 +271,7 @@ void main() {
           );
         };
 
-    testWidgets(
-        'an app whose engine cannot boot fails the smoke gate with a '
+    testWidgets('an app whose engine cannot boot fails the smoke gate with a '
         'named, bounded excerpt (never a silent pass)', (tester) async {
       final env = MemoryExecutionEnv();
       await _seedDemoApp(env);
@@ -292,26 +293,28 @@ void main() {
     });
 
     testWidgets(
-        'an unstageable app folder fails at staging — the engine factory '
-        'is never reached', (tester) async {
-      final env = MemoryExecutionEnv(); // no apps/demo at all
-      var factoryCalls = 0;
-      final outcome = (await tester.runAsync(
-        () => runSmokeRenderGate(
-          demoApp(),
-          env,
-          renderBudget: const Duration(milliseconds: 100),
-          engineFactory: bootFailFactory(onCall: () => factoryCalls++),
-        ),
-      ))!;
-      expect(outcome, isA<AppPreflightFailed>());
-      expect(outcome.gate, 'smoke-render');
-      expect(
-        (outcome as AppPreflightFailed).excerpt,
-        contains('could not stage the app copy'),
-      );
-      expect(factoryCalls, 0, reason: 'staging failure stops before boot');
-    });
+      'an unstageable app folder fails at staging — the engine factory '
+      'is never reached',
+      (tester) async {
+        final env = MemoryExecutionEnv(); // no apps/demo at all
+        var factoryCalls = 0;
+        final outcome = (await tester.runAsync(
+          () => runSmokeRenderGate(
+            demoApp(),
+            env,
+            renderBudget: const Duration(milliseconds: 100),
+            engineFactory: bootFailFactory(onCall: () => factoryCalls++),
+          ),
+        ))!;
+        expect(outcome, isA<AppPreflightFailed>());
+        expect(outcome.gate, 'smoke-render');
+        expect(
+          (outcome as AppPreflightFailed).excerpt,
+          contains('could not stage the app copy'),
+        );
+        expect(factoryCalls, 0, reason: 'staging failure stops before boot');
+      },
+    );
   });
 }
 

@@ -84,6 +84,7 @@ class AppPermissions {
     this.media = false,
     this.keys = false,
     this.theme = false,
+    this.panels = false,
   });
 
   factory AppPermissions.fromJson(Map<String, Object?> json) {
@@ -103,6 +104,7 @@ class AppPermissions {
       media: json['media'] == true,
       keys: json['keys'] == true,
       theme: json['theme'] == true,
+      panels: json['panels'] == true,
     );
   }
 
@@ -147,6 +149,10 @@ class AppPermissions {
   /// active one, apply one WITH user consent per call (issue #169).
   final bool theme;
 
+  /// The dock-panels API (`jsr.fa.panels.open/close/dock/isOpen`) —
+  /// docking the app's own content in a shell panel (gh-2620).
+  final bool panels;
+
   AppPermissions copyWith({
     bool? network,
     bool? llm,
@@ -189,6 +195,7 @@ class AppPermissions {
     'media': media,
     'keys': keys,
     'theme': theme,
+    'panels': panels,
   };
 }
 

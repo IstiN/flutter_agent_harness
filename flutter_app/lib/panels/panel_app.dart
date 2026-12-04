@@ -5,7 +5,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:fa/apps/apps_store.dart';
-import 'package:fa/apps/js_app_engine.dart' show FaLlmHandler;
+import 'package:fa/apps/js_app_engine.dart' show FaLlmHandler, FaPanelsHost;
 import 'package:fa/apps/js_app_view.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -93,6 +93,7 @@ class JsrPanelApp implements PanelApp {
     required this.permissionsStore,
     required this.onClose,
     this.llmHandler,
+    this.panelsHost,
     this.onSendToAgent,
     this.fsRevision,
     this.appService,
@@ -102,6 +103,10 @@ class JsrPanelApp implements PanelApp {
   final ExecutionEnv env;
   final AppPermissionsStore permissionsStore;
   final FaLlmHandler? llmHandler;
+
+  /// gh-2620: the shell's dock-panels seam — lets a panel-docked app
+  /// dock/move ITSELF via `jsr.fa.panels.*`.
+  final FaPanelsHost? panelsHost;
   final Future<AgentService?> Function(FaAppMessage message)? onSendToAgent;
   final ValueNotifier<int>? fsRevision;
   final AgentService? appService;
@@ -120,6 +125,7 @@ class JsrPanelApp implements PanelApp {
       env: env,
       permissionsStore: permissionsStore,
       llmHandler: llmHandler,
+      panelsHost: panelsHost,
       onSendToAgent: onSendToAgent,
       fsRevision: fsRevision,
       agentService: appService,

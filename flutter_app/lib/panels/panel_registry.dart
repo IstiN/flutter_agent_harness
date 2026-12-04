@@ -136,6 +136,7 @@ class PanelRegistry extends ChangeNotifier {
     if (identical(_store, store)) return;
     _store = store;
   }
+
   FaProductPanelMode _mode = FaProductPanelMode.auto;
   double _viewportWidth = double.infinity;
   final Map<PanelDock, PanelPlacement> _placements = {};

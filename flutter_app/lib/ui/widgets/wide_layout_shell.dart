@@ -688,10 +688,12 @@ class WideLayoutShellState extends State<WideLayoutShell>
     unawaited(_ensureChatStores());
     // gh-2620 AC9: the session fence — sign-out/account switch closes
     // every JSR panel (embedded flutter panels stay; they re-resolve
-    // identity from the product session).
+    // identity from the product session), and the geometry store
+    // re-wires to the new identity's namespace (a sign-out no-ops).
     if (manager?.hasAccount != true && panelRegistry.placements.isNotEmpty) {
       panelRegistry.closeAllJsr();
     }
+    unawaited(_wirePanelStore());
     if (mounted) setState(() {});
   }
 
@@ -943,6 +945,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       onOpen: (metadata) => openPersistedSession(metadata),
     );
     jsAppPanelPresenter = _presentJsApp;
+    jsAppDockPresenter = presentDockedJsApp;
     FaChatHost.jsAppNavigatorKey = appsNavigatorKey;
     FaChatHost.revealJsApps = _revealApps;
     FaChatHost.revealActiveChat = revealActiveChat;
@@ -995,6 +998,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     panelRegistry.removeListener(_onPanelsChanged);
     panelRegistry.dispose();
     if (jsAppPanelPresenter == _presentJsApp) jsAppPanelPresenter = null;
+    if (jsAppDockPresenter == presentDockedJsApp) jsAppDockPresenter = null;
     if (FaChatHost.jsAppNavigatorKey == appsNavigatorKey) {
       FaChatHost.jsAppNavigatorKey = null;
     }

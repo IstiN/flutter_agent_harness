@@ -14,8 +14,11 @@ const openAppToolName = 'open_app';
 
 /// Host callback that opens [app] for the user — the chat screen installs it
 /// and pushes the app's [JsAppView]. `null` on the service unregisters the
-/// tool (the safe headless default).
-typedef AppLauncher = FutureOr<void> Function(JsAppInfo app);
+/// tool (the safe headless default). [dock] rides the gh-2620 `open_app`
+/// `dock` argument: the shell docks the app in a panel when it can (null =
+/// the classic center surface).
+typedef AppLauncher =
+    FutureOr<void> Function(JsAppInfo app, {FaProductPanelDock? dock});
 
 /// Creates the `open_app` tool bound to [launcher].
 ///
@@ -54,6 +57,15 @@ AgentTool openAppTool(
           'type': 'string',
           'description': 'Id of the app to open (its apps/<id> folder name)',
         },
+        'dock': {
+          'type': 'string',
+          'enum': ['left', 'right', 'auto'],
+          'description':
+              'Open the app docked in a side panel next to the chat instead '
+              'of the full-screen surface: left or right dock, auto lets '
+              'the shell pick (its remembered dock, else left). The chat '
+              'stays readable while the app is docked.',
+        },
       },
       'required': ['id'],
     },
@@ -62,6 +74,16 @@ AgentTool openAppTool(
       if (id.isEmpty) {
         throw StateError('open_app needs a non-empty "id"');
       }
+      final dockArg = arguments['dock']?.toString().trim();
+      final FaProductPanelDock? dock = switch (dockArg) {
+        null || '' => null,
+        'left' => FaProductPanelDock.left,
+        'right' => FaProductPanelDock.right,
+        'auto' => FaProductPanelDock.auto,
+        _ => throw StateError(
+          'open_app "dock" must be "left", "right" or "auto", got: $dockArg',
+        ),
+      };
       final apps = await AppsStore(env).listApps();
       JsAppInfo? match;
       for (final app in apps) {
@@ -90,8 +112,12 @@ AgentTool openAppTool(
           throw StateError(outcome.toString());
         }
       }
-      await launcher(app);
-      return ToolExecutionResult.text("Opened app '${app.name}'");
+      await launcher(app, dock: dock);
+      return ToolExecutionResult.text(
+        dock == null
+            ? "Opened app '${app.name}'"
+            : "Opened app '${app.name}' docked (${dock.name})",
+      );
     },
   );
 }

@@ -109,7 +109,10 @@ class _AppsGridViewState extends State<AppsGridView> {
           Positioned.fill(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: [_buildChrome(context), Expanded(child: _buildBody())],
+              children: [
+                _buildChrome(context),
+                Expanded(child: _buildBody()),
+              ],
             ),
           ),
         ],

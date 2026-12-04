@@ -57,6 +57,17 @@ typedef FaLlmHandler =
 typedef FaPlatformHandler =
     Future<Object?> Function(String action, Map<String, Object?> args);
 
+/// gh-2620 dock-panels host seam behind `jsr.fa.panels.*`. The shell
+/// installs it only where a panel-capable wide shell is running; it
+/// receives the CALLING app's id (I5: an app may dock only its own
+/// content) plus the bridge method and args.
+typedef FaPanelsHost =
+    Future<Map<String, Object?>> Function(
+      String appId, {
+      required String method,
+      required Map<String, Object?> args,
+    });
+
 /// Read source for the host's merged secrets (dotenv + saved keys) behind
 /// the `jsr.fa.keys.list/get` bridge calls; returns a fresh name → value
 /// map on every call.
@@ -106,6 +117,10 @@ abstract interface class FaThemeBridge {
 /// - `jsr.fa.home.*` (and the legacy `jsr.fa.homekit(action, …)` calls) →
 ///   [AppPermissions.homekit] (real backend via [HomeApi], iOS HomeKit;
 ///   requests OS access on first use)
+/// - `jsr.fa.panels.open/close/dock/isOpen` → [AppPermissions.panels]
+///   (docks the app's OWN content in a shell panel; the wide shell
+///   installs the [FaPanelsHost] — other hosts reject with "not
+///   available on this host")
 /// - `jsr.fa.asr.record` / `jsr.fa.asr.transcribe` →
 ///   [AppPermissions.microphone] (real backend via [AsrApi]; requests OS
 ///   microphone access on first use; transcription rides the configured
@@ -150,6 +165,7 @@ class JsAppEngine {
     required this.permissions,
     this.entryFile = defaultEntryFile,
     this.llmHandler,
+    this.panelsHost,
     this.platformHandler,
     this.calendar,
     this.contacts,
@@ -184,6 +200,7 @@ class JsAppEngine {
   /// ([JsTileWidgetInfo.entry]) when the engine powers a launcher live tile.
   final String entryFile;
   final FaLlmHandler? llmHandler;
+  final FaPanelsHost? panelsHost;
   final FaPlatformHandler? platformHandler;
 
   /// The `jsr.theme` map the app boots with (see `js_theme.dart`); later
@@ -1056,6 +1073,17 @@ jsr.fa.home = {
   setTemperature: function(args) { return jsr.fa.call('home.setTemperature', args); },
 };
 
+// Dock panels (gh-2620), gated on the `panels` manifest flag. The host
+// installs the bridge only where a panel-capable shell is running; an
+// app may ever only dock its own content (the host receives the caller
+// id). open({side: 'left'|'right'}), dock({side}), close(), isOpen().
+jsr.fa.panels = {
+  open: function(args) { return jsr.fa.call('panels.open', args); },
+  close: function() { return jsr.fa.call('panels.close', {}); },
+  dock: function(args) { return jsr.fa.call('panels.dock', args); },
+  isOpen: function() { return jsr.fa.call('panels.isOpen', {}); },
+};
+
 // Microphone capture + speech-to-text, gated on the `microphone` manifest
 // flag. record({seconds}) → {path, durationMs, sampleRate};
 // transcribe({path}) → {text}.
@@ -1332,6 +1360,10 @@ Object.defineProperty(jsr, 'onBack', {
   /// including the permission-denied error an unknown prefix produces.
   late final Map<String, Future<Object?> Function(Map<String, Object?> args)>
   _faHandlers = {
+    'panels.open': (args) => _faPanels('panels.open', args),
+    'panels.close': (args) => _faPanels('panels.close', args),
+    'panels.dock': (args) => _faPanels('panels.dock', args),
+    'panels.isOpen': (args) => _faPanels('panels.isOpen', args),
     'llm': (args) => _faLlm('llm', args),
     'llm.chat': (args) => _faLlm('llm.chat', args),
     'llm.stream': (args) => _faLlm('llm.stream', args),

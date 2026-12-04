@@ -10,7 +10,7 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:fa_ui/fa_ui.dart' as fa_ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show imageRegistryConfig, imageSurfaceLines;
+    show FaProductPanelDock, imageRegistryConfig, imageSurfaceLines;
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 import 'package:fa/apps/apps_store.dart';
@@ -370,12 +370,21 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Fire-and-forget: [pushJsApp] awaits the pushed route, which completes
   /// only when the user LEAVES the app — awaiting it here would block the
   /// agent's tool call (and its result to the model) until then.
-  Future<void> _launchApp(JsAppInfo app) async {
+  Future<void> _launchApp(JsAppInfo app, {FaProductPanelDock? dock}) async {
     if (!mounted) return;
     final launcher = fa_ui.FaChatHost.appLauncher;
     if (launcher != null) {
       launcher(context, app.id);
       return;
+    }
+    // gh-2620: the open_app `dock` arg — a panel-capable wide shell
+    // docks the app beside the chat; anything else keeps the center push.
+    if (dock != null) {
+      final dockPresenter = jsAppDockPresenter;
+      if (dockPresenter != null &&
+          await dockPresenter(context: context, app: app, dock: dock)) {
+        return;
+      }
     }
     unawaited(
       pushJsApp(

@@ -479,24 +479,22 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
         ),
         // gh-2620: the LEFT panel dock — null (nothing rendered) unless a
         // rail `app` entry / panels bridge / open_app docked a panel left.
-        if (buildPanelDockSlot(
+        ?buildPanelDockSlot(
           PanelDockSide.left,
           constraints: constraints,
           railLeading: railLeading,
           sidebarWidthNow: sidebarWidth,
-        ) case final leftDock?)
-          leftDock,
+        ),
         Expanded(child: _buildWideCenterColumn(colors, tokens)),
         if (slotVisible && !floatingPanel) buildDockedPresentationSlot(reveal),
         // gh-2620: the RIGHT panel dock — the last tenant (a presentation
         // displaces it on open).
-        if (buildPanelDockSlot(
+        ?buildPanelDockSlot(
           PanelDockSide.right,
           constraints: constraints,
           railLeading: railLeading,
           sidebarWidthNow: sidebarWidth,
-        ) case final rightDock?)
-          rightDock,
+        ),
       ],
     );
   }

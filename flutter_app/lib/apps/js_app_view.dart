@@ -164,6 +164,7 @@ class JsAppView extends StatefulWidget {
     required this.env,
     required this.permissionsStore,
     this.llmHandler,
+    this.panelsHost,
     this.platformHandler,
     this.onSendToAgent,
     this.fsRevision,
@@ -182,6 +183,7 @@ class JsAppView extends StatefulWidget {
   final ExecutionEnv env;
   final AppPermissionsStore permissionsStore;
   final FaLlmHandler? llmHandler;
+  final FaPanelsHost? panelsHost;
   final FaPlatformHandler? platformHandler;
 
   /// Transcriber behind the `jsr.fa.asr.transcribe` bridge call; `null`
@@ -441,6 +443,7 @@ class _JsAppViewState extends State<JsAppView> {
       env: widget.env,
       permissions: effective,
       llmHandler: widget.llmHandler,
+      panelsHost: widget.panelsHost,
       platformHandler: widget.platformHandler,
       asrTranscriber:
           widget.asrTranscriber ??
