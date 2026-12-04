@@ -278,6 +278,73 @@ void main() {
   );
 
   test(
+    'UT-STATE-1: overallState ranks per-file statuses severity-first',
+    () async {
+      final (controller, engine, provider, _) = await makeController();
+      addTearDown(controller.dispose);
+      // No snapshot yet → the loading arm.
+      expect(controller.overallState.status, DriveSyncStatus.localOnly);
+      expect(controller.overallState.providerDetails, 'loading');
+
+      // A synced pull → synced + the latest lastSyncedAt.
+      provider.records[testDrivePath.absolute] = bytesOf('state data');
+      await controller.refresh();
+      await controller.pull();
+      await controller.refresh();
+      expect(controller.overallState.status, DriveSyncStatus.synced);
+      expect(controller.overallState.lastSyncedAt, isNotNull);
+
+      // A queued write flips the aggregate dirty flag and carries the
+      // head operation id.
+      await controller.enqueueUpload(testDrivePath, bytesOf('dirty'));
+      expect(controller.overallState.dirty, isTrue);
+      final queued = await engine.store.load(testDriveScope.mountKey);
+      expect(
+        controller.overallState.operationId,
+        queued.pending.first.operationId,
+      );
+
+      // Each severity-ranked status surfaces as the aggregate the moment
+      // one file carries it (the drive badge's band selection).
+      const ranks = [
+        DriveSyncStatus.conflict,
+        DriveSyncStatus.providerReauthRequired,
+        DriveSyncStatus.planInactive,
+        DriveSyncStatus.quotaExceeded,
+        DriveSyncStatus.permanentError,
+        DriveSyncStatus.syncing,
+      ];
+      for (final status in ranks) {
+        final snapshot = await engine.store.load(testDriveScope.mountKey);
+        final files = {...snapshot.files};
+        files[testDrivePath.absolute] = files[testDrivePath.absolute]!.copyWith(
+          status: status,
+        );
+        await engine.store.save(
+          snapshot.copyWith(files: files),
+          expectedStorageRevision: snapshot.storageRevision,
+        );
+        await controller.refresh();
+        expect(
+          controller.overallState.status,
+          status,
+          reason: '$status outranks the remaining per-file statuses',
+        );
+      }
+
+      // No files at all → the no-drive-files arm.
+      final snapshot = await engine.store.load(testDriveScope.mountKey);
+      await engine.store.save(
+        snapshot.copyWith(files: const {}),
+        expectedStorageRevision: snapshot.storageRevision,
+      );
+      await controller.refresh();
+      expect(controller.overallState.status, DriveSyncStatus.localOnly);
+      expect(controller.overallState.providerDetails, 'no drive files');
+    },
+  );
+
+  test(
     'UT-TIMER-1: a failing scheduled flush is recorded, never rethrown',
     () async {
       // gh-2618 review: the debounce Timer's future is unobserved — an

@@ -293,31 +293,45 @@ final class HydratingEnv extends ForwardingFs
       return null;
     }
     try {
-      final content = await delegate.readBinaryFile(mapPath(sandboxPath));
-      if (!content.isOk) return null; // vanished between write and capture
-      final bytes = content.valueOrNull!;
-      if (bytes.length > eng.provider.capabilities.maxFileBytes) {
-        await eng.markTooLarge(sc, identity!, drivePath, bytes.length);
-        return null;
-      }
-      await eng.enqueueUpload(sc, identity!, drivePath, bytes);
-      return null;
+      return await _captureUploadBytes(eng, sc, sandboxPath, drivePath);
     } on DriveProviderException catch (error) {
-      return FileError(
-        FileErrorCode.unknown,
-        'drive capture failed: ${error.kind.name} — ${error.message}',
-        path: sandboxPath,
+      return _captureFailure(
+        sandboxPath,
+        '${error.kind.name} — ${error.message}',
         cause: error,
       );
     } on FormatException catch (error) {
-      return FileError(
-        FileErrorCode.unknown,
-        'drive capture failed: ${error.message}',
-        path: sandboxPath,
-        cause: error,
-      );
+      return _captureFailure(sandboxPath, error.message, cause: error);
     }
   }
+
+  Future<FileError?> _captureUploadBytes(
+    DriveSyncEngine eng,
+    DriveMountScope sc,
+    String sandboxPath,
+    DrivePath drivePath,
+  ) async {
+    final content = await delegate.readBinaryFile(mapPath(sandboxPath));
+    if (!content.isOk) return null; // vanished between write and capture
+    final bytes = content.valueOrNull!;
+    if (bytes.length > eng.provider.capabilities.maxFileBytes) {
+      await eng.markTooLarge(sc, identity!, drivePath, bytes.length);
+      return null;
+    }
+    await eng.enqueueUpload(sc, identity!, drivePath, bytes);
+    return null;
+  }
+
+  FileError _captureFailure(
+    String sandboxPath,
+    String detail, {
+    Object? cause,
+  }) => FileError(
+    FileErrorCode.unknown,
+    'drive capture failed: $detail',
+    path: sandboxPath,
+    cause: cause,
+  );
 
   @override
   Future<Result<void, FileError>> remove(
@@ -357,7 +371,15 @@ final class HydratingEnv extends ForwardingFs
   /// engine has no move operation and the interface keeps its shape).
   @override
   Future<Result<void, FileError>> renamePath(String from, String to) async {
-    final result = await switch (delegate) {
+    final result = await _delegateRename(from, to);
+    if (!result.isOk) return result;
+    final failure = await _captureRename(from, to);
+    if (failure != null) return Err(failure);
+    return result;
+  }
+
+  Future<Result<void, FileError>> _delegateRename(String from, String to) {
+    return switch (delegate) {
       final RenamableFileSystem renamable => renamable.renamePath(
         mapPath(from),
         mapPath(to),
@@ -372,39 +394,48 @@ final class HydratingEnv extends ForwardingFs
         ),
       ),
     };
-    if (!result.isOk) return result;
+  }
+
+  /// `null` → nothing to capture (unwired or both sides outside the mount);
+  /// a [FileError] replaces the passthrough result.
+  Future<FileError?> _captureRename(String from, String to) async {
     final eng = engine;
     final sc = scope;
+    if (!_driveWired || eng == null || sc == null) return null;
     final fromPath = _drivePath(from);
     final toPath = _drivePath(to);
-    if (!_driveWired || eng == null || sc == null) return result;
-    if (fromPath == null && toPath == null) return result;
+    if (fromPath == null && toPath == null) return null;
     try {
-      final content = await delegate.readBinaryFile(mapPath(to));
-      if (!content.isOk) return result;
-      final bytes = content.valueOrNull!;
-      if (toPath == null || fromPath == null) {
-        // Only one side is in the mount: capture what applies.
-        if (toPath != null) {
-          await _enqueueOrMark(eng, sc, toPath, bytes);
-        } else {
-          await eng.enqueueDelete(sc, identity!, fromPath!);
-        }
-        return result;
-      }
-      await _enqueueOrMark(eng, sc, toPath, bytes);
-      await eng.enqueueDelete(sc, identity!, fromPath);
-      return result;
+      return await _captureRenameArms(eng, sc, from, to, fromPath, toPath);
     } on DriveProviderException catch (error) {
-      return Err(
-        FileError(
-          FileErrorCode.unknown,
-          'drive rename capture failed: ${error.kind.name} — ${error.message}',
-          path: from,
-          cause: error,
-        ),
+      return FileError(
+        FileErrorCode.unknown,
+        'drive rename capture failed: ${error.kind.name} — ${error.message}',
+        path: from,
+        cause: error,
       );
     }
+  }
+
+  /// At least one side is inside the mount: capture what applies.
+  Future<FileError?> _captureRenameArms(
+    DriveSyncEngine eng,
+    DriveMountScope sc,
+    String from,
+    String to,
+    DrivePath? fromPath,
+    DrivePath? toPath,
+  ) async {
+    final content = await delegate.readBinaryFile(mapPath(to));
+    if (!content.isOk) return null; // vanished between rename and capture
+    final bytes = content.valueOrNull!;
+    if (toPath != null) {
+      await _enqueueOrMark(eng, sc, toPath, bytes);
+    }
+    if (fromPath != null) {
+      await eng.enqueueDelete(sc, identity!, fromPath);
+    }
+    return null;
   }
 
   Future<void> _enqueueOrMark(

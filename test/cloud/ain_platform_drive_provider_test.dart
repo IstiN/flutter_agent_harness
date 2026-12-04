@@ -307,6 +307,44 @@ void main() {
   });
 
   test(
+    'UT-DELETE-1: delete resolves the item, sends DELETE with base_revision',
+    () async {
+      final itemJson = {
+        'id': 'f1',
+        'path': 'sessions/a/old.md',
+        'size': 1,
+        'revision': 'r2',
+      };
+      final transport = recording([
+        jsonOk({
+          'items': [itemJson],
+        }),
+        jsonOk({
+          'id': 'f1',
+          'path': 'sessions/a/old.md',
+          'size': 1,
+          'revision': 'r3',
+          'deleted': true,
+        }),
+      ]);
+      final result = await provider(transport).delete(
+        DriveDeleteRequest(
+          scope: scope,
+          path: DrivePath.parse('/drive/sessions/a/old.md'),
+          operationId: 'op-del-1',
+          baseRevision: 'r2',
+        ),
+      );
+      expect(result.isOk, isTrue);
+      expect(result.valueOrNull!.revision, 'r3');
+      final deleteCall = transport.requests.last;
+      expect(deleteCall.method, 'DELETE');
+      expect(deleteCall.url.path, endsWith('/drive/files/f1'));
+      expect(deleteCall.url.queryParameters['base_revision'], 'r2');
+    },
+  );
+
+  test(
     'changes prefers the platform cursor endpoint, falls back to listing',
     () async {
       // 1. changes endpoint exists → items + nextCursor passthrough.

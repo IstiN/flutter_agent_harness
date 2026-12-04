@@ -333,7 +333,9 @@ final class DriveSyncEngine {
   }
 
   /// `null` → no change; `(key, null)` → drop the entry (placeholder delete);
-  /// `(key, state)` → upsert.
+  /// `(key, state)` → upsert. Decomposed into the three decision families
+  /// (CRAP gate): a dirty path raced by a remote delta, a remote deletion,
+  /// and a content update.
   Future<(String, DriveFileState?)?> _pullRemoteItem(
     DriveMountScope scope,
     DriveWorkspaceSnapshot snapshot,
@@ -341,77 +343,104 @@ final class DriveSyncEngine {
   ) async {
     final path = remote.path;
     final current = snapshot.files[path.absolute] ?? _emptyFile(path);
-    final hasLocal = snapshot.pending.any(
-      (operation) => operation.path.absolute == path.absolute,
-    );
-    if (hasLocal && remote.revision != current.remoteRevision) {
-      return (
-        path.absolute,
-        current.copyWith(
-          remoteRevision: remote.revision,
-          remoteSha256: remote.sha256,
-          status: DriveSyncStatus.conflict,
-          dirty: true,
-          providerDetails: 'remote delta raced a local edit',
-        ),
-      );
-    }
+    final raced = _pullRaceConflict(snapshot, path, remote, current);
+    if (raced != null) return raced;
     if (remote.deleted) {
-      // Lazy mode never silently loses local edits (E2): a dirty entry
-      // becomes an explicit conflict instead of a delete.
-      if (mode == DriveSyncMode.lazy && current.dirty) {
-        return (
-          path.absolute,
-          current.copyWith(
-            remoteRevision: remote.revision,
-            remoteSha256: null,
-            status: DriveSyncStatus.conflict,
-            dirty: true,
-            providerDetails: 'remote deleted while a local edit is pending',
-          ),
-        );
-      }
-      // A clean placeholder (cloud-known, bytes never hydrated) is dropped —
-      // there is nothing local to remove and no ghost row to keep (E8). This
-      // includes never-seen paths (the tombstone is a no-op locally).
-      final known = snapshot.files[path.absolute] != null;
-      if (mode == DriveSyncMode.lazy &&
-          !current.dirty &&
-          (!current.contentLocal || !known)) {
-        return (path.absolute, null);
-      }
-      return (path.absolute, await _pullRemoteDelete(path, current, remote));
-    }
-    if (remote.sha256 == current.localSha256 &&
-        remote.revision == current.remoteRevision) {
-      return null;
-    }
-    // Lazy mode: bytes never arrived locally → record/update the placeholder
-    // with metadata only (I2). Hydration happens explicitly via [hydrate].
-    final known = snapshot.files[path.absolute] != null;
-    if (mode == DriveSyncMode.lazy && (!current.contentLocal || !known)) {
       return (
         path.absolute,
-        DriveFileState(
-          collisionKey: current.collisionKey,
-          localRevision: current.localRevision,
-          localSha256: current.localSha256,
-          remoteRevision: remote.revision,
-          remoteSha256: remote.sha256,
-          status: DriveSyncStatus.cloudOnly,
-          dirty: false,
-          contentLocal: false,
-          size: remote.size,
-          modifiedAt: remote.modifiedAt,
-          mime: remote.mime ?? current.mime,
-          lastSyncedAt: now(),
-        ),
+        await _pullRemoteDeleted(scope, snapshot, remote, current),
       );
     }
     return (
       path.absolute,
-      await _pullRemoteDownload(scope, path, current, remote),
+      await _pullRemoteUpdate(scope, path, snapshot, remote, current),
     );
+  }
+
+  /// A dirty path whose remote revision moved is an explicit conflict —
+  /// NEVER overwritten automatically (AC4).
+  (String, DriveFileState)? _pullRaceConflict(
+    DriveWorkspaceSnapshot snapshot,
+    DrivePath path,
+    RemoteDriveItem remote,
+    DriveFileState current,
+  ) {
+    final hasLocal = snapshot.pending.any(
+      (operation) => operation.path.absolute == path.absolute,
+    );
+    if (!hasLocal || remote.revision == current.remoteRevision) return null;
+    return (
+      path.absolute,
+      current.copyWith(
+        remoteRevision: remote.revision,
+        remoteSha256: remote.sha256,
+        status: DriveSyncStatus.conflict,
+        dirty: true,
+        providerDetails: 'remote delta raced a local edit',
+      ),
+    );
+  }
+
+  /// Remote deletion: a dirty lazy entry becomes an explicit conflict (E2),
+  /// a clean never/under-hydrated placeholder is dropped with no ghost row
+  /// (E8), everything else removes through the sandbox env.
+  Future<DriveFileState?> _pullRemoteDeleted(
+    DriveMountScope scope,
+    DriveWorkspaceSnapshot snapshot,
+    RemoteDriveItem remote,
+    DriveFileState current,
+  ) async {
+    final path = remote.path;
+    if (mode == DriveSyncMode.lazy && current.dirty) {
+      return current.copyWith(
+        remoteRevision: remote.revision,
+        remoteSha256: null,
+        status: DriveSyncStatus.conflict,
+        dirty: true,
+        providerDetails: 'remote deleted while a local edit is pending',
+      );
+    }
+    final known = snapshot.files[path.absolute] != null;
+    if (mode == DriveSyncMode.lazy &&
+        !current.dirty &&
+        (!current.contentLocal || !known)) {
+      return null;
+    }
+    return _pullRemoteDelete(path, current, remote);
+  }
+
+  /// Content update: an unchanged entry is a no-op; a lazy entry without
+  /// local bytes records/updates the placeholder with metadata only (I2);
+  /// everything else downloads through [_pullRemoteDownload].
+  Future<DriveFileState?> _pullRemoteUpdate(
+    DriveMountScope scope,
+    DrivePath path,
+    DriveWorkspaceSnapshot snapshot,
+    RemoteDriveItem remote,
+    DriveFileState current,
+  ) async {
+    if (remote.sha256 == current.localSha256 &&
+        remote.revision == current.remoteRevision) {
+      return null;
+    }
+    final known = snapshot.files[path.absolute] != null;
+    if (mode == DriveSyncMode.lazy && (!current.contentLocal || !known)) {
+      return DriveFileState(
+        collisionKey: current.collisionKey,
+        localRevision: current.localRevision,
+        localSha256: current.localSha256,
+        remoteRevision: remote.revision,
+        remoteSha256: remote.sha256,
+        status: DriveSyncStatus.cloudOnly,
+        dirty: false,
+        contentLocal: false,
+        size: remote.size,
+        modifiedAt: remote.modifiedAt,
+        mime: remote.mime ?? current.mime,
+        lastSyncedAt: now(),
+      );
+    }
+    return _pullRemoteDownload(scope, path, current, remote);
   }
 
   Future<DriveFileState> _pullRemoteDelete(

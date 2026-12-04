@@ -138,6 +138,25 @@ final class FaDriveSyncConfig {
       warn('product driveSync must be a map — ignoring drive sync');
       return null;
     }
+    final uri = _parseEndpoint(node, warn);
+    if (uri == null) return null;
+    return FaDriveSyncConfig._(
+      uri,
+      _parseMode(node, warn),
+      _parsePositiveInt(
+        node,
+        'cacheBudgetBytes',
+        defaultCacheBudgetBytes,
+        warn,
+      ),
+      _parsePositiveInt(node, 'maxFileBytes', defaultMaxFileBytes, warn),
+    );
+  }
+
+  /// HTTPS-gated endpoint (I7: cleartext loopback is a dev-only concern of
+  /// the platform client, not of a shipped product profile). `null` → the
+  /// whole driveSync block is ignored (warned).
+  static Uri? _parseEndpoint(Map node, void Function(String) warn) {
     final rawEndpoint = node['endpoint'];
     if (rawEndpoint is! String) {
       warn('product driveSync.endpoint must be a URI — ignoring drive sync');
@@ -151,42 +170,41 @@ final class FaDriveSyncConfig {
       );
       return null;
     }
+    return uri;
+  }
+
+  /// Absent/unparsable mode keeps the lazy default (warned) — only the
+  /// explicit `"eager"` string flips it.
+  static DriveSyncMode _parseMode(Map node, void Function(String) warn) {
     final rawMode = node['mode'];
-    var mode = DriveSyncMode.lazy;
-    if (rawMode != null) {
-      if (rawMode == 'eager') {
-        mode = DriveSyncMode.eager;
-      } else if (rawMode != 'lazy') {
-        warn(
-          'product driveSync.mode must be "lazy" or "eager" '
-          '(got: $rawMode) — the lazy default stays',
-        );
-      }
+    if (rawMode == null) return DriveSyncMode.lazy;
+    if (rawMode == 'eager') return DriveSyncMode.eager;
+    if (rawMode != 'lazy') {
+      warn(
+        'product driveSync.mode must be "lazy" or "eager" '
+        '(got: $rawMode) — the lazy default stays',
+      );
     }
-    var budget = defaultCacheBudgetBytes;
-    final rawBudget = node['cacheBudgetBytes'];
-    if (rawBudget != null) {
-      if (rawBudget is! int || rawBudget <= 0) {
-        warn(
-          'product driveSync.cacheBudgetBytes must be a positive integer — '
-          'the default ($defaultCacheBudgetBytes) stays',
-        );
-      } else {
-        budget = rawBudget;
-      }
+    return DriveSyncMode.lazy;
+  }
+
+  /// Absent keeps [fallback]; present-but-invalid keeps the fallback with a
+  /// warning (the product still boots — the budget line is advisory).
+  static int _parsePositiveInt(
+    Map node,
+    String key,
+    int fallback,
+    void Function(String) warn,
+  ) {
+    final raw = node[key];
+    if (raw == null) return fallback;
+    if (raw is! int || raw <= 0) {
+      warn(
+        'product driveSync.$key must be a positive integer — '
+        'the default ($fallback) stays',
+      );
+      return fallback;
     }
-    var maxFileBytes = defaultMaxFileBytes;
-    final rawMax = node['maxFileBytes'];
-    if (rawMax != null) {
-      if (rawMax is! int || rawMax <= 0) {
-        warn(
-          'product driveSync.maxFileBytes must be a positive integer — '
-          'the default ($defaultMaxFileBytes) stays',
-        );
-      } else {
-        maxFileBytes = rawMax;
-      }
-    }
-    return FaDriveSyncConfig._(uri, mode, budget, maxFileBytes);
+    return raw;
   }
 }

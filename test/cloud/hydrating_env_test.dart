@@ -307,6 +307,38 @@ void main() {
   );
 
   test(
+    'renamePath INTO the mount from outside captures only the upload',
+    () async {
+      // The CRAP-gate decomposition arm: source outside /drive → no delete,
+      // destination inside → the moved bytes enqueue as an upload.
+      final (engine, store, inner) = await wired();
+      final env = envFor(inner, engine);
+      await inner.writeFile('/tmp/plain.md', 'moved bytes');
+
+      await env.renamePath('/tmp/plain.md', '/sessions/moved.md');
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.pending, hasLength(1));
+      expect(snapshot.pending.first.delete, isFalse);
+      expect(snapshot.pending.first.path.absolute, '/drive/moved.md');
+      expect(utf8.decode(snapshot.pending.first.bytes), 'moved bytes');
+    },
+  );
+
+  test('renamePath OUT of the mount captures only the delete', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+    await env.writeFile('/sessions/gone.md', 'bye');
+    await engine.flush(scope, identity);
+
+    await env.renamePath('/sessions/gone.md', '/tmp/archived.md');
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(1));
+    expect(snapshot.pending.first.delete, isTrue);
+    expect(snapshot.pending.first.path.absolute, '/drive/gone.md');
+    expect((await inner.readTextFile('/tmp/archived.md')).getOrThrow(), 'bye');
+  });
+
+  test(
     'createFileExclusive without inner support reports notSupported',
     () async {
       final (engine, store, inner) = await wired();

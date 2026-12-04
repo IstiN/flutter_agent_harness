@@ -155,24 +155,16 @@ final class DriveSyncController extends ChangeNotifier {
     }
     final snapshot = _snapshot;
     if (snapshot == null) return const DriveSyncState.localOnly('loading');
-    for (final status in [
-      DriveSyncStatus.conflict,
-      DriveSyncStatus.providerReauthRequired,
-      DriveSyncStatus.planInactive,
-      DriveSyncStatus.quotaExceeded,
-      DriveSyncStatus.permanentError,
-      DriveSyncStatus.syncing,
-    ]) {
-      if (snapshot.files.values.any((file) => file.status == status)) {
-        return DriveSyncState(
-          status: status,
-          dirty: snapshot.pending.isNotEmpty,
-          operationId: snapshot.pending.isEmpty
-              ? null
-              : snapshot.pending.first.operationId,
-          providerDetails: _detailsFor(status),
-        );
-      }
+    final dominant = _dominantStatus(snapshot);
+    if (dominant != null) {
+      return DriveSyncState(
+        status: dominant,
+        dirty: snapshot.pending.isNotEmpty,
+        operationId: snapshot.pending.isEmpty
+            ? null
+            : snapshot.pending.first.operationId,
+        providerDetails: _detailsFor(dominant),
+      );
     }
     if (snapshot.files.isEmpty) {
       return const DriveSyncState.localOnly('no drive files');
@@ -180,12 +172,36 @@ final class DriveSyncController extends ChangeNotifier {
     return DriveSyncState(
       status: DriveSyncStatus.synced,
       dirty: false,
-      lastSyncedAt: snapshot.files.values
-          .map((file) => file.lastSyncedAt)
-          .whereType<DateTime>()
-          .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a),
+      lastSyncedAt: _latestSyncedAt(snapshot),
     );
   }
+
+  /// Severity-ordered first-match scan over the per-file statuses — the
+  /// same ranking the Files band's `_driveStatusLabel` table documents.
+  static const _overallPriority = [
+    DriveSyncStatus.conflict,
+    DriveSyncStatus.providerReauthRequired,
+    DriveSyncStatus.planInactive,
+    DriveSyncStatus.quotaExceeded,
+    DriveSyncStatus.permanentError,
+    DriveSyncStatus.syncing,
+  ];
+
+  static DriveSyncStatus? _dominantStatus(DriveWorkspaceSnapshot snapshot) {
+    for (final status in _overallPriority) {
+      if (snapshot.files.values.any((file) => file.status == status)) {
+        return status;
+      }
+    }
+    return null;
+  }
+
+  static DateTime? _latestSyncedAt(DriveWorkspaceSnapshot snapshot) => snapshot
+      .files
+      .values
+      .map((file) => file.lastSyncedAt)
+      .whereType<DateTime>()
+      .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
 
   DriveSyncState stateFor(DrivePath path) {
     final file = _snapshot?.files[path.absolute];
