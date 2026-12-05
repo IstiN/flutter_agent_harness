@@ -5426,8 +5426,18 @@ jobs:
         id: gate
         run: |
           set -euo pipefail
-          assets="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" \
-            --jq '[.assets[].name]' 2>/dev/null || echo '[]')"
+          # One NAME PER LINE (.assets[].name, the assert_release_assets.sh
+          # form) — an array '[...]' emits one JSON line and grep -qxF
+          # (fixed-string, whole-line) would never match it. gh release
+          # view (not the REST tags endpoint) because at race time the
+          # daily's release is still a DRAFT and this call is the one the
+          # repo already relies on for draft visibility.
+          if ! assets="$(gh release view "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" --json assets \
+            --jq '.assets[].name' 2>/dev/null)"; then
+            echo "::warning::asset probe failed (transient API error?) — assuming the installer is absent and dispatching the build"
+            assets=''
+          fi
           if grep -qxF 'fa-setup-windows-x64.exe' <<<"$assets"; then
             echo "::notice::release ${GITHUB_REF_NAME} already carries fa-setup-windows-x64.exe (daily pre-stager won the race) — windows-app is a no-op"
             echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -5446,7 +5456,12 @@ jobs:
           rc=0
           bash scripts/dispatch_and_watch.sh build-windows.yml \
             --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
-            --title 'build-windows (tag-train installer)' \
+            # Exact displayTitle correlation: the child's run-name is
+            # "build-windows (create_release=${{ inputs.create_release }})",
+            # so the watcher title MUST be the run-name template rendered
+            # with the inputs we dispatch — a custom title never matches
+            # and the watcher would poll out (gh-2638 round 1).
+            --title 'build-windows (create_release=false)' \
             -f version="${GITHUB_REF_NAME}" \
             -f create_release=false \
             --out-run-id run_id.txt || rc=$?
