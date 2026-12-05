@@ -72,6 +72,32 @@ final class DriveSyncEngine {
     _checkCollision(snapshot, path);
     final revision = snapshot.nextLocalRevision;
     final previous = snapshot.files[path.absolute];
+    // gh-2631 R5.2: an append storm must not enqueue N full-content
+    // operations. A second pending UPLOAD for the same path replaces the
+    // last one — same idempotency key (never sent remote, so reuse is
+    // safe), latest bytes/sha/fingerprint, latest local revision. Older
+    // same-path uploads deeper in the queue and pending deletes are
+    // untouched (a delete must replay before the re-created upload).
+    final pending = [...snapshot.pending];
+    // gh-2631 review (PRRT_…DtS2): coalescing must never cross a pending
+    // delete — replacing an upload that sits BEFORE a same-path delete
+    // would move the new upload ahead of it and the replay would
+    // tombstone the re-created file. Search only the segment after the
+    // last same-path pending delete; an upload before that delete stays
+    // untouched and the new upload is appended (replay order intact).
+    final lastDelete = pending.lastIndexWhere(
+      (candidate) =>
+          candidate.delete && candidate.path.absolute == path.absolute,
+    );
+    final searchFrom = lastDelete + 1;
+    var coalesceAt = -1;
+    for (var i = pending.length - 1; i >= searchFrom; i--) {
+      final candidate = pending[i];
+      if (!candidate.delete && candidate.path.absolute == path.absolute) {
+        coalesceAt = i;
+        break;
+      }
+    }
     final operation = _newOperation(
       scope: scope,
       path: path,
@@ -79,7 +105,13 @@ final class DriveSyncEngine {
       baseRevision: previous?.remoteRevision,
       localRevision: revision,
       authGeneration: identity.authGeneration,
+      operationId: coalesceAt >= 0 ? pending[coalesceAt].operationId : null,
     );
+    if (coalesceAt >= 0) {
+      pending[coalesceAt] = operation;
+    } else {
+      pending.add(operation);
+    }
     final files = {...snapshot.files};
     files[path.absolute] = DriveFileState(
       collisionKey: path.collisionKey,
@@ -97,7 +129,7 @@ final class DriveSyncEngine {
       snapshot.copyWith(
         nextLocalRevision: revision + 1,
         files: files,
-        pending: [...snapshot.pending, operation],
+        pending: pending,
       ),
       expectedStorageRevision: snapshot.storageRevision,
     );
@@ -245,46 +277,12 @@ final class DriveSyncEngine {
         );
       }
       if (!result.isOk) {
-        final error = result.error!;
-        var files = {...snapshot.files};
-        var current = files[operation.path.absolute];
-        if (error.kind == DriveErrorKind.preconditionFailed) {
-          final remote = await provider.get(scope, operation.path);
-          if (remote.isOk) {
-            current = (current ?? _emptyFile(operation.path)).copyWith(
-              remoteRevision: remote.value!.revision,
-              remoteSha256: remote.value!.sha256,
-              status: DriveSyncStatus.conflict,
-              dirty: true,
-              providerDetails: 'remote changed from the conditional base',
-            );
-          } else {
-            current = (current ?? _emptyFile(operation.path)).copyWith(
-              status: DriveSyncStatus.conflict,
-              dirty: true,
-              providerDetails: error.message,
-            );
-          }
-        } else {
-          final syncState = DriveSyncState(
-            status: DriveSyncStatus.syncing,
-            dirty: true,
-            localRevision:
-                '${current?.localRevision ?? operation.localRevision}',
-            baseRevision: baseRevision,
-            operationId: operation.operationId,
-          ).fromError(error, now: now());
-          current = (current ?? _emptyFile(operation.path)).copyWith(
-            status: syncState.status,
-            dirty: true,
-            providerDetails: error.message,
-            retryAt: syncState.retryAt,
-          );
-        }
-        files[operation.path.absolute] = current;
-        return store.save(
-          snapshot.copyWith(files: files),
-          expectedStorageRevision: snapshot.storageRevision,
+        return _recordFlushFailure(
+          scope,
+          snapshot,
+          operation,
+          baseRevision,
+          result.error!,
         );
       }
 
@@ -316,6 +314,76 @@ final class DriveSyncEngine {
       );
     }
     return snapshot;
+  }
+
+  /// Records a failed flush operation on its entry and persists the
+  /// snapshot. Typed arms: a conditional-write mismatch becomes an
+  /// explicit conflict (kept queued, resolved by the user); an over-cap
+  /// upload rejection fences the entry `tooLargeForDrive` and DROPS the
+  /// pending operation — never retried, local bytes kept (AC6 / owner
+  /// major 4b); everything else records the retry state (the next flush
+  /// retries it).
+  Future<DriveWorkspaceSnapshot> _recordFlushFailure(
+    DriveMountScope scope,
+    DriveWorkspaceSnapshot snapshot,
+    DriveOperationRecord operation,
+    String? baseRevision,
+    DriveProviderException error,
+  ) async {
+    final files = {...snapshot.files};
+    var current = files[operation.path.absolute];
+    if (error.kind == DriveErrorKind.preconditionFailed) {
+      final remote = await provider.get(scope, operation.path);
+      if (remote.isOk) {
+        current = (current ?? _emptyFile(operation.path)).copyWith(
+          remoteRevision: remote.value!.revision,
+          remoteSha256: remote.value!.sha256,
+          status: DriveSyncStatus.conflict,
+          dirty: true,
+          providerDetails: 'remote changed from the conditional base',
+        );
+      } else {
+        current = (current ?? _emptyFile(operation.path)).copyWith(
+          status: DriveSyncStatus.conflict,
+          dirty: true,
+          providerDetails: error.message,
+        );
+      }
+    } else if (error.kind == DriveErrorKind.tooLarge && !operation.delete) {
+      current = (current ?? _emptyFile(operation.path)).copyWith(
+        status: DriveSyncStatus.tooLargeForDrive,
+        dirty: false,
+        providerDetails: error.message,
+        retryAt: null,
+      );
+      files[operation.path.absolute] = current;
+      return store.save(
+        snapshot.copyWith(
+          files: files,
+          pending: [...snapshot.pending]..removeAt(0),
+        ),
+        expectedStorageRevision: snapshot.storageRevision,
+      );
+    } else {
+      final syncState = DriveSyncState(
+        status: DriveSyncStatus.syncing,
+        dirty: true,
+        localRevision: '${current?.localRevision ?? operation.localRevision}',
+        baseRevision: baseRevision,
+        operationId: operation.operationId,
+      ).fromError(error, now: now());
+      current = (current ?? _emptyFile(operation.path)).copyWith(
+        status: syncState.status,
+        dirty: true,
+        providerDetails: error.message,
+        retryAt: syncState.retryAt,
+      );
+    }
+    files[operation.path.absolute] = current;
+    return store.save(
+      snapshot.copyWith(files: files),
+      expectedStorageRevision: snapshot.storageRevision,
+    );
   }
 
   /// Pulls remote delta changes. A dirty path with a different remote revision
@@ -539,6 +607,32 @@ final class DriveSyncEngine {
           providerDetails: 'remote changed a too-large local file',
         ),
         mutation: null,
+      );
+    }
+    // gh-2631 R5.3: remote directory items record as directory placeholders
+    // in BOTH modes — the namespace has no folder bytes to download (I2),
+    // and the Files listing presents them via [DriveFileState.isDirectory].
+    // A local file replaced remotely by a directory drops its stale bytes
+    // through the deferred mutation.
+    if (remote.isDirectory) {
+      return (
+        key: path.absolute,
+        state: DriveFileState(
+          collisionKey: current.collisionKey,
+          localRevision: current.localRevision,
+          remoteRevision: remote.revision,
+          remoteSha256: null,
+          status: DriveSyncStatus.cloudOnly,
+          dirty: false,
+          contentLocal: false,
+          size: 0,
+          modifiedAt: remote.modifiedAt,
+          isDirectory: true,
+          lastSyncedAt: now(),
+        ),
+        mutation: current.contentLocal && !current.isDirectory
+            ? (path: path, bytes: null)
+            : null,
       );
     }
     final known = snapshot.files[path.absolute] != null;
@@ -854,9 +948,10 @@ final class DriveSyncEngine {
     required int localRevision,
     required int authGeneration,
     bool delete = false,
+    String? operationId,
   }) {
     final sha = cryptoSha256(bytes);
-    final id = operationId();
+    final id = operationId ?? this.operationId();
     final request = DriveUploadRequest(
       scope: scope,
       path: path,
