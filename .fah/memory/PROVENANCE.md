@@ -26,7 +26,7 @@ both together.
 ## Counts (after the gh-2626 revisit)
 
 - 791 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
-- gh-2626 pass: 165 permanent deletions + 2 delete-then-re-add
+- gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).
 - gh-2626 rework lap: two disclosed flutter_agent_memory 0.2.5 defects

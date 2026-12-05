@@ -3,8 +3,9 @@
 // PR #2619 restored the pre-gh-2185 project memory into the git file layer
 // (955 live notes + 6 tombstones). The gh-2626 relevance pass then reviewed
 // all 955 notes against the current checkout and tombstoned the stale ones
-// via the real `memory delete` flow (165 permanent deletions + 1
-// delete-then-re-add with corrected wording: n_0004 → n_0451_138e).
+// via the real `memory delete` flow (164 permanent deletions + 2
+// delete-then-re-adds with corrected wording: n_0004 → n_0451_138e and
+// n_0789 → n_0452_49a4).
 //
 // The durable reconciliation lives in `.fah/memory/PROVENANCE.md` (store
 // dir, whitelisted by the root .gitignore's gh-2607 block, inert for the
@@ -85,8 +86,10 @@ void main() {
     test('record documents the gh-2626 revisit accounting', () {
       expect(
         _count(content, RegExp(r'(\d+) permanent deletions')),
-        165,
-        reason: 'the revisit deletion count must be recorded',
+        164,
+        reason: 'the revisit deletion count must be recorded (166 tombstoned '
+            'ids minus the 2 superseded by re-adds: n_0004 → n_0451_138e, '
+            'n_0789 → n_0452_49a4)',
       );
       expect(
         content.contains('n_0451_138e'),
