@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T05:01:45.773Z",
+  "ticketKey": "pr-2628",
+  "headSha": "61b91747b5b8c27e97907b731a7d79fe9867b551",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:a17c9e1c98abd4ee",
+      "size": 4373
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:d3de550a6655fcb7",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:ea659b78ee35b3be",
+      "size": 13030
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:08a6f869dd691e2e",
+      "size": 541
+    },
+    "request.md": {
+      "hash": "fnv1a64:015002732306fb5d",
+      "size": 200
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:4a6d8009c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:eb3f7ade1e18222f",
+      "size": 253
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:015002732306fb5d",
+      "size": 200
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:66a54264",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: file the flutter_agent_memory 0.2.5 CLI regression upstream**\n\nThe Method section honestly discloses that `agent_memory memory delete` is broken in 0.2.5 — \"registry parser does not declare `--text`/`--no-graph` that the handler reads\" — and that the leg drove `KBMemoryStore.deleteRecord` directly. Using the store's deletion service directly satisfies the ticket's \"tombstone via memory delete, never rm\" requirement and the projection delta matches the mirror format, so the workaround itself is fine.\n\nBut the ticket's step 1 premise was \"the CLI must be the fixed one\" — and it is not. Two upstream defects are now documented only in this PROVENANCE record:\n\n1. the `memory delete`/CLI registry parser mismatch, and\n2. the `gc` blind spot for double-fingerprint tombstone names (`<id>_<fp8>` where the id itself ends with fp8), which forced the wide id-listing adapter sweep.\n\nPlease file these against flutter_agent_memory (0.2.6 candidate) so the next revisit leg can use the supported CLI path. Linking the issue here keeps the provenance record pointing at a fix instead of a workaround."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:f3f5e003",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the rework hunk's counts don't add up — 165 + 2 ≠ 166**\n\nThis rework correctly resolves the review thread (n_0789's fact restored as n_0452_49a4 with an accurate gh-1684 correction — `pages.yml:109-114`, `ci.yml` `extension-size-gate`, `build-macos.yml` `build-extension`, `cancel-in-progress: false` all verified) — but the Counts section now contradicts itself:\n\n- Intro (line 12): \"**gh-2626 tombstoned 166 ids, of which two were superseded by re-adds**\" → 166 − 2 = **164 permanent** deletions.\n- This line: \"**165 permanent deletions + 2 delete-then-re-add**\" → 165 + 2 = **167**, which exceeds the 166 revisit tombstones actually in `deleted/` (172 total − 6 restored).\n\nThe re-add of n_0452_49a4 superseded n_0789 — one of the round-1 165-and-n_0004 set — so the permanent count must drop to **164**, not stay 165. The pinned test was updated for everything else in this hunk but still asserts the stale number (`provenance_record_test.dart:87-88` expects `165 permanent deletions`), so it now enshrines the inconsistent value instead of catching it. The file-header comment (`provenance_record_test.dart:6`, \"165 permanent deletions + 1 …\") is stale the same way.\n\n**Fix:** `165` → `164` at PROVENANCE.md:29, in the test assertion at `provenance_record_test.dart:88` (and the header comment at `:6`). The record is the ticket's required audit artifact — \"counts must match the files on disk\" is its own contract — so this gates approval."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:c5d38d51",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Restored — the fact lives at HEAD as `n_0452_49a4` (rework commit `daa34af89a`, now on the PR head).**\n\nThe ask was to restore the fa1.dev Pages-deploy fact via a re-add note, since tombstones are permanent. That is exactly what the prior rework lap did, and it is verifiable at HEAD:\n\n- **`.fah/memory/notes/n_0452_49a4.md`** (live corpus, not a `deleted/` touch) supersedes `n_0789_ccad_de65fffa` and the fa1.dev half of `n_0787_a1f6_f45699de`. Its text records the still-true machinery: `pages.yml` deploys the landing + web demo to fa1.dev on **every push to main**, a deploy takes **a few minutes**, and queued deploys are **never cancelled** (`cancel-in-progress: false`, `pages.yml:36`) — plus release artifacts still advertise the permanent fa1.dev resolver URLs (`site/dl.js`, `fa1.dev/dl/macos/`).\n- It also carries the gh-1684 correction the original notes lacked: since gh-1684 the Chrome extension zip is deliberately **not** part of the Pages deploy (`pages.yml:109-114`) — it is built at PR-review time (`ci.yml` extension-size-gate) and on the release leg (`build-macos.yml` build-extension). That is why the \"~5min extension-zip + Last-Modified watcher\" half of n_0789 stayed tombstoned while the durable Pages-cadence fact was re-added.\n- The re-add is pinned: `test/memory/provenance_record_test.dart` asserts the record names `n_0452_49a4` (\"the rework-lap re-add restoring the fa1.dev Pages-deploy fact must be recorded\"), and the intro of `.fah/memory/PROVENANCE.md` (line 12) documents the supersession chain `n_0789 (+ the fa1.dev half of n_0787) → n_0452_49a4`.\n\nThe durable owner-preference half of n_0787 (Russian communication, fresh local builds) survives in kept notes `n_0051` / `n_0638` / `n_0719` as the thread noted. No file under `deleted/` was modified and no `rm` was used — the corpus's tombstone flow was honored throughout."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:65f95284",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Filed upstream — [IstiN/flutter_agent_memory#5](https://github.com/IstiN/flutter_agent_memory/issues/5)** (\"0.2.5: `memory delete` CLI option mismatch (registry parser) + `gc` blind spot for double-fingerprint tombstone names\"), and linked from the record.\n\nThe issue covers both defects this thread asked to be filed, with repro sketches:\n\n1. **`memory delete` CLI registry mismatch** — the handler reads `--text` / `--no-graph` but the subcommand registration never declares them, so any flagged invocation dies with `Could not find an option named \"--text\"` before reaching the handler; 0.2.5 ships no working CLI path to the deletion service (`KBMemoryStore.deleteRecord` itself works).\n2. **`gc` double-fingerprint blind spot** — for ids already ending in an 8-hex fingerprint (e.g. `n_0789_ccad_de65fffa`), the projected tombstone-content file gets a double suffix (`..._de65fffa_de65fffa.md`) that the `gc` name matching never clears; a wide id-listing `MemoryFileMirror.projectTo` convergence pass was needed downstream.\n\nBoth are framed as 0.2.6 candidates, and the issue cross-references [IstiN/flutter_agent_harness#2626](https://github.com/IstiN/flutter_agent_harness/issues/2626) so the provenance chain is bidirectional. The link is recorded in `.fah/memory/PROVENANCE.md` (\"filed upstream — IstiN/flutter_agent_memory#5\") and is pinned by `test/memory/provenance_record_test.dart` (`content.contains('flutter_agent_memory#5')` — \"the disclosed 0.2.5 CLI/gc defects must link their upstream issue\"), so the next revisit leg can drive the supported CLI path once 0.2.6 lands."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:88ad49a9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed — `165` → `164` in the Counts section, with the test pin updated (commit `49da6868a3`, pushed to this branch).**\n\nThe arithmetic inconsistency is resolved exactly as asked:\n\n- **`.fah/memory/PROVENANCE.md:29`**: now reads \"**164 permanent deletions** + 2 delete-then-re-add (n_0451_138e, n_0452_49a4)\" — 164 + 2 = 166, matching the intro (line 12: \"tombstoned 166 ids, of which two were superseded by re-adds\": `n_0004 → n_0451_138e`, `n_0789 → n_0452_49a4`).\n- **`test/memory/provenance_record_test.dart`**: the pinned assertion (`permanent deletions` == **164**) now carries the derivation in its reason (\"166 tombstoned ids minus the 2 superseded by re-adds\"), and the stale file-header comment (`:6-8`, \"165 permanent deletions + 1 …\") was rewritten to the current split (164 + 2, both re-adds named). The deletion-list pin (165 enumerated ids — every gh-2626 tombstone except `n_0004`, each matched against `deleted/` on disk) is unchanged and still green.\n\nTDD order, per the ask: the test pin was moved to 164 **first** and failed against the unchanged record (RED: `Expected: <164> / Actual: <165>`), then the one-word record fix turned it green (7/7). Full `dart test test/memory/` on the pushed tree: **184 passed, 3 skipped** — the same 3 pre-existing skips as the recorded baseline, no regressions."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:1aa375cb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (⚠️ 1 · 💡 1)\n\n**Summary**: The gh-2626 memory revisit is a faithful data-only cleanup: the projection delta matches the recorded census exactly (790 live + 172 tombstones; 165 reasoned deletions + the n_0004→n_0451_138e re-add), the real tombstone flow was honored (no `deleted/` tombstone touched, no `rm`), the secrets byte-scan is clean, 9/9 spot-checked deletion reasons verify against current main, and `dart test test/memory/` is green (184 passed, 3 pre-existing skips). One ⚠️ blocks: n_0787/n_0789 — the only two records of the still-existing fa1.dev GitHub-Pages deploy cadence (pages.yml at HEAD) — were both tombstoned, against the ticket's \"wrongly deleted is worse than stale\" guardrail.\n\n**Key Issues**:\n- ⚠️ `.fah/memory/PROVENANCE.md:183` — n_0789/n_0787 both deleted while their fa1.dev Pages deploy fact is plausibly still true; confirm obsolete or re-add one note.\n- 💡 `.fah/memory/PROVENANCE.md:223` — disclosed 0.2.5 CLI regressions (`memory delete` registry parser; gc double-fingerprint blind spot) should be filed upstream instead of living only as a workaround note.\n\n**Next Steps**:\n1. Confirm the fa1.dev ~5-min Pages cadence is obsolete, or restore the fact via a re-add note (do not un-tombstone `deleted/`).\n2. File the two flutter_agent_memory 0.2.5 bugs upstream and link the issue from PROVENANCE.\n3. Digest (no threads): the 165-item deletion list is not id-ascending (n_0464_5b25 sits between n_0543 and n_0509) — cosmetic; the PR body (\"Development changes.\") could link PROVENANCE.md's revisit section so the owner eyeball pass lands on the report the ticket requires."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:04f5d880",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: still-plausibly-true fact deleted in both copies (confirm or restore)**\n\nn_0787 and n_0789 are deleted with the reason \"fa1.dev 5-min deploy watcher mechanics\", but the underlying machinery the notes record demonstrably still exists on main:\n\n- `.github/workflows/pages.yml` is present at HEAD, and `build-macos.yml:1777-1778` / `build-mobile.yml:1781` still route release artifacts through `fa1.dev` (\"permanent URLs the fa1.dev resolver (site/dl.js) … prefer\").\n- n_0789's unique fact — \"fa1.dev extension zip deploys via GitHub Pages ~5min after main merge; watcher polls Last-Modified header to confirm\" — is therefore plausibly still true, and **both** copies of it were tombstoned. After this PR nothing in the live corpus records the Pages deploy cadence.\n\nThe durable part of n_0787 (user communicates in Russian, prefers fresh local builds) does survive in kept notes n_0051 / n_0638 / n_0719, so only the deploy-cadence fact is at risk — but the ticket's own guardrail says \"a wrongly deleted behavioral note is worse than a stale one\", and this pair deserved the same \"kept with open questions for the owner\" treatment the pass gave n_0064/n_0085/n_0102.\n\n**Ask:** either confirm the Pages ~5-min cadence is obsolete (say so in the thread) or restore the fact via a re-add note (tombstones are permanent — do not touch `deleted/`). If confirmed obsolete, this downgrades to 💡 with that justification."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:d8cbdb19",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (⚠️ 1)\n\n**Summary**: The rework lap correctly resolves both prior findings — the fa1.dev Pages-deploy fact is restored as n_0452_49a4 with an accurate gh-1684 correction (every citation verified: `pages.yml:109-114` + `cancel-in-progress: false`, `ci.yml` extension-size-gate, `build-macos.yml` build-extension), the upstream 0.2.5 defects are filed as IstiN/flutter_agent_memory#5, and `dart test test/memory/` is green (184 passed, 3 pre-existing skips) — but the same hunk leaves the Counts section arithmetically inconsistent: \"165 permanent deletions + 2 delete-then-re-add\" sums to 167 against the 166 revisit tombstones the record itself states.\n\n**Key Issues**:\n- ⚠️ `.fah/memory/PROVENANCE.md:29` — permanent-deletion count must be 164 (166 tombstoned − 2 re-added: n_0004→n_0451_138e, n_0789→n_0452_49a4); the pinned test (`provenance_record_test.dart:88`) still expects 165 and enshrines the wrong number.\n\n**Next Steps**:\n1. Change `165` → `164` at PROVENANCE.md:29 and in the test pin (`provenance_record_test.dart:88`, header comment `:6`); re-run `dart test test/memory/provenance_record_test.dart`.\n2. Digest (no threads): the 4 `.dmtools/runners/*.json` changes in this round's delta are byte-identical to origin/main (#2625 merge-sync — no PR-authored delta there, verified clean); the PR body remains the bare \"Development changes.\" — linking PROVENANCE.md's revisit section would still help the owner eyeball pass."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-05:5dc4963a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel a0d73aca4a87c1ada36acc5f1b758ce895ed1019 — stale base at 2026-12-05T04:45:56.159Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
