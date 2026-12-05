@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T13:38:23.504Z",
+  "ticketKey": "pr-2641",
+  "headSha": "3ed33a1822910bd68cf1f1fec7369de71ca44492",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a18e9887306cd199",
+      "size": 12300
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:07f98e5294d22a7a",
+      "size": 7505
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1e5c6f0dd7b54bf7",
+      "size": 1105
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:66b49b125f404dff",
+      "size": 2306
+    },
+    "request.md": {
+      "hash": "fnv1a64:a4000587603327ff",
+      "size": 1969
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:38453f6ccd55701a",
+      "size": 704
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:4031247fc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:62a07bdcb87b97c2",
+      "size": 2042
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:a4000587603327ff",
+      "size": 1969
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AGMiG",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/tools/load_modes.dart:149",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: stale library doc — \"four\" capability-bound tools is now five families**\n\nThe `load_modes.dart` library doc (line 20, unchanged above this hunk) still says\n\"the **four** capability-bound media/decide tools stay conditional\" — this hunk adds\nthe outlook family (three tools), making it five families / eight entries:\n\n```dart\n/// surface, and the four capability-bound media/decide tools stay\n/// conditional on their capability ([conditionalCapabilityToolNames]).\n```\n\nUpdate the count (e.g. \"the capability-bound media/decide **and outlook** tools\")\nso the doc keeps describing the set it documents. Doc comment only — no behavioral\nimpact; every test in this PR already asserts the real set membership."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:78d594ab",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: stale library doc — \"four\" capability-bound tools is now five families**\n\nThe `load_modes.dart` library doc (line 20, unchanged above this hunk) still says\n\"the **four** capability-bound media/decide tools stay conditional\" — this hunk adds\nthe outlook family (three tools), making it five families / eight entries:\n\n```dart\n/// surface, and the four capability-bound media/decide tools stay\n/// conditional on their capability ([conditionalCapabilityToolNames]).\n```\n\nUpdate the count (e.g. \"the capability-bound media/decide **and outlook** tools\")\nso the doc keeps describing the set it documents. Doc comment only — no behavioral\nimpact; every test in this PR already asserts the real set membership."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:665bd3f9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Both root-cause seams of gh-2639 are fixed correctly: `clone()` now carries the parent's `officeApi` (so local-clone session opens keep the outlook.* surface and the always-prompt approval overrides), and the outlook family joined `conditionalCapabilityToolNames` so wired hosts keep it in the manifest instead of deferring it to `others`. One nit: the `load_modes.dart` library doc still says \"four\" capability-bound tools.\n\n**Verified**: `dart test` (load_modes, availability_outlook, availability_load_mode, others_tool, gh2458 midloop mount) — 65 passed; `flutter test` (office_wiring, tools_availability_section) — 14 passed; analyze/format clean (the one `unnecessary_this` info at agent_service.dart:705 pre-exists on main). AC1/AC3/AC4/AC5 each have a matching test in the diff; AC2's quarantine-fence IT-mail flow is unchanged and green.\n\n**Next Steps**:\n1. Optional, non-blocking: refresh the stale \"four capability-bound\" count in the `load_modes.dart` doc comment (inline nit)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-05:b32c587e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚖️ Verdict reconciliation: the effective review verdict on head `3ed33a1822910bd68cf1f1fec7369de71ca44492` is **APPROVE** (at 2026-12-05T12:48:31.498Z, source: pr_review.json).\n\nRemoving `agent:rework` (suggestions do not justify a rework arm; the approval stands). (open nits stay: the polish lap owns them — nits never hold labels)"
+    }
+  ]
+}
