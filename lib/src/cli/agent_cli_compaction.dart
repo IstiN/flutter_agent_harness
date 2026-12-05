@@ -603,6 +603,11 @@ extension _AgentCliCompactionReportPrinter on AgentCli {
     required bool auto,
     String? headerLabel,
   }) {
+    // gh-2632: this funnel renders exactly the `compacted:`/
+    // `auto-compacted:`/`compacted at exit:` marker events (failed,
+    // no-op and local-trim passes return above) — the exit line's
+    // compactions counter counts the same events the log shows.
+    runUsage.countCompaction();
     final lines = formatCompactionReport(
       pass,
       auto: auto,
