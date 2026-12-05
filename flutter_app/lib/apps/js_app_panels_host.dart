@@ -93,4 +93,22 @@ jsr._dispatchPanelMessage = function(envelope) {
   if (!handler) return;
   try { handler(envelope); } catch (e) { console.error('jsr.fa.panels.onMessage: ' + e); }
 };
+
+// Intercept the reserved 'panels.message' event BEFORE the app's own
+// onEvent handler sees it (the engine's dispatch wrapper wraps this one,
+// so llm.delta / back keep their original precedence — the reserved ids
+// are disjoint from the app-visible ones).
+(function() {
+  var baseOnEvent = jsr.onEvent;
+  jsr.onEvent = function(fn) {
+    var wrapped = function(actionId, payload) {
+      if (actionId === 'panels.message') {
+        jsr._dispatchPanelMessage(payload);
+        return;
+      }
+      fn(actionId, payload);
+    };
+    return baseOnEvent(wrapped);
+  };
+})();
 ''';

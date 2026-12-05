@@ -1,6 +1,5 @@
 part of 'js_app_engine.dart';
 
-
 extension JsAppEngineFaDispatch on JsAppEngine {
   Future<void> _faCall(
     String id,

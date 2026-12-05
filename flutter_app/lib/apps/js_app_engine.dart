@@ -1023,7 +1023,8 @@ class JsAppEngine {
   // widget eval (bootstrap + app code in one script) on every
   // engine-capable host (macOS JSC, Linux/Windows QuickJS). No $
   // interpolation inside; raw is safe.
-  static const String _faBootstrapJs = r'''
+  static const String _faBootstrapJs =
+      r'''
 jsr.fa = {
   call: function(method, args) {
     return jsr.exec(JSON.stringify({fa: method, args: args || {}}));
@@ -1060,9 +1061,9 @@ jsr.fa.home = {
   setTemperature: function(args) { return jsr.fa.call('home.setTemperature', args); },
 };
 
-'''
-     + jsPanelsBootstrapJs +
-     r'''
+''' +
+      jsPanelsBootstrapJs +
+      r'''
 
 // Microphone capture + speech-to-text, gated on the `microphone` manifest
 // flag. record({seconds}) → {path, durationMs, sampleRate};
