@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T23:23:56.368Z",
+  "ticketKey": "gh-2627",
+  "headSha": "1b5b88518732d9011431d60adde40438b1e07bc2",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:9895dad0174bbe49",
+      "size": 988
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:9871ae0761552c68",
+      "size": 87
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:bf95de16d1068149",
+      "size": 39952
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:72ef1f77170a373e",
+      "size": 307334
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:214e7dc2a79bec15",
+      "size": 560
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:93268d1df865626c",
+      "size": 2476
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:3faf8050a8f0ec65",
+      "size": 3548
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:3e451ab5d4a1d24e",
+      "size": 1506
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:e8d3fa38585876d2",
+      "size": 3166
+    },
+    "request.md": {
+      "hash": "fnv1a64:e340315047bb4019",
+      "size": 504
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:2da9c6e1c49d13ee",
+      "size": 729
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:4ae7aa03c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:02734a9f68351226",
+      "size": 562
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:e340315047bb4019",
+      "size": 504
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_8qp2",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "changelog/entries/2627-hub-menu-fixture-teardown.md:2",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: changelog entry uses unknown type `test` — the CI changelog gate goes red**\n\n`changelog/entries/2627-hub-menu-fixture-teardown.md:2` declares `type: test`,\nbut the validator only accepts a fixed enum — `scripts/gen_changelog.dart:37`:\n\n```dart\nconst _types = <String>['feat', 'fix', 'perf', 'docs', 'ci', 'other'];\n```\n\nReproduced with the exact CI invocation (`.github/workflows/ci.yml:672`, job\n\"Changelog entries guard (gh-2463)\"):\n\n```\n$ dart scripts/gen_changelog.dart --validate\n::error::2627-hub-menu-fixture-teardown.md: unknown type 'test' — allowed: feat, fix, perf, docs, ci, other\n# exit code: 1\n```\n\nThe PR description claims \"`gen_changelog.dart --validate` clean\" — that is\nnot what the validator does on this tree; this PR will fail the same gate it\nwas raised to turn green (it is the only `type: test` entry in\n`changelog/entries/`; every other entry uses an allowed type).\n\nFix: change the frontmatter to an allowed type — `type: other` fits a\ntest-only flake fix (or `type: fix` if you prefer it grouped under Fixes),\nkeeping the body unchanged."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:a5cf3bb9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: changelog entry uses unknown type `test` — the CI changelog gate goes red**\n\n`changelog/entries/2627-hub-menu-fixture-teardown.md:2` declares `type: test`,\nbut the validator only accepts a fixed enum — `scripts/gen_changelog.dart:37`:\n\n```dart\nconst _types = <String>['feat', 'fix', 'perf', 'docs', 'ci', 'other'];\n```\n\nReproduced with the exact CI invocation (`.github/workflows/ci.yml:672`, job\n\"Changelog entries guard (gh-2463)\"):\n\n```\n$ dart scripts/gen_changelog.dart --validate\n::error::2627-hub-menu-fixture-teardown.md: unknown type 'test' — allowed: feat, fix, perf, docs, ci, other\n# exit code: 1\n```\n\nThe PR description claims \"`gen_changelog.dart --validate` clean\" — that is\nnot what the validator does on this tree; this PR will fail the same gate it\nwas raised to turn green (it is the only `type: test` entry in\n`changelog/entries/`; every other entry uses an allowed type).\n\nFix: change the frontmatter to an allowed type — `type: other` fits a\ntest-only flake fix (or `type: fix` if you prefer it grouped under Fixes),\nkeeping the body unchanged."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:cc1272fc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The tearDown fix itself is correct — the bounded-retry loop is\nshape-identical to the established `hub_plugin_host_test.dart` convention and\nproperly bounds the fire-and-forget seeding race. One blocker: the changelog\nentry uses `type: test`, which is not in the validator's allowed enum, so\n`dart scripts/gen_changelog.dart --validate` (CI \"Changelog entries guard\",\n`.github/workflows/ci.yml:672`) exits 1 — this PR reds the very gate it\nexists to fix.\n\n**Key Issues**:\n- 🚨 `changelog/entries/2627-hub-menu-fixture-teardown.md:2` — `type: test` →\n  `unknown type` validation error (allowed: feat, fix, perf, docs, ci, other).\n\n**Next Steps**:\n1. Change the entry frontmatter to `type: other` (or `type: fix`) and re-run\n   `dart scripts/gen_changelog.dart --validate` locally before pushing.\n2. No other changes needed — the test/hub tearDown change is approved as-is."
+    }
+  ]
+}
