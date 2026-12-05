@@ -6178,5 +6178,18 @@
       "source": "",
       "model": "glm-5.3-flash"
     }
+  ],
+  "issue-2642": [
+    {
+      "leg": "review",
+      "at": "2026-12-05T21:48:11Z",
+      "prompt": 164028,
+      "completion": 28773,
+      "total": 192801,
+      "cacheRead": 1251392,
+      "requests": 28,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
