@@ -25,6 +25,11 @@ import 'package:fa_ui/fa_ui.dart' hide formatFileSize;
 
 typedef IntListPair = (int, List<String>);
 
+/// The drive-sync status badge: glyph + color role. Named fields by gate
+/// fiat — the quality gates reject positional record shapes and inline
+/// record types in signatures.
+typedef DriveStatusBadge = ({IconData icon, Color Function(FahColors) color});
+
 /// The default [ProjectFolderOps] per platform: security-scoped bookmarks
 /// on macOS/iOS, the plain file selector on Windows/Linux, else null.
 ProjectFolderOps? _defaultProjectFolderOps() => defaultProjectFolderOps();
@@ -1675,7 +1680,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
         message:
             '${FileBrowser.driveStatusLabel(state.status, context.l10n)}'
             '${state.providerDetails == null ? '' : '\n${state.providerDetails}'}',
-        child: Icon(badge.$1, size: 15, color: badge.$2(colors)),
+        child: Icon(badge.icon, size: 15, color: badge.color(colors)),
       ),
     );
   }
@@ -1686,54 +1691,61 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   /// rarely exercise (gh-2631 CRAP gate). Completeness is enforced by the
   /// `!` below — a status added without a badge entry fails its first
   /// badge test immediately.
-  static final Map<DriveSyncStatus, (IconData, Color Function(FahColors))>
-  _driveBadges = {
+  /// Drive-sync status → badge glyph + color role. A lookup table, not a
+  /// switch: eleven constant arms count as cyclomatic complexity 11 in the
+  /// CRAP ratchet while their rows are exactly the ones the coverage runs
+  /// rarely exercise (gh-2631 CRAP gate). Completeness is enforced by the
+  /// `!` below — a status added without a badge entry fails its first
+  /// badge test immediately.
+  static final Map<DriveSyncStatus, DriveStatusBadge> _driveBadges = {
     DriveSyncStatus.synced: (
-      Icons.check_circle_outline,
-      (colors) => colors.indigo,
+      icon: Icons.check_circle_outline,
+      color: (colors) => colors.indigo,
     ),
     DriveSyncStatus.cloudOnly: (
-      Icons.cloud_off_outlined,
-      (colors) => colors.dim,
+      icon: Icons.cloud_off_outlined,
+      color: (colors) => colors.dim,
     ),
-    DriveSyncStatus.syncing: (Icons.sync, (colors) => colors.indigo),
+    DriveSyncStatus.syncing: (
+      icon: Icons.sync,
+      color: (colors) => colors.indigo,
+    ),
     DriveSyncStatus.conflict: (
-      Icons.warning_amber_rounded,
-      (colors) => colors.indigo,
+      icon: Icons.warning_amber_rounded,
+      color: (colors) => colors.indigo,
     ),
     // Dirty-but-syncing reads as a pending upload; local-only rows
     // (signed out / never synced) get an explicit cloud_off badge — a
     // MISSING badge would leave "never synced" indistinguishable from
     // "synced" (gh-2631 review PRRT_…D29J; AC4: badges local-only).
     DriveSyncStatus.localOnly: (
-      Icons.cloud_off_outlined,
-      (colors) => colors.dim,
+      icon: Icons.cloud_off_outlined,
+      color: (colors) => colors.dim,
     ),
     DriveSyncStatus.tooLargeForDrive: (
-      Icons.warning_amber_rounded,
-      (colors) => colors.dim,
+      icon: Icons.warning_amber_rounded,
+      color: (colors) => colors.dim,
     ),
     DriveSyncStatus.quotaExceeded: (
-      Icons.error_outline,
-      (colors) => colors.indigo,
+      icon: Icons.error_outline,
+      color: (colors) => colors.indigo,
     ),
     DriveSyncStatus.planInactive: (
-      Icons.error_outline,
-      (colors) => colors.indigo,
+      icon: Icons.error_outline,
+      color: (colors) => colors.indigo,
     ),
     DriveSyncStatus.permanentError: (
-      Icons.error_outline,
-      (colors) => colors.indigo,
+      icon: Icons.error_outline,
+      color: (colors) => colors.indigo,
     ),
     DriveSyncStatus.providerReauthRequired: (
-      Icons.wifi_off,
-      (colors) => colors.indigo,
+      icon: Icons.wifi_off,
+      color: (colors) => colors.indigo,
     ),
   };
 
-  static (IconData, Color Function(FahColors)) _driveBadgeOf(
-    DriveSyncStatus status,
-  ) => _driveBadges[status]!;
+  static DriveStatusBadge _driveBadgeOf(DriveSyncStatus status) =>
+      _driveBadges[status]!;
 
   /// One file row at chat-list density: a 12px-rounded transparent row
   /// (panelAlt on hover) with 10px content insets, instead of a ListTile
