@@ -618,7 +618,19 @@
   Yield-aware tools (`bash`, blocking `task`) finish the tool call early
   WITHOUT stopping the work — it continues as a background job and the user
   message is delivered at the step boundary. Tools ignoring the token keep
-  the classic behavior (message waits for the phase).
+  the classic behavior (message waits for the phase). gh-2623: the yield —
+  and the provider-phase steering interrupt (`agent_loop_steering_yield.dart`)
+  — are gated on `canInterruptForSteering`:
+  `steeringExtensions < maxSteeringTurns || a cap-exempt notice is pending`.
+  At-cap user steering never cancels an in-flight provider request or
+  backgrounds a foreground tool — the attempt finishes and the run settles
+  at the boundary with the undelivered steering queued for the next run;
+  and an interrupt whose drain comes back empty (lost race) resets the
+  token and resubmits DISARMED instead of leaking `StopReason.aborted`.
+  Shell-job lifecycle notices ride the cap-EXEMPT lane (`Agent.steerNotice`
+  → `AgentLoopConfig.getPendingSystemNotices`, drained as one batch at
+  every poll outside the 20-turn anti-chatter budget), so 20+ background
+  jobs in one leg never starve or abort the run.
 - `lib/src/messaging/` — the agent messaging fabric: every agent (main,
   subagents, other Fa instances sharing the root) owns a file inbox behind
   the isolated `MessagingRepository` interface (send/peek/drain/directory —
