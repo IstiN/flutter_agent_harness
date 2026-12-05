@@ -1169,10 +1169,6 @@ Object.defineProperty(jsr, 'onBack', {
         jsr._dispatchLlmDelta(payload);
         return;
       }
-      if (actionId === 'panels.message') {
-        jsr._dispatchPanelMessage(payload);
-        return;
-      }
       if (actionId === 'back') {
         var consumed = false;
         if (jsr._onBackFn !== null) {
@@ -1344,12 +1340,6 @@ Object.defineProperty(jsr, 'onBack', {
   /// including the permission-denied error an unknown prefix produces.
   late final Map<String, Future<Object?> Function(Map<String, Object?> args)>
   _faHandlers = {
-    'panels.open': (args) => _faPanels('panels.open', args),
-    'panels.close': (args) => _faPanels('panels.close', args),
-    'panels.dock': (args) => _faPanels('panels.dock', args),
-    'panels.isOpen': (args) => _faPanels('panels.isOpen', args),
-    'panels.post': (args) => _faPanels('panels.post', args),
-    'panels.onMessage': (args) => _faPanels('panels.onMessage', args),
     'llm': (args) => _faLlm('llm', args),
     'llm.chat': (args) => _faLlm('llm.chat', args),
     'llm.stream': (args) => _faLlm('llm.stream', args),

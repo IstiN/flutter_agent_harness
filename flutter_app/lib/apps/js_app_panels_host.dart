@@ -22,6 +22,32 @@ typedef FaPanelsHost =
       required Map<String, Object?> args,
     });
 
+/// Resolves one `jsr.fa.panels.*` bridge call (open/close/dock/isOpen/
+/// post/onMessage — and any unknown panels method) against the caller's
+/// `panels` permission and the installed [host] seam. Positional so the
+/// engine's fallback router stays a two-line call. [appName] builds the
+/// standard denial message; [appId] is the CALLING app's own id (I5: an
+/// app may dock only its own content).
+Future<Object?> resolveFaPanelsCall(
+  String method,
+  Map<String, Object?> args,
+  FaPanelsHost? host,
+  bool panelsGranted,
+  String appName,
+  String appId,
+) async {
+  if (!panelsGranted) {
+    throw StateError(
+      'panels permission is disabled for "$appName" '
+      '(enable it in the app permissions)',
+    );
+  }
+  if (host == null) {
+    throw StateError('panels bridge is not available on this host');
+  }
+  return host(appId, method: method, args: args);
+}
+
 /// The `jsr.fa.panels.*` bootstrap block, spliced into the engine's
 /// bootstrap script (dock panels + inter-panel messaging, both gated on
 /// the `panels` manifest flag). The host installs the bridge only where a
