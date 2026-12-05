@@ -353,6 +353,11 @@ enum DriveErrorKind {
   invalidResponse,
   notFound,
   permanent,
+
+  /// The platform rejected the payload as over-cap (the size ceiling, not
+  /// the account storage quota) — the sync seam fences the entry
+  /// `tooLargeForDrive` and never retries it (owner major 4b, gh-2631).
+  tooLarge,
 }
 
 final class DriveProviderException implements Exception {
@@ -438,6 +443,7 @@ const _errorStatuses = <DriveErrorKind, DriveSyncStatus>{
   DriveErrorKind.providerReauthRequired: DriveSyncStatus.providerReauthRequired,
   DriveErrorKind.preconditionFailed: DriveSyncStatus.conflict,
   DriveErrorKind.permanent: DriveSyncStatus.permanentError,
+  DriveErrorKind.tooLarge: DriveSyncStatus.tooLargeForDrive,
   DriveErrorKind.invalidResponse: DriveSyncStatus.permanentError,
   DriveErrorKind.operationFingerprintMismatch: DriveSyncStatus.permanentError,
   // Retryable kinds keep the syncing state so a later flush/hydrate retries

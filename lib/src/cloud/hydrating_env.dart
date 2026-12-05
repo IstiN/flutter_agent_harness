@@ -39,10 +39,56 @@ final class HydratingEnv extends ForwardingFs
     this.driveRoot = '/drive',
   }) : super(inner);
 
-  /// Null for stock Fa: the decorator is a pure passthrough then.
-  final DriveSyncEngine? engine;
-  final DriveMountScope? scope;
+  /// Null until [wire] (or construction) attaches the sync stack — stock Fa
+  /// and the not-yet-signed-in product window are pure passthroughs. The
+  /// gh-2631 product bootstrap constructs the decorator at boot (before the
+  /// extension registration and the account identity exist) and wires it
+  /// once both land, so captures/hydration start only against the real
+  /// stack.
+  DriveSyncEngine? engine;
+
+  /// The mount scope of the wired identity; null until [wire]. Must change
+  /// together with [engine] and [identity] (account switch re-scopes the
+  /// mount key).
+  DriveMountScope? scope;
+
+  /// The account fence captures/hydrations run under; null while signed
+  /// out (pure passthrough). Mutable: the bootstrap updates it on
+  /// sign-in/sign-out/account switch.
   CloudIdentity? identity;
+
+  /// Wires the decorator onto a ready sync stack (gh-2631). [identity] is
+  /// the account whose fence captures/hydrations run under; it may be
+  /// updated later via [updateIdentity] (sign-out passes null, which makes
+  /// the decorator a pure passthrough again).
+  void wire({
+    required DriveSyncEngine engine,
+    required DriveMountScope scope,
+    CloudIdentity? identity,
+  }) {
+    this.engine = engine;
+    this.scope = scope;
+    this.identity = identity;
+  }
+
+  /// Invoked after every successful capture (an upload or delete enqueued
+  /// into the engine queue). The product wiring forwards this to
+  /// `DriveSyncController.scheduleFlush` so a captured write reaches the
+  /// provider through the flush debounce — without the bridge, only the
+  /// pull triggers exist and captured writes sit pending forever
+  /// (gh-2631 review PRRT_…D21P: the core cycle never closes).
+  void Function()? onCaptured;
+
+  void _notifyCaptured() {
+    onCaptured?.call();
+  }
+
+  /// Detaches the account fence (sign-out): captures/hydrations stop, the
+  /// decorator degrades to a pure passthrough until the next [wire].
+  void unwireIdentity() {
+    identity = null;
+  }
+
   final String sandboxRoot;
   final String driveRoot;
 
@@ -123,11 +169,13 @@ final class HydratingEnv extends ForwardingFs
   }
 
   /// Hydrates a placeholder through the engine before content is read (I1).
+  /// Directory placeholders have no bytes — reads never hydrate them (a
+  /// directory "read" is a listing, answered from metadata).
   Future<Result<void, FileError>> _hydrateBeforeRead(DrivePath path) async {
     final eng = engine!;
     final sc = scope!;
     final state = await _stateFor(path);
-    if (state == null || state.contentLocal) {
+    if (state == null || state.contentLocal || state.isDirectory) {
       // Local content (hydrated or written here) — nothing to fetch.
       return const Ok(null);
     }
@@ -200,11 +248,13 @@ final class HydratingEnv extends ForwardingFs
     return inner;
   }
 
+  /// gh-2631 R5.3: a directory placeholder presents as a directory — the
+  /// Files row renders a folder, never a zero-byte file.
   FileInfo _placeholderInfo(String sandboxPath, DriveFileState state) =>
       FileInfo(
         name: sandboxPath.split('/').last,
         path: sandboxPath,
-        kind: FileKind.file,
+        kind: state.isDirectory ? FileKind.directory : FileKind.file,
         size: state.size ?? 0,
         mtimeMs:
             state.modifiedAt?.millisecondsSinceEpoch ??
@@ -335,6 +385,7 @@ final class HydratingEnv extends ForwardingFs
       return null;
     }
     await eng.enqueueUpload(sc, identity!, drivePath, bytes);
+    _notifyCaptured();
     return null;
   }
 
@@ -369,6 +420,7 @@ final class HydratingEnv extends ForwardingFs
     }
     try {
       await eng.enqueueDelete(sc, identity!, drivePath);
+      _notifyCaptured();
     } on DriveProviderException catch (error) {
       return Err(
         FileError(
@@ -448,6 +500,11 @@ final class HydratingEnv extends ForwardingFs
     if (toPath != null) {
       await _enqueueOrMark(eng, sc, toPath, bytes);
     }
+    // Notify BEFORE the delete arm: once the upload is queued its flush
+    // must not depend on the delete succeeding — a throwing delete (engine
+    // env remove failure) would otherwise swallow the trigger and the
+    // upload waits for the next unrelated flush (digest, rework round 2).
+    _notifyCaptured();
     if (fromPath != null) {
       await eng.enqueueDelete(sc, identity!, fromPath);
     }
