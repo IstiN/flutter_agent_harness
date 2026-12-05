@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T01:06:37.319Z",
+  "ticketKey": "pr-2624",
+  "headSha": "9300e78b1e26f31d5961b3bc09872671be5f1754",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:1f755344b4ef8528",
+      "size": 903
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:bf8388f3dbd71ab6",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:9bc091f02088c291",
+      "size": 8087
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:5f54c576917999fd",
+      "size": 3610
+    },
+    "request.md": {
+      "hash": "fnv1a64:d0511c657e3f8575",
+      "size": 3272
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:a3519381c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:17d5973270386532",
+      "size": 3378
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:d0511c657e3f8575",
+      "size": 3272
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:641df5de",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the cap-exempt notice lane defeats the gh-2461 identical-call loop guard — machine notices reset the streak at every boundary poll**\n\n**The chain (all read on this branch):**\n\n- `agent_loop.dart:963-970` (this hunk): `pollSteering` merges the exempt notice lane into its return — `return [...messages, ...notices];`.\n- `agent_loop.dart:1198-1200`: `_injectTurnBoundaryMessages` keys the gh-2461 streak reset on that merged list: `final steeringArrived = pendingMessages.isNotEmpty; … if (steeringArrived) loopGuard?.resetStreak();`\n- The repo's own doctrine forbids exactly this for machine notices — `agent_loop.dart:1184-1188`: *\"a context notice is not user evidence, and a reset on it would buy a degenerate loop 5 fresh identical calls exactly where notices fire most\"*, pinned by `loop_guard_test.dart:462` (\"a queued context notice does NOT reset the streak — machine notices are not steering evidence\") for the sibling `takePendingNotices` lane. The guard's contract (`agent_loop.dart:645-652`): *\"a model degeneration must never burn unbounded provider calls unattended.\"*\n\n**Verified empirically this round** (throwaway probe test against this branch, removed after the run):\n\n- Control: 9 identical scripted reads → honest guard abort at 8 (`StopReason.error`, \"identical tool-call loop guard\").\n- Same script with one `<system-notice>[bash] sh-N exited(0)</system-notice>` pending at every boundary poll (the gh-2620 production shape): **the abort never fires** — all 9 identical calls execute, no guard notice, no error terminal. A single notice at a boundary resets the streak.\n- With the drip unbounded, the final stop-check (`agent_loop.dart:1083-1084`: `pendingMessages = await pollSteering(…); if (pendingMessages.isNotEmpty) continue;`) reopens the turn on every notice — the probe never settled (30 s TimeoutException). Pre-PR that loop was bounded by `maxSteeringTurns = 20`; the exempt lane has no bound at all. Please at least make that bound explicit.\n\n**Why blocking:** this re-creates the failure class this very PR fixes — an unattended dev leg burning/hanging provider calls — on a touched path (`pollSteering`'s return contract), precisely where background-job notices are most frequent. Pre-PR, at-cap polls returned `[]` so the guard could arm; post-PR the resets never stop.\n\n**Fix direction:** keep the lanes distinct in the poll result (two lists or a record) and reset the streak only when the *steering* lane is non-empty — the same treatment `takePendingNotices` already gets at `agent_loop.dart:1190-1211`. The AC4/notice-lane tests stay green under that change; a regression pin (notice-at-every-boundary still aborts at 8 identical calls) belongs next to `loop_guard_test.dart`'s existing \"machine notices are not steering evidence\" test."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:cb2ad829",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread: PRRT_kwDOTXdlLc6_5NpZ — 🚨 the cap-exempt notice lane defeats the gh-2461 identical-call loop guard\n\n**Fixed.** The two lanes are now distinct in `pollSteering`'s result, and every loop *decision* keys on the steering lane alone.\n\n## What changed (`lib/src/agent/agent_loop.dart`)\n\n- **Lane split** — `pollSteering` now returns a `_SteeringPoll` record `({List<Message> steering, List<Message> notices})` instead of one merged list (`agent_loop.dart:889-898`, `978-1000`). The lanes merge only where they are consumed **for delivery**: the mid-stream interrupt drain (`drainSteeringMessages`, `agent_loop.dart:1002-1007` — an exempt notice that fired the watch still rides the same resubmit payload) and the start / end-of-turn boundary polls.\n- **Streak reset** — `_injectTurnBoundaryMessages` takes a required `steeringArrived` verdict from the caller (`agent_loop.dart:1252-1267`); the boundary call passes `pendingPoll.steering.isNotEmpty` (`agent_loop.dart:1036`) — a notice-only poll never resets the gh-2461 streak, the exact treatment `takePendingNotices` already gets.\n- **Explicit bound at the stop-check** — the final stop-check poll is steering-only: `pollSteering(config, includeNotices: false)` and the reopen keys on `pendingPoll.steering` (`agent_loop.dart:1136-1163`). The exempt notice lane never holds a settling run open; the loop's reopen path is bounded by `maxSteeringTurns` again, as it was pre-gh-2623. The settling poll also does **not** drain the notice lane (`includeNotices: false`) — a poll that decides to settle must not consume records it will not deliver; anything landing in that window waits in the lane and rides the next run's start poll (pinned by test, below). Mid-run delivery is unchanged: notice batches still drain as ONE batch at every boundary poll outside the budget (gh-2623 AC4 / `IT-SHELL-STEER-25` stays green — 25 notices > the 20-turn cap still deliver; a degenerate loop is bounded by the restored guard, not by the delivery lane).\n- **Follow-ups preserved** — queued follow-up prompts still count as steering evidence at the boundary (explicit `pendingPoll = (steering: followUpMessages, …)`, `agent_loop.dart:1128-1140`), byte-identical to the pre-gh-2623 behavior.\n\n## Regression pins (`test/agent/loop_guard_test.dart`, next to the existing \"machine notices are not steering evidence\" test)\n\n- **\"a cap-exempt system notice at EVERY boundary poll does NOT reset the streak — the honest abort still lands at 8\"** (`loop_guard_test.dart:490`) — your probe shape (`getPendingSystemNotices` returning a notice at every boundary poll). Red before the fix: the streak reset at every boundary and the run never settled (30 s timeout, identical to your probe). Green after: abort lands at 8 with `StopReason.error` / \"identical tool-call loop guard\", notices still ride every request.\n- **\"a notice landing in the stop-check window does not hold a settled run open and is not lost — the next run delivers it\"** (`loop_guard_test.dart:533`) — one provider call, no notice-bought turn, lane undrained by the settling poll, and the next run's start poll delivers the queued notice.\n\nFull `test/agent/` + `test/cli/` green (including `UT-STEER-CAP-1/2`, `UT-STEER-RACE-1`, `UT-TOOL-YIELD-CAP-1`, `IT-SHELL-STEER-25`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:0941f450",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The two-gate fix is sound — over-cap steering no longer aborts an in-flight provider request and the empty-drain recovery holds (all five ticket AC tests pass locally, `UT-STEER-CAP-1/2`, `UT-STEER-RACE-1`, `UT-TOOL-YIELD-CAP-1`, `IT-SHELL-STEER-25`) — but the new cap-exempt notice lane is merged into `pollSteering`'s steering-arrival key and defeats the gh-2461 identical-call loop guard, verified with a run probe on this branch.\n\n**Key Issues**:\n- 🚨 `lib/src/agent/agent_loop.dart:970` — machine notices reset the loop-guard streak at every boundary poll → the honest abort never fires; an unbounded notice drip also never lets the run settle at the stop-check. See inline thread.\n- Digest (nit): `Agent.drainSystemNotices()` is documented \"for inspection\" but drains destructively — a host inspecting mid-run steals the batch from the loop (`agent.dart:662`; `hasPendingNotices` is the probe).\n- Digest (nit): an interrupt delivering only exempt notices still emits the AC4 \"steering queued — provider stalled…\" wording (`agent_loop_steering_yield.dart:291`).\n- Digest (nit): two near-homonym notice lanes in `AgentLoopConfig` (`takePendingNotices` gh-2423 vs `getPendingSystemNotices` gh-2623) with different streak-reset semantics — the naming invites exactly the confusion this bug is made of.\n\n**Next Steps**:\n1. Split the poll return by lane and reset the gh-2461 streak only on real steering (same treatment `takePendingNotices` already gets at `agent_loop.dart:1190-1211`), plus a regression pin next to `loop_guard_test.dart`'s existing machine-notice test."
+    }
+  ]
+}
