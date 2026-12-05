@@ -7,6 +7,8 @@
 /// a FIXED label through the same view the live app uses.
 library;
 
+import 'dart:typed_data';
+
 import 'package:fa/panels/flutter_panel_app.dart';
 import 'package:fa_ui/fa_ui.dart' show debugFaGlassAlwaysFake;
 import 'package:fa/panels/panel_app.dart';
@@ -20,7 +22,11 @@ import 'golden_test_helper.dart';
 /// of differing pixels (see the main() comment for the measured drift).
 /// `--update-goldens` keeps writing exact baselines ([update] is inherited).
 final class _CrossHostTolerantComparator extends LocalFileComparator {
-  _CrossHostTolerantComparator(super.basedir);
+  /// [fromBasedir] is the DELEGATED comparator's basedir (the goldens
+  /// directory); the super constructor wants a test-file URI inside it and
+  /// re-derives the same directory.
+  _CrossHostTolerantComparator(Uri fromBasedir)
+    : super(fromBasedir.resolve('panels_golden_test.dart'));
 
   /// 1.5% of the frame — 1.6× the largest measured cross-rasterizer drift
   /// (0.94%), still tiny against a real layout regression.
@@ -30,13 +36,13 @@ final class _CrossHostTolerantComparator extends LocalFileComparator {
   Future<bool> compare(Uint8List imageBytes, Uri golden) async {
     final ComparisonResult result = await GoldenFileComparator.compareLists(
       imageBytes,
-      basedir.resolve(golden.path),
+      await getGoldenBytes(golden),
     );
     if (result.passed || result.diffPercent <= maxDiffPercent) {
       return true;
     }
     final String error = await generateFailureOutput(result, golden, basedir);
-    throw GoldenTestException(error);
+    throw FlutterError(error);
   }
 }
 
