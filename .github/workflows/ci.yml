@@ -6139,33 +6139,6 @@ jobs:
         needs.windows-app.result == 'failure' ||
         needs.windows-app.result == 'cancelled'
       )
-        needs.quality-gate.result == 'failure' ||
-        needs.quality-gate.result == 'cancelled' ||
-        needs.binaries.result == 'failure' ||
-        needs.binaries.result == 'cancelled' ||
-        needs.integration.result == 'failure' ||
-        needs.integration.result == 'cancelled' ||
-        needs.js-ext-integration.result == 'failure' ||
-        needs.js-ext-integration.result == 'cancelled' ||
-        needs.publish.result == 'failure' ||
-        needs.publish.result == 'cancelled' ||
-        needs.watchdog.result == 'failure' ||
-        needs.watchdog.result == 'cancelled' ||
-        needs.step-timings.result == 'failure' ||
-        needs.step-timings.result == 'cancelled' ||
-        needs.faui-coverage.result == 'failure' ||
-        needs.faui-coverage.result == 'cancelled' ||
-        needs.release-provenance.result == 'failure' ||
-        needs.release-provenance.result == 'cancelled' ||
-        needs.release-asset-smoke.result == 'failure' ||
-        needs.release-asset-smoke.result == 'cancelled' ||
-        needs.installer-smoke.result == 'failure' ||
-        needs.installer-smoke.result == 'cancelled' ||
-        needs.install-pin-bump.result == 'failure' ||
-        needs.install-pin-bump.result == 'cancelled' ||
-        needs.train-draft-guard.result == 'failure' ||
-        needs.train-draft-guard.result == 'cancelled'
-      )
     permissions:
       issues: write
       contents: read
