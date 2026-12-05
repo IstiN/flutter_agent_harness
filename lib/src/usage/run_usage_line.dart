@@ -86,13 +86,6 @@ final class RunUsageMeter {
   /// Compaction passes whose marker line rendered this leg.
   int get compactions => _compactions;
 
-  /// Whether at least one turn carried provider-reported usage.
-  bool get hasReportedUsage => _hasReported;
-
-  /// Leg start (the boot of the drive mode); `null` until marked — the
-  /// duration clause is omitted then.
-  DateTime? get startedAt => _startedAt;
-
   /// Marks the leg's wall-clock start (first mark wins — a runHeadless
   /// retry loop keeps the first mark).
   void markStart(DateTime at) => _startedAt ??= at;

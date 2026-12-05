@@ -723,6 +723,10 @@ class AgentCli {
               parent: await session.getMetadata(),
             );
           },
+          // gh-2632 rework: every task child's assistant turn folds into
+          // the leg's `token usage:` meter — the exit line aggregates the
+          // WHOLE run (children included), not just the parent loop.
+          onChildTurnUsage: runUsage.addTurn,
           homeDir: config.homeDir,
           machineName: config.machineName,
           a2a: config.a2aConfig,

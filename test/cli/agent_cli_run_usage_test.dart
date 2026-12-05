@@ -306,4 +306,68 @@ void main() {
       },
     );
   });
+
+  group('task-child spend folds into the leg meter (gh-2632 rework)', () {
+    test(
+      'a spawned task child usage lands in runUsage and the exit line',
+      () async {
+        const childTask = 'child-task: count the files';
+        // Routes by task-fragment containment: the CHILD's context embeds
+        // the task text (its turns carry the usage), the parent's does not.
+        AssistantMessageEventStream route(
+          Model model,
+          Context context, {
+          CancelToken? cancelToken,
+        }) {
+          var isChild = false;
+          for (final message in context.messages.reversed) {
+            if (message is UserMessage) {
+              final content = message.content;
+              final text = content is String
+                  ? content
+                  : [
+                      for (final block
+                          in content is List<ContentBlock> ? content : const [])
+                        if (block is TextContent) block.text,
+                    ].join('\n');
+              isChild = text.contains(childTask);
+              break;
+            }
+          }
+          return FakeStreamFunction([
+            textTurn(
+              'child counted the files',
+              usage: usage(input: 300, output: 40),
+            ),
+          ]).call(model, context, cancelToken: cancelToken);
+        }
+
+        final cli = headlessCli(env, io, route);
+        final run = cli.run();
+        await io.out.waitUntilContains('fa> ');
+
+        final result = await cli.taskConfig.executor.runSpawn(
+          item: const TaskItem(name: 'Scout', task: childTask),
+          index: 0,
+          context: 'ctx',
+        );
+        expect(result.status, TaskSpawnStatus.completed);
+
+        // The meter sees the child turn: requests=1, the full split.
+        final line = cli.runUsage.line();
+        expect(line, contains('requests=1'));
+        expect(line, contains('input=300'));
+        expect(line, contains('inputCached=0'));
+        expect(line, contains('output=40'));
+
+        io.sendLine('/exit');
+        await run;
+        // And the printed exit line carries the child's spend too.
+        final printed = usageLine(io.out.toString());
+        expect(printed, isNotNull, reason: io.out.toString());
+        expect(printed, contains('input=300'));
+        expect(printed, contains('output=40'));
+      },
+    );
+  });
 }

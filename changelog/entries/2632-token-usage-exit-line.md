@@ -26,9 +26,17 @@ issue: 2632
   exit and wire-serve session close (both via `teardownAfterRepl`); TUI
   keeps the diagnostics channel clean with the line in fa.log
   (gh-1292 pattern). The meter is leg-scoped — `/sessions` switches
-  reset the per-session accumulator but not the run's totals. Documented
-  as the standard leg-economics record in `docs/bench.md` (AC6). Pinned
-  by `test/usage/run_usage_line_test.dart` (pure meter/line) and
+  reset the per-session accumulator but not the run's totals. The line
+  aggregates the WHOLE run: task children's assistant turns fold into
+  the same meter through the executor's billing path
+  (`TaskExecutor.onChildTurnUsage` → `SubagentServices` → the CLI's
+  meter), with the raw uncached/cache-read/output split the subagent
+  registry row folds away. Documented as the standard leg-economics
+  record in `docs/bench.md` (AC6). Pinned
+  by `test/usage/run_usage_line_test.dart` (pure meter/line),
+  `test/task/child_usage_sink_test.dart` (child-turn sink: full split,
+  multi-turn, unreported turns, null-manager) and
   `test/cli/agent_cli_run_usage_test.dart` (AC1 exact reported sums,
   AC2 abort partials, AC3 no-usage unknowns, AC4 exit-pass counter, AC5
-  stable single-line prefix, line-mode REPL exit).
+  stable single-line prefix, line-mode REPL exit, task-child fold into
+  the printed line).

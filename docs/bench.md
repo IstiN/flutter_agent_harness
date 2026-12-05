@@ -142,7 +142,10 @@ diagnostics channel (stderr on headless hosts, right next to the
 token usage: requests=1453 input=456000 inputCached=251000 output=89000 compactions=6 duration=4h12m
 ```
 
-`requests` counts finished assistant turns; `input` is the uncached prompt
+`requests` counts finished assistant turns — the parent loop's AND task
+children's (every child turn folds into the meter where the task
+executor bills the subagent registry, so a leg that spawns review/rework
+specialists reports their spend too); `input` is the uncached prompt
 tokens and `inputCached` the cache-read tokens (the split the
 cache-busting experiments price — `input` + `inputCached` + `output` is
 the leg's reported spend); `compactions` counts the `compacted:` /
