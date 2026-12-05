@@ -149,6 +149,10 @@ extension AgentCliLifecycle on AgentCli {
     // a deleted session has no chain to fold and no artifact should
     // outlive it.
     await flushUsageLedger();
+    // gh-2632: the leg-economics exit line — REPL exit and wire-serve
+    // session close both land here (the wire-serve teardown mirrors the
+    // REPL close).
+    printRunUsageLine();
     // gh-1590: the REPL close flushes the coalesced job-board snapshot
     // and disarms the throttle's trailing leg — the last thing the
     // process does must never be a pending ledger write. The obligations

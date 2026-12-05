@@ -20,6 +20,9 @@ const String headlessIncompleteMarker = '__FA_INCOMPLETE';
 extension AgentCliRunOrchestration on AgentCli {
   /// Runs the REPL until `/exit` or the input stream closes.
   Future<void> run() async {
+    // gh-2632: the leg's wall clock starts at the REPL boot — the exit
+    // line's duration clause spans the whole interactive run.
+    runUsage.markStart(waitingClock());
     await cubeBootRestore();
     await requireLeaseClaim();
     await loadAgentContext();
@@ -146,6 +149,10 @@ extension AgentCliRunOrchestration on AgentCli {
     bool waitForJobs = false,
     StreamJsonWriter? streamJson,
   }) async {
+    // gh-2632: the leg's wall clock starts here — the exit line's
+    // duration clause spans the whole headless run (abort paths
+    // included).
+    runUsage.markStart(waitingClock());
     // `this.hep` — the `hep` parameter shadows the field; the
     // pre-partless body stored the writer on the CLI (`_hep = hep`), so
     // the field write must be qualified or every HEP emission stays
@@ -361,6 +368,10 @@ extension AgentCliRunOrchestration on AgentCli {
       // the token reporter greps the captured run log. Stdout stays the
       // pipeable prose stream (issue #774 AC3).
       await flushUsageLedger(mirrorTokensLineToRunLog: true);
+      // gh-2632: the leg-economics exit line — prints on the success,
+      // error and abort (130/CancelToken) paths alike, right after the
+      // usage fold, before the session seal.
+      printRunUsageLine();
       // gh-1590: land a coalesced job-board snapshot and disarm the
       // throttle's trailing leg — a headless exit must not leave a
       // pending Timer holding the isolate, nor a final board state

@@ -25,6 +25,7 @@ import '../session/attach/session_lease.dart';
 
 import 'agent_cli.dart';
 import 'tui_theme.dart';
+
 extension WireServeBoot on AgentCli {
   /// Runs the wire-serve loop until [serve] completes (stdin EOF, SIGTERM
   /// handling, or a fatal transport error — the transport decides). An
@@ -92,6 +93,8 @@ extension WireServeBoot on AgentCli {
   /// live lease blocks the serve (#428) — a wire-serve NEVER spawns a
   /// second writer, it refuses with the banner, exit 3.
   Future<_WireServeRuntime?> _wireServeBoot(void Function() pumpSub) async {
+    // gh-2632: the serve leg's wall clock starts at the boot.
+    runUsage.markStart(waitingClock());
     await cubeBootRestore();
     session = await initializeSession();
     notifyPluginSessionReady();
