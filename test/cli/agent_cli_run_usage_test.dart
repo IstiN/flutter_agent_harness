@@ -312,28 +312,13 @@ void main() {
       'a spawned task child usage lands in runUsage and the exit line',
       () async {
         const childTask = 'child-task: count the files';
-        // Routes by task-fragment containment: the CHILD's context embeds
-        // the task text (its turns carry the usage), the parent's does not.
+        // One plain scripted stream: every model call (parent or child)
+        // reports the same turn; the child's is the one under test.
         AssistantMessageEventStream route(
           Model model,
           Context context, {
           CancelToken? cancelToken,
         }) {
-          var isChild = false;
-          for (final message in context.messages.reversed) {
-            if (message is UserMessage) {
-              final content = message.content;
-              final text = content is String
-                  ? content
-                  : [
-                      for (final block
-                          in content is List<ContentBlock> ? content : const [])
-                        if (block is TextContent) block.text,
-                    ].join('\n');
-              isChild = text.contains(childTask);
-              break;
-            }
-          }
           return FakeStreamFunction([
             textTurn(
               'child counted the files',

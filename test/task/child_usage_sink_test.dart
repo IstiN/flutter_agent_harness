@@ -10,7 +10,6 @@ library;
 /// the registry alone folds away) into the leg meter.
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:flutter_agent_harness/src/usage/run_usage_line.dart';
 import 'package:test/test.dart';
 
 import '../support/scripted_stream_harness.dart';
