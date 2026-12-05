@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T23:12:04.306Z",
+  "ticketKey": "gh-2626",
+  "headSha": "8ecd20d2f202f88f40c8d760f204116c553a7184",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:188851b2a0102185",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:77784659d7e1cb3a",
+      "size": 7351
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:cf2304b6a351da47",
+      "size": 3209
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:ede8f6c7dd691e2e",
+      "size": 541
+    },
+    "request.md": {
+      "hash": "fnv1a64:7b2885be69815c19",
+      "size": 3175
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:b86f7911fc3b3e88",
+      "size": 796
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:382f232cc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:0129ea770d2d5641",
+      "size": 3254
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7b2885be69815c19",
+      "size": 3175
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_8e9Q",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".fah/memory/PROVENANCE.md:183",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: still-plausibly-true fact deleted in both copies (confirm or restore)**\n\nn_0787 and n_0789 are deleted with the reason \"fa1.dev 5-min deploy watcher mechanics\", but the underlying machinery the notes record demonstrably still exists on main:\n\n- `.github/workflows/pages.yml` is present at HEAD, and `build-macos.yml:1777-1778` / `build-mobile.yml:1781` still route release artifacts through `fa1.dev` (\"permanent URLs the fa1.dev resolver (site/dl.js) … prefer\").\n- n_0789's unique fact — \"fa1.dev extension zip deploys via GitHub Pages ~5min after main merge; watcher polls Last-Modified header to confirm\" — is therefore plausibly still true, and **both** copies of it were tombstoned. After this PR nothing in the live corpus records the Pages deploy cadence.\n\nThe durable part of n_0787 (user communicates in Russian, prefers fresh local builds) does survive in kept notes n_0051 / n_0638 / n_0719, so only the deploy-cadence fact is at risk — but the ticket's own guardrail says \"a wrongly deleted behavioral note is worse than a stale one\", and this pair deserved the same \"kept with open questions for the owner\" treatment the pass gave n_0064/n_0085/n_0102.\n\n**Ask:** either confirm the Pages ~5-min cadence is obsolete (say so in the thread) or restore the fact via a re-add note (tombstones are permanent — do not touch `deleted/`). If confirmed obsolete, this downgrades to 💡 with that justification."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_8e_5",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".fah/memory/PROVENANCE.md:223",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: file the flutter_agent_memory 0.2.5 CLI regression upstream**\n\nThe Method section honestly discloses that `agent_memory memory delete` is broken in 0.2.5 — \"registry parser does not declare `--text`/`--no-graph` that the handler reads\" — and that the leg drove `KBMemoryStore.deleteRecord` directly. Using the store's deletion service directly satisfies the ticket's \"tombstone via memory delete, never rm\" requirement and the projection delta matches the mirror format, so the workaround itself is fine.\n\nBut the ticket's step 1 premise was \"the CLI must be the fixed one\" — and it is not. Two upstream defects are now documented only in this PROVENANCE record:\n\n1. the `memory delete`/CLI registry parser mismatch, and\n2. the `gc` blind spot for double-fingerprint tombstone names (`<id>_<fp8>` where the id itself ends with fp8), which forced the wide id-listing adapter sweep.\n\nPlease file these against flutter_agent_memory (0.2.6 candidate) so the next revisit leg can use the supported CLI path. Linking the issue here keeps the provenance record pointing at a fix instead of a workaround."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:04f5d880",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: still-plausibly-true fact deleted in both copies (confirm or restore)**\n\nn_0787 and n_0789 are deleted with the reason \"fa1.dev 5-min deploy watcher mechanics\", but the underlying machinery the notes record demonstrably still exists on main:\n\n- `.github/workflows/pages.yml` is present at HEAD, and `build-macos.yml:1777-1778` / `build-mobile.yml:1781` still route release artifacts through `fa1.dev` (\"permanent URLs the fa1.dev resolver (site/dl.js) … prefer\").\n- n_0789's unique fact — \"fa1.dev extension zip deploys via GitHub Pages ~5min after main merge; watcher polls Last-Modified header to confirm\" — is therefore plausibly still true, and **both** copies of it were tombstoned. After this PR nothing in the live corpus records the Pages deploy cadence.\n\nThe durable part of n_0787 (user communicates in Russian, prefers fresh local builds) does survive in kept notes n_0051 / n_0638 / n_0719, so only the deploy-cadence fact is at risk — but the ticket's own guardrail says \"a wrongly deleted behavioral note is worse than a stale one\", and this pair deserved the same \"kept with open questions for the owner\" treatment the pass gave n_0064/n_0085/n_0102.\n\n**Ask:** either confirm the Pages ~5-min cadence is obsolete (say so in the thread) or restore the fact via a re-add note (tombstones are permanent — do not touch `deleted/`). If confirmed obsolete, this downgrades to 💡 with that justification."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:66a54264",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: file the flutter_agent_memory 0.2.5 CLI regression upstream**\n\nThe Method section honestly discloses that `agent_memory memory delete` is broken in 0.2.5 — \"registry parser does not declare `--text`/`--no-graph` that the handler reads\" — and that the leg drove `KBMemoryStore.deleteRecord` directly. Using the store's deletion service directly satisfies the ticket's \"tombstone via memory delete, never rm\" requirement and the projection delta matches the mirror format, so the workaround itself is fine.\n\nBut the ticket's step 1 premise was \"the CLI must be the fixed one\" — and it is not. Two upstream defects are now documented only in this PROVENANCE record:\n\n1. the `memory delete`/CLI registry parser mismatch, and\n2. the `gc` blind spot for double-fingerprint tombstone names (`<id>_<fp8>` where the id itself ends with fp8), which forced the wide id-listing adapter sweep.\n\nPlease file these against flutter_agent_memory (0.2.6 candidate) so the next revisit leg can use the supported CLI path. Linking the issue here keeps the provenance record pointing at a fix instead of a workaround."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:1aa375cb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (⚠️ 1 · 💡 1)\n\n**Summary**: The gh-2626 memory revisit is a faithful data-only cleanup: the projection delta matches the recorded census exactly (790 live + 172 tombstones; 165 reasoned deletions + the n_0004→n_0451_138e re-add), the real tombstone flow was honored (no `deleted/` tombstone touched, no `rm`), the secrets byte-scan is clean, 9/9 spot-checked deletion reasons verify against current main, and `dart test test/memory/` is green (184 passed, 3 pre-existing skips). One ⚠️ blocks: n_0787/n_0789 — the only two records of the still-existing fa1.dev GitHub-Pages deploy cadence (pages.yml at HEAD) — were both tombstoned, against the ticket's \"wrongly deleted is worse than stale\" guardrail.\n\n**Key Issues**:\n- ⚠️ `.fah/memory/PROVENANCE.md:183` — n_0789/n_0787 both deleted while their fa1.dev Pages deploy fact is plausibly still true; confirm obsolete or re-add one note.\n- 💡 `.fah/memory/PROVENANCE.md:223` — disclosed 0.2.5 CLI regressions (`memory delete` registry parser; gc double-fingerprint blind spot) should be filed upstream instead of living only as a workaround note.\n\n**Next Steps**:\n1. Confirm the fa1.dev ~5-min Pages cadence is obsolete, or restore the fact via a re-add note (do not un-tombstone `deleted/`).\n2. File the two flutter_agent_memory 0.2.5 bugs upstream and link the issue from PROVENANCE.\n3. Digest (no threads): the 165-item deletion list is not id-ascending (n_0464_5b25 sits between n_0543 and n_0509) — cosmetic; the PR body (\"Development changes.\") could link PROVENANCE.md's revisit section so the owner eyeball pass lands on the report the ticket requires."
+    }
+  ]
+}
