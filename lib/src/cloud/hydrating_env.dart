@@ -500,10 +500,14 @@ final class HydratingEnv extends ForwardingFs
     if (toPath != null) {
       await _enqueueOrMark(eng, sc, toPath, bytes);
     }
+    // Notify BEFORE the delete arm: once the upload is queued its flush
+    // must not depend on the delete succeeding — a throwing delete (engine
+    // env remove failure) would otherwise swallow the trigger and the
+    // upload waits for the next unrelated flush (digest, rework round 2).
+    _notifyCaptured();
     if (fromPath != null) {
       await eng.enqueueDelete(sc, identity!, fromPath);
     }
-    _notifyCaptured();
     return null;
   }
 
