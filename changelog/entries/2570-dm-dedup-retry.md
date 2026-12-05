@@ -12,3 +12,13 @@ scope: network
   backlog forever (gh-2570). Transient decode failures now also log the
   error's runtime TYPE (never its value — host errors may carry secrets)
   so the next field diagnosis names the failing component.
+- fix(network): a DM fanned out on the SENDER's dm channel is now decoded
+  and delivered instead of thrown as `non-local DM route left unacked`.
+  The server routes fanout on the sender's channel, so on every remote
+  recipient the route names a FOREIGN device — the normal inbound shape.
+  Both host guards (`_decodeDmMail`, `_onDmSink`) required a local channel,
+  producing a non-typed StateError that the connector classified as
+  transient → unacked → the frame looped in the server backlog (live
+  incident 2026-12-05, mymac `3bc31bff`, 30+ min of redeliveries). The
+  local recipient and the reply route now come from `envelope.to`; local
+  same-device channels keep the own-echo shape and the recipient guard.
