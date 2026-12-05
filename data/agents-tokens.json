@@ -26,17 +26,6 @@
   "pr-2361": [
     {
       "leg": "review",
-      "at": "2026-11-21T06:51:07Z",
-      "prompt": 41575,
-      "completion": 11362,
-      "total": 52937,
-      "cacheRead": 796928,
-      "requests": 21,
-      "source": "reported",
-      "model": "kimi-for-coding"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-21T10:14:38Z",
       "prompt": 53199,
       "completion": 6050,
@@ -5865,6 +5854,19 @@
       "cacheRead": 295104,
       "requests": 6,
       "source": "reported",
+      "model": "glm-5.3-flash"
+    }
+  ],
+  "issue-2632": [
+    {
+      "leg": "dev",
+      "at": "2026-12-05T07:38:54Z",
+      "prompt": 18069117,
+      "completion": 86390,
+      "total": 18155507,
+      "cacheRead": 93924992,
+      "requests": 697,
+      "source": "",
       "model": "glm-5.3-flash"
     }
   ]
