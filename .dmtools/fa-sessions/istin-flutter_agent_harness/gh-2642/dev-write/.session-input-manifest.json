@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T22:09:23.177Z",
+  "ticketKey": "gh-2642",
+  "headSha": "4997940e6dfc5acf6ce6bcf199f8aeab90c03f11",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:8b868096248f85d4",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:9133cfefdf55aeb8",
+      "size": 18563
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:e8dff0d2f467d13c",
+      "size": 3455
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:4ed7e81d7c7371f5",
+      "size": 5251
+    },
+    "request.md": {
+      "hash": "fnv1a64:2ae342e980615634",
+      "size": 3187
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:c83486d18f9ae82f",
+      "size": 706
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:774b1fe8c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:66cb5a08c1fdaedd",
+      "size": 3276
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:2ae342e980615634",
+      "size": 3187
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AL9oe",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml:2558",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the auto-arm is one-shot per PR — render drift on any head after the first is never automatically re-detected or re-armed (residual of F1)**\n\nThe rework's `golden-regen-arm` job is wired correctly (needs/if parity with the informational leg verified, the PAT add is the right event-enabling credential, the `golden-regen` label exists in the repo, and the inert path ran live without reddening CI run 47567367980) — but it arms the authoritative repair path **exactly once per PR lifetime**:\n\n- the label is added only when absent (`ci.yml:2556-2558`; `docs/ci.md:63` — \"the label is never re-added by automation — a present label fires no second event\"), and\n- `golden-regen.yml` triggers on `pull_request: types: [labeled]` only (`golden-regen.yml:13-14`) — a later push (`synchronize`) never re-fires it.\n\nConsequence: once armed, every subsequent head of the PR is back to **informational-only drift detection** — `flutter-app-goldens` runs `continue-on-error`, drift appears as a red step inside a green check plus failure artifacts nobody is pinged to open, nothing blocks the merge, and nothing re-arms the repair path. That re-opens the exact 2026-11-10 class F1 was raised for (merge green → redden the nightly hours later), for the most common UI-PR shape: render-affecting commits landing on later pushes — precisely the #2634 rework-lap flow this ticket exists to fix, so AC1's \"committed to its own branch **automatically**\" silently degrades to manual for those heads.\n\nLive on this very PR: the `golden-regen` label was added by a human at 16:37:52Z (golden-regen run 47543146602 → success, on the round-1 head only); the later heads (b20ff6b78, 4997940e — including merges from `main` carrying gh-2637/gh-2639/gh-2640 app changes) were validated by ci.yml but golden-regen.yml never re-ran on them — every subsequent run of the workflow (47567373911, 47570384448, 47571128069) concluded `skipped`, because the arm saw the label present and all other label events skip in `check-head`.\n\nSuggested fix (keeps the no-loop and macOS-budget properties): drive the arm off the **informational leg's outcome** instead of the label's absence. Expose the comparison outcome as a job output on `flutter-app-goldens` (e.g. `golden-reg: ${{ steps.golden-reg.outcome }}`), add `flutter-app-goldens` to the arm's `needs`, and when `needs.flutter-app-goldens.outputs.golden-reg == 'failure'` remove + re-add the label (the `unlabeled` event fires nothing; the re-add fires the one `labeled` event that matters). Heads whose baselines verify green cost zero extra macOS minutes; drift on **any** head re-arms the repair; the existing `[golden-regen]` head guard still prevents a loop on auto-commit heads; fork PRs / missing `RELEASE_PAT` keep today's manual opt-in. If the one-shot is intentional budget policy, at minimum implement the original thread's option 3 — a prominent PR comment (\"pixels drifted — remove and re-add the `golden-regen` label\") when the informational comparison fails — so the documented re-arm path is actually reachable."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:4e9fa109",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: PR-time golden drift detection is now opt-in — the 2026-11-10 drift class is re-opened**\n\nWith `continue-on-error: true` on this step, a PR that changes rendering now\nfinishes the `flutter-app-goldens` leg **green** (`steps.golden-reg.outcome`\nstays `failure`, but the job conclusion is `success`, so the quality-gate\nplatform check at `ci.yml:4156` reads `success` and does not set\n`platform_red`). The replacement path, `golden-regen.yml`, only runs when a\nhuman manually adds the `golden-regen` label — `on: pull_request: types:\n[labeled]` (golden-regen.yml:11-12) — and nothing in the repo auto-applies\nthat label (no labeler workflow, no `--add-label golden-regen` anywhere in\n`.github/workflows/` or `scripts/`).\n\nThe hunk removed from this very job documents the exact regression: *\"the\ngolden suite was verified only by the nightly macOS row (main, post-merge) —\na PR that changed rendering merged green and reddened the nightly hours\nlater … This leg closes that hole at PR time\"*. After this PR, the only\nremaining automatic backstop is the nightly again; the self-healing repair\nis real but strictly manual.\n\nTicket AC3 explicitly blesses the informational downgrade of the legacy leg,\nso this is not a scope violation — but nothing in the ACs replaces the\nautomatic pre-merge detection the leg used to provide.\n\nSuggested fix (any one):\n\n1. Auto-apply the `golden-regen` label when the changes classifier sees\n   `app == 'true' || shared == 'true'` (a tiny job reusing\n   `needs.changes.outputs`), so repair is triggered without a human.\n2. Or keep this step blocking until the auto-label exists.\n3. Or minimally, have the informational leg post a prominent PR comment\n   (\"pixels drifted — add the `golden-regen` label to heal baselines\") so\n   the signal is not buried in a red step inside a green job."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:f8ba7f6e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: red verify + byte-identical re-capture ends as a fully green run**\n\nFlow when the committed baselines fail verify but `--update-goldens` produces\nbyte-identical PNGs (i.e. the comparison itself is non-deterministic):\n\n1. `verify` fails → `continue-on-error` keeps the job green.\n2. `capture` succeeds with no pixel change → `changed=false` here →\n   `commit-baselines` skips silently.\n3. Net result: a **green** `golden-regen` run despite a red pixel comparison.\n   Unlike `ci.yml`'s leg (which uploads `golden-failure-diffs`), this\n   workflow never uploads the verify failure diffs, so the only trace is the\n   log text.\n\nThat is exactly the \"silent green\" shape AC2 says must not happen (for the\ngreen-verify case), just reached from the red-verify side — suspicious\nrendering non-determinism is swallowed with no visible signal and no\nartifact to eyeball.\n\nSuggested fix: when `steps.verify.outcome == 'failure'` and\n`steps.install.outputs.changed != 'true'`, emit `::warning::` (or fail this\nstep) and upload `flutter_app/test/goldens/failures/` like the `ci.yml` leg\ndoes, so a flaky comparison is visible and debuggable."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:8eb13c70",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 1 — ⚠️ IMPORTANT: PR-time golden drift detection is now opt-in (`ci.yml:2478`)\n\nFixed via your suggested option 1 (auto-apply the `golden-regen` label) — **ci.yml new `golden-regen-arm` job** (placed right after `flutter-app-goldens`, on `ci/golden-self-healing`; rework refs `475b0639` + `0523f076d`, squashed into the rework commit by post-action):\n\n- Reuses `needs.changes.outputs` exactly as suggested: arms when `app == 'true' || shared == 'true'`, under the same event + `release-pending`/`release-dedupe` gates as the informational leg.\n- Two dispatch-only-CI facts shaped the implementation (this repo's `ci.yml` fires no `pull_request` event — the SM dispatches `workflow_dispatch` on PR heads):\n  - The PR is resolved from the validated head SHA via `gh api repos/$REPO/commits/$SHA/pulls` filtered to `state == \"open\"` (`github.event.pull_request.number` is empty on dispatches; the #1267 dispatch-arm model).\n  - The label add rides `RELEASE_PAT`, not `GITHUB_TOKEN` — an event triggered by `GITHUB_TOKEN` never creates a workflow run, so the `labeled` event would fire and `golden-regen.yml` would silently never start (same reason the PR watchdog retrigger and the commit-back push ride the PAT).\n- Fork PRs (no secrets) and a missing `RELEASE_PAT` degrade to a `::notice::` + skip — manual opt-in stays available there, and fork commit-back is already fork-guarded.\n- Idempotent: the label is added only when absent, so a present label fires no second `labeled` event and every later validation dispatch is inert; your documented remove + re-add remains the only re-arm path — no regen loop, and the `[golden-regen]` head guard still protects the auto-commit.\n\nWith the arm in place the informational downgrade you flagged is paired with an automatic repair trigger again: a rendering-changing PR gets a red verify on the authoritative macOS path → re-capture → auto-committed baselines (reviewable PNG diff in the PR) — the 2026-11-10 merge-green/redden-nightly class stays closed. Docs updated to match (`docs/ci.md`, `docs/agents/golden-tests.md`, changelog entry). Contract pinned RED-first in `test/ci_2642_golden_self_healing_guard_test.dart` (group `gh-2642 R1`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:638dc514",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread 2 — 💡 SUGGESTION: red verify + byte-identical re-capture ends as a fully green run (`golden-regen.yml:169`)\n\nFixed in the `regen` job right after `capture` (on `ci/golden-self-healing`; rework refs `475b0639` + `0523f076d`, squashed into the rework commit by post-action):\n\n- New `flake` step (`id: flake`, gated on `steps.verify.outcome == 'failure'`) detects the byte-identical re-capture in-job via `git status --porcelain -- flutter_app/test/goldens/goldens` — empty means the committed baselines failed verify but reproduce themselves, i.e. the comparison is non-deterministic. (This lives in `regen` rather than reading `steps.install.outputs.changed`: that output belongs to the separate `commit-baselines` job, so the signal must be computed before the workflow splits.)\n- When unchanged, the step emits `::warning::verify failed but re-capture is byte-identical — the golden comparison is non-deterministic; failure diffs uploaded as golden-failure-diffs`, so the red-verify/green-run shape surfaces on the run summary and the PR check instead of leaving only log text.\n- New upload step (`if: steps.verify.outcome == 'failure' && steps.flake.outputs.changed != 'true'`) uploads `flutter_app/test/goldens/failures/` as `golden-failure-diffs` with `if-no-files-found: ignore` — the same expected/actual/diff triple the `ci.yml` informational leg uploads.\n- Behavior otherwise unchanged: the healing path (`changed=true`) still arms capture/upload/artifact/commit-back, `commit-baselines` still skips silently when there is nothing to heal, and the job stays green — the repair stays armed and the flake becomes visible and debuggable, exactly as suggested.\n\nContract pinned in `test/ci_2642_golden_self_healing_guard_test.dart` (group `gh-2642 R2`: byte-identical detection, `::warning::` emission, failure-diff upload gating, plus the pre-existing green-verify-arms-nothing / loop-guard / fork / non-main / non-force contracts re-pinned)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:fbcb86fd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the auto-arm is one-shot per PR — render drift on any head after the first is never automatically re-detected or re-armed (residual of F1)**\n\nThe rework's `golden-regen-arm` job is wired correctly (needs/if parity with the informational leg verified, the PAT add is the right event-enabling credential, the `golden-regen` label exists in the repo, and the inert path ran live without reddening CI run 47567367980) — but it arms the authoritative repair path **exactly once per PR lifetime**:\n\n- the label is added only when absent (`ci.yml:2556-2558`; `docs/ci.md:63` — \"the label is never re-added by automation — a present label fires no second event\"), and\n- `golden-regen.yml` triggers on `pull_request: types: [labeled]` only (`golden-regen.yml:13-14`) — a later push (`synchronize`) never re-fires it.\n\nConsequence: once armed, every subsequent head of the PR is back to **informational-only drift detection** — `flutter-app-goldens` runs `continue-on-error`, drift appears as a red step inside a green check plus failure artifacts nobody is pinged to open, nothing blocks the merge, and nothing re-arms the repair path. That re-opens the exact 2026-11-10 class F1 was raised for (merge green → redden the nightly hours later), for the most common UI-PR shape: render-affecting commits landing on later pushes — precisely the #2634 rework-lap flow this ticket exists to fix, so AC1's \"committed to its own branch **automatically**\" silently degrades to manual for those heads.\n\nLive on this very PR: the `golden-regen` label was added by a human at 16:37:52Z (golden-regen run 47543146602 → success, on the round-1 head only); the later heads (b20ff6b78, 4997940e — including merges from `main` carrying gh-2637/gh-2639/gh-2640 app changes) were validated by ci.yml but golden-regen.yml never re-ran on them — every subsequent run of the workflow (47567373911, 47570384448, 47571128069) concluded `skipped`, because the arm saw the label present and all other label events skip in `check-head`.\n\nSuggested fix (keeps the no-loop and macOS-budget properties): drive the arm off the **informational leg's outcome** instead of the label's absence. Expose the comparison outcome as a job output on `flutter-app-goldens` (e.g. `golden-reg: ${{ steps.golden-reg.outcome }}`), add `flutter-app-goldens` to the arm's `needs`, and when `needs.flutter-app-goldens.outputs.golden-reg == 'failure'` remove + re-add the label (the `unlabeled` event fires nothing; the re-add fires the one `labeled` event that matters). Heads whose baselines verify green cost zero extra macOS minutes; drift on **any** head re-arms the repair; the existing `[golden-regen]` head guard still prevents a loop on auto-commit heads; fork PRs / missing `RELEASE_PAT` keep today's manual opt-in. If the one-shot is intentional budget policy, at minimum implement the original thread's option 3 — a prominent PR comment (\"pixels drifted — remove and re-add the `golden-regen` label\") when the informational comparison fails — so the documented re-arm path is actually reachable."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:6b93a7fd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The self-healing golden gate is correctly wired (loop guard, fork/non-main/no-force push contract, stale-head check, goldens-only staging all check out), but making the legacy `ci.yml` macOS leg informational while the authoritative repair path stays behind a manual label removes automatic PR-time golden drift detection.\n\n**Key Issues**:\n- ⚠️ `ci.yml:2478` — pixel drift can no longer redden a PR; `golden-regen.yml` runs only on a manually added label with no auto-labeler, re-opening the exact merge-green/redden-nightly class the removed comment describes.\n- 💡 `golden-regen.yml:10` — \"Remove the label and re-add to re-capture\" silently no-ops on a `[golden-regen]` head; docs never explain how to force a re-capture after an auto-commit.\n- 💡 `golden-regen.yml:169` — red verify + byte-identical re-capture ends fully green with only a log notice; no failure-diff artifact, silent non-determinism.\n\nDigest: `golden-regen.yml:106` — `commit-baselines` grants `contents: write` though nothing in the job uses `GITHUB_TOKEN` (the push rides `RELEASE_PAT`); `docs/agents/golden-tests.md` — trailing blank line added at EOF.\n\n**Next Steps**:\n1. Auto-apply the `golden-regen` label for `app/shared` diffs (or keep the legacy leg blocking until then).\n2. Document the re-capture escape hatch for `[golden-regen]` heads.\n3. Surface red-verify/byte-identical runs visibly (`::warning` or fail step + failure-diff upload)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:3d128d6d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "📍 **`.github/workflows/golden-regen.yml:10`**\n\n💡 severity: SUGGESTION —\n💡 **SUGGESTION: \"Remove the label and re-add to re-capture\" is now wrong for a `[golden-regen]` head**\n\nThis header instruction predates the new `check-head` loop guard. After an\nauto-commit lands (`chore(goldens): re-capture macOS baselines\n[golden-regen]`), removing and re-adding the label makes `check-head` set\n`skip=true` and the whole run no-ops with only a `::notice` — the operator\ngets no re-capture and must know to first push any new commit (or revert the\nauto-commit) before re-adding the label.\n\nNeither new docs section covers this: `docs/ci.md` (\"Golden baseline\nself-healing on PRs\") and `docs/agents/golden-tests.md` (\"CI verification and\nautomatic baseline repair\") describe the guard but not how to force a\nre-capture *after* the guard has latched onto the head.\n\nSuggested fix: extend this comment and both doc sections with one line, e.g.\n\"the guard skips any head tagged `[golden-regen]`; to re-capture on such a\nhead, push a new commit first, then remove and re-add the label.\""
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-05:2ade1f0b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer b20ff6b786a79e62eadc947349f8ef9f0a576084 — run 47566244679 still queued at 2026-12-05T20:44:54.216Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:5667351a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The F1–F3 rework is verified fixed — the new `golden-regen-arm` job auto-applies the `golden-regen` label, byte-identical re-captures now warn + upload failure diffs, and the `[golden-regen]` escape hatch is documented (hunk refs in `findingReview`; contract tests pass 14/14). One residual ⚠️: the arm fires once per PR lifetime, so drift on any later head is never automatically re-detected or re-armed.\n\n**Key Issues**:\n- ⚠️ `ci.yml:2558` — the arm adds the label only when absent and `golden-regen.yml` listens only to `labeled`: every later head of the PR is back to informational-only drift detection (green check + artifacts nobody is pinged for), re-opening the 2026-11-10 merge-green/redden-nightly class for multi-push UI PRs — demonstrated on this PR's own heads after the 16:37Z label add.\n\n**Digest**:\n- `.github/workflows/ci.yml:2552` — the head-SHA→PR resolution takes `[0]` of the open PRs; a head shared by two open twin PRs can arm the wrong twin (both share the diff, so impact is mild).\n\n**Next Steps**:\n1. Drive the arm off the informational leg's outcome (`needs: flutter-app-goldens` + a `golden-reg` job output): remove+re-add the label when the comparison actually failed — zero extra macOS minutes on stable heads, automatic re-arm on drifted ones; the existing `[golden-regen]` head guard keeps it loop-free (details in the inline thread)."
+    }
+  ]
+}
