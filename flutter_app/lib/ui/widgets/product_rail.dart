@@ -1,9 +1,12 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 
 import 'package:fa/ui/widgets/fa_mark.dart' show FaBrandTile;
-import 'package:fa/ui/widgets/messenger_nav_rail.dart' show MessengerNavRail;
+import 'package:fa/ui/widgets/messenger_nav_rail.dart'
+    show MessengerNavRail;
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 /// Maps a declarative rail icon name (one of `faProductRailIconNames`,
 /// validated in the product profile) to its Material icon. A data table, not
@@ -52,6 +55,28 @@ const Map<String, IconData> _productRailIcons = {
 
 IconData? productRailIcon(String? name) =>
     name == null ? null : _productRailIcons[name];
+
+/// The rail icon for a gh-2620 app entry: a Material name resolves through
+/// [productRailIcon]; a `{svg}` source renders through `flutter_svg` —
+/// the source is the build-staged sanitized markup (I4: nothing else ever
+/// reaches this call). Null renders the rail-link pictogram fallback.
+Widget? productRailIconWidget(FaProductRailIcon? icon, {Color? color}) {
+  return switch (icon) {
+    null => null,
+    FaProductMaterialIcon() => Icon(
+      productRailIcon(icon.name) ?? Icons.extension_outlined,
+      size: MessengerNavRail.iconSize,
+      color: color,
+    ),
+    // The sanitized source embeds its own geometry; the shell scales it
+    // to the rail's icon size.
+    FaProductSvgIconRef() => SvgPicture.string(
+      icon.source,
+      width: MessengerNavRail.iconSize,
+      height: MessengerNavRail.iconSize,
+    ),
+  };
+}
 
 /// The product logo tile in the left rail (gh-2567): the brand block moved
 /// out of the chat header. The row reuses the rail's row geometry (78pt

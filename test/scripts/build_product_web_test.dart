@@ -1482,6 +1482,165 @@ void main() {
       );
     });
   });
+
+  group('rail app entries + panel icon staging (gh-2620, IT-STAGE-1)', () {
+    Future<Map<String, Object?>> buildEmitted(
+      Map<String, Object?> json,
+      String name,
+    ) async {
+      profile.writeAsStringSync(jsonEncode(json));
+      final output = '${temp.path}/$name';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      return jsonDecode(File('$output/product_config.json').readAsStringSync())
+          as Map<String, Object?>;
+    }
+
+    test(
+      'a staged svg rail icon is validated and embedded sanitized',
+      () async {
+        File('${temp.path}/pricing.svg').writeAsStringSync(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+          '<!-- build note --><path d="M1 1h4v4H1z"/></svg>',
+        );
+        final json = _profile()
+          ..['rail'] = [
+            {'type': 'brand'},
+            {
+              'type': 'app',
+              'id': 'pricing',
+              'dock': 'left',
+              'icon': {'svg': 'pricing.svg'},
+            },
+          ];
+        final emitted = await buildEmitted(json, 'branded-panels-stage');
+        final rail = emitted['rail'] as List<Object?>;
+        final app = rail[1] as Map<String, Object?>;
+        expect(app['type'], 'app');
+        expect(app['id'], 'pricing');
+        expect(app['dock'], 'left');
+        final icon = app['icon'] as Map<String, Object?>;
+        expect(icon['svg'], contains('<path'));
+        expect(icon['svg'], isNot(contains('<!--')));
+        // The sanitized source rides product_config.js too (the web runtime
+        // reads ONLY that profile).
+        final js = File(
+          '${temp.path}/branded-panels-stage/product_config.js',
+        ).readAsStringSync();
+        expect(js, contains('pricing'));
+      },
+    );
+
+    test('a material-name rail app icon rides unvalidated as a name', () async {
+      final json = _profile()
+        ..['rail'] = [
+          {'type': 'app', 'id': 'crm', 'dock': 'right', 'icon': 'payments'},
+        ];
+      final emitted = await buildEmitted(json, 'branded-panels-material');
+      final rail = emitted['rail'] as List<Object?>;
+      expect(rail.single, {
+        'type': 'app',
+        'id': 'crm',
+        'dock': 'right',
+        'icon': 'payments',
+      });
+    });
+
+    test(
+      'a malformed staged svg fails the build with the reason (AC2)',
+      () async {
+        File('${temp.path}/evil.svg').writeAsStringSync(
+          '<svg viewBox="0 0 24 24"><script>alert(1)</script></svg>',
+        );
+        final json = _profile()
+          ..['rail'] = [
+            {
+              'type': 'app',
+              'id': 'pricing',
+              'icon': {'svg': 'evil.svg'},
+            },
+          ];
+        await expectLater(
+          buildEmitted(json, 'branded-panels-evil'),
+          throwsA(
+            predicate(
+              (Object error) =>
+                  error is FormatException && error.message.contains('script'),
+              'FormatException naming the script rule',
+            ),
+          ),
+        );
+      },
+    );
+
+    test('an oversized inline data URI fails the 4 KiB budget', () async {
+      final big =
+          'data:image/svg+xml,${Uri.encodeComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+          '<path d="${'a' * 5000}"/></svg>')}';
+      final json = _profile()
+        ..['rail'] = [
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'icon': {'svg': big},
+          },
+        ];
+      await expectLater(
+        buildEmitted(json, 'branded-panels-big'),
+        throwsA(
+          predicate(
+            (Object error) =>
+                error is FormatException && error.message.contains('4 KiB'),
+            'FormatException naming the 4 KiB budget',
+          ),
+        ),
+      );
+    });
+
+    test(
+      'an svg path escaping the profile directory fails the build',
+      () async {
+        final json = _profile()
+          ..['rail'] = [
+            {
+              'type': 'app',
+              'id': 'pricing',
+              'icon': {'svg': '../outside.svg'},
+            },
+          ];
+        await expectLater(
+          buildEmitted(json, 'branded-panels-escape'),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test('flutterApps ride the emitted profile; stock emits neither', () async {
+      final json = _profile()
+        ..['panels'] = 'single'
+        ..['flutterApps'] = [
+          {
+            'id': 'clock',
+            'entry': 'clockPanelEntry',
+            'title': 'Clock',
+            'docks': ['left'],
+            'permissions': ['storage'],
+          },
+        ];
+      final emitted = await buildEmitted(json, 'branded-panels-flutter');
+      final apps = emitted['flutterApps'] as List<Object?>;
+      expect(apps, hasLength(1));
+      expect((apps.single as Map<String, Object?>)['entry'], 'clockPanelEntry');
+      expect(emitted['panels'], 'single');
+      final plain = await buildEmitted(_profile(), 'branded-panels-plain');
+      expect(plain.containsKey('flutterApps'), isFalse);
+      expect(plain.containsKey('panels'), isFalse);
+    });
+  });
 }
 
 /// Byte-stability snapshot (AC3): the branded drive-less profile script

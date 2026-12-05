@@ -412,6 +412,7 @@ export 'src/cli/wake_executable.dart';
 
 // ── product workspace ──
 export 'src/product/fa_product_config.dart';
+export 'src/product/fa_product_svg_icon.dart';
 export 'src/product/product_storage_coordinator.dart';
 
 // ── cloud drive ──

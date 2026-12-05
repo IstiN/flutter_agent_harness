@@ -98,6 +98,10 @@ const _coverage = <String, String>{
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/apps/messenger_app_panel.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
+  // gh-2620 panel subsystem: docked panel host + contract surfaces.
+  'lib/panels/panel_host.dart': 'test/goldens/panels_golden_test.dart',
+  'lib/panels/panel_app.dart': 'test/goldens/panels_golden_test.dart',
+  'lib/panels/flutter_panel_app.dart': 'test/goldens/panels_golden_test.dart',
   'lib/ui/apps/presentation_panel_card.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/apps/running_apps_dock.dart':
