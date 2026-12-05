@@ -1,0 +1,93 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T18:29:00.138Z",
+  "ticketKey": "gh-2640",
+  "headSha": "a81211763abbea8f5e1d3a0a6dc72cd80aa12139",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:78bddc323792d435",
+      "size": 1328
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2f9742c45686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:f90b58334badcdc5",
+      "size": 119172
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:9c8fedf65332885c",
+      "size": 2930284
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:bdc02efb60a0930d",
+      "size": 312
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:8c2078c6cb9b2969",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:5582c2f4a883343d",
+      "size": 3471
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:e20e040858ae4da6",
+      "size": 1902
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:df83f13df3427dfc",
+      "size": 553
+    },
+    "request.md": {
+      "hash": "fnv1a64:e767f47e27ae3d0a",
+      "size": 2330
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:6fb7faee1184764e",
+      "size": 534
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:54cdde33c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:fff491d7be9f3bca",
+      "size": 2418
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:e767f47e27ae3d0a",
+      "size": 2330
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: AC1–AC4 all verified locally on the head (`71c8135fe2`): 38 root + 30 flutter_app tests pass, analyze/format clean, and an independent red-test on `origin/main` reproduces the bug (the pre-sign-in placeholder turn dispatched a real provider request and wrote doomed transcript rows) while the head refuses it with zero dispatches and the localized \"no provider connected\" message. No blocking or important findings.\n\n**Key Issues** (none thread-worthy — digest only, per §7 these are maintainability notes, not merge risks):\n- `flutter_app/lib/services/agent_service_runs.dart:26-34` — `completeOnce` rebuilds the live-connection config (`providerKindValue`/`model.id`/`activeBaseUrlValue`/active key) duplicating `liveConnectionRowProblem`'s construction (`agent_service_connection_guard.dart:263-271`); the two guards can drift — extract a shared helper so a future live-config field cannot silently weaken one guard.\n- `flutter_app/lib/services/agent_service_connection_guard.dart:323-331` — `ProviderLinkage._isPlaceholderConnection` re-implements `isPlaceholderConnection` body-for-body (only the provider-kind source differs); delegating to the shared predicate would keep one definition of the non-runnable shape.\n\n**Next Steps**:\n1. Merge — the fix is correct and regression-pinned (AC4 test proves zero provider calls on sendText en/ru, sendImage, completeOnce, plus the signed-in control).\n2. Opportunistically: extract the shared live-connection config helper so the send guard and the `completeOnce` guard cannot drift."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:d7b034f7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: AC1–AC4 all verified locally on the head (`71c8135fe2`): 38 root + 30 flutter_app tests pass, analyze/format clean, and an independent red-test on `origin/main` reproduces the bug (the pre-sign-in placeholder turn dispatched a real provider request and wrote doomed transcript rows) while the head refuses it with zero dispatches and the localized \"no provider connected\" message. No blocking or important findings.\n\n**Key Issues** (none thread-worthy — digest only, per §7 these are maintainability notes, not merge risks):\n- `flutter_app/lib/services/agent_service_runs.dart:26-34` — `completeOnce` rebuilds the live-connection config (`providerKindValue`/`model.id`/`activeBaseUrlValue`/active key) duplicating `liveConnectionRowProblem`'s construction (`agent_service_connection_guard.dart:263-271`); the two guards can drift — extract a shared helper so a future live-config field cannot silently weaken one guard.\n- `flutter_app/lib/services/agent_service_connection_guard.dart:323-331` — `ProviderLinkage._isPlaceholderConnection` re-implements `isPlaceholderConnection` body-for-body (only the provider-kind source differs); delegating to the shared predicate would keep one definition of the non-runnable shape.\n\n**Next Steps**:\n1. Merge — the fix is correct and regression-pinned (AC4 test proves zero provider calls on sendText en/ru, sendImage, completeOnce, plus the signed-in control).\n2. Opportunistically: extract the shared live-connection config helper so the send guard and the `completeOnce` guard cannot drift."
+    }
+  ]
+}
