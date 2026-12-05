@@ -3715,4 +3715,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsContextCapWebNote =>
       'Not configurable on this platform — there is no ~/.fah/config.yaml.';
+
+  @override
+  String get driveStatusCloudOnly => 'Cloud only';
+
+  @override
+  String get driveStatusTooLarge => 'Too large for drive';
 }

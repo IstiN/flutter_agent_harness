@@ -149,6 +149,7 @@ final class FaProductConfig {
     this.channels,
     this.themePicker,
     this.driveConfig,
+    this.driveSyncConfig,
   }) : _stock = false;
 
   const FaProductConfig._stock()
@@ -180,6 +181,7 @@ final class FaProductConfig {
       channels = null,
       themePicker = null,
       driveConfig = null,
+      driveSyncConfig = null,
       _stock = true;
 
   /// Default Fa identity. No profile file is required to retain this behavior.
@@ -320,11 +322,27 @@ final class FaProductConfig {
   /// conventions).
   final FaDriveConfig? driveConfig;
 
+  /// The gh-2618 `driveSync:` block (Files = Drive lazy cross-device sync
+  /// over the AIN platform routes). Null when absent or dropped as
+  /// malformed (parse warnings per the gh-2567 conventions).
+  final FaDriveSyncConfig? driveSyncConfig;
+
+  /// Files = Drive sync is active only when the profile BOTH declares a
+  /// usable `driveSync:` block AND opts in with the `driveSync` feature
+  /// flag. Stock Fa (no profile) never syncs and never makes a drive call.
+  bool get driveSyncEnabled =>
+      !_stock && driveSyncConfig != null && featureFlags.contains('driveSync');
+
   /// The drive UI slot is visible only when the profile BOTH declares a
-  /// usable `drive:` block AND opts in with the `drive` feature flag. Stock
-  /// Fa (no profile) never renders it and never makes a drive network call.
+  /// usable `drive:` block AND opts in with the `drive` feature flag — and
+  /// NOT when driveSync owns the surface (gh-2618 invariant I7: products
+  /// that enable driveSync MUST NOT render the legacy Drive rail section).
+  /// Stock Fa (no profile) never renders it and never makes a drive call.
   bool get driveEnabled =>
-      !_stock && driveConfig != null && featureFlags.contains('drive');
+      !_stock &&
+      !driveSyncEnabled &&
+      driveConfig != null &&
+      featureFlags.contains('drive');
 
   final bool _stock;
 
@@ -585,6 +603,10 @@ final class FaProductConfig {
       channels: channels,
       themePicker: themePicker,
       driveConfig: FaDriveConfig.fromJson(json['drive'], onWarning: warn),
+      driveSyncConfig: FaDriveSyncConfig.fromJson(
+        json['driveSync'],
+        onWarning: warn,
+      ),
       signInUrl: signInUrl,
     );
     if (config.oauthCallback != null && config.authEndpoint == null) {
