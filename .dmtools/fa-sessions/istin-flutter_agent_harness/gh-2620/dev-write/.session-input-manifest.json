@@ -1,0 +1,541 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T01:01:44.245Z",
+  "ticketKey": "gh-2620",
+  "headSha": "c819a167dfd8b1962e7c737cc1b2bbf01687305c",
+  "baseBranch": "main",
+  "reviewDecision": "CHANGES_REQUESTED",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:d0b016f6b4ef8528",
+      "size": 903
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:6b707986ff3d1faa",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:acf83e42e2767ce1",
+      "size": 49090
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:4503e44d9d01753b",
+      "size": 1847
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:9e28ca76875843b4",
+      "size": 531
+    },
+    "request.md": {
+      "hash": "fnv1a64:b95aea66bc06798c",
+      "size": 16812
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f5d67e9ba6562f2b",
+      "size": 1106
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:b5e36155c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:d412b225746ac972",
+      "size": 17016
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:b95aea66bc06798c",
+      "size": 16812
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_-rvq",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/lib/apps/js_app_engine.dart:209",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red on this head — CRAP ratchet loc gate fails**\n\n`ci_failures.md` stages one failed check on `dfabd77f`: **\"Flutter app CRAP ratchet\"** (classified `owned`):\n\n```\n[FAIL] loc: 1/543 files over their limit\n  lib/apps/js_app_engine.dart:32: 2869 lines across 5 files > max 2800\nGates: 7 passed, 1 failed, 6 warned, 19 skipped\n```\n\nReproduced locally with the exact CI command (`dart pub global activate crap4dart \">=0.32.0 <0.33.0\"` →\n`analyze --format json` → `check`): `check-exit=2`, identical `[FAIL] loc` line. The PR grew this\nloc group past the ceiling: `js_app_engine.dart` alone went 1810 → 1882 lines across the rework laps\n(the `FaPanelsHost` seam at :209, the panels host wiring, and the `jsr.fa.panels.*` JS glue);\nthe group of 5 files now totals 2869 vs max 2800.\n\n**Fix**: bring the group back under 2800 — the repo's established pattern is extracting a cohesive\nengine-adjacent library (precedent: `js_app_navigation.dart`). The panels bridge glue is a natural\ncut: the `FaPanelsHost` abstract class + host wiring (~:174-:209) and/or the `jsr.fa.panels.*`\nJavaScript glue block (~:1082-:1170) can move to a new `lib/apps/js_app_panels_host.dart` outside\nthis loc group, with the engine re-exporting what callers need.\n\nNote the good news visible in the same log: `record_named_fields` and `inline_record_types` both\nPASS now (13,329 signatures checked) — the F9 typedef fix is confirmed green on CI."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:62d65fa5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Truthful open_app result (dup of PRRT_kwDOTXdlLc6_2V5O) — text softened\n\nSame finding as thread `_2V5O`. The `open_app` docked result no longer claims an\noutcome: `\"Requested dock 'left' for app 'X' — docked when the shell can dock;\notherwise opened in the center\"`. RED-verified in\n`flutter_app/test/apps/open_app_dock_test.dart`. Details: `outputs/review_replies/thread_6.md`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:74c7ce9e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the AC9 session fence leaks the panel-app caches across identities**\n\nThe sign-out fence closes JSR placements only when `manager?.hasAccount != true`\n(`wide_layout_shell.dart:693`), and `panelApps` / `panelJsrApps` are **never cleared**\n(no `remove`/`clear` on either map anywhere in the shell). Two leaks follow:\n\n1. **Sign-out → sign-in**: `closeAllJsr()` drops the placements, but the cached\n   `JsrPanelApp` survives in `panelApps`. Re-docking the app returns the cached\n   instance built with the **old** `AgentService` (`service.env`, `llmHandler`,\n   `appService` are captured at construction — `wide_layout_shell_app_panels.dart`\n   `_jsrPanelApp`), so the docked app remounts against a stale session while the\n   geometry store is wired to the new identity.\n2. **Direct account switch** (`hasAccount` stays `true`): `closeAllJsr()` never fires\n   at all — the old identity's JSR panel keeps running against the old service env.\n\nThis is exactly the cross-account surface AC9 exists to fence (\"no storage leaks\nacross accounts\"; Lifecycle: \"Sign-out/account switch → all JSR panels close\").\n\nSuggested fix: clear + dispose `panelApps`/`panelJsrApps` in the `_onManagerChanged`\n/ `_wirePanelStore` path, and run the JSR-panel fence on every active-service change,\nnot only on full sign-out."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:0eafcfc7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: a negative viewBox origin is falsely rejected — common icons fail the build**\n\n`_checkViewBox` requires **all four** viewBox values to be non-negative:\n\n```dart\nif (values.any((value) => value == null || value.isNegative)) {\n  throw const FaProductSvgIconException(\n    'viewBox values must be non-negative numbers',\n  );\n}\n```\n\nVerified during this review: a valid centered icon is rejected —\n\n```\nFaProductSvgIcon.sanitize('<svg viewBox=\"-12 -12 24 24\"><circle cx=\"-6\" cy=\"0\" r=\"6\"/></svg>')\n→ FaProductSvgIconException: viewBox values must be non-negative numbers\n```\n\nCentered coordinate systems (`viewBox=\"-12 -12 24 24\"`, `viewBox=\"0 -960 960 960\"`\nstyle) are widespread in product icon sets. The ticket constrains only the **size**\n(\"≤ 64×64 viewBox units scaled by the shell\" — ticket.md, SVG icons paragraph); it\nnever requires a non-negative origin. Fix: apply the non-negativity and ≤64 checks to\nwidth/height (`values[2]`/`values[3]`) only and leave min-x/min-y unconstrained."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:877fd4cb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the node budget is 200 — the ticket documents ≤ 2 000 (E3)**\n\n`static const int maxNodes = 200;` — but ticket.md edge case **E3** specifies the\nbuild-time size budget as *\"≤ 64 KiB source, ≤ **2 000** nodes\"*. The doc comment on\nthis constant even cites E3 while contradicting it.\n\nVerified during this review (64 KiB budget, so the source budget is not the limiter):\n\n```\n<svg viewBox=\"0 0 24 24\"> + 201 × <rect width=\"1\" height=\"1\"/> (inline:false)\n→ FaProductSvgIconException: source exceeds the 200-node budget (202 nodes)\n```\n\nA legitimate product icon with a few hundred shapes fails the branded build although\nthe ticket explicitly allows up to 2 000 nodes. Either align `maxNodes` with the\ndocumented budget (2 000) or update the ticket — silently shipping 10× stricter than\ndocumented turns a spec'd-valid input into a build failure."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:7cb81be4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `flutterApps[].docks` is parsed but never enforced — the declared dock\nrestriction has no effect**\n\n`FaProductFlutterApp.docks` is documented as *\"The docks the panel API may target;\ndefaults to both\"* (`fa_product_config.dart:193`; the profile shape in ticket.md's\nFlutterPanelApp section), and `_parseFlutterDocks` validates it carefully. But no\nconsumer ever reads it:\n\n- `togglePanelApp` opens the embedded module on whatever `dock` the rail entry asks for;\n- `presentDockedJsApp` (the `open_app` `dock` seam) — no check;\n- `panelsBridgeCall('panels.open')` — no check;\n- `FlutterPanelApp.docks` (`flutter_panel_app.dart:62`) is computed from the profile\n  entry and then **never read** (only a carry-through unit test asserts it).\n\nA product that declares `docks: [\"left\"]` for a module still gets it docked right via a\nrail entry, the agent tool, or its own `jsr.fa.panels.open({side: 'right'})`. Enforce\nthe declaration at the open seam (reject or fall back to an allowed dock), and state\nwhat `permissions` means for embedded apps — it is currently inert (embedded modules\ndon't ride the JS bridge, so the declared names gate nothing)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:bf5148c7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the `open_app` result text says \"docked\" even when the shell falls back to the center**\n\n```dart\nreturn ToolExecutionResult.text(\n  dock == null\n      ? \"Opened app '${app.name}'\"\n      : \"Opened app '${app.name}' docked (${dock.name})\",\n);\n```\n\nThe launcher may silently fall back to the classic center push: `_launchApp`\n(`chat_screen.dart`) keeps the center push whenever `jsAppDockPresenter` is null\n(narrow layout / non-wide host) or the presenter returns false (e.g. the embedded\nmodule has no registered builder). The agent then reads \"docked (left)\" in the tool\nresult although the app is full-screen in the center.\n\nHave the launcher report the actual outcome (complete the future with docked/center)\nor soften the text to \"requested dock: left (falls back to center when the shell\ncannot dock)\". Cheap fix, but it keeps the tool result truthful for the agent."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:061b2660",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the crash slate is hardcoded English — the ticket promises shell-locale i18n**\n\n```dart\nWidget _errorSlate(Object error) => Center(\n  key: const ValueKey('panelHostErrorSlate'),\n  child: Column(\n    ...\n    const Text('This panel has crashed'),\n```\n\nThe panel contract in ticket.md promises \"i18n via the shell locale\", and this same\nwidget already localizes its tooltips (`l10n.panelCloseTooltip`, `panelCollapseTooltip`,\n`panelSwapDockTooltip` — new keys were added to both `app_en.arb` and `app_ru.arb` in\nthis PR). The user-visible crash slate should follow: add e.g. `panelCrashedMessage`\nto the arb files and use `context.l10n` here."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:556ef6c4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: the rail app row never reflects the open panel state**\n\n`selected: false` is constant for `app` entries, yet the tap toggles the panel (AC1).\nHighlighting the row while its panel is open would make the toggle affordance\ndiscoverable — `panelRegistry.isOpen(appEntry.appId)` is available at build time:\n\n```dart\nselected: panelRegistry.isOpen(appEntry.appId),\n```\n\nPure visual affordance; behavior unchanged."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:d3e370b8",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**BLOCKER (GOAL v1.1):** inter-panel messaging is absent while the PR says \"Closes #2620\". Needed here: `panels.post` / `panels.onMessage` — host-routed by open panel ids, sender stamped by the host (no spoofable `from`), payload JSON-only ≤ 64 KiB, per-pair ordered at-most-once queue, typed `target-not-open`, backpressure cap 32 with a typed notice (E9), the manifest `acceptsFrom` fence (undeclared senders dropped with a host log), and the `PanelMessaging` Dart twin for embedded modules (AC10/AC11, UT-MSG-1, IT-MSG-1/2, E2E-4). Either land it in this PR or narrow the claim and file the follow-up."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:255fa0ce",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**I1 violated:** the ceiling floor `math.max(panelMinWidth, …)` lets the panel minimum override the chat readable minimum; and every open path (`toggle/open`, `presentDockedJsApp`, `panels.open`) omits `available`, so this clamp runs against infinity and honors a persisted width up to 720 while the chat shrinks below `panelChatMinWidth` (to 0 + Row overflow) on ~1080–1250px windows. Compute available at every open seam; when `available < panelMinWidth` yield to the chat minimum (or reflow to single mode). Test: 720-wide panel on a 1100px viewport → chat ≥ 480."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:f86957d9",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**AC9 leak:** `closeAllJsr()` fires only on full sign-out (`hasAccount != true`); a direct account switch keeps the old identity's JSR apps running, and `panelApps`/`panelJsrApps` (~line 478) are never cleared — sign-out→sign-in re-docks a JsrPanelApp constructed with the OLD service. Fence on every identity/service change, clear+dispose the caches, add IT-AUTH-1 (sign-out, direct switch, old namespace not readable)."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:bbe24d77",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "`panels: \"single\"` from the profile is parsed into `FaProductConfig.panelMode` but never applied — this registry is constructed with defaults, so a product forcing single mode still gets two docks on wide windows (AC5 config path). Wire `panelRegistry.mode = ProductConfigScope.of(context).panelMode` at attach and add the one-dock-at->1080px test."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:c93fc43a",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**False rejection:** non-negativity is applied to min-x/min-y too, so common centered coordinate systems (`viewBox=\"-12 -12 24 24\"`, Material `0 -960 960 960`) fail the build. GOAL constrains only the SIZE. Apply non-negativity to width/height (values[2]/[3]) only; add a positive fixture with a negative origin."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:7a30a3bc",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "`maxNodes = 200` contradicts GOAL E3 (≤ 2000) — 10× stricter than spec; legitimate icons fail the branded build. Set 2000 (or re-spec with the owner) + boundary fixture (2000 passes, 2001 rejected)."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:a868fc61",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Dead field:** `docks` (and the profile `permissions`) are parsed and validated but never enforced — `togglePanelApp`, `presentDockedJsApp` and `panels.open` ignore the declared dock restriction. Enforce at all three open seams (typed rejection or fallback to an allowed dock); document embedded `permissions` as declarative-only or wire them to real gates."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:ed98d1e2",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "The result claims \"docked (left)\" even when the shell silently fell back to the center push (`jsAppDockPresenter` null or returned false) — the agent reads a false outcome. Reflect the real outcome through the Future<bool> seam, or soften the text to \"requested dock …\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:0a0b1e56",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — `CRAP + duplication` gate fails on this file (record_named_fields + inline_record_types)**\n\nThe `CRAP + duplication` check exits 2 on this PR's head (9918c3280):\n\n```\n[FAIL] record_named_fields: 1 positional record fields or .$N accesses\n  lib/src/product/fa_product_config.dart:924: record type '(FaProductRailIcon?, bool)' in signature: 2 unnamed field(s) — name the fields ({int x, ...}) and declare the shape as a typedef\n[FAIL] inline_record_types: 1 inline record types in signatures\n  lib/src/product/fa_product_config.dart:924: inline record type '(FaProductRailIcon?, bool)' in signature — declare the shape as a typedef and reference it by name\n```\n\nBoth gates are `error` severity in `crap4dart.yaml:351-359`, so the job is red until this is fixed.\n\nFix per the repo's own convention (e.g. `lib/src/session/windowed_session_storage.dart:41`):\n\n```dart\n/// `_parseRailIcon` result: the parsed icon (null = absent/invalid) and\n/// whether the entry should survive (`false` = declared but invalid).\ntypedef FaProductRailIconParse = ({FaProductRailIcon? icon, bool valid});\n```\n\n…then change the signature at line 924 to return `FaProductRailIconParse`, the three `return (x, y)` sites to named fields, and the two destructures at lines 889/1033 to `final (:icon, :valid) = _parseRailIcon(...)` (adjust the `iconOk` reads). Full CI log: `ci_failures_full.log` (search `record_named_fields`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:d837c2ac",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — this test double-disposes the `FlutterSessionManager`**\n\n`Flutter app tests (shard 1/2)` fails 2377 passed / **1 failed** on this PR's head:\n\n```\n❌ wide_layout_shell_docks_enforcement_test.dart: a left-declared module falls back to the left dock\n   on a right rail/open request and cannot bridge itself right (failed)\nA FlutterSessionManager was used after being disposed.\npackage:listen/src/listen.dart 385:27   ChangeNotifier.dispose\npackage:fa/services/flutter_session_manager.dart 1190:11 FlutterSessionManager.dispose\ntest/wide_layout_shell_docks_enforcement_test.dart 93:15  main.<fn>.<fn>\n```\n\nRoot cause: the manager is disposed **twice** — once in the test body at line 147 (`manager.dispose();` after the unmount) and again in the `addTearDown` block at line 93. `FlutterSessionManager` extends a `ChangeNotifier` whose `dispose` is not idempotent, so the tearDown dispose throws \"used after being disposed\".\n\nFix: delete the `manager.dispose()` at line 147 (keep the unmount pump — its comment about the fixture's periodic timer is valid); the tearDown at line 93 owns disposal.\n\nNote this is currently the **only** test covering the `_enforceDeclaredDocks` fence (review T5), so the enforcement behavior itself ships unverified until this is green."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:e5c77e7e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `=- 1` assigns −1 instead of decrementing — corrupts the E9 per-pair counters on unregister**\n\n```dart\nfor (final message in queue) {\n  _pendingByPair[_pairKey(message.from, appId)] =- 1;\n}\n```\n\n`=-` is not the decrement operator — this parses as `= -1`, so every sender↔target pair that had pending messages for the unregistered target lands at **−1** instead of counting down to 0. The hub's own contract (line 268: \"keeps the per-pair counters honest\") and the ticket's E9 accounting are violated: after a close-with-backlog, the next flood on that pair gets one message of extra grace before `_enforcePairCap` trips (the cap fires at 33 pending instead of 32), and the counter sits in a nonsense negative state until then.\n\nFix (one token): `-= 1`.\n\nNone of the new tests cover unregister-with-backlog — the closest is `panel_messaging_test.dart:64`, which unregisters an empty target. Worth a regression test: fill a target's queue past the drain (or use a slow `deliver`), unregister it, then re-register and flood — expect the backpressure drop exactly at `pairQueueCap`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:48356a87",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# 🚨 BLOCKING — inter-panel messaging is now implemented (AC10/AC11)\n\nThe messaging subsystem landed in this rework, matching the ticket's Core list and the\ngh-2620 spec (`jsr.fa.panels.*` inter-panel messaging + `acceptsFrom` + the Flutter\n`PanelMessaging` twin):\n\n**Host router — `flutter_app/lib/panels/panel_messaging.dart` (new)**\n- `PanelMessageHub.send({from, to, type, payload})` — host-routed, typed channel between\n  open apps. The host stamps the real sender (the engine passes the CALLING app's id; a\n  `from` can never be spoofed — I7) and delivers `{from, type, payload}` envelopes.\n- Fence: the target's manifest `acceptsFrom` gates senders — an undeclared sender is\n  dropped with a host log (`AppLog`, never delivered; I7/AC11), and the `panels`\n  permission must hold on BOTH sides (JSR: `declaredPermissions.panels`; embedded: the\n  profile `permissions` list).\n- Payloads are data, never code (I6): JSON-serializable only, capped at 64 KiB — a\n  100 KiB payload rejects typed `payload-too-large` (AC11).\n- Closed/unknown target rejects typed `target-not-open` (AC10's offline state).\n- E8: posting to self resolves as a typed no-op (`self-no-op`), never a loop.\n- E9: per-pair queue cap 32 — the oldest pending message drops and the target receives\n  the typed `__backpressure` notice; the sender's post resolves `backpressured: true`.\n- Delivery is ordered per sender↔target pair (sequential per-target drain), at-most-once.\n\n**JS bridge — `flutter_app/lib/apps/js_app_engine.dart`**\n- `jsr.fa.panels.post({to, type, payload})` / `jsr.fa.panels.onMessage(fn)` — both ride\n  the existing `panels` permission gate + host seam (`_faPanels`), same denial shape as\n  `open/close/dock/isOpen`.\n- Delivery into JS rides a reserved `panels.message` event (the same wrapper pattern as\n  `llm.delta`/`back`); the handler receives the host-stamped envelope.\n\n**Manifest — `acceptsFrom`**\n- `JsAppInfo.acceptsFrom` (parsed from the app manifest) and\n  `FaProductFlutterApp.acceptsFrom` (parsed from the product profile) — empty accepts\n  NOTHING (deny-by-default, like every manifest gate).\n\n**Flutter twin — `PanelMessaging.send/listen`** (`panel_messaging.dart`), handed to\nembedded modules through `FlutterPanelApp.messaging` when the module declares `panels`.\n\n**Shell wiring** — `wide_layout_shell_app_panels.dart`: `panels.post`/`panels.onMessage`\nbridge cases; a JSR panel app registers as a hub target via the new `JsAppView.onEngine`\nhandle (re-armed on every reload); an embedded module registers when it declared\n`panels`; a closed panel's target drops with it (`_syncPanelMessageTargets` on every\nregistry change), so the next post resolves typed `target-not-open`.\n\nScope note: targets are wired for PANEL apps (panel↔panel — AC10/AC11's master–detail\nsurface). Center-app registration hooks through the same `PanelMessageHub.register`\nAPI and can ride a follow-up; the hub itself is target-agnostic.\n\nTests: `flutter_app/test/panels/panel_messaging_test.dart` (17 — envelope, host stamp,\ntarget-not-open, self no-op, acceptsFrom drop + log, 100 KiB reject, 64 KiB boundary,\nJSON-only, backpressure cap incl. per-pair isolation and the new\nunregister-with-backlog cap regression), engine bridge tests in\n`flutter_app/test/apps/js_app_engine_panels_bridge_test.dart` (post/onMessage seam +\npermission denial + event delivery), bridge parity set extended\n(`dynamic_widget_bridge_parity_test.dart`). AC10/AC11/IT-MSG-1/IT-MSG-2/UT-MSG-1 all\nhave coverage; the PR's ticket-scope claim (#2620) is now accurate for the messaging\nscope."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:f988c460",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# ⚠️ AC9 session fence — fixed on every active-service change, caches cleared\n\nFixed as suggested in `wide_layout_shell.dart`:\n\n- **New `_fencePanelIdentity()`** runs on BOTH `_onManagerChanged` and\n  `_onNetworkSessionsChanged` — i.e. on EVERY active-service change, not only on full\n  sign-out. It keys on the active service's `env.cwd`; a non-null equal key is the\n  steady state, and a null key (sign-out) always fences (it never reads as \"unchanged\"\n  just because no fence ran before).\n- The fence closes every JSR panel (`closeAllJsr`), **clears + disposes the caches**\n  (`panelApps` — unmount + drop every `JsrPanelApp`; `panelJsrApps`; `panelEngines`)\n  and unregisters the JSR messaging targets — so a re-docked app rebuilds against the\n  NEW `AgentService` instead of resurrecting an instance that captured the old\n  `service.env` / `llmHandler` / `appService`.\n- Embedded Flutter panels stay (their instances carry no identity-captured service);\n  embedded messaging targets stay too.\n\nLeak 1 (sign-out → sign-in resurrecting the cached app) and leak 2 (direct account\nswitch never fencing) are both covered:\n\nTests: `flutter_app/test/wide_shell_panel_identity_fence_test.dart` —\n(1) a direct account switch (`hasAccount` stays true) closes the JSR panel, clears\n`panelApps`/`panelJsrApps`/`panelEngines` + hub targets, keeps the embedded panel;\n(2) the sign-out/close path fences as well. RED-verified against the old\n`hasAccount != true`-only fence (the switch test fails there)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:4fbb40ff",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# ⚠️ negative viewBox origin — fixed (size constraints only)\n\nFixed in `fa_product_svg_icon.dart::_checkViewBox` exactly as suggested: the\nnon-negativity and ≤64 checks now apply to width/height (`values[2]`/`values[3]`) only;\nmin-x/min-y are unconstrained (they are an origin, not a size).\n\nThe reviewer's failing case now passes:\n`FaProductSvgIcon.sanitize('<svg viewBox=\"-12 -12 24 24\"><circle cx=\"-6\" cy=\"0\" r=\"6\"/></svg>')`\nreturns the sanitized markup (and a `0 -48 64 64` centered-style source is accepted),\nwhile `viewBox=\"0 0 -24 24\"` and a >64-unit size still reject.\n\nTDD: RED first (`test/product/fa_product_svg_icon_test.dart` —\n\"a negative viewBox origin is accepted (centered coordinates)\" fails against the old\ncheck; \"a negative viewBox SIZE (width/height) is rejected\" pins the kept rule), then\nthe fix; all 31 icon tests green."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:f43744fa",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# ⚠️ node budget — aligned with the documented E3 budget (2 000)\n\nFixed: `FaProductSvgIcon.maxNodes` is now `2000` (the doc comment cites E3 and no\nlonger contradicts it). The budget is size-only at the source level too: a 2001-node\nsource rejects, exactly 2000 nodes are accepted.\n\nTDD: RED first — the boundary test \"exactly the node budget is accepted\" was updated\nto 2000/2001 nodes and fails against the 200 budget (`source exceeds the 200-node\nbudget (2000 nodes)`), then passes with the aligned constant\n(`test/product/fa_product_svg_icon_test.dart`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:b4da0c25",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# ⚠️ declared docks — enforced at every open/move seam\n\nEnforced in `wide_layout_shell_app_panels.dart` via `_enforceDeclaredDocks` +\n`_declaredDocksFor` (an embedded module's profile declaration; JSR apps keep both\ndocks — they have no declaration):\n\n- `togglePanelApp` (rail entry) — a request outside the declaration falls back to the\n  first declared dock, with an `AppLog` naming the declared docks and the fallback.\n- `presentDockedJsApp` (the `open_app` `dock` seam) — same fallback, logged.\n- `panelsBridgeCall('panels.open')` (the app's own bridge call) — same fallback.\n- `panelsBridgeCall('panels.dock')` — a move to an undeclared dock **rejects typed**\n  (`{'__error': 'dock-not-declared'}`): the app cannot relocate itself outside its\n  product declaration.\n\nA product that declares `docks: [\"left\"]` can no longer be docked right by any seam.\n\n**`permissions` for embedded apps — documented** on `FaProductFlutterApp.permissions`\n(`fa_product_config.dart`): for an embedded module the declaration IS the grant — the\nmodule is in-process product code (I3) that never rides the JS bridge, so there is no\nruntime prompt; the declared names gate which shell APIs the module may call (today:\n`panels` behind the `PanelMessaging` twin — a module without the declared `panels`\npermission gets no messaging target registered).\n\nTDD: RED first (`test/wide_layout_shell_docks_enforcement_test.dart` — a `docks:\n[\"left\"]` module opens right via the rail/open_app seams before the fix), plus\n`panel_app_test.dart` coverage for the fallback path. (Note: `FlutterPanelApp.docks`\nthe carry-through field is now also consumed by the shell checks.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:22d86abf",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# 💡 `open_app` result text — made truthful about the dock fallback\n\nFixed exactly along the suggested lines in `flutter_app/lib/apps/open_app_tool.dart`: a\ndock request no longer claims \"Opened app 'X' docked (left)\". The result is now\n`\"Requested dock 'left' for app 'X' — docked when the shell can dock; otherwise opened\nin the center\"` (the shell really does fall back to the center push in a narrow host or\nwhen the dock presenter declines), while the undocked path keeps its plain\n`\"Opened app 'X'\"`.\n\nTDD: RED first (`flutter_app/test/apps/open_app_dock_test.dart` — the new\n\"the dock result text stays truthful about the fallback\" case fails against the old\nclaiming text), then the text change; the surrounding open_app tests stay green."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:bdae43e8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# 💡 crash slate i18n — localized via `panelCrashedMessage`\n\nFixed as suggested in `flutter_app/lib/panels/panel_host.dart`: `_errorSlate` now takes\nthe `BuildContext` and renders `context.l10n.panelCrashedMessage` instead of the\nhardcoded `const Text('This panel has crashed')`.\n\nNew arb keys (same shape as the panel header keys this PR already added):\n- `app_en.arb`: `\"panelCrashedMessage\": \"This panel has crashed\"`\n- `app_ru.arb`: `\"panelCrashedMessage\": \"Панель аварийно завершилась\"`\n\n`flutter gen-l10n` regenerated `app_localizations*.dart`; the slate now follows the\nshell locale like the rest of the panel chrome (this also clears the repo's l10n-guard\ncheck, which red-blocks hardcoded user-facing English)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:ff77bbb9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# 🪶 rail selected affordance — picked up\n\nApplied exactly as suggested in `wide_layout_shell.dart` (the `app` entry rows):\n`selected: panelRegistry.isOpen(appEntry.appId)` — the row highlights while its panel\nis docked and clears on the second tap, making the toggle affordance discoverable.\nPure visual change; the existing rail tests\n(`flutter_app/test/panels/wide_layout_shell_panels_rail_test.dart`) still pass."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:8648f9ed",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# BLOCKER (dup of PRRT_kwDOTXdlLc6_2Vl0) — messaging subsystem landed\n\nSame finding as thread `_2Vl0`, filed on the pre-rework head — the full reply with the\nimplementation map is in `outputs/review_replies/thread_1.md`: `jsr.fa.panels.post` /\n`panels.onMessage` (engine bridge, permission-gated), host-stamped `{from, type,\npayload}` envelopes with typed `target-not-open`, E8 self no-op, E9 per-pair cap 32 +\n`__backpressure` notice, `acceptsFrom` manifest fence on both sides (JSR + embedded),\nand the `PanelMessaging` Dart twin — with 17 hub tests, bridge tests and the extended\nparity set. AC10/AC11 now have implementations and coverage."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:c1a3bc77",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# I1 — the chat readable minimum is honored at the open seams\n\nFixed in `flutter_app/lib/panels/panel_registry.dart`: `open()` and `setWidth()` no\nlonger default `available` to `double.infinity` — the fallback is now\n`fallbackPanelAvailable(viewportWidth) = max(0, viewport − panelChatMinWidth −\npanelChromeWidthBudget)` (`panelChatMinWidth` 480, new `panelChromeWidthBudget` 320\nconst covering rail + sidebar + gutters), so a persisted width clamps to what the chat\ncan spare at EVERY open seam (`togglePanelApp`, `presentDockedJsApp`, `panels.open`)\nwithout each caller re-deriving the render-time budget. The shell's precise per-dock\n`available` (render + resize) is unchanged.\n\nThe reviewer's scenario: a persisted 720 width re-opened on a 1100px viewport clamps to\n`1100 − 480 − 320 = 300` → the chat keeps ≥ 480 (pre-fix it honored 720 → chat at 60 +\noverflow). The `math.max(panelMinWidth, …)` floor stays — at/below the floor the I2\nsingle-mode reflow takes over instead of shrinking a panel to unusable.\n\nTest: `flutter_app/test/panels/panel_registry_test.dart` — \"opening without `available`\nyields to the chat readable minimum (I1 …)\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:4dc1d702",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# AC9 leak (dup of PRRT_kwDOTXdlLc6_2VqO) — fenced on every identity change\n\nSame finding as thread `_2VqO`. Fixed in `wide_layout_shell.dart`:\n`_fencePanelIdentity()` runs on BOTH `_onManagerChanged` and `_onNetworkSessionsChanged`\n(a null cwd key always fences), closes all JSR panels, clears + disposes\n`panelApps`/`panelJsrApps`/`panelEngines` and unregisters the JSR messaging targets —\nso a direct account switch and sign-out→sign-in both rebuild against the new identity.\nRegression test: `flutter_app/test/wide_shell_panel_identity_fence_test.dart`\n(direct-switch + sign-out paths, RED-verified). Details: `outputs/review_replies/thread_2.md`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:ce598852",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# panelMode `panels: \"single\"` — wired into the shell registry\n\nFixed in `flutter_app/lib/ui/widgets/wide_layout_shell.dart::didChangeDependencies`:\nthe shell now syncs `panelRegistry.mode = ProductConfigScope.of(context).panelMode` on\nevery dependency change (a `PanelRegistry.mode` getter was added alongside the existing\nsetter so the sync is idempotent). A product pinning `panels: \"single\"` now gets ONE\ndock on any viewport (AC5 config path) — `singlePanel` becomes true via the mode term\nof the registry's condition, not only the 1080px breakpoint.\n\nTest: `flutter_app/test/panels/wide_layout_shell_panels_rail_test.dart` — \"profile\npanels: \\\"single\\\" pins one dock on a wide viewport (AC5 config path)\": the single-mode\nproduct's app opens on the LEFT dock at 1280px and no RIGHT dock slot exists."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:839b610d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# False viewBox rejection (dup of PRRT_kwDOTXdlLc6_2VvD) — size-only checks\n\nSame finding as thread `_2VvD`. `_checkViewBox` now applies the non-negativity and ≤64\nconstraints to width/height (`values[2]`/`values[3]`) only; `viewBox=\"-12 -12 24 24\"`\nand Material-style `0 -960 960 960` origins pass, negative/oversized sizes still reject.\nTests: `fa_product_svg_icon_test.dart` — negative-origin acceptance + negative-SIZE\nrejection (RED-verified). Details: `outputs/review_replies/thread_3.md`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:0a6f177b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Node budget (dup of PRRT_kwDOTXdlLc6_2Vyv) — aligned with E3 (2000)\n\nSame finding as thread `_2Vyv`. `FaProductSvgIcon.maxNodes = 2000` now matches the\nticket's E3 budget; the boundary test pins exactly-2000 accepted / 2001 rejected\n(RED-verified against the old 200 budget). Details: `outputs/review_replies/thread_4.md`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:85be2888",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Dead docks field (dup of PRRT_kwDOTXdlLc6_2V1-) — enforced at every seam\n\nSame finding as thread `_2V1-`. `_enforceDeclaredDocks` now gates the rail entry\n`togglePanelApp`, the `open_app` `presentDockedJsApp` seam and the app's own\n`panels.open` (fallback to a declared dock, logged); `panels.dock` outside the\ndeclaration rejects typed `dock-not-declared`. Embedded `permissions` are documented on\n`FaProductFlutterApp.permissions` as the declarative grant (in-process product code —\nthe declared names gate the shell APIs the module may use, e.g. `panels` behind the\nmessaging twin). Tests: `flutter_app/test/wide_layout_shell_docks_enforcement_test.dart`\n+ `panel_app_test.dart`. Details: `outputs/review_replies/thread_5.md`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:e1e91c64",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the linked ticket's core scope — inter-panel messaging — is absent from this PR**\n\nThe PR claims \"Closes #2620\", but the ticket's **Core** list explicitly includes the\ninter-panel messaging API: *\"`jsr.fa.panels.*` permission-gated API (incl. inter-panel\nmessaging + `acceptsFrom`) + Flutter `PanelMessaging` twin\"* (ticket.md, Core paragraph;\ntestable as **AC10** master–detail and **AC11** messaging fence; evidence `IT-MSG-1`,\n`IT-MSG-2`, `UT-MSG-1`). None of it exists in this diff:\n\n- no `jsr.fa.panels.post` / `onMessage` bridge methods — only `open/close/dock/isOpen`\n  (`flutter_app/lib/apps/js_app_engine.dart`, the `jsr.fa.panels` block and `_faHandlers`);\n- no `acceptsFrom` manifest field anywhere (`grep acceptsFrom` over lib/ test/ scripts/ → 0 hits);\n- no host-routed `{from, type, payload}` envelope, no host-stamped sender, no typed\n  `target-not-open` rejection, no per-pair backpressure (edge case E9);\n- no `PanelMessaging` Dart twin for embedded modules.\n\nAs shipped, AC10 and AC11 cannot pass and master–detail (the ticket's flagship use case)\nhas no API at all. Either land the messaging subsystem in this PR, or narrow the ticket\nand re-point this PR at the narrowed scope — \"Closes #2620\" is not accurate today.\n\n*(Citations: ticket.md Core paragraph, AC10/AC11, edge cases E8/E9 — read during this review.)*"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:2474c932",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# 🚨 CI red — inline positional record: fixed with a named typedef\n\nFixed per the repo convention (`windowed_session_storage.dart:35`) in\n`lib/src/product/fa_product_config.dart`:\n\n```dart\n/// `_parseRailIcon` result: the parsed icon (null = absent/invalid) and\n/// whether the entry survives (`false` = declared but invalid — the\n/// caller drops the whole entry).\ntypedef FaProductRailIconParse = ({FaProductRailIcon? icon, bool valid});\n```\n\nThe `_parseRailIcon` signature now returns `FaProductRailIconParse`, all five `return`\nsites use named fields (`(icon: null, valid: true)` etc.), and the two destructures use\n`final (:icon, valid: iconOk) = _parseRailIcon(...)`. Verified: `crap4dart analyze`\nover the repo passes (no `record_named_fields` / `inline_record_types` FAIL lines) and\n`dart test test/product/` is green (117 tests) — the CRAP + duplication gate goes green\nwith the push."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:58a6f103",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# 🚨 CI red — docks test double-dispose: fixed\n\nThe `FlutterSessionManager` was disposed twice (test body + `addTearDown`); the\n`ChangeNotifier.dispose` is not idempotent. Fixed in\n`flutter_app/test/wide_layout_shell_docks_enforcement_test.dart`: the body owns the\ndispose (after the unmount pump — needed so the clock fixture's periodic timer is\ncancelled before the invariant check), and the `addTearDown` block no longer touches the\nmanager. `flutter test test/wide_layout_shell_docks_enforcement_test.dart` — 1 passed.\nThe enforcement assertions the review notes as shipping unverified now run green: a\n`docks: [\"left\"]` module falls back to LEFT on a right rail request, cannot bridge\nitself right (`{'__error': 'dock-not-declared'}`), and stays movable within the\ndeclaration."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:de8be0d1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# ⚠️ `=- 1` typo — fixed (`-= 1`, nullable-safe) + regression test\n\nFixed in `flutter_app/lib/panels/panel_messaging.dart::unregister` — the per-pair\npending counters now unwind instead of sticking at −1:\n\n```dart\nfor (final message in queue) {\n  final pair = _pairKey(message.from, appId);\n  _pendingByPair[pair] = (_pendingByPair[pair] ?? 0) - 1;\n}\n```\n\n(The direct `-= 1` doesn't compile on the nullable map value, hence the explicit\n`?? 0` form.)\n\nRegression test exactly along the suggested shape (`panel_messaging_test.dart`,\n\"unregister-with-backlog keeps the per-pair counters honest\"): park a delivery in\nflight, queue 3 more, unregister the target WITH the backlog, re-register and flood the\nsame pair past the cap — the backpressure drop must trip again at exactly 32 (RED\nagainst the typo: a −3 counter bought one message of extra grace, so 33 survived).\n17/17 hub tests green."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:b946b796",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\nThe new test does not compile — the shell bridge-host suite fails to load\n\n`panelsBridgeCall` is an extension method declared in\n`lib/ui/widgets/wide_layout_shell_app_panels.dart:348`\n(`extension … on WideLayoutShellState`), not a member of\n`WideLayoutShellState` itself. This file imports `wide_layout_shell.dart`\nbut not the extension's library, so the compiler rejects all 20 call sites:\n\n```\ntest/wide_layout_shell_panels_bridge_host_test.dart:108:19: Error: The method\n'panelsBridgeCall' isn't defined for the type 'WideLayoutShellState'.\n```\n\n**Evidence**: `flutter test test/…bridge_host_test.dart` on head b3c4eb46 —\n\"Failed to load … Compilation failed\" → the whole suite exits 1 (both local\nruns: 633 passed / 1 failed, the 1 being this loader failure). The docks\nenforcement test compiles only because it imports the extension lib\n(`wide_layout_shell_docks_enforcement_test.dart:22`).\n\n**Second defect, same test**: even with the import added, the third\nexpectation is unsatisfiable. The oversized-payload post targets `to: 'clock'`\n— the calling app itself — but `PanelMessageHub.send` checks the self no-op\nBEFORE the payload budget (`panel_messaging.dart:91-95`, documented E8:\n\"messaging to self is a typed no-op, never a loop\"), so the hub returns\n`{'delivered': false, 'reason': 'self-no-op'}` and the expectation\n`{'__error': 'payload-too-large'}` fails (`Expected … Actual: {'delivered':\nfalse, 'reason': 'self-no-op'}`).\n\n**Fix (both verified locally — 3/3 pass after)**:\n1. Add `import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';`\n   next to the `wide_layout_shell.dart` import.\n2. Register + open a second app (e.g. `noter`, mirroring the docks test) and\n   retarget the oversized post at it: `{'to': 'noter', …}` → then the size\n   check fires and `{'__error': 'payload-too-large'}` is returned. The\n   self-post above already covers the E8 no-op, so nothing is lost."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:e06395ab",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Fixed — the shell bridge-host suite compiles and passes 3/3\n\nBoth defects fixed in `flutter_app/test/wide_layout_shell_panels_bridge_host_test.dart`\n(commit `dfabd77fb5`), exactly along the verified lines:\n\n1. **Missing extension import** — added\n   `import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';`\n   next to the `wide_layout_shell.dart` import, so all `panelsBridgeCall`\n   call sites resolve through the extension (`WideLayoutShellAppPanels`).\n2. **Unsatisfiable oversized-payload expectation** — the third test now\n   seeds `apps/noter/` and opens a second panel before posting, and the\n   oversized probe targets `to: 'noter'` instead of the caller itself. The\n   E8 self no-op (checked by `PanelMessageHub.send` before the payload\n   budget) no longer preempts the size check; the expectation\n   `{'__error': 'payload-too-large'}` is now reached and passes. The\n   self-post above it still covers the E8 no-op path.\n\nAlso picked up the digest nit (same file): the in-body `manager.dispose()`\ncalls are gone — each test registers `addTearDown(manager.dispose)` right\nafter the manager is created, so disposal stays single-owner, runs after\nthe body's unmount pump (fixture timers cancelled), and a failing\nexpectation can no longer leak a live manager into later tests (the F10\nflake class).\n\nVerified: `flutter test test/wide_layout_shell_panels_bridge_host_test.dart`\n→ 3 passed / 0 failed; the file is part of the full app suite the CI\nshards run (no loader failure)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:de1f5914",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red on this head — CRAP ratchet loc gate fails**\n\n`ci_failures.md` stages one failed check on `dfabd77f`: **\"Flutter app CRAP ratchet\"** (classified `owned`):\n\n```\n[FAIL] loc: 1/543 files over their limit\n  lib/apps/js_app_engine.dart:32: 2869 lines across 5 files > max 2800\nGates: 7 passed, 1 failed, 6 warned, 19 skipped\n```\n\nReproduced locally with the exact CI command (`dart pub global activate crap4dart \">=0.32.0 <0.33.0\"` →\n`analyze --format json` → `check`): `check-exit=2`, identical `[FAIL] loc` line. The PR grew this\nloc group past the ceiling: `js_app_engine.dart` alone went 1810 → 1882 lines across the rework laps\n(the `FaPanelsHost` seam at :209, the panels host wiring, and the `jsr.fa.panels.*` JS glue);\nthe group of 5 files now totals 2869 vs max 2800.\n\n**Fix**: bring the group back under 2800 — the repo's established pattern is extracting a cohesive\nengine-adjacent library (precedent: `js_app_navigation.dart`). The panels bridge glue is a natural\ncut: the `FaPanelsHost` abstract class + host wiring (~:174-:209) and/or the `jsr.fa.panels.*`\nJavaScript glue block (~:1082-:1170) can move to a new `lib/apps/js_app_panels_host.dart` outside\nthis loc group, with the engine re-exporting what callers need.\n\nNote the good news visible in the same log: `record_named_fields` and `inline_record_types` both\nPASS now (13,329 signatures checked) — the F9 typedef fix is confirmed green on CI."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:3c301526",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The panel core (docks, registry, rail `app` entries, build-validated SVG\nicons, `jsr.fa.panels.open/close/dock/isOpen`, `open_app` dock arg) is solid, well\ntested (163 dart + 44 flutter tests green locally, analyzer clean) — but the PR claims\n\"Closes #2620\" while the ticket's **core** inter-panel messaging (AC10/AC11) is missing\nentirely, and CI is red on this commit.\n\n**Key Issues**:\n- 🚨 **Missing core ticket scope** — no `jsr.fa.panels.post`/`onMessage`, no\n  `acceptsFrom`, no `PanelMessaging` twin, no `target-not-open` (AC10/AC11,\n  `IT-MSG-1/2`, `UT-MSG-1` have zero implementation).\n- 🚨 **Red CI** — `PTY/CLI integration (linux, shard 2/3)` failed on `9b27b064`:\n  `test/integration/trajectory/perf_open_gate_test.dart:180` — Expected `30001`,\n  Actual `30000` records (seeded `1 + 7500×4 = 30001`; exactly one record short). The failing\n  test is outside this PR's changed paths (core trajectory CLI), ownership unknown —\n  but a red CI job blocks merge: re-run or fix before merge (full log:\n  `ci_failures_full.log`, run 47394185195).\n- ⚠️ AC9 fence leaks: `panelApps`/`panelJsrApps` caches are never cleared on\n  sign-out/account switch — a re-login remounts the cached `JsrPanelApp` with the old\n  `AgentService`/env.\n- ⚠️ SVG validator falsely rejects negative viewBox origins (verified:\n  `viewBox=\"-12 -12 24 24\"` → build failure) and enforces a 200-node budget where the\n  ticket documents ≤ 2 000 (verified: a 201-node icon at the 64 KiB budget fails).\n- ⚠️ `flutterApps[].docks` is parsed but never enforced; the open seams ignore it.\n\n**Next Steps**:\n1. Land inter-panel messaging or narrow the ticket scope and re-point this PR.\n2. Green the CI shard (re-run or fix the `perf_open_gate` record-count fixture).\n3. Clear the panel caches on the session fence; close JSR panels on every service change.\n4. Relax the viewBox origin check to width/height; align `maxNodes` with E3 (2 000).\n5. Enforce `flutterApps[].docks` at the open seams; make `open_app`'s docked result truthful.\n\n**Digest (minor, not threads)**:\n- `scripts/build_product_web.dart` `_readStagedSvg` — the `..`/absolute-path checks don't\n  catch symlinks escaping the profile dir (build-time, dev-controlled input).\n- `lib/src/product/fa_product_svg_icon.dart` — parser recursion depth is unbounded before\n  the node-budget check (a 64 KiB deeply-nested file recurses ~16k frames; build-time only).\n- `flutter_app/lib/panels/panel_registry.dart` — `restore()`'s `identical(loaded, _geometry)`\n  guard is effectively always false (load returns a fresh map)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:6bb8a4f6",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 9b27b0645449d08bcf3eb34c1e49499bf9e4f057 — stale base at 2026-12-04T19:29:08.777Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:1535e4da",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (re-review, head 9918c328)\n\n**Summary**: The rework lap lands all eight previously raised findings — the inter-panel messaging subsystem (F1), the AC9 identity fence (F2), the SVG viewBox/node-budget fixes (F3/F4), docks enforcement (F5), truthful `open_app` dock reporting (F6), localized crash slate (F7) and rail-row highlight (F8) are all verified fixed in this diff. The PR is held back by two red CI jobs on its head and one fresh correctness typo in the new messaging hub.\n\n**Key Issues**:\n- 🚨 `CRAP + duplication` gate red — `fa_product_config.dart:924` inline positional record `(FaProductRailIcon?, bool)` fails `record_named_fields` + `inline_record_types`.\n- 🚨 `Flutter app tests (shard 1/2)` red — `wide_layout_shell_docks_enforcement_test.dart` double-disposes the `FlutterSessionManager` (body :147 + tearDown :93); it is also the only test covering the T5 docks fence.\n- ⚠️ `panel_messaging.dart:76` — `=- 1` assigns −1 instead of decrementing the E9 per-pair queue counter on unregister.\n\n**Next Steps**:\n1. Replace the inline record with a named typedef (repo pattern: `windowed_session_storage.dart:41`) to green the gate.\n2. Remove the duplicate `manager.dispose()` in the test body so the docks-fence test goes green.\n3. `=- 1` → `-= 1` in `PanelMessageHub.unregister` (+ regression test for unregister-with-backlog)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:8befb5e0",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (re-review, head b3c4eb46)\n\n**Summary**: Registry findings F9/F10/F11 are all verified fixed in this diff with fixing hunks (F9 `FaProductRailIconParse` named-record typedef `fa_product_config.dart:137`/`:922`/`:890`/`:1029`; F10 single-owner manager dispose in the docks test; F11 proper counter decrement `panel_messaging.dart:77` + the suggested unregister-with-backlog regression test), and round-1's findings (AC10/AC11 messaging, AC9 fence, viewBox, node budget, T5 docks enforcement, truthful `open_app` text, crash slate, rail highlight) remain fixed. But the lap's NEW shell bridge-host test does not compile: `panelsBridgeCall` is an extension method in `wide_layout_shell_app_panels.dart:348` and the test never imports that library — the file fails to load and the flutter_app suite exits 1 on this head (reproduced twice: 633 passed / 1 failed / 99 skipped); its oversized-payload expectation additionally posts to SELF, where the hub's documented E8 self-no-op precedence fires first (`panel_messaging.dart:91-95`) — unsatisfiable as written.\n\n**Key Issues**:\n- 🚨 `test/wide_layout_shell_panels_bridge_host_test.dart` — missing `wide_layout_shell_app_panels.dart` import (20 unresolvable `panelsBridgeCall` call sites) + oversized post retarget. The two-line fix verified locally: +import, register/open `noter`, post to `'noter'` → 3/3 pass, full suite 636 passed / 0 failed.\n\n**Verification this run**: 339 dart tests (product + scripts) pass; `dart analyze` clean on every changed file; no CI failures staged for this head.\n\n**Digest (minor, not threads)**: `…bridge_host_test.dart:138,180,247` — test bodies dispose the manager in-body with no `addTearDown` backup: a failing expectation leaks it into later tests (the flake class F10 was).\n\n**Next Steps**: add `import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';`; retarget the oversized post at a second open app; re-run `flutter test test/wide_layout_shell_panels_bridge_host_test.dart`."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:fa742b77",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ silent-update failure — attempt 1 at 2026-12-04T23:16:25.258Z"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:ddc0d32e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (re-review, head dfabd77f)\n\n**Summary**: F12 is verified fixed by this lap's hunks — the shell bridge-host test now imports the panels extension library, probes the oversized payload against a second open app (`noter`), and hands manager disposal to `addTearDown` — verified by execution: the full flutter panels/bridge-host/docks/identity/goldens suite runs **636 passed / 0 failed / 99 skipped** on this head. One CI failure blocks: the CRAP ratchet's loc gate is red (`js_app_engine.dart` group 2869 > 2800), staged in `ci_failures.md` and reproduced locally with the exact CI command.\n\n**Key Issues**:\n- 🚨 CI red — \"Flutter app CRAP ratchet\": `[FAIL] loc: 1/543 files over their limit — lib/apps/js_app_engine.dart:32: 2869 lines across 5 files > max 2800` (owned; local repro `check-exit=2`). The PR grew the engine 1810 → 1882 lines across the rework laps. Fix: extract the panels bridge glue into a cohesive library outside the loc group (repo precedent: `js_app_navigation.dart`).\n\n**Verification this run**: bridge-host test + full suite green on `dfabd77f`; `crap4dart check` local run reproduces the CI loc failure byte-identically; the same CI log confirms `record_named_fields` + `inline_record_types` now PASS (F9's gates green); no fresh lib/ changes in this lap beyond the merge of main (runner JSONs — identical on both sides, out of scope).\n\n**Next Steps**: bring the `js_app_engine.dart` loc group under 2800 (extract the `FaPanelsHost` seam / `jsr.fa.panels.*` JS glue); re-run CI — the cycle should then converge (all registry findings fixed, suite green)."
+    }
+  ]
+}
