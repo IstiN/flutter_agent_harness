@@ -2596,5 +2596,7 @@
   "panelCloseTooltip": "Close panel",
   "panelCollapseTooltip": "Collapse panel",
   "panelSwapDockTooltip": "Move panel to the other side",
-  "panelCrashedMessage": "This panel has crashed"
+  "panelCrashedMessage": "This panel has crashed",
+  "driveStatusCloudOnly": "Cloud only",
+  "driveStatusTooLarge": "Too large for drive"
 }

@@ -298,25 +298,27 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
   /// Redacts token bytes out of the attacker-controlled string fields a
   /// typed error carries (conflict revisions, not-found ids, invalid
   /// response messages, transient messages) — E6.
-  static DriveProviderError _redactError(DriveProviderError error, String? token) =>
-      switch (error) {
-        DriveConflictError e => DriveConflictError(
-          _redact(e.currentRevision, token),
-          _redact(e.message, token),
-        ),
-        DriveNotFoundError e => DriveNotFoundError(
-          _redact(e.id, token),
-          _redact(e.message, token),
-        ),
-        DriveInvalidResponseError e => DriveInvalidResponseError(
-          _redact(e.message, token),
-        ),
-        DriveTransientError e => DriveTransientError(
-          e.statusCode,
-          _redact(e.message, token),
-        ),
-        _ => error, // quota (ints), graceReadonly, staleCursor, unauthenticated
-      };
+  static DriveProviderError _redactError(
+    DriveProviderError error,
+    String? token,
+  ) => switch (error) {
+    DriveConflictError e => DriveConflictError(
+      _redact(e.currentRevision, token),
+      _redact(e.message, token),
+    ),
+    DriveNotFoundError e => DriveNotFoundError(
+      _redact(e.id, token),
+      _redact(e.message, token),
+    ),
+    DriveInvalidResponseError e => DriveInvalidResponseError(
+      _redact(e.message, token),
+    ),
+    DriveTransientError e => DriveTransientError(
+      e.statusCode,
+      _redact(e.message, token),
+    ),
+    _ => error, // quota (ints), graceReadonly, staleCursor, unauthenticated
+  };
 
   DriveProviderError _errorFromEnvelope(Map<Object?, Object?> envelope) {
     final error = _errorFromKnownCode(envelope);

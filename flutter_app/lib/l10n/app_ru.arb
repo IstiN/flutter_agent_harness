@@ -1737,5 +1737,7 @@
   "panelCloseTooltip": "Закрыть панель",
   "panelCollapseTooltip": "Свернуть панель",
   "panelSwapDockTooltip": "Перенести панель на другую сторону",
-  "panelCrashedMessage": "Панель аварийно завершилась"
+  "panelCrashedMessage": "Панель аварийно завершилась",
+  "driveStatusCloudOnly": "Только в облаке",
+  "driveStatusTooLarge": "Слишком велик для диска"
 }

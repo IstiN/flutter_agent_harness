@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3768,4 +3769,10 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get panelCrashedMessage => 'Панель аварийно завершилась';
+
+  @override
+  String get driveStatusCloudOnly => 'Только в облаке';
+
+  @override
+  String get driveStatusTooLarge => 'Слишком велик для диска';
 }
