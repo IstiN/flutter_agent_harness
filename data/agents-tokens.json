@@ -5923,6 +5923,17 @@
       "requests": 174,
       "source": "",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-05T09:30:57Z",
+      "prompt": 138632,
+      "completion": 19026,
+      "total": 157658,
+      "cacheRead": 5183680,
+      "requests": 43,
+      "source": "reported",
+      "model": "glm-5.3-flash"
     }
   ]
 }
