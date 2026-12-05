@@ -29,6 +29,8 @@ import 'package:fa/services/notify_service.dart';
 import 'package:fa/services/video_service.dart';
 import 'package:fa/services/video_tool.dart';
 
+import 'js_app_panels_host.dart';
+export 'js_app_panels_host.dart' show FaPanelsHost;
 part 'js_app_engine_errors.dart';
 part 'js_app_engine_storage.dart';
 part 'js_app_engine_fa_calls.dart';
@@ -56,19 +58,6 @@ typedef FaLlmHandler =
 /// (`health.stepsToday`, …) and args.
 typedef FaPlatformHandler =
     Future<Object?> Function(String action, Map<String, Object?> args);
-
-/// gh-2620 dock-panels host seam behind `jsr.fa.panels.*`. The shell
-/// installs it only where a panel-capable wide shell is running; it
-/// receives the CALLING app's id (I5: an app may dock only its own
-/// content) plus the bridge method and args. `panels.post` /
-/// `panels.onMessage` ride the same seam — the host routes inter-panel
-/// messages and stamps the real sender (a `from` can never be spoofed).
-typedef FaPanelsHost =
-    Future<Map<String, Object?>> Function(
-      String appId, {
-      required String method,
-      required Map<String, Object?> args,
-    });
 
 /// Read source for the host's merged secrets (dotenv + saved keys) behind
 /// the `jsr.fa.keys.list/get` bridge calls; returns a fresh name → value
@@ -119,14 +108,6 @@ abstract interface class FaThemeBridge {
 /// - `jsr.fa.home.*` (and the legacy `jsr.fa.homekit(action, …)` calls) →
 ///   [AppPermissions.homekit] (real backend via [HomeApi], iOS HomeKit;
 ///   requests OS access on first use)
-/// - `jsr.fa.panels.open/close/dock/isOpen` → [AppPermissions.panels]
-///   (docks the app's OWN content in a shell panel; the wide shell
-///   installs the [FaPanelsHost] — other hosts reject with "not
-///   available on this host")
-/// - `jsr.fa.panels.post` / `jsr.fa.panels.onMessage(fn)` →
-///   [AppPermissions.panels] too (gh-2620 inter-panel messaging: the
-///   host routes `{from, type, payload}` envelopes between open apps —
-///   the receiver's manifest `acceptsFrom` gates the sender).
 /// - `jsr.fa.asr.record` / `jsr.fa.asr.transcribe` →
 ///   [AppPermissions.microphone] (real backend via [AsrApi]; requests OS
 ///   microphone access on first use; transcription rides the configured
@@ -1079,44 +1060,9 @@ jsr.fa.home = {
   setTemperature: function(args) { return jsr.fa.call('home.setTemperature', args); },
 };
 
-// Dock panels (gh-2620), gated on the `panels` manifest flag. The host
-// installs the bridge only where a panel-capable shell is running; an
-// app may ever only dock its own content (the host receives the caller
-// id). open({side: 'left'|'right'}), dock({side}), close(), isOpen().
-jsr.fa.panels = {
-  open: function(args) { return jsr.fa.call('panels.open', args); },
-  close: function() { return jsr.fa.call('panels.close', {}); },
-  dock: function(args) { return jsr.fa.call('panels.dock', args); },
-  isOpen: function() { return jsr.fa.call('panels.isOpen', {}); },
-};
-
-// Inter-panel messaging (gh-2620 AC10/AC11): post({to, type, payload})
-// resolves {delivered[, backpressured]} or a typed {'__error': code}
-// (target-not-open / payload-too-large / invalid-argument). The HOST
-// stamps the real sender — a `from` can never be spoofed — and delivers
-// {from, type, payload} envelopes through the reserved 'panels.message'
-// event to the handler registered via onMessage(fn). The receiving app's
-// manifest `acceptsFrom` gates who may address it (undeclared senders
-// are dropped host-side with a log); payloads are JSON data ≤ 64 KiB
-// (I6: data, never code).
-jsr._panelsMessageFn = null;
-jsr.fa.panels.post = function(message) {
-  message = message || {};
-  return jsr.fa.call('panels.post', {
-    to: message.to,
-    type: message.type,
-    payload: message.payload === undefined ? null : message.payload,
-  });
-};
-jsr.fa.panels.onMessage = function(handler) {
-  jsr._panelsMessageFn = (typeof handler === 'function') ? handler : null;
-  return jsr.fa.call('panels.onMessage', {registered: jsr._panelsMessageFn !== null});
-};
-jsr._dispatchPanelMessage = function(envelope) {
-  var handler = jsr._panelsMessageFn;
-  if (!handler) return;
-  try { handler(envelope); } catch (e) { console.error('jsr.fa.panels.onMessage: ' + e); }
-};
+'''
+     + jsPanelsBootstrapJs +
+     r'''
 
 // Microphone capture + speech-to-text, gated on the `microphone` manifest
 // flag. record({seconds}) → {path, durationMs, sampleRate};
