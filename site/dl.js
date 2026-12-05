@@ -334,19 +334,18 @@
           sub.textContent = '';
           sub.append('builds: ', link);
           sub.hidden = false;
+        }
+      }
+    }).catch(function () {
+      if (redirect) window.location.replace(RELEASES_PAGE);
+    });
+  }
+
   // gh-2502 + gh-2637: wire every platform (one shared releases GET inside).
   function wireAll() {
     wire();
     wireWindows();
     wireWindowsInstaller();
-  }
-    });
-  }
-
-  // gh-2502: wire both platforms (one shared releases GET inside).
-  function wireAll() {
-    wire();
-    wireWindows();
   }
 
   if (document.readyState === 'loading') {
