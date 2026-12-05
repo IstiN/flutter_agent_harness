@@ -99,6 +99,13 @@ final class DriveSyncController extends ChangeNotifier {
   }
 
   /// Pull trigger: Files tab opened / app start.
+  /// Synchronous stop of the Files-visible pull cadence — dispose paths
+  /// call this so no periodic timer outlives the surface (a widget-test
+  /// pending-timer leak otherwise).
+  void stopPullCadence() {
+    _stopPullTimer();
+  }
+
   Future<void> notifyFilesVisible(bool visible) async {
     if (!visible) {
       _stopPullTimer();

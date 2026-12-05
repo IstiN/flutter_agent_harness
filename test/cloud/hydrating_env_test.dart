@@ -120,6 +120,39 @@ void main() {
     ]);
   });
 
+  // gh-2631 R5.3: a remote DIRECTORY placeholder lists as a folder in the
+  // whole-sandbox namespace and a write under it is captured normally.
+  test('whole-sandbox mount: a remote directory lists as a directory and '
+      'writes under it are captured', () async {
+    final provider = LazyFakeProvider()
+      ..seedDir(DrivePath.parse('/drive/memory/projects'))
+      ..seed(
+        DrivePath.parse('/drive/memory/projects/todo.md'),
+        bytesOf('buy milk'),
+      );
+    final (engine, store, inner) = await wired(provider: provider);
+    final env = wholeSandboxEnvFor(inner, engine);
+    await engine.pull(scope, identity);
+
+    final root = await env.listDir('/memory');
+    final names = root.getOrThrow().map((info) => info.name).toSet();
+    expect(names, contains('projects'));
+    final dir = root.getOrThrow().firstWhere((info) => info.name == 'projects');
+    expect(dir.kind, FileKind.directory);
+
+    // The file placeholder hydrates on read (the folder itself never does).
+    final content = await env.readTextFile('/memory/projects/todo.md');
+    expect(content.getOrThrow(), 'buy milk');
+
+    // A write under the remote directory is captured like any other.
+    await env.writeFile('/memory/projects/ideas.md', 'more');
+    final snapshot = await store.load(scope.mountKey);
+    expect(
+      snapshot.pending.last.path.absolute,
+      '/drive/memory/projects/ideas.md',
+    );
+  });
+
   test(
     'metadata of a placeholder lists with cloud size/mtime, zero downloads',
     () async {

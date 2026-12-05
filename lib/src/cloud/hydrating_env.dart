@@ -39,10 +39,44 @@ final class HydratingEnv extends ForwardingFs
     this.driveRoot = '/drive',
   }) : super(inner);
 
-  /// Null for stock Fa: the decorator is a pure passthrough then.
-  final DriveSyncEngine? engine;
-  final DriveMountScope? scope;
+  /// Null until [wire] (or construction) attaches the sync stack — stock Fa
+  /// and the not-yet-signed-in product window are pure passthroughs. The
+  /// gh-2631 product bootstrap constructs the decorator at boot (before the
+  /// extension registration and the account identity exist) and wires it
+  /// once both land, so captures/hydration start only against the real
+  /// stack.
+  DriveSyncEngine? engine;
+
+  /// The mount scope of the wired identity; null until [wire]. Must change
+  /// together with [engine] and [identity] (account switch re-scopes the
+  /// mount key).
+  DriveMountScope? scope;
+
+  /// The account fence captures/hydrations run under; null while signed
+  /// out (pure passthrough). Mutable: the bootstrap updates it on
+  /// sign-in/sign-out/account switch.
   CloudIdentity? identity;
+
+  /// Wires the decorator onto a ready sync stack (gh-2631). [identity] is
+  /// the account whose fence captures/hydrations run under; it may be
+  /// updated later via [updateIdentity] (sign-out passes null, which makes
+  /// the decorator a pure passthrough again).
+  void wire({
+    required DriveSyncEngine engine,
+    required DriveMountScope scope,
+    CloudIdentity? identity,
+  }) {
+    this.engine = engine;
+    this.scope = scope;
+    this.identity = identity;
+  }
+
+  /// Detaches the account fence (sign-out): captures/hydrations stop, the
+  /// decorator degrades to a pure passthrough until the next [wire].
+  void unwireIdentity() {
+    identity = null;
+  }
+
   final String sandboxRoot;
   final String driveRoot;
 
@@ -123,11 +157,13 @@ final class HydratingEnv extends ForwardingFs
   }
 
   /// Hydrates a placeholder through the engine before content is read (I1).
+  /// Directory placeholders have no bytes — reads never hydrate them (a
+  /// directory "read" is a listing, answered from metadata).
   Future<Result<void, FileError>> _hydrateBeforeRead(DrivePath path) async {
     final eng = engine!;
     final sc = scope!;
     final state = await _stateFor(path);
-    if (state == null || state.contentLocal) {
+    if (state == null || state.contentLocal || state.isDirectory) {
       // Local content (hydrated or written here) — nothing to fetch.
       return const Ok(null);
     }
@@ -200,11 +236,13 @@ final class HydratingEnv extends ForwardingFs
     return inner;
   }
 
+  /// gh-2631 R5.3: a directory placeholder presents as a directory — the
+  /// Files row renders a folder, never a zero-byte file.
   FileInfo _placeholderInfo(String sandboxPath, DriveFileState state) =>
       FileInfo(
         name: sandboxPath.split('/').last,
         path: sandboxPath,
-        kind: FileKind.file,
+        kind: state.isDirectory ? FileKind.directory : FileKind.file,
         size: state.size ?? 0,
         mtimeMs:
             state.modifiedAt?.millisecondsSinceEpoch ??

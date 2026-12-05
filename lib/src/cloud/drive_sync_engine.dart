@@ -72,6 +72,17 @@ final class DriveSyncEngine {
     _checkCollision(snapshot, path);
     final revision = snapshot.nextLocalRevision;
     final previous = snapshot.files[path.absolute];
+    // gh-2631 R5.2: an append storm must not enqueue N full-content
+    // operations. A second pending UPLOAD for the same path replaces the
+    // last one — same idempotency key (never sent remote, so reuse is
+    // safe), latest bytes/sha/fingerprint, latest local revision. Older
+    // same-path uploads deeper in the queue and pending deletes are
+    // untouched (a delete must replay before the re-created upload).
+    final pending = [...snapshot.pending];
+    final coalesceAt = pending.lastIndexWhere(
+      (candidate) =>
+          !candidate.delete && candidate.path.absolute == path.absolute,
+    );
     final operation = _newOperation(
       scope: scope,
       path: path,
@@ -79,7 +90,13 @@ final class DriveSyncEngine {
       baseRevision: previous?.remoteRevision,
       localRevision: revision,
       authGeneration: identity.authGeneration,
+      operationId: coalesceAt >= 0 ? pending[coalesceAt].operationId : null,
     );
+    if (coalesceAt >= 0) {
+      pending[coalesceAt] = operation;
+    } else {
+      pending.add(operation);
+    }
     final files = {...snapshot.files};
     files[path.absolute] = DriveFileState(
       collisionKey: path.collisionKey,
@@ -97,7 +114,7 @@ final class DriveSyncEngine {
       snapshot.copyWith(
         nextLocalRevision: revision + 1,
         files: files,
-        pending: [...snapshot.pending, operation],
+        pending: pending,
       ),
       expectedStorageRevision: snapshot.storageRevision,
     );
@@ -541,6 +558,32 @@ final class DriveSyncEngine {
         mutation: null,
       );
     }
+    // gh-2631 R5.3: remote directory items record as directory placeholders
+    // in BOTH modes — the namespace has no folder bytes to download (I2),
+    // and the Files listing presents them via [DriveFileState.isDirectory].
+    // A local file replaced remotely by a directory drops its stale bytes
+    // through the deferred mutation.
+    if (remote.isDirectory) {
+      return (
+        key: path.absolute,
+        state: DriveFileState(
+          collisionKey: current.collisionKey,
+          localRevision: current.localRevision,
+          remoteRevision: remote.revision,
+          remoteSha256: null,
+          status: DriveSyncStatus.cloudOnly,
+          dirty: false,
+          contentLocal: false,
+          size: 0,
+          modifiedAt: remote.modifiedAt,
+          isDirectory: true,
+          lastSyncedAt: now(),
+        ),
+        mutation: current.contentLocal && !current.isDirectory
+            ? (path: path, bytes: null)
+            : null,
+      );
+    }
     final known = snapshot.files[path.absolute] != null;
     if (mode == DriveSyncMode.lazy && (!current.contentLocal || !known)) {
       return (
@@ -854,9 +897,10 @@ final class DriveSyncEngine {
     required int localRevision,
     required int authGeneration,
     bool delete = false,
+    String? operationId,
   }) {
     final sha = cryptoSha256(bytes);
-    final id = operationId();
+    final id = operationId ?? this.operationId();
     final request = DriveUploadRequest(
       scope: scope,
       path: path,

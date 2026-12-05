@@ -294,11 +294,13 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
   }
 
   /// Item-wise skip of malformed rows (one broken item must not kill the
-  /// page); valid rows also feed the path→id cache.
+  /// page); valid rows also feed the path→id cache. gh-2631 R5.3: directory
+  /// rows are KEPT — the engine records them as directory placeholders so
+  /// the Files listing can present the remote folder namespace.
   List<RemoteDriveItem> _itemsFromMetas(List<DriveItemMeta> metas) {
     final items = <RemoteDriveItem>[];
     for (final meta in metas) {
-      if (!_validId(meta.id) || meta.isFolder) continue;
+      if (!_validId(meta.id)) continue;
       try {
         final item = _itemFromMeta(meta);
         _cache(item.path, meta.id);

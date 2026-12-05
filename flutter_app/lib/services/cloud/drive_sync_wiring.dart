@@ -1,0 +1,669 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+library;
+
+import 'dart:async';
+import 'dart:developer' as developer;
+
+import 'package:flutter/foundation.dart'
+    show ChangeNotifier, kIsWeb, visibleForTesting;
+import 'package:flutter/widgets.dart'
+    show
+        BuildContext,
+        InheritedWidget,
+        ListenableBuilder,
+        StatelessWidget,
+        Widget;
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/network/network_account.dart'
+    show jwtClaims;
+
+import '../../network/network_session_manager.dart';
+import '../drive/drive_provider_factory.dart' show appDriveBridge;
+import '../ext/extension_boot.dart' show kProductExtensions;
+import 'drive_sync_controller.dart';
+import 'drive_sync_store_factory.dart' show defaultDriveSyncStore;
+
+/// The gh-2631 Files = Drive product bootstrap (leg 2/2): turns the
+/// substrate (DriveSyncEngine + HydratingEnv + DriveSyncController +
+/// JsrDriveSyncProvider — gh-2618) into a running sync for branded hosts.
+///
+/// Everything here is gated on `FaProductConfig.driveSyncEnabled`: stock Fa
+/// never constructs a wrapper, a store, an engine or a controller, and never
+/// makes a drive call (AC5/REG-STOCK).
+///
+/// Scope decision (R2, owner-mandatory whole-sandbox): the decorator mounts
+/// `sandboxRoot: '/'` — sessions/, apps/, memory/ and user uploads all map
+/// into the single `/drive` namespace. One-time legacy migration moves
+/// pre-drive top-level sandbox entries into the mounted namespace before the
+/// first capture runs.
+///
+/// Platform scope: THIS leg wires the web sandbox (IndexedDB store, virtual
+/// `/` namespace, chrome E2E per the ticket test plan). Desktop/mobile
+/// containers are real host-path trees — wiring them needs a
+/// container-relative drive mapping and is a documented follow-up
+/// (outputs/concerns.md); on those platforms the wiring stays unwired and
+/// logs, the app env is never wrapped.
+/// Where the sync identity comes from and what its fences key on.
+/// Production: the signed-in ai-native account ([NetworkSessionManager]).
+/// Tests: a fixed value.
+typedef DriveSyncIdentityResolver = Future<CloudIdentity?> Function()?;
+
+/// The platform gate: whether THIS build may wrap its sandbox and sync.
+/// Production: web builds only (see the library docs). Tests: forced true.
+typedef DriveSyncPlatformGate = bool Function();
+
+/// Persistent sync metadata + pending operations. Production: IndexedDB on
+/// web; the memory store is the (non-persistent) fallback and the test seam.
+typedef DriveSyncStoreFactory = DriveSyncStore Function();
+
+/// The resolved wiring: the controller the Files surfaces render from, the
+/// wrapped env the app must hand to sessions/browsers, and the readiness
+/// assessment of the provider (R4 seam — platform quota fields land with
+/// ain #217). Null members mean the feature is off or not ready: callers
+/// keep using the inner env and render no sync UI.
+final class DriveSyncBinding {
+  const DriveSyncBinding({
+    required this.controller,
+    required this.env,
+    this.readiness,
+  });
+
+  final DriveSyncController controller;
+
+  /// The whole-sandbox decorator over the app env — the object every Files
+  /// surface and agent session must use instead of the inner env.
+  final HydratingEnv env;
+
+  /// R4 seam: what the resolved provider actually supports. `level == stub`
+  /// means the platform has not shipped its drive contract yet (ain #217).
+  final CloudProviderReadiness? readiness;
+}
+
+/// What Files surfaces consume from the ambient scope (gh-2631): the live
+/// controller (null until the wiring resolves) and the mounted decorator.
+/// [DriveSyncWiring] is the production implementation; tests may present a
+/// bare controller.
+abstract interface class DriveSyncWiringFacade {
+  DriveSyncController? get controller;
+  HydratingEnv get syncEnv;
+}
+
+/// Owns the gh-2631 sync stack for one app process. Constructed by boot
+/// AFTER the network session manager exists; [start] resolves the JSR drive
+/// registration (readiness: retried on every [kProductExtensions]
+/// notification), the account identity, and — once both exist — builds the
+/// store/engine/controller, migrates the legacy sandbox into the mounted
+/// namespace and wires the decorator. Sign-out detaches the identity fence
+/// (zero network, captures queue locally); sign-in re-fences and flushes.
+final class DriveSyncWiring extends ChangeNotifier
+    implements DriveSyncWiringFacade {
+  DriveSyncWiring({
+    required this.productConfig,
+    required this.innerEnv,
+    required this.syncEnv,
+    this.networkSessions,
+    JsrDriveBridge? driveBridge,
+    DriveSyncPlatformGate? platformSupported,
+    DriveSyncStoreFactory? storeFactory,
+    this.registrationPoll = const Duration(milliseconds: 500),
+    this.registrationTimeout = const Duration(seconds: 90),
+    @visibleForTesting this._identityResolver,
+    @visibleForTesting this._deviceId,
+  }) : _driveBridge = driveBridge ?? appDriveBridge,
+       _platformSupported = platformSupported ?? _defaultPlatformGate,
+       _storeFactory = storeFactory ?? _defaultStoreFactory;
+
+  final FaProductConfig productConfig;
+  final ExecutionEnv innerEnv;
+
+  @override
+  final HydratingEnv syncEnv;
+  final NetworkSessionManager? networkSessions;
+  final JsrDriveBridge _driveBridge;
+  final DriveSyncPlatformGate _platformSupported;
+  final DriveSyncStoreFactory _storeFactory;
+  final DriveSyncIdentityResolver? _identityResolver;
+  final String? _deviceId;
+  final Duration registrationPoll;
+  final Duration registrationTimeout;
+
+  static bool _defaultPlatformGate() => kIsWeb;
+
+  static DriveSyncStore _defaultStoreFactory() => defaultDriveSyncStore();
+
+  DriveSyncController? _controller;
+  DriveSyncEngine? _engine;
+  CloudIdentity? _identity;
+  Timer? _pollTimer;
+  bool _started = false;
+  bool _migrated = false;
+  bool _disposed = false;
+
+  /// The monotonic auth fence of this process. Only a REAL credential
+  /// change bumps it — a session-manager notification that resolves the
+  /// SAME jwt returns the cached identity untouched (a spurious notify
+  /// must never advance the fence). Cross-restart it resets: the store is
+  /// namespaced by tenant+subject and the substrate's refencePending
+  /// re-fences the queue on sign-in.
+  int _authGeneration = 0;
+
+  /// The JWT the current identity was resolved from — a NEW token for the
+  /// same subject is a re-authentication and bumps the fence.
+  String? _identityJwt;
+
+  /// The controller once wired; null before the registration + identity
+  /// landed (Files surfaces render no sync UI then).
+  @override
+  DriveSyncController? get controller => _controller;
+
+  /// The wrapped env — what boot handed out instead of the raw platform
+  /// env. Unwired (stock / not signed in / not ready) it is a pure
+  /// passthrough.
+
+  /// Whether the boot env must be wrapped at all: the feature is on AND
+  /// this build's sandbox is drive-wirable. Boot calls this BEFORE the
+  /// stores load so the whole app rides one decorator instance.
+  static HydratingEnv? wrapIfNeeded(
+    FaProductConfig productConfig,
+    ExecutionEnv innerEnv, {
+    DriveSyncPlatformGate? platformSupported,
+  }) {
+    final gate = platformSupported ?? _defaultPlatformGate;
+    if (!productConfig.driveSyncEnabled || !gate()) return null;
+    // R2 (owner decision, mandatory): the WHOLE sandbox mounts.
+    return HydratingEnv(inner: innerEnv, sandboxRoot: '/');
+  }
+
+  /// Idempotent start: resolves the drive registration (polling until the
+  /// extension registers or the timeout gives up) and the account identity,
+  /// then builds the stack. Re-armed by extension-load notifications.
+  Future<void> start() async {
+    if (_started || _disposed || !_platformSupported()) return;
+    _started = true;
+    kProductExtensions.addListener(_onExtensionsChanged);
+    networkSessions?.addListener(_onSessionsChanged);
+    await _attemptWire();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _pollTimer?.cancel();
+    kProductExtensions.removeListener(_onExtensionsChanged);
+    networkSessions?.removeListener(_onSessionsChanged);
+    _controller?.dispose();
+    _controller = null;
+    syncEnv.unwireIdentity();
+    super.dispose();
+  }
+
+  void _onExtensionsChanged() {
+    if (_controller != null || _disposed) return;
+    unawaited(_attemptWire());
+  }
+
+  void _onSessionsChanged() {
+    if (_disposed) return;
+    unawaited(notifyIdentityChanged());
+  }
+
+  /// Public re-evaluation of the identity fence (the session manager
+  /// listener's body; tests and future triggers call it directly).
+  Future<void> notifyIdentityChanged() => _onSessionsChangedGuarded();
+
+  /// Identity transitions (the ONLY user-facing fence driver):
+  /// - no account / no fresh JWT → signed out: zero network, captures queue
+  ///   under the last fence (AC4);
+  /// - same account, new JWT → re-auth: the fence advances and queued
+  ///   writes flush under the new generation;
+  /// - different subject → account switch: the stack re-scopes (the store
+  ///   is namespaced by tenant+subject) and a fresh controller starts.
+  Future<void> _onSessionsChangedGuarded() async {
+    try {
+      final identity = await _resolveIdentity();
+      if (_disposed) return;
+      final current = _identity;
+      if (identity == null) {
+        if (current != null) _signOut();
+        return;
+      }
+      if (current == null) {
+        await _attemptWire();
+        return;
+      }
+      final sameAccount =
+          identity.tenantId == current.tenantId &&
+          identity.subject == current.subject;
+      if (sameAccount && identity.authGeneration != current.authGeneration) {
+        _reauth(identity);
+      } else if (!sameAccount) {
+        await _rebuild(identity);
+      }
+    } on Object catch (error) {
+      _log('identity transition failed: $error', level: 1000);
+    }
+  }
+
+  /// Builds the stack when both the registration and an identity exist.
+  Future<void> _attemptWire() async {
+    if (_disposed) return;
+    final identity = _identity ?? await _resolveIdentity();
+    if (_disposed) return;
+    _identity = identity;
+    if (identity == null) return; // signed out — nothing to wire yet
+    final registration = await _awaitRegistration();
+    if (_disposed) return;
+    if (registration == null) {
+      _log(
+        'drive registration "${productConfig.driveConfig?.extensionId}" '
+        'did not become ready — sync stays off',
+        level: 900,
+      );
+      return;
+    }
+    await _buildStack(registration, identity);
+  }
+
+  /// BR1/BR2 readiness: the extension registers through the JSR drive
+  /// bridge at trust time — usually AFTER boot (extensions load off the
+  /// boot critical path). Poll until it lands or the budget runs out; the
+  /// [kProductExtensions] notification path re-arms earlier.
+  Future<JsrDriveProviderRegistration?> _awaitRegistration() async {
+    final extensionId = productConfig.driveConfig?.extensionId;
+    if (extensionId == null || extensionId.isEmpty) return null;
+    final deadline = DateTime.now().add(registrationTimeout);
+    while (!_disposed) {
+      final registration = _driveBridge.resolve(extensionId);
+      if (registration != null) return registration;
+      if (DateTime.now().isAfter(deadline)) return null;
+      await Future<void>.delayed(registrationPoll);
+    }
+    return null;
+  }
+
+  Future<void> _buildStack(
+    JsrDriveProviderRegistration registration,
+    CloudIdentity identity,
+  ) async {
+    final syncConfig = productConfig.driveSyncConfig!;
+    final provider = JsrDriveSyncProvider(registration: registration);
+    final engine = DriveSyncEngine(
+      provider: provider,
+      store: _storeFactory(),
+      env: innerEnv,
+      mode: syncConfig.mode,
+    );
+    _engine = engine;
+    syncEnv.wire(
+      engine: engine,
+      scope: _scopeFor(identity),
+      identity: identity,
+    );
+    _identityJwt = _lastResolvedJwt;
+    final controller = DriveSyncController(
+      engine: engine,
+      scope: _scopeFor(identity),
+      initialIdentity: identity,
+    );
+    _controller = controller;
+    notifyListeners();
+    if (!_migrated) {
+      _migrated = true;
+      await _migrateLegacySandbox();
+    }
+    // AC4: writes captured while signed out (the env stayed unwired, the
+    // local bytes landed) flush right after the fence returns — the
+    // reconnect is invisible to the user. Scheduled arm: a failing store
+    // records on the controller, it never rejects unobserved.
+    unawaited(_flushQueued(controller));
+    _log(
+      'Files = Drive wired (mode: ${syncConfig.mode.name}, '
+      'readiness: ${_readinessOf(provider).level.name})',
+    );
+  }
+
+  Future<void> _flushQueued(DriveSyncController controller) async {
+    final identity = controller.identity;
+    if (identity == null) return;
+    try {
+      final scope = _scopeFor(identity);
+      await _engine?.refencePending(scope, identity);
+      await _engine?.flush(scope, identity);
+      await controller.refresh();
+    } on Object catch (error) {
+      _log('queued-write flush failed: $error', level: 900);
+    }
+  }
+
+  /// Sign-out (AC4): zero network from now on, badges localOnly, the env
+  /// decorator stops capturing into a fence nobody can flush.
+  void _signOut() {
+    _controller?.signOut();
+    syncEnv.unwireIdentity();
+    _identity = null;
+    _identityJwt = null;
+    _log('drive sync signed out — queued writes stay local');
+  }
+
+  /// Same account re-authenticated: advance the fence, re-fence the queue,
+  /// flush. The controller's signIn already runs refencePending + flush.
+  void _reauth(CloudIdentity identity) {
+    final controller = _controller;
+    if (controller == null) return;
+    _identity = identity;
+    _identityJwt = _lastResolvedJwt;
+    controller.signIn(identity);
+    syncEnv.wire(
+      engine: _engine!,
+      scope: _scopeFor(identity),
+      identity: identity,
+    );
+    _log(
+      'drive sync re-fenced onto auth generation ${identity.authGeneration}',
+    );
+  }
+
+  /// Account switch: the mount scope (and its store namespace) follows the
+  /// identity, so the whole controller re-scopes. The previous account's
+  /// queue stays under its own mount key and re-activates when that account
+  /// signs in again.
+  Future<void> _rebuild(CloudIdentity identity) async {
+    _controller?.dispose();
+    _controller = null;
+    _identity = identity;
+    _authGeneration = 0;
+    await _attemptWire();
+  }
+
+  DriveMountScope _scopeFor(CloudIdentity identity) =>
+      DriveMountScope.forIdentity(
+        providerId: _providerId(),
+        connectionId: _effectiveDeviceId,
+        identity: identity,
+      );
+
+  String _providerId() => _engine?.provider.providerId ?? 'jsr-drive';
+
+  String get _effectiveDeviceId =>
+      _deviceId ??
+      networkSessions?.wallet.identityPub ??
+      'fa-device-${productConfig.productId}';
+
+  CloudProviderReadiness _readinessOf(JsrDriveSyncProvider provider) {
+    final capabilities = provider.capabilities;
+    return CloudProviderReadiness(
+      capabilities: capabilities,
+      // The AIN platform plan state rides the extension contract (ain #217);
+      // until it ships, the plan is assumed active for signed-in users and
+      // the provider's typed errors remain the authority.
+      planEnabled: true,
+      featureAllowed: true,
+      usedBytes: 0,
+      quotaBytes: -1,
+    );
+  }
+
+  // ── identity resolution ──
+
+  String? _lastResolvedJwt;
+
+  /// The drive identity of the signed-in account: tenant = the product's
+  /// auth deployment, subject = the JWT `sub` claim (immutable issuer
+  /// subject — NEVER the email), device = the wallet identity key. The SAME
+  /// jwt resolves to the cached identity (no fence bump); a NEW jwt for the
+  /// same subject re-authenticates (bump); a new subject switches accounts.
+  Future<CloudIdentity?> _resolveIdentity() async {
+    final injected = _identityResolver;
+    if (injected != null) return injected();
+    final sessions = networkSessions;
+    if (sessions == null || !sessions.hasAccount) return null;
+    final jwt = await sessions.ensureFreshJwt();
+    if (jwt == null || jwt.isEmpty) return null;
+    final cached = _identity;
+    if (cached != null && jwt == _identityJwt) return cached;
+    final identity = resolveDriveIdentity(
+      jwt: jwt,
+      tenantId: _tenantId,
+      deviceId: _effectiveDeviceId,
+      nextGeneration: () => ++_authGeneration,
+    );
+    if (identity == null) {
+      _log('JWT carries no usable sub claim — drive sync stays signed out');
+      return null;
+    }
+    _lastResolvedJwt = jwt;
+    return identity;
+  }
+
+  /// The tenant is the auth deployment the product binds to (stable per
+  /// product profile; the store namespaces by tenant+subject).
+  String get _tenantId =>
+      productConfig.authEndpoint?.host ??
+      networkSessions?.baseUrl.host ??
+      'ai-native';
+
+  // ── one-time legacy migration ──
+
+  /// Moves pre-drive top-level sandbox entries into the mounted namespace
+  /// (`/<name>` → `/drive/<name>`) so an upgrading device finds its files.
+  /// Runs against the INNER env (no capture) and best-effort: a failed
+  /// entry is logged and left in place.
+  @visibleForTesting
+  Future<void> migrateLegacySandboxForTest() => _migrateLegacySandbox();
+
+  Future<void> _migrateLegacySandbox() async {
+    try {
+      final root = await innerEnv.listDir('/');
+      if (!root.isOk) return;
+      for (final entry in root.valueOrNull!) {
+        if (entry.name == 'drive') continue;
+        final source = entry.path.startsWith('/')
+            ? entry.path
+            : '/${entry.path}';
+        final target = '/drive/${entry.name}';
+        final targetExists = await innerEnv.exists(target);
+        if (targetExists.isOk && targetExists.valueOrNull == true) {
+          continue;
+        }
+        final moved = await _moveRecursively(source, target);
+        _log(
+          moved
+              ? 'legacy sandbox moved: $source → $target'
+              : 'legacy sandbox move failed: $source (left in place)',
+          level: moved ? 800 : 900,
+        );
+      }
+    } on Object catch (error) {
+      _log('legacy sandbox migration skipped: $error', level: 900);
+    }
+  }
+
+  Future<bool> _moveRecursively(String source, String target) async {
+    // Fast path: the env can rename atomically (memory/web envs can).
+    final renamable = switch (innerEnv) {
+      final RenamableFileSystem r => r,
+      _ => null,
+    };
+    if (renamable != null) {
+      final renamed = await renamable.renamePath(source, target);
+      if (renamed.isOk) return true;
+    }
+    return _copyThenRemove(source, target);
+  }
+
+  Future<bool> _copyThenRemove(String source, String target) async {
+    try {
+      final info = await innerEnv.fileInfo(source);
+      if (!info.isOk) return false;
+      if (info.valueOrNull!.kind == FileKind.directory) {
+        (await innerEnv.createDir(target, recursive: true)).getOrThrow();
+        final children = await innerEnv.listDir(source);
+        if (!children.isOk) return false;
+        for (final child in children.valueOrNull!) {
+          final childSource = child.path.startsWith('/')
+              ? child.path
+              : '$source/${child.name}';
+          if (!await _copyThenRemove(childSource, '$target/${child.name}')) {
+            return false;
+          }
+        }
+        (await innerEnv.remove(
+          source,
+          recursive: true,
+          force: true,
+        )).getOrThrow();
+        return true;
+      }
+      final bytes = await innerEnv.readBinaryFile(source);
+      if (!bytes.isOk) return false;
+      (await innerEnv.createDir(
+        _parentOf(target),
+        recursive: true,
+      )).getOrThrow();
+      (await innerEnv.writeBinaryFile(target, bytes.valueOrNull!)).getOrThrow();
+      (await innerEnv.remove(source, force: true)).getOrThrow();
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  String _parentOf(String path) {
+    final slash = path.lastIndexOf('/');
+    return slash <= 0 ? '/' : path.substring(0, slash);
+  }
+
+  void _log(String message, {int level = 800}) {
+    developer.log(message, name: 'fa.drive.sync', level: level);
+  }
+
+  /// Pure identity resolution off a live JWT (gh-2631 R1): the subject is
+  /// the immutable issuer `sub` claim — NEVER the email (the CloudIdentity
+  /// contract forbids `@`), the tenant is the product's auth deployment.
+  /// Null when the token carries no usable subject (opaque bearer tokens
+  /// and malformed JWTs keep the drive signed out).
+  @visibleForTesting
+  static CloudIdentity? resolveDriveIdentity({
+    required String jwt,
+    required String tenantId,
+    required String deviceId,
+    required int Function() nextGeneration,
+  }) {
+    final claims = jwtClaims(jwt);
+    final subject = claims?['sub'];
+    if (subject is! String ||
+        subject.isEmpty ||
+        subject.contains('@') ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(subject)) {
+      return null;
+    }
+    return CloudIdentity(
+      tenantId: tenantId,
+      subject: subject,
+      deviceId: deviceId,
+      authGeneration: nextGeneration(),
+    );
+  }
+}
+
+/// The ambient Files = Drive scope: surfaces read the wiring (and through
+/// it the live controller) via [DriveSyncScope.maybeOf]. Stock Fa (and any
+/// product without a wired sync) resolves null — every consumer renders the
+/// byte-identical stock surface (AC5). The inherited rebuild follows the
+/// wiring's structural changes (controller appears on sign-in, disappears
+/// on sign-out).
+final class DriveSyncScope extends StatelessWidget {
+  const DriveSyncScope({
+    super.key,
+    this.wiring,
+    this.controller,
+    required this.child,
+  }) : assert(
+         wiring == null || controller == null,
+         'wiring and a bare controller are mutually exclusive',
+       );
+
+  /// The production wiring (null on stock Fa / widget-test harnesses).
+  final DriveSyncWiring? wiring;
+
+  /// A bare controller for surfaces/tests that bypass the bootstrap.
+  final DriveSyncController? controller;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final sync = wiring;
+    if (sync != null) {
+      return ListenableBuilder(
+        listenable: sync,
+        builder: (context, _) => _DriveSyncInherited(sync, child: child),
+      );
+    }
+    final bare = controller;
+    if (bare == null) return child;
+    return ListenableBuilder(
+      listenable: bare,
+      builder: (context, _) =>
+          _DriveSyncInherited(_BareWiring(bare), child: child),
+    );
+  }
+
+  /// Null for stock Fa and before the wiring resolves its controller —
+  /// callers keep the stock rendering either way.
+  static DriveSyncWiringFacade? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_DriveSyncInherited>()?.wiring;
+
+  /// Maps an env path onto its drive-contract path under the mounted
+  /// sandbox root (`/` → `/x` maps to `/drive/x`; `/sessions` →
+  /// `/sessions/x` maps to `/drive/x`; cwd-relative env paths ride the
+  /// sandbox cwd `/`). Null outside the mount or when the path violates
+  /// the drive path rules (sensitive names stay local-only, no badge).
+  static DrivePath? drivePathOf(BuildContext context, String envPath) {
+    final sync = maybeOf(context);
+    if (sync == null) return null;
+    final root = sync.syncEnv.sandboxRoot;
+    final String relative;
+    if (root == '/') {
+      relative = envPath.startsWith('/') ? envPath : '/$envPath';
+    } else if (envPath == root) {
+      relative = '';
+    } else if (envPath.startsWith('$root/')) {
+      relative = envPath.substring(root.length);
+    } else {
+      return null;
+    }
+    try {
+      return relative.isEmpty || relative == '/'
+          ? DrivePath.parse('/drive')
+          : DrivePath.parse('/drive$relative');
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+final class _DriveSyncInherited extends InheritedWidget {
+  const _DriveSyncInherited(this.wiring, {required super.child});
+
+  final DriveSyncWiringFacade? wiring;
+
+  @override
+  bool updateShouldNotify(_DriveSyncInherited oldWidget) =>
+      wiring != oldWidget.wiring;
+}
+
+/// A bare-controller facade (test/surface harness path).
+final class _BareWiring implements DriveSyncWiringFacade {
+  _BareWiring(this.controller);
+
+  @override
+  final DriveSyncController controller;
+
+  @override
+  HydratingEnv get syncEnv =>
+      HydratingEnv(inner: MemoryExecutionEnv(), sandboxRoot: '/');
+}

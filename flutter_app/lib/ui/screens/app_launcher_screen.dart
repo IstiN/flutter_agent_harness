@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/project_mount_flow.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/network/network_mode.dart';
@@ -1063,6 +1064,9 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
             env: env,
             initialPath: path,
             sessionFolder: path,
+            driveSyncController: DriveSyncScope.maybeOf(context)?.controller,
+            drivePathMapper: (envPath) =>
+                DriveSyncScope.drivePathOf(context, envPath),
             fsRevision: service.fsRevision,
             onProjectMountChanged: service.refreshProjectMountPrompt,
             recentFolders: widget.filesRecentFolders?.call(),
@@ -1097,6 +1101,9 @@ class _AppLauncherScreenState extends State<AppLauncherScreen> {
         builder: (_) => FilesAppPage(
           presentation: FilesAppPresentation(
             env: service.env,
+            driveSyncController: DriveSyncScope.maybeOf(context)?.controller,
+            drivePathMapper: (envPath) =>
+                DriveSyncScope.drivePathOf(context, envPath),
             // The active session's folder rides along: when the env
             // cannot open it, the browser gates the listing (allow-access
             // flow) instead of silently listing the active mount.
