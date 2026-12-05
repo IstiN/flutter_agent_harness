@@ -1097,10 +1097,13 @@ class _EmptyManagerHome extends StatefulWidget {
   /// an active session, apps render + open, the sessions list shows
   /// something to pick from. The placeholder uses a no-op stream (the LLM
   /// call errors gracefully) — when the user actually connects a provider
-  /// via Settings, reconfigure takes over.
+  /// via Settings, reconfigure takes over. The shape is the registry's
+  /// NON-RUNNABLE marker ([isPlaceholderConnection], gh-2640): a run on it
+  /// is refused at the send guard with the localized "no provider
+  /// connected" message — it never produces a network request.
   static final placeholderConfig = AgentConfig(
     providerKind: 'openai-completions',
-    modelId: 'placeholder',
+    modelId: placeholderModelId,
     baseUrl: '',
     apiKey: '',
   );

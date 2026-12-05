@@ -13,6 +13,7 @@ import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/last_connection.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/session_keys_store.dart';
+import 'package:fa/webllm/webllm_types.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -61,6 +62,22 @@ AgentConfig _config(String baseUrl, String model, {String apiKey = 'k'}) =>
       baseUrl: baseUrl,
       apiKey: apiKey,
     );
+
+/// The post-onboarding/web/office boot shape (main.dart's
+/// `_EmptyManagerHome.placeholderConfig`): the non-runnable default.
+AgentConfig _placeholder() => AgentConfig(
+  providerKind: 'openai-completions',
+  modelId: 'placeholder',
+  baseUrl: '',
+  apiKey: '',
+);
+
+AgentConfig _connected() => AgentConfig(
+  providerKind: 'openai-completions',
+  modelId: 'z-ai/glm-5.2',
+  baseUrl: _openRouterUrl,
+  apiKey: 'k' * 12,
+);
 
 Future<AgentService> _service(ProviderRegistry registry) => AgentService.create(
   config: _config(_codeMieUrl, 'gpt-4o'),
@@ -526,6 +543,76 @@ void main() {
       );
       expect(problem, isNotNull);
       expect(problem, contains('active connection is CodeMie ('));
+    });
+  });
+
+  group('gh-2640 AC3: the placeholder boot shape is non-runnable', () {
+    test('isPlaceholderConnection pins the boot shape exactly', () {
+      expect(isPlaceholderConnection(_placeholder()), isTrue);
+      // A real connection is runnable.
+      expect(isPlaceholderConnection(_connected()), isFalse);
+      // A placeholder id riding a real endpoint is NOT the boot shape.
+      expect(
+        isPlaceholderConnection(
+          _config(_localUrl, placeholderModelId, apiKey: ''),
+        ),
+        isFalse,
+      );
+      // On-device kinds serve without an endpoint — never the placeholder.
+      expect(
+        isPlaceholderConnection(
+          AgentConfig(
+            providerKind: webLlmProviderKind,
+            modelId: placeholderModelId,
+            baseUrl: '',
+            apiKey: '',
+          ),
+        ),
+        isFalse,
+      );
+    });
+
+    test(
+      'providerConnectionProblem refuses the placeholder connection',
+      () async {
+        final problem = providerConnectionProblem(
+          await _registry(),
+          _placeholder(),
+        );
+        expect(problem, isNotNull);
+        expect(problem, contains('No model provider is connected'));
+      },
+    );
+
+    test('reconfigure refuses to APPLY a placeholder connection', () async {
+      final service = await _service(await _registry());
+      addTearDown(service.dispose);
+      await expectLater(
+        service.reconfigure(_placeholder()),
+        throwsA(
+          isA<ProviderConnectionException>().having(
+            (e) => e.message,
+            'message',
+            contains('No model provider is connected'),
+          ),
+        ),
+      );
+    });
+
+    test('boot restore refuses a persisted placeholder connection (AC3: it '
+        'never becomes the chat default)', () async {
+      expect(
+        restorableBootConfig(
+          connection: const LastConnection(
+            providerKind: 'openai-completions',
+            modelId: 'placeholder',
+            baseUrl: '',
+          ),
+          registry: await _registry(),
+          sessionKeysStore: SessionKeysStore.inMemory(),
+        ),
+        isNull,
+      );
     });
   });
 }

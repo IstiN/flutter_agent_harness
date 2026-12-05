@@ -99,6 +99,7 @@
   "chatNoConversationsTitle": "Чатов пока нет",
   "chatNoConversationsBody": "Начните локальный чат. Вход в сеть необязателен.",
   "chatNoConversationsBodyHostOnly": "Начните локальный чат.",
+  "chatNoProviderConnected": "Провайдер моделей не подключён — войдите в провайдера или выберите модель в разделе «Настройки → Модель чата по умолчанию».",
   "modelPresetHostDescription": "Доступно после входа в {name}.",
   "@modelPresetHostDescription": {
     "placeholders": {

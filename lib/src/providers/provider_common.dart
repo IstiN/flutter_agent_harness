@@ -412,6 +412,17 @@ String formatProviderError(Object error) {
     if (body.isEmpty) {
       return 'Request failed with status ${error.statusCode}';
     }
+    // gh-2640 AC2: a non-JSON body is never a readable provider diagnosis —
+    // an HTML page (nginx 405, a login portal) or a gateway one-liner dumped
+    // raw into the transcript is transcript junk the user cannot act on.
+    // Summarize with the status and the endpoint instead; JSON bodies keep
+    // the classic format below — they ARE the provider's own diagnosis
+    // (pinned by provider_common_test.dart), bounded and redacted (gh-2476).
+    if (!looksLikeJsonPayload(body)) {
+      final kind = looksLikeMarkupPayload(body) ? 'HTML' : 'non-JSON';
+      return '${error.statusCode}: ${_endpointName(error)} answered with a '
+          '$kind response instead of a provider error';
+    }
     // gh-2476: the non-200 body rides the retry path bounded (≤2KB) and
     // redacted — it is the provider's own diagnosis, but untrusted text.
     return '${error.statusCode}: ${redactProviderPayload(body)}';
@@ -521,6 +532,30 @@ String _formatJsonAnswer(ProviderHttpError error) {
   return 'The endpoint answered 200 with a JSON body instead of an event '
       'stream — the gateway rejected the request without a proper status '
       'code: $preview';
+}
+
+/// True when [body] carries a JSON payload (`{…}` object or `[…]` array).
+/// Only the SHAPE is probed — JSON error objects are the provider's own
+/// diagnosis and stay surfaceable; everything else is summarized (gh-2640).
+bool looksLikeJsonPayload(String body) {
+  final trimmed = body.trimLeft();
+  return trimmed.startsWith('{') || trimmed.startsWith('[');
+}
+
+/// True when [body] looks like a markup page (HTML/XHTML) rather than a
+/// data payload: a doctype, an `<html>`/`<body>` element, or any leading
+/// tag. Markup pages (nginx 405s, login portals) are transcript junk.
+bool looksLikeMarkupPayload(String body) {
+  final lowered = body.trimLeft().toLowerCase();
+  return lowered.startsWith('<');
+}
+
+/// The endpoint a failed request went to: the host when the URL is known
+/// ("the provider name the user can recognize"), else the generic
+/// "the endpoint" (gh-2640 AC2 — summaries name their source).
+String _endpointName(ProviderHttpError error) {
+  final host = error.requestUrl?.host;
+  return (host == null || host.isEmpty) ? 'the endpoint' : host;
 }
 
 /// Produces a friendly explanation for an HTTP redirect (3xx). These are

@@ -119,6 +119,7 @@
   "chatRecent": "Recent",
   "chatNoConversationsTitle": "No chats yet",
   "chatNoConversationsBody": "Start a local chat. Network sign-in is optional.",
+  "chatNoProviderConnected": "No model provider is connected — sign in to a provider or pick a model in Settings → Default chat model.",
   "chatNoConversationsBodyHostOnly": "Start a local chat.",
   "modelPresetHostDescription": "Available after you sign in to {name}.",
   "@modelPresetHostDescription": {
