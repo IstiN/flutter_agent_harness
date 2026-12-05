@@ -253,6 +253,100 @@ void main() {
   );
 
   test(
+    'gh-2570: a DM fanned out on the SENDER remote dm channel decodes and '
+    'is acked (live incident: mymac frame looped unacked)',
+    () async {
+      final server = FakeDeviceServer()
+        ..seedDevice(
+          'dev-mac-1',
+          deviceToken: 'tok-device-1',
+          networks: const ['net-personal'],
+        );
+      final tmp = await Directory.systemTemp.createTemp('fa_connector_test_');
+      addTearDown(() async {
+        server.dropAll();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+      const device = NetworkDeviceCredentials(
+        deviceId: 'dev-mac-1',
+        deviceToken: 'tok-device-1',
+        personalNetworkId: 'net-personal',
+      );
+      final keyStore = MemoryDeviceDmKeyStore();
+      final host = MultiSessionConnectorHost(
+        device: device,
+        baseUrl: 'https://network.fa1.dev',
+        ticketProvider: () async => 'ticket-1',
+        transport: server.transport,
+        dmKeyStore: keyStore,
+        rosterDebounce: const Duration(milliseconds: 20),
+        catalogPollInterval: Duration.zero,
+      );
+      final stateFile = File('${tmp.path}/connector.json');
+      final daemon = ConnectorDaemonServer(host: host, stateFile: stateFile);
+      await daemon.start();
+      addTearDown(daemon.stop);
+      await _waitFor(() => host.phase == ConnectorLinkState.connected);
+
+      final receivedB = <CliNetworkDm>[];
+      final clientB = SharedConnectorPresenceClient(
+        stateFile: stateFile,
+        deviceId: 'dev-mac-1',
+      );
+      addTearDown(clientB.stop);
+      await clientB.startSession(
+        CliNetworkSession(
+          sessionId: 'sess-beta',
+          mailboxPrefix: 'beta',
+          dmSink: (dm) async => receivedB.add(dm),
+        ),
+      );
+      final dmKeys = DeviceDmKeyProvider(keyStore);
+      final betaKey = await dmKeys.loadExisting('beta@dev-mac-1');
+      expect(betaKey, isNotNull);
+
+      // The server fans a DM out on the SENDER's channel (mymac's device id
+      // in the route), not the recipient's. `to` names the local agent.
+      const channel = 'dm:user:u-1:sender@dev-remote-9';
+      final userKey = await X25519().newKeyPair();
+      final ciphertext = await hubSealFanet1(
+        senderDhKeyPair: userKey,
+        recipientDhPubkey: await betaKey!.keyPair.extractPublicKey(),
+        frameId: 'dm-remote-1',
+        aadTarget: channel,
+        plaintext: wrapDeviceDmText(
+          'hello from mymac',
+          sessionId: 'sess-beta',
+          threaded: true,
+        ),
+      );
+      server.deliverTo(
+        deviceId: 'dev-mac-1',
+        mail: NetworkEnvelope(
+          kind: NetworkEnvelopeKind.mail,
+          msgId: 'dm-remote-1',
+          network: 'net-personal',
+          channel: channel,
+          from: 'sender@dev-remote-9',
+          to: 'beta@dev-mac-1',
+          ts: '2026-12-05T10:00:00.000Z',
+          ciphertext: ciphertext,
+        ),
+      );
+
+      await _waitFor(() => receivedB.length == 1);
+      expect(receivedB.single.mail.text, 'hello from mymac');
+      await _waitFor(
+        () => server.received.any(
+          (e) =>
+              e.kind == NetworkEnvelopeKind.ack && e.refId == 'dm-remote-1',
+        ),
+      );
+    },
+  );
+
+
+  test(
     'name-only DM (no sessionId) wakes the sleeping session by alias',
     () async {
       final server = FakeDeviceServer()
