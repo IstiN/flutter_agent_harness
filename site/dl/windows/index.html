@@ -15,14 +15,15 @@
   .dl-fallback { opacity: .7; font-size: .9rem; }
 </style>
 </head>
-<body data-fa-dl="windows">
+<body data-fa-dl="windows-installer">
 <main class="dl-card">
-  <!-- gh-2502: the README-facing twin of the landing Windows app button -
-       dl.js resolves the newest daily-leg portable zip and replaces this
-       page with the asset URL (or the releases page on any failure - never
-       a dead end). -->
-  <h1>Downloading Fa for Windows…</h1>
-  <p id="dl-status">Resolving the newest portable build from GitHub Releases…</p>
+  <!-- gh-2637: /dl/windows is the default Windows answer, and that is the
+       per-user INSTALLER (gh-2535: double-click, no UAC, in-place updates),
+       not the portable zip. dl.js resolves the newest release carrying
+       fa-setup-windows-x64.exe and replaces this page with the asset URL
+       (or the releases page on any failure - never a dead end). -->
+  <h1>Downloading the Fa installer for Windows…</h1>
+  <p id="dl-status">Resolving the newest installer build from GitHub Releases…</p>
   <p class="dl-fallback">Nothing happening?
     <a href="https://github.com/IstiN/flutter_agent_harness/releases/latest">Browse the releases</a>.</p>
 </main>

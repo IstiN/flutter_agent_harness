@@ -40,6 +40,7 @@ const requiredAssets = <String>[
   'fa-linux-x64.tar.gz',
   'fa-macos-arm64.tar.gz',
   'fa-macos-x64.tar.gz',
+  'fa-setup-windows-x64.exe',
   'fa-web-spa.zip',
   'fa-windows-x64.zip',
 ];
@@ -78,7 +79,8 @@ void main() {
           .where((l) => l.isNotEmpty)
           .toList();
       for (final line in lines) {
-        expect(RegExp(r'^fa-[a-z0-9.-]+\.(zip|tar\.gz)$').hasMatch(line), isTrue,
+        expect(RegExp(r'^fa-[a-z0-9.-]+\.(zip|tar\.gz|exe)$').hasMatch(line),
+            isTrue,
             reason: 'entry "$line" is not a literal asset name — the gate '
                 'matches exact names, globs would silently pass');
       }

@@ -105,6 +105,24 @@ void main() {
         contains('id="windows-app-dl-sub"'),
         reason: 'the subtitle element the windows resolver fills must exist',
       );
+      // gh-2637: the per-user INSTALLER rides the same resolver — the
+      // default Windows answer is the double-click install, not a zip.
+      expect(
+        RegExp(
+          'id="windows-installer-download"[^>]*href="$repo/releases/latest"',
+        ).hasMatch(index),
+        isTrue,
+        reason:
+            'the windows installer button keeps a guaranteed-resolvable '
+            'fallback href (releases page, never a dead direct link)',
+      );
+      expect(
+        index,
+        contains('id="windows-installer-dl-sub"'),
+        reason:
+            'the subtitle element the windows-installer resolver fills '
+            'must exist',
+      );
     },
   );
 
@@ -159,13 +177,16 @@ void main() {
   );
 
   test(
-    '/dl/windows/ redirect page shares the resolver with a static fallback',
+    '/dl/windows/ redirect page hands the user the INSTALLER (gh-2637)',
     () {
       final page = read('site/dl/windows/index.html');
       expect(
         page,
-        contains('data-fa-dl="windows"'),
-        reason: 'the marker dl.js keys the redirect behavior on',
+        contains('data-fa-dl="windows-installer"'),
+        reason:
+            'the marker dl.js keys the redirect behavior on — /dl/windows '
+            'is the default Windows answer and that is the per-user '
+            'installer, not the portable zip',
       );
       expect(
         page,
@@ -262,6 +283,19 @@ void main() {
         js,
         contains("'fa-dl-windows'"),
         reason: 'windows cache key under the shared TTL discipline',
+      );
+      // gh-2637: the installer wiring shares the same doctrine — the asset
+      // name is stable by construction (build_setup.ps1 -OutExe), so a
+      // stable matcher only, under the same shared TTL cache discipline.
+      expect(
+        js,
+        contains('/^fa-setup-windows-x64\\.exe\$/i'),
+        reason: 'windows installer stable-name matcher',
+      );
+      expect(
+        js,
+        contains("'fa-dl-windows-installer'"),
+        reason: 'installer cache key under the shared TTL discipline',
       );
       expect(
         js,

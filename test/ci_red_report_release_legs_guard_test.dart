@@ -157,6 +157,7 @@ void main() {
           'installer-smoke',
           'install-pin-bump',
           'train-draft-guard',
+          'windows-app', // gh-2637: the tag-train installer producer
         },
         reason:
             'the derivation walked a changed graph — re-audit '
