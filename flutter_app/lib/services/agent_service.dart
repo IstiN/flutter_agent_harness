@@ -261,6 +261,10 @@ class AgentService extends ChangeNotifier
        skillsAccessValue = SkillsAccess.granted,
        skillTogglesStore = null,
        toolsAvailabilityStore = null,
+       // Pre-constructed-Agent path (tests): no Office bridge — the
+       // outlook.* family stays absent unless a test wires the tools
+       // itself (gh-2639).
+       officeApi = null,
        // ignore: prefer_initializing_formals
        contextWindowCap = contextWindowCap,
        // ignore: prefer_initializing_formals
@@ -661,6 +665,8 @@ class AgentService extends ChangeNotifier
   }) // ignore: prefer_initializing_formals — private fields, public params
     // ignore: prefer_initializing_formals
     : skillsHomeDir = skillsHomeDir,
+       // ignore: prefer_initializing_formals
+       officeApi = officeApi,
        // ignore: prefer_initializing_formals
        _capabilityOverrides = capabilityOverridesOverride,
        // ignore: prefer_initializing_formals
@@ -1192,6 +1198,13 @@ class AgentService extends ChangeNotifier
   /// The persisted tools store ([AgentService.create] path only);
   /// [setToolEnabled] writes through fire-and-forget.
   final ToolsAvailabilityStore? toolsAvailabilityStore;
+
+  /// The Office.js bridge this service runs over — null outside the
+  /// Outlook add-in host (gh-2639). Stored so [clone] re-wires the
+  /// outlook.* surface into the cloned session's registry: the
+  /// local-clone session open builds a fresh service that must keep the
+  /// pane's SAME bridge (the memoized boot instance).
+  final OfficeApi? officeApi;
 
   /// Home directory for user-level skill roots (desktop only; null on
   /// mobile/web). Null in tests keeps discovery deterministic.
