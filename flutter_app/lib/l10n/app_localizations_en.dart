@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -277,6 +276,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get chatNoConversationsBody =>
       'Start a local chat. Network sign-in is optional.';
+
+  @override
+  String get chatNoProviderConnected =>
+      'No model provider is connected — sign in to a provider or pick a model in Settings → Default chat model.';
 
   @override
   String get chatNoConversationsBodyHostOnly => 'Start a local chat.';

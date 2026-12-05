@@ -43,3 +43,18 @@ Locale resolveAppLocale(Locale? deviceLocale, {String? localeOverride}) {
     deviceLocale,
   ], AppLocalizations.supportedLocales);
 }
+
+/// Context-free copy lookup for service-layer messages (gh-2640 AC1): the
+/// same locale decision as the widget tree (see [resolveAppLocale] over the
+/// binding's platform dispatcher), with the [AppLocalizationsEn] fallback
+/// for no-binding contexts (plain `test()` bodies, early boot) — a copy
+/// lookup never crashes for lack of a [BuildContext].
+AppLocalizations processL10n() {
+  try {
+    return lookupAppLocalizations(
+      resolveAppLocale(WidgetsBinding.instance.platformDispatcher.locale),
+    );
+  } on Object {
+    return AppLocalizationsEn();
+  }
+}
