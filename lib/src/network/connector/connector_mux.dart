@@ -207,6 +207,22 @@ final class ConnectorMux {
     return DemuxOutcome.delivered;
   }
 
+  /// Forgets [msgId] so a redelivery is processed again (gh-2570).
+  ///
+  /// Dedup is for frames whose processing reached a TERMINAL state (acked,
+  /// delivered, permanently rejected). A transient failure — a secure-store
+  /// read error, a mailbox write error — deliberately leaves the frame
+  /// unacked so the server redelivers it; without this release the retry
+  /// demuxed as [DemuxOutcome.duplicate], was dropped without reprocessing
+  /// and without an ack, and the frame looped in the server backlog
+  /// forever (live incident 2026-12-05: a mymac DM redelivered at 10:01
+  /// and 10:06 after a 09:57 decode failure, both `dedup_drop`).
+  void release(String msgId) {
+    _seen.remove(msgId);
+    _seenAt.remove(msgId);
+    _seenOrder.remove(msgId);
+  }
+
   bool _remember(String msgId) {
     if (!_seen.add(msgId)) return false;
     _seenOrder.addLast(msgId);

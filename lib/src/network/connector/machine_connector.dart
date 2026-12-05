@@ -438,12 +438,16 @@ final class MachineConnector {
       // A permanent cryptographic/shape failure must not redeliver forever.
       _acknowledge(envelope.msgId);
       return;
-    } on Object {
+    } on Object catch (error) {
       // Secure-store and other transient decode failures leave the original
-      // unacked. Never log the thrown value: host errors may contain secrets.
+      // unacked. Never log the thrown value: host errors may contain secrets
+      // — the runtime TYPE is safe and is what a field diagnosis needs.
       _onLog?.call(
-        'mail decode failed for ${envelope.msgId}; delivery left unacked',
+        'mail decode failed for ${envelope.msgId} (${error.runtimeType}); '
+        'delivery left unacked, redelivery will retry',
       );
+      // gh-2570: the retry must not demux as a duplicate.
+      mux.release(envelope.msgId);
       return;
     }
 
@@ -506,8 +510,10 @@ final class MachineConnector {
     try {
       await sink(mail);
     } on Object catch (error) {
-      // No ack — the server redelivers (§3: no lost input).
+      // No ack — the server redelivers (§3: no lost input); gh-2570: the
+      // redelivery must be processed again, not dropped as a duplicate.
       _onLog?.call('sink write failed for ${envelope.msgId}: $error');
+      mux.release(envelope.msgId);
       return;
     }
     _dmMail.add(mail);

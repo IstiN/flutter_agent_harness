@@ -97,6 +97,39 @@ void main() {
     mux.dispose();
   });
 
+  test(
+    'release forgets an id so a redelivery is fresh again (gh-2570)',
+    () async {
+      final mux = ConnectorMux(dedupWindow: 2);
+      final delivered = <String>[];
+      mux.registerSink(
+        const MailRoute(network: 'net-a', channel: 'chan-1'),
+        (envelope) async => delivered.add(envelope.msgId),
+      );
+      expect(mux.demux(mail('m-1')), DemuxOutcome.delivered);
+      expect(mux.demux(mail('m-1')), DemuxOutcome.duplicate);
+      mux.release('m-1');
+      expect(mux.hasSeen('m-1'), isFalse);
+      expect(mux.firstSeenAt('m-1'), isNull);
+      expect(mux.demux(mail('m-1')), DemuxOutcome.delivered);
+      // Releasing twice is harmless; the window still dedups after a
+      // successful reprocess, and eviction of the re-remembered id works.
+      mux.release('m-1');
+      mux.demux(mail('m-1'));
+      expect(mux.demux(mail('m-1')), DemuxOutcome.duplicate);
+      mux.demux(mail('m-2'));
+      mux.demux(mail('m-3'));
+      expect(
+        mux.hasSeen('m-1'),
+        isFalse,
+        reason: 'windowed out once, no ghosts',
+      );
+      await mux.settle();
+      expect(delivered, ['m-1', 'm-1', 'm-1', 'm-2', 'm-3']);
+      mux.dispose();
+    },
+  );
+
   test('firstSeenAt stamps the FIRST acceptance (the dedup_drop trace '
       'seam) and leaves the window together with its id', () async {
     var now = DateTime.utc(2026, 11, 24, 12);

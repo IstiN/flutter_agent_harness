@@ -320,6 +320,38 @@ void main() {
     },
   );
 
+  test('gh-2570: redelivery after a transient sink failure is reprocessed '
+      'and acked (dedup must not swallow the retry)', () async {
+    var attempts = 0;
+    final connector = buildConnector();
+    connector.registerLocalSink(
+      network: 'personal-x',
+      channel: 'chan-1',
+      sink: (_) async {
+        attempts++;
+        if (attempts == 1) throw StateError('mailbox unavailable');
+      },
+    );
+    await connector.start();
+    await _waitUntil(() => connector.isConnected);
+    server.deliverTo(deviceId: 'macbook', mail: _mailFor('retry-1', 'chan-1'));
+    await _waitUntil(() => attempts >= 1);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      server.received.where((f) => f.kind == NetworkEnvelopeKind.ack),
+      isEmpty,
+      reason: 'the first, failed attempt stays unacked',
+    );
+    // The server redelivers the same frame: the second attempt succeeds.
+    server.deliverTo(deviceId: 'macbook', mail: _mailFor('retry-1', 'chan-1'));
+    await _waitUntil(() => attempts >= 2);
+    await _waitUntil(
+      () => server.received.any((f) => f.kind == NetworkEnvelopeKind.ack),
+    );
+    await connector.stop();
+    connector.dispose();
+  });
+
   test(
     'unrouted mail is answered with an error frame referencing the mail',
     () async {
@@ -560,6 +592,50 @@ void main() {
         isEmpty,
       );
       await sub.cancel();
+      await connector.stop();
+      connector.dispose();
+    },
+  );
+
+  test(
+    'gh-2570: redelivery after a transient decode failure is decoded again '
+    '(live incident 2026-12-05: mymac frame looped in the server backlog)',
+    () async {
+      var decodeAttempts = 0;
+      final written = <String>[];
+      final connector = buildConnector(
+        decodeMail: (envelope) {
+          decodeAttempts++;
+          if (decodeAttempts == 1) {
+            throw StateError('secure store temporarily unavailable');
+          }
+          return DecodedMail(payload: 'RECOVERED');
+        },
+      );
+      connector.registerLocalSink(
+        network: 'personal-x',
+        channel: 'chan-1',
+        sink: (mail) async => written.add(mail.text),
+      );
+      await connector.start();
+      await _waitUntil(() => connector.isConnected);
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('transient-2', 'chan-1'),
+      );
+      await _waitUntil(
+        () => logs.any((line) => line.contains('mail decode failed')),
+      );
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('transient-2', 'chan-1'),
+      );
+      await _waitUntil(() => decodeAttempts >= 2);
+      await _waitUntil(() => written.isNotEmpty);
+      expect(written, ['RECOVERED']);
+      await _waitUntil(
+        () => server.received.any((f) => f.kind == NetworkEnvelopeKind.ack),
+      );
       await connector.stop();
       connector.dispose();
     },
