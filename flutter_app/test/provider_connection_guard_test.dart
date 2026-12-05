@@ -614,5 +614,34 @@ void main() {
         isNull,
       );
     });
+
+    test('liveConnectionConfig is the one request-time shape both guards '
+        'check', () async {
+      final service = await _service(await _registry());
+      addTearDown(service.dispose);
+      final live = liveConnectionConfig(service);
+      expect(live.providerKind, service.providerKindValue);
+      expect(live.modelId, service.agent.state.model.id);
+      expect(live.baseUrl, service.activeBaseUrlValue);
+      expect(live.apiKey, service.activeApiKey);
+      // A connected service maps to a runnable shape: the send guard
+      // (liveConnectionRowProblem) and the completeOnce guard read the
+      // SAME construction, so they cannot disagree on it.
+      expect(isPlaceholderConnection(live), isFalse);
+    });
+
+    test(
+      'the pre-sign-in live shape is the placeholder for both guards',
+      () async {
+        final service = await AgentService.create(
+          config: _placeholder(),
+          env: MemoryExecutionEnv(cwd: '/'),
+          providerRegistry: await _registry(),
+          streamFunction: _okResponse(),
+        );
+        addTearDown(service.dispose);
+        expect(isPlaceholderConnection(liveConnectionConfig(service)), isTrue);
+      },
+    );
   });
 }

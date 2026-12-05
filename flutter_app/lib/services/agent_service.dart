@@ -98,6 +98,7 @@ export 'agent_service_connection_guard.dart'
         modelRowMismatch,
         placeholderModelId,
         isPlaceholderConnection,
+        liveConnectionConfig,
         noProviderConnectedMessage,
         decorateAuthErrors,
         hostQuotaMarkerPrefix,
