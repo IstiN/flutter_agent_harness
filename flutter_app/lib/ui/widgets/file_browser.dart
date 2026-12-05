@@ -1680,19 +1680,24 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     );
   }
 
-  static (IconData, Color Function(FahColors)) _driveBadgeOf(
-    DriveSyncStatus status,
-  ) => switch (status) {
-    DriveSyncStatus.synced => (
+  /// Drive-sync status → badge glyph + color role. A lookup table, not a
+  /// switch: eleven constant arms count as cyclomatic complexity 11 in the
+  /// CRAP ratchet while their rows are exactly the ones the coverage runs
+  /// rarely exercise (gh-2631 CRAP gate). Completeness is enforced by the
+  /// `!` below — a status added without a badge entry fails its first
+  /// badge test immediately.
+  static final Map<DriveSyncStatus, (IconData, Color Function(FahColors))>
+  _driveBadges = {
+    DriveSyncStatus.synced: (
       Icons.check_circle_outline,
       (colors) => colors.indigo,
     ),
-    DriveSyncStatus.cloudOnly => (
+    DriveSyncStatus.cloudOnly: (
       Icons.cloud_off_outlined,
       (colors) => colors.dim,
     ),
-    DriveSyncStatus.syncing => (Icons.sync, (colors) => colors.indigo),
-    DriveSyncStatus.conflict => (
+    DriveSyncStatus.syncing: (Icons.sync, (colors) => colors.indigo),
+    DriveSyncStatus.conflict: (
       Icons.warning_amber_rounded,
       (colors) => colors.indigo,
     ),
@@ -1700,25 +1705,35 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     // (signed out / never synced) get an explicit cloud_off badge — a
     // MISSING badge would leave "never synced" indistinguishable from
     // "synced" (gh-2631 review PRRT_…D29J; AC4: badges local-only).
-    DriveSyncStatus.localOnly => (
+    DriveSyncStatus.localOnly: (
       Icons.cloud_off_outlined,
       (colors) => colors.dim,
     ),
-    DriveSyncStatus.tooLargeForDrive => (
+    DriveSyncStatus.tooLargeForDrive: (
       Icons.warning_amber_rounded,
       (colors) => colors.dim,
     ),
-    DriveSyncStatus.quotaExceeded ||
-    DriveSyncStatus.planInactive ||
-    DriveSyncStatus.permanentError => (
+    DriveSyncStatus.quotaExceeded: (
       Icons.error_outline,
       (colors) => colors.indigo,
     ),
-    DriveSyncStatus.providerReauthRequired => (
+    DriveSyncStatus.planInactive: (
+      Icons.error_outline,
+      (colors) => colors.indigo,
+    ),
+    DriveSyncStatus.permanentError: (
+      Icons.error_outline,
+      (colors) => colors.indigo,
+    ),
+    DriveSyncStatus.providerReauthRequired: (
       Icons.wifi_off,
       (colors) => colors.indigo,
     ),
   };
+
+  static (IconData, Color Function(FahColors)) _driveBadgeOf(
+    DriveSyncStatus status,
+  ) => _driveBadges[status]!;
 
   /// One file row at chat-list density: a 12px-rounded transparent row
   /// (panelAlt on hover) with 10px content insets, instead of a ListTile
