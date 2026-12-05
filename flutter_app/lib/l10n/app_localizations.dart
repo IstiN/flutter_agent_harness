@@ -593,6 +593,12 @@ abstract class AppLocalizations {
   /// **'Start a local chat. Network sign-in is optional.'**
   String get chatNoConversationsBody;
 
+  /// No description provided for @chatNoProviderConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'No model provider is connected — sign in to a provider or pick a model in Settings → Default chat model.'**
+  String get chatNoProviderConnected;
+
   /// No description provided for @chatNoConversationsBodyHostOnly.
   ///
   /// In en, this message translates to:
