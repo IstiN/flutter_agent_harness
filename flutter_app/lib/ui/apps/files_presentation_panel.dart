@@ -9,7 +9,7 @@ import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show ExecutionEnv;
+    show DrivePath, ExecutionEnv;
 
 /// The native Files presentation — the parallel of
 /// [MessengerAppPresentation] for non-JS content: Files opens through the
@@ -24,6 +24,7 @@ final class FilesAppPresentation {
     this.recentFolders,
     this.onOpenRecentFolder,
     this.driveSyncController,
+    this.drivePathMapper,
   });
 
   final ExecutionEnv env;
@@ -51,6 +52,10 @@ final class FilesAppPresentation {
   final void Function(String path)? onOpenRecentFolder;
 
   final DriveSyncController? driveSyncController;
+
+  /// gh-2631 R3: env path → drive-contract path for the per-file badges
+  /// (the host owns the sandbox→drive mapping). Null (stock) = no badges.
+  final DrivePath? Function(String envPath)? drivePathMapper;
 }
 
 /// Files presented like an app: a floating glass card (8pt margins,
@@ -116,6 +121,7 @@ final class FilesAppPanel extends StatelessWidget {
         recentFolders: presentation.recentFolders,
         onOpenRecentFolder: presentation.onOpenRecentFolder,
         driveSyncController: presentation.driveSyncController,
+        drivePathMapper: presentation.drivePathMapper,
         showHeader: true,
         surfaceBorder: false,
         onClose: close,

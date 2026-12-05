@@ -55,6 +55,36 @@ void main() {
     },
   );
 
+  test('UT-TOOLARGE-1: an upload the platform rejects as over-cap fences the '
+      'entry tooLargeForDrive and never retries (owner major 4b)', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    var ids = 0;
+    final env = MemoryExecutionEnv();
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: store,
+      env: env,
+      operationId: () => 'op-device-a-${++ids}',
+    );
+    await engine.enqueueUpload(scope, identity, path, _bytes('big'));
+
+    remote.forcedError = const DriveProviderException(
+      DriveErrorKind.tooLarge,
+      'file too large for the account cap',
+    );
+    final fenced = await engine.flush(scope, identity);
+    expect(
+      fenced.files[path.absolute]!.status,
+      DriveSyncStatus.tooLargeForDrive,
+    );
+    expect(fenced.files[path.absolute]!.dirty, isFalse);
+    expect(fenced.pending, isEmpty); // the op is dropped — no retry
+    final callsAfterFence = remote.uploadCalls;
+    await engine.flush(scope, identity);
+    expect(remote.uploadCalls, callsAfterFence); // a later flush stays quiet
+  });
+
   test(
     'pull accepts a tombstone for a path never materialized locally',
     () async {
@@ -310,6 +340,109 @@ void main() {
       );
     },
   );
+
+  // gh-2631 R5.2 (carried fix): an append storm must not enqueue N
+  // full-content operations — a second pending upload for the SAME path
+  // replaces the last one (same idempotency key, latest bytes).
+  test('UT-COALESCE-1: an append storm on one path leaves ONE pending op '
+      'carrying the latest bytes under the stable idempotency key', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    final engine = _engine(remote, store, 'coalesce');
+    for (final chunk in ['part 1', 'part 2', 'part 3']) {
+      await engine.enqueueUpload(scope, identity, path, _bytes(chunk));
+    }
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(1));
+    expect(utf8.decode(snapshot.pending.single.bytes), 'part 3');
+    // The idempotency key stays the FIRST enqueued one (it never went
+    // remote, so reuse is safe and keeps the operation fingerprintable).
+    expect(snapshot.pending.single.operationId, 'op-device-coalesce-1');
+    expect(snapshot.pending.single.sha256, cryptoSha256(_bytes('part 3')));
+    expect(snapshot.files[path.absolute]!.localRevision, 3);
+    expect(snapshot.nextLocalRevision, 4);
+
+    final synced = await engine.flush(scope, identity);
+    expect(synced.pending, isEmpty);
+    expect(remote.successfulUploads, 1);
+    expect(remote.textAt(scope, path), 'part 3');
+    expect(synced.files[path.absolute]!.status, DriveSyncStatus.synced);
+    expect(synced.files[path.absolute]!.dirty, isFalse);
+  });
+
+  test('UT-COALESCE-2: a mixed-path storm coalesces per path only', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    final engine = _engine(remote, store, 'mixed');
+    final other = DrivePath.parse('/drive/notes/b.txt');
+    await engine.enqueueUpload(scope, identity, path, _bytes('a1'));
+    await engine.enqueueUpload(scope, identity, other, _bytes('b1'));
+    await engine.enqueueUpload(scope, identity, path, _bytes('a2'));
+    await engine.enqueueUpload(scope, identity, other, _bytes('b2'));
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(2));
+    expect(snapshot.pending.map((op) => utf8.decode(op.bytes)).toList(), [
+      'a2',
+      'b2',
+    ]);
+
+    final synced = await engine.flush(scope, identity);
+    expect(synced.pending, isEmpty);
+    expect(remote.successfulUploads, 2);
+    expect(remote.textAt(scope, path), 'a2');
+    expect(remote.textAt(scope, other), 'b2');
+  });
+
+  test('UT-COALESCE-3: a pending delete is never swallowed by a later '
+      'upload coalesce', () async {
+    final remote = FakeRemoteDriveProvider();
+    remote.seed(scope, path, _bytes('base'));
+    final store = MemoryDriveSyncStore();
+    final engine = _engine(remote, store, 'delete-mix');
+    await engine.pull(scope, identity);
+    await engine.enqueueDelete(scope, identity, path);
+    await engine.enqueueUpload(scope, identity, path, _bytes('reborn'));
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(2));
+    expect(snapshot.pending.first.delete, isTrue);
+    expect(utf8.decode(snapshot.pending.last.bytes), 'reborn');
+
+    final synced = await engine.flush(scope, identity);
+    expect(synced.pending, isEmpty);
+    // Both operations replayed in order: the remote record ends as the
+    // re-created upload (the delete was consumed, not swallowed).
+    expect(remote.textAt(scope, path), 'reborn');
+    expect(remote.itemAt(scope, path).deleted, isFalse);
+  });
+
+  test('UT-COALESCE-4: an upload before a pending delete is never '
+      'coalesced across the delete (upload→delete→upload)', () async {
+    final remote = FakeRemoteDriveProvider();
+    remote.seed(scope, path, _bytes('base'));
+    final store = MemoryDriveSyncStore();
+    final engine = _engine(remote, store, 'udr');
+    await engine.pull(scope, identity);
+    // The reported sequence: write v1, delete, re-create v2. Coalescing
+    // v2 into v1 (which sits BEFORE the delete) would reorder the queue
+    // to [upload(v2), delete] and the flush would tombstone the remote
+    // record while the local copy looks fine — the file silently
+    // vanishes from every other device.
+    await engine.enqueueUpload(scope, identity, path, _bytes('v1'));
+    await engine.enqueueDelete(scope, identity, path);
+    await engine.enqueueUpload(scope, identity, path, _bytes('v2'));
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(3));
+    expect(utf8.decode(snapshot.pending[0].bytes), 'v1');
+    expect(snapshot.pending[1].delete, isTrue);
+    expect(utf8.decode(snapshot.pending[2].bytes), 'v2');
+
+    final synced = await engine.flush(scope, identity);
+    expect(synced.pending, isEmpty);
+    // Replay order preserved: the re-created upload lands AFTER the
+    // delete, so the drive record is v2 — never a tombstone.
+    expect(remote.textAt(scope, path), 'v2');
+    expect(remote.itemAt(scope, path).deleted, isFalse);
+  });
 
   test('delete is conditional and produces a remote tombstone', () async {
     final remote = FakeRemoteDriveProvider();

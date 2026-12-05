@@ -377,6 +377,7 @@ Future<void> _pumpBrowser(
   Size size = goldenSizeDesktop,
   ThemeData? theme,
   DriveSyncController? driveSyncController,
+  DrivePath? Function(String envPath)? drivePathMapper,
   String? initialPath,
 }) {
   return pumpGolden(
@@ -385,6 +386,7 @@ Future<void> _pumpBrowser(
       env: env,
       initialPath: initialPath,
       driveSyncController: driveSyncController,
+      drivePathMapper: drivePathMapper,
     ),
     size: size,
     theme: theme,
@@ -546,6 +548,37 @@ void main() {
       expect(find.text('Drive quota exceeded'), findsOneWidget);
       expect(find.text('18 B'), findsOneWidget);
       await expectGolden(tester, 'files_drive_quota_phone');
+    });
+
+    testWidgets('drive local-only shows the explicit cloud_off badge (D29J)', (
+      tester,
+    ) async {
+      final env = MemoryExecutionEnv();
+      // The badge keys off the mapped drive path — a root row (/notes.md)
+      // maps to /drive/notes.md, which carries the localOnly file state.
+      await env.writeFile('/notes.md', 'offline draft');
+      await env.writeFile('/README.md', '# Shared workspace');
+      final controller = await makeDriveStatusController(
+        env: env,
+        status: DriveSyncStatus.localOnly,
+        details: 'signed out — captured locally, zero network',
+      );
+      await _pumpBrowser(
+        tester,
+        env,
+        driveSyncController: controller,
+        drivePathMapper: (envPath) => DrivePath.parse(
+          '/drive${envPath.startsWith('/') ? '' : '/'}$envPath',
+        ),
+        initialPath: '/',
+      );
+      final badge = find.byKey(const ValueKey('driveBadge-notes.md'));
+      expect(badge, findsOneWidget);
+      expect(
+        find.descendant(of: badge, matching: find.byType(Tooltip)),
+        findsOneWidget,
+      );
+      await expectGolden(tester, 'files_drive_local_only');
     });
 
     testWidgets('empty folder state', (tester) async {

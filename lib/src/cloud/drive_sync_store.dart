@@ -111,6 +111,7 @@ final class DriveFileState {
     this.modifiedAt,
     this.mime,
     this.lastHydratedAt,
+    this.isDirectory = false,
   });
 
   final String collisionKey;
@@ -142,6 +143,12 @@ final class DriveFileState {
   /// upload). Eviction is ordered by it and only considers hydrated entries.
   final DateTime? lastHydratedAt;
 
+  /// gh-2631 R5.3: true when the row mirrors a remote DIRECTORY. Directory
+  /// placeholders are metadata rows (`contentLocal=false`, size 0) the
+  /// Files listing presents as folders — never downloaded, never hydrated,
+  /// never evicted. Legacy snapshots decode as false.
+  final bool isDirectory;
+
   /// True when the entry can return to placeholder state under cache
   /// pressure (gh-2618 I3): synced, not dirty, bytes on the device.
   bool get evictable =>
@@ -165,6 +172,7 @@ final class DriveFileState {
     DateTime? modifiedAt,
     String? mime,
     DateTime? lastHydratedAt,
+    bool? isDirectory,
   }) => DriveFileState(
     collisionKey: collisionKey,
     localRevision: localRevision ?? this.localRevision,
@@ -181,6 +189,7 @@ final class DriveFileState {
     modifiedAt: modifiedAt ?? this.modifiedAt,
     mime: mime ?? this.mime,
     lastHydratedAt: lastHydratedAt ?? this.lastHydratedAt,
+    isDirectory: isDirectory ?? this.isDirectory,
   );
 
   Map<String, Object?> toJson() => {
@@ -199,6 +208,7 @@ final class DriveFileState {
     'modifiedAt': modifiedAt?.toUtc().toIso8601String(),
     'mime': mime,
     'lastHydratedAt': lastHydratedAt?.toUtc().toIso8601String(),
+    'isDirectory': isDirectory,
   };
 
   factory DriveFileState.fromJson(Map<String, Object?> json) => DriveFileState(
@@ -232,6 +242,7 @@ final class DriveFileState {
         : (json['lastSyncedAt'] is String
               ? DateTime.parse(json['lastSyncedAt']! as String).toUtc()
               : null),
+    isDirectory: (json['isDirectory'] as bool?) ?? false,
   );
 }
 

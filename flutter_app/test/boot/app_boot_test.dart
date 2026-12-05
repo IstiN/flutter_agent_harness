@@ -14,6 +14,7 @@ import 'dart:io';
 import 'package:fa/boot/app_boot.dart';
 import 'package:fa/boot/boot_config_codec.dart';
 import 'package:fa/boot/host_session_bridge.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/analytics.dart';
 import 'package:fa/services/flutter_session_manager.dart';
@@ -172,6 +173,44 @@ void main() {
       expect(stores.productConfig.isStock, isTrue);
       expect(stores.networkMode, isNotNull);
       expect(stores.networkSessions, isNotNull);
+    });
+
+    test('gh-2631: an enabled product wraps the boot env and carries the '
+        'wiring; stock carries none', () async {
+      final inner = MemoryExecutionEnv();
+      final ain = FaProductConfig.fromJson({
+        'productId': 'ain',
+        'displayName': 'AIN',
+        'authEndpoint': 'https://ai-native.cloud',
+        'drive': {'provider': 'jsr', 'extensionId': 'ain-drive'},
+        'driveSync': {'endpoint': 'https://ai-native.cloud'},
+        'featureFlags': ['driveSync'],
+      });
+      expect(ain.driveSyncEnabled, isTrue);
+      final wrapped = DriveSyncWiring.wrapIfNeeded(
+        ain,
+        inner,
+        platformSupported: () => true,
+      );
+      final stores = await loadBootStores(
+        wrapped ?? inner,
+        productConfig: ain,
+        driveSyncEnv: wrapped,
+      );
+      addTearDown(() => FaUiHost.keyResolver = null);
+      addTearDown(() => stores.driveSync?.dispose());
+      expect(stores.env, same(wrapped));
+      expect(stores.driveSync, isNotNull);
+      // The wiring starts against the app drive bridge: the ain-drive
+      // registration is absent here, so it stays unwired (no controller)
+      // without crashing — the registration-readiness contract.
+      await Future<void>.delayed(Duration.zero);
+      expect(stores.driveSync!.controller, isNull);
+
+      // Stock: no wrapper, no wiring, the raw env identity preserved.
+      final stockStores = await loadBootStores(MemoryExecutionEnv());
+      addTearDown(() => FaUiHost.keyResolver = null);
+      expect(stockStores.driveSync, isNull);
     });
 
     test(

@@ -25,8 +25,9 @@ import 'drive_contract.dart';
 final class JsrDriveSyncProvider implements DriveSyncProvider {
   JsrDriveSyncProvider({
     required JsrDriveProviderRegistration registration,
-    this._maxFileBytes = defaultMaxFileBytes,
-  }) : _bridge = JsrBridgeRemoteDriveProvider(registration: registration),
+    int? maxFileBytes,
+  }) : _maxFileBytes = maxFileBytes ?? defaultMaxFileBytes,
+       _bridge = JsrBridgeRemoteDriveProvider(registration: registration),
        _supportsChanges =
            registration.capabilities.supportsChanges &&
            registration.methods.contains('changes'),
@@ -48,7 +49,20 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
   final JsrBridgeRemoteDriveProvider _bridge;
   final bool _supportsChanges;
   final bool _supportsVersions;
-  final int _maxFileBytes;
+  int _maxFileBytes;
+
+  /// R4 (gh-2631 review PRRT_…D26Y): the wire-time extension quota seeds
+  /// the REAL upload ceiling (`GET /drive/quota` → `max_file_bytes`).
+  /// Until the call lands, the capabilities carry the substrate default.
+  set maxFileBytes(int bytes) {
+    if (bytes <= 0) return;
+    _maxFileBytes = bytes;
+  }
+
+  /// The extension's storage quota (`used`/`limit` ints) — the wiring
+  /// calls it once at wire time to seed [maxFileBytes] and the binding
+  /// readiness; typed DriveProviderErrors surface as-is (offline, 402).
+  Future<DriveQuota> quota() => _bridge.quota();
 
   /// Drive-relative path → extension id (the extension seam is id-based;
   /// the sync seam is path-based — this resolution is generic plumbing,
@@ -294,11 +308,13 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
   }
 
   /// Item-wise skip of malformed rows (one broken item must not kill the
-  /// page); valid rows also feed the path→id cache.
+  /// page); valid rows also feed the path→id cache. gh-2631 R5.3: directory
+  /// rows are KEPT — the engine records them as directory placeholders so
+  /// the Files listing can present the remote folder namespace.
   List<RemoteDriveItem> _itemsFromMetas(List<DriveItemMeta> metas) {
     final items = <RemoteDriveItem>[];
     for (final meta in metas) {
-      if (!_validId(meta.id) || meta.isFolder) continue;
+      if (!_validId(meta.id)) continue;
       try {
         final item = _itemFromMeta(meta);
         _cache(item.path, meta.id);
@@ -349,7 +365,7 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
     DriveUnauthenticatedError: DriveErrorKind.providerReauthRequired,
     DriveGraceReadonlyError: DriveErrorKind.featureDenied,
     DriveStaleCursorError: DriveErrorKind.transient,
-    DriveTooLargeError: DriveErrorKind.transient,
+    DriveTooLargeError: DriveErrorKind.tooLarge,
     DriveTransientError: DriveErrorKind.transient,
   };
 

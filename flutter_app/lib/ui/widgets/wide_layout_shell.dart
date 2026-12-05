@@ -20,6 +20,7 @@ import 'package:fa/panels/panel_registry.dart';
 import 'package:fa/panels/panel_store.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/drive/drive_panel_controller.dart';
 import 'package:fa/services/ext/extension_boot.dart' show kProductExtensions;
 import 'package:fa/services/upload.dart';
@@ -1967,6 +1968,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
             presentation: FilesAppPresentation(
               env: env,
               initialPath: recentFolder,
+              driveSyncController: DriveSyncScope.maybeOf(context)?.controller,
+              drivePathMapper: (envPath) =>
+                  DriveSyncScope.drivePathOf(context, envPath),
               // The active session's folder rides along: the browser
               // gates on it (allow-access flow) instead of silently
               // listing the active mount when the env cannot open it.
@@ -1992,6 +1996,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
       filesPresentation = FilesAppPresentation(
         env: env,
         initialPath: recentFolder,
+        driveSyncController: DriveSyncScope.maybeOf(context)?.controller,
+        drivePathMapper: (envPath) =>
+            DriveSyncScope.drivePathOf(context, envPath),
         // The active session's folder rides along (the gate seam — see
         // the narrow branch above).
         sessionFolder: recentFolder ?? service?.currentSessionCwd,
