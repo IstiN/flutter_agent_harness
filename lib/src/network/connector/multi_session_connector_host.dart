@@ -591,16 +591,27 @@ final class MultiSessionConnectorHost {
 
   Future<DecodedMail> _decodeDmMail(NetworkEnvelope envelope) async {
     final parts = parseDeviceDmChannelId(envelope.channel ?? '');
-    if (parts == null || parts.deviceId != device.deviceId) {
+    if (parts == null) {
       throw StateError('non-local DM route left unacked');
     }
     final addressedAgent = agentAddress(parts.agentName, parts.deviceId);
-    if (envelope.from == addressedAgent && envelope.to != addressedAgent) {
-      return const DecodedMail(payload: '', ownEcho: true);
+    if (parts.deviceId == device.deviceId) {
+      // A LOCAL route: a same-device agent writing on its own channel —
+      // the own-reply-echo shape and the recipient guard apply here only.
+      if (envelope.from == addressedAgent && envelope.to != addressedAgent) {
+        return const DecodedMail(payload: '', ownEcho: true);
+      }
+      if (envelope.to != addressedAgent) {
+        throw StateError('DM channel/recipient mismatch left unacked');
+      }
     }
-    if (envelope.to != addressedAgent) {
-      throw StateError('DM channel/recipient mismatch left unacked');
-    }
+    // gh-2570: the server fans a DM out on the SENDER's dm channel, so on
+    // every remote recipient the route names a FOREIGN device — the normal
+    // inbound shape, not a misroute. The codec resolves the local key by
+    // `envelope.to` and produces typed permanent outcomes. The StateError
+    // that used to fire here was non-typed → handled as transient → the
+    // frame stayed unacked and looped in the server backlog (live incident
+    // 2026-12-05: mymac frame 3bc31bff redelivered for 30+ minutes).
     return _dmCodec!.decode(envelope);
   }
 
@@ -635,18 +646,23 @@ final class MultiSessionConnectorHost {
     final connector = _connector;
     final envelope = mail.envelope;
     final parts = parseDeviceDmChannelId(envelope.channel ?? '');
-    final addressedAgent = parts == null
+    final localRoute = parts != null && parts.deviceId == device.deviceId;
+    final channelAgent = parts == null
         ? null
         : agentAddress(parts.agentName, parts.deviceId);
+    // gh-2570: a fanout DM arrives on the SENDER's channel — the local
+    // recipient is `envelope.to`, and the reply route must be addressed
+    // FROM that local agent, not from the (remote) channel owner.
+    final addressedAgent = localRoute ? channelAgent : envelope.to;
     if (connector == null ||
         parts == null ||
-        parts.deviceId != device.deviceId ||
-        envelope.to != addressedAgent) {
+        addressedAgent == null ||
+        (localRoute && envelope.to != channelAgent)) {
       throw StateError('non-local DM write refused; original left unacked');
     }
     final route = DeviceDmReplyRoute.fromMail(
       mail,
-      currentAgentAddress: addressedAgent!,
+      currentAgentAddress: addressedAgent,
     );
     final target = _resolveTargetSession(mail, envelope);
     if (target == null) {
