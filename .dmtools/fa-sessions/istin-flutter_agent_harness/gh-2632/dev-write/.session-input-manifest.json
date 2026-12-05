@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T09:21:42.858Z",
+  "ticketKey": "gh-2632",
+  "headSha": "12046730b7462af349f6e033e99a43b27a80e18f",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:9b2044243141f986",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:f75325b1c219e34c",
+      "size": 14410
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:9a78f292a62ec926",
+      "size": 2166
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:60121897e3469564",
+      "size": 3004
+    },
+    "request.md": {
+      "hash": "fnv1a64:bc768bac0a7e0d70",
+      "size": 3457
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:a6df6eebec183c8d",
+      "size": 715
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:8604d03cc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:862ff3e7c533eb4a",
+      "size": 3541
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:bc768bac0a7e0d70",
+      "size": 3457
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AEKxz",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/task/child_usage_sink_test.dart:13",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the rework's new test files fail the CI static gate — `dart analyze --fatal-infos --fatal-warnings` is red on this head**\n\nThis is deterministic CI breakage: the static job runs `dart analyze --fatal-infos --fatal-warnings` (`.github/workflows/ci.yml:901-904`, covers `lib` + `test`), and on this tree it exits non-zero. Reproduced locally with the CI's exact command — 80 issues total, of which exactly **two** touch this PR's files (the other 78 are pre-existing, out of this PR's scope):\n\n1. `test/cli/agent_cli_run_usage_test.dart:322:15` — **warning** `unused_local_variable`: `var isChild = false;` is computed (`isChild = text.contains(childTask)` at line 328) and never read — both route branches return the same `FakeStreamFunction` stream, so the child/parent routing the variable exists for is not actually differentiated. The test still passes only because the parent REPL exits before making a model call.\n2. `test/task/child_usage_sink_test.dart:13:8` — **info** `unnecessary_import`: `package:flutter_agent_harness/src/usage/run_usage_line.dart` is redundant — every element it provides also comes from the `flutter_agent_harness.dart` barrel import on line 12.\n\nFix (one lap, no behavior change):\n\n- Delete line 13 (the `src/usage/run_usage_line.dart` import) in `child_usage_sink_test.dart`.\n- In `agent_cli_run_usage_test.dart`, either delete the `isChild` bookkeeping (keep one plain stream function), or actually differentiate the parent's turns from the child's and assert on the parent's — but then `isChild` must be read. The minimal lint-clean form is deletion.\n\nEverything else in the rework verified clean: analyzer is quiet on every changed `lib/` file, and the functional re-review found no regression (see the general comment)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:38231a2b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the exit line misses task-child (subagent) spend — the legs this card targets are exactly the ones that spawn children**\n\n`RunUsageMeter` is fed only by the parent loop's turn funnel — `usage.add` / `runUsage.addTurn` ride the CLI's `onTurnEnd` (this line, and `approval_commands.dart:1238`). Task children never pass through it: their agent loop's `TurnEndEvent`s are handled inside the task executor, which bills them to the subagent registry only (`lib/src/task/task_executor.dart:2150` → `_billChildUsage` → `subagentManager.update`, `task_executor.dart:2178-2194`). Nothing folds child usage into `runUsage` (or the per-session `usage` accumulator — same pre-existing gap there).\n\nTwo contracts collide:\n\n- **ticket.md, Spec bullet 1**: \"Aggregate over the whole run: requests (assistant turns with usage), input tokens (split: uncached + cached-read), output tokens…\" — a task child's assistant turns are assistant turns of the run.\n- **docs/bench.md (this PR)**: \"`input` + `inputCached` + `output` is **the leg's reported spend**\" — for the factory legs the Why-section motivates (review/rework legs spawn pool specialists and rework workers as task children), the children's share is often the dominant spend. The next A/B experiment greps `^token usage:`, reads an understated row, and draws a wrong window/compaction-policy conclusion — precisely the manual-archaeology failure this card exists to kill. (Note `_usageStats` even folds `cacheRead` out of its registry tokens, so the registry alone cannot reconstruct the split either.)\n\nPlease do one of:\n\n1. **Fold children in** — bill child turns into `runUsage` where they are already observed (`_billChildUsage` / the child `TurnEndEvent` handler at `task_executor.dart:2150`); this needs the input/inputCached/output split carried per child message (available on `AssistantMessage.usage`).\n2. **Scope the docs honestly** — if parent-loop-only is the intended v1, say so where the line is documented: docs/bench.md (\"the leg's reported spend\" → \"the parent loop's spend; task children ride their own `usage.json` ledgers\") and the changelog entry — otherwise the line's consumers will treat it as the leg's total.\n\nEither way, the printed claim and the meter's coverage must agree before this becomes the standard leg-economics record."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:71e494de",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: close criterion unmet — no real factory leg log showing the line is linked in the PR**\n\nticket.md's **Close criterion**: \"Tests green + **one real factory leg log showing the line (link it in the PR)**.\" The PR description links test commands and the full-suite result, but no captured leg log. Every `token usage:` occurrence so far lives in test assertions (`test/cli/agent_cli_run_usage_test.dart`, `test/usage/run_usage_line_test.dart`) — AC5's factory-proof (\"grep `^token usage:` in a captured leg log\") is currently test-only, never demonstrated against a real captured leg log.\n\nThe dev job linked in ticket.md (run 47489776299) does not satisfy this either: that leg *authored* the branch and exited before this build's exit line could print on it — its fa process predates the feature.\n\nThis is a one-command ask: run a throwaway leg on this branch, e.g. `fa -p \"reply with ok\" 2>leg.log` and confirm `grep '^token usage:' leg.log` hits, then link `leg.log` (or its relevant tail) in the PR description before merge. It closes the criterion, and it exercises the real stderr diagnostics channel the unit tests only approximate through `FakeCliIO`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:cd5e5356",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread PRRT_kwDOTXdlLc7ADf-T — child (task-subagent) spend now folds into the meter\n\n**Resolution: fixed — option 1 (fold children in), commit on `ai/gh-2632` (this lap).**\n\nYou were right: the meter saw only the parent loop, while the ticket's Spec bullet 1 says \"aggregate over the whole run\" and the motivating legs spawn children. Children are now folded in where their turns are already observed:\n\n- `TaskExecutor` gains `onChildTurnUsage` (`lib/src/task/task_executor.dart`): `_billChildUsage` — the exact seam your review names (child `TurnEndEvent` handler at the former 2150, registry billing) — now walks every NEW child assistant message past the per-id cursor and hands its raw `AssistantMessage.usage` to the sink, before the registry fold (unchanged). `_trackChildUsage` subscribes when a sink is present even without a manager, so the sink never depends on registry existence.\n- The split rides per turn: the sink receives the raw uncached/cache-read/output numbers the registry row folds away (`_usageStats` folds `cacheRead` out — that gap is bypassed entirely).\n- Wiring: `SubagentServices.onChildTurnUsage` → `TaskToolConfig` → `TaskExecutor` (`lib/src/hosts/host_agent_wiring.dart`, `lib/src/task/task_tool.dart`), and the CLI binds it to the leg meter (`agent_cli.dart`: `onChildTurnUsage: runUsage.addTurn`) — one closure, no new accumulator.\n\nDocs updated to match the coverage (your \"printed claim and meter coverage must agree\"): `docs/bench.md` now states `requests` counts the parent loop's AND task children's turns; the changelog entry names the fold path.\n\nPinned by:\n- `test/task/child_usage_sink_test.dart` — 4 tests: reported turn reaches the sink with the full split; multi-turn child → one sink call per turn in order; unreported child turn still reaches the sink (meter keeps `unknown`); sink works with a null manager.\n- `test/cli/agent_cli_run_usage_test.dart` — end-to-end: a REPL boot spawns a task child via `cli.taskConfig.executor.runSpawn`, and both `cli.runUsage.line()` and the PRINTED exit line carry the child's `input=300 output=40`.\n\nTargeted suites green: `test/task/` + `test/usage/` + the two CLI files = 506 passed; full deterministic suite re-run on the rework tree (see PR comment)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:1255eb55",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Thread PRRT_kwDOTXdlLc7ADf_F — real factory leg log captured and linked\n\n**Resolution: fixed — commit on `ai/gh-2632` (this lap).**\n\nRan the throwaway leg on the BRANCH build (`dart run bin/fa.dart -p \"reply with ok\"`, cwd outside the repo, real zai provider, exit 0) and captured stderr. The log ships as `outputs/gh-2632/factory_leg_log.txt` and the tail is quoted in the rework PR comment:\n\n```text\n● compacted at exit · main=zai/glm-5.3-flash: 8892 → 8980 tokens (0 freed · 0%) · 4.3s\nfa-tokens: {\"sessionId\":\"01a24554-b0ec-754f-9b8b-b5501aadbd67\",\"segment\":0,\"model\":\"glm-5.3-flash\",\"input\":30,\"output\":30,\"cacheRead\":8832,\"requests\":1,\"source\":\"reported\"}\ntoken usage: requests=1 input=30 inputCached=8832 output=30 compactions=1 duration=6.3s\nfa_exit=0\n```\n\n`grep '^token usage:'` hits on line 1 of the tail — single line, stable prefix, on the REAL stderr diagnostics channel (not `FakeCliIO`). The row also cross-validates field-by-field against the same run's `fa-tokens` ledger line (`input=30 output=30 cacheRead=8832 requests=1`) and its `compacted at exit` marker (`compactions=1`) — AC4/AC5 against a real leg, not just fixtures.\n\n(For the record: the first attempt ran the INSTALLED `fa` at `~/.local/bin/fa` — a pre-feature ELF build — which printed no line; the second run uses the branch checkout's `bin/fa.dart`, which is the code this PR ships.)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:ac5d0452",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the rework's new test files fail the CI static gate — `dart analyze --fatal-infos --fatal-warnings` is red on this head**\n\nThis is deterministic CI breakage: the static job runs `dart analyze --fatal-infos --fatal-warnings` (`.github/workflows/ci.yml:901-904`, covers `lib` + `test`), and on this tree it exits non-zero. Reproduced locally with the CI's exact command — 80 issues total, of which exactly **two** touch this PR's files (the other 78 are pre-existing, out of this PR's scope):\n\n1. `test/cli/agent_cli_run_usage_test.dart:322:15` — **warning** `unused_local_variable`: `var isChild = false;` is computed (`isChild = text.contains(childTask)` at line 328) and never read — both route branches return the same `FakeStreamFunction` stream, so the child/parent routing the variable exists for is not actually differentiated. The test still passes only because the parent REPL exits before making a model call.\n2. `test/task/child_usage_sink_test.dart:13:8` — **info** `unnecessary_import`: `package:flutter_agent_harness/src/usage/run_usage_line.dart` is redundant — every element it provides also comes from the `flutter_agent_harness.dart` barrel import on line 12.\n\nFix (one lap, no behavior change):\n\n- Delete line 13 (the `src/usage/run_usage_line.dart` import) in `child_usage_sink_test.dart`.\n- In `agent_cli_run_usage_test.dart`, either delete the `isChild` bookkeeping (keep one plain stream function), or actually differentiate the parent's turns from the child's and assert on the parent's — but then `isChild` must be read. The minimal lint-clean form is deletion.\n\nEverything else in the rework verified clean: analyzer is quiet on every changed `lib/` file, and the functional re-review found no regression (see the general comment)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:a0f304c4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The `token usage:` exit line (gh-2632) is well-built — pure meter, stable prefix, honest `unknown` fields, AC1–AC5 pinned by 14 passing tests — but the meter folds only the parent loop's turns, so a leg that spawns task children prints understated economics. The ticket's close criterion (one real factory leg log showing the line, linked in the PR) is also unmet.\n\n**Key Issues**:\n- ⚠️ `lib/src/cli/approval_commands.dart:1241` — `RunUsageMeter` sees only parent-loop `onTurnEnd`; child usage is billed to the subagent registry only (`lib/src/task/task_executor.dart:2150`), while ticket.md Spec says \"aggregate over the whole run\" and docs/bench.md:147 calls the sum \"the leg's reported spend\".\n- ⚠️ `docs/bench.md:155` — close criterion (ticket.md) requires one real factory leg log showing the line, linked in the PR; none is linked — the AC5 factory proof is currently test-only.\n\n**Next Steps**:\n1. Fold task-child turns into `runUsage` where they are already billed (`_billChildUsage`), or scope bench.md + the changelog entry honestly (\"parent-loop spend; children ride their own ledgers\").\n2. Run one throwaway `fa -p` leg on this branch, capture stderr, and link the log (grep `^token usage:`) in the PR description.\n\nDigest:\n- `lib/src/usage/run_usage_line.dart:88-101` — `hasReportedUsage`/`startedAt` getters have no production callers (testability-only surface on a newly exported library).\n- `.fah/memory/notes/n_0451_138e*.md`, `n_0452_49a4*.md` — note-id renames ride this feature PR (gh-2626 migration housekeeping, unrelated to the ticket)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:b37d7693",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (re-review, round 2)\n\n**Summary**: Both round-1 findings are verifiably fixed — child turns now fold into the meter through the executor's billing path (`onChildTurnUsage`, cursor-safe, split preserved), and a real branch-build leg log is quoted in the PR, cross-validating AC4/AC5 on a real leg. One new 🚨 blocks: the rework's two new/extended test files fail the CI static gate (`dart analyze --fatal-infos --fatal-warnings` — one `unused_local_variable` warning, one `unnecessary_import` info), reproduced with the CI's exact command on this head.\n\n**Key Issues**:\n- 🚨 `test/task/child_usage_sink_test.dart:13` + `test/cli/agent_cli_run_usage_test.dart:322` — static-gate red (details and one-lap fix in the inline comment).\n\n**Next Steps**:\n1. Delete the redundant import (`child_usage_sink_test.dart:13`); delete or actually use `isChild` (`agent_cli_run_usage_test.dart:322`) — then `dart analyze --fatal-infos --fatal-warnings` goes quiet on the PR's files again.\n\nVerified fixed from round 1: F1 child-spend fold (`TaskExecutor.onChildTurnUsage` → `runUsage.addTurn`, resume-safe via `from: prior.length`, 19 tests green) · F2 leg log linked in the PR comment · round-1 digest `hasReportedUsage`/`startedAt` unused getters removed.\n\nDigest:\n- `.fah/memory/notes/n_0451_138e*.md`, `n_0452_49a4*.md` — note-id renames still ride this feature PR (gh-2626 migration housekeeping, advisory)."
+    }
+  ]
+}
