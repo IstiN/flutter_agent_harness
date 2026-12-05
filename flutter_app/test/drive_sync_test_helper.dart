@@ -68,7 +68,7 @@ Future<DriveSyncController> makeDriveStatusController({
       now: () => DateTime.utc(2026),
     ),
     scope: scope,
-    identity: testDriveIdentity,
+    initialIdentity: testDriveIdentity,
     autoLoad: false,
   );
   await controller.refresh();
