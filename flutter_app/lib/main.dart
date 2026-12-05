@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'dart:async' show unawaited;
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/relay_agent_service.dart';
 import 'package:fa/services/relay/ext_runtime.dart';
 import 'package:fa/services/relay/relay_probe.dart';
@@ -122,6 +123,7 @@ Future<void> bootAppRoutes(
       networkSessions: stores.networkSessions,
       productConfig: stores.productConfig,
       hostSession: stores.hostSession,
+      driveSync: stores.driveSync,
       analytics: analytics,
     ),
   );
@@ -206,6 +208,7 @@ class MyApp extends StatelessWidget {
     this.networkSessions,
     this.productConfig = FaProductConfig.stock,
     this.hostSession,
+    this.driveSync,
   });
 
   /// The shared execution env; `null` lets [AgentService.create] build the
@@ -281,6 +284,10 @@ class MyApp extends StatelessWidget {
 
   /// Host product identity; existing tests/hosts default to stock Fa.
   final FaProductConfig productConfig;
+
+  /// The gh-2631 Files = Drive wiring (null = stock/off). Mounted as the
+  /// ambient [DriveSyncScope] so Files surfaces read the controller.
+  final DriveSyncWiring? driveSync;
 
   /// The resolved host session (issue #2391); null keeps every stock boot
   /// decision byte-identical.
@@ -395,9 +402,12 @@ class MyApp extends StatelessWidget {
       restrictToProviderId: productConfig.hostOnlyProviderCatalog
           ? 'host'
           : null,
-      child: ProductConfigScope(
-        productConfig: productConfig,
-        child: navigatorChild ?? const SizedBox.shrink(),
+      child: DriveSyncScope(
+        wiring: driveSync,
+        child: ProductConfigScope(
+          productConfig: productConfig,
+          child: navigatorChild ?? const SizedBox.shrink(),
+        ),
       ),
     );
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) {
