@@ -255,6 +255,10 @@ const _exempt = <String, String>{
       'dialog needs the live SSO flow context to render meaningfully',
   'lib/services/chatgpt_oauth_flow.dart':
       'OAuth flow orchestrator; no widget of its own',
+  'lib/services/cloud/drive_sync_wiring.dart':
+      'drive-sync wiring: boots the sync stack and exposes the scope seam '
+      '(no widget of its own); the Files chrome it feeds is covered by '
+      'test/goldens/files_golden_test.dart',
   // #2481 settings split: part files of settings.dart — no test imports
   // them, their widgets render through the parent library and are covered
   // by the parent's golden (settings_golden_test.dart).

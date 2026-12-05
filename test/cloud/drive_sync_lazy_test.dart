@@ -36,6 +36,7 @@ class LazyFakeProvider implements DriveSyncProvider {
   final history = <RemoteDriveItem>[];
   final revisions = <String, int>{};
   int downloadCalls = 0;
+  int uploadCalls = 0;
   DriveProviderException? downloadError;
 
   void seed(DrivePath path, Uint8List bytes) {
@@ -50,6 +51,22 @@ class LazyFakeProvider implements DriveSyncProvider {
       mime: 'text/markdown',
     );
     records[path.absolute] = _FakeRecord(item, bytes);
+    history.add(item);
+  }
+
+  /// gh-2631 R5.3: seeds a remote DIRECTORY row (metadata only, size 0).
+  void seedDir(DrivePath path) {
+    final n = (revisions[path.absolute] ?? 0) + 1;
+    revisions[path.absolute] = n;
+    final item = RemoteDriveItem(
+      path: path,
+      revision: 'r$n',
+      sha256: null,
+      size: 0,
+      modifiedAt: DateTime.utc(2026, 1, 1),
+      isDirectory: true,
+    );
+    records[path.absolute] = _FakeRecord(item, Uint8List(0));
     history.add(item);
   }
 
@@ -100,6 +117,7 @@ class LazyFakeProvider implements DriveSyncProvider {
 
   @override
   Future<DriveResult<RemoteDriveItem>> upload(DriveUploadRequest r) async {
+    uploadCalls++;
     final current = records[r.path.absolute];
     if ((current?.item.revision) != r.baseRevision) {
       return _failure(DriveErrorKind.preconditionFailed);
@@ -890,6 +908,80 @@ void main() {
       DriveSyncStatus.synced,
       reason: 'same state the changes path records for a clean delete',
     );
+  });
+
+  // gh-2631 R5.3 (carried fix): remote directory items land as directory
+  // placeholders — metadata rows (size 0, contentLocal=false) the Files
+  // listing presents as folders; never downloaded, never evicted.
+  test('UT-DIR-PLACEHOLDER-1: a remote directory item records a directory '
+      'placeholder without any download', () async {
+    final provider = LazyFakeProvider()
+      ..seedDir(DrivePath.parse('/drive/projects'))
+      ..seed(DrivePath.parse('/drive/projects/plan.md'), bytesOf('plan'));
+    final store = MemoryDriveSyncStore();
+    final engine = lazyEngine(provider, store, MemoryExecutionEnv());
+
+    final snapshot = await engine.pull(scope, identity);
+    final dir = snapshot.files['/drive/projects'];
+    expect(dir, isNotNull);
+    expect(dir!.isDirectory, isTrue);
+    expect(dir.status, DriveSyncStatus.cloudOnly);
+    expect(dir.contentLocal, isFalse);
+    expect(dir.size, 0);
+    expect(provider.downloadCalls, 0);
+  });
+
+  test('UT-DIR-PLACEHOLDER-2: a changed directory row updates the '
+      'placeholder metadata and never downloads', () async {
+    final provider = LazyFakeProvider()
+      ..seedDir(DrivePath.parse('/drive/projects'));
+    final store = MemoryDriveSyncStore();
+    final env = MemoryExecutionEnv();
+    final engine = lazyEngine(provider, store, env);
+    await engine.pull(scope, identity);
+    expect(provider.downloadCalls, 0);
+
+    // Second pull with a moved revision — still metadata-only.
+    provider.history.add(
+      RemoteDriveItem(
+        path: DrivePath.parse('/drive/projects'),
+        revision: 'r9',
+        sha256: null,
+        size: 0,
+        modifiedAt: DateTime.utc(2026, 2, 2),
+        isDirectory: true,
+      ),
+    );
+    final second = await engine.pull(scope, identity);
+    final dir = second.files['/drive/projects'];
+    expect(dir!.remoteRevision, 'r9');
+    expect(dir.modifiedAt, DateTime.utc(2026, 2, 2));
+    expect(provider.downloadCalls, 0);
+  });
+
+  test('UT-DIR-PLACEHOLDER-3: a deleted directory placeholder drops without '
+      'touching the sandbox', () async {
+    final provider = LazyFakeProvider()
+      ..seedDir(DrivePath.parse('/drive/projects'));
+    final store = MemoryDriveSyncStore();
+    final env = MemoryExecutionEnv();
+    final engine = lazyEngine(provider, store, env);
+    await engine.pull(scope, identity);
+
+    provider.history.add(
+      RemoteDriveItem(
+        path: DrivePath.parse('/drive/projects'),
+        revision: 'rX',
+        sha256: null,
+        size: 0,
+        modifiedAt: DateTime.utc(2026),
+        isDirectory: true,
+        deleted: true,
+      ),
+    );
+    final after = await engine.pull(scope, identity);
+    expect(after.files.containsKey('/drive/projects'), isFalse);
+    expect(provider.downloadCalls, 0);
   });
 }
 

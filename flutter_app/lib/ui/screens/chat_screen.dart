@@ -25,6 +25,7 @@ import 'package:fa/services/agent_network_transport.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/codemie_sso_flow.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/dap_enrollment_service.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/image_preview_store.dart';
@@ -475,6 +476,11 @@ class _ChatScreenState extends State<ChatScreen> {
       fileBrowserBuilder: (context) => FilesAppPanel(
         presentation: FilesAppPresentation(
           env: service.env,
+          // gh-2631 R1/R3: the Files = Drive controller (null = stock Fa)
+          // drives the sync band, per-file badges and conflict/quota UI.
+          driveSyncController: DriveSyncScope.maybeOf(context)?.controller,
+          drivePathMapper: (envPath) =>
+              DriveSyncScope.drivePathOf(context, envPath),
           // The listing opens in the SESSION's folder — but only when the
           // env can actually open it ([visibleFolderRoot]): a host path
           // outside the sandbox/mount roots would list as "could not open
