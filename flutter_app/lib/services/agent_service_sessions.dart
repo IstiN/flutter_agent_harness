@@ -219,6 +219,10 @@ extension AgentServiceSessions on AgentService {
       // Same for the per-tool availability: the live config + shared store.
       initialToolsConfig: toolsAvailability.config,
       toolsAvailabilityStore: toolsAvailabilityStore,
+      // gh-2639 AC5: the cloned session keeps the Office bridge — the
+      // local-clone open path must preserve the outlook.* surface (the
+      // pane's memoized api instance, or the test-injected fake).
+      officeApi: officeApi,
     );
   }
 
