@@ -256,16 +256,18 @@ AgentTool readFileTool(
               "'$path' is an image.",
             );
           }
-          final result = await _imageToolResult(
-            path,
-            cached,
-            model,
-            vision: vision,
-            autoInspect: autoInspect,
-            onImageUsage: onImageUsage,
-            cancelToken: cancelToken,
+          return withNotice(
+            await _imageToolResult(
+              path,
+              cached,
+              model,
+              vision: vision,
+              autoInspect: autoInspect,
+              onImageUsage: onImageUsage,
+              cancelToken: cancelToken,
+            ),
+            windowNotice,
           );
-          if (result != null) return withNotice(result, windowNotice);
         }
         final binaryRead = await env.readBinaryFile(path);
         if (binaryRead.isErr) {
@@ -458,8 +460,8 @@ String _imageCacheKey(String path, FileInfo stat) =>
 /// The model-facing half of [_readImageResult], shared with the
 /// processed-image cache hit path (gh-2645 ask 4): a vision chat model
 /// gets the payload inline; a non-vision model routes through the
-/// auto-route / note helpers.
-Future<ToolExecutionResult?> _imageToolResult(
+/// auto-route / note helpers. Always renders a result — null never.
+Future<ToolExecutionResult> _imageToolResult(
   String path,
   InlineImageResult processed,
   Model? Function()? model, {

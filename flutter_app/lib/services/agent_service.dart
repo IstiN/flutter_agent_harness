@@ -67,7 +67,6 @@ import 'package:fa/services/project_mount_env.dart';
 import 'package:fa/services/provider_registry.dart';
 import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/services/session_parse_factory.dart';
-import 'package:fa/services/image_pipeline_factory.dart';
 import 'package:fa/services/session_listing.dart';
 import 'package:fa/services/sessions_root.dart';
 import 'package:fa/services/session_keys_store.dart';
@@ -866,12 +865,6 @@ class AgentService extends ChangeNotifier
     // config is readable.
     imageRegistryConfig =
         loadAppImageRegistryConfig() ?? const ImageRegistryConfig();
-    // gh-2645: the heavy media pipeline (package:image decode/resize/
-    // re-encode for read/inspect_image) rides a background isolate on IO
-    // platforms, bounded at 2 concurrent decodes; web keeps the inline
-    // default (the factory returns null there).
-    final imagePipeline = createImagePipelineExecutor();
-    if (imagePipeline != null) imagePipelineExecutor = imagePipeline;
     memoryController = MemoryController(
       env: env,
       // User-scope memory root (gh-1276): without it every user-scope

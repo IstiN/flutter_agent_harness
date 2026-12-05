@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'dart:async' show unawaited;
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
+import 'package:fa/services/image_pipeline_factory.dart';
 import 'package:fa/services/relay_agent_service.dart';
 import 'package:fa/services/relay/ext_runtime.dart';
 import 'package:fa/services/relay/relay_probe.dart';
@@ -92,10 +93,17 @@ Future<RelayAgentService?> createRelayServiceIfHosted() async {
   return relay;
 }
 
-Future<void> main() => FaAppBoot(
-  productConfig: loadInjectedProductConfig(),
-  routes: bootAppRoutes,
-).run();
+Future<void> main() async {
+  // gh-2645: heavy media decode (read + inspect_image, package:image)
+  // rides background isolates on IO platforms, bounded at 2 concurrent
+  // decodes; web keeps the inline default (the factory returns null).
+  final imagePipeline = createImagePipelineExecutor();
+  if (imagePipeline != null) imagePipelineExecutor = imagePipeline;
+  return FaAppBoot(
+    productConfig: loadInjectedProductConfig(),
+    routes: bootAppRoutes,
+  ).run();
+}
 
 /// The routes stage: mounts [MyApp] and attaches the OpenRouter OAuth
 /// listeners. Lives beside [MyApp] — the boot module (issue #483) stays
