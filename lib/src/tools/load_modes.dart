@@ -14,7 +14,7 @@
 /// thirteen essential tool NAMES (the keep-12 plus `session_search`,
 /// [essentialToolNamesByLoadMode])
 /// load into the schema, everything else defers to the `others` discovery
-/// surface, and the four capability-bound media/decide tools stay
+/// surface, and the capability-bound media/decide and outlook tools stay
 /// conditional on their capability ([conditionalCapabilityToolNames]).
 ///
 /// Pure Dart: no `dart:io`.
