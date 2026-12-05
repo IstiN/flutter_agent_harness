@@ -267,6 +267,82 @@
     });
   }
 
+  // gh-2637: the Windows INSTALLER resolution — the default Windows answer
+  // is the per-user installer (double-click, %LOCALAPPDATA%, in-place
+  // updates), not the portable zip. The asset name is stable by
+  // construction (build_setup.ps1 -OutExe), so a stable matcher only;
+  // same bounded walk, same shared releasesList() GET, same failure
+  // doctrine (the releases PAGE, never a dead end).
+  function pickWindowsInstaller(assets) {
+    for (var j = 0; j < assets.length; j++) {
+      if (/^fa-setup-windows-x64\.exe$/i.test(assets[j].name)) {
+        return assets[j];
+      }
+    }
+    return null;
+  }
+
+  function fetchWindowsInstallerResolution() {
+    return releasesList().then(function (releases) {
+      for (var i = 0; i < releases.length && i < LOOKBACK; i++) {
+        if (releases[i].draft) continue;
+        var asset = pickWindowsInstaller(releases[i].assets || []);
+        if (asset) {
+          return {
+            url: asset.browser_download_url,
+            version: versionOf(asset.name) || releases[i].tag_name,
+            ts: 0,
+          };
+        }
+      }
+      return null;
+    });
+  }
+
+  function wireWindowsInstaller() {
+    var btn = document.getElementById('windows-installer-download');
+    var sub = document.getElementById('windows-installer-dl-sub');
+    var redirect = document.querySelector('[data-fa-dl="windows-installer"]');
+    if (!btn && !redirect) return;
+
+    var cached = readCache('fa-dl-windows-installer');
+    var live = cached
+      ? Promise.resolve(cached)
+      : fetchWindowsInstallerResolution().then(function (res) {
+          if (res) {
+            res.ts = Date.now();
+            writeCache('fa-dl-windows-installer', res);
+          }
+          return res;
+        });
+
+    live.then(function (res) {
+      if (res && res.url) {
+        if (btn) btn.href = res.url;
+        if (redirect) window.location.replace(res.url);
+        if (sub) {
+          sub.textContent = '';
+          sub.append(res.version + ' \u00b7 x64 installer');
+          sub.hidden = false;
+        }
+      } else {
+        if (redirect) window.location.replace(RELEASES_PAGE);
+        if (sub) {
+          var link = document.createElement('a');
+          link.href = RELEASES_PAGE;
+          link.textContent = 'see releases';
+          sub.textContent = '';
+          sub.append('builds: ', link);
+          sub.hidden = false;
+  // gh-2502 + gh-2637: wire every platform (one shared releases GET inside).
+  function wireAll() {
+    wire();
+    wireWindows();
+    wireWindowsInstaller();
+  }
+    });
+  }
+
   // gh-2502: wire both platforms (one shared releases GET inside).
   function wireAll() {
     wire();

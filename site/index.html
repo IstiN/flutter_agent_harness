@@ -323,6 +323,20 @@
         <a class="btn" id="windows-download" href="https://github.com/IstiN/flutter_agent_harness/releases/latest" target="_blank" rel="noopener">
           Download for Windows
         </a>
+        <!-- gh-2637: the per-user INSTALLER is the default Windows answer -
+             double-click, no UAC, %LOCALAPPDATA%\Programs\Fa, in-place
+             updates (gh-2535). The asset is tag-train-guaranteed (the
+             windows-app job attaches it on every release; it is in
+             scripts/release_required_assets.txt, so a release cannot
+             publish without it), but the button still rides the dl.js
+             resolver instead of a latest/download deep link: the newest
+             release that carries the exe is picked with the same bounded
+             walk and the same failure doctrine as the macOS/portable
+             buttons (fallback = the releases page, never a 404). -->
+        <a class="btn" id="windows-installer-download" href="https://github.com/IstiN/flutter_agent_harness/releases/latest" target="_blank" rel="noopener">
+          Download Windows installer
+          <span class="btn-sub" id="windows-installer-dl-sub" hidden></span>
+        </a>
         <!-- gh-2502: the Windows APP twin of the macOS button - the daily
              build-windows leg attaches fa-app-windows-x64.zip/.msix to its
              own release (gh-2194 doctrine: daily-leg assets are never a
