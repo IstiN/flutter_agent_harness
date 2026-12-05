@@ -7,7 +7,10 @@ name: 🖼 golden-regen
 # the automation loop without suppressing any other CI on the auto-commit.
 # Runs when the 'golden-regen' label is added to a PR (the workflow file
 # lives on the PR branch; pull_request events execute the branch's copy
-# against the merge ref). Remove the label and re-add to re-capture.
+# against the merge ref). Remove the label and re-add to re-capture. The
+# guard skips any head whose commit message carries [golden-regen]: to
+# re-capture on such a head, push a new commit first, then remove and
+# re-add the label.
 on:
   pull_request:
     types: [labeled]
@@ -85,6 +88,35 @@ jobs:
         env:
           TZ: UTC
         run: flutter test test/goldens --update-goldens
+      - name: Detect a byte-identical re-capture (non-deterministic comparison)
+        id: flake
+        if: steps.verify.outcome == 'failure'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git status --porcelain -- flutter_app/test/goldens/goldens | grep -q .; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          else
+            # The committed baselines failed the comparison but the
+            # re-capture produced byte-identical PNGs — the comparison
+            # itself is non-deterministic. That is the AC2 "silent green"
+            # shape reached from the red side: never swallow it. The
+            # warning below surfaces on the run summary/PR check and the
+            # follow-up step uploads the verify failure diffs for eyeballs;
+            # commit-baselines still skips (nothing to heal) and the job
+            # stays green — the repair is armed, the flake is visible.
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            echo '::warning::verify failed but re-capture is byte-identical — the golden comparison is non-deterministic; failure diffs uploaded as golden-failure-diffs'
+          fi
+      - name: Upload non-deterministic comparison failure diffs
+        if: steps.verify.outcome == 'failure' && steps.flake.outputs.changed != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: golden-failure-diffs
+          # Same triple the ci.yml informational leg uploads: expected/
+          # actual/diff per failed comparison, relative to test/goldens/.
+          path: flutter_app/test/goldens/failures/
+          if-no-files-found: ignore
       - name: Upload re-captured goldens
         if: steps.verify.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

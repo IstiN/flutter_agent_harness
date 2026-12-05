@@ -38,9 +38,13 @@ the safe way to smoke one channel.
 
 ## Golden baseline self-healing on PRs
 
-Add the `golden-regen` label to a PR to run the authoritative macOS golden
-check. `golden-regen.yml` uses the same self-hosted `macos-m5` pool, Flutter
-3.50.0, bundled fonts, and `TZ=UTC` contract for both verification and capture:
+The `golden-regen` label arms the authoritative macOS golden check. The
+`ci.yml` `golden-regen-arm` job adds it automatically to same-repo PRs whose
+validated diff touches the app or shared classifier paths (a fork PR or a
+missing `RELEASE_PAT` keeps the manual opt-in), so rendering drift is
+repaired at PR time without a human. `golden-regen.yml` uses the same
+self-hosted `macos-m5` pool, Flutter 3.50.0, bundled fonts, and `TZ=UTC`
+contract for both verification and capture:
 
 - It first runs `flutter test test/goldens` against the committed baselines.
   A green comparison ends the run with no artifact and no commit.
@@ -49,11 +53,18 @@ check. `golden-regen.yml` uses the same self-hosted `macos-m5` pool, Flutter
   replaces only `flutter_app/test/goldens/goldens/` and pushes any changed
   baselines to the PR head branch as `ai.teammate`, with
   `chore(goldens): re-capture macOS baselines [golden-regen]`.
+- If the re-capture comes back byte-identical (the committed baselines fail
+  verify but reproduce themselves), nothing is committed; the run emits a
+  `::warning::` and uploads the comparison failure diffs as the
+  `golden-failure-diffs` artifact so the non-determinism stays visible.
 - The commit job never targets `main`, never force-pushes, and never pushes to
   fork PRs. A head whose commit message contains `[golden-regen]` skips the
-  regen path, preventing a capture/commit loop. The push uses the established
-  `RELEASE_PAT` pattern rather than `GITHUB_TOKEN`, so every other PR workflow
-  still runs on the new head; the commit deliberately has no `[skip ci]`.
+  regen path, preventing a capture/commit loop. To re-capture on such a head,
+  push a new commit first, then remove and re-add the label (the label is
+  never re-added by automation — a present label fires no second event). The
+  push uses the established `RELEASE_PAT` pattern rather than `GITHUB_TOKEN`,
+  so every other PR workflow still runs on the new head; the commit
+  deliberately has no `[skip ci]`.
 
 No Linux leg compares these macOS-rendered baselines. The legacy `ci.yml`
 comparison is non-blocking informational diagnostics only (its failure diffs

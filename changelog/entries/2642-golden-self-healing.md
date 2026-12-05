@@ -10,3 +10,8 @@ issue: 2642
   tag prevents regen loops without suppressing other CI, fork pushes are
   blocked, and the legacy `ci.yml` pixel comparison is informational rather
   than a blocking merge gate; Linux stays out of golden comparisons.
+- ci(goldens): `ci.yml` auto-arms the `golden-regen` label for same-repo PRs
+  whose validated diff touches app/shared paths (fork PRs keep the manual
+  opt-in), restoring automatic PR-time drift repair; a red verify whose
+  re-capture is byte-identical now emits a `::warning::` and uploads the
+  failure diffs instead of ending silently green.

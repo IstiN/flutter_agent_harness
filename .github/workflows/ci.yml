@@ -2431,7 +2431,9 @@ jobs:
   # gh-2642: this path-triggered macOS leg now provides informational
   # diagnostics and failure artifacts only. The pixel comparison below is
   # continue-on-error, so rendering drift no longer reddens Quality gate;
-  # golden-regen.yml owns the authoritative verify-first + commit-back path.
+  # golden-regen.yml owns the authoritative verify-first + commit-back
+  # path — auto-armed by the golden-regen-arm job below, so drift is
+  # still repaired at PR time without a human.
   # Keep the established job/quality-gate wiring for setup failures (still
   # platform class, never dart_ok) and for the existing aggregate contract.
   flutter-app-goldens:
@@ -2497,6 +2499,66 @@ jobs:
           # dir (test/goldens/failures/), not the goldens/ dir.
           path: flutter_app/test/goldens/failures/
           if-no-files-found: ignore
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # gh-2642: with the pixel comparison above informational, arming the
+  # authoritative golden-regen.yml path must be AUTOMATIC — otherwise the
+  # 2026-11-10 drift class re-opens (a rendering-changing PR merged green
+  # and reddened the nightly hours later; only a manually added label
+  # would ever heal the baselines). Reusing the changes classifier's
+  # app/shared outputs, add the `golden-regen` label to the validated PR,
+  # which fires golden-regen.yml's macOS verify-first + commit-back path.
+  #
+  # The arm MUST ride RELEASE_PAT: an event triggered by GITHUB_TOKEN does
+  # not create a workflow run, so a GITHUB_TOKEN label would fire the
+  # `labeled` event and golden-regen.yml would never start (the same
+  # reason the PR watchdog retrigger and the golden commit-back push ride
+  # the PAT). Fork PRs carry no secrets, so they keep the manual opt-in
+  # (their commit-back is fork-guarded anyway). The label is added only
+  # when absent: a present label fires no second `labeled` event, so every
+  # later validation dispatch is inert and the operator-controlled
+  # remove + re-add stays the single re-arm path (no regen loop).
+  # ─────────────────────────────────────────────────────────────────────────
+  golden-regen-arm:
+    name: Auto-arm golden-regen label (app/shared diffs)
+    runs-on: ubuntu-24.04-arm
+    needs: [release-pending, release-dedupe, changes]
+    if: >-
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
+      (needs.changes.outputs.app == 'true' || needs.changes.outputs.shared == 'true') &&
+      needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
+    timeout-minutes: 5
+    permissions:
+      contents: read # GITHUB_TOKEN stays read-only — the arm rides the PAT
+    steps:
+      - name: Add the golden-regen label to the validated PR
+        env:
+          HAS_PAT: ${{ secrets.RELEASE_PAT != '' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_PAT" != 'true' ]; then
+            echo '::notice::RELEASE_PAT not configured (fork PR) — golden-regen stays manually opt-in'
+            exit 0
+          fi
+          # SM validation dispatches carry NO pull_request context, so
+          # resolve the open PR from the validated head SHA (the #1267
+          # dispatch-arm model). A failed resolve stays soft: the next
+          # validation dispatch re-arms, and a red convenience job must not
+          # redden an otherwise-green validation run.
+          pr="$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}/pulls" \
+            --jq '[.[] | select(.state == "open")][0].number // empty' 2>/dev/null || true)"
+          if [ -z "$pr" ]; then
+            echo '::notice::no open PR for this head — nothing to arm'
+            exit 0
+          fi
+          if gh pr view "$pr" --json labels --jq '.labels[].name' | grep -Fxq 'golden-regen'; then
+            echo '::notice::golden-regen already armed; remove and re-add the label to re-run it'
+            exit 0
+          fi
+          gh pr edit "$pr" --add-label golden-regen
 
   flutter-app-lock-smoke:
     name: Lockfile smoke (${{ matrix.os }} release)
