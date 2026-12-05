@@ -1136,6 +1136,70 @@ void main() async {
     },
   );
 
+  test(
+    'IT-SHELL-STEER-25: 25 background job settle notices mid-run ride '
+    'the cap-exempt notice lane — every notice delivered as ONE boundary '
+    'batch, the steering budget untouched, no abort (gh-2623 AC4)',
+    timeout: const Timeout(Duration(seconds: 120)),
+    () async {
+      // Session persistence roots under the project cwd: bind /work
+      // so waitForSessions probes the root the boot writes.
+      env = MemoryExecutionEnv(cwd: '/work');
+      final stream = _GatedStream([
+        textTurn('first answer'),
+        textTurn('noted.'),
+      ], gateOnCall: 1);
+      final cli = cliForStream(stream.call);
+      final run = cli.run();
+      await waitForSessions(env);
+      // An empty process table: every settle verifies its (fake) pid is
+      // gone and prints the "no longer running" shape.
+      cli.waitingProcessTableForTest = () async =>
+          (pids: <int>{}, starts: <int, String>{});
+      io.sendLine('start');
+      await waitForIt(() => stream.calls >= 1 && cli.isBusy);
+      // 25 adopted jobs settle while the run is held at the provider
+      // call — the production gh-2620 shape (22 notices) plus margin
+      // over the default maxSteeringTurns = 20.
+      final registry = cli.shellJobsRegistryForTest;
+      for (var i = 0; i < 25; i++) {
+        final job = registry.adoptRunningEntry(
+          id: 'sh-cap-$i',
+          command: 'long build $i',
+          pid: 500 + i,
+          pidStart: 'S',
+        );
+        cli.onShellJobSettledForTest(job);
+      }
+      await pumpEventQueue();
+      // All 25 notices are parked in the exempt lane, none in the
+      // steering queue.
+      expect(cli.agent.hasPendingNotices, isTrue);
+      stream.gate.complete();
+      await waitForIt(
+        () => !cli.isBusy,
+        reason: 'the run settles stop after delivering the batch',
+      );
+      expect(cli.agent.hasPendingNotices, isFalse);
+      // ONE boundary poll delivers the whole lane as one batch: exactly
+      // two provider calls (the gated first answer, then the reaction to
+      // the batch). The old steering-queue path burned one turn PER
+      // notice, exhausted the 20-turn budget at notice 20 and left the
+      // rest queued or aborted the run.
+      expect(stream.calls, 2);
+      final delivered = [
+        for (final message in stream.contexts.last.messages)
+          if (message is UserMessage) messageText(message),
+      ].join('\n');
+      for (var i = 0; i < 25; i++) {
+        expect(delivered, contains('sh-cap-$i'));
+      }
+
+      io.sendLine('/exit');
+      await run;
+    },
+  );
+
   // gh-2413: owner-tagged manifest — the boot reconcile adopts ONLY this
   // session's entries (and legacy owner-less ones); a peer session's live
   // entry stays in the shared manifest untouched: never adopted, never a

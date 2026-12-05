@@ -83,12 +83,39 @@ final class StreamProgress {
 /// (the resolver below owns it). One instance per attempt; [dispose]
 /// always runs.
 final class _SteeringYieldWatch {
-  _SteeringYieldWatch({required this.config, this._runSource})
-    : progress = StreamProgress();
+  _SteeringYieldWatch({
+    required this.config,
+    this._runSource,
+    this.canInterruptForSteering,
+    this.interruptsDisarmed = false,
+  }) : progress = StreamProgress();
 
   final AgentLoopConfig config;
   final CancelTokenSource? _runSource;
   final StreamProgress progress;
+
+  /// gh-2623 Gate 1 (pre-fire guard): whether steering can still be
+  /// DRAINED in this run. The loop supplies
+  /// `steeringExtensions < maxSteeringTurns || a cap-exempt notice is
+  /// pending`; when it answers false the watch stays INERT — an at-cap
+  /// steering arrival never cancels an in-flight provider request, the
+  /// attempt finishes normally and the undelivered steering stays queued
+  /// for the next run (the cap doc's boundary-settle contract). Evaluated
+  /// lazily at every fire path: the cap cannot change mid-attempt, but a
+  /// cap-exempt notice can arrive mid-attempt and IS deliverable by an
+  /// interrupt.
+  final bool Function()? canInterruptForSteering;
+
+  /// gh-2623 Gate 2 disarm: when true the watch arms NOTHING (no arrival
+  /// listener, no probe timer, no stall watch) and can never cancel the
+  /// run token. Set for the remainder of the streamed response after an
+  /// empty-drain recovery (see [_resolveAttemptOutcome]) so an
+  /// undrainable pending item cannot spin cancel/resubmit forever.
+  final bool interruptsDisarmed;
+
+  /// Whether the interrupt is allowed to fire right now.
+  bool get _interruptAllowed =>
+      !(interruptsDisarmed) && (canInterruptForSteering?.call() ?? true);
 
   StreamSubscription<void>? _sub;
   Timer? _probeTimer;
@@ -128,6 +155,16 @@ final class _SteeringYieldWatch {
   /// business, never this watch's, and a hung attempt must not leave the
   /// probe timer armed past the run.
   void start() {
+    // gh-2623 Gate 2 disarm: a watch riding the post-recovery resubmit
+    // arms nothing — the pending item that fired the (now recovered)
+    // interrupt is undrainable, and re-arming would spin the
+    // cancel/resubmit loop the disarm exists to break.
+    if (interruptsDisarmed) {
+      if (runToken != null) {
+        unawaited(runToken!.onCancel.then((_) => dispose()));
+      }
+      return;
+    }
     _sub = config.steeringNotifications?.listen((_) => _onSteeringSignal());
     final probe = config.hasPendingSteering;
     if (probe != null) {
@@ -151,6 +188,10 @@ final class _SteeringYieldWatch {
   /// quiet for the window. A productive stream is never cancelled here.
   void _onSteeringSignal() {
     if (_disposed || fired) return;
+    // gh-2623 Gate 1: at-cap steering (and any arrival while the
+    // interrupt is disarmed) must not even arm the decision/stall
+    // machinery — the in-flight request stays untouched.
+    if (!_interruptAllowed) return;
     // The decision defers one macrotask: a stream whose first events are
     // already buffered in the response controller but not yet consumed
     // (events pushed and the steer landing in the same synchronous block
@@ -212,6 +253,10 @@ final class _SteeringYieldWatch {
     // outlives this watch.
     if (_disposed) return;
     if (source == null || source.token.isCancelled) return;
+    // gh-2623 Gate 1: never cancel when steering cannot be drained in
+    // this run (cap exhausted) or the interrupt is disarmed — a
+    // self-inflicted abort must not exist (NoSelfInflictedAbortInvariant).
+    if (!_interruptAllowed) return;
     _stallTimer?.cancel();
     source.cancel(
       SteeringInterruptFire(
@@ -301,8 +346,21 @@ Future<AttemptOutcome> _resolveAttemptOutcome({
             ),
           );
         }
-        // Cap exhausted (or a lost race): the aborted turn ends the run
-        // and the undelivered steering stays queued for the next run.
+        // gh-2623 Gate 2 (LostDrainRaceRecoveryInvariant): the abort was
+        // SELF-INFLICTED and there is nothing to deliver — the queue was
+        // concurrently drained, the guard filtered the message, or the
+        // cap was reached between the signal and this drain. NEVER return
+        // the aborted turn: reset the latch and resubmit the SAME context
+        // with steering interrupts DISARMED for the remainder of this
+        // streamed response (no zero-byte cancel/resubmit spin on the
+        // undrainable pending item), zero AC4 notices, zero retry-budget
+        // consumption. Queued steering still delivers at the next turn
+        // boundary; the run settles stop there.
+        cancelToken?.reset();
+        return AttemptOutcome(
+          context: context,
+          steeringInterruptDisarmed: true,
+        );
       }
       return AttemptOutcome(turn: result.turn);
     case AttemptRetry():
@@ -330,12 +388,18 @@ class AttemptOutcome {
     this.context,
     this.reliefUsed,
     this.pairingHealed,
+    this.steeringInterruptDisarmed,
   });
 
   final (AssistantMessage, Context)? turn;
   final Context? context;
   final bool? reliefUsed;
   final bool? pairingHealed;
+
+  /// gh-2623 Gate 2: set on the empty-drain recovery resubmit — the
+  /// rebuilt attempt (and every later attempt of this streamed response)
+  /// runs with steering interrupts disarmed.
+  final bool? steeringInterruptDisarmed;
 }
 
 // The streamed-response driver the interrupt watches own: moved here
@@ -357,6 +421,7 @@ Future<AssistantMessageContextPair> retryDegenerateEmpty(
   required List<Message> newMessages,
   required Future<List<Message>> Function() drainSteering,
   CancelTokenSource? cancelTokenSource,
+  bool Function()? canInterruptForSteering,
 }) => retryEmptyCompletion(
   message,
   context,
@@ -367,6 +432,7 @@ Future<AssistantMessageContextPair> retryDegenerateEmpty(
   newMessages: newMessages,
   drainSteering: drainSteering,
   cancelTokenSource: cancelTokenSource,
+  canInterruptForSteering: canInterruptForSteering,
 );
 
 /// Internal: shared across the agent_loop facade files.
@@ -391,6 +457,7 @@ Future<AssistantMessageContextPair> streamAssistantResponse(
   required List<Message> newMessages,
   required Future<List<Message>> Function() drainSteering,
   CancelTokenSource? cancelTokenSource,
+  bool Function()? canInterruptForSteering,
 }) async {
   // Issue #862: drain the armed corrective note once per streamed response
   // (not per built context) so a mid-turn retry re-attaches it.
@@ -411,6 +478,7 @@ Future<AssistantMessageContextPair> streamAssistantResponse(
       drainSteering: drainSteering,
       cancelTokenSource: cancelTokenSource,
       misuseNote: misuseNote,
+      canInterruptForSteering: canInterruptForSteering,
     );
   } finally {
     // gh-1934 review: a ladder pass arms its retry note right before the
@@ -433,9 +501,15 @@ Future<AssistantMessageContextPair> _streamAssistantResponseInner(
   required Future<List<Message>> Function() drainSteering,
   CancelTokenSource? cancelTokenSource,
   required String? misuseNote,
+  bool Function()? canInterruptForSteering,
 }) async {
   var reliefUsed = false;
   var pairingHealed = false;
+  // gh-2623 Gate 2: once an empty-drain recovery resubmits, steering
+  // interrupts stay DISARMED for the remainder of this streamed response
+  // — the pending item that fired the recovered interrupt is undrainable,
+  // and re-arming would spin cancel/resubmit forever.
+  var steeringInterruptsDisarmed = false;
   // gh-1680: one-shot message-cap heal state; when armed, the next
   // rebuilt payload coalesces toward its target.
   final capState = CapHealState();
@@ -450,6 +524,8 @@ Future<AssistantMessageContextPair> _streamAssistantResponseInner(
     final steer = _SteeringYieldWatch(
       config: config,
       runSource: cancelTokenSource,
+      canInterruptForSteering: canInterruptForSteering,
+      interruptsDisarmed: steeringInterruptsDisarmed,
     );
     final progress = steer.progress;
     steer.start();
@@ -490,6 +566,9 @@ Future<AssistantMessageContextPair> _streamAssistantResponseInner(
     if (outcome.reliefUsed != null) reliefUsed = outcome.reliefUsed!;
     if (outcome.pairingHealed != null) {
       pairingHealed = outcome.pairingHealed!;
+    }
+    if (outcome.steeringInterruptDisarmed != null) {
+      steeringInterruptsDisarmed = outcome.steeringInterruptDisarmed!;
     }
   }
 }
