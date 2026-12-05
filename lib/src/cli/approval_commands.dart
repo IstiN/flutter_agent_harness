@@ -1236,6 +1236,9 @@ extension ApprovalCommands on AgentCli {
       onToolExecutionEnd: _onToolExecutionEnd,
       onTurnEnd: (message) {
         usage.add(message.usage);
+        // gh-2632: the leg-level meter folds the same reported usage —
+        // session switches reset [usage] but the exit line spans the run.
+        runUsage.addTurn(message.usage);
         // gh-1762: the provider's real output tokens recalibrate the
         // char→token factor for the next message's live estimate (AC4).
         meter.calibrate(message.usage.output);
