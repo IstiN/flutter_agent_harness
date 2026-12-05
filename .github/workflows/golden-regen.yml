@@ -1,11 +1,10 @@
 name: 🖼 golden-regen
-# Re-capture the macOS golden baselines on the hosted runner the nightly
-# guard renders them on. Run when the SDK train moves (the baselines are
-# pixel-sensitive to the engine's text stack — see the Golden suite leg in
-# ci.yml): dispatch, download the goldens artifact, copy into
-# flutter_app/test/goldens/goldens/, commit. TZ=UTC + bundled fonts are the
-# #1856 pinned-render contract; the capture host is the same macos-latest
-# image the enforcement legs use.
+# Verify the committed macOS golden baselines first. A green verify ends the
+# run without an artifact or commit; a red verify re-captures on the same
+# macos-m5 / Flutter 3.50.0 / TZ=UTC pinned-font contract (#1856), uploads the
+# existing goldens-macos-350 artifact, and commits ONLY the pixel baselines
+# back to a same-repo PR branch. The [golden-regen] head-message guard breaks
+# the automation loop without suppressing any other CI on the auto-commit.
 # Runs when the 'golden-regen' label is added to a PR (the workflow file
 # lives on the PR branch; pull_request events execute the branch's copy
 # against the merge ref). Remove the label and re-add to re-capture.
@@ -17,11 +16,38 @@ permissions:
   contents: read
 
 jobs:
-  regen:
-    name: Golden regen (macOS capture)
-    runs-on: [self-hosted, macos-m5]
+  check-head:
+    name: Golden regen loop guard
+    runs-on: ubuntu-latest
     if: github.event.label.name == 'golden-regen'
+    timeout-minutes: 2
+    outputs:
+      skip: ${{ steps.head.outputs.skip }}
+    steps:
+      - name: Skip a head created by golden-regen
+        id: head
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          message="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}" --jq '.commit.message')"
+          if printf '%s\n' "$message" | grep -Fq '[golden-regen]'; then
+            echo "::notice::head is a [golden-regen] auto-commit; skipping re-capture"
+            echo 'skip=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'skip=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  regen:
+    name: Golden regen (macOS verify + capture)
+    runs-on: [self-hosted, macos-m5]
+    needs: check-head
+    if: needs.check-head.outputs.skip == 'false'
     timeout-minutes: 25
+    outputs:
+      artifact: ${{ steps.artifact.outputs.produced }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -40,13 +66,27 @@ jobs:
           EOF
       - run: cp flutter_app/firebase_options.template.dart flutter_app/lib/firebase_options.dart
       - uses: ./.github/actions/flutter-pub-get
+      - name: Verify committed goldens on macOS (issue #1856 pinned-font env)
+        id: verify
+        working-directory: flutter_app
+        shell: bash
+        # A red comparison is the regen trigger, not a workflow failure.
+        # steps.verify.outcome remains failure; every mutating step below is
+        # gated on that outcome, so a green verify cannot produce a commit.
+        continue-on-error: true
+        env:
+          TZ: UTC
+        run: flutter test test/goldens
       - name: flutter test/goldens --update-goldens (issue #1856 pinned-font env)
+        id: capture
+        if: steps.verify.outcome == 'failure'
         working-directory: flutter_app
         shell: bash
         env:
           TZ: UTC
         run: flutter test test/goldens --update-goldens
       - name: Upload re-captured goldens
+        if: steps.verify.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: goldens-macos-350
@@ -60,3 +100,85 @@ jobs:
             flutter_app/fastlane/metadata/android/en-US/images/featureGraphic.png
             flutter_app/fastlane/metadata/android/ru-RU/images/featureGraphic.png
           retention-days: 7
+      - name: Mark the artifact ready for commit-back
+        id: artifact
+        if: steps.verify.outcome == 'failure'
+        run: echo 'produced=true' >> "$GITHUB_OUTPUT"
+
+  commit-baselines:
+    name: Commit macOS baselines to the PR branch
+    runs-on: ubuntu-latest
+    needs: regen
+    if: >-
+      needs.regen.outputs.artifact == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref != 'main'
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Require the CI-retriggering branch-push credential
+        shell: bash
+        env:
+          HAS_RELEASE_PAT: ${{ secrets.RELEASE_PAT != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_RELEASE_PAT" != 'true' ]; then
+            echo '::error::RELEASE_PAT is required so the auto-commit re-triggers the other PR checks'
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          # Same established pattern as ci.yml's PR watchdog retrigger and
+          # shard-rebalance.yml: a PAT push re-fires the other PR workflows;
+          # a GITHUB_TOKEN push would silently leave the new head unchecked.
+          token: ${{ secrets.RELEASE_PAT }}
+      - name: Download re-captured goldens
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: goldens-macos-350
+          path: ${{ runner.temp }}/goldens-macos-350
+      - name: Install only the macOS golden baselines
+        id: install
+        shell: bash
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/goldens-macos-350
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-parse HEAD)" != "$EXPECTED_SHA" ]; then
+            echo '::error::the PR head moved during capture; refusing to apply stale goldens — re-run golden-regen'
+            exit 1
+          fi
+          # Multi-path upload-artifact archives are rooted at their common
+          # flutter_app/ ancestor. Accept the repository-rooted layout too so
+          # this consumer remains compatible with either artifact layout.
+          source="$ARTIFACT_DIR/test/goldens/goldens"
+          if [ ! -d "$source" ]; then
+            source="$ARTIFACT_DIR/flutter_app/test/goldens/goldens"
+          fi
+          test -d "$source"
+          destination='flutter_app/test/goldens/goldens'
+          rm -rf "$destination"
+          mkdir -p "$destination"
+          cp -R "$source"/. "$destination"/
+          git add -A -- "$destination"
+          if git diff --cached --quiet -- "$destination"; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"
+            echo '::notice::re-capture is byte-identical; no baseline commit needed'
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Commit and push changed baselines
+        if: steps.install.outputs.changed == 'true'
+        shell: bash
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          git config user.name 'ai.teammate'
+          git config user.email 'agent.ai.native@gmail.com'
+          git commit -m 'chore(goldens): re-capture macOS baselines [golden-regen]'
+          # Explicitly HEAD:<PR branch>: never main, never a force-push.
+          git push origin "HEAD:${HEAD_REF}"

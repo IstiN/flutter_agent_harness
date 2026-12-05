@@ -25,3 +25,22 @@ tests are done right:
    committed PNGs no test references; delete stale files, never let them
    rot in git history).
 
+## CI verification and automatic baseline repair
+
+The local workflow above is unchanged: regenerate deliberately, open the PNGs,
+and run the suite before handing work off. For CI repair, add the
+`golden-regen` label to the PR. The workflow verifies the committed baselines
+on the same `macos-m5` capture platform and pinned-font environment first. A
+green verify produces no artifact and no commit. A red verify re-captures and
+uploads the baselines, then a same-repo commit-back job copies only
+`flutter_app/test/goldens/goldens/` to the PR branch and commits changes as
+`ai.teammate` with the `[golden-regen]` tag.
+
+That tag suppresses only another regen on the auto-commit head; the push uses
+`RELEASE_PAT`, so all other CI still validates it. Fork PRs never receive a
+push, and the job never targets `main` or force-pushes. Linux runs no golden
+REG comparison: the legacy `ci.yml` macOS comparison is informational and
+non-blocking, while `golden-regen.yml` is the authoritative macOS verify and
+repair path. Always inspect an auto-committed PNG diff before merge — CI can
+refresh pixels, but cannot judge whether the new rendering is correct.
+

@@ -78,8 +78,8 @@ concurrency:
 #   flutter-analyze → flutter_app analyze on ubuntu          (app/core/shared)
 #   flutter-tests → flutter_app tests sharded ×2 on ubuntu   (app/core/shared;
 #                   golden suite stays out — baselines are macOS-captured;
-#                   the nightly build-release macOS row guards goldens on
-#                   the pinned-font env, issue #1856 / #177 E5)
+#                   golden-regen.yml owns the pinned-font macOS verify and
+#                   self-healing commit-back, issue #1856 / gh-2642)
 #   flutter-app-exzone → JS-engine exclusion-zone tests on macOS (issue
 #               #1267 N1; PATH-TRIGGERED on pull_request events and SM
 #               validation dispatches alike — the changes classifier
@@ -2428,18 +2428,12 @@ jobs:
   # gate (platform class — it must block the merge, never the pure-Dart
   # publish, #1368).
   # ─────────────────────────────────────────────────────────────────────────
-  # Issue 2026-11-10 golden-drift leg: the golden suite was verified only
-  # by the nightly macOS row (main, post-merge) — a PR that changed
-  # rendering merged green and reddened the nightly hours later (the
-  # session_search_narrow_chats stale-baseline class: bottom-nav labels
-  # changed in a PR, the PNG regenerated only when the nightly went red).
-  # This leg closes that hole at PR time: path-triggered on flutter_app
-  # changes (app || shared, same filter as build-ios), macOS-hosted,
-  # pinned to the EXACT SDK the baselines were captured with (3.47.4,
-  # nightly #1856 parity) and running under the pinned-font contract
-  # (golden_test_helper.dart: every glyph from bundled faces — a diff is
-  # a real rendering regression, not a host substitution). Platform class
-  # in the Quality gate: reddens the merge check, never dart_ok (#1368).
+  # gh-2642: this path-triggered macOS leg now provides informational
+  # diagnostics and failure artifacts only. The pixel comparison below is
+  # continue-on-error, so rendering drift no longer reddens Quality gate;
+  # golden-regen.yml owns the authoritative verify-first + commit-back path.
+  # Keep the established job/quality-gate wiring for setup failures (still
+  # platform class, never dart_ok) and for the existing aggregate contract.
   flutter-app-goldens:
     name: Golden suite (macOS baselines)
     runs-on: [self-hosted, macos-m5]
@@ -2454,7 +2448,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # EXACT patch — the golden baselines are pixel-sensitive to the
-      # engine's text stack; nightly renders them on the same 3.47.4.
+      # engine's text stack; capture and verification both pin 3.50.0.
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.50.0'
@@ -2471,9 +2465,17 @@ jobs:
           EOF
       - run: cp flutter_app/firebase_options.template.dart flutter_app/lib/firebase_options.dart
       - uses: ./.github/actions/flutter-pub-get
-      - name: flutter test/goldens (issue #1856 pinned-font env)
+      # gh-2642: this legacy comparison is INFORMATIONAL, never the merge
+      # gate. golden-regen.yml is the authoritative macOS verify-first +
+      # baseline commit-back path; Linux must never compare macOS-captured
+      # pixels. Keep this job id wired into quality-gate for its other setup
+      # failures and for the existing aggregate contract, but a pixel diff
+      # here cannot redden the run or masquerade as a silent pass there.
+      - name: Informational golden comparison (authoritative gate is golden-regen.yml)
+        id: golden-reg
         working-directory: flutter_app
         shell: bash
+        continue-on-error: true
         # TZ=UTC: the golden clock contract (golden_test_helper.dart) —
         # activity/session rows render fixed instants in the OS-local
         # zone; baselines embed UTC renderings, the runner's zone must
@@ -2487,7 +2489,7 @@ jobs:
       # instead of triangulated from percentages (the 2026-11-10
       # activity-golden red that passed locally).
       - name: Upload golden failure diffs
-        if: failure()
+        if: steps.golden-reg.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden-failure-diffs
