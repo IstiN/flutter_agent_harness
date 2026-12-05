@@ -4,7 +4,10 @@
 
 import 'dart:convert';
 
+import 'package:fa/network/key_wallet.dart';
+import 'package:fa/network/network_session_manager.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -504,4 +507,164 @@ void main() {
       wiring.dispose();
     },
   );
+
+  group('CRAP-gate coverage: static drivePathOf branches', () {
+    Future<List<DrivePath?>> pumpAndMap(
+      WidgetTester tester,
+      DriveSyncWiring? wiring, {
+      required List<String> envPaths,
+    }) async {
+      final captured = <DrivePath?>[];
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: DriveSyncScope(
+            wiring: wiring,
+            child: Builder(
+              builder: (context) {
+                for (final path in envPaths) {
+                  captured.add(DriveSyncScope.drivePathOf(context, path));
+                }
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      return captured;
+    }
+
+    testWidgets('whole-sandbox root (/) maps every env path onto /drive', (
+      tester,
+    ) async {
+      final inner = MemoryExecutionEnv();
+      final wrapped = DriveSyncWiring.wrapIfNeeded(
+        _ainProduct(),
+        inner,
+        platformSupported: () => true,
+      )!;
+      final wiring = DriveSyncWiring(
+        productConfig: _ainProduct(),
+        innerEnv: inner,
+        syncEnv: wrapped,
+        driveBridge: _bridgeWithRegistration(),
+        platformSupported: () => true,
+        storeFactory: MemoryDriveSyncStore.new,
+        identityResolver: () async => identity,
+        deviceId: 'device-ut',
+      );
+      final mapped = await pumpAndMap(
+        tester,
+        wiring,
+        envPaths: const [
+          '/memory/x',
+          'memory/x', // cwd-relative rides the sandbox root '/'
+          '/',
+        ],
+      );
+      expect(mapped[0]?.absolute, '/drive/memory/x');
+      expect(mapped[1]?.absolute, '/drive/memory/x');
+      expect(mapped[2]?.absolute, '/drive');
+      wiring.dispose();
+    });
+
+    testWidgets('a nested mount strips its root; outside and invalid paths '
+        'stay null (sensitive names never get a badge)', (tester) async {
+      final wiring = DriveSyncWiring(
+        productConfig: _ainProduct(),
+        innerEnv: MemoryExecutionEnv(),
+        syncEnv: HydratingEnv(
+          inner: MemoryExecutionEnv(),
+          sandboxRoot: '/sessions',
+        ),
+        driveBridge: _bridgeWithRegistration(),
+        platformSupported: () => true,
+        storeFactory: MemoryDriveSyncStore.new,
+        identityResolver: () async => identity,
+        deviceId: 'device-ut',
+      );
+      final mapped = await pumpAndMap(
+        tester,
+        wiring,
+        envPaths: const [
+          '/sessions/x',
+          '/sessions',
+          '/other/x',
+          '/sessions/x/..',
+        ],
+      );
+      expect(mapped[0]?.absolute, '/drive/x');
+      expect(mapped[1]?.absolute, '/drive');
+      expect(mapped[2], isNull, reason: 'outside the mount');
+      expect(mapped[3], isNull, reason: 'invalid drive segment');
+      wiring.dispose();
+    });
+
+    testWidgets('no scope on the context maps nothing (stock Fa)', (
+      tester,
+    ) async {
+      final captured = <DrivePath?>[];
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Builder(
+            builder: (context) {
+              captured.add(DriveSyncScope.drivePathOf(context, '/memory/x'));
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(captured.single, isNull);
+    });
+  });
+
+  test('UT-WIRE-ID-COV: identity resolution covers the signed-out, '
+      'unusable-jwt and cached-jwt arms', () async {
+    final inner = MemoryExecutionEnv();
+    final wrapped = DriveSyncWiring.wrapIfNeeded(
+      _ainProduct(),
+      inner,
+      platformSupported: () => true,
+    )!;
+    DriveSyncWiring buildWiring({NetworkSessionManager? sessions}) =>
+        DriveSyncWiring(
+          productConfig: _ainProduct(),
+          innerEnv: inner,
+          syncEnv: wrapped,
+          driveBridge: _bridgeWithRegistration(),
+          platformSupported: () => true,
+          storeFactory: MemoryDriveSyncStore.new,
+          networkSessions: sessions,
+          deviceId: 'device-ut',
+        );
+
+    // No session manager at all → signed out.
+    final noSessions = buildWiring();
+    expect(await noSessions.resolveIdentityForTest(), isNull);
+
+    // A manager without an account, then with an empty jwt, then an
+    // unusable (email-sub) jwt → all stay signed out.
+    final manager = NetworkSessionManager(
+      baseUrl: Uri.parse('https://ai-native.cloud'),
+      wallet: await KeyWallet.load(MemoryWalletBackend()),
+    );
+    final wiring = buildWiring(sessions: manager);
+    expect(await wiring.resolveIdentityForTest(), isNull);
+    manager.jwt = '';
+    expect(await wiring.resolveIdentityForTest(), isNull);
+    manager.jwt = _jwtOf({'sub': 'x@y.z'});
+    expect(await wiring.resolveIdentityForTest(), isNull);
+
+    // A usable sub claim signs the wiring in; the SAME jwt then resolves
+    // to the cached identity without re-authenticating (no fence bump).
+    manager.jwt = _jwtOf({'sub': 'user-123'});
+    await wiring.start();
+    expect(wiring.controller, isNotNull);
+    final cached = await wiring.resolveIdentityForTest();
+    expect(cached?.subject, 'user-123');
+    expect(cached!.authGeneration, 1);
+    noSessions.dispose();
+    wiring.dispose();
+  });
 }

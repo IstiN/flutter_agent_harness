@@ -247,31 +247,45 @@ final class DriveSyncWiring extends ChangeNotifier
         return;
       }
       if (current == null) {
-        // PRRT_…D24y: sign-out leaves the decorator ARMED under the last
-        // fence, so a same-account sign-in reuses the live stack (the
-        // signed-out queue lives in ITS store) instead of building a
-        // fresh one — rebuilding would orphan the queued writes.
-        final armed = syncEnv.identity;
-        if (armed != null &&
-            _controller != null &&
-            armed.tenantId == identity.tenantId &&
-            armed.subject == identity.subject) {
-          _signBackIn(identity);
-          return;
-        }
-        await _attemptWire();
+        await _signInWhenUnwired(identity);
         return;
       }
-      final sameAccount =
-          identity.tenantId == current.tenantId &&
-          identity.subject == current.subject;
-      if (sameAccount && identity.authGeneration != current.authGeneration) {
-        _reauth(identity);
-      } else if (!sameAccount) {
-        await _rebuild(identity);
-      }
+      await _applyKnownIdentity(current, identity);
     } on Object catch (error) {
       _log('identity transition failed: $error', level: 1000);
+    }
+  }
+
+  /// First sign-in while unwired: reuses the live stack the sign-out left
+  /// armed when the account matches (PRRT_…D24y — rebuilding would orphan
+  /// the queued writes in the signed-out store); otherwise wires fresh.
+  Future<void> _signInWhenUnwired(CloudIdentity identity) async {
+    final armed = syncEnv.identity;
+    if (armed != null &&
+        _controller != null &&
+        armed.tenantId == identity.tenantId &&
+        armed.subject == identity.subject) {
+      _signBackIn(identity);
+      return;
+    }
+    await _attemptWire();
+  }
+
+  /// A known identity transition: same account with a new jwt → re-auth
+  /// (fence bump, queued writes flush under the new generation); a
+  /// different subject → account switch (the stack re-scopes — the store
+  /// is namespaced by tenant+subject — and a fresh controller starts).
+  Future<void> _applyKnownIdentity(
+    CloudIdentity current,
+    CloudIdentity identity,
+  ) async {
+    final sameAccount =
+        identity.tenantId == current.tenantId &&
+        identity.subject == current.subject;
+    if (sameAccount && identity.authGeneration != current.authGeneration) {
+      _reauth(identity);
+    } else if (!sameAccount) {
+      await _rebuild(identity);
     }
   }
 
@@ -562,6 +576,12 @@ final class DriveSyncWiring extends ChangeNotifier
   /// entry is logged and left in place.
   @visibleForTesting
   Future<void> migrateLegacySandboxForTest() => _migrateLegacySandbox();
+
+  /// Test seam for the private identity resolution (the CRAP gate's
+  /// coverage arms: no sessions, no account, empty/unusable jwt, the
+  /// cached-jwt fast path).
+  @visibleForTesting
+  Future<CloudIdentity?> resolveIdentityForTest() => _resolveIdentity();
 
   Future<void> _migrateLegacySandbox() async {
     try {

@@ -1668,7 +1668,6 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     if (drivePath == null) return null;
     final state = controller.stateFor(drivePath);
     final badge = _driveBadgeOf(state.status);
-    if (badge == null) return null;
     return Padding(
       key: ValueKey('driveBadge-${entry.name}'),
       padding: const EdgeInsetsDirectional.only(end: 4),
@@ -1681,7 +1680,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     );
   }
 
-  static (IconData, Color Function(FahColors))? _driveBadgeOf(
+  static (IconData, Color Function(FahColors)) _driveBadgeOf(
     DriveSyncStatus status,
   ) => switch (status) {
     DriveSyncStatus.synced => (
