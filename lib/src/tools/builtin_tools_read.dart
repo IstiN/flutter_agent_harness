@@ -26,6 +26,9 @@ import 'builtin_tools_read_archive.dart';
 import 'builtin_tools_read_sqlite.dart';
 import 'builtin_tools_truncate.dart';
 import 'builtin_tools_write_edit.dart';
+import 'image_pipeline.dart'
+    show defaultImageMaxBase64Bytes, defaultImageMaxDimension;
+import 'image_pipeline_executor.dart';
 import 'inspect_image.dart';
 import 'misuse_policy.dart';
 import 'read_selector.dart';
@@ -167,6 +170,9 @@ AgentTool readFileTool(
   bool Function()? transcribeAvailable,
 }) {
   final store = snapshots ?? HashlineSnapshotStore();
+  // gh-2645 ask 4: per-session processed-image cache — one tool instance
+  // per agent session, so the cache lives and dies with the session.
+  final imageCache = ProcessedImageCache();
   return AgentTool(
     name: 'read',
     label: 'read',
@@ -235,6 +241,32 @@ AgentTool readFileTool(
       // embedded copy before any filesystem access.
       final embedded = _resolveBuiltinText(path, builtinText);
       if (embedded == null) {
+        // gh-2645 ask 4: a hit on the processed-image cache (path + mtime
+        // + size) serves the cached inline payload without re-reading or
+        // re-decoding the file — the agent's repeated reads of one photo
+        // cost a stat, not a decode.
+        final stat = await env.fileInfo(path);
+        final cached = stat.isOk
+            ? imageCache.get(_imageCacheKey(path, stat.valueOrNull!))
+            : null;
+        if (cached != null) {
+          if (parsed is! ReadSelectorNone) {
+            throw StateError(
+              'Line selectors (:N, :A-B, :raw) apply to text files; '
+              "'$path' is an image.",
+            );
+          }
+          final result = await _imageToolResult(
+            path,
+            cached,
+            model,
+            vision: vision,
+            autoInspect: autoInspect,
+            onImageUsage: onImageUsage,
+            cancelToken: cancelToken,
+          );
+          if (result != null) return withNotice(result, windowNotice);
+        }
         final binaryRead = await env.readBinaryFile(path);
         if (binaryRead.isErr) {
           // gh-1444 AC1: a skill pointer sibling (<path>.pointer) resolves
@@ -277,6 +309,8 @@ AgentTool readFileTool(
             bytes,
             parsed,
             model,
+            imageCache: imageCache,
+            stat: stat.isOk ? stat.valueOrNull : null,
             vision: vision,
             autoInspect: autoInspect,
             onImageUsage: onImageUsage,
@@ -374,6 +408,8 @@ Future<ToolExecutionResult?> _readImageResult(
   Uint8List bytes,
   ReadSelector parsed,
   Model? Function()? model, {
+  ProcessedImageCache? imageCache,
+  FileInfo? stat,
   Future<InspectImageConfig?> Function()? vision,
   bool Function()? autoInspect,
   void Function(Usage usage)? onImageUsage,
@@ -389,7 +425,49 @@ Future<ToolExecutionResult?> _readImageResult(
       "'$path' is an image.",
     );
   }
-  final processed = readProcessImage(bytes, format);
+  final processed = await imagePipelineExecutor.run(
+    ProcessImageJob(
+      bytes: bytes,
+      format: format,
+      maxDimension: defaultImageMaxDimension,
+      maxBase64Bytes: defaultImageMaxBase64Bytes,
+    ),
+  );
+  // gh-2645 ask 4: remember the processed payload under this file's
+  // stat; a later read of the SAME file serves it without re-decoding.
+  if (imageCache != null && stat != null) {
+    imageCache.put(_imageCacheKey(path, stat), processed);
+  }
+  return _imageToolResult(
+    path,
+    processed,
+    model,
+    vision: vision,
+    autoInspect: autoInspect,
+    onImageUsage: onImageUsage,
+    cancelToken: cancelToken,
+  );
+}
+
+/// gh-2645 ask 4: the processed-image cache identity — absolute-ish path
+/// plus the file's stat. Any byte-level change to the file moves mtime or
+/// size and invalidates.
+String _imageCacheKey(String path, FileInfo stat) =>
+    [stat.path, stat.mtimeMs, stat.size].join('|');
+
+/// The model-facing half of [_readImageResult], shared with the
+/// processed-image cache hit path (gh-2645 ask 4): a vision chat model
+/// gets the payload inline; a non-vision model routes through the
+/// auto-route / note helpers.
+Future<ToolExecutionResult?> _imageToolResult(
+  String path,
+  InlineImageResult processed,
+  Model? Function()? model, {
+  Future<InspectImageConfig?> Function()? vision,
+  bool Function()? autoInspect,
+  void Function(Usage usage)? onImageUsage,
+  CancelToken? cancelToken,
+}) async {
   final currentModel = model?.call();
   final chatModelSeesImages =
       currentModel == null || currentModel.input.contains('image');
