@@ -174,7 +174,37 @@ void main() {
         'generate_video',
         'decide',
         'transcribe_audio',
+        // gh-2639 AC1: the outlook family rides the schema wherever the
+        // host wires it (the Outlook add-in host) — capability-conditional,
+        // never deferred to the `others` discovery surface, and absent
+        // (unregistered) wherever the capability is missing.
+        'outlook.read_current_item',
+        'outlook.read_attachment',
+        'outlook.insert_draft_body',
       });
+    });
+
+    test('a wired outlook family stays in the manifest under the default '
+        'partition (gh-2639 AC1)', () {
+      final wired = resolveToolAvailability(
+        capabilities: {'outlook': const ToolCapability.available()},
+        scopes: const [],
+        essentialNames: essentialToolNamesByLoadMode[AgentLoadMode.defaultMode],
+        conditionalNames: conditionalCapabilityToolNames,
+      );
+      expect(wired.byId['outlook']!.enabled, isTrue);
+      expect(
+        wired.discoverableNames,
+        isNot(contains('outlook.read_current_item')),
+      );
+      expect(
+        wired.discoverableNames,
+        isNot(contains('outlook.read_attachment')),
+      );
+      expect(
+        wired.discoverableNames,
+        isNot(contains('outlook.insert_draft_body')),
+      );
     });
   });
 

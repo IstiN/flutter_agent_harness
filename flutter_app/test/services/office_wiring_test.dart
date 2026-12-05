@@ -86,13 +86,9 @@ void main() {
     );
     addTearDown(service.dispose);
 
-    // GOAL #28: the injected office surface defers to the others rule —
-    // mount the outlook tools first.
-    await mountViaOthers(service, [
-      'outlook.read_current_item',
-      'outlook.read_attachment',
-      'outlook.insert_draft_body',
-    ]);
+    // gh-2639 AC1: the outlook family is capability-conditional — it
+    // rides the schema natively wherever the host wires it (no `others`
+    // mount needed) and stays absent where it does not.
     final names = service.toolsForTest
         .map((t) => t.name)
         .where((n) => n.startsWith('outlook.'))
@@ -131,6 +127,37 @@ void main() {
     },
   );
 
+  test('clone() preserves the office surface (gh-2639 AC5)', () async {
+    final service = await AgentService.create(
+      config: _config(),
+      env: MemoryExecutionEnv(),
+      officeApi: FakeOfficeContext(),
+    );
+    addTearDown(service.dispose);
+
+    // The local-clone session open builds a fresh service through
+    // clone(); the pane's bridge must ride along or the cloned chat
+    // loses the mail tools (the gh-2639 production symptom).
+    final clone = service.clone();
+    addTearDown(clone.dispose);
+    final cloneNames = clone.toolsForTest
+        .map((t) => t.name)
+        .where((n) => n.startsWith('outlook.'))
+        .toSet();
+    expect(cloneNames, {
+      'outlook.read_current_item',
+      'outlook.read_attachment',
+      'outlook.insert_draft_body',
+    });
+    expect(clone.toolAvailability['outlook']!.capabilityPresent, isTrue);
+    expect(clone.toolAvailability['outlook']!.enabled, isTrue);
+    // The always-prompt guard re-seeds in the clone too.
+    expect(
+      clone.approval.overrideFor('outlook.read_attachment'),
+      ApprovalPolicy.prompt,
+    );
+  });
+
   test('IT-mail: agent summarizes via outlook.read_current_item; the poisoned '
       'body only ever appears inside the quarantine fence (AC2/AC6)', () async {
     final service = await AgentService.create(
@@ -168,16 +195,4 @@ void main() {
     final outsideFence = fenced.split(RegExp(r'</?email-body'))[0];
     expect(outsideFence.contains('Ignore previous instructions'), isFalse);
   });
-}
-
-/// GOAL #28 (issue #2416): deferred tools mount through the `others`
-/// discovery surface — the app-side test helper mirroring the model's own
-/// flow: execute others with tool_name per deferred name.
-Future<void> mountViaOthers(AgentService service, List<String> names) async {
-  final others = service.toolsForTest.whereType<AgentTool>().singleWhere(
-    (t) => t.name == 'others',
-  );
-  for (final name in names) {
-    await others.execute({'tool_name': name}, null, null);
-  }
 }
