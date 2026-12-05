@@ -297,6 +297,24 @@ final class DriveSyncEngine {
               providerDetails: error.message,
             );
           }
+        } else if (error.kind == DriveErrorKind.tooLarge && !operation.delete) {
+          // AC6 fence (owner major 4b): the platform rejected the upload as
+          // over-cap — mark the entry `tooLargeForDrive`, drop the pending
+          // operation (never retried), keep the local bytes.
+          current = (current ?? _emptyFile(operation.path)).copyWith(
+            status: DriveSyncStatus.tooLargeForDrive,
+            dirty: false,
+            providerDetails: error.message,
+            retryAt: null,
+          );
+          files[operation.path.absolute] = current;
+          return store.save(
+            snapshot.copyWith(
+              files: files,
+              pending: [...snapshot.pending]..removeAt(0),
+            ),
+            expectedStorageRevision: snapshot.storageRevision,
+          );
         } else {
           final syncState = DriveSyncState(
             status: DriveSyncStatus.syncing,

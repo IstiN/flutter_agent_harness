@@ -55,6 +55,36 @@ void main() {
     },
   );
 
+  test('UT-TOOLARGE-1: an upload the platform rejects as over-cap fences the '
+      'entry tooLargeForDrive and never retries (owner major 4b)', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    var ids = 0;
+    final env = MemoryExecutionEnv();
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: store,
+      env: env,
+      operationId: () => 'op-device-a-${++ids}',
+    );
+    await engine.enqueueUpload(scope, identity, path, _bytes('big'));
+
+    remote.forcedError = const DriveProviderException(
+      DriveErrorKind.tooLarge,
+      'file too large for the account cap',
+    );
+    final fenced = await engine.flush(scope, identity);
+    expect(
+      fenced.files[path.absolute]!.status,
+      DriveSyncStatus.tooLargeForDrive,
+    );
+    expect(fenced.files[path.absolute]!.dirty, isFalse);
+    expect(fenced.pending, isEmpty); // the op is dropped — no retry
+    final callsAfterFence = remote.uploadCalls;
+    await engine.flush(scope, identity);
+    expect(remote.uploadCalls, callsAfterFence); // a later flush stays quiet
+  });
+
   test(
     'pull accepts a tombstone for a path never materialized locally',
     () async {

@@ -365,7 +365,7 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
     DriveUnauthenticatedError: DriveErrorKind.providerReauthRequired,
     DriveGraceReadonlyError: DriveErrorKind.featureDenied,
     DriveStaleCursorError: DriveErrorKind.transient,
-    DriveTooLargeError: DriveErrorKind.transient,
+    DriveTooLargeError: DriveErrorKind.tooLarge,
     DriveTransientError: DriveErrorKind.transient,
   };
 
