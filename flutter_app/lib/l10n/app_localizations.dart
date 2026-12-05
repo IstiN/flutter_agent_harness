@@ -6553,6 +6553,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not configurable on this platform — there is no ~/.fah/config.yaml.'**
   String get settingsContextCapWebNote;
+
+  /// No description provided for @driveStatusCloudOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud only'**
+  String get driveStatusCloudOnly;
+
+  /// No description provided for @driveStatusTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Too large for drive'**
+  String get driveStatusTooLarge;
 }
 
 class _AppLocalizationsDelegate
