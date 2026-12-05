@@ -147,6 +147,12 @@ Future<FaProductConfig> loadExternalProductConfig(String path) async {
   if (decoded is! Map<String, Object?>) {
     throw const FormatException('product profile must be a JSON object');
   }
+  // gh-2620 (AC2/I4): every `{"svg": …}` icon on rail app entries and
+  // flutterApps is staged HERE — inline sources re-validate at the 4 KiB
+  // budget, file sources are read and embedded as sanitized inline source.
+  // A malformed icon fails the BUILD with the offending reason; no
+  // unvalidated SVG bytes ever reach product_config.js or the runtime.
+  _stagePanelSvgIcons(decoded, File(file.path).parent.path);
   // gh-258: a DECLARED-but-invalid drive block fails the branded build
   // (and validate-only) BEFORE Flutter runs — a host that declares drive
   // must not ship without it, and the alternative (emit nothing + warning)
@@ -201,6 +207,80 @@ void _validateDriveBlock(Object? node) {
       'product drive.cacheBudgetBytes must be a positive integer '
       '(bytes); omit it for the default',
     );
+  }
+}
+
+/// gh-2620 staging pass: walks `rail` app entries and `flutterApps`,
+/// resolving each `{"svg": …}` icon. Inline data-URI sources validate at
+/// the 4 KiB budget; anything else is a staged file path resolved next to
+/// the profile (escaping paths are rejected) whose source is sanitized at
+/// the 64 KiB / 2 000-node build budget. The entry's icon is REPLACED with
+/// the sanitized inline source, so the emitted profile never carries a
+/// path or unvalidated bytes (I4). Any violation throws [FormatException]
+/// with the offending reason — the build fails before Flutter runs.
+void _stagePanelSvgIcons(Map<String, Object?> profile, String profileDir) {
+  void stageIcon(Map<Object?, Object?> entry, String what) {
+    final icon = entry['icon'];
+    if (icon is! Map) return;
+    final svg = icon['svg'];
+    if (svg is! String) return;
+    final source = svg.trim();
+    if (source.isEmpty) {
+      throw FormatException('product $what svg icon source is empty');
+    }
+    final sanitized = source.startsWith('data:')
+        ? _sanitizeInline(source, what)
+        : _readStagedSvg(source, profileDir, what);
+    entry['icon'] = {'svg': sanitized};
+  }
+
+  final rail = profile['rail'];
+  if (rail is List) {
+    for (final entry in rail) {
+      if (entry is Map && entry['type'] == 'app') {
+        stageIcon(entry, 'rail app "${entry['id']}"');
+      }
+    }
+  }
+  final flutterApps = profile['flutterApps'];
+  if (flutterApps is List) {
+    for (final entry in flutterApps) {
+      if (entry is Map) stageIcon(entry, 'flutterApp "${entry['id']}"');
+    }
+  }
+}
+
+/// Reads a staged svg file next to the profile. Paths must stay INSIDE the
+/// profile directory (no absolute paths, no `..` escapes) and end in
+/// `.svg`; the source re-validates at the build budget (64 KiB / 2 000
+/// nodes / the gh-2620 rejection rules).
+String _sanitizeInline(String source, String what) {
+  try {
+    return FaProductSvgIcon.sanitize(source);
+  } on FaProductSvgIconException catch (error) {
+    throw FormatException('product $what svg icon rejected: ${error.reason}');
+  }
+}
+
+String _readStagedSvg(String path, String profileDir, String what) {
+  if (path.contains('..') || File(path).isAbsolute) {
+    throw FormatException(
+      'product $what svg icon path must stay inside the profile directory: '
+      '$path',
+    );
+  }
+  if (!path.toLowerCase().endsWith('.svg')) {
+    throw FormatException('product $what svg icon path must end in .svg');
+  }
+  final file = File('$profileDir/$path');
+  if (!file.existsSync()) {
+    throw FormatException('product $what svg icon file not found: $path');
+  }
+  final source = file.readAsStringSync();
+  try {
+    return FaProductSvgIcon.sanitize(source, inline: false);
+  } on FaProductSvgIconException catch (error) {
+    throw FormatException('product $what svg icon rejected: ${error.reason}');
   }
 }
 
@@ -646,8 +726,40 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
             'url': entry.url.toString(),
             'icon': entry.icon,
           },
+          // gh-2620: app entries carry their (already staged) icon; the
+          // svg source embedded here is the sanitized one (I4).
+          FaProductRailApp app => {
+            'type': 'app',
+            'id': app.appId,
+            if (app.dock != FaProductPanelDock.auto) 'dock': app.dock.name,
+            if (app.icon case final icon?)
+              'icon': switch (icon) {
+                FaProductMaterialIcon(:final name) => name,
+                FaProductSvgIconRef(:final source) => {'svg': source},
+              },
+          },
         },
     ],
+  // gh-2620: embedded Flutter modules are build-time declarations; the
+  // declared shape rides the runtime profile verbatim. Stock (empty) stays
+  // absent, and `panels` only when the product forces single mode (I2).
+  if (config.flutterApps.isNotEmpty)
+    'flutterApps': [
+      for (final app in config.flutterApps)
+        {
+          'id': app.id,
+          'entry': app.entry,
+          'title': app.title,
+          if (app.icon case final icon?)
+            'icon': switch (icon) {
+              FaProductMaterialIcon(:final name) => name,
+              FaProductSvgIconRef(:final source) => {'svg': source},
+            },
+          'docks': [for (final dock in app.docks) dock.name],
+          if (app.permissions.isNotEmpty) 'permissions': app.permissions,
+        },
+    ],
+  if (config.panelMode == FaProductPanelMode.single) 'panels': 'single',
   if (config.logoClick.kind == FaProductLogoClickKind.none)
     'brand': const {'logoClick': 'none'},
   if (config.logoClick.kind == FaProductLogoClickKind.url)

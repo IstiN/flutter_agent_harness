@@ -84,7 +84,10 @@ void main() {
         final env = MemoryExecutionEnv();
         await _seedDemoApp(env);
         final launched = <String>[];
-        final tool = openAppTool(env, launcher: (app) => launched.add(app.id));
+        final tool = openAppTool(
+          env,
+          launcher: (app, {dock}) => launched.add(app.id),
+        );
 
         final result = await tool.execute({'id': 'demo'}, null, null);
 
@@ -100,7 +103,10 @@ void main() {
       final env = MemoryExecutionEnv();
       await _seedDemoApp(env);
       var launcherCalled = false;
-      final tool = openAppTool(env, launcher: (_) => launcherCalled = true);
+      final tool = openAppTool(
+        env,
+        launcher: (_, {dock}) => launcherCalled = true,
+      );
 
       await expectLater(
         tool.execute({'id': 'nope'}, null, null),
@@ -117,7 +123,7 @@ void main() {
 
     test('empty id fails cleanly', () async {
       final env = MemoryExecutionEnv();
-      final tool = openAppTool(env, launcher: (_) {});
+      final tool = openAppTool(env, launcher: (_, {dock}) {});
       await expectLater(
         tool.execute(const {'id': ' '}, null, null),
         throwsA(isA<StateError>()),
@@ -130,7 +136,10 @@ void main() {
         final env = MemoryExecutionEnv();
         await env.writeFile('apps/broken/manifest.json', '{"id": "broken", ');
         var launcherCalled = false;
-        final tool = openAppTool(env, launcher: (_) => launcherCalled = true);
+        final tool = openAppTool(
+          env,
+          launcher: (_, {dock}) => launcherCalled = true,
+        );
 
         await expectLater(
           tool.execute({'id': 'broken'}, null, null),
@@ -159,7 +168,7 @@ void main() {
         isFalse,
       );
 
-      service.appLauncher = (_) {};
+      service.appLauncher = (_, {dock}) {};
       expect(
         service.toolsForTest.any((t) => t.name == openAppToolName),
         isTrue,
@@ -174,8 +183,8 @@ void main() {
 
     test('setting the launcher twice does not duplicate the tool', () {
       final service = _fakeService(MemoryExecutionEnv());
-      service.appLauncher = (_) {};
-      service.appLauncher = (_) {};
+      service.appLauncher = (_, {dock}) {};
+      service.appLauncher = (_, {dock}) {};
       expect(
         service.toolsForTest.where((t) => t.name == openAppToolName),
         hasLength(1),
@@ -194,7 +203,7 @@ void main() {
           isFalse,
         );
 
-        service.appLauncher = (_) {};
+        service.appLauncher = (_, {dock}) {};
         expect(
           service.toolsForTest.where((t) => t.name == openAppToolName),
           hasLength(1),
@@ -213,7 +222,7 @@ void main() {
       await _seedDemoApp(env);
       final service = _fakeService(env);
       final launched = <String>[];
-      service.appLauncher = (app) => launched.add(app.id);
+      service.appLauncher = (app, {dock}) => launched.add(app.id);
 
       final result = await _openAppToolOf(
         service,

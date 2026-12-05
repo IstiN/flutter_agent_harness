@@ -87,6 +87,16 @@ extension JsAppEngineFaDispatch on JsAppEngine {
   /// same permission-denied error the old chain produced.
   Future<Object?> _faPlatform(String method, Map<String, Object?> args) async {
     final prefix = method.split('.').first;
+    if (prefix == 'panels') {
+      return resolveFaPanelsCall(
+        method,
+        args,
+        panelsHost,
+        permissions.panels,
+        app.name,
+        app.id,
+      );
+    }
     if (!_faPrefixGranted(prefix)) throw StateError(_denied(prefix));
     final handler = platformHandler;
     if (handler == null) {

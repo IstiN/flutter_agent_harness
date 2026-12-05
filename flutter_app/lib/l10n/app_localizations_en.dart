@@ -1,5 +1,6 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3715,6 +3716,18 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsContextCapWebNote =>
       'Not configurable on this platform — there is no ~/.fah/config.yaml.';
+
+  @override
+  String get panelCloseTooltip => 'Close panel';
+
+  @override
+  String get panelCollapseTooltip => 'Collapse panel';
+
+  @override
+  String get panelSwapDockTooltip => 'Move panel to the other side';
+
+  @override
+  String get panelCrashedMessage => 'This panel has crashed';
 
   @override
   String get driveStatusCloudOnly => 'Cloud only';

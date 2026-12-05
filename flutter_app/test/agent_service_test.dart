@@ -2769,7 +2769,10 @@ void main() {
         null,
         SandboxPlatform.desktop,
       );
-      expect(prompt, startsWith('You are AIN Agent, a helpful coding assistant.'));
+      expect(
+        prompt,
+        startsWith('You are AIN Agent, a helpful coding assistant.'),
+      );
       expect(prompt, isNot(contains('You are Fa')));
       expect(prompt, contains('Never call yourself pi, Claude'));
     });
@@ -3227,7 +3230,7 @@ void main() {
         isNot(contains(openAppToolName)),
       );
 
-      final AppLauncher launcherA = (app) {};
+      final AppLauncher launcherA = (app, {dock}) {};
       service.appLauncher = launcherA;
       expect(service.registeredToolNamesForTest, contains(openAppToolName));
       expect(
@@ -3238,7 +3241,7 @@ void main() {
       );
 
       // Replacing the launcher keeps exactly one open_app tool.
-      final AppLauncher launcherB = (app) {};
+      final AppLauncher launcherB = (app, {dock}) {};
       service.appLauncher = launcherB;
       expect(
         service.registeredToolNamesForTest.where(

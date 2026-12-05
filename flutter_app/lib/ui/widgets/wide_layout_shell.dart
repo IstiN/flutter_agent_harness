@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
@@ -13,6 +14,10 @@ import 'package:fa/network/network_mode.dart';
 import 'package:fa/network/network_session_manager.dart';
 import 'package:fa/network/device_connector_service.dart';
 import 'package:fa/network/device_dm_session_host.dart';
+import 'package:fa/panels/panel_app.dart';
+import 'package:fa/panels/panel_messaging.dart';
+import 'package:fa/panels/panel_registry.dart';
+import 'package:fa/panels/panel_store.dart';
 import 'package:fa/sandbox/env_factory.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/drive/drive_panel_controller.dart';
@@ -60,6 +65,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         LocalDriveStore,
         FaProductLogoClickKind,
         FaProductRailBrand,
+        FaProductRailApp,
         FaProductRailLink,
         FaProductRailSessionFilters,
         SessionMetadata,
@@ -68,6 +74,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
 export 'package:fa/ui/widgets/fa_route_header.dart'
     show faAppBar, faIsMacOSDesktop;
 
+import 'wide_layout_shell_app_panels.dart';
 import 'wide_layout_shell_networks.dart';
 import 'wide_layout_shell_panels.dart';
 import 'wide_layout_shell_presentation.dart';
@@ -442,11 +449,107 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (mounted) setState(() {});
   }
 
+  /// gh-2620: panel registry changes rebuild the dock slots.
+  void _onPanelsChanged() {
+    _syncPanelMessageTargets();
+    if (mounted) setState(() {});
+  }
+
+  /// gh-2620: a closed panel's messaging target drops with it — the next
+  /// post to that app resolves typed `target-not-open` (AC10's offline
+  /// state). Runs on every registry change (close, toggle, swap
+  /// displacement, single-mode eviction, the AC9 fence).
+  void _syncPanelMessageTargets() {
+    final openIds = panelRegistry.placements.values
+        .map((placement) => placement.appId)
+        .toSet();
+    for (final id in panelMessages.registeredIds.toList()) {
+      if (!openIds.contains(id)) panelMessages.unregister(id);
+    }
+    for (final id in panelEngines.keys.toList()) {
+      if (!openIds.contains(id)) panelEngines.remove(id);
+    }
+  }
+
+  /// Wires the geometry store once the active service's env exists; also
+  /// re-wires when the active service changes (account switch), loading
+  /// that identity's persisted panel geometry (AC9 namespace fence).
+  Future<void> _wirePanelStore() async {
+    final service = widget.manager.active?.service;
+    if (service == null) return;
+    panelRegistry.attachStore(PanelStore(service.env));
+    await panelRegistry.restore();
+  }
+
+  /// The env-rooted identity the panel caches were built against (null =
+  /// nothing cached yet). Sign-out/account switch changes it — the AC9
+  /// fence then closes every JSR panel and clears the caches, so a
+  /// re-docked app rebuilds against the NEW service (a cached
+  /// [JsrPanelApp] captures the old `AgentService` at construction).
+  String? _panelIdentityKey;
+
+  /// gh-2620 AC9 session fence, run on every active-service change
+  /// (review T2: the old fence ran only on full sign-out, so a DIRECT
+  /// account switch kept the old identity's panel running, and the
+  /// sign-out path left the cached panel apps alive for re-docking).
+  /// Embedded Flutter panels stay — they re-resolve identity from the
+  /// product session.
+  void _fencePanelIdentity() {
+    final service = widget.manager.active?.service;
+    final key = service?.env.cwd;
+    // A non-null equal key is the steady state; a null key (sign-out)
+    // always fences — it must never read as "unchanged" just because no
+    // fence ran before it.
+    if (key != null && key == _panelIdentityKey) return;
+    _panelIdentityKey = key;
+    // The JSR panel ids before the clears — their messaging targets must
+    // drop with the fence (embedded modules keep theirs).
+    final jsrIds = <String>{...panelEngines.keys, ...panelJsrApps.keys};
+    panelRegistry.closeAllJsr();
+    // Dispose the cached JSR apps with the fence (embedded Flutter panels
+    // stay — their instances carry no identity-captured service): unmount
+    // releases what the app owns, and the maps must not resurrect the
+    // old-identity instances on the next dock.
+    for (final app in panelApps.values.whereType<JsrPanelApp>()) {
+      app.unmount();
+    }
+    panelApps.removeWhere((_, app) => app is JsrPanelApp);
+    panelJsrApps.clear();
+    panelEngines.clear();
+    for (final id in jsrIds) {
+      panelMessages.unregister(id);
+    }
+  }
+
   /// Every launched app stays mounted until its explicit Close action.
   /// Minimizing or opening another app only changes the active presentation;
   /// each [MessengerAppPresentation.viewKey] preserves its JS runtime while
   /// the IndexedStack moves between visible and offstage hosts.
   final List<MessengerAppPresentation> runningApps = [];
+
+  /// gh-2620: the panel registry behind the left/right dock slots (rail
+  /// `app` entries, the `jsr.fa.panels` bridge, the `open_app` dock arg).
+  /// Stock shells never open a panel — the slots render nothing.
+  final PanelRegistry panelRegistry = PanelRegistry();
+
+  /// Mounted panel apps per id: rebuilds reuse the same [PanelApp]
+  /// instance so collapse/reveal never remounts the app (AC3).
+  final Map<String, PanelApp> panelApps = {};
+
+  /// Resolved JSR app infos per rail-app id (cached for the slot build).
+  final Map<String, JsAppInfo> panelJsrApps = {};
+
+  /// gh-2620 inter-panel messaging: the host-side router between open
+  /// panel apps (`jsr.fa.panels.post/onMessage` + the embedded
+  /// [PanelMessaging] twin).
+  final PanelMessageHub panelMessages = PanelMessageHub();
+
+  /// Live engines of open JSR panel apps (the `panels.message` delivery
+  /// handle — re-armed on every engine reload via [JsAppView.onEngine]).
+  final Map<String, JsAppEngine> panelEngines = {};
+
+  /// The permissions store behind docked JSR apps (loaded lazily).
+  AppPermissionsStore? panelPermissionsStore;
 
   /// The native Files presentation — a parallel of [appPresentation]:
   /// the same right-pane surface flow, real (non-JS) content. Exactly one
@@ -651,6 +754,14 @@ class WideLayoutShellState extends State<WideLayoutShell>
       );
     }
     unawaited(_ensureChatStores());
+    // gh-2620 AC9: the session fence — sign-out/account switch closes
+    // every JSR panel (embedded flutter panels stay; they re-resolve
+    // identity from the product session), clears the cached panel apps
+    // (a cached JsrPanelApp captures the old AgentService) and re-wires
+    // the geometry store to the new identity's namespace (a sign-out
+    // no-ops).
+    _fencePanelIdentity();
+    unawaited(_wirePanelStore());
     if (mounted) setState(() {});
   }
 
@@ -684,6 +795,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     unawaited(_ensureNamesStore());
     unawaited(_ensureChatStores());
     unawaited(_ensureUiPrefs());
+    // gh-2620 AC9 (review T2): the fence rides EVERY active-service
+    // change, not only the full sign-out — a direct account switch must
+    // not keep the old identity's panel apps cached or running.
+    _fencePanelIdentity();
+    unawaited(_wirePanelStore());
     if (pendingOpenId != null &&
         widget.manager.hostedLiveId.value == pendingOpenId) {
       pendingOpenId = null; // the broadcast landed — the live id took over
@@ -851,6 +967,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     super.initState();
     widget.manager.addListener(_onManagerChanged);
     widget.networkSessions?.addListener(_onNetworkSessionsChanged);
+    panelRegistry.addListener(_onPanelsChanged);
+    unawaited(_wirePanelStore());
     // gh-2608 E3: the drive slot re-resolves when the boot extension load
     // lands — see _onProductExtensionsLoaded.
     kProductExtensions.addListener(_onProductExtensionsLoaded);
@@ -900,6 +1018,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
       onOpen: (metadata) => openPersistedSession(metadata),
     );
     jsAppPanelPresenter = _presentJsApp;
+    jsAppDockPresenter = presentDockedJsApp;
     FaChatHost.jsAppNavigatorKey = appsNavigatorKey;
     FaChatHost.revealJsApps = _revealApps;
     FaChatHost.revealActiveChat = revealActiveChat;
@@ -909,6 +1028,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // The profile's `panels: "single"` pins the registry to one dock on
+    // any viewport (gh-2620 AC5 config path — I3 in the first review).
+    final mode = ProductConfigScope.of(context).panelMode;
+    if (panelRegistry.mode != mode) panelRegistry.mode = mode;
     final narrow = isNarrow;
     final wasNarrow = _wasNarrow;
     _wasNarrow = narrow;
@@ -949,7 +1072,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
     appLauncherController.dispose();
     activitySearchController.dispose();
     presentationReveal.dispose();
+    panelRegistry.removeListener(_onPanelsChanged);
+    panelRegistry.dispose();
     if (jsAppPanelPresenter == _presentJsApp) jsAppPanelPresenter = null;
+    if (jsAppDockPresenter == presentDockedJsApp) jsAppDockPresenter = null;
     if (FaChatHost.jsAppNavigatorKey == appsNavigatorKey) {
       FaChatHost.jsAppNavigatorKey = null;
     }
@@ -1121,6 +1247,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (isNarrow && Navigator.of(context, rootNavigator: true).canPop()) {
       return false;
     }
+    // gh-2620 OQ-1: the right dock is single-tenant — a presented app
+    // displaces its gh-2620 panel (and any panel for the SAME app anywhere).
+    panelRegistry.closeDock(PanelDock.right);
+    final sameAppPanel = panelRegistry.placementFor(app.id);
+    if (sameAppPanel != null) panelRegistry.close(app.id);
     setState(() {
       // On Duo the running app owns the right surface. Do not leave the
       // cramped Apps directory in the center after launching from it; the
@@ -1543,6 +1674,22 @@ class WideLayoutShellState extends State<WideLayoutShell>
             for (final destination in stock)
               MessengerNavRailItem(destination: destination),
           ]);
+        // gh-2620: a product `app` entry toggles the app's dock panel.
+        case FaProductRailApp appEntry:
+          rows.add(
+            MessengerNavRailItem(
+              destination: MessengerRailDestination(
+                rowKey: ValueKey('productRailApp-${appEntry.appId}'),
+                icon: Icons.extension_outlined,
+                iconWidget: productRailIconWidget(appEntry.icon),
+                label: panelRailLabel(appEntry),
+                // gh-2620 review T8: the row reflects the open panel —
+                // the tap toggles, the highlight makes that discoverable.
+                selected: panelRegistry.isOpen(appEntry.appId),
+                onTap: (_) => unawaited(togglePanelApp(appEntry)),
+              ),
+            ),
+          );
       }
     }
     return rows;

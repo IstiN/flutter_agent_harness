@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -6553,6 +6550,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not configurable on this platform — there is no ~/.fah/config.yaml.'**
   String get settingsContextCapWebNote;
+
+  /// No description provided for @panelCloseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Close panel'**
+  String get panelCloseTooltip;
+
+  /// No description provided for @panelCollapseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse panel'**
+  String get panelCollapseTooltip;
+
+  /// No description provided for @panelSwapDockTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Move panel to the other side'**
+  String get panelSwapDockTooltip;
+
+  /// No description provided for @panelCrashedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This panel has crashed'**
+  String get panelCrashedMessage;
 
   /// No description provided for @driveStatusCloudOnly.
   ///

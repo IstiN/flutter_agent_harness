@@ -191,6 +191,9 @@ void main() {
       'theme.list', 'theme.current', 'theme.apply',
       // back navigation + the widget->host emit channel.
       'back.handler', 'back.close', 'emit',
+      // gh-2620 dock panels: the dock seam + inter-panel messaging.
+      'panels.open', 'panels.close', 'panels.dock', 'panels.isOpen',
+      'panels.post', 'panels.onMessage',
     };
     expect(methods, expected);
 

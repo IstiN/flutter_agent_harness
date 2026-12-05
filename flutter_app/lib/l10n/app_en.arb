@@ -2593,6 +2593,10 @@
   "@settingsContextCapWebNote": {
     "description": "Web-unsupported note (gh-2479)"
   },
+  "panelCloseTooltip": "Close panel",
+  "panelCollapseTooltip": "Collapse panel",
+  "panelSwapDockTooltip": "Move panel to the other side",
+  "panelCrashedMessage": "This panel has crashed",
   "driveStatusCloudOnly": "Cloud only",
   "driveStatusTooLarge": "Too large for drive"
 }
