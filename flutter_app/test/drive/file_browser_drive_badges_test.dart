@@ -31,9 +31,7 @@ void main() {
           drivePath.absolute: DriveFileState(
             collisionKey: drivePath.collisionKey,
             localRevision: 1,
-            remoteRevision: status == DriveSyncStatus.cloudOnly
-                ? 'r1'
-                : null,
+            remoteRevision: status == DriveSyncStatus.cloudOnly ? 'r1' : null,
             status: status,
             dirty: dirty,
             contentLocal:
@@ -94,8 +92,9 @@ void main() {
     expect(find.byKey(const ValueKey('driveBadge-plain.md')), findsNothing);
   });
 
-  testWidgets('a cloud-only row shows the cloud-only badge with tooltip',
-      (tester) async {
+  testWidgets('a cloud-only row shows the cloud-only badge with tooltip', (
+    tester,
+  ) async {
     final env = MemoryExecutionEnv();
     await env.writeFile('/memory/remote.md', 'abc');
     final controller = await seedController(
@@ -106,11 +105,14 @@ void main() {
     await pumpBrowser(tester, env: env, controller: controller);
     final badge = find.byKey(const ValueKey('driveBadge-remote.md'));
     expect(badge, findsOneWidget);
-    expect(find.descendant(of: badge, matching: find.byType(Tooltip)), findsOneWidget);
+    expect(
+      find.descendant(of: badge, matching: find.byType(Tooltip)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a synced row shows the synced badge and a local-only row '
-      'shows none', (tester) async {
+      'shows the explicit cloud_off badge (PRRT_…D29J)', (tester) async {
     final env = MemoryExecutionEnv();
     await env.writeFile('/memory/local.md', 'abc');
     await env.writeFile('/memory/synced.md', 'abc');
@@ -119,8 +121,9 @@ void main() {
       DriveWorkspaceSnapshot.empty(testDriveScope.mountKey).copyWith(
         files: {
           '/drive/memory/synced.md': DriveFileState(
-            collisionKey:
-                DrivePath.parse('/drive/memory/synced.md').collisionKey,
+            collisionKey: DrivePath.parse(
+              '/drive/memory/synced.md',
+            ).collisionKey,
             localRevision: 1,
             remoteRevision: 'r1',
             status: DriveSyncStatus.synced,
@@ -142,15 +145,20 @@ void main() {
     );
     await controller.refresh();
     await pumpBrowser(tester, env: env, controller: controller);
+    expect(find.byKey(const ValueKey('driveBadge-synced.md')), findsOneWidget);
+    // AC4/R3: local-only is VISIBLE (cloud_off + tooltip) — badge absence
+    // would leave "never synced" indistinguishable from "synced".
+    final localBadge = find.byKey(const ValueKey('driveBadge-local.md'));
+    expect(localBadge, findsOneWidget);
     expect(
-      find.byKey(const ValueKey('driveBadge-synced.md')),
+      find.descendant(of: localBadge, matching: find.byType(Tooltip)),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('driveBadge-local.md')), findsNothing);
   });
 
-  testWidgets('a quotaExceeded overall state names the limit in the band',
-      (tester) async {
+  testWidgets('a quotaExceeded overall state names the limit in the band', (
+    tester,
+  ) async {
     final env = MemoryExecutionEnv();
     await env.writeFile('/memory/big.md', 'abc');
     final controller = await seedController(

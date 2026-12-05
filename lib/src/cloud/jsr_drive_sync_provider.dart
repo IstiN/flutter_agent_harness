@@ -25,8 +25,9 @@ import 'drive_contract.dart';
 final class JsrDriveSyncProvider implements DriveSyncProvider {
   JsrDriveSyncProvider({
     required JsrDriveProviderRegistration registration,
-    this._maxFileBytes = defaultMaxFileBytes,
-  }) : _bridge = JsrBridgeRemoteDriveProvider(registration: registration),
+    int? maxFileBytes,
+  }) : _maxFileBytes = maxFileBytes ?? defaultMaxFileBytes,
+       _bridge = JsrBridgeRemoteDriveProvider(registration: registration),
        _supportsChanges =
            registration.capabilities.supportsChanges &&
            registration.methods.contains('changes'),
@@ -48,7 +49,20 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
   final JsrBridgeRemoteDriveProvider _bridge;
   final bool _supportsChanges;
   final bool _supportsVersions;
-  final int _maxFileBytes;
+  int _maxFileBytes;
+
+  /// R4 (gh-2631 review PRRT_…D26Y): the wire-time extension quota seeds
+  /// the REAL upload ceiling (`GET /drive/quota` → `max_file_bytes`).
+  /// Until the call lands, the capabilities carry the substrate default.
+  set maxFileBytes(int bytes) {
+    if (bytes <= 0) return;
+    _maxFileBytes = bytes;
+  }
+
+  /// The extension's storage quota (`used`/`limit` ints) — the wiring
+  /// calls it once at wire time to seed [maxFileBytes] and the binding
+  /// readiness; typed DriveProviderErrors surface as-is (offline, 402).
+  Future<DriveQuota> quota() => _bridge.quota();
 
   /// Drive-relative path → extension id (the extension seam is id-based;
   /// the sync seam is path-based — this resolution is generic plumbing,

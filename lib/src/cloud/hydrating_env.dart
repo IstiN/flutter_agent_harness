@@ -71,6 +71,18 @@ final class HydratingEnv extends ForwardingFs
     this.identity = identity;
   }
 
+  /// Invoked after every successful capture (an upload or delete enqueued
+  /// into the engine queue). The product wiring forwards this to
+  /// `DriveSyncController.scheduleFlush` so a captured write reaches the
+  /// provider through the flush debounce — without the bridge, only the
+  /// pull triggers exist and captured writes sit pending forever
+  /// (gh-2631 review PRRT_…D21P: the core cycle never closes).
+  void Function()? onCaptured;
+
+  void _notifyCaptured() {
+    onCaptured?.call();
+  }
+
   /// Detaches the account fence (sign-out): captures/hydrations stop, the
   /// decorator degrades to a pure passthrough until the next [wire].
   void unwireIdentity() {
@@ -373,6 +385,7 @@ final class HydratingEnv extends ForwardingFs
       return null;
     }
     await eng.enqueueUpload(sc, identity!, drivePath, bytes);
+    _notifyCaptured();
     return null;
   }
 
@@ -407,6 +420,7 @@ final class HydratingEnv extends ForwardingFs
     }
     try {
       await eng.enqueueDelete(sc, identity!, drivePath);
+      _notifyCaptured();
     } on DriveProviderException catch (error) {
       return Err(
         FileError(
@@ -489,6 +503,7 @@ final class HydratingEnv extends ForwardingFs
     if (fromPath != null) {
       await eng.enqueueDelete(sc, identity!, fromPath);
     }
+    _notifyCaptured();
     return null;
   }
 

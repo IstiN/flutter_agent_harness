@@ -291,6 +291,27 @@ void main() {
     },
   );
 
+  test('IT-DEV-8: write→delete→re-create replays in order (no tombstone '
+      'of the re-created file)', () async {
+    final provider = LazyFakeProvider();
+    final (engineA, _, _, envA) = await device(
+      provider: provider,
+      identity: tenant,
+    );
+    final scope = scopeFor(tenant);
+
+    provider.seed(DrivePath.parse('/drive/memory/churn.md'), bytesOf('v0'));
+    await engineA.pull(scope, tenant);
+    await envA.writeFile('/memory/churn.md', 'v1');
+    await engineA.flush(scope, tenant);
+    await envA.remove('/memory/churn.md');
+    await envA.writeFile('/memory/churn.md', 'v2');
+    await engineA.flush(scope, tenant);
+    // The re-created file must land on the drive — not a tombstone.
+    expect(textAt(provider, '/drive/memory/churn.md'), 'v2');
+    expect(provider.records['/drive/memory/churn.md']!.item.deleted, isFalse);
+  });
+
   test('IT-DEV-7: the identity fence blocks stale-generation flushes and '
       'refencePending releases them (AC4)', () async {
     final provider = LazyFakeProvider();

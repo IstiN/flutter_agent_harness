@@ -1659,7 +1659,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   /// gh-2631 R3: the per-file sync badge — trailing 16pt glyph keyed off
   /// `controller.stateFor(path)`; cloud-only / synced / pending n /
   /// conflict / local-only / too-large / offline map to icon + tooltip.
-  /// Null (stock, unmapped path, local-only) renders nothing.
+  /// Null (stock, unmapped path) renders nothing.
   Widget? _driveBadge(FahColors colors, FileInfo entry) {
     final controller = widget.driveSyncController;
     final mapper = widget.drivePathMapper;
@@ -1697,9 +1697,14 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
       Icons.warning_amber_rounded,
       (colors) => colors.indigo,
     ),
-    // Dirty-but-syncing reads as a pending upload; local-only clean rows
-    // (never synced) stay badge-free — badge absence IS the local marker.
-    DriveSyncStatus.localOnly => null,
+    // Dirty-but-syncing reads as a pending upload; local-only rows
+    // (signed out / never synced) get an explicit cloud_off badge — a
+    // MISSING badge would leave "never synced" indistinguishable from
+    // "synced" (gh-2631 review PRRT_…D29J; AC4: badges local-only).
+    DriveSyncStatus.localOnly => (
+      Icons.cloud_off_outlined,
+      (colors) => colors.dim,
+    ),
     DriveSyncStatus.tooLargeForDrive => (
       Icons.warning_amber_rounded,
       (colors) => colors.dim,

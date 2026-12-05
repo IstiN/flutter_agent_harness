@@ -79,10 +79,25 @@ final class DriveSyncEngine {
     // same-path uploads deeper in the queue and pending deletes are
     // untouched (a delete must replay before the re-created upload).
     final pending = [...snapshot.pending];
-    final coalesceAt = pending.lastIndexWhere(
+    // gh-2631 review (PRRT_…DtS2): coalescing must never cross a pending
+    // delete — replacing an upload that sits BEFORE a same-path delete
+    // would move the new upload ahead of it and the replay would
+    // tombstone the re-created file. Search only the segment after the
+    // last same-path pending delete; an upload before that delete stays
+    // untouched and the new upload is appended (replay order intact).
+    final lastDelete = pending.lastIndexWhere(
       (candidate) =>
-          !candidate.delete && candidate.path.absolute == path.absolute,
+          candidate.delete && candidate.path.absolute == path.absolute,
     );
+    final searchFrom = lastDelete + 1;
+    var coalesceAt = -1;
+    for (var i = pending.length - 1; i >= searchFrom; i--) {
+      final candidate = pending[i];
+      if (!candidate.delete && candidate.path.absolute == path.absolute) {
+        coalesceAt = i;
+        break;
+      }
+    }
     final operation = _newOperation(
       scope: scope,
       path: path,

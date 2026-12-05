@@ -41,12 +41,14 @@ import 'drive_sync_store_factory.dart' show defaultDriveSyncStore;
 /// pre-drive top-level sandbox entries into the mounted namespace before the
 /// first capture runs.
 ///
-/// Platform scope: THIS leg wires the web sandbox (IndexedDB store, virtual
-/// `/` namespace, chrome E2E per the ticket test plan). Desktop/mobile
-/// containers are real host-path trees — wiring them needs a
-/// container-relative drive mapping and is a documented follow-up
-/// (outputs/concerns.md); on those platforms the wiring stays unwired and
-/// logs, the app env is never wrapped.
+/// Platform scope: THIS leg wires the web sandbox (IndexedDB store,
+/// virtual `/` namespace, chrome E2E per the ticket test plan).
+/// Desktop/mobile containers are real host-path trees — wiring them
+/// needs a container-relative drive mapping (the engine contract's
+/// `/drive/…` namespace re-rooted under the app container directory,
+/// with the CLI-shared sessions root and the `/project` mount excluded),
+/// which is a tracked follow-up. On those platforms the wiring stays
+/// unwired and logs, the app env is never wrapped.
 /// Where the sync identity comes from and what its fences key on.
 /// Production: the signed-in ai-native account ([NetworkSessionManager]).
 /// Tests: a fixed value.
@@ -111,6 +113,7 @@ final class DriveSyncWiring extends ChangeNotifier
     DriveSyncStoreFactory? storeFactory,
     this.registrationPoll = const Duration(milliseconds: 500),
     this.registrationTimeout = const Duration(seconds: 90),
+    this.flushDebounce = const Duration(seconds: 2),
     @visibleForTesting this._identityResolver,
     @visibleForTesting this._deviceId,
   }) : _driveBridge = driveBridge ?? appDriveBridge,
@@ -130,6 +133,20 @@ final class DriveSyncWiring extends ChangeNotifier
   final String? _deviceId;
   final Duration registrationPoll;
   final Duration registrationTimeout;
+
+  /// The flush debounce handed to the built controller. Tests shorten it
+  /// to pump the capture→flush bridge without real time.
+  final Duration flushDebounce;
+
+  /// The resolved platform readiness (R4): the wire-time extension quota
+  /// seeds it with real values; null before the stack exists.
+  CloudProviderReadiness? get readiness => _readiness;
+  CloudProviderReadiness? _readiness;
+
+  /// The in-flight wire attempt — every trigger (start, extension
+  /// notification, session listener) shares ONE attempt so the polling
+  /// window cannot build N stacks (gh-2631 review PRRT_…D22n).
+  Future<void>? _wireAttempt;
 
   static bool _defaultPlatformGate() => kIsWeb;
 
@@ -159,10 +176,6 @@ final class DriveSyncWiring extends ChangeNotifier
   /// landed (Files surfaces render no sync UI then).
   @override
   DriveSyncController? get controller => _controller;
-
-  /// The wrapped env — what boot handed out instead of the raw platform
-  /// env. Unwired (stock / not signed in / not ready) it is a pure
-  /// passthrough.
 
   /// Whether the boot env must be wrapped at all: the feature is on AND
   /// this build's sandbox is drive-wirable. Boot calls this BEFORE the
@@ -203,7 +216,9 @@ final class DriveSyncWiring extends ChangeNotifier
 
   void _onExtensionsChanged() {
     if (_controller != null || _disposed) return;
-    unawaited(_attemptWire());
+    // Guarded arm (gh-2631 review PRRT_…D231): the attempt awaits network
+    // and the store open — one throw must never escape into the zone.
+    unawaited(_attemptWire().catchError((Object error) {}));
   }
 
   void _onSessionsChanged() {
@@ -232,6 +247,18 @@ final class DriveSyncWiring extends ChangeNotifier
         return;
       }
       if (current == null) {
+        // PRRT_…D24y: sign-out leaves the decorator ARMED under the last
+        // fence, so a same-account sign-in reuses the live stack (the
+        // signed-out queue lives in ITS store) instead of building a
+        // fresh one — rebuilding would orphan the queued writes.
+        final armed = syncEnv.identity;
+        if (armed != null &&
+            _controller != null &&
+            armed.tenantId == identity.tenantId &&
+            armed.subject == identity.subject) {
+          _signBackIn(identity);
+          return;
+        }
         await _attemptWire();
         return;
       }
@@ -248,8 +275,31 @@ final class DriveSyncWiring extends ChangeNotifier
     }
   }
 
+  /// Single-flight wire attempt (gh-2631 review PRRT_…D22n): start, the
+  /// extension listener and the session listener share ONE in-flight
+  /// future, so the concurrent triggers racing inside the registration
+  /// poll build exactly one stack. Errors are swallowed-and-logged
+  /// (PRRT_…D231) — the arm sites fire-and-forget.
+  Future<void> _attemptWire() {
+    if (_disposed) return Future<void>.value();
+    final inFlight = _wireAttempt;
+    if (inFlight != null) return inFlight;
+    final attempt = _attemptWireBody().whenComplete(() => _wireAttempt = null);
+    _wireAttempt = attempt;
+    return attempt;
+  }
+
   /// Builds the stack when both the registration and an identity exist.
-  Future<void> _attemptWire() async {
+  Future<void> _attemptWireBody() async {
+    try {
+      await _attemptWireInner();
+    } on Object catch (error) {
+      if (_disposed) return;
+      _log('wire attempt failed: $error', level: 900);
+    }
+  }
+
+  Future<void> _attemptWireInner() async {
     if (_disposed) return;
     final identity = _identity ?? await _resolveIdentity();
     if (_disposed) return;
@@ -291,6 +341,23 @@ final class DriveSyncWiring extends ChangeNotifier
   ) async {
     final syncConfig = productConfig.driveSyncConfig!;
     final provider = JsrDriveSyncProvider(registration: registration);
+    // R4 (gh-2631 review PRRT_…D26Y): the extension quota seeds the REAL
+    // upload ceiling and the binding readiness. Best-effort: a quota-less
+    // or offline extension keeps the substrate default and the provider's
+    // typed upload errors remain the authority.
+    var usedBytes = 0;
+    var quotaBytes = -1;
+    try {
+      final quota = await provider.quota();
+      provider.maxFileBytes = quota.limit;
+      usedBytes = quota.used;
+      quotaBytes = quota.limit;
+    } on Object catch (error) {
+      _log(
+        'drive quota unavailable ($error) — substrate default kept',
+        level: 900,
+      );
+    }
     final engine = DriveSyncEngine(
       provider: provider,
       store: _storeFactory(),
@@ -308,8 +375,21 @@ final class DriveSyncWiring extends ChangeNotifier
       engine: engine,
       scope: _scopeFor(identity),
       initialIdentity: identity,
+      flushDebounce: flushDebounce,
     );
+    // 22n: a rebuilt stack disposes the previous controller first — a
+    // leaked ChangeNotifier would keep its flush/pull timers alive.
+    final previous = _controller;
+    if (previous != null) previous.dispose();
     _controller = controller;
+    // 21P: the capture→flush bridge — a captured write schedules the
+    // debounced flush (scheduleFlush no-ops while signed out).
+    syncEnv.onCaptured = controller.scheduleFlush;
+    _readiness = _readinessOf(
+      provider,
+      usedBytes: usedBytes,
+      quotaBytes: quotaBytes,
+    );
     notifyListeners();
     if (!_migrated) {
       _migrated = true;
@@ -322,7 +402,7 @@ final class DriveSyncWiring extends ChangeNotifier
     unawaited(_flushQueued(controller));
     _log(
       'Files = Drive wired (mode: ${syncConfig.mode.name}, '
-      'readiness: ${_readinessOf(provider).level.name})',
+      'readiness: ${_readiness?.level.name})',
     );
   }
 
@@ -339,14 +419,36 @@ final class DriveSyncWiring extends ChangeNotifier
     }
   }
 
-  /// Sign-out (AC4): zero network from now on, badges localOnly, the env
-  /// decorator stops capturing into a fence nobody can flush.
+  /// Sign-out (AC4): the controller pauses ALL network (badges localOnly,
+  /// flush/pull no-op) while the decorator stays wired under the LAST
+  /// fence — writes made while signed out are captured into the queue
+  /// locally (zero network) and flush after sign-in. Unwiring the
+  /// decorator here would make it a passthrough and signed-out writes
+  /// would never sync (gh-2631 review PRRT_…D24y).
   void _signOut() {
     _controller?.signOut();
-    syncEnv.unwireIdentity();
     _identity = null;
     _identityJwt = null;
-    _log('drive sync signed out — queued writes stay local');
+    _log('drive sync signed out — capture stays armed, network paused');
+  }
+
+  /// Sign back in on the SAME account (the decorator stayed armed under
+  /// the last fence — PRRT_…D24y): reuse the live stack, advance the
+  /// fence, and let the controller's signIn re-fence + flush the
+  /// signed-out queue (its signIn runs refencePending + flush).
+  void _signBackIn(CloudIdentity identity) {
+    _identity = identity;
+    _identityJwt = _lastResolvedJwt;
+    syncEnv.wire(
+      engine: _engine!,
+      scope: _scopeFor(identity),
+      identity: identity,
+    );
+    _controller!.signIn(identity);
+    _log(
+      'drive sync signed back in — queue re-fenced under '
+      'auth generation ${identity.authGeneration}',
+    );
   }
 
   /// Same account re-authenticated: advance the fence, re-fence the queue,
@@ -393,17 +495,23 @@ final class DriveSyncWiring extends ChangeNotifier
       networkSessions?.wallet.identityPub ??
       'fa-device-${productConfig.productId}';
 
-  CloudProviderReadiness _readinessOf(JsrDriveSyncProvider provider) {
+  CloudProviderReadiness _readinessOf(
+    JsrDriveSyncProvider provider, {
+    required int usedBytes,
+    required int quotaBytes,
+  }) {
     final capabilities = provider.capabilities;
     return CloudProviderReadiness(
       capabilities: capabilities,
       // The AIN platform plan state rides the extension contract (ain #217);
       // until it ships, the plan is assumed active for signed-in users and
-      // the provider's typed errors remain the authority.
+      // the provider's typed errors remain the authority. used/quota bytes
+      // are the wire-time extension quota (PRRT_…D26Y) — real values when
+      // the extension answers, the substrate defaults otherwise.
       planEnabled: true,
       featureAllowed: true,
-      usedBytes: 0,
-      quotaBytes: -1,
+      usedBytes: usedBytes,
+      quotaBytes: quotaBytes,
     );
   }
 

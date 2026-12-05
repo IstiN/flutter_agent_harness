@@ -385,6 +385,35 @@ void main() {
     expect(remote.itemAt(scope, path).deleted, isFalse);
   });
 
+  test('UT-COALESCE-4: an upload before a pending delete is never '
+      'coalesced across the delete (upload→delete→upload)', () async {
+    final remote = FakeRemoteDriveProvider();
+    remote.seed(scope, path, _bytes('base'));
+    final store = MemoryDriveSyncStore();
+    final engine = _engine(remote, store, 'udr');
+    await engine.pull(scope, identity);
+    // The reported sequence: write v1, delete, re-create v2. Coalescing
+    // v2 into v1 (which sits BEFORE the delete) would reorder the queue
+    // to [upload(v2), delete] and the flush would tombstone the remote
+    // record while the local copy looks fine — the file silently
+    // vanishes from every other device.
+    await engine.enqueueUpload(scope, identity, path, _bytes('v1'));
+    await engine.enqueueDelete(scope, identity, path);
+    await engine.enqueueUpload(scope, identity, path, _bytes('v2'));
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(3));
+    expect(utf8.decode(snapshot.pending[0].bytes), 'v1');
+    expect(snapshot.pending[1].delete, isTrue);
+    expect(utf8.decode(snapshot.pending[2].bytes), 'v2');
+
+    final synced = await engine.flush(scope, identity);
+    expect(synced.pending, isEmpty);
+    // Replay order preserved: the re-created upload lands AFTER the
+    // delete, so the drive record is v2 — never a tombstone.
+    expect(remote.textAt(scope, path), 'v2');
+    expect(remote.itemAt(scope, path).deleted, isFalse);
+  });
+
   test('delete is conditional and produces a remote tombstone', () async {
     final remote = FakeRemoteDriveProvider();
     remote.seed(scope, path, _bytes('base'));
