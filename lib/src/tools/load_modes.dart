@@ -141,6 +141,14 @@ const conditionalCapabilityToolNames = <String>{
   'generate_video',
   'decide',
   'transcribe_audio',
+
+  /// The outlook family (gh-2639 AC1): wherever the host wires the Office
+  /// bridge (the Outlook add-in host), the three mail tools ride the
+  /// manifest — capability-conditional, never deferred to `others`.
+  /// Hosts without the capability keep them unregistered (AC4).
+  'outlook.read_current_item',
+  'outlook.read_attachment',
+  'outlook.insert_draft_body',
 };
 
 /// Resolves the load mode for this boot: flag > env > config (issue #680
