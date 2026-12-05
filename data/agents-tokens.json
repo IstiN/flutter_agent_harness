@@ -1,17 +1,4 @@
 {
-  "pr-2361": [
-    {
-      "leg": "review",
-      "at": "2026-11-21T10:14:38Z",
-      "prompt": 53199,
-      "completion": 6050,
-      "total": 59249,
-      "cacheRead": 753408,
-      "requests": 20,
-      "source": "reported",
-      "model": "kimi-for-coding"
-    }
-  ],
   "pr-2365": [
     {
       "leg": "review",
@@ -5944,6 +5931,17 @@
       "cacheRead": 5183680,
       "requests": 43,
       "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-05T10:25:31Z",
+      "prompt": 712129,
+      "completion": 36528,
+      "total": 748657,
+      "cacheRead": 9956160,
+      "requests": 102,
+      "source": "",
       "model": "glm-5.3-flash"
     }
   ]
