@@ -54,7 +54,7 @@ lib/ui/screens/tools_availability_section.dart 1
 lib/ui/widgets/apps_panel.dart 9
 lib/ui/widgets/code_viewer.dart 1
 lib/ui/widgets/drive_panel.dart 18
-lib/ui/widgets/file_browser.dart 20
+lib/ui/widgets/file_browser.dart 30
 lib/ui/widgets/file_preview.dart 4
 lib/ui/widgets/folder_avatar.dart 2
 lib/ui/widgets/github_account_section.dart 3
