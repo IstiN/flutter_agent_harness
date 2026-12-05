@@ -16,7 +16,7 @@ import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa_ui/fa_ui.dart'
     show FaChatHost, FaWindowClass, faWindowClassForWidth;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show FileErrorCode;
+    show FaProductPanelDock, FileErrorCode;
 
 typedef AgentServiceAppBindingResolutionPair = (
   AgentService?,
@@ -40,6 +40,19 @@ typedef JsAppPanelPresenter =
     });
 
 JsAppPanelPresenter? jsAppPanelPresenter;
+
+/// gh-2620: the wide shell's dock seam behind the `open_app` `dock`
+/// argument — the shell installs it while a panel-capable wide layout is
+/// mounted; null (or a false return, e.g. a shell without free docks on a
+/// too-narrow window) falls back to the classic center push.
+typedef JsAppDockPresenter =
+    Future<bool> Function({
+      required BuildContext context,
+      required JsAppInfo app,
+      required FaProductPanelDock dock,
+    });
+
+JsAppDockPresenter? jsAppDockPresenter;
 
 /// Resolves the session bound to [appId] (`apps/<id>/session.json`),
 /// switching [manager] to it. Returns null when no (valid) binding exists —

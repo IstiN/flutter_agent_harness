@@ -16,11 +16,16 @@ class MessengerRailDestination {
     required this.onTap,
     this.badge,
     this.badgeMuted = false,
+    this.iconWidget,
   });
 
   /// Stable row identity (tests + menu anchoring).
   final Key rowKey;
   final IconData icon;
+
+  /// Overrides [icon] when set (gh-2620: product SVG rail icons render
+  /// their own artwork; the tint pipeline below only applies to [icon]).
+  final Widget? iconWidget;
 
   /// The single-line label centered below the pictogram.
   final String label;
@@ -178,11 +183,12 @@ class MessengerNavRailItem extends StatelessWidget {
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    Icon(
-                      destination.icon,
-                      size: MessengerNavRail.iconSize,
-                      color: color,
-                    ),
+                    destination.iconWidget ??
+                        Icon(
+                          destination.icon,
+                          size: MessengerNavRail.iconSize,
+                          color: color,
+                        ),
                     if (destination.badge case final count? when count > 0)
                       Positioned(
                         top: -3,

@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import '../drive/drive_config.dart';
 import '../model_roles/media_model_slots.dart' show mediaModelSlotIds;
 import '../model_roles/roles_config.dart' show modelRoleIds;
+import 'fa_product_svg_icon.dart';
 
 /// One validated, build-time action rendered after the product brand.
 final class FaProductHeaderLink {
@@ -113,6 +114,110 @@ final class FaProductRailSessionFilters extends FaProductRailEntry {
   const FaProductRailSessionFilters();
 }
 
+/// Which dock a rail `app` entry targets (gh-2620). `auto` lets the shell
+/// pick (left on wide windows); `single` panel mode collapses both docks
+/// into one (I2).
+enum FaProductPanelDock { left, right, auto }
+
+/// The product panel mode (gh-2620 `panels`): `auto` (default) keeps both
+/// docks above the wide-layout threshold; `single` forces ONE dock (I2) —
+/// a right-docked open replaces the left content, left wins visually.
+enum FaProductPanelMode { auto, single }
+
+/// A rail icon value (gh-2620): a Material name from
+/// [faProductRailIconNames] or a build-validated SVG source (I4 — the
+/// sanitized bytes are all that may ever reach the runtime).
+sealed class FaProductRailIcon {
+  const FaProductRailIcon();
+}
+
+/// `_parseRailIcon` result: the parsed icon (null = absent/invalid) and
+/// whether the entry survives (`false` = declared but invalid — the
+/// caller drops the whole entry).
+typedef FaProductRailIconParse = ({FaProductRailIcon? icon, bool valid});
+
+/// A Material icon name (gh-2567 rail contract, unchanged).
+final class FaProductMaterialIcon extends FaProductRailIcon {
+  const FaProductMaterialIcon(this.name);
+
+  final String name;
+}
+
+/// A build-validated, sanitized SVG source ready for `flutter_svg`.
+final class FaProductSvgIconRef extends FaProductRailIcon {
+  const FaProductSvgIconRef(this.source);
+
+  final String source;
+}
+
+/// One `{"type":"app", ...}` rail entry (gh-2620): tapping opens/toggles
+/// the app (`id` — a JSR app id or a `flutterApps` id) in [dock].
+final class FaProductRailApp extends FaProductRailEntry {
+  const FaProductRailApp({
+    required this.appId,
+    this.dock = FaProductPanelDock.auto,
+    this.icon,
+  });
+
+  final String appId;
+
+  /// [FaProductPanelDock.auto] (the shell picks the dock on wide windows)
+  /// is also the value for an omitted `dock` field.
+  final FaProductPanelDock dock;
+
+  /// Null renders icon-less (like rail links).
+  final FaProductRailIcon? icon;
+}
+
+/// One declarative embedded Flutter module (gh-2620 `flutterApps`): the
+/// contract ships in core; the module package is wired by the product
+/// build (AIN drives the first consumers). `entry` names a build-registered
+/// `WidgetBuilder` symbol the product build must provide — a
+/// [FaProductFlutterApp] can never be installed at runtime (I3).
+final class FaProductFlutterApp {
+  const FaProductFlutterApp({
+    required this.id,
+    required this.entry,
+    required this.title,
+    this.icon,
+    this.docks = const [FaProductPanelDock.left, FaProductPanelDock.right],
+    this.permissions = const [],
+    this.acceptsFrom = const [],
+  });
+
+  final String id;
+
+  /// The build-registered `WidgetBuilder` symbol (validated as an
+  /// identifier here; symbol existence is the product build's check).
+  final String entry;
+
+  final String title;
+
+  /// Material name or sanitized SVG (same rules as rail icons).
+  final FaProductRailIcon? icon;
+
+  /// The docks the panel API may target; defaults to both. Enforced at
+  /// the open seams (the rail entry, the `open_app` dock arg, and the
+  /// app's own `jsr.fa.panels.open/dock` — a declared dock restriction
+  /// is never bypassed by any of them).
+  final List<FaProductPanelDock> docks;
+
+  /// Declared bridge permission names (default denied, like every JSR
+  /// manifest permission; the runtime maps known names to its gates).
+  /// For an EMBEDDED module this declaration is itself the grant: the
+  /// module is in-process product code (I3) that never rides the JS
+  /// bridge, so there is no runtime prompt — the names gate which
+  /// shell APIs the module may call (today: `panels` behind
+  /// [PanelMessaging]).
+  final List<String> permissions;
+
+  /// The app ids whose panel messages this module accepts
+  /// (gh-2620 I7): an undeclared sender is dropped with a host log,
+  /// never delivered. Empty accepts NOTHING (deny-by-default, like
+  /// every manifest gate).
+  final List<String> acceptsFrom;
+}
+
 /// Immutable, host-supplied product identity for a branded Fa workspace.
 ///
 /// The harness ships no product backends or credentials. [stock] is the only
@@ -140,6 +245,8 @@ final class FaProductConfig {
     this.headerLinks = const <FaProductHeaderLink>[],
     this.logoClick = FaProductLogoClick.chat,
     this.rail,
+    this.flutterApps = const <FaProductFlutterApp>[],
+    this.panelMode = FaProductPanelMode.auto,
     this.featureFlags = const {},
     this.driveAliases = const {},
     this.storageSchemaVersion = 1,
@@ -172,6 +279,8 @@ final class FaProductConfig {
       headerLinks = const <FaProductHeaderLink>[],
       logoClick = FaProductLogoClick.chat,
       rail = null,
+      flutterApps = const <FaProductFlutterApp>[],
+      panelMode = FaProductPanelMode.auto,
       featureFlags = const {},
       driveAliases = const {},
       storageSchemaVersion = 1,
@@ -253,6 +362,13 @@ final class FaProductConfig {
   /// Whether the rail renders the stock session-filter group.
   bool get railHasSessionFilters =>
       rail?.any((entry) => entry is FaProductRailSessionFilters) ?? false;
+
+  /// The embedded Flutter modules (gh-2620 `flutterApps`): empty on stock
+  /// and undeclared profiles — the block is build-time only (I3).
+  final List<FaProductFlutterApp> flutterApps;
+
+  /// The panel mode (gh-2620 `panels`): stock and undeclared = [FaProductPanelMode.auto].
+  final FaProductPanelMode panelMode;
 
   /// The rail's custom link entries in declaration order.
   List<FaProductRailLink> get railLinks => [
@@ -405,6 +521,11 @@ final class FaProductConfig {
 
     _rejectSecretFields(json);
     final rail = _parseRail(json['rail'], onWarning: onWarning);
+    final flutterApps = _parseFlutterApps(
+      json['flutterApps'],
+      onWarning: onWarning,
+    );
+    final panelMode = _parsePanelMode(json['panels'], onWarning: onWarning);
     final headerLinks = _parseHeaderLinks(
       json['headerLinks'],
       onWarning: onWarning,
@@ -595,6 +716,8 @@ final class FaProductConfig {
       headerLinks: headerLinks,
       logoClick: logoClick,
       rail: rail,
+      flutterApps: flutterApps,
+      panelMode: panelMode,
       featureFlags: Set.unmodifiable(flags),
       driveAliases: Set.unmodifiable(aliases),
       storageSchemaVersion: schema,
@@ -700,28 +823,318 @@ final class FaProductConfig {
       return null;
     }
     final entries = <FaProductRailEntry>[];
+    final seenAppIds = <String>{};
     for (var index = 0; index < raw.length; index++) {
       final entry = raw[index];
       if (entry is! Map) {
         warn('product rail[$index] dropped: expected an object');
         continue;
       }
-      switch (entry['type']) {
-        case 'brand':
-          entries.add(const FaProductRailBrand());
-        case 'sessionFilters':
-          entries.add(const FaProductRailSessionFilters());
-        case 'link':
-          final link = _parseRailLink(entry, index: index, warn: warn);
-          if (link != null) entries.add(link);
-        default:
-          warn(
-            'product rail[$index] dropped: unknown type '
-            '"${entry['type']}" (expected brand, link, or sessionFilters)',
-          );
-      }
+      final parsed = _parseRailEntry(
+        entry,
+        index: index,
+        seenAppIds: seenAppIds,
+        warn: warn,
+      );
+      if (parsed != null) entries.add(parsed);
     }
     return List<FaProductRailEntry>.unmodifiable(entries);
+  }
+
+  /// One rail entry by `type` (brand/sessionFilters/link/app); unknown
+  /// types warn and drop. Split out of [_parseRail] for the CRAP ratchet.
+  static FaProductRailEntry? _parseRailEntry(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required Set<String> seenAppIds,
+    required void Function(String message) warn,
+  }) {
+    switch (entry['type']) {
+      case 'brand':
+        return const FaProductRailBrand();
+      case 'sessionFilters':
+        return const FaProductRailSessionFilters();
+      case 'link':
+        return _parseRailLink(entry, index: index, warn: warn);
+      case 'app':
+        return _parseUniqueRailApp(
+          entry,
+          index: index,
+          seenAppIds: seenAppIds,
+          warn: warn,
+        );
+      default:
+        warn(
+          'product rail[$index] dropped: unknown type '
+          '"${entry['type']}" (expected brand, app, link, or '
+          'sessionFilters)',
+        );
+        return null;
+    }
+  }
+
+  /// One `app` rail entry + the E4 single-instance rule: the FIRST rail
+  /// entry for an id wins; later duplicates drop with a warning. Split
+  /// out of [_parseRail] for the CRAP ratchet (CC ≤ 12).
+  static FaProductRailApp? _parseUniqueRailApp(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required Set<String> seenAppIds,
+    required void Function(String message) warn,
+  }) {
+    final app = _parseRailApp(entry, index: index, warn: warn);
+    if (app == null) return null;
+    if (!seenAppIds.add(app.appId)) {
+      warn(
+        'product rail[$index] app dropped: app id "${app.appId}" is '
+        'already on the rail (first entry wins)',
+      );
+      return null;
+    }
+    return app;
+  }
+
+  static FaProductRailApp? _parseRailApp(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawId = entry['id'];
+    final id = rawId is String ? rawId.trim() : '';
+    if (id.isEmpty || RegExp(r'\s').hasMatch(id)) {
+      warn(
+        'product rail[$index] app dropped: expected a non-empty id '
+        '(a JSR app id or a flutterApps id)',
+      );
+      return null;
+    }
+    final dock = _parseRailDock(entry['dock'], index: index, warn: warn);
+    final (:icon, valid: iconOk) = _parseRailIcon(
+      entry['icon'],
+      warn: warn,
+      where: 'rail[$index] app',
+    );
+    if (!iconOk) return null;
+    return FaProductRailApp(appId: id, dock: dock, icon: icon);
+  }
+
+  /// The rail-app `dock` field: "left"/"right"/"auto" (default auto);
+  /// anything else warns and falls back to auto.
+  static FaProductPanelDock _parseRailDock(
+    Object? raw, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final declaredDock = switch (raw) {
+      null => FaProductPanelDock.auto,
+      'left' => FaProductPanelDock.left,
+      'right' => FaProductPanelDock.right,
+      'auto' => FaProductPanelDock.auto,
+      _ => null,
+    };
+    if (declaredDock != null) return declaredDock;
+    warn(
+      'product rail[$index] app dock must be "left", "right", or "auto" '
+      '— falling back to auto',
+    );
+    return FaProductPanelDock.auto;
+  }
+
+  /// `_parseRailIcon` result — see [FaProductRailIconParse].
+  static FaProductRailIconParse _parseRailIcon(
+    Object? icon, {
+    required void Function(String message) warn,
+    required String where,
+  }) {
+    if (icon == null) return (icon: null, valid: true);
+    if (icon is String) {
+      if (!faProductRailIconNames.contains(icon)) {
+        warn(
+          'product $where icon dropped: "$icon" is not in '
+          'faProductRailIconNames',
+        );
+        return (icon: null, valid: false);
+      }
+      return (icon: FaProductMaterialIcon(icon), valid: true);
+    }
+    if (icon is Map && icon['svg'] is String) {
+      final source = (icon['svg'] as String).trim();
+      try {
+        // The runtime only ever sees build-staged sanitized sources (I4);
+        // this re-validation is defense in depth at the 64 KiB budget.
+        final sanitized = FaProductSvgIcon.sanitize(source, inline: false);
+        return (icon: FaProductSvgIconRef(sanitized), valid: true);
+      } on FaProductSvgIconException catch (error) {
+        warn('product $where svg icon rejected: ${error.reason}');
+        return (icon: null, valid: false);
+      }
+    }
+    warn(
+      'product $where icon must be a Material name from '
+      'faProductRailIconNames or a {"svg": …} map',
+    );
+    return (icon: null, valid: false);
+  }
+
+  /// The embedded Flutter modules (gh-2620 `flutterApps`). Malformed
+  /// entries drop with warnings; absent keeps stock (empty list, no
+  /// warnings).
+  static List<FaProductFlutterApp> _parseFlutterApps(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return const [];
+    if (raw is! List) {
+      warn('product flutterApps must be a list; ignoring it');
+      return const [];
+    }
+    final apps = <FaProductFlutterApp>[];
+    final seenIds = <String>{};
+    for (var index = 0; index < raw.length; index++) {
+      final entry = raw[index];
+      if (entry is! Map) {
+        warn('product flutterApps[$index] dropped: expected an object');
+        continue;
+      }
+      final app = _parseFlutterAppEntry(
+        entry,
+        index: index,
+        seenIds: seenIds,
+        warn: warn,
+      );
+      if (app != null) apps.add(app);
+    }
+    return List<FaProductFlutterApp>.unmodifiable(apps);
+  }
+
+  /// One `flutterApps` entry. Malformed entries drop with a warning;
+  /// duplicate ids drop (first declaration wins). Split out of
+  /// [_parseFlutterApps] for the CRAP ratchet (CC ≤ 12).
+  static FaProductFlutterApp? _parseFlutterAppEntry(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required Set<String> seenIds,
+    required void Function(String message) warn,
+  }) {
+    final id = entry['id'] is String ? (entry['id'] as String).trim() : '';
+    final entrySymbol = entry['entry'] is String
+        ? (entry['entry'] as String).trim()
+        : '';
+    final title = entry['title'] is String
+        ? (entry['title'] as String).trim()
+        : '';
+    final idOk = id.isNotEmpty && !RegExp(r'\s').hasMatch(id);
+    final entryOk = RegExp(r'^[A-Za-z_$][A-Za-z0-9_$]*$').hasMatch(entrySymbol);
+    final titleOk = title.isNotEmpty;
+    if (!idOk || !entryOk || !titleOk) {
+      warn(
+        'product flutterApps[$index] dropped: expected a non-empty id, '
+        'a build-registered WidgetBuilder symbol, and a non-empty title',
+      );
+      return null;
+    }
+    if (!seenIds.add(id)) {
+      warn(
+        'product flutterApps[$index] dropped: id "$id" is already '
+        'declared (first declaration wins)',
+      );
+      return null;
+    }
+    final (:icon, valid: iconOk) = _parseRailIcon(
+      entry['icon'],
+      warn: warn,
+      where: 'flutterApps[$index]',
+    );
+    if (!iconOk) return null;
+    final docks = _parseFlutterDocks(entry['docks'], warn: warn, index: index);
+    return FaProductFlutterApp(
+      id: id,
+      entry: entrySymbol,
+      title: title,
+      icon: icon,
+      docks: docks,
+      permissions: _parseStringList(entry['permissions']),
+      acceptsFrom: _parseStringList(entry['acceptsFrom']),
+    );
+  }
+
+  /// A manifest list of trimmed non-empty strings; non-string items and
+  /// blanks drop silently (the field is an allowlist, a bad item never
+  /// poisons the entry).
+  static List<String> _parseStringList(Object? raw) => List.unmodifiable([
+    for (final item in (raw as List?) ?? const <Object?>[])
+      if (item is String && item.trim().isNotEmpty) item.trim(),
+  ]);
+
+  static List<FaProductPanelDock> _parseFlutterDocks(
+    Object? raw, {
+    required void Function(String message) warn,
+    required int index,
+  }) {
+    const both = [FaProductPanelDock.left, FaProductPanelDock.right];
+    final values = switch (raw) {
+      null => const <Object?>[],
+      String single => [single],
+      List list => list,
+      _ => null,
+    };
+    if (values == null) {
+      warn(
+        'product flutterApps[$index] docks must be a string or a list — '
+        'keeping both docks',
+      );
+      return both;
+    }
+    final docks = <FaProductPanelDock>[];
+    for (final value in values) {
+      final dock = _parsePanelDockValue(value);
+      if (dock == null) {
+        warn(
+          'product flutterApps[$index] docks must contain only "left" and '
+          '"right" — keeping both docks',
+        );
+        return both;
+      }
+      if (!docks.contains(dock)) docks.add(dock);
+    }
+    if (docks.isEmpty) return both;
+    return List.unmodifiable(docks);
+  }
+
+  /// One declared dock value: "left"/"right", anything else null.
+  static FaProductPanelDock? _parsePanelDockValue(Object? value) =>
+      switch (value) {
+        'left' => FaProductPanelDock.left,
+        'right' => FaProductPanelDock.right,
+        _ => null,
+      };
+
+  /// The product panel mode (gh-2620 `panels`): `"single"` forces one
+  /// dock (I2); anything else warns and stays auto.
+  static FaProductPanelMode _parsePanelMode(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return FaProductPanelMode.auto;
+    if (raw == 'single') return FaProductPanelMode.single;
+    warn('product panels must be "single" or omitted — keeping auto mode');
+    return FaProductPanelMode.auto;
   }
 
   static FaProductRailLink? _parseRailLink(

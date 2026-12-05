@@ -29,6 +29,8 @@ import 'package:fa/services/notify_service.dart';
 import 'package:fa/services/video_service.dart';
 import 'package:fa/services/video_tool.dart';
 
+import 'js_app_panels_host.dart';
+export 'js_app_panels_host.dart' show FaPanelsHost;
 part 'js_app_engine_errors.dart';
 part 'js_app_engine_storage.dart';
 part 'js_app_engine_fa_calls.dart';
@@ -150,6 +152,7 @@ class JsAppEngine {
     required this.permissions,
     this.entryFile = defaultEntryFile,
     this.llmHandler,
+    this.panelsHost,
     this.platformHandler,
     this.calendar,
     this.contacts,
@@ -184,6 +187,7 @@ class JsAppEngine {
   /// ([JsTileWidgetInfo.entry]) when the engine powers a launcher live tile.
   final String entryFile;
   final FaLlmHandler? llmHandler;
+  final FaPanelsHost? panelsHost;
   final FaPlatformHandler? platformHandler;
 
   /// The `jsr.theme` map the app boots with (see `js_theme.dart`); later
@@ -1019,7 +1023,8 @@ class JsAppEngine {
   // widget eval (bootstrap + app code in one script) on every
   // engine-capable host (macOS JSC, Linux/Windows QuickJS). No $
   // interpolation inside; raw is safe.
-  static const String _faBootstrapJs = r'''
+  static const String _faBootstrapJs =
+      r'''
 jsr.fa = {
   call: function(method, args) {
     return jsr.exec(JSON.stringify({fa: method, args: args || {}}));
@@ -1055,6 +1060,10 @@ jsr.fa.home = {
   setBrightness: function(args) { return jsr.fa.call('home.setBrightness', args); },
   setTemperature: function(args) { return jsr.fa.call('home.setTemperature', args); },
 };
+
+''' +
+      jsPanelsBootstrapJs +
+      r'''
 
 // Microphone capture + speech-to-text, gated on the `microphone` manifest
 // flag. record({seconds}) → {path, durationMs, sampleRate};
