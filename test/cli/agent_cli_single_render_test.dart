@@ -241,10 +241,19 @@ void main() {
           .toList();
       final rows = _rowLines(io.diag.toString());
       expect(rows, deduped, reason: '--- headless log ---\n${io.diag}');
+      // gh-2632: the run-exit `token usage:` economics line rides the
+      // diagnostics channel too — the property pins the TOOL rows, so
+      // strip that known exit line before counting (its duration clause
+      // may legitimately read `duration=0.0s` on a fast leg).
+      final toolLog = io.diag
+          .toString()
+          .split('\n')
+          .where((line) => !line.startsWith('token usage: '))
+          .join('\n');
       // Command once, status once, elapsed once — the log is grep-stable.
-      expect('echo hi'.allMatches(io.diag.toString()), hasLength(1));
-      expect(io.diag.toString().contains('│ • '), isFalse);
-      expect('0s'.allMatches(io.diag.toString()), hasLength(1));
+      expect('echo hi'.allMatches(toolLog), hasLength(1));
+      expect(toolLog.contains('│ • '), isFalse);
+      expect('0s'.allMatches(toolLog), hasLength(1));
 
       // Failure leg: the same property with the failure marker row.
       final failIo = SplitChannelCliIO();

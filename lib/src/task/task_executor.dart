@@ -131,6 +131,7 @@ final class TaskExecutor {
     this.replyAutoSpill,
     this.deliverableArtifactSink,
     this.deliverableArtifactSource,
+    this.onChildTurnUsage,
   });
 
   /// Publishes a resumed child's settled result through the session's
@@ -156,6 +157,16 @@ final class TaskExecutor {
   /// host before the first post-resume delivery.
   final Future<List<Map<String, dynamic>>> Function()?
   deliverableArtifactSource;
+
+  /// Per-turn child usage sink (gh-2632 rework): every child assistant
+  /// turn reaches it exactly once, with the raw per-turn usage record
+  /// (the uncached/cache-read/output split the registry row folds away),
+  /// where the turn is already observed for registry billing
+  /// (`_billChildUsage`). The host folds this into the leg's
+  /// `token usage:` meter so the exit line covers the WHOLE run — task
+  /// children's turns are assistant turns of the run. Null = no sink
+  /// (bare executor constructions keep today's behavior).
+  final void Function(Usage usage)? onChildTurnUsage;
 
   /// Pre-persistence redaction gate for deliverable artifacts (issue
   /// #1829, I3): the same pipeline tool results pass. Null = the host runs
@@ -2144,7 +2155,7 @@ final class TaskExecutor {
   /// seeded prior transcript on a resume (its usage is already on the
   /// handle). Returns the unsubscribe function, or null when no manager.
   void Function()? _trackChildUsage(String id, Agent child, {int from = 0}) {
-    if (subagentManager == null) return null;
+    if (subagentManager == null && onChildTurnUsage == null) return null;
     _usageCursors[id] = from;
     return child.subscribe((event, _) {
       if (event is TurnEndEvent) _billChildUsage(id, child);
@@ -2174,13 +2185,26 @@ final class TaskExecutor {
   }
 
   /// Adds the child's usage BEYOND the per-id cursor onto its registry
-  /// row. Idempotent: a second call without new turns bills nothing.
+  /// row, and hands each new child assistant turn's raw usage to
+  /// [onChildTurnUsage] (gh-2632 rework — the leg meter's child fold).
+  /// Idempotent: a second call without new turns bills nothing.
   void _billChildUsage(String id, Agent child) {
     final manager = subagentManager;
+    if (manager == null && onChildTurnUsage == null) return;
+    final from = _usageCursors[id] ?? 0;
+    var billed = 0;
+    final messages = child.state.messages;
+    for (var i = from; i < messages.length; i++) {
+      final message = messages[i];
+      if (message is AssistantMessage) {
+        billed++;
+        onChildTurnUsage?.call(message.usage);
+      }
+    }
+    if (billed == 0) return;
+    _usageCursors[id] = messages.length;
     if (manager == null) return;
-    final usage = _usageStats(child, from: _usageCursors[id] ?? 0);
-    if (usage.requests == 0) return;
-    _usageCursors[id] = child.state.messages.length;
+    final usage = _usageStats(child, from: from);
     unawaited(
       manager.update(id, tokens: usage.tokens, requests: usage.requests),
     );

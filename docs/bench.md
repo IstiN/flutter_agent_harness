@@ -132,6 +132,34 @@ substitute a CUDA sandbox. The workflow assigns them to a modal shard
 automatically (`bench/harbor_fa/split_tasks.py` reads each task's
 `task.toml` `gpus` declaration).
 
+### Leg token economics (gh-2632)
+
+Every `fa` run exit prints ONE grep-able leg-economics line on the run's
+diagnostics channel (stderr on headless hosts, right next to the
+`fa-tokens:` segment-close line):
+
+```text
+token usage: requests=1453 input=456000 inputCached=251000 output=89000 compactions=6 duration=4h12m
+```
+
+`requests` counts finished assistant turns — the parent loop's AND task
+children's (every child turn folds into the meter where the task
+executor bills the subagent registry, so a leg that spawns review/rework
+specialists reports their spend too); `input` is the uncached prompt
+tokens and `inputCached` the cache-read tokens (the split the
+cache-busting experiments price — `input` + `inputCached` + `output` is
+the leg's reported spend); `compactions` counts the `compacted:` /
+`auto-compacted:` marker events (the mid-run context relief the A/B
+experiments compare); `duration` reuses the compaction pass format
+(`4h12m`, `2m05s`, `45.0s`). Token sums cover ONLY provider-reported
+usage — a provider that reports nothing prints `input=unknown`
+`inputCached=unknown` `output=unknown` (never zeros-as-data), while
+`requests` / `compactions` / `duration` stay real counts. Grep the
+captured leg log with `^token usage:` (stable single line, fixed field
+order) — no session-JSONL archaeology for the window-size / compaction
+policy / prompt-change A/B rows; the compaction summarizer's own spend
+stays visible via `compactions` and the session's `fa-tokens:` ledger.
+
 ### Timeout policy (gh-1556)
 
 Progress-watch is the bench default on every shard: the workflow exports
