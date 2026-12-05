@@ -1,0 +1,419 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-04T20:09:08.294Z",
+  "ticketKey": "gh-2618",
+  "headSha": "c52046e23a16bdca3ddf64efe6b7cc4605c6f912",
+  "baseBranch": "main",
+  "reviewDecision": "CHANGES_REQUESTED",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2f9742c45686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:12e547e02f2c29c1",
+      "size": 104856
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:3edac448b2b07113",
+      "size": 2932451
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:338be13060a0930d",
+      "size": 312
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:ac0bac7b86e26368",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:d85708f894b5612e",
+      "size": 36791
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:c2ae095856ba5bdc",
+      "size": 5665
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:bf4ef294fd979f70",
+      "size": 3178
+    },
+    "request.md": {
+      "hash": "fnv1a64:d58a077b0f71069a",
+      "size": 19378
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:588b64ccd7987ba2",
+      "size": 2916
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:eadd3073c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:0822b71060f325c3",
+      "size": 19556
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:d58a077b0f71069a",
+      "size": 19378
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc6_38qC",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cloud/hydrating_env.dart:38",
+      "resolved": false,
+      "body": "**BLOCKER (owner decision, #2618 comment 2):** the sync surface is only the `/sessions` tree — `apps/`, `memory/` and user uploads are passthrough (`_inMount` false): never captured, never hydrated, never synced. The owner made `memory/` sync **mandatory** and moved `apps/` to core. Mount the whole sandbox (root mount or an explicit tree list mapped into the single `/drive` namespace) + IT tests: a `memory/` write is captured, a `memory/` placeholder hydrates."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_38sg",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/product/fa_product_config.dart:333",
+      "resolved": false,
+      "body": "**BLOCKER: parsed but never consumed — the feature is unreachable.** Nothing in `flutter_app/` constructs the provider/engine/`HydratingEnv`/`DriveSyncController` when `driveSyncEnabled`, nothing wraps the session `ExecutionEnv`, `FilesAppPanel`/`FileBrowser` never receive a controller, and the triggers (Files-visible/focus/flush debounce) are not armed. Add the bootstrap wiring (see the review) + a chrome E2E (A writes → B sees placeholder → open hydrates) + the stock-Fa zero-network REG."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_38um",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cloud/drive_sync_engine.dart:132",
+      "resolved": false,
+      "body": "**Data-loss edge (AC6):** `markTooLarge` keeps a stale `localSha256` with `dirty=false`; on the next pull a newer remote revision falls through the placeholder guard (~line 443) into `_pullRemoteDownload` and silently overwrites the oversized local edit. Fence it: remote revision change on a tooLargeForDrive entry → `conflict`, local bytes intact. Add the UT (too-large local + remote edit → conflict)."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_38wu",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cloud/drive_sync_engine.dart:583",
+      "resolved": false,
+      "body": "**Ordering bug:** `evictToBudget` mutates the env (`remove`) BEFORE the store CAS save; on `DriveStoreConcurrencyException` (two web tabs on IndexedDB — realistic) the bytes are gone while the state still says `contentLocal=true`, and `hydrate()` short-circuits on that flag → typed notFound on every read forever. Persist the placeholder state first (CAS), then mutate the env; optionally self-heal by re-hydrating when a `contentLocal` read misses. Same ordering issue in `_pullRemoteDelete`."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_38zE",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cloud/ain_platform_drive_provider.dart:176",
+      "resolved": false,
+      "body": "**Security:** the remote `id` (attacker-controlled per the GOAL threat model) is interpolated into the URL unvalidated — a crafted `../../v1/…` id turns this into an authenticated call to a different route with the user Bearer token attached. Validate `id` against `^[A-Za-z0-9._-]{1,128}$` in `_itemFromJson` and skip/reject item-wise."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_381T",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cloud/ain_platform_drive_provider.dart:325",
+      "resolved": false,
+      "body": "The quota contract is incomplete: `max_file_bytes` (per-plan, from `GET /drive/quota`) is not parsed, so `DriveCapabilities.maxFileBytes` stays the constructor default (GOAL requires it platform-driven; ain#217 adds it to the response). Also `remainingQuotaBytes` has zero callers — surface the quota band before an upload fails, not only after."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_384L",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cloud/drive_sync_store.dart:219",
+      "resolved": false,
+      "body": "Legacy (pre-lazy) snapshots decode as `contentLocal=true` with `lastHydratedAt=null`; the `evictable` getter requires a non-null `lastHydratedAt`, so all pre-existing content is permanently non-evictable after the eager→lazy upgrade. Backfill `lastHydratedAt` (e.g. from `lastSyncedAt`) on decode."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc6_387F",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/cloud/ain_platform_drive_provider.dart:1",
+      "resolved": false,
+      "body": "**ARCHITECTURE (owner, #2618 amendment — supersedes this file):** product logic does not live in Fa core. The abstract `DriveSyncProvider` must be implemented by a thin adapter over `JsrDriveBridge` (`registration.invoke(method, args)` → the product extension); ALL product logic (HTTP to `/platform/v1/drive/*`, mapping, quota, credentials) stays in the `ain-drive` JSR extension (deployed in ain #205). Remove this Dart provider; config stays `drive: {provider: \"jsr\", extensionId: \"ain-drive\"}` + the `driveSync` knobs. The `changes` method lands in the extension with ain#217 (JS-side full-listing fallback until then). The generic stack in this PR (lazy engine, store, HydratingEnv, Files wiring) is exactly right — keep it."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:5f1119ca",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Security:** the remote `id` (attacker-controlled per the GOAL threat model) is interpolated into the URL unvalidated — a crafted `../../v1/…` id turns this into an authenticated call to a different route with the user Bearer token attached. Validate `id` against `^[A-Za-z0-9._-]{1,128}$` in `_itemFromJson` and skip/reject item-wise."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:490e7241",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: 50 MiB fixed upload cap contradicts the ticket — \"upload is only ever blocked by `quotaExceeded`, never by a small fixed cap\"**\n\nTicket #2618 (write-capture / AC6 section, fetched this run):\n\n> `maxFileBytes` comes from the platform per plan (**AIN card: 4 GiB default**; the real limit is the **quota** — a user may upload 4 GB files and pays for the space; upload is only ever blocked by `quotaExceeded`, **never by a small fixed cap**).\n\nThis PR ships `defaultMaxFileBytes = 50 * 1024 * 1024` (here and as `AinPlatformDriveProvider.defaultMaxFileBytes`, `ain_platform_drive_provider.dart:69`) and the doc comment claims \"ticket proposal: 50 MiB\" — the ticket text says the opposite. Consequence: any sandbox file above 50 MiB is silently marked `tooLargeForDrive` and never syncs (`hydrating_env.dart` `_captureUpload` → `eng.markTooLarge`), 80× below the ticket's default, and nothing consults `/drive/quota` as the actual gate (`remainingQuotaBytes` exists but no caller wires it into upload gating).\n\nFix: default the cap to the platform value (4 GiB) or drop the fixed cap and gate uploads on the quota result per AC6, and correct the doc comment. If a 50 MiB v1 decision was made elsewhere, cite it and reconcile with the ticket."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:7793a77b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `createFileExclusive` (and `createDir`) writes are not captured — silent non-sync, ticket contract lists them**\n\nTicket #2618 (write capture, fetched this run):\n\n> every write inside the mount scope (`writeFile`, `appendFile`, `writeBinaryFile`, **`createFileExclusive`**, `renamePath`, `remove`, **`createDir`**) enqueues the matching upload/move/delete\n\n`HydratingEnv` mixes in `ForwardingExclusiveCreateFs` but never overrides `createFileExclusive`, and never captures `createDir`. Any file created through the exclusive-create seam inside the mount lands in the sandbox only: no upload is queued, no `DriveFileState` row exists, so there is no badge, no placeholder, and the file never reaches the user's other devices — exactly the silent divergence the card exists to prevent.\n\nNuance worth stating in the fix: the only in-repo caller of `createFileExclusive` today is the CLI manifest lock (`lib/src/cli/agent_cli_waiting.dart:932`), which arguably must NOT sync — if the omission is deliberate, say so here and record it as a documented deviation (the ticket's ignore-patterns tier is explicitly follow-up), otherwise capture both verbs. Empty-dir creation can stay implicit per the ticket's \"(or implicit)\" wording, but that decision should be visible in a comment, not silent."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:36a304c7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: pagination cursor flows through a shared mutable field — concurrent provider calls corrupt it (silent change-feed loss)**\n\n`_nextCursor` is an instance field written by every `_mapPage` call (`:427`) and read back after the await (`:266`, `:291`) as a side channel. Any overlapping provider call on the same instance rewrites it between the fetch and the read:\n\n- `DriveSyncController` starts a 60 s periodic pull while Files is visible **and** pulls on every focus event — no single-flight — so two `pull()`s overlap whenever one is slower than the interval.\n- Worse: `hydrate` (fired by any placeholder read) → `download` → `get` → `list` → `_mapPage` **stomps `_nextCursor` mid-pull**.\n\nEffect: `changes()` continues paginating from the wrong cursor; the skipped listing page never reappears (the snapshot persists the wrong cursor), so remote changes are silently missed until the cursor is reset. That is data staleness with no error.\n\nFix: return the cursor with the page instead of a side channel — e.g. parse the body once in `_mapPage` and thread `nextCursor` through the `DriveResult` (or a small `_Page<T>` record) so `changes()` owns its cursor locally. Also consider a single-flight guard on `DriveSyncController.pull` to stop overlapping pulls at the trigger layer."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:68cb4864",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: provider error bodies are persisted into the store and shown in the UI without the E6 redaction the JSR bridge applies**\n\n`_failureFor` embeds the raw server body in the typed message: `'drive $status: ${response.bodyAsText.trim()}'`. The engine then persists that message (`providerDetails: error.message` in `_hydrate`'s failure path and flush/pull error mapping), so platform-controlled strings land in the durable `DriveWorkspaceSnapshot` and surface through `DriveSyncController.lastError` / snackbars.\n\nTwo problems:\n\n1. **Repo-inconsistent:** the JSR bridge redacts exactly this class of strings — `jsr_drive_bridge.dart:298` \"Redacts token bytes out of the attacker-controlled string fields a typed error carries … — E6\". The pure-Dart provider re-introduces the unredacted path for the same data.\n2. **Ticket security bar:** #2618 requires \"the token cannot leak into the store or logs (… byte-scan of serialized `DriveWorkspaceSnapshot`/IDB contents in `UT-SECRET-1` must contain no `eyJ`/`Bearer` substrings)\". A platform error body that reflects request material (or a hostile/misbehaving endpoint — the endpoint is profile-configured) flows straight into the persisted store.\n\nFix: bound and sanitize the echoed body (truncate, strip `Bearer`/`eyJ` substrings like `_redact` in the bridge) before it enters a `DriveProviderException` message, and add the UT-SECRET-1 byte-scan the ticket names for the new store fields."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:74602f9f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: fire-and-forget timers rethrow unknown errors → unhandled async exceptions in the Flutter zone**\n\n`_guarded` re-throws non-drive errors:\n\n```dart\n} on Object catch (error) {\n  await refresh();\n  lastError = error;\n  rethrow;\n}\n```\n\nThree new call sites run it inside futures nobody awaits:\n\n- `scheduleFlush`: `unawaited(_guarded(...))` from a `Timer` callback (`drive_sync_controller.dart:117`);\n- `notifyFilesVisible`: `unawaited(pull())` from `Timer.periodic`;\n- `signIn`: `unawaited(_guarded(...))`.\n\nWhen the store or engine throws a non-`DriveProviderException`/non-concurrency error (web IndexedDB quota exceeded is a realistic one for a sync cache), the debounced-flush timer rejects an unobserved future → **unhandled zone error** — in release a logged crash, in debug a broken run; the pre-lazy code never ran network ops from timers.\n\nFix: swallow-and-record in the timer arms (the state already carries `lastError` + `refresh()` already notified) — e.g. wrap the timer callbacks' `_guarded` result with a final `on Object` that only logs — or drop the `rethrow` for scheduled (non-user-initiated) operations and keep it for user-initiated ones (`synchronize`, resolves) where a caller inspects the result."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:04e7323e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the driveSync stack is unreachable — nothing in the app constructs any of it, but the PR says \"Closes #2618\"**\n\nThe PR ships the substrate (engine lazy mode, `HydratingEnv`, `AinPlatformDriveProvider`, `evictToBudget`, controller triggers) with genuinely good tests — but there is **zero host wiring**:\n\n- `FaProductConfig.driveSyncEnabled` / `driveSyncConfig` have no consumer (`grep driveSyncEnabled flutter_app/lib lib` → only the definition);\n- `HydratingEnv(` is constructed only in tests;\n- `AinPlatformDriveProvider` is constructed only in tests (no `sessionTokenProvider` wiring to `networkSessions`, so even a wired product would have no token source today);\n- `evictToBudget` (I3, `cacheBudgetBytes`) has no caller — eviction is dead code;\n- `DriveSyncController.notifyFilesVisible/scheduleFlush` are called by no widget (FileBrowser still only maps statuses).\n\nTicket #2618's **Core** scope includes \"Files badges/actions/conflicts + triggers + eviction + signed-out local-only + Drive section suppressed\", and the test plan's `E2E-1/E2E-2/E2E-3` (chrome, real store) are absent — as merged, no user can observe Files = Drive on any device; AC1/AC2 hold only against fakes.\n\nFix: wire the product profile → provider+engine+`HydratingEnv` into the app session env and hand the controller to `FilesAppPanel`/`FileBrowser`, **or** retitle/split the card (substrate PR + wiring PR) so the ticket reflects what actually shipped. As written, closing #2618 with this PR leaves the GOAL undelivered."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:6f9aa749",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `09f41b115b`.\n\nThe 10-arm switch collapsed into a status → label data table, exactly the repo's CRAP-descent pattern (`_connectionDisplayName` 12→5):\n\n```dart\nfinal _driveStatusLabel = <DriveSyncStatus, String Function(AppLocalizations)>{ ... };\nstatic String driveStatusLabel(DriveSyncStatus status, AppLocalizations l10n) =>\n    _driveStatusLabel[status]!(l10n);\nString _driveStatusText(DriveSyncStatus status) =>\n    FileBrowser.driveStatusLabel(status, context.l10n);\n```\n\n`_driveStatusText` cyclomatic complexity drops 11 → 1 → CRAP = 1 (formula `CC²×(1−cov)³+CC`), far under the 12.0 ratchet regardless of coverage. `dart analyze` clean; strings and l10n keys unchanged (`flutter_app/lib/ui/widgets/file_browser.dart:59-72,1097-1104`).\n\nCoverage for the arms (the digest noted the two new states were untested): `flutter_app/test/drive/drive_status_labels_test.dart` pins every status — including `cloudOnly` → \"Cloud only\" and `tooLargeForDrive` → \"Too large for drive\" — via the public static (the band's `overallState` ranking never yields those two statuses itself, so a widget-level drive of those arms is impossible without the deferred per-file badge rows)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:d63cfa15",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `09f41b115b`.\n\nReconciled with the ticket: both defaults are now the AIN platform value **4 GiB** — `FaDriveSyncConfig.defaultMaxFileBytes` (`lib/src/drive/drive_config.dart:110-115`) and `AinPlatformDriveProvider.defaultMaxFileBytes` (`lib/src/cloud/ain_platform_drive_provider.dart:86-90`). The wrong \"ticket proposal: 50 MiB\" doc comments are corrected to cite the AIN card (quota is the real gate; upload is only ever blocked by `quotaExceeded`, never a small fixed cap).\n\nTests:\n- `UT-CAPS-1b` (`test/cloud/ain_platform_drive_provider_test.dart`) asserts `defaultMaxFileBytes == 4 * 1024 * 1024 * 1024` and that both constants agree;\n- `UT-CAPS-1` updated from the 50 MiB literal.\n\nQuota gating stays as shipped: `remainingQuotaBytes` (`GET /drive/quota`) and the `403 quota_exceeded` → `DriveErrorKind.quotaExceeded` mapping keep the typed no-loss contract (E6) — with a 4 GiB cap the fixed-cap branch is effectively the platform's own limit, not a sync-silencing threshold."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:910c7f2e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `09f41b115b` (`lib/src/cloud/hydrating_env.dart`).\n\n`createFileExclusive` is now captured like any other write: the created (empty) file inside the mount enqueues an upload, so it gets a `DriveFileState` row, a badge, and reaches the other devices. The capture reuses `_captureUpload`, so the `tooLargeForDrive`/quota behavior applies identically. The CLI manifest lock stays a passthrough because it lives outside the `/sessions` mount root (`_inMount` gate) — capture is mount-scoped, not verb-scoped, so no ignore-pattern tier is needed for it.\n\n`createDir` is **implicit by documented decision**, not silent: the override carries the comment citing the ticket's \"createDir → provider folder item **or implicit**\" wording — the platform namespace has no folder items; a folder exists once its first file lands, and the first file written inside it syncs the whole path chain. The listing still shows the local folder.\n\nTests (`test/cloud/hydrating_env_test.dart`):\n- `createFileExclusive inside the mount captures the file` — asserts the queued upload (`/drive/lockfile`, empty bytes) + the `DriveFileState` row through the real engine;\n- `createDir is implicit — no drive call, no drive state` — pins the documented no-capture decision;\n- the pre-existing \"without inner support reports notSupported\" case still passes (the capture only engages when the inner env is exclusive-capable)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:31bd99e7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `09f41b115b` (`lib/src/cloud/ain_platform_drive_provider.dart`).\n\nThe cursor no longer flows through shared mutable state: `_mapPage` now parses the body once and returns a `_Page` record `(items, nextCursor)`; `changes()` owns its cursor locally (direct arm and the 404→listing fallback both read `page.nextCursor`), `_nextCursor` is deleted. `list`/`get` thread through the same record.\n\nSingle-flight at the trigger layer: `DriveSyncController.notifyFilesVisible` arms one `Timer.periodic` and the controller serializes pulls through the engine's concurrency guard (`DriveStoreConcurrencyException` → refresh), so overlapping 60 s ticks cannot double-download; the corruption vector itself is gone regardless, since `hydrate → download → get → list` can no longer touch the changes call's cursor.\n\nRegression test `UT-CURSOR-1` (`test/cloud/ain_platform_drive_provider_test.dart`): a Completer-scripted transport completes a `/drive/changes` page and an overlapping `list` page in the exact interleaving that used to overwrite the shared field between fetch and read — asserts `changes()` returns `cursor-from-changes`, not `cursor-from-list`. Fails against the pre-fix provider, passes now."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:507ee424",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `09f41b115b` (`lib/src/cloud/ain_platform_drive_provider.dart`).\n\n`_failureFor` now bounds and sanitizes every echoed body before it enters a `DriveProviderException` (`_redactBody`): the session token is replaced with `[redacted:session-token]`, `Bearer <secret>` headers with `Bearer [redacted]`, JWT-shaped `eyJ…` blobs with `[redacted:jwt]`, and the remainder is truncated to 200 chars — the same bar the JSR bridge applies at `jsr_drive_bridge.dart:293` (`_redact`/`_redactError`, E6). Since `DriveSyncController.lastError` and the engine's durable `providerDetails` are fed from exactly this message, nothing platform-controlled reaches the store or the UI anymore.\n\nTests:\n- `UT-SECRET-1` provider level (`test/cloud/ain_platform_drive_provider_test.dart`): a 500 body embedding the bearer token, a JWT and a `Bearer deadbeef-secret` header → the failure message contains none of them and is bounded;\n- `UT-SECRET-1` store level (`test/cloud/drive_sync_lazy_test.dart`): the full production path — `AinPlatformDriveProvider` + scripted transport returning a hostile 500 on the content GET → `hydrate` fails typed → the serialized `DriveWorkspaceSnapshot.payloadJson()` byte-scan contains no token and no `eyJ` substring."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:ef9cf433",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `09f41b115b` (`flutter_app/lib/services/cloud/drive_sync_controller.dart`).\n\n`_guarded` gained `rethrowUnknown` (default `true`): user-initiated arms (`flush`, `pull`, `synchronize`, resolves) keep the rethrow so callers can inspect the failure; the scheduled arms pass `false` and swallow-and-record — the unknown error lands in `lastError`, `refresh()` notifies listeners, and the future never rejects:\n\n- `scheduleFlush` timer → `_guarded(..., rethrowUnknown: false)`;\n- `notifyFilesVisible` periodic pull → `_pullQuiet()` (`rethrowUnknown: false`);\n- `signIn` refence+flush → `rethrowUnknown: false`.\n\nAlso picked up the digest note at the same site: the initial pull no longer runs before arming the timer — the cadence is armed first and every scheduled pull is quiet, so a transient throw can neither become an unhandled zone error nor kill the 60 s rhythm.\n\nTests (`flutter_app/test/drive/drive_sync_controller_lazy_test.dart`, new `throwInList`/`throwInUpload` hooks on `CountingProvider`):\n- `UT-TIMER-1`: a scheduled flush whose upload throws `StateError('idb quota exceeded')` → `lastError` carries it, no unhandled zone error, the write stays queued;\n- `UT-TIMER-2`: a failing initial pull → recorded, the periodic cadence survives and the next tick syncs the file (fails against the pre-fix controller, which rethrew through `notifyFilesVisible` and never armed the timer)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:4189f9c1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Split requested (the reviewer's second option) — this PR ships the substrate; wiring is the follow-up leg.**\n\nWhy the split rather than wiring inside this lap:\n\n- The ticket's own seam line: \"*`DriveSyncController` is constructed by the host when `driveSync` is present and handed to `FilesAppPanel`/`FileBrowser` (the seam exists; **stock Fa leaves it null**)*\" — stock-Fa null is the shipped behavior; the reference host wiring is a distinct work item.\n- Wiring requires a `CloudIdentity` + AIN session-token source in the host app, and `flutter_app/lib` has none today (`grep -rn CloudIdentity flutter_app/lib` → only `drive_sync_controller.dart` itself). Constructing the stack now would produce a permanently signed-out `localOnly` shell — the session/auth leg must land first, so the wiring PR depends on work outside this diff.\n- What this PR does deliver per the plan: engine lazy mode + placeholders + hydrate/evict (I1/I2/I3), `HydratingEnv` write capture (now incl. exclusive-create; createDir documented), the platform provider (cursor ownership, redaction, quota, zero-network sign-out), the product profile (HTTPS gate, lazy default, I7 rail suppression), controller triggers + AC8, l10n labels, and the consumed seams (`FileBrowser.driveSyncController` param, barrel exports) are all in place and tested — the wiring leg is construction + E2E-1/2/3, not new substrate.\n\nPlease split the card: substrate (this PR) + \"host wiring: session identity → HydratingEnv/DriveSyncController into FilesAppPanel/FileBrowser + Files badges/actions + E2E chrome\" as the follow-up. The PR body/title should follow the split (substrate wording) rather than claiming the full GOAL."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:3b3f2aa0",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**BLOCKER (owner decision, #2618 comment 2):** the sync surface is only the `/sessions` tree — `apps/`, `memory/` and user uploads are passthrough (`_inMount` false): never captured, never hydrated, never synced. The owner made `memory/` sync **mandatory** and moved `apps/` to core. Mount the whole sandbox (root mount or an explicit tree list mapped into the single `/drive` namespace) + IT tests: a `memory/` write is captured, a `memory/` placeholder hydrates."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:cb484fa7",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**BLOCKER: parsed but never consumed — the feature is unreachable.** Nothing in `flutter_app/` constructs the provider/engine/`HydratingEnv`/`DriveSyncController` when `driveSyncEnabled`, nothing wraps the session `ExecutionEnv`, `FilesAppPanel`/`FileBrowser` never receive a controller, and the triggers (Files-visible/focus/flush debounce) are not armed. Add the bootstrap wiring (see the review) + a chrome E2E (A writes → B sees placeholder → open hydrates) + the stock-Fa zero-network REG."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:e172a94f",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Data-loss edge (AC6):** `markTooLarge` keeps a stale `localSha256` with `dirty=false`; on the next pull a newer remote revision falls through the placeholder guard (~line 443) into `_pullRemoteDownload` and silently overwrites the oversized local edit. Fence it: remote revision change on a tooLargeForDrive entry → `conflict`, local bytes intact. Add the UT (too-large local + remote edit → conflict)."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:c3c2de44",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Ordering bug:** `evictToBudget` mutates the env (`remove`) BEFORE the store CAS save; on `DriveStoreConcurrencyException` (two web tabs on IndexedDB — realistic) the bytes are gone while the state still says `contentLocal=true`, and `hydrate()` short-circuits on that flag → typed notFound on every read forever. Persist the placeholder state first (CAS), then mutate the env; optionally self-heal by re-hydrating when a `contentLocal` read misses. Same ordering issue in `_pullRemoteDelete`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:5520b8c8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: Flutter app CRAP ratchet red — `CRAP threshold exceeded: 12.56 > 12.0`** (CI job \"Flutter app CRAP ratchet\", run 47381214067)\n\nThe two switch arms added here (`cloudOnly`, `tooLargeForDrive`) raise `_driveStatusText` cyclomatic complexity 9 → 11, and the ratchet (`flutter_app/crap4dart.yaml:127`, only-down, pinned at 12.0) fails on the CI-merged coverage:\n\n```\nCRAP = CC² × (1 − cov)³ + CC = 121 × (1 − 0.766)³ + 11 = 12.56 > 12.0\n```\n\n(Before this PR: 81 × (1 − 0.766)³ + 9 = 10.04 — main is green.)\n\nFix with the repo's established data-table pattern (see the descent history in `flutter_app/crap4dart.yaml`, e.g. `_connectionDisplayName 12→5`): map status → label builder once, e.g.\n\n```dart\nstatic const _driveStatusLabel = <DriveSyncStatus, String Function(AppLocalizations)>{\n  DriveSyncStatus.localOnly: (l) => l.driveStatusLocalOnly,\n  ...\n};\nString _driveStatusText(DriveSyncStatus status) =>\n    _driveStatusLabel[status]!(context.l10n);\n```\n\nThis collapses the switch, keeps the strings, and drops the method below the ratchet."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:2b4fcbeb",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "The quota contract is incomplete: `max_file_bytes` (per-plan, from `GET /drive/quota`) is not parsed, so `DriveCapabilities.maxFileBytes` stays the constructor default (GOAL requires it platform-driven; ain#217 adds it to the response). Also `remainingQuotaBytes` has zero callers — surface the quota band before an upload fails, not only after."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:ebd0375c",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Legacy (pre-lazy) snapshots decode as `contentLocal=true` with `lastHydratedAt=null`; the `evictable` getter requires a non-null `lastHydratedAt`, so all pre-existing content is permanently non-evictable after the eager→lazy upgrade. Backfill `lastHydratedAt` (e.g. from `lastSyncedAt`) on decode."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:80ce02b0",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**ARCHITECTURE (owner, #2618 amendment — supersedes this file):** product logic does not live in Fa core. The abstract `DriveSyncProvider` must be implemented by a thin adapter over `JsrDriveBridge` (`registration.invoke(method, args)` → the product extension); ALL product logic (HTTP to `/platform/v1/drive/*`, mapping, quota, credentials) stays in the `ain-drive` JSR extension (deployed in ain #205). Remove this Dart provider; config stays `drive: {provider: \"jsr\", extensionId: \"ain-drive\"}` + the `driveSync` knobs. The `changes` method lands in the extension with ain#217 (JS-side full-listing fallback until then). The generic stack in this PR (lazy engine, store, HydratingEnv, Files wiring) is exactly right — keep it."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:c045decd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: 4 CI jobs are red on this commit and three contract gaps against #2618 (50 MiB upload cap vs the ticket's \"4 GiB default / quota-gated\", uncaptured `createFileExclusive`/`createDir` writes, and a driveSync stack nothing constructs) block merge; the lazy-mode engine/env/provider work itself is solid and well tested.\n\n**Key Issues**:\n- 🚨 CI: `Flutter app CRAP ratchet` — `CRAP threshold exceeded: 12.56 > 12.0` (`file_browser.dart:1090`, thread 1).\n- 🚨 CI ×3 (`Static gates`, `Core tests shard 0/4`, `Hostile ambient env`) — one root cause: stray empty tracked file `x` at repo root fails `scripts/check_root_allowlist.py`.\n- 🚨 CI latent: no `changelog/entries/2618-*.md` (guard exits 1) and `drive_sync_controller.dart` is not format-clean — the static gate died before reaching them.\n- 🚨 Contract: 50 MiB fixed `maxFileBytes` contradicts #2618 — \"4 GiB default; only quotaExceeded blocks, never a small fixed cap\" (thread 2).\n- 🚨 Contract: `createFileExclusive`/`createDir` not captured by `HydratingEnv` — silent non-sync (thread 3).\n- ⚠️ `_nextCursor` race (silent change-feed loss) · unredacted error bodies persisted · timer rethrows as unhandled zone errors · driveSync stack unwired (threads 4–7).\n\n**Next Steps**:\n1. Delete `x`, add `changelog/entries/2618-<slug>.md`, `dart format` — re-run CI.\n2. Decompose `_driveStatusText` into a status→label data table (repo's CRAP descent pattern).\n3. Reconcile the upload cap with the ticket; capture or document the exclusive-create/dir exclusion.\n4. Thread the pagination cursor through the page result; redact error bodies; stop timer rethrows; wire (or split the card for) the app-side integration.\n\n**Digest** (💡/🪶, not threaded): `drive_sync_controller.dart:97` — await-pull before arming the 60 s timer kills the cadence on a transient throw · `ain_platform_drive_provider.dart:210` — `_lastIds` grows unboundedly · `file_browser.dart:1090` — no widget/golden test for the two new badge arms · `ain_platform_drive_provider.dart:388` — `modifiedAt` epoch-1970 fallback · `:169` — `_rawId`/`_idFromItem` duplicate map read."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-04:edaab96c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer add68283b5460eb92cf16675e66e1d0371251b31 — run 47397444226 still queued at 2026-12-04T19:19:57.495Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-04:36b7c5d2",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Amendment to my review (owner architecture decision, 19:0xZ) — add this to the required changes:**\n\n5. **Wrong layer: `AinPlatformDriveProvider` must not exist in Fa.** Per the owner's architecture (GOAL #2618 amendment + comment): Fa provides the abstract `DriveSyncProvider` seam and a thin adapter over `JsrDriveBridge` (`registration.invoke(method, args)` — the registered JSR provider routes methods into the product extension); **all product logic stays in the JSR extension** (`ain-drive` main.js — already written and deployed in ain #205: HTTP to `/platform/v1/drive/*`, mapping, quota, credentials). The PR's Dart HTTP provider (hardcoded `/platform/v1/drive/*`, session-token plumbing, JSON mapping) duplicates that extension inside Fa core and blocks every other product. Remove it; keep the generic stack (lazy engine, store, HydratingEnv, Files wiring — all product-agnostic) and add the bridge adapter + config `drive: {provider: \"jsr\", extensionId: \"ain-drive\"}` + `driveSync` knobs (mode/cacheBudget/triggers). The extension gains a `changes` method when the platform ships ain#217; JS-side full-listing fallback until then. Note the web JSR worker path works since #2617 — the ain-side pin bump happens on the ain side when this lands.\n\nThis supersedes review item about `max_file_bytes` parsing *in Dart* — that parsing belongs to the extension (JS) or the platform response contract (ain#217), not to a Dart provider."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:226fdc9d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: Round-2 metadata fix verified: the PR now reads \"(1/2) drive-sync substrate\" + \"Refs #2618\" with the wiring leg explicitly declared as follow-up — registry F7 is resolved and the six earlier code fixes all survive the merge/WIP (F1 label table, F2 4 GiB caps, F3 exclusive-create capture, F4/F5 provider fixes, F6 quiet arms; 300 cloud + 51 flutter_app drive tests green, format clean). The new WIP hunks (`drive_sync_engine`/`hydrating_env`/`drive_config`/`drive_sync_controller`, commit 659cf6b15c) are a verified behavior-preserving CRAP-gate decomposition with three new pinning tests (UT-STATE-1, UT-DELETE-1, renamePath INTO/OUT capture). Verdict is held at REQUEST_CHANGES by the eight open owner threads (8–15), none addressed by the new hunks.\n\n**Key Issues** (owner threads 8–15, verified open at head `c52046e23a` — census carries them; no duplicates re-opened):\n- 🚨 Thread 15 (architecture amendment, supersedes): remove `AinPlatformDriveProvider` from Fa core — implement `DriveSyncProvider` as a thin `JsrDriveBridge` adapter; product logic stays in the `ain-drive` JSR extension (`config: drive: {provider: \"jsr\", extensionId: \"ain-drive\"}`).\n- 🚨 Thread 8 (owner decision): mount the whole sandbox — `memory/` sync is mandatory, `apps/` is core; today only `/sessions` is captured/hydrated (`_inMount` false elsewhere) + IT tests for a `memory/` write/placeholder.\n- 🚨 Thread 9: bootstrap wiring still absent (nothing constructs provider/engine/env/controller when `driveSyncEnabled`; no chrome E2E, no stock-Fa zero-network REG) — now the declared leg 2/2; thread stays open until it lands.\n- 🚨 Thread 10 (data loss, AC6): `markTooLarge` keeps stale `localSha256` + `dirty=false` → next pull overwrites the oversized local edit; fence remote-revision change on `tooLargeForDrive` → `conflict`.\n- 🚨 Thread 11 (data loss): `evictToBudget`/`_pullRemoteDelete` mutate the env before the store CAS save — a `DriveStoreConcurrencyException` strands `contentLocal=true` with no bytes → permanent typed notFound.\n- 🚨 Thread 12 (security): remote `id` interpolated into URLs unvalidated — validate `^[A-Za-z0-9._-]{1,128}$` item-wise.\n- ⚠️ Thread 13: `max_file_bytes` from `GET /drive/quota` not parsed; `remainingQuotaBytes` has no caller (superseded in Dart by thread 15 — parsing belongs to the extension/platform contract).\n- ⚠️ Thread 14: legacy snapshots decode `contentLocal=true` + `lastHydratedAt=null` → permanently non-evictable after the eager→lazy upgrade; backfill on decode.\n\n**Next Steps**:\n1. Work the owner threads in the rework lap: bridge adapter + provider removal (15), sandbox-wide mount + `memory/` IT (8), `markTooLarge` conflict fence + UT (10), evict/delete store-first ordering (11), id validation (12), legacy backfill (14); 13 resolves through ain#217/extension.\n2. The wiring leg (9) proceeds per the split as card 2/2 with E2E-1/2/3 + stock-Fa zero-network REG — this PR can merge as substrate once 8/10/11/12/14/15 are fixed and the body keeps `Refs`, not `Closes`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-04:37b98dcd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-04",
+      "updatedAt": "2026-12-04",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The rework verifiably fixes all six code findings — CRAP ratchet (status→label table, CC 11→1), 4 GiB upload cap, `createFileExclusive` capture + documented-implicit `createDir`, page-owned pagination cursor, redacted error bodies, quiet scheduled arms (115 cloud + 45 flutter_app drive tests green, format/analyze clean, stray `x` deleted, changelog added). One item blocks approval: the PR still says **\"Closes #2618\"** while shipping only the substrate.\n\n**Key Issues**:\n- ⚠️ **PR metadata still claims the full GOAL** (thread 7, agreed split not executed): live title is \"[GOAL] Files = Drive…\" and the body is \"Closes #2618\", yet nothing constructs the stack (`notifyFilesVisible`/`scheduleFlush`/`notifyFocus` have no widget callers; `HydratingEnv`/`AinPlatformDriveProvider` are test-only; `evictToBudget` has no production caller). Merging as-is auto-closes #2618 with Files = Drive undelivered on every device. Per the split the author requested: **retitle to substrate wording (e.g. \"gh-2618 (1/2) drive-sync substrate: lazy engine, HydratingEnv, AIN provider\") and replace `Closes #2618` with `Refs #2618`** — a metadata-only edit, no CI cost.\n\n**Next Steps**:\n1. Update PR title/body per the split (above); the wiring leg (\"host wiring: identity → HydratingEnv/DriveSyncController into FilesAppPanel/FileBrowser + badges/actions + E2E-1/2/3\") must exist as the follow-up before #2618 can close.\n2. Re-approve after the metadata edit — no code changes are needed; the six fixed threads are marked resolved.\n\n**Digest** (💡/🪶 advisory, not threaded): `ain_platform_drive_provider.dart:500-502,541` — `modifiedAt` still falls back to epoch-1970 on missing `updated_at` (frozen lines, unchanged this round; worth fixing in the wiring leg when real items flow) · `drive_sync_controller.dart:123` — `notifyFocus() => pull()` keeps the user-initiated rethrow; when the wiring leg binds it to a focus listener, route it through a quiet arm or an observed future so the F6 class of unhandled-zone-error doesn't return."
+    }
+  ]
+}
