@@ -108,6 +108,21 @@ bool isPlaceholderConnection(AgentConfig config) {
 /// resolution as the widget tree), English in no-binding contexts.
 String noProviderConnectedMessage() => processL10n().chatNoProviderConnected;
 
+/// The live connection as an [AgentConfig] — the request-time shape every
+/// send-path guard checks ([AgentServiceSendGuard.liveConnectionRowProblem]
+/// and `AgentServiceRuns.completeOnce`): the live provider kind + the model
+/// actually selected + the active endpoint/key. ONE construction so a new
+/// live-config field strengthens every guard together instead of the two
+/// guards drifting apart (gh-2640 rework, review digest note).
+AgentConfig liveConnectionConfig(AgentService service) {
+  return AgentConfig(
+    providerKind: service.providerKindValue,
+    modelId: service.agent.state.model.id,
+    baseUrl: service.activeBaseUrlValue,
+    apiKey: service.activeApiKey,
+  );
+}
+
 /// The registry-row half of the guard only (issue #327 review MAJOR 2):
 /// boot restore DEGRADES on this half (warn + refuse the request at send
 /// time), while the credential half still refuses the boot outright - a
@@ -258,12 +273,7 @@ extension AgentServiceSendGuard on AgentService {
   String? liveConnectionRowProblem() {
     final registry = bootProviderRegistry;
     if (AgentService.isOnDeviceKind(providerKindValue)) return null;
-    final config = AgentConfig(
-      providerKind: providerKindValue,
-      modelId: agent.state.model.id,
-      baseUrl: activeBaseUrlValue,
-      apiKey: activeApiKey,
-    );
+    final config = liveConnectionConfig(this);
     // Issue #633 AC2: the live trajectory shows a send dispatched with
     // model: "" — an unresolved model must fail fast BY NAME before any
     if (config.modelId.isEmpty) {
@@ -325,10 +335,14 @@ extension ProviderLinkage on AgentService {
     if (config == null) return false;
     // The shared non-runnable marker (gh-2640 AC3) — the kind check rides
     // on the service's live provider kind, not the restored config's.
-    return config.modelId == placeholderModelId &&
-        config.baseUrl.isEmpty &&
-        config.apiKey.isEmpty &&
-        !AgentService.isOnDeviceKind(providerKindValue);
+    return isPlaceholderConnection(
+      AgentConfig(
+        providerKind: providerKindValue,
+        modelId: config.modelId,
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+      ),
+    );
   }
 
   /// Registry providers that can serve the chat on this surface: a real

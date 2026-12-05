@@ -395,38 +395,7 @@ final class ProviderHttpError implements Exception {
 /// Simplified port of pi's `formatProviderError(normalizeProviderError(e))`:
 /// there is no SDK whose error shapes need probing here.
 String formatProviderError(Object error) {
-  if (error is ProviderHttpError) {
-    if (error.answeredHtml) return _formatHtmlAnswer(error);
-    if (error.answeredJson) return _formatJsonAnswer(error);
-    final redirect = _formatAuthRedirect(error);
-    if (redirect != null) return redirect;
-
-    // Issue #867: a structured 429 renders the human message — plan,
-    // server-derived reset, next step. The raw payload stays on
-    // [RateLimitInfo.rawBody] and never reaches the transcript.
-    if (error.rateLimit case final rateLimit?) {
-      return '${error.statusCode}: ${formatRateLimitMessage(rateLimit)}';
-    }
-
-    final body = error.body.trim();
-    if (body.isEmpty) {
-      return 'Request failed with status ${error.statusCode}';
-    }
-    // gh-2640 AC2: a non-JSON body is never a readable provider diagnosis —
-    // an HTML page (nginx 405, a login portal) or a gateway one-liner dumped
-    // raw into the transcript is transcript junk the user cannot act on.
-    // Summarize with the status and the endpoint instead; JSON bodies keep
-    // the classic format below — they ARE the provider's own diagnosis
-    // (pinned by provider_common_test.dart), bounded and redacted (gh-2476).
-    if (!looksLikeJsonPayload(body)) {
-      final kind = looksLikeMarkupPayload(body) ? 'HTML' : 'non-JSON';
-      return '${error.statusCode}: ${_endpointName(error)} answered with a '
-          '$kind response instead of a provider error';
-    }
-    // gh-2476: the non-200 body rides the retry path bounded (≤2KB) and
-    // redacted — it is the provider's own diagnosis, but untrusted text.
-    return '${error.statusCode}: ${redactProviderPayload(body)}';
-  }
+  if (error is ProviderHttpError) return _formatHttpError(error);
   if (error is http.ClientException) {
     return error.message;
   }
@@ -446,6 +415,47 @@ String formatProviderError(Object error) {
     return error.message;
   }
   return error.toString();
+}
+
+/// The [ProviderHttpError] half of [formatProviderError] — the body-shape
+/// dispatch (HTML answer, JSON answer, auth redirect, rate limit, then the
+/// raw-body diagnosis). Its own function so the CRAP ratchet
+/// (crap4dart.yaml, threshold 12.0) holds: the dispatch chain is long, and
+/// inlining it in [formatProviderError] pushed CC past the gate (gh-2640
+/// rework, CI "CRAP + duplication").
+String _formatHttpError(ProviderHttpError error) {
+  if (error.answeredHtml) return _formatHtmlAnswer(error);
+  if (error.answeredJson) return _formatJsonAnswer(error);
+  final redirect = _formatAuthRedirect(error);
+  if (redirect != null) return redirect;
+
+  // Issue #867: a structured 429 renders the human message — plan,
+  // server-derived reset, next step. The raw payload stays on
+  // [RateLimitInfo.rawBody] and never reaches the transcript.
+  if (error.rateLimit case final rateLimit?) {
+    return '${error.statusCode}: ${formatRateLimitMessage(rateLimit)}';
+  }
+
+  final body = error.body.trim();
+  if (body.isEmpty) {
+    return 'Request failed with status ${error.statusCode}';
+  }
+  if (!looksLikeJsonPayload(body)) return _formatUnreadableBody(error, body);
+  // gh-2476: the non-200 body rides the retry path bounded (≤2KB) and
+  // redacted — it is the provider's own diagnosis, but untrusted text.
+  return '${error.statusCode}: ${redactProviderPayload(body)}';
+}
+
+/// gh-2640 AC2: a non-JSON body is never a readable provider diagnosis —
+/// an HTML page (nginx 405, a login portal) or a gateway one-liner dumped
+/// raw into the transcript is transcript junk the user cannot act on.
+/// Summarize with the status and the endpoint instead; JSON bodies keep
+/// the classic format — they ARE the provider's own diagnosis
+/// (pinned by provider_common_test.dart), bounded and redacted (gh-2476).
+String _formatUnreadableBody(ProviderHttpError error, String body) {
+  final kind = looksLikeMarkupPayload(body) ? 'HTML' : 'non-JSON';
+  return '${error.statusCode}: ${_endpointName(error)} answered with a '
+      '$kind response instead of a provider error';
 }
 
 /// Marker used by UIs to detect an "auth session expired" provider error

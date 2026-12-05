@@ -22,15 +22,10 @@ extension AgentServiceRuns on AgentService {
     // gh-2640 AC1: the placeholder boot shape must never produce a network
     // request on any path — JS-app and subagent features ride this handler,
     // so the doomed pre-sign-in request is refused here too (fail fast
-    // with the same localized message the chat send guard uses).
-    if (isPlaceholderConnection(
-      AgentConfig(
-        providerKind: providerKindValue,
-        modelId: model.id,
-        baseUrl: activeBaseUrlValue,
-        apiKey: activeApiKey,
-      ),
-    )) {
+    // with the same localized message the chat send guard uses). The live
+    // shape comes from [liveConnectionConfig] — the same single
+    // construction the send guard checks, so the two guards cannot drift.
+    if (isPlaceholderConnection(liveConnectionConfig(this))) {
       throw StateError(noProviderConnectedMessage());
     }
     final agent = Agent(
