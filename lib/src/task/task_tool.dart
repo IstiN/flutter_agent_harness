@@ -37,6 +37,7 @@ import '../model.dart';
 import '../model_roles/model_resolver.dart';
 import '../session/session_tree.dart';
 import '../prompts/prompts.g.dart';
+import '../types.dart' show Usage;
 import 'agent_registry.dart';
 import 'child_session_io.dart';
 import 'output_manager.dart';
@@ -350,6 +351,7 @@ final class TaskToolConfig {
     this.replyAutoSpill,
     this.deliverableArtifactSink,
     this.deliverableArtifactSource,
+    this.onChildTurnUsage,
   }) : semaphore = Semaphore(normalizeConcurrencyLimit(maxConcurrent)),
        outputs = outputs ?? AgentOutputStore(),
        jobManager = jobManager ?? TaskJobManager();
@@ -464,6 +466,11 @@ final class TaskToolConfig {
   final Future<List<Map<String, dynamic>>> Function()?
   deliverableArtifactSource;
 
+  /// Per-turn child usage sink (gh-2632 rework): rides the executor's
+  /// billing path so the host folds every child assistant turn's raw
+  /// usage into the leg's `token usage:` meter. Null = no sink.
+  final void Function(Usage usage)? onChildTurnUsage;
+
   /// The session-shared executor (issue #222): the `task` tool runs
   /// through it, and hosts pass [TaskExecutor.resumeChild] to
   /// `subagentMonitoringTools` so `task_resume`/`task_send` continue
@@ -496,6 +503,7 @@ final class TaskToolConfig {
     replyAutoSpill: replyAutoSpill,
     deliverableArtifactSink: deliverableArtifactSink,
     deliverableArtifactSource: deliverableArtifactSource,
+    onChildTurnUsage: onChildTurnUsage,
   );
 }
 
