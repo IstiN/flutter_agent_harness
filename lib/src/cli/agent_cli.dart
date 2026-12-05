@@ -113,6 +113,7 @@ import '../redact/redaction_hooks.dart';
 import '../redact/redaction_pipeline.dart';
 import '../ttsr/ttsr.dart';
 import '../types.dart';
+import '../usage/run_usage_line.dart';
 import '../usage_summary.dart';
 
 // The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
@@ -322,6 +323,7 @@ export 'agent_cli_compaction.dart'
         overWindowReliefVerdict;
 export 'agent_cli_headless_exit.dart' show AgentCliHeadlessExit;
 export 'agent_cli_exit_compaction.dart' show AgentCliExitCompaction;
+export 'agent_cli_run_usage.dart' show AgentCliRunUsage;
 
 // W4-11 hub/subagents: the former parts below are real libraries now.
 // Their `export`s keep the pre-change public API on the facade; the
@@ -1568,6 +1570,14 @@ class AgentCli {
   /// Internal: shared across the agent_cli facade files.
   @internal
   final usage = UsageAccumulator();
+
+  /// The per-leg token-usage meter (gh-2632): every finished assistant
+  /// turn and every rendered compaction marker folds here — session
+  /// switches reset [usage] but NOT this leg-level meter — and the exit
+  /// paths print it as the one-line `token usage:` economics record.
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  final runUsage = RunUsageMeter();
 
   // GOAL #2394 (D8/D9): the post-run soft trigger's hysteresis and the
   // `compacting` gate; the compaction extension tunes and reads it.

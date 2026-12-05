@@ -373,6 +373,7 @@ export 'src/hosts/app_host_profile.dart';
 export 'src/telemetry/agent_telemetry.dart';
 export 'src/types.dart';
 export 'src/user_text.dart';
+export 'src/usage/run_usage_line.dart';
 export 'src/usage/usage_chain.dart';
 export 'src/usage/usage_fold.dart';
 export 'src/usage/usage_hygiene.dart';
