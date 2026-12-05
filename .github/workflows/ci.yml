@@ -2447,6 +2447,12 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    outputs:
+      # gh-2642 rework: the pixel verdict of THIS head, exposed for the
+      # golden-regen-arm job. steps.golden-reg is continue-on-error, so
+      # its outcome (not the job result) is the only drift signal; an
+      # empty value means the step never ran (setup failure / skip).
+      golden-reg: ${{ steps.golden-reg.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # EXACT patch — the golden baselines are pixel-sensitive to the
@@ -2514,15 +2520,26 @@ jobs:
   # `labeled` event and golden-regen.yml would never start (the same
   # reason the PR watchdog retrigger and the golden commit-back push ride
   # the PAT). Fork PRs carry no secrets, so they keep the manual opt-in
-  # (their commit-back is fork-guarded anyway). The label is added only
-  # when absent: a present label fires no second `labeled` event, so every
-  # later validation dispatch is inert and the operator-controlled
-  # remove + re-add stays the single re-arm path (no regen loop).
+  # (their commit-back is fork-guarded anyway).
+  #
+  # gh-2642 rework (thread PRRT_kwDOTXdlLc7AL9oe): the arm is no longer
+  # one-shot per PR. It consumes the informational leg's pixel verdict
+  # (needs.flutter-app-goldens.outputs.golden-reg): a RED comparison on
+  # ANY validated head means the committed baselines no longer cover it —
+  # the arm removes and re-adds the label (the unlabeled event fires
+  # nothing; the re-add fires the one labeled event golden-regen.yml
+  # listens to), re-arming the authoritative repair path for that head.
+  # On a [golden-regen] auto-commit head whose comparison still fails,
+  # the re-added label starts a run that the check-head loop guard
+  # skips — no new head is created, so re-arming cannot loop. A green
+  # comparison keeps the idempotent add-when-absent arm: a present label
+  # fires no second labeled event, so every later green validation
+  # dispatch is inert.
   # ─────────────────────────────────────────────────────────────────────────
   golden-regen-arm:
     name: Auto-arm golden-regen label (app/shared diffs)
     runs-on: ubuntu-24.04-arm
-    needs: [release-pending, release-dedupe, changes]
+    needs: [release-pending, release-dedupe, changes, flutter-app-goldens]
     if: >-
       (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
       (needs.changes.outputs.app == 'true' || needs.changes.outputs.shared == 'true') &&
@@ -2531,12 +2548,13 @@ jobs:
     permissions:
       contents: read # GITHUB_TOKEN stays read-only — the arm rides the PAT
     steps:
-      - name: Add the golden-regen label to the validated PR
+      - name: Arm golden-regen on the validated PR (re-arm on drift)
         env:
           HAS_PAT: ${{ secrets.RELEASE_PAT != '' }}
           GH_TOKEN: ${{ secrets.RELEASE_PAT }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GOLDEN_REG: ${{ needs.flutter-app-goldens.outputs.golden-reg }}
         run: |
           set -euo pipefail
           if [ "$HAS_PAT" != 'true' ]; then
@@ -2554,8 +2572,21 @@ jobs:
             echo '::notice::no open PR for this head — nothing to arm'
             exit 0
           fi
+          # gh-2642 rework: a RED informational comparison on THIS head
+          # means the committed baselines no longer cover it — re-arm the
+          # repair path on every drifted head, not just the first. The
+          # unlabeled event fires nothing; the re-add fires the one
+          # labeled event golden-regen.yml listens to. On a [golden-regen]
+          # auto-commit head the check-head loop guard still skips the
+          # re-run, so this cannot loop.
+          if [ "$GOLDEN_REG" = 'failure' ]; then
+            echo '::warning::informational golden comparison failed on this head — re-arming golden-regen (label remove + re-add)'
+            gh pr edit "$pr" --remove-label golden-regen 2>/dev/null || true
+            gh pr edit "$pr" --add-label golden-regen
+            exit 0
+          fi
           if gh pr view "$pr" --json labels --jq '.labels[].name' | grep -Fxq 'golden-regen'; then
-            echo '::notice::golden-regen already armed; remove and re-add the label to re-run it'
+            echo '::notice::golden-regen already armed and the baselines verify green — nothing to re-arm'
             exit 0
           fi
           gh pr edit "$pr" --add-label golden-regen

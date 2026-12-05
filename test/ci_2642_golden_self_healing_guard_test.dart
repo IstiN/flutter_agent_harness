@@ -151,9 +151,11 @@ void main() {
         contains('labels'),
         reason:
             're-labeling an already-armed PR is a no-op event-wise, but '
-            'the check keeps every validation dispatch cheap and the '
-            'operator-controlled re-add (remove + re-add) the ONLY way a '
-            'second labeled event fires — no regen loop',
+            'the check keeps every validation dispatch cheap. A second '
+            'labeled event on a green head stays impossible; since the '
+            'gh-2642 rework the automation itself removes + re-adds the '
+            'label when the informational comparison fails (R3) — '
+            'still no regen loop (the [golden-regen] head guard)',
       );
     });
 
@@ -167,6 +169,112 @@ void main() {
       );
     });
   });
+  group(
+    'gh-2642 R3 — drift on ANY head re-arms the repair (thread PRRT_kwDOTXdlLc7AL9oe)',
+    () {
+      test(
+        'the informational leg exposes its pixel verdict as a job output',
+        () {
+          final leg = jobs['flutter-app-goldens'] as YamlMap;
+          final outputs = leg['outputs'];
+          expect(
+            outputs,
+            isA<YamlMap>(),
+            reason:
+                'the arm must read the comparison verdict of the SAME head '
+                'it validates — without the exposed outcome it cannot tell '
+                'drift from stability and the arm stays one-shot per PR',
+          );
+          expect(
+            (outputs as YamlMap)['golden-reg'].toString(),
+            contains('steps.golden-reg.outcome'),
+            reason:
+                'steps.golden-reg is continue-on-error, so its OUTCOME '
+                '(not the job result) is the only pixel-drift signal',
+          );
+        },
+      );
+
+      test('the arm needs the informational leg', () {
+        final arm = jobs['golden-regen-arm'] as YamlMap;
+        expect(
+          arm['needs'].toString(),
+          contains('flutter-app-goldens'),
+          reason:
+              'the reviewer-specified wiring: arm off the informational '
+              "leg's outcome — a leg still running or failed on setup "
+              'must not re-arm the repair path',
+        );
+      });
+
+      test('a red comparison on ANY head removes and re-adds the label', () {
+        final arm = jobs['golden-regen-arm'] as YamlMap;
+        final step = stepByName(arm, 'golden-regen');
+        final env = step['env'] as YamlMap;
+        expect(
+          env['GOLDEN_REG'].toString(),
+          contains('needs.flutter-app-goldens.outputs.golden-reg'),
+          reason: 'the re-arm decision must consume the exposed verdict',
+        );
+        final run = step['run'].toString();
+        expect(
+          run,
+          contains('"\$GOLDEN_REG" = \'failure\''),
+          reason: 'drift is signaled exactly by outcome failure',
+        );
+        expect(
+          run,
+          contains('--remove-label golden-regen'),
+          reason:
+              'a present label fires no second labeled event, so the '
+              'stale label must be removed before the re-add',
+        );
+        expect(
+          run,
+          contains('--add-label golden-regen'),
+          reason:
+              'the re-add fires the one labeled event golden-regen.yml '
+              'listens to — the unlabeled event fires nothing',
+        );
+        expect(
+          run,
+          contains('::warning::'),
+          reason:
+              'the re-arm must be visible on the run — a silently '
+              're-added label hides why the macOS repair path started',
+        );
+      });
+
+      test('the re-arm stays loop-safe and fork-safe', () {
+        final run = stepByName(
+          jobs['golden-regen-arm'] as YamlMap,
+          'golden-regen',
+        )['run'].toString();
+        // The re-arm branch sits BEHIND the fork guard: no PAT, no labels.
+        final rearm = run.indexOf('--remove-label');
+        final forkGuard = run.indexOf('HAS_PAT');
+        expect(
+          rearm,
+          greaterThan(forkGuard),
+          reason:
+              'fork PRs carry no secrets — the remove + re-add must never '
+              'run there (the notice-and-skip path precedes it)',
+        );
+        // Loop safety lives in golden-regen.yml (pinned below): on a
+        // [golden-regen] auto-commit head whose comparison STILL fails,
+        // the re-add starts a run that check-head skips — no new head is
+        // ever created, so the re-arm cannot loop.
+        final regen = jobsOf(goldenRegen)['regen'] as YamlMap;
+        expect(
+          regen['if'].toString(),
+          contains("needs.check-head.outputs.skip == 'false'"),
+          reason:
+              'a re-arm on a [golden-regen] head must be skipped by the '
+              'loop guard, not re-capture the same head forever',
+        );
+      });
+    },
+  );
 
   group('gh-2642 R2 — a red verify is never a silent green', () {
     final regen = jobsOf(goldenRegen)['regen'] as YamlMap;

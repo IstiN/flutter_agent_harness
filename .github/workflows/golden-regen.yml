@@ -7,8 +7,10 @@ name: 🖼 golden-regen
 # the automation loop without suppressing any other CI on the auto-commit.
 # Runs when the 'golden-regen' label is added to a PR (the workflow file
 # lives on the PR branch; pull_request events execute the branch's copy
-# against the merge ref). Remove the label and re-add to re-capture. The
-# guard skips any head whose commit message carries [golden-regen]: to
+# against the merge ref). Remove the label and re-add to re-capture; the
+# ci.yml golden-regen-arm job also re-arms automatically whenever the
+# informational macOS comparison fails on a validated head. The guard
+# skips any head whose commit message carries [golden-regen]: to
 # re-capture on such a head, push a new commit first, then remove and
 # re-add the label.
 on:

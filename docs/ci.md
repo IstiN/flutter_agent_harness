@@ -42,7 +42,11 @@ The `golden-regen` label arms the authoritative macOS golden check. The
 `ci.yml` `golden-regen-arm` job adds it automatically to same-repo PRs whose
 validated diff touches the app or shared classifier paths (a fork PR or a
 missing `RELEASE_PAT` keeps the manual opt-in), so rendering drift is
-repaired at PR time without a human. `golden-regen.yml` uses the same
+repaired at PR time without a human. The arm is drift-driven, not one-shot:
+it reads the informational macOS comparison's outcome for the validated
+head, and whenever that comparison fails — on the first head or any later
+push — it removes and re-adds the label, which re-runs
+`golden-regen.yml` on exactly that head. `golden-regen.yml` uses the same
 self-hosted `macos-m5` pool, Flutter 3.50.0, bundled fonts, and `TZ=UTC`
 contract for both verification and capture:
 
@@ -60,11 +64,13 @@ contract for both verification and capture:
 - The commit job never targets `main`, never force-pushes, and never pushes to
   fork PRs. A head whose commit message contains `[golden-regen]` skips the
   regen path, preventing a capture/commit loop. To re-capture on such a head,
-  push a new commit first, then remove and re-add the label (the label is
-  never re-added by automation — a present label fires no second event). The
-  push uses the established `RELEASE_PAT` pattern rather than `GITHUB_TOKEN`,
-  so every other PR workflow still runs on the new head; the commit
-  deliberately has no `[skip ci]`.
+  push a new commit first, then remove and re-add the label (a green
+  comparison on an already-armed head fires no second `labeled` event — only
+  a failed comparison makes automation re-add the label, and a re-arm on a
+  `[golden-regen]` head is skipped by the loop guard rather than looping).
+  The push uses the established `RELEASE_PAT` pattern rather than
+  `GITHUB_TOKEN`, so every other PR workflow still runs on the new head; the
+  commit deliberately has no `[skip ci]`.
 
 No Linux leg compares these macOS-rendered baselines. The legacy `ci.yml`
 comparison is non-blocking informational diagnostics only (its failure diffs
