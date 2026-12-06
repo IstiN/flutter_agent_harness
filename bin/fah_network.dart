@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http; // the auto-update probe client
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/io.dart';
 import 'package:flutter_agent_harness/src/cli/network_commands.dart';
+import 'package:flutter_agent_harness/src/network/connector/connector_daemon_recovery_io.dart';
 import 'package:flutter_agent_harness/src/network/network_account_client.dart';
 // The ONLY place the core CLI imports the hub client package: downstream
 // forks that want a different or no hub client patch this import and the

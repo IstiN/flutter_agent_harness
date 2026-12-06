@@ -16,6 +16,10 @@ import 'dart:io';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/io.dart';
+// Direct src import (NOT only the io.dart barrel): the recovery entry point
+// is @internal and hidden from the barrel's public API (gh-2605 rework, the
+// #2546 W1-1 rule) — tests import the library directly.
+import 'package:flutter_agent_harness/src/network/connector/connector_daemon_recovery_io.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart';
 import 'package:test/test.dart';
 

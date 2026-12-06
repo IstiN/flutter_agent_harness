@@ -59,6 +59,11 @@ export 'src/tools/sqlite/sqlite3_engine_stub.dart'
 // never enters lib/flutter_agent_harness.dart.
 export 'src/network/connector/device_transport_io.dart';
 export 'src/network/connector/connector_daemon_io.dart';
-export 'src/network/connector/connector_daemon_recovery_io.dart';
+// gh-2605 rework: `ensureConnectorDaemonRunning` is @internal (bin/-layer
+// composition boundary) — the #2546 W1-1 rule hides promoted internal
+// helpers from the barrel's public API; `bin/fah_network.dart` and the
+// recovery tests import the library directly.
+export 'src/network/connector/connector_daemon_recovery_io.dart'
+    hide ensureConnectorDaemonRunning;
 export 'src/network/connector/connector_autostart_io.dart';
 export 'src/network/connector/connector_autostart_backfill_io.dart';
