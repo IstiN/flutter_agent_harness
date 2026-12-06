@@ -26,6 +26,9 @@ import 'builtin_tools_read_archive.dart';
 import 'builtin_tools_read_sqlite.dart';
 import 'builtin_tools_truncate.dart';
 import 'builtin_tools_write_edit.dart';
+import 'image_pipeline.dart'
+    show defaultImageMaxBase64Bytes, defaultImageMaxDimension;
+import 'image_pipeline_executor.dart';
 import 'inspect_image.dart';
 import 'misuse_policy.dart';
 import 'read_selector.dart';
@@ -167,6 +170,9 @@ AgentTool readFileTool(
   bool Function()? transcribeAvailable,
 }) {
   final store = snapshots ?? HashlineSnapshotStore();
+  // gh-2645 ask 4: per-session processed-image cache — one tool instance
+  // per agent session, so the cache lives and dies with the session.
+  final imageCache = ProcessedImageCache();
   return AgentTool(
     name: 'read',
     label: 'read',
@@ -235,87 +241,24 @@ AgentTool readFileTool(
       // embedded copy before any filesystem access.
       final embedded = _resolveBuiltinText(path, builtinText);
       if (embedded == null) {
-        final binaryRead = await env.readBinaryFile(path);
-        if (binaryRead.isErr) {
-          // gh-1444 AC1: a skill pointer sibling (<path>.pointer) resolves
-          // the read onto the compiled-in builtin body — the seeded
-          // `.fah/skills/<name>/SKILL.md.pointer` files become transparent.
-          // A present-but-invalid pointer is refused loudly (E1); no
-          // pointer keeps the original error.
-          final followed = await followSkillPointer(
-            path,
-            (pointerPath) async =>
-                (await env.readTextFile(pointerPath)).valueOrNull,
-          );
-          switch (followed) {
-            case SkillPointerResolved(:final text):
-              return withNotice(
-                await _readTextContent(
-                  env,
-                  store,
-                  path,
-                  parsed,
-                  offset,
-                  limit,
-                  text,
-                  hashlineMode,
-                  cancelToken,
-                ),
-                windowNotice,
-              );
-            case SkillPointerRefused(:final reason):
-              throw StateError('read $path: skill pointer refused: $reason');
-            case SkillPointerAbsent():
-              throw StateError('${binaryRead.errorOrNull}');
-          }
-        } else {
-          final bytes = binaryRead.valueOrNull!;
-          cancelToken?.throwIfCancelled();
-
-          final imageResult = await _readImageResult(
-            path,
-            bytes,
-            parsed,
-            model,
-            vision: vision,
-            autoInspect: autoInspect,
-            onImageUsage: onImageUsage,
-            cancelToken: cancelToken,
-          );
-          if (imageResult != null) {
-            return withNotice(imageResult, windowNotice);
-          }
-          // gh-1985 C1: a video extension routes the bytes natively — to a
-          // video-capable chat model (VideoContent rides), else to the
-          // configured media/vision slot with attribution; without either,
-          // today's behavior (the AC10 note when the host opted in, else
-          // the plain fall-through) keeps byte-identical.
-          final videoResult = await _readVideoResult(
-            path,
-            bytes,
-            parsed,
-            model,
-            vision: vision,
-            autoInspect: autoInspect,
-            onImageUsage: onImageUsage,
-            cancelToken: cancelToken,
-          );
-          if (videoResult != null) {
-            return withNotice(videoResult, windowNotice);
-          }
-          // Audio/video files (gh-1984 AC10): an honest note naming the
-          // tool/slot/host instead of a bare fall-through. The gate keeps
-          // hosts without media wiring byte-identical to today.
-          final mediaNote = mediaFileReadNotes
-              ? _mediaFileNote(path, transcribeAvailable: transcribeAvailable)
-              : null;
-          if (mediaNote != null) {
-            return withNotice(
-              ToolExecutionResult(content: [TextContent(text: mediaNote)]),
-              windowNotice,
-            );
-          }
-        }
+        final media = await _readNonTextTarget(
+          env,
+          store,
+          path,
+          parsed,
+          offset,
+          limit,
+          hashlineMode,
+          imageCache,
+          model: model,
+          vision: vision,
+          autoInspect: autoInspect,
+          onImageUsage: onImageUsage,
+          cancelToken: cancelToken,
+          mediaFileReadNotes: mediaFileReadNotes,
+          transcribeAvailable: transcribeAvailable,
+        );
+        if (media != null) return withNotice(media, windowNotice);
       }
 
       return withNotice(
@@ -334,6 +277,153 @@ AgentTool readFileTool(
       );
     },
   );
+}
+
+/// The `embedded == null` branch of [readFileTool] — a real filesystem
+/// target that may be a cached image (gh-2645 ask 4), a skill pointer,
+/// an image, a video, or an opted-in media note. Returns null when the
+/// bytes are none of those, so the caller falls through to the plain
+/// text read. Split from the dispatcher so the gate's complexity census
+/// stays per-stage (the CI CRAP ratchet measures per function).
+Future<ToolExecutionResult?> _readNonTextTarget(
+  ExecutionEnv env,
+  HashlineSnapshotStore store,
+  String path,
+  ReadSelector parsed,
+  int? offset,
+  int? limit,
+  bool hashlineMode,
+  ProcessedImageCache imageCache, {
+  Model? Function()? model,
+  Future<InspectImageConfig?> Function()? vision,
+  bool Function()? autoInspect,
+  void Function(Usage usage)? onImageUsage,
+  CancelToken? cancelToken,
+  bool mediaFileReadNotes = false,
+  bool Function()? transcribeAvailable,
+}) async {
+  // gh-2645 ask 4: a hit on the processed-image cache (path + mtime +
+  // size) serves the cached inline payload without re-reading or
+  // re-decoding the file — the agent's repeated reads of one photo
+  // cost a stat, not a decode.
+  final stat = await env.fileInfo(path);
+  final cached = stat.isOk
+      ? imageCache.get(_imageCacheKey(path, stat.valueOrNull!))
+      : null;
+  if (cached != null) {
+    if (parsed is! ReadSelectorNone) {
+      throw StateError(
+        'Line selectors (:N, :A-B, :raw) apply to text files; '
+        "'$path' is an image.",
+      );
+    }
+    return _imageToolResult(
+      path,
+      cached,
+      model,
+      vision: vision,
+      autoInspect: autoInspect,
+      onImageUsage: onImageUsage,
+      cancelToken: cancelToken,
+    );
+  }
+  final binaryRead = await env.readBinaryFile(path);
+  if (binaryRead.isErr) {
+    return _skillPointerResult(
+      env,
+      store,
+      path,
+      parsed,
+      offset,
+      limit,
+      hashlineMode,
+      binaryRead.errorOrNull,
+      cancelToken,
+    );
+  }
+  final bytes = binaryRead.valueOrNull!;
+  cancelToken?.throwIfCancelled();
+
+  final imageResult = await _readImageResult(
+    path,
+    bytes,
+    parsed,
+    model,
+    imageCache: imageCache,
+    stat: stat.isOk ? stat.valueOrNull : null,
+    vision: vision,
+    autoInspect: autoInspect,
+    onImageUsage: onImageUsage,
+    cancelToken: cancelToken,
+  );
+  if (imageResult != null) return imageResult;
+  // gh-1985 C1: a video extension routes the bytes natively — to a
+  // video-capable chat model (VideoContent rides), else to the
+  // configured media/vision slot with attribution; without either,
+  // today's behavior (the AC10 note when the host opted in, else
+  // the plain fall-through) keeps byte-identical.
+  final videoResult = await _readVideoResult(
+    path,
+    bytes,
+    parsed,
+    model,
+    vision: vision,
+    autoInspect: autoInspect,
+    onImageUsage: onImageUsage,
+    cancelToken: cancelToken,
+  );
+  if (videoResult != null) return videoResult;
+  // Audio/video files (gh-1984 AC10): an honest note naming the
+  // tool/slot/host instead of a bare fall-through. The gate keeps
+  // hosts without media wiring byte-identical to today.
+  final mediaNote = mediaFileReadNotes
+      ? _mediaFileNote(path, transcribeAvailable: transcribeAvailable)
+      : null;
+  if (mediaNote != null) {
+    return ToolExecutionResult(content: [TextContent(text: mediaNote)]);
+  }
+  return null;
+}
+
+/// The read-binary-error branch of [_readNonTextTarget]: gh-1444 AC1 — a
+/// skill pointer sibling (`<path>.pointer`) resolves the read onto the
+/// compiled-in builtin body — the seeded
+/// `.fah/skills/<name>/SKILL.md.pointer` files become transparent.
+/// A present-but-invalid pointer is refused loudly (E1); no pointer keeps
+/// the original error ([originalError]).
+Future<ToolExecutionResult> _skillPointerResult(
+  ExecutionEnv env,
+  HashlineSnapshotStore store,
+  String path,
+  ReadSelector parsed,
+  int? offset,
+  int? limit,
+  bool hashlineMode,
+  Object? originalError,
+  CancelToken? cancelToken,
+) async {
+  final followed = await followSkillPointer(
+    path,
+    (pointerPath) async => (await env.readTextFile(pointerPath)).valueOrNull,
+  );
+  switch (followed) {
+    case SkillPointerResolved(:final text):
+      return _readTextContent(
+        env,
+        store,
+        path,
+        parsed,
+        offset,
+        limit,
+        text,
+        hashlineMode,
+        cancelToken,
+      );
+    case SkillPointerRefused(:final reason):
+      throw StateError('read $path: skill pointer refused: $reason');
+    case SkillPointerAbsent():
+      throw StateError('$originalError');
+  }
 }
 
 /// Probes [rawPath] for the extended read targets (archive inner paths and
@@ -374,6 +464,8 @@ Future<ToolExecutionResult?> _readImageResult(
   Uint8List bytes,
   ReadSelector parsed,
   Model? Function()? model, {
+  ProcessedImageCache? imageCache,
+  FileInfo? stat,
   Future<InspectImageConfig?> Function()? vision,
   bool Function()? autoInspect,
   void Function(Usage usage)? onImageUsage,
@@ -389,7 +481,49 @@ Future<ToolExecutionResult?> _readImageResult(
       "'$path' is an image.",
     );
   }
-  final processed = readProcessImage(bytes, format);
+  final processed = await imagePipelineExecutor.run(
+    ProcessImageJob(
+      bytes: bytes,
+      format: format,
+      maxDimension: defaultImageMaxDimension,
+      maxBase64Bytes: defaultImageMaxBase64Bytes,
+    ),
+  );
+  // gh-2645 ask 4: remember the processed payload under this file's
+  // stat; a later read of the SAME file serves it without re-decoding.
+  if (imageCache != null && stat != null) {
+    imageCache.put(_imageCacheKey(path, stat), processed);
+  }
+  return _imageToolResult(
+    path,
+    processed,
+    model,
+    vision: vision,
+    autoInspect: autoInspect,
+    onImageUsage: onImageUsage,
+    cancelToken: cancelToken,
+  );
+}
+
+/// gh-2645 ask 4: the processed-image cache identity — absolute-ish path
+/// plus the file's stat. Any byte-level change to the file moves mtime or
+/// size and invalidates.
+String _imageCacheKey(String path, FileInfo stat) =>
+    [stat.path, stat.mtimeMs, stat.size].join('|');
+
+/// The model-facing half of [_readImageResult], shared with the
+/// processed-image cache hit path (gh-2645 ask 4): a vision chat model
+/// gets the payload inline; a non-vision model routes through the
+/// auto-route / note helpers. Always renders a result — null never.
+Future<ToolExecutionResult> _imageToolResult(
+  String path,
+  InlineImageResult processed,
+  Model? Function()? model, {
+  Future<InspectImageConfig?> Function()? vision,
+  bool Function()? autoInspect,
+  void Function(Usage usage)? onImageUsage,
+  CancelToken? cancelToken,
+}) async {
   final currentModel = model?.call();
   final chatModelSeesImages =
       currentModel == null || currentModel.input.contains('image');

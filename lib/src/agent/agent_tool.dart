@@ -53,6 +53,7 @@ final class AgentTool extends Tool {
     super.parameters = const <String, dynamic>{},
     required this.execute,
     this.executionMode,
+    this.maxConcurrent,
     this.label,
     this.tier = ApprovalTier.exec,
   });
@@ -72,6 +73,16 @@ final class AgentTool extends Tool {
   /// contains this tool to execute one call at a time, even when the loop
   /// default is [ToolExecutionMode.parallel]. `null` keeps the loop default.
   final ToolExecutionMode? executionMode;
+
+  /// Concurrency budget for this tool (gh-2645): when the loop's parallel
+  /// batch executor finds more than this many calls of the tool IN FLIGHT,
+  /// the surplus queue in arrival order (FIFO) instead of starting. A
+  /// queued call aborts promptly when the run token cancels — Stop never
+  /// waits behind a queue it asked to abandon. `null` (the default) keeps
+  /// the unbounded parallel default; sequential batches serialize anyway.
+  /// Media-heavy tools (frame extraction, decode, probes) declare a small
+  /// budget — 2 is the right size for a phone.
+  final int? maxConcurrent;
 
   /// Human-readable label for UI display (ported from pi). Optional.
   final String? label;
