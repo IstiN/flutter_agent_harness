@@ -248,6 +248,39 @@ final class ProviderQueueEntry {
     );
   }
 
+  /// The inline `provider_config` string override, trimmed; null when the
+  /// key is absent, not a String, or blank (the referenced value wins).
+  static String? _trimmedOverride(
+    Map<Object?, Object?>? overrides,
+    String key,
+  ) {
+    final raw = overrides?[key];
+    return raw is String && raw.trim().isNotEmpty ? raw.trim() : null;
+  }
+
+  /// gh-2660: a keyless queue entry takes NO credential channel — neither
+  /// `apiKeyEnv` nor `refreshTokenEnv` (the refresh contradiction used to
+  /// parse fine and drop the marker depending on the environment).
+  static void _assertKeylessTakesNoCredential({
+    required bool keyless,
+    required String? apiKeyEnv,
+    required String? refreshTokenEnv,
+    required String where,
+  }) {
+    if (!keyless) return;
+    for (final (key, value) in [
+      ('apiKeyEnv', apiKeyEnv),
+      ('refreshTokenEnv', refreshTokenEnv),
+    ]) {
+      if (value != null) {
+        throw ConfigException(
+          '$where: "keyless" and "$key" are mutually exclusive — '
+          'a keyless entry takes no credential',
+        );
+      }
+    }
+  }
+
   /// Parses a `{"ref": name}` entry: fields resolve through the saved
   /// custom providers; inline `provider_config` overrides win (UT-ref).
   /// [resolveRef] returns the referenced provider's fields, or null when
@@ -265,43 +298,31 @@ final class ProviderQueueEntry {
         '$where: ref "$name" matches no customProviders entry',
       );
     }
-    final model = overrides?['model'] as String?;
-    final baseUrl = overrides?['baseUrl'] as String?;
-    final apiKeyEnv = overrides?['apiKeyEnv'] as String?;
-    final refreshTokenEnv = overrides?['refreshTokenEnv'] as String?;
+    final model = _trimmedOverride(overrides, 'model') ?? resolved.model;
+    final baseUrl = _trimmedOverride(overrides, 'baseUrl') ?? resolved.baseUrl;
+    final apiKeyEnv = _trimmedOverride(overrides, 'apiKeyEnv');
+    final refreshTokenEnv = _trimmedOverride(overrides, 'refreshTokenEnv');
     final keyless = overrides?['keyless'] == true || resolved.keyless;
-    if (keyless &&
-        ((apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty) ||
-            (refreshTokenEnv != null && refreshTokenEnv.trim().isNotEmpty))) {
-      throw ConfigException(
-        '$where: "keyless" and "${apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty ? 'apiKeyEnv' : 'refreshTokenEnv'}" '
-        'are mutually exclusive — a keyless entry takes no credential',
-      );
-    }
-    final contextWindow = _optionalInt(
-      overrides ?? const {},
-      'contextWindow',
-      where,
+    _assertKeylessTakesNoCredential(
+      keyless: keyless,
+      apiKeyEnv: apiKeyEnv,
+      refreshTokenEnv: refreshTokenEnv,
+      where: where,
     );
-    final maxTokens = _optionalInt(overrides ?? const {}, 'maxTokens', where);
     return ProviderQueueEntry(
       providerType: resolved.kind,
-      model: (model != null && model.trim().isNotEmpty)
-          ? model.trim()
-          : resolved.model,
-      baseUrl: (baseUrl != null && baseUrl.trim().isNotEmpty)
-          ? baseUrl.trim()
-          : resolved.baseUrl,
+      model: model,
+      baseUrl: baseUrl,
       // gh-2660: a keyless referenced entry carries NO key name — the
       // endpoint-scoped slot would never resolve and must never be probed.
-      apiKeyEnv: (apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty)
-          ? apiKeyEnv.trim()
-          : keyless
-          ? null
-          : resolved.keyName,
+      apiKeyEnv: keyless ? null : (apiKeyEnv ?? resolved.keyName),
       keyless: keyless,
-      contextWindow: contextWindow,
-      maxTokens: maxTokens,
+      contextWindow: _optionalInt(
+        overrides ?? const {},
+        'contextWindow',
+        where,
+      ),
+      maxTokens: _optionalInt(overrides ?? const {}, 'maxTokens', where),
       compaction: CompactionTuning.fromSection(
         overrides?['compaction'],
         label: '$where provider_config.compaction',

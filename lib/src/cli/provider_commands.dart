@@ -1145,215 +1145,299 @@ extension AgentCliProviderCommands on AgentCli {
           : '  model: $modelId';
       final rolesResolver = config.modelRolesResolver;
       if (rolesResolver != null) {
-        // Roles mode: pin the default role to the new provider/endpoint (a
-        // single-entry chain for this session), mirroring `/model <id>`.
-        // The key name MUST survive the pin: a typed key is persisted to the
-        // secure store under it; without a token the existing chain entry's /
-        // registry entry's keyName carries over — otherwise the pin silently
-        // drops the scoped key and the next turn reads the (stale) catalog
-        // env name instead ("the provider key reset itself").
-        // gh-2660: explicit keyless intent. A custom endpoint selected
-        // with no credential pins the EMPTY credential: no secret name is
-        // probed, no env ring is seeded, and a stale value under the
-        // endpoint's deterministic slot is never read (a fake token must
-        // not be the difference between a valid keyless connection and a
-        // failed switch). A saved entry's `keyless` marker is the
-        // deliberate choice and WINS UNCONDITIONALLY — including on the
-        // hosted default endpoint (review rework: the default-endpoint
-        // guard applies to INFERENCE only, never to a recorded intent).
-        // Without the marker the intent is inferred only when NO key
-        // material resolves for the endpoint and no scoped name is known,
-        // never on a hosted catalog default — their missing-key refusal
-        // stays loud. A freshly TYPED token is the user naming a key
-        // right now — it overrides a stored marker (deliberate named
-        // credentials are never stripped).
-        final keylessPin =
-            token == null &&
-            (keyless ||
-                (baseUrl != spec.defaultBaseUrl &&
-                    tokenKeyName == null &&
-                    rolesKeyNameFor(spec.name, baseUrl) == null &&
-                    (providerKeyFor(spec, baseUrl) ?? '').isEmpty));
-        final preservedName = keylessPin
-            ? null
-            : (tokenKeyName ?? rolesKeyNameFor(spec.name, baseUrl));
-        final pinnedKeyName = token != null
-            ? (preservedName ?? CustomProviderRegistry.keyNameFor(baseUrl))
-            : preservedName;
-        if (token != null) {
-          await storeProviderToken(
-            spec,
-            baseUrl,
-            token,
-            keyName: pinnedKeyName,
-          );
-          rolesResolver.addSecret(pinnedKeyName!, token);
-        } else {
-          // No fresh token: seed the resolver with the entry key name's
-          // env ring (FA_KEY_COPILOT_<NAME> + _2, …) so the pinned chain
-          // resolves (and rotates) without a secure store.
-          seedEnvKeyStack(rolesResolver, pinnedKeyName);
-        }
-        // Keep the session key field pointing at THIS endpoint's key (the
-        // non-roles branch below does the same): a roles-mode `/model`
-        // switch re-seeds the pinned chain from `apiKey` as "the session's
-        // live key material", so the stale startup key (resolved for a
-        // different profile's endpoint) would otherwise clobber this
-        // switch's key on the next model pick. A keyless pin forces the
-        // EMPTY session key — the stale key of the previous provider must
-        // never ride a later re-pin.
-        apiKey = keylessPin
-            ? ''
-            : (token ?? providerKeyFor(spec, baseUrl) ?? '');
-        // The previous chain is restored when the new pin fails to
-        // resolve (gh-2660 AC3): setDefaultChain mutates before
-        // applyToAgent throws, and a chain left pointing at the failed
-        // entry would persist the broken pin for the next boot.
-        final previousChain =
-            rolesResolver.config.roles[defaultModelRole] ?? const <ModelRef>[];
-        try {
-          rolesResolver.setDefaultChain([
-            ModelRef(
-              // gh-2602: a Copilot credential (host or key slot) under a
-              // non-copilot kind cannot authenticate — the written chain
-              // carries the credential's kind; every other pair keeps
-              // spec.name byte-identical.
-              provider: copilotChainProviderKind(
-                spec.name,
-                baseUrl: baseUrl,
-                apiKeyName: pinnedKeyName,
-              ),
-              modelId: modelId,
-              baseUrl: baseUrl,
-              apiKeyName: pinnedKeyName,
-              // gh-2660: the keyless pin carries NO key name — the resolver
-              // serves the empty credential without probing any secret.
-              keyless: keylessPin,
-              authHeader: authHeader,
-              // The chain serves from the pin: the CodeMie project must
-              // ride it or the pin bills the DEFAULT project (issue
-              // #1941).
-              project: project,
-            ),
-          ]);
-          rolesResolver.applyToAgent(agent);
-        } on ConfigException catch (error) {
-          if (previousChain.isNotEmpty) {
-            rolesResolver.setRoleChain(defaultModelRole, previousChain);
-          }
-          io.writeln('cannot switch provider: ${error.message}');
-          return;
-        }
-        streamFunction = agent.streamFunction;
-        // The cached model list belongs to the previous provider/endpoint.
-        modelCache = const [];
-        modelContextWindows = const {};
-        modelMaxTokens = const {};
-        modelInputModalities = const {};
-        lastModelList = null;
-        await session?.appendModelChange(
-          provider: spec.name,
-          modelId: modelId,
-          // A LIVE switch records the pin too: the session's own last
-          // model_change must re-bind to THIS entry on restore — the shared
-          // per-folder state alone cannot survive an interleaved switch to
-          // a twin account (gh-1000 AC1, round-3 review).
+        await _switchProviderRoles(
+          spec,
+          rolesResolver,
           baseUrl: baseUrl,
-          // The record carries the pin THIS switch establishes — a live
-          // custom switch must re-bind to the switched-to entry on
-          // restore (gh-1000 AC1); a catalog switch records null (unpin).
-          customProvider: customName,
+          modelId: modelId,
+          modelLine: modelLine,
+          token: token,
+          tokenKeyName: tokenKeyName,
+          authHeader: authHeader,
+          project: project,
+          customName: customName,
+          keyless: keyless,
         );
-        io.writeln('switched provider to ${spec.name} (endpoint: $baseUrl)');
-        io.writeln(modelLine);
-        printRoleModelsNote();
-        await config.onModelChanged?.call(agent.state.model);
         return;
       }
-      final key = token ?? providerKeyFor(spec, baseUrl) ?? '';
-      providerKind = spec.kind;
-      apiKey = key;
-      explicitToken = token != null;
-      streamFunction = catalogStreamFunction(
-        spec.kind,
-        key,
-        providerName: customName ?? spec.name,
-      );
-      agent.streamFunction = streamFunction;
-      // The cached model list belongs to the previous provider/endpoint —
-      // clear BEFORE the build so the rebuilt model's input modalities are
-      // derived from THIS endpoint (the refresh below re-reports them; the
-      // previous provider's verdict must never ride the switch, gh-2466
-      // review: the modalities cache is cleared alongside its siblings).
-      modelCache = const [];
-      modelContextWindows = const {};
-      modelMaxTokens = const {};
-      modelInputModalities = const {};
-      lastModelList = null;
-      final builtModel = buildCatalogModel(
-        spec.name,
-        modelId,
+      await _switchProviderDirect(
+        spec,
         baseUrl: baseUrl,
-      );
-      agent.state.model = Model(
-        id: builtModel.id,
-        name: builtModel.name,
-        api: builtModel.api,
-        provider: builtModel.provider,
-        baseUrl: builtModel.baseUrl,
-        reasoning: builtModel.reasoning,
-        // The catalog default claims ['text', 'image'] for every model of the
-        // provider — the shared heuristic is more accurate per id.
-        input: switchInputModalities(modelId),
-        cost: builtModel.cost,
-        contextWindow: builtModel.contextWindow,
-        maxTokens: builtModel.maxTokens,
-        // The selected CodeMie project rides the rebuilt model (issue
-        // #1941): a switch without it silently re-attributes every
-        // request to the user's DEFAULT project.
-        headers: {...?builtModel.headers, codeMieProjectHeader: ?project},
-        compat: builtModel.compat,
-        authHeader: authHeader,
-        maxImages: builtModel.maxImages,
-      );
-      unawaited(refreshModelCache());
-      await session?.appendModelChange(
-        provider: spec.name,
         modelId: modelId,
-        // A LIVE switch records the pin this switch establishes (gh-1000
-        // AC1, round-3 review): the entry name for a custom switch, null
-        // (unpin) for a catalog one.
-        baseUrl: baseUrl,
-        customProvider: customName,
+        modelLine: modelLine,
+        token: token,
+        tokenKeyName: tokenKeyName,
+        authHeader: authHeader,
+        project: project,
+        customName: customName,
       );
-      var keyLine = providerKeyLine(spec, baseUrl, explicit: token != null);
-      if (token != null) {
-        final savedTo = await storeProviderToken(
-          spec,
-          baseUrl,
-          token,
-          keyName: tokenKeyName,
-        );
-        if (savedTo != null) {
-          final storeName =
-              tokenKeyName ?? CustomProviderRegistry.keyNameFor(baseUrl);
-          keyLine =
-              'key: provided (saved to $savedTo; '
-              'remove with /key delete $storeName)';
-        }
-      }
-      io.writeln('switched provider to ${spec.name} (${spec.api})');
-      io.writeln('  endpoint: $baseUrl');
-      io.writeln('  $keyLine');
-      io.writeln(modelLine);
-      printRoleModelsNote();
-      await config.onProviderChanged?.call(providerKind, apiKey);
-      unawaited(AgentCliTools(this).rebuildToolAvailability());
     } on ConfigException catch (error) {
       io.writeln('cannot switch provider: ${error.message}');
     } on Object catch (error) {
       io.writeln('provider switch failed: $error');
     }
+  }
+
+  /// Roles-mode `/provider` switch: pin the default role to the new
+  /// provider/endpoint (a single-entry chain for this session), mirroring
+  /// `/model <id>`. Returns without switching when the new pin fails to
+  /// resolve — the previous chain is restored first (gh-2660 AC3).
+  Future<void> _switchProviderRoles(
+    ProviderSpec spec,
+    ModelRolesResolver rolesResolver, {
+    required String baseUrl,
+    required String modelId,
+    required String modelLine,
+    required String? token,
+    required String? tokenKeyName,
+    required String? authHeader,
+    required String? project,
+    required String? customName,
+    required bool keyless,
+  }) async {
+    // Roles mode: pin the default role to the new provider/endpoint (a
+    // single-entry chain for this session), mirroring `/model <id>`.
+    // The key name MUST survive the pin: a typed key is persisted to the
+    // secure store under it; without a token the existing chain entry's /
+    // registry entry's keyName carries over — otherwise the pin silently
+    // drops the scoped key and the next turn reads the (stale) catalog
+    // env name instead ("the provider key reset itself").
+    // CC extraction (CRAP gate): the intent rule and the key-name
+    // preservation live in [_rolesKeylessPin] / [_rolesPinnedKeyName].
+    final keylessPin = _rolesKeylessPin(
+      spec,
+      baseUrl,
+      token: token,
+      tokenKeyName: tokenKeyName,
+      keyless: keyless,
+    );
+    final pinnedKeyName = _rolesPinnedKeyName(
+      spec,
+      baseUrl: baseUrl,
+      token: token,
+      tokenKeyName: tokenKeyName,
+      keylessPin: keylessPin,
+    );
+    if (token != null) {
+      await storeProviderToken(spec, baseUrl, token, keyName: pinnedKeyName);
+      rolesResolver.addSecret(pinnedKeyName!, token);
+    } else {
+      // No fresh token: seed the resolver with the entry key name's
+      // env ring (FA_KEY_COPILOT_<NAME> + _2, …) so the pinned chain
+      // resolves (and rotates) without a secure store.
+      seedEnvKeyStack(rolesResolver, pinnedKeyName);
+    }
+    // Keep the session key field pointing at THIS endpoint's key (the
+    // non-roles branch below does the same): a roles-mode `/model`
+    // switch re-seeds the pinned chain from `apiKey` as "the session's
+    // live key material", so the stale startup key (resolved for a
+    // different profile's endpoint) would otherwise clobber this
+    // switch's key on the next model pick. A keyless pin forces the
+    // EMPTY session key — the stale key of the previous provider must
+    // never ride a later re-pin.
+    apiKey = keylessPin ? '' : (token ?? providerKeyFor(spec, baseUrl) ?? '');
+    // The previous chain is restored when the new pin fails to
+    // resolve (gh-2660 AC3): setDefaultChain mutates before
+    // applyToAgent throws, and a chain left pointing at the failed
+    // entry would persist the broken pin for the next boot.
+    final previousChain =
+        rolesResolver.config.roles[defaultModelRole] ?? const <ModelRef>[];
+    try {
+      rolesResolver.setDefaultChain([
+        ModelRef(
+          // gh-2602: a Copilot credential (host or key slot) under a
+          // non-copilot kind cannot authenticate — the written chain
+          // carries the credential's kind; every other pair keeps
+          // spec.name byte-identical.
+          provider: copilotChainProviderKind(
+            spec.name,
+            baseUrl: baseUrl,
+            apiKeyName: pinnedKeyName,
+          ),
+          modelId: modelId,
+          baseUrl: baseUrl,
+          apiKeyName: pinnedKeyName,
+          // gh-2660: the keyless pin carries NO key name — the resolver
+          // serves the empty credential without probing any secret.
+          keyless: keylessPin,
+          authHeader: authHeader,
+          // The chain serves from the pin: the CodeMie project must
+          // ride it or the pin bills the DEFAULT project (issue
+          // #1941).
+          project: project,
+        ),
+      ]);
+      rolesResolver.applyToAgent(agent);
+    } on ConfigException catch (error) {
+      if (previousChain.isNotEmpty) {
+        rolesResolver.setRoleChain(defaultModelRole, previousChain);
+      }
+      io.writeln('cannot switch provider: ${error.message}');
+      return;
+    }
+    streamFunction = agent.streamFunction;
+    // The cached model list belongs to the previous provider/endpoint.
+    modelCache = const [];
+    modelContextWindows = const {};
+    modelMaxTokens = const {};
+    modelInputModalities = const {};
+    lastModelList = null;
+    await session?.appendModelChange(
+      provider: spec.name,
+      modelId: modelId,
+      // A LIVE switch records the pin too: the session's own last
+      // model_change must re-bind to THIS entry on restore — the shared
+      // per-folder state alone cannot survive an interleaved switch to
+      // a twin account (gh-1000 AC1, round-3 review).
+      baseUrl: baseUrl,
+      // The record carries the pin THIS switch establishes — a live
+      // custom switch must re-bind to the switched-to entry on
+      // restore (gh-1000 AC1); a catalog switch records null (unpin).
+      customProvider: customName,
+    );
+    io.writeln('switched provider to ${spec.name} (endpoint: $baseUrl)');
+    io.writeln(modelLine);
+    printRoleModelsNote();
+    await config.onModelChanged?.call(agent.state.model);
+    return;
+  }
+
+  /// The gh-2660 keyless-intent rule for a roles-mode `/provider` pin.
+  // gh-2660: explicit keyless intent. A custom endpoint selected
+  // with no credential pins the EMPTY credential: no secret name is
+  // probed, no env ring is seeded, and a stale value under the
+  // endpoint's deterministic slot is never read (a fake token must
+  // not be the difference between a valid keyless connection and a
+  // failed switch). A saved entry's `keyless` marker is the
+  // deliberate choice and WINS UNCONDITIONALLY — including on the
+  // hosted default endpoint (review rework: the default-endpoint
+  // guard applies to INFERENCE only, never to a recorded intent).
+  // Without the marker the intent is inferred only when NO key
+  // material resolves for the endpoint and no scoped name is known,
+  // never on a hosted catalog default — their missing-key refusal
+  // stays loud. A freshly TYPED token is the user naming a key
+  // right now — it overrides a stored marker (deliberate named
+  // credentials are never stripped).
+  bool _rolesKeylessPin(
+    ProviderSpec spec,
+    String baseUrl, {
+    required String? token,
+    required String? tokenKeyName,
+    required bool keyless,
+  }) =>
+      token == null &&
+      (keyless ||
+          (baseUrl != spec.defaultBaseUrl &&
+              tokenKeyName == null &&
+              rolesKeyNameFor(spec.name, baseUrl) == null &&
+              (providerKeyFor(spec, baseUrl) ?? '').isEmpty));
+
+  /// The pinned chain's credential name: null on a keyless pin; a typed
+  /// key is persisted under the preserved (or freshly scoped) name; an
+  /// untyped pin carries the existing chain/entry name forward (gh-1000
+  /// "the provider key reset itself").
+  String? _rolesPinnedKeyName(
+    ProviderSpec spec, {
+    required String baseUrl,
+    required String? token,
+    required String? tokenKeyName,
+    required bool keylessPin,
+  }) {
+    if (keylessPin) return null;
+    final preservedName = tokenKeyName ?? rolesKeyNameFor(spec.name, baseUrl);
+    return token != null
+        ? (preservedName ?? CustomProviderRegistry.keyNameFor(baseUrl))
+        : preservedName;
+  }
+
+  /// Non-roles `/provider` switch: rebuild the direct session model and
+  /// key material for the new provider/endpoint.
+  Future<void> _switchProviderDirect(
+    ProviderSpec spec, {
+    required String baseUrl,
+    required String modelId,
+    required String modelLine,
+    required String? token,
+    required String? tokenKeyName,
+    required String? authHeader,
+    required String? project,
+    required String? customName,
+  }) async {
+    final key = token ?? providerKeyFor(spec, baseUrl) ?? '';
+    providerKind = spec.kind;
+    apiKey = key;
+    explicitToken = token != null;
+    streamFunction = catalogStreamFunction(
+      spec.kind,
+      key,
+      providerName: customName ?? spec.name,
+    );
+    agent.streamFunction = streamFunction;
+    // The cached model list belongs to the previous provider/endpoint —
+    // clear BEFORE the build so the rebuilt model's input modalities are
+    // derived from THIS endpoint (the refresh below re-reports them; the
+    // previous provider's verdict must never ride the switch, gh-2466
+    // review: the modalities cache is cleared alongside its siblings).
+    modelCache = const [];
+    modelContextWindows = const {};
+    modelMaxTokens = const {};
+    modelInputModalities = const {};
+    lastModelList = null;
+    final builtModel = buildCatalogModel(spec.name, modelId, baseUrl: baseUrl);
+    agent.state.model = Model(
+      id: builtModel.id,
+      name: builtModel.name,
+      api: builtModel.api,
+      provider: builtModel.provider,
+      baseUrl: builtModel.baseUrl,
+      reasoning: builtModel.reasoning,
+      // The catalog default claims ['text', 'image'] for every model of the
+      // provider — the shared heuristic is more accurate per id.
+      input: switchInputModalities(modelId),
+      cost: builtModel.cost,
+      contextWindow: builtModel.contextWindow,
+      maxTokens: builtModel.maxTokens,
+      // The selected CodeMie project rides the rebuilt model (issue
+      // #1941): a switch without it silently re-attributes every
+      // request to the user's DEFAULT project.
+      headers: {...?builtModel.headers, codeMieProjectHeader: ?project},
+      compat: builtModel.compat,
+      authHeader: authHeader,
+      maxImages: builtModel.maxImages,
+    );
+    unawaited(refreshModelCache());
+    await session?.appendModelChange(
+      provider: spec.name,
+      modelId: modelId,
+      // A LIVE switch records the pin this switch establishes (gh-1000
+      // AC1, round-3 review): the entry name for a custom switch, null
+      // (unpin) for a catalog one.
+      baseUrl: baseUrl,
+      customProvider: customName,
+    );
+    var keyLine = providerKeyLine(spec, baseUrl, explicit: token != null);
+    if (token != null) {
+      final savedTo = await storeProviderToken(
+        spec,
+        baseUrl,
+        token,
+        keyName: tokenKeyName,
+      );
+      if (savedTo != null) {
+        final storeName =
+            tokenKeyName ?? CustomProviderRegistry.keyNameFor(baseUrl);
+        keyLine =
+            'key: provided (saved to $savedTo; '
+            'remove with /key delete $storeName)';
+      }
+    }
+    io.writeln('switched provider to ${spec.name} (${spec.api})');
+    io.writeln('  endpoint: $baseUrl');
+    io.writeln('  $keyLine');
+    io.writeln(modelLine);
+    printRoleModelsNote();
+    await config.onProviderChanged?.call(providerKind, apiKey);
+    unawaited(AgentCliTools(this).rebuildToolAvailability());
   }
 
   static final _keyNamePattern = RegExp(r'^[A-Za-z0-9_]+$');
