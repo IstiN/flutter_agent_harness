@@ -69,7 +69,7 @@ bool _usableAccessClaims(
 
 /// The `sub` claim must be a non-empty opaque string with no control
 /// characters (gh-2657 R1: email-shaped subs are valid — Auth0/Firebase/
-/// AIN sign sub = <email>, and the platform drive API keys tenancy on the
+/// AIN sign `sub = <email>`, and the platform drive API keys tenancy on the
 /// raw subject).
 bool _driveUsableSubject(Map<String, Object?> claims) {
   final subject = claims['sub'];

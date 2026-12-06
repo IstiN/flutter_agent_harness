@@ -98,7 +98,7 @@ void main() {
 
     test('an email-shaped subject derives a mount scope (gh-2657 R1)', () {
       // The subject is opaque: Auth0/Firebase/AIN-style issuers sign
-      // sub = <email>, and the mount scope must derive from it (the local
+      // `sub = <email>`, and the mount scope must derive from it (the local
       // key stays hashed in mountKey — the raw subject is never exposed).
       const emailIdentity = CloudIdentity(
         tenantId: 'tenant-a',

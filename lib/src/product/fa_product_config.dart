@@ -1417,7 +1417,7 @@ final class CloudIdentity {
 
   /// Opaque issuer subject (gh-2657 R1: any non-empty string without
   /// control characters — Auth0/Firebase/AIN-style issuers sign
-  /// sub = <email>, and the platform drive API keys tenancy on that raw
+  /// `sub = <email>`, and the platform drive API keys tenancy on that raw
   /// subject), never a display name.
   final String subject;
   final String deviceId;

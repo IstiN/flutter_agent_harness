@@ -176,7 +176,7 @@ void main() {
     });
 
     test('an email-shaped sub is a valid opaque subject (gh-2657 R1)', () {
-      // AIN (Auth0/Firebase-style) signs user JWTs with sub = <email>; the
+      // AIN (Auth0/Firebase-style) signs user JWTs with `sub = <email>`; the
       // subject is opaque — only emptiness and control characters ban it.
       final access = jwt({'sub': 'user@example.com'}, now: _now);
       expect(

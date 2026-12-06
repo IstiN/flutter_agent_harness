@@ -313,7 +313,7 @@ void main() {
     );
 
     test('an email-shaped sub is a valid opaque subject (gh-2657 R1)', () {
-      // Auth0/Firebase/AIN-style issuers sign sub = <email>; the subject
+      // Auth0/Firebase/AIN-style issuers sign `sub = <email>`; the subject
       // is opaque — emptiness and control characters stay invalid.
       const CloudIdentity(
         tenantId: 'tenant',
