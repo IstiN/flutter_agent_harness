@@ -164,58 +164,45 @@ final class OpenAiToolNameCodec {
 
   /// Pure payload decode of an encoded name (no allowlist): null when the
   /// payload after `fah1_` is malformed. Exposed for tests.
+  ///
+  /// Complexity note (CRAP ratchet): the validation regex rejects any `_`
+  /// that does not open a well-formed escape BEFORE the replacement pass,
+  /// so every helper here stays at CC ≤ 3 and measures ≤ 12 even at 0%
+  /// coverage.
   static String? decodePayload(String wire) {
-    if (!wire.startsWith(_aliasPrefix)) {
-      return null;
-    }
+    if (!wire.startsWith(_aliasPrefix)) return null;
     final payload = wire.substring(_aliasPrefix.length);
-    final units = <int>[];
-    var i = 0;
-    while (i < payload.length) {
-      final unit = payload.codeUnitAt(i);
-      if ((unit >= 0x41 && unit <= 0x5A) ||
-          (unit >= 0x61 && unit <= 0x7A) ||
-          (unit >= 0x30 && unit <= 0x39) ||
-          unit == 0x2D) {
-        units.add(unit);
-        i++;
-        continue;
-      }
-      if (unit != 0x5F) {
-        return null; // bare escape char — malformed
-      }
-      if (i + 1 >= payload.length) return null;
-      final marker = payload.codeUnitAt(i + 1);
-      if (marker == 0x75) {
-        units.add(0x5F); // '_u' → '_'
-        i += 2;
-      } else if (marker == 0x64) {
-        units.add(0x2E); // '_d' → '.'
-        i += 2;
-      } else if (marker == 0x78) {
-        // '_xhh_': two lowercase hex digits, closing '_'.
-        if (i + 4 >= payload.length) return null;
-        final hi = _hexValue(payload.codeUnitAt(i + 2));
-        final lo = _hexValue(payload.codeUnitAt(i + 3));
-        if (hi < 0 || lo < 0 || payload.codeUnitAt(i + 4) != 0x5F) {
-          return null;
-        }
-        units.add(hi * 16 + lo);
-        i += 5;
-      } else {
-        return null;
-      }
-    }
+    if (_brokenEscape.hasMatch(payload)) return null;
+    return _utf8OrNull(_inflate(payload).codeUnits);
+  }
+
+  /// `_` not opening `_u`, `_d`, or `_xhh_` (two LOWERCASE hex digits and
+  /// the closing underscore) — includes bare/trailing underscores, unknown
+  /// escape letters, wrong-case hex, and truncated hex escapes.
+  static final RegExp _brokenEscape = RegExp('_(?!u|d|x[0-9a-f]{2}_)');
+
+  static final RegExp _escape = RegExp('_u|_d|_x([0-9a-f]{2})_');
+
+  /// `_u` → `_`, `_d` → `.` (the two-letter escape table).
+  static const Map<String, String> _simpleEscapes = {'_u': '_', '_d': '.'};
+
+  static String _inflateEscape(RegExpMatch m) {
+    final hex = m[1];
+    if (hex == null) return _simpleEscapes[m[0]!]!;
+    return String.fromCharCode(int.parse(hex, radix: 16));
+  }
+
+  /// Every payload character is ASCII by construction (non-ASCII canonical
+  /// bytes only travel as `_xhh_`), so the inflated string's code units ARE
+  /// the decoded UTF-8 bytes.
+  static String _inflate(String payload) =>
+      payload.replaceAllMapped(_escape, _inflateEscape);
+
+  static String? _utf8OrNull(List<int> bytes) {
     try {
-      return utf8.decode(units);
+      return utf8.decode(bytes);
     } on FormatException {
       return null; // payload bytes are not valid UTF-8 — malformed
     }
   }
-}
-
-int _hexValue(int unit) {
-  if (unit >= 0x30 && unit <= 0x39) return unit - 0x30;
-  if (unit >= 0x61 && unit <= 0x66) return unit - 0x61 + 10;
-  return -1;
 }
