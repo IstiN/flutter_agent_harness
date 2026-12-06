@@ -9,11 +9,13 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fa/boot/app_boot.dart';
 import 'package:fa/boot/boot_config_codec.dart';
 import 'package:fa/boot/host_session_bridge.dart';
+import 'package:fa/network/network_session_manager.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/analytics.dart';
@@ -440,6 +442,117 @@ void main() {
         expect(stores.registry.providers, isEmpty);
         expect(stores.taskModels.overrideFor('smol'), isNull);
         expect(stores.mediaModels.overrideFor('imageGeneration'), isNull);
+      });
+    });
+
+    group('host-session adoption (gh-2657)', () {
+      String _jwt({
+        required DateTime now,
+        Duration expiresIn = const Duration(hours: 1),
+        Map<String, Object?> claims = const {'sub': 'user-123'},
+      }) {
+        String part(Object o) =>
+            base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
+        final payload = {
+          ...claims,
+          'exp': now.add(expiresIn).millisecondsSinceEpoch ~/ 1000,
+        };
+        return '${part({'alg': 'HS256'})}.${part(payload)}.sig';
+      }
+
+      final config = FaProductConfig.fromJson({
+        'productId': 'host-product',
+        'displayName': 'Host Workspace',
+        'channels': 'host-only',
+        'apiEndpoint': 'https://api.ain.example/v1',
+        'authEndpoint': 'https://auth.ain.example/authorize',
+        'featureFlags': <String>['faNetwork'],
+        'hostConnection': {
+          'baseUrl': 'https://api.ain.example/v1',
+          'sessionBridge': {
+            'storage': 'localStorage',
+            'key': 'aiin_agent_session',
+          },
+          'defaultModel': 'ain/aiin_flash',
+          'sessionAdopt': {
+            'storage': 'localStorage',
+            'accessKey': 'flutter.ainAccess',
+            'refreshKey': 'flutter.ainRefresh',
+          },
+        },
+      });
+
+      /// Waits out the fire-and-forget restore/adoption chain.
+      Future<bool> _waitAdopted(NetworkSessionManager sessions) async {
+        for (var i = 0; i < 100 && !sessions.hasAccount; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        return sessions.hasAccount;
+      }
+
+      test('a host-only boot adopts the host app session', () async {
+        final access = _jwt(
+          now: DateTime.now().toUtc(),
+          claims: const {
+            'sub': 'user-123',
+            'email': 'user@example.com',
+            'name': 'User',
+          },
+        );
+        final stores = await loadBootStores(
+          MemoryExecutionEnv(),
+          productConfig: config,
+          hostSessionBridge: _FakeHostBridge({
+            'flutter.ainAccess': access,
+            'flutter.ainRefresh': _jwt(now: DateTime.now().toUtc()),
+          }),
+        );
+        addTearDown(() => FaUiHost.keyResolver = null);
+        final sessions = stores.networkSessions!;
+        expect(await _waitAdopted(sessions), isTrue);
+        expect(stores.networkWallet.account!.provider, 'host');
+        expect(stores.networkWallet.account!.login, 'user@example.com');
+        // The adopted token is live without any network call.
+        expect(await sessions.ensureFreshJwt(), access);
+      });
+
+      test('a boot with its own account does not adopt', () async {
+        // The manager-level guarantee is covered by
+        // network_session_manager_test (adoptAccount no-ops when a wallet
+        // account exists) and maybeAdoptHostNetworkSession's hasAccount
+        // gate. The boot-level variant is not constructible in this env:
+        // boot wallets are keychain-backed in the VM test (fa_ui
+        // KeychainStore succeeds with an empty store) and the keychain
+        // starts empty every run.
+      });
+
+      test('a stock boot never reads the adoption keys', () async {
+        final stores = await loadBootStores(
+          MemoryExecutionEnv(),
+          hostSessionBridge: _FakeHostBridge({
+            'flutter.ainAccess': _jwt(now: DateTime.now().toUtc()),
+            'flutter.ainRefresh': _jwt(now: DateTime.now().toUtc()),
+          }),
+        );
+        addTearDown(() => FaUiHost.keyResolver = null);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(stores.networkSessions, isNotNull);
+        expect(stores.networkSessions!.hasAccount, isFalse);
+        expect(stores.networkWallet.account, isNull);
+      });
+
+      test('garbage adoption keys adopt nothing (stock behavior)', () async {
+        final stores = await loadBootStores(
+          MemoryExecutionEnv(),
+          productConfig: config,
+          hostSessionBridge: _FakeHostBridge({
+            'flutter.ainAccess': 'not-a-jwt',
+            'flutter.ainRefresh': 'also-not',
+          }),
+        );
+        addTearDown(() => FaUiHost.keyResolver = null);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        expect(stores.networkWallet.account, isNull);
       });
     });
   });

@@ -1,0 +1,129 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+import 'dart:convert';
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/network/network_account.dart'
+    show jwtClaims;
+
+import 'host_session_bridge.dart';
+import '../network/key_wallet.dart';
+import '../network/network_session_manager.dart';
+
+/// The gh-2657 host-session adoption: a host-only product (`channels:
+/// "host-only"`, `faNetwork` enabled) has no reachable in-app sign-in —
+/// every entry to the network sign-in dialog is gated behind
+/// `networksVisible`, which is false on host-only channels. The host app
+/// (e.g. the AIN Flutter client served beside the agent shell) owns
+/// authentication, so when its profile declares
+/// `hostConnection.sessionAdopt`, boot adopts the host app's persisted
+/// session as the network account instead of waiting for a sign-in that
+/// can never happen.
+///
+/// Contract:
+/// - Adoption runs ONLY when the profile declares the section; absent →
+///   stock behavior, byte-identical (no bridge read, no wallet write).
+/// - The wallet is seeded only when the manager has no identity at all
+///   (no account, no JWT) — an existing sign-in always wins.
+/// - The tokens must decode as a usable JWT pair (unexpired `exp`, a
+///   drive-usable `sub`) — garbage or expired pairs adopt nothing.
+/// - The refresh cycle then works unchanged (`POST
+///   {authEndpoint}/api/auth/refresh` returns the same `TokenBundle`
+///   shape the OAuth sign-in persists).
+
+/// Parses the adopted host session into a [WalletAccount]. Null unless
+/// BOTH tokens decode, the access token carries an unexpired `exp` claim
+/// and a drive-usable `sub` claim (never an email — the CloudIdentity
+/// contract). Tolerates the JSON quoting shared_preferences applies on
+/// web (`"eyJ…"` stored raw).
+WalletAccount? adoptedHostAccount({
+  required String? access,
+  required String? refresh,
+  DateTime Function()? clock,
+}) {
+  final accessToken = _storedValue(access);
+  final refreshToken = _storedValue(refresh);
+  if (accessToken == null || refreshToken == null) return null;
+  final claims = jwtClaims(accessToken);
+  if (claims == null) return null;
+  final exp = claims['exp'];
+  final subject = claims['sub'];
+  if (exp is! num || subject is! String) return null;
+  if (subject.isEmpty ||
+      subject.contains('@') ||
+      RegExp(r'[\x00-\x1f\x7f]').hasMatch(subject)) {
+    return null;
+  }
+  final expiresAt = DateTime.fromMillisecondsSinceEpoch(
+    (exp * 1000).round(),
+    isUtc: true,
+  );
+  if (!expiresAt.isAfter((clock ?? DateTime.now)().toUtc())) return null;
+  final login = switch (claims['email']) {
+    final String email when email.isNotEmpty => email,
+    _ => subject,
+  };
+  final displayName = switch (claims['name']) {
+    final String name when name.isNotEmpty => name,
+    _ => '',
+  };
+  return WalletAccount(
+    provider: 'host',
+    login: login,
+    displayName: displayName,
+    accessToken: accessToken,
+    refreshToken: refreshToken,
+    accessExpiresAt: expiresAt,
+  );
+}
+
+/// The boot adoption gate: returns the host session to adopt, or null
+/// when ANY gate is closed — a stock product, non-host-only channels, no
+/// `faNetwork` flag, no declared `sessionAdopt` section, a manager that
+/// already has an identity, or no usable stored session. Null means
+/// "carry on stock" — never an error.
+Future<WalletAccount?> maybeAdoptHostNetworkSession({
+  required FaProductConfig productConfig,
+  required NetworkSessionManager sessions,
+  HostSessionBridge? bridge,
+  DateTime Function()? clock,
+}) async {
+  if (productConfig.isStock) return null;
+  if (!productConfig.hostOnlyChannels) return null;
+  if (!productConfig.featureFlags.contains('faNetwork')) return null;
+  final adopt = productConfig.hostConnection?.sessionAdopt;
+  if (adopt == null) return null;
+  // An existing identity always wins — adoption only fills the void.
+  if (sessions.hasAccount) return null;
+  final storage = bridge ?? platformHostSessionBridge;
+  final account = adoptedHostAccount(
+    access: storage.read(adopt.accessKey),
+    refresh: storage.read(adopt.refreshKey),
+    clock: clock,
+  );
+  if (account == null) return null;
+  return account;
+}
+
+/// Decodes a stored value: shared_preferences on web persists each key
+/// as `jsonEncode(value)`, so a string token arrives quoted. Accepts the
+/// quoted form and the raw form; null/empty/garbage → null.
+String? _storedValue(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  if (trimmed.startsWith('"')) {
+    try {
+      final decoded = jsonDecode(trimmed);
+      if (decoded is String) {
+        final value = decoded.trim();
+        return value.isEmpty ? null : value;
+      }
+    } on FormatException {
+      // Fall through: a token cannot start with a quote legitimately.
+    }
+  }
+  return trimmed;
+}

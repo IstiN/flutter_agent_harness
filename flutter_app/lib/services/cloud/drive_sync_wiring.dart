@@ -92,6 +92,11 @@ final class DriveSyncBinding {
 abstract interface class DriveSyncWiringFacade {
   DriveSyncController? get controller;
   HydratingEnv get syncEnv;
+
+  /// driveSync is active but no identity has resolved yet (gh-2657) —
+  /// Files surfaces render the «Sign in to sync» affordance. Always false
+  /// on the bare-controller test facade.
+  bool get awaitingIdentity;
 }
 
 /// Owns the gh-2631 sync stack for one app process. Constructed by boot
@@ -176,6 +181,20 @@ final class DriveSyncWiring extends ChangeNotifier
   /// landed (Files surfaces render no sync UI then).
   @override
   DriveSyncController? get controller => _controller;
+
+  /// driveSync is active for this product but no account identity has
+  /// resolved yet (gh-2657): the stack was never built — Files surfaces
+  /// render the «Sign in to sync» affordance instead of nothing. False
+  /// once wired (the live panel covers it) and after a sign-out (the
+  /// stack stays armed for queued writes; the panel's unauthenticated
+  /// banner is the affordance there).
+  @override
+  bool get awaitingIdentity =>
+      !_disposed &&
+      productConfig.driveSyncEnabled &&
+      _platformSupported() &&
+      _controller == null &&
+      _identity == null;
 
   /// Whether the boot env must be wrapped at all: the feature is on AND
   /// this build's sandbox is drive-wirable. Boot calls this BEFORE the
@@ -790,6 +809,9 @@ final class _BareWiring implements DriveSyncWiringFacade {
 
   @override
   final DriveSyncController controller;
+
+  @override
+  bool get awaitingIdentity => false;
 
   @override
   HydratingEnv get syncEnv =>

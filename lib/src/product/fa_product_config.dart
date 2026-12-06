@@ -1506,6 +1506,7 @@ final class HostConnectionConfig {
     required this.name,
     required this.baseUrl,
     required this.sessionBridge,
+    this.sessionAdopt,
     required this.defaultModel,
     required this.modelRoles,
     required this.mediaSlots,
@@ -1548,6 +1549,7 @@ final class HostConnectionConfig {
         'sessionBridge.key must be 1..64 chars of [A-Za-z0-9._-]',
       );
     }
+    final sessionAdopt = _sessionAdopt(json['sessionAdopt']);
     final defaultModel = _modelId(json['defaultModel'], 'defaultModel');
     final rawRoles = json['modelRoles'];
     final roles = <String, String>{};
@@ -1627,10 +1629,44 @@ final class HostConnectionConfig {
         storage: storage as String,
         key: key,
       ),
+      sessionAdopt: sessionAdopt,
       defaultModel: defaultModel,
       modelRoles: Map.unmodifiable(roles),
       mediaSlots: Map.unmodifiable(slots),
       quota: quota,
+    );
+  }
+
+  /// Parses the optional `sessionAdopt` section (gh-2657). Validation
+  /// mirrors `sessionBridge`: the storage kind is `localStorage` only and
+  /// the key names are strict — they name a location, never a credential.
+  static HostSessionAdoptConfig? _sessionAdopt(Object? value) {
+    if (value == null) return null;
+    if (value is! Map) {
+      throw const FormatException('sessionAdopt map');
+    }
+    final storage = value['storage'];
+    if (storage != 'localStorage') {
+      throw const FormatException(
+        'sessionAdopt.storage must be "localStorage"',
+      );
+    }
+    final accessKey = value['accessKey'];
+    final refreshKey = value['refreshKey'];
+    const keyPattern = r'^[A-Za-z0-9._-]{1,64}$';
+    if (accessKey is! String ||
+        !RegExp(keyPattern).hasMatch(accessKey) ||
+        refreshKey is! String ||
+        !RegExp(keyPattern).hasMatch(refreshKey)) {
+      throw const FormatException(
+        'sessionAdopt accessKey/refreshKey must be 1..64 chars of '
+        '[A-Za-z0-9._-]',
+      );
+    }
+    return HostSessionAdoptConfig._(
+      storage: storage as String,
+      accessKey: accessKey,
+      refreshKey: refreshKey,
     );
   }
 
@@ -1644,6 +1680,12 @@ final class HostConnectionConfig {
 
   /// Where the host page publishes the scoped key (issue #2391).
   final HostSessionBridgeConfig sessionBridge;
+
+  /// The host-session adoption contract (gh-2657): when declared, a
+  /// host-only product boots by adopting the host app's own persisted
+  /// session (the two same-origin storage keys) as the network account.
+  /// Null (every existing profile) = stock sign-in behavior, untouched.
+  final HostSessionAdoptConfig? sessionAdopt;
 
   /// The product's default model for new sessions.
   final String defaultModel;
@@ -1736,4 +1778,25 @@ final class HostSessionBridgeConfig {
 
   /// The same-origin storage key name the host page writes.
   final String key;
+}
+
+/// The `hostConnection.sessionAdopt` section (gh-2657): names the
+/// same-origin storage keys where the host app persists its OWN session
+/// (the AIN Flutter client's shared_preferences pair). Names only — the
+/// recursive secret rejection keeps credential values out of the profile.
+final class HostSessionAdoptConfig {
+  const HostSessionAdoptConfig._({
+    required this.storage,
+    required this.accessKey,
+    required this.refreshKey,
+  });
+
+  /// The storage kind: `localStorage` only in this card.
+  final String storage;
+
+  /// The host app's persisted access-token key.
+  final String accessKey;
+
+  /// The host app's persisted refresh-token key.
+  final String refreshKey;
 }

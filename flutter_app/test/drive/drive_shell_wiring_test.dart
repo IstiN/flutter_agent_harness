@@ -20,7 +20,7 @@ import 'dart:convert';
 import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/agent_service.dart';
-import 'package:fa/services/drive/drive_panel_controller.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/ext/extension_boot.dart';
 import 'package:fa/services/ext/web_ext_store.dart';
 import 'package:fa/ui/widgets/drive_panel.dart';
@@ -76,10 +76,17 @@ AgentService _service(ExecutionEnv env) => AgentService(
 /// registered into the app bridge at build time). Selects the Drive rail
 /// row and returns (shell state, boot env, product config) so a test can
 /// drive the boot extension runtime against the same scope.
+///
+/// [syncWiring] wraps the shell in a [DriveSyncScope] (gh-2657): pass a
+/// wiring whose identity never lands to stage the awaiting-identity Files
+/// surface. With [driveSyncProduct] the product also carries the
+/// driveSync flag + block (the wiring's own gate).
 Future<(WideLayoutShellState, MemoryExecutionEnv, FaProductConfig)>
 pumpDriveShell(
   WidgetTester tester, {
   String extensionId = 'example-drive',
+  DriveSyncWiring? syncWiring,
+  bool driveSyncProduct = false,
 }) async {
   debugFaGlassAlwaysFake = true;
   addTearDown(() => debugFaGlassAlwaysFake = false);
@@ -106,11 +113,16 @@ pumpDriveShell(
   final product = FaProductConfig(
     productId: 'drive-host',
     displayName: 'Drive Host',
-    featureFlags: const {'drive'},
+    featureFlags: {'drive', if (driveSyncProduct) 'driveSync'},
     driveConfig: FaDriveConfig.fromJson(<String, String>{
       'provider': 'jsr',
       'extensionId': extensionId,
     }),
+    driveSyncConfig: driveSyncProduct
+        ? FaDriveSyncConfig.fromJson(<String, Object?>{
+            'endpoint': 'https://platform.example/v1',
+          })
+        : null,
   );
 
   await tester.pumpWidget(
@@ -121,8 +133,10 @@ pumpDriveShell(
       ),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      builder: (context, child) =>
-          ProductConfigScope(productConfig: product, child: child!),
+      builder: (context, child) => ProductConfigScope(
+        productConfig: product,
+        child: DriveSyncScope(wiring: syncWiring, child: child!),
+      ),
       home: WideLayoutShell(manager: manager, driveStore: Future.value(store)),
     ),
   );
@@ -241,6 +255,56 @@ void main() {
       await tester.pump();
       expect(shell.driveController, isNotNull);
       expect(find.byType(DrivePanel), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'gh-2657: the drive area shows the «Sign in to sync» prompt while the '
+    'wiring awaits an identity',
+    (tester) async {
+      final env = MemoryExecutionEnv();
+      // A driveSync-enabled product whose identity never lands (no
+      // network session manager wired into the wiring).
+      final awaitingProduct = FaProductConfig(
+        productId: 'sync-host',
+        displayName: 'Sync Host',
+        featureFlags: const {'drive', 'driveSync'},
+        driveConfig: FaDriveConfig.fromJson(<String, String>{
+          'provider': 'jsr',
+          'extensionId': 'example-drive',
+        }),
+        driveSyncConfig: FaDriveSyncConfig.fromJson(<String, Object?>{
+          'endpoint': 'https://platform.example/v1',
+        }),
+      );
+      final wiring = DriveSyncWiring(
+        productConfig: awaitingProduct,
+        innerEnv: env,
+        syncEnv: HydratingEnv(inner: env, sandboxRoot: '/'),
+        driveBridge: JsrDriveBridge(),
+        platformSupported: () => true,
+        storeFactory: MemoryDriveSyncStore.new,
+      );
+      addTearDown(wiring.dispose);
+      // `ain-drive` never registers in this test (the E3 window): the
+      // drive controller stays absent, so the awaiting-identity prompt is
+      // the surface instead of the silent blank area.
+      final (shell, _, _) = await pumpDriveShell(
+        tester,
+        extensionId: 'ain-drive',
+        syncWiring: wiring,
+      );
+      expect(
+        find.byKey(const ValueKey('driveSignInPrompt')),
+        findsOneWidget,
+        reason: 'no identity → the truthful sign-in affordance',
+      );
+      expect(find.byType(DrivePanel), findsNothing);
+      // A non-host-only product falls back to the settings action.
+      await tester.tap(find.byKey(const ValueKey('driveSignInPromptAction')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(shell.section, WideShellSection.settings);
     },
   );
 }
