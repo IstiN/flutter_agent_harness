@@ -4025,6 +4025,12 @@ abstract class AppLocalizations {
   /// **'Unavailable: {reason}'**
   String toolsAvailabilityUnavailable(Object reason);
 
+  /// No description provided for @toolsAvailabilityRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get toolsAvailabilityRetry;
+
   /// No description provided for @githubAccountSection.
   ///
   /// In en, this message translates to:

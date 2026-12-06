@@ -823,6 +823,7 @@
   "settingsRedaction": "Скрытие секретов",
   "settingsRedactionHint": "Маскирует API-ключи и секреты во всём, что Fa отправляет или сохраняет. Применяется сразу, без перезапуска.",
   "toolsAvailabilityUnavailable": "Недоступно: {reason}",
+  "toolsAvailabilityRetry": "Повторить",
   "githubAccountSection": "GitHub-аккаунт",
   "githubAccountHint": "Подключите GitHub, чтобы публиковать виджеты в каталог fa_widgets.",
   "githubConnect": "Подключить GitHub",

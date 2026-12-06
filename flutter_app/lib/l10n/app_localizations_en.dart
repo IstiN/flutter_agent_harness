@@ -2230,6 +2230,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get toolsAvailabilityRetry => 'Retry';
+
+  @override
   String get githubAccountSection => 'GitHub account';
 
   @override
