@@ -162,6 +162,13 @@ Future<FaProductConfig> loadExternalProductConfig(String path) async {
   // fa.product warning, boot proceeds) and desktop reads product.json
   // directly, unchanged.
   _validateDriveBlock(decoded['drive']);
+  // gh-2647: same strictness for the gh-2618 `driveSync:` block — a
+  // DECLARED-but-invalid block fails the branded build (and validate-only)
+  // BEFORE Flutter runs. The emitter serializes the parsed config back
+  // into product_config.{json,js}; warning-and-dropping here would ship a
+  // web product whose Files = Drive sync silently never wires (the exact
+  // production failure this issue fixes).
+  _validateDriveSyncBlock(decoded['driveSync']);
   return FaProductConfig.fromJson(
     decoded,
     onWarning: (message) => stderr.writeln('warning: $message'),
@@ -207,6 +214,50 @@ void _validateDriveBlock(Object? node) {
       'product drive.cacheBudgetBytes must be a positive integer '
       '(bytes); omit it for the default',
     );
+  }
+}
+
+/// Strict build-time shape check for a DECLARED `driveSync:` block
+/// (gh-2647, mirroring [_validateDriveBlock]). The accepted shape is the
+/// gh-2618 public contract: `{endpoint: https://…, mode: lazy|eager,
+/// cacheBudgetBytes, maxFileBytes}` — the endpoint MUST be HTTPS (the
+/// FaDriveSyncConfig exfiltration gate), the mode only the two named
+/// values, and the budgets positive integers. Anything a declared block
+/// gets wrong is a build failure, not a runtime drop: the web runtime
+/// reads ONLY the emitted profile, so dropping a bad block here would
+/// silently ship a sync-less product.
+void _validateDriveSyncBlock(Object? node) {
+  if (node == null) return;
+  if (node is! Map) {
+    throw const FormatException(
+      'product driveSync must be a map: '
+      '{endpoint: "https://…", mode: "lazy"|"eager", '
+      'cacheBudgetBytes, maxFileBytes}',
+    );
+  }
+  final endpoint = node['endpoint'];
+  final uri = endpoint is String ? Uri.tryParse(endpoint) : null;
+  if (uri == null || uri.scheme != 'https') {
+    throw FormatException(
+      'product driveSync.endpoint must be an HTTPS endpoint '
+      '(got: $endpoint) — cleartext endpoints never ship',
+    );
+  }
+  final mode = node['mode'];
+  if (mode != null && mode != 'lazy' && mode != 'eager') {
+    throw FormatException(
+      'product driveSync.mode must be "lazy" or "eager" (got: $mode) '
+      '— omit it for the lazy default',
+    );
+  }
+  for (final key in const ['cacheBudgetBytes', 'maxFileBytes']) {
+    final budget = node[key];
+    if (budget != null && (budget is! int || budget <= 0)) {
+      throw FormatException(
+        'product driveSync.$key must be a positive integer (bytes); '
+        'omit it for the default',
+      );
+    }
   }
 }
 
@@ -780,6 +831,21 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
       'provider': FaDriveConfig.jsrProvider,
       'extensionId': config.driveConfig!.extensionId,
       'cacheBudgetBytes': config.driveConfig!.cacheBudgetBytes,
+    },
+  // gh-2647: the gh-2618 driveSync block rides the emitted profile with
+  // the same one-parser-two-readers contract as the drive block above:
+  // the validated config is serialized back to its public four-field
+  // shape (the endpoint as its URI string, the mode by enum name) and the
+  // web runtime re-parses it with FaDriveSyncConfig.fromJson. Absent when
+  // undeclared so stock and sync-less profiles stay byte-stable. A
+  // DECLARED-but-invalid block never reaches here:
+  // loadExternalProductConfig fails the build before Flutter runs.
+  if (config.driveSyncConfig != null)
+    'driveSync': {
+      'endpoint': config.driveSyncConfig!.endpoint.toString(),
+      'mode': config.driveSyncConfig!.mode.name,
+      'cacheBudgetBytes': config.driveSyncConfig!.cacheBudgetBytes,
+      'maxFileBytes': config.driveSyncConfig!.maxFileBytes,
     },
   'featureFlags': config.featureFlags.toList()..sort(),
   'driveAliases': config.driveAliases.toList()..sort(),
