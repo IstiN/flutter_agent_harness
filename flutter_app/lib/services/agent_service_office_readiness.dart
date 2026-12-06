@@ -24,11 +24,29 @@ library;
 import 'dart:async';
 
 import 'package:fa_office_agent/fa_office_agent.dart';
+import 'package:flutter/foundation.dart';
 
 import 'agent_service.dart';
 
 /// Per-service readiness watch, so [AgentService.dispose] can detach.
 final _officeWatchSubs = Expando<StreamSubscription<OfficeReadinessState>>();
+
+/// Per-service UI pulse (gh-2653 review round 3): the readiness watch
+/// mutates availability WITHOUT a user toggle, so no
+/// `AgentService.notifyListeners()` fires — the Settings section would
+/// keep the stale row until the next unrelated notify. This tiny own
+/// ChangeNotifier pulses on every watch application; the section listens
+/// to it alongside the service. Owning the notifier HERE (not a wrapper
+/// on the service) keeps `agent_service.dart` at its gh-2462 line
+/// baseline and keeps the `@protected notifyListeners` calls inside
+/// their own class.
+final _officeUiPulses = Expando<OfficeReadinessUiPulse>();
+
+/// A one-way UI pulse for the office readiness watch (round 3): the
+/// section rebuilds on it, nothing else.
+final class OfficeReadinessUiPulse extends ChangeNotifier {
+  void pulse() => notifyListeners();
+}
 
 /// The availability-table id the readiness machine gates — the Settings
 /// Retry control lives on THIS family's row only (review round 2).
@@ -95,6 +113,14 @@ extension AgentServiceOfficeReadiness on AgentService {
     return OfficeReadinessCoordinator.forApi(api).retry();
   }
 
+  /// The UI pulse for this service's readiness watch, or null when the
+  /// host is not office-bound (the section then listens to the service
+  /// alone). See [OfficeReadinessUiPulse].
+  ChangeNotifier? get officeReadinessUiPulse {
+    if (officeApi == null) return null;
+    return _officeUiPulses[this] ??= OfficeReadinessUiPulse();
+  }
+
   /// Attaches this service to the bridge's shared readiness machine.
   /// Idempotent per service. The coordinator observes the SAME memoized
   /// handshake the early boot started (issue #202) — nothing here delays
@@ -123,10 +149,10 @@ extension AgentServiceOfficeReadiness on AgentService {
           officeReadinessAbsentReason(api),
         );
       }
-      // The row/notes moved without a user toggle — re-advertise to the
-      // listening Settings surface (the Retry UX is live: tap → retrying
-      // note → ready installs, or back to unavailable with the control).
-      notifyToolsAvailabilityChanged();
+      // The row/notes moved without a user toggle — pulse the listening
+      // Settings surface (the Retry UX is live: tap → retrying note →
+      // ready installs, or back to unavailable with the control).
+      (_officeUiPulses[this] ??= OfficeReadinessUiPulse()).pulse();
     });
     // A service built after the handshake already fired needs no watch —
     // the builder wired the family (`officeApi.isReady`) and the guard

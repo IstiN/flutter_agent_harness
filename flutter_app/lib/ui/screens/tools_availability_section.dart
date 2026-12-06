@@ -45,18 +45,14 @@ class ToolsAvailabilitySection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         reason,
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.compact,
-            ),
-            onPressed: service.retryOfficeReadiness,
-            child: Text(context.l10n.toolsAvailabilityRetry),
-          ),
+        // The styleguide action (fa_ui, not raw Material — the gh-2462
+        // material_widgets ratchet): dense ghost is the compact variant
+        // for secondary surfaces.
+        faui.FaButton(
+          label: context.l10n.toolsAvailabilityRetry,
+          variant: faui.FaButtonVariant.ghost,
+          dense: true,
+          onPressed: service.retryOfficeReadiness,
         ),
       ],
     );
@@ -65,8 +61,13 @@ class ToolsAvailabilitySection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = faui.FaDesignTokens.of(context);
+    // The service covers user toggles; the office readiness watch mutates
+    // rows programmatically (late install, note swaps, Retry transitions)
+    // and pulses separately (gh-2653 round 3) — listen to both when the
+    // host is office-bound.
+    final pulse = service.officeReadinessUiPulse;
     return ListenableBuilder(
-      listenable: service,
+      listenable: pulse == null ? service : Listenable.merge([service, pulse]),
       builder: (context, _) {
         final availability = service.toolAvailability;
         final ids = availability.keys.toList()..sort();
@@ -89,9 +90,8 @@ class ToolsAvailabilitySection extends StatelessWidget {
                       ),
                       Text(
                         context.l10n.toolsAvailabilityHint,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodySmall?.copyWith(color: tokens.ink2),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: tokens.ink2),
                       ),
                     ],
                   ),
