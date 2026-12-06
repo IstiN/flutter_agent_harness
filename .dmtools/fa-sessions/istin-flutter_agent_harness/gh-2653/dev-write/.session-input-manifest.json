@@ -1,0 +1,153 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06T18:48:16.505Z",
+  "ticketKey": "gh-2653",
+  "headSha": "77e1bb88b1511c9c09199996619bd98d81ac3de0",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:03ca19b7c5f873c8",
+      "size": 1795
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:fec7a075f9d34d28",
+      "size": 291
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:e952a2cd56eb9d1c",
+      "size": 242310
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:2e6116e674df8560",
+      "size": 4379501
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:508b6185752130b8",
+      "size": 1535
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:3002a87379d6c972",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:286f6690791ad77f",
+      "size": 13916
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:a261b29a32169659",
+      "size": 3617
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:41d0947984224a77",
+      "size": 3780
+    },
+    "request.md": {
+      "hash": "fnv1a64:ea80816dc5b2c600",
+      "size": 22943
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f7e47519d696fdf4",
+      "size": 844
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:ef800d21c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:9fe4fea03b5bad29",
+      "size": 23153
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:ea80816dc5b2c600",
+      "size": 22943
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AXDk0",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/lib/ui/screens/tools_availability_section.dart:50",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — `material_widgets` styleguide ratchet broken by the Retry button**\n\nHead CI check **\"Flutter app tests (shard 0/2)\"** fails on this commit (`439eafe9`):\n`styleguide_guard_test.dart — material ratchet: material_widgets does not grow` →\n\n```\nmaterial_widgets: lib/ui/screens/tools_availability_section.dart has NEW usage (2x)\n— the file is not in the allowlist\n```\n\nThe rework's Retry control uses raw `TextButton(` + `TextButton.styleFrom(`\n(`tools_availability_section.dart:50-54`) — 2 matches vs the allowlist ceiling of 1\n(`flutter_app/test/ui/styleguide_material_allowlist.txt:53`); `origin/main` has **0** matches\nin this file, so both arrive with this PR. The guard requires the fa_ui equivalents for\nnew UI: *\"use the fa_ui equivalents instead: FaButton (all button variants), FaIconButton\n(IconButton), FaTextField (TextField)\"* (`flutter_app/test/ui/styleguide_guard_test.dart:133-136`).\n\n**Fix**: build the Retry action from the `faui` styleguide (e.g. a compact `FaButton`\nvariant with the section's existing `FaDesignTokens` styling). Please do **not** regenerate\nthe allowlist for this: it would bake brand-new raw-Material UI into the baseline, which is\nexactly what the ratchet exists to prevent — regeneration is sanctioned only after a\ndeliberate cleanup, not for new controls."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7AXDmm",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/lib/services/agent_service.dart:1492",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — gh-2462 god-file loc ceiling exceeded (2807 > 2800)**\n\nTwo head CI checks fail on this commit (`439eafe9`) with the same root cause —\n**\"Core tests (shard 3/4)\"** (stayed red after its 2-rerun load-drop retry) and\n**\"Hostile ambient env\"** — both on `test/ci_2462_app_loc_ceiling_guard_test.dart`:\n\n```\ngod-file ceiling violated: flutter_app/lib/services/agent_service.dart (2807 > 2800).\nSplit by concern into part files per AGENTS.md\n```\n\nThis rework hunk added 8 lines here (6-line doc comment + `notifyToolsAvailabilityChanged()`\n+ blank), pushing the file from 2799 → 2807. The ceiling is a documented repo invariant\n(`AGENTS.md:86-88`: *\"God-file ceiling: no `.dart` file over **2800** lines … split by\nconcern into `part` files — never by extracting public API\"*). Note the PR description's\nclaim *\"gh-2462 loc-ceiling belt green after returning `agent_service.dart` to its 2799-line\nbaseline\"* was true at the last reviewed head but is stale at this one.\n\n**Fix** (either):\n1. Follow the AGENTS.md doctrine — split `agent_service.dart` by concern into `part` files\n   so the god file returns to ≤ 2800; or\n2. Keep the belt green without a split: relocate the notify wrapper out of the god file\n   (e.g. tighten the 6-line doc comment to one line and move the method next to its only\n   caller — the readiness watch in `agent_service_office_readiness.dart` — as an extension\n   helper), as long as the `@protected notifyListeners` call stays inside the `AgentService`\n   library so `invalid_use_of_protected_member` doesn't fire."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:4520653e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: The Retry gesture is unreachable — the shipped copy directs users to a control that does not exist**\n\n`OfficeReadinessCoordinator.retry()` (`office_addin/dart/lib/src/office_readiness.dart:96`) is the state machine's only recovery path — by design there are **zero automatic retries**, so once an attempt fails the coordinator stays `unavailable` until an explicit `retry()` call. No production code ever makes that call: the only callers in the repo are in `office_addin/dart/test/office_readiness_test.dart`.\n\nMeanwhile both consumer surfaces shipped by this PR actively instruct the user to use a Retry control:\n\n- this agent-facing prompt note (line 51): *\"Tell the user they can use the Retry control to start a new attempt\"* — the agent will promise a control the UI does not have;\n- the Settings absent reason (`officeReadinessUnavailableNote`, `office_readiness.dart:33`): *\"Check the Office.js CDN/network, then Retry.\"* — `flutter_app/lib/ui/screens/tools_availability_section.dart:78` renders this reason with no accompanying action.\n\nIn the exact failure scenario this PR targets (Office.js CDN blocked / slow load > 60 s), the outlook family stays permanently unavailable for the session and the user is pointed at a nonexistent button. The coordinator itself is well-built and tested — this is the missing app-side wiring.\n\n**Fix options:**\n1. Wire a Retry action (Settings row / status banner) that calls `OfficeReadinessCoordinator.forApi(officeApi).retry()` and re-aplies availability on the resulting `changes` event; or\n2. If the Retry UI is a follow-up slice, soften both notes for this PR (\"reload the add-in / restart the session\") so the shipped copy doesn't reference a control that doesn't exist yet."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:b707d08b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Retry gesture wired (fix option 1)\n\nThe Settings → Tools screen now carries the Retry control the shipped copy\npromises, and the recovery loop is closed end to end:\n\n- **Service-side gesture** — `AgentServiceOfficeReadiness` gains\n  `retryOfficeReadiness()` (the shipped entry point; one `retry()` call into\n  the shared `OfficeReadinessCoordinator`, single-flight inside it) and\n  `officeReadinessRetryAvailable` (visible exactly in the `unavailable`\n  state — pending/retrying are in-flight, ready is done). The watch already\n  re-applied availability on every `changes` transition; it now also calls\n  the new `AgentService.notifyToolsAvailabilityChanged()` so the Settings\n  row moves live (tap → \"Waiting for Office…\" → family installs, or back to\n  `unavailable` with the control) — this notification was the missing half\n  even for the pre-existing late install.\n- **UI** — `ToolsAvailabilitySection` renders the localized Retry action on\n  the outlook row (`officeReadinessGatedToolId`) when the gesture applies,\n  right under the `officeReadinessUnavailableNote` text; structural\n  absences (sqlite et al.) get no such control.\n- **Copy** — the unavailable prompt note now points at the REAL control\n  (\"Retry control for the outlook tools in Settings → Tools\"); the pending\n  note no longer promises a control that is single-flight-gated away. The\n  Settings note (\"…then Retry.\") now matches a control that exists.\n- **l10n** — new `toolsAvailabilityRetry` key (en \"Retry\" / ru \"Повторить\"),\n  regenerated via `flutter gen-l10n`.\n\n**Tests**: `office_wiring_test.dart` IT-READY-1/2 now pin the shipped\ngesture (hidden mid-flight, no-op once ready, exact-once install after\nretry); `tools_availability_section_test.dart` adds the live widget loop\n(unavailable → Retry visible exactly once → tap → family installed, reason\nand control gone). office suite 60 + office_wiring 8 + section suite 11\ngreen."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:e73cc5b7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — `material_widgets` styleguide ratchet broken by the Retry button**\n\nHead CI check **\"Flutter app tests (shard 0/2)\"** fails on this commit (`439eafe9`):\n`styleguide_guard_test.dart — material ratchet: material_widgets does not grow` →\n\n```\nmaterial_widgets: lib/ui/screens/tools_availability_section.dart has NEW usage (2x)\n— the file is not in the allowlist\n```\n\nThe rework's Retry control uses raw `TextButton(` + `TextButton.styleFrom(`\n(`tools_availability_section.dart:50-54`) — 2 matches vs the allowlist ceiling of 1\n(`flutter_app/test/ui/styleguide_material_allowlist.txt:53`); `origin/main` has **0** matches\nin this file, so both arrive with this PR. The guard requires the fa_ui equivalents for\nnew UI: *\"use the fa_ui equivalents instead: FaButton (all button variants), FaIconButton\n(IconButton), FaTextField (TextField)\"* (`flutter_app/test/ui/styleguide_guard_test.dart:133-136`).\n\n**Fix**: build the Retry action from the `faui` styleguide (e.g. a compact `FaButton`\nvariant with the section's existing `FaDesignTokens` styling). Please do **not** regenerate\nthe allowlist for this: it would bake brand-new raw-Material UI into the baseline, which is\nexactly what the ratchet exists to prevent — regeneration is sanctioned only after a\ndeliberate cleanup, not for new controls."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:17199a9a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — gh-2462 god-file loc ceiling exceeded (2807 > 2800)**\n\nTwo head CI checks fail on this commit (`439eafe9`) with the same root cause —\n**\"Core tests (shard 3/4)\"** (stayed red after its 2-rerun load-drop retry) and\n**\"Hostile ambient env\"** — both on `test/ci_2462_app_loc_ceiling_guard_test.dart`:\n\n```\ngod-file ceiling violated: flutter_app/lib/services/agent_service.dart (2807 > 2800).\nSplit by concern into part files per AGENTS.md\n```\n\nThis rework hunk added 8 lines here (6-line doc comment + `notifyToolsAvailabilityChanged()`\n+ blank), pushing the file from 2799 → 2807. The ceiling is a documented repo invariant\n(`AGENTS.md:86-88`: *\"God-file ceiling: no `.dart` file over **2800** lines … split by\nconcern into `part` files — never by extracting public API\"*). Note the PR description's\nclaim *\"gh-2462 loc-ceiling belt green after returning `agent_service.dart` to its 2799-line\nbaseline\"* was true at the last reviewed head but is stale at this one.\n\n**Fix** (either):\n1. Follow the AGENTS.md doctrine — split `agent_service.dart` by concern into `part` files\n   so the god file returns to ≤ 2800; or\n2. Keep the belt green without a split: relocate the notify wrapper out of the god file\n   (e.g. tighten the 6-line doc comment to one line and move the method next to its only\n   caller — the readiness watch in `agent_service_office_readiness.dart` — as an extension\n   helper), as long as the `@protected notifyListeners` call stays inside the `AgentService`\n   library so `invalid_use_of_protected_member` doesn't fire."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:db34a286",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The provider-safe naming codec and the Office readiness gating are well-designed, deterministic, and well-tested (codec/adapter/readiness suites verified green locally) — but the recovery path the PR promises is unreachable: `OfficeReadinessCoordinator.retry()` has no caller in the app, while both the agent prompt note and the Settings reason tell the user to use a Retry control that does not exist.\n\n**Key Issues**:\n1. ⚠️ **Retry dead end** — `flutter_app/lib/services/agent_service_office_readiness.dart:51` (details in inline comment): once the handshake fails, the session is permanently `unavailable` (zero automatic retries by design) and the shipped copy references a nonexistent control.\n\n**Digest** (ranked, below the thread cap):\n- `flutter_app/lib/services/agent_service_host_builder.dart:248` — readiness has two sources of truth (`OfficeApi.isReady` flag vs coordinator state); they stay consistent today by construction (the js handshake's inner 60 s timeout always resolves before the coordinator's outer ceiling), but routing the builder gate through `OfficeReadinessCoordinator.forApi(api).isReady` would make one owner explicit.\n- `lib/src/providers/openai_tool_name_codec.dart:135` — please confirm against the endpoint's name-length rule: encoded aliases grow (`outlook.read_current_item` → `fah1_outlook_dread_ucurrent_uitem`, 33 chars) and `encodeName` never truncates (by design, for injectivity); a long canonical id could exceed a provider-side length cap and surface as a provider 400 instead of a local diagnostic. If confirmed, a local length guard in `build()` would keep the fail-before-HTTP contract.\n- `flutter_app/lib/services/agent_tool_availability.dart:52-53` — `tools.whereType<AgentTool>().toList()` is computed twice in the constructor (`_wiredTools` and `agentTools`).\n- `flutter_app/lib/services/agent_tool_availability.dart:164,181` — doc-comment typo \"re-aplies\" → \"re-applies\" (×2).\n\n**Next Steps**:\n1. Wire (or defer-and-reword) the Retry gesture — see inline comment.\n2. Non-blocking digest items above at your discretion.\n3. The ticket requires real-host E2E (`E2E-READY-1`/`E2E-MAIL-1`) before closure — this PR correctly ships UT/IT/REG layers only; keep that gate on the closure checklist."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:4fd281ba",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The round-1 rework is genuinely landed — the Retry gesture is now wired end to end (service entry point, Settings-row control gated to the `unavailable` state, live row re-advertise; registry F1 closed as fixed) — but the rework commit itself turned head CI red on two owned gates: the `material_widgets` styleguide ratchet and the gh-2462 loc-ceiling belt.\n\n**Key Issues**:\n1. 🚨 `material_widgets` ratchet — `flutter_app/lib/ui/screens/tools_availability_section.dart:50`: the new Retry `TextButton` (2 raw-Material matches, allowlist ceiling 1, main has 0) fails **Flutter app tests (shard 0/2)**; use the `faui` styleguide button, don't regenerate the baseline.\n2. 🚨 gh-2462 loc ceiling — `flutter_app/lib/services/agent_service.dart:1492`: the +8-line rework hunk pushed the file to 2807 > 2800, failing **Core tests (shard 3/4)** (red after 2 reruns) and **Hostile ambient env**; split by concern into `part` files per AGENTS.md or relocate the wrapper.\n\n**Next Steps**:\n1. Fix the two CI gates above — both are one-commit-sized (swap the button widget; keep `agent_service.dart` ≤ 2800 lines).\n2. Registry F1 (unreachable Retry gesture) is **fixed** by this rework — no further action.\n3. Real-host E2E (`E2E-READY-1`/`E2E-MAIL-1`) remains on the closure checklist per the ticket; UT/IT/REG layers are in place."
+    }
+  ]
+}
