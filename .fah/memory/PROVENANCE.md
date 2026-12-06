@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **791 live notes and
+The project-memory corpus under `.fah/memory/` holds **793 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -25,7 +25,13 @@ both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 791 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- 793 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+  - gh-2626 baseline: 791 live (790 restored keepers + 1 post-revisit
+    re-add).
+  - +2 post-restore additions (gh-2635, PR #2652 rework): n_1031_7fb8
+    (dart2js `[object Object]` interop-error-mapping pitfall) and
+    n_1032_5279 (the drive web E2E bundle/CI bootstrap requirements) —
+    agent-authored notes landed with the gh-2635 chrome E2E.
 - gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).

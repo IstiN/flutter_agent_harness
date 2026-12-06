@@ -14,6 +14,14 @@ on:
       - 'bin/serve_bridge.dart'
       - 'test/browser_ext/**'
       - 'scripts/build_browser_ext.sh'
+      # The drive web E2E (gh-2635) compiles these app files into its
+      # fixture bundle — changes there must re-run this leg.
+      - 'flutter_app/lib/sandbox/persistent_web_env.dart'
+      - 'flutter_app/lib/sandbox/fs_persistence_web.dart'
+      - 'flutter_app/lib/sandbox/unload_flush_web.dart'
+      - 'flutter_app/lib/services/cloud/idb_drive_sync_store.dart'
+      - 'flutter_app/web/fs_store.js'
+      - 'flutter_app/web/drive_store.js'
       - '.github/workflows/browser-ext.yml'
   pull_request:
     branches: [main]
@@ -24,6 +32,14 @@ on:
       - 'bin/serve_bridge.dart'
       - 'test/browser_ext/**'
       - 'scripts/build_browser_ext.sh'
+      # The drive web E2E (gh-2635) compiles these app files into its
+      # fixture bundle — changes there must re-run this leg.
+      - 'flutter_app/lib/sandbox/persistent_web_env.dart'
+      - 'flutter_app/lib/sandbox/fs_persistence_web.dart'
+      - 'flutter_app/lib/sandbox/unload_flush_web.dart'
+      - 'flutter_app/lib/services/cloud/idb_drive_sync_store.dart'
+      - 'flutter_app/web/fs_store.js'
+      - 'flutter_app/web/drive_store.js'
       - '.github/workflows/browser-ext.yml'
   workflow_dispatch:
 
@@ -65,6 +81,18 @@ jobs:
 
       - name: dart pub get (root)
         run: dart pub get
+
+      # gh-2635: the drive web E2E (test/browser_ext/drive_web_e2e_test.dart)
+      # compiles a fixture entry that imports package:fa, so the leg needs
+      # the Flutter SDK + flutter_app's resolution before dart test runs.
+      # Pinned 3.50.0 (gh-2120: floating stable fails --enforce-lockfile).
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.50.0'
+          channel: stable
+          cache: true
+
+      - uses: ./.github/actions/flutter-pub-get
 
       # browser_ext/dart is a separate package (path dep on this root), so
       # its pub get must follow the root's. NO sqlite3 prewarm here (gh-2072
