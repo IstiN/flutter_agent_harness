@@ -48,28 +48,56 @@ WalletAccount? adoptedHostAccount({
   if (accessToken == null || refreshToken == null) return null;
   final claims = jwtClaims(accessToken);
   if (claims == null) return null;
+  if (!_usableAccessClaims(claims, clock)) return null;
   // The documented contract: BOTH tokens decode. A pair with a corrupt
   // refresh token would only die at the first rotation (terminal refresh
-  // rejection → the dead-end unauthenticated banner), so it adopts
-  // nothing up front. Decode only — the refresh token legitimately
+  // rejection -> the dead-end unauthenticated banner), so it adopts
+  // nothing up front. Decode only - the refresh token legitimately
   // outlives the access token, so no `exp` freshness is required here.
   if (jwtClaims(refreshToken) == null) return null;
-  final exp = claims['exp'];
+  return _accountFromClaims(claims, accessToken, refreshToken);
+}
+
+/// The access token's claims must carry a drive-usable `sub` and an
+/// unexpired `exp`. Small single-purpose helpers - a CC-17 monolith
+/// fails the app CRAP ratchet even at 100% coverage (CRAP = CC there).
+bool _usableAccessClaims(
+  Map<String, Object?> claims,
+  DateTime Function()? clock,
+) => _driveUsableSubject(claims) && _unexpired(claims, clock);
+
+/// The `sub` claim must be a non-empty string, never an email (the
+/// CloudIdentity contract), with no control characters.
+bool _driveUsableSubject(Map<String, Object?> claims) {
   final subject = claims['sub'];
-  if (exp is! num || subject is! String) return null;
-  if (subject.isEmpty ||
-      subject.contains('@') ||
-      RegExp(r'[\x00-\x1f\x7f]').hasMatch(subject)) {
-    return null;
-  }
+  return subject is String &&
+      subject.isNotEmpty &&
+      !subject.contains('@') &&
+      !RegExp(r'[\x00-\x1f\x7f]').hasMatch(subject);
+}
+
+/// The `exp` claim must be a numeric epoch-seconds stamp still in the
+/// future.
+bool _unexpired(Map<String, Object?> claims, DateTime Function()? clock) {
+  final exp = claims['exp'];
+  if (exp is! num) return false;
   final expiresAt = DateTime.fromMillisecondsSinceEpoch(
     (exp * 1000).round(),
     isUtc: true,
   );
-  if (!expiresAt.isAfter((clock ?? DateTime.now)().toUtc())) return null;
+  return expiresAt.isAfter((clock ?? DateTime.now)().toUtc());
+}
+
+/// Builds the wallet account from already-validated claims: login prefers
+/// the email claim, display name the name claim.
+WalletAccount _accountFromClaims(
+  Map<String, Object?> claims,
+  String accessToken,
+  String refreshToken,
+) {
   final login = switch (claims['email']) {
     final String email when email.isNotEmpty => email,
-    _ => subject,
+    _ => claims['sub'] as String,
   };
   final displayName = switch (claims['name']) {
     final String name when name.isNotEmpty => name,
@@ -81,9 +109,16 @@ WalletAccount? adoptedHostAccount({
     displayName: displayName,
     accessToken: accessToken,
     refreshToken: refreshToken,
-    accessExpiresAt: expiresAt,
+    accessExpiresAt: _expiresAtOf(claims),
   );
 }
+
+/// The already-validated numeric `exp` claim as a UTC timestamp.
+DateTime _expiresAtOf(Map<String, Object?> claims) =>
+    DateTime.fromMillisecondsSinceEpoch(
+      ((claims['exp'] as num) * 1000).round(),
+      isUtc: true,
+    );
 
 /// The boot adoption gate: returns the host session to adopt, or null
 /// when ANY gate is closed — a stock product, non-host-only channels, no
