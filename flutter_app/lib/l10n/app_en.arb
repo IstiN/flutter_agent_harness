@@ -309,6 +309,8 @@
   "driveRetryAction": "Retry",
   "driveUnauthenticatedBanner": "Drive session expired — sign in again.",
   "driveSignInAction": "Sign in",
+  "driveSignInPrompt": "Files sync with Drive once you sign in.",
+  "driveSignInPromptAction": "Sign in to sync",
   "driveQuotaLabel": "{used} of {limit} used",
   "@driveQuotaLabel": {
     "placeholders": {

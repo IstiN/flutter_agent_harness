@@ -826,6 +826,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get driveSignInAction => 'Sign in';
 
   @override
+  String get driveSignInPrompt => 'Files sync with Drive once you sign in.';
+
+  @override
+  String get driveSignInPromptAction => 'Sign in to sync';
+
+  @override
   String driveQuotaLabel(Object used, Object limit) {
     return '$used of $limit used';
   }

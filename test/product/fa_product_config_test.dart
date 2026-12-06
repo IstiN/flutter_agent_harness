@@ -312,11 +312,22 @@ void main() {
       },
     );
 
-    test('email is never accepted as the immutable subject', () {
+    test('an email-shaped sub is a valid opaque subject (gh-2657 R1)', () {
+      // Auth0/Firebase/AIN-style issuers sign `sub = <email>`; the subject
+      // is opaque — emptiness and control characters stay invalid.
+      const CloudIdentity(
+        tenantId: 'tenant',
+        subject: 'user\u0040example.com',
+        deviceId: 'device',
+        authGeneration: 1,
+      ).validate();
+    });
+
+    test('a subject with control characters is rejected', () {
       expect(
         () => const CloudIdentity(
           tenantId: 'tenant',
-          subject: 'user\u0040example.com',
+          subject: 'bad\u0007subject',
           deviceId: 'device',
           authGeneration: 1,
         ).validate(),
@@ -462,6 +473,110 @@ void main() {
         ),
       );
       expect(ok.hostConnection!.sessionBridge.key, 'A.z_9-X');
+    });
+
+    group('sessionAdopt (gh-2657)', () {
+      test('parses the declared section', () {
+        final config = FaProductConfig.fromJson(
+          _valid(
+            featureFlags: <Object?>[],
+            hostConnection: _hostConnection(
+              sessionAdopt: {
+                'storage': 'localStorage',
+                'accessKey': 'flutter.ainAccess',
+                'refreshKey': 'flutter.ainRefresh',
+              },
+            ),
+          ),
+        );
+        final adopt = config.hostConnection!.sessionAdopt;
+        expect(adopt, isNotNull);
+        expect(adopt!.storage, 'localStorage');
+        expect(adopt.accessKey, 'flutter.ainAccess');
+        expect(adopt.refreshKey, 'flutter.ainRefresh');
+      });
+
+      test('absent section reads null (stock behavior byte-identical)', () {
+        expect(
+          FaProductConfig.fromJson(
+            _valid(
+              featureFlags: <Object?>[],
+              hostConnection: _hostConnection(),
+            ),
+          ).hostConnection!.sessionAdopt,
+          isNull,
+        );
+        expect(FaProductConfig.stock.hostConnection, isNull);
+      });
+
+      test('storage is localStorage only and keys are strict', () {
+        for (final bad in [
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'cookie',
+              'accessKey': 'a',
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': '',
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': 'bad key!',
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': 'x' * 65,
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': 'a',
+              'refreshKey': '',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {'storage': 'localStorage', 'refreshKey': 'r'},
+          ),
+          _hostConnection(
+            sessionAdopt: {'storage': 'localStorage', 'accessKey': 'a'},
+          ),
+          _hostConnection(sessionAdopt: {'accessKey': 'a', 'refreshKey': 'r'}),
+          _hostConnection(sessionAdopt: 'localStorage'),
+        ]) {
+          expect(
+            () => FaProductConfig.fromJson(
+              _valid(featureFlags: <Object?>[], hostConnection: bad),
+            ),
+            throwsFormatException,
+            reason: 'sessionAdopt case: $bad',
+          );
+        }
+        final ok = FaProductConfig.fromJson(
+          _valid(
+            featureFlags: <Object?>[],
+            hostConnection: _hostConnection(
+              sessionAdopt: {
+                'storage': 'localStorage',
+                'accessKey': 'A.z_9-X',
+                'refreshKey': 'r.2',
+              },
+            ),
+          ),
+        );
+        expect(ok.hostConnection!.sessionAdopt!.accessKey, 'A.z_9-X');
+      });
     });
 
     test('defaultModel is required opaque text 1..200 chars', () {
@@ -1535,6 +1650,7 @@ Map<String, Object?> _hostConnection({
     'errorCode': 'limit_reached',
     'url': 'https://app.example/',
   },
+  Object? sessionAdopt,
   Object? apiKeyValue,
 }) {
   final json = <String, Object?>{
@@ -1545,6 +1661,7 @@ Map<String, Object?> _hostConnection({
     'modelRoles': ?modelRoles,
     'mediaSlots': ?mediaSlots,
     'quota': ?quota,
+    'sessionAdopt': ?sessionAdopt,
   };
   // Placed at the TOP level of the section object (never a URL field) so
   // the recursive secret rejection is what fires.

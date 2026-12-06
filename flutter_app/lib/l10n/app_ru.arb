@@ -288,6 +288,8 @@
   "driveRetryAction": "Повторить",
   "driveUnauthenticatedBanner": "Сессия Диска истекла — войдите снова.",
   "driveSignInAction": "Войти",
+  "driveSignInPrompt": "Файлы синхронизируются с Диском после входа.",
+  "driveSignInPromptAction": "Войти для синхронизации",
   "driveQuotaLabel": "Использовано {used} из {limit}",
   "@driveQuotaLabel": {
     "placeholders": {

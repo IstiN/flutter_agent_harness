@@ -1565,6 +1565,18 @@ abstract class AppLocalizations {
   /// **'Sign in'**
   String get driveSignInAction;
 
+  /// No description provided for @driveSignInPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Files sync with Drive once you sign in.'**
+  String get driveSignInPrompt;
+
+  /// No description provided for @driveSignInPromptAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to sync'**
+  String get driveSignInPromptAction;
+
   /// No description provided for @driveQuotaLabel.
   ///
   /// In en, this message translates to:

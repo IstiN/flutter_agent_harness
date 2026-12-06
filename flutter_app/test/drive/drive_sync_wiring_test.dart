@@ -141,7 +141,8 @@ void main() {
   );
 
   test('UT-WIRE-ID-1: the JWT sub claim resolves the identity; an email '
-      'sub (or opaque token) keeps the drive signed out', () {
+      'sub resolves that exact subject, opaque token stays signed out '
+      '(gh-2657 R1)', () {
     final good = DriveSyncWiring.resolveDriveIdentity(
       jwt: _jwtOf({'sub': 'user-123', 'email': 'x@y.z'}),
       tenantId: 'ai-native.cloud',
@@ -152,15 +153,26 @@ void main() {
     expect(good?.tenantId, 'ai-native.cloud');
     expect(good?.deviceId, 'd1');
 
+    // The subject is opaque: an email-shaped sub (what AIN signs) must
+    // resolve to a CloudIdentity carrying that exact raw subject — the
+    // platform drive API keys tenancy on it, so no rewriting/hashing.
+    final email = DriveSyncWiring.resolveDriveIdentity(
+      jwt: _jwtOf({'sub': 'x@y.z'}),
+      tenantId: 't',
+      deviceId: 'd1',
+      nextGeneration: () => 1,
+    );
+    expect(email?.subject, 'x@y.z');
+
     expect(
       DriveSyncWiring.resolveDriveIdentity(
-        jwt: _jwtOf({'sub': 'x@y.z'}),
+        jwt: _jwtOf({'sub': 'bad\u0007sub'}),
         tenantId: 't',
         deviceId: 'd1',
         nextGeneration: () => 1,
       ),
       isNull,
-      reason: 'the subject is never an email',
+      reason: 'control characters never resolve',
     );
     expect(
       DriveSyncWiring.resolveDriveIdentity(
@@ -644,7 +656,7 @@ void main() {
     expect(await noSessions.resolveIdentityForTest(), isNull);
 
     // A manager without an account, then with an empty jwt, then an
-    // unusable (email-sub) jwt → all stay signed out.
+    // unusable (control-char-sub) jwt → all stay signed out.
     final manager = NetworkSessionManager(
       baseUrl: Uri.parse('https://ai-native.cloud'),
       wallet: await KeyWallet.load(MemoryWalletBackend()),
@@ -653,7 +665,7 @@ void main() {
     expect(await wiring.resolveIdentityForTest(), isNull);
     manager.jwt = '';
     expect(await wiring.resolveIdentityForTest(), isNull);
-    manager.jwt = _jwtOf({'sub': 'x@y.z'});
+    manager.jwt = _jwtOf({'sub': 'bad\u0007sub'});
     expect(await wiring.resolveIdentityForTest(), isNull);
 
     // A usable sub claim signs the wiring in; the SAME jwt then resolves
@@ -665,6 +677,131 @@ void main() {
     expect(cached?.subject, 'user-123');
     expect(cached!.authGeneration, 1);
     noSessions.dispose();
+    wiring.dispose();
+  });
+
+  test('UT-WIRE-ID-COV: awaitingIdentity tracks the signed-out wiring '
+      '(gh-2657)', () async {
+    final inner = MemoryExecutionEnv();
+    final wrapped = DriveSyncWiring.wrapIfNeeded(
+      _ainProduct(),
+      inner,
+      platformSupported: () => true,
+    )!;
+    DriveSyncWiring buildWiring({NetworkSessionManager? sessions}) =>
+        DriveSyncWiring(
+          productConfig: _ainProduct(),
+          innerEnv: inner,
+          syncEnv: wrapped,
+          driveBridge: _bridgeWithRegistration(),
+          platformSupported: () => true,
+          storeFactory: MemoryDriveSyncStore.new,
+          networkSessions: sessions,
+          deviceId: 'device-ut',
+        );
+
+    // No session manager → driveSync is active but awaits an identity.
+    final noSessions = buildWiring();
+    await noSessions.start();
+    expect(noSessions.awaitingIdentity, isTrue);
+
+    // An account-less manager keeps the wiring awaiting.
+    final manager = NetworkSessionManager(
+      baseUrl: Uri.parse('https://ai-native.cloud'),
+      wallet: await KeyWallet.load(MemoryWalletBackend()),
+    );
+    final wiring = buildWiring(sessions: manager);
+    await wiring.start();
+    expect(wiring.awaitingIdentity, isTrue);
+
+    // A usable identity lands (the adoption/sign-in) → wired, no longer
+    // awaiting.
+    manager.jwt = _jwtOf({'sub': 'user-123'});
+    await wiring.notifyIdentityChanged();
+    expect(wiring.controller, isNotNull);
+    expect(wiring.awaitingIdentity, isFalse);
+
+    // Sign-out keeps the stack armed (queued writes) — the wiring is no
+    // longer "awaiting": the drive panel's own unauthenticated banner is
+    // the affordance for that state.
+    manager.jwt = '';
+    await wiring.notifyIdentityChanged();
+    expect(wiring.awaitingIdentity, isFalse);
+    // Let the controller's sign-out refresh settle before dispose.
+    await Future<void>.delayed(Duration.zero);
+    noSessions.dispose();
+    wiring.dispose();
+  });
+
+  test('UT-WIRE-ID-COV: a driveSync-disabled product never awaits '
+      '(gh-2657)', () async {
+    final inner = MemoryExecutionEnv();
+    final wiring = DriveSyncWiring(
+      productConfig: _ainProduct(flag: false),
+      innerEnv: inner,
+      syncEnv: HydratingEnv(inner: inner, sandboxRoot: '/'),
+      driveBridge: _bridgeWithRegistration(),
+      platformSupported: () => true,
+      storeFactory: MemoryDriveSyncStore.new,
+      deviceId: 'device-ut',
+    );
+    await wiring.start();
+    expect(wiring.awaitingIdentity, isFalse);
+    wiring.dispose();
+  });
+
+  test('gh-2657 IT: after adopting the host session, the drive wiring '
+      'resolves the JWT-sub identity', () async {
+    final inner = MemoryExecutionEnv();
+    final wrapped = DriveSyncWiring.wrapIfNeeded(
+      _ainProduct(),
+      inner,
+      platformSupported: () => true,
+    )!;
+    final manager = NetworkSessionManager(
+      baseUrl: Uri.parse('https://ai-native.cloud'),
+      wallet: await KeyWallet.load(MemoryWalletBackend()),
+    );
+    final access = _jwtOf({
+      'sub': 'host-subject-7',
+      'email': 'user@example.com',
+      'exp':
+          DateTime.now()
+              .toUtc()
+              .add(const Duration(hours: 1))
+              .millisecondsSinceEpoch ~/
+          1000,
+    });
+    // Boot's adoption path: the host app's token pair becomes the wallet
+    // account.
+    final refresh = 'rt-adopted';
+    await manager.adoptAccount(
+      WalletAccount(
+        provider: 'host',
+        login: 'user@example.com',
+        displayName: 'User',
+        accessToken: access,
+        refreshToken: refresh,
+        accessExpiresAt: DateTime.utc(2099, 1, 1),
+      ),
+    );
+    final wiring = DriveSyncWiring(
+      productConfig: _ainProduct(),
+      innerEnv: inner,
+      syncEnv: wrapped,
+      driveBridge: _bridgeWithRegistration(),
+      platformSupported: () => true,
+      storeFactory: MemoryDriveSyncStore.new,
+      networkSessions: manager,
+      deviceId: 'device-ut',
+    );
+    await wiring.start();
+    final identity = await wiring.resolveIdentityForTest();
+    expect(identity, isNotNull);
+    expect(identity!.subject, 'host-subject-7');
+    expect(identity.tenantId, 'ai-native.cloud');
+    expect(wiring.controller, isNotNull);
+    await Future<void>.delayed(Duration.zero);
     wiring.dispose();
   });
 }

@@ -14,6 +14,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/drive/drive_panel_controller.dart';
 import 'package:fa/services/drive/drive_provider_factory.dart';
 import 'package:fa/services/drive/drive_file_saver.dart';
@@ -23,9 +24,11 @@ import 'package:fa/services/upload_picker_stub.dart'
     if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
     if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
 import 'package:fa/ui/widgets/drive_panel.dart';
+import 'package:fa/ui/widgets/drive_sign_in_prompt.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
 import 'product_brand.dart';
 
@@ -113,10 +116,22 @@ extension WideLayoutShellDrive on WideLayoutShellState {
 
   /// The center surface for the Drive section (the file list + quota +
   /// banners). A disabled product never renders it: the rail row that
-  /// selects the section does not exist.
+  /// selects the section does not exist. While the wiring awaits an
+  /// identity (gh-2657) the area shows the «Sign in to sync» affordance
+  /// instead of failing silently — the action is the product's reachable
+  /// sign-in path: the host sign-in URL on host-only channels, the
+  /// connection settings elsewhere.
   Widget buildDriveArea() {
     final controller = ensureDriveController();
-    if (controller == null) return const SizedBox.shrink();
+    if (controller == null) {
+      final product = ProductConfigScope.of(context);
+      if (DriveSyncScope.maybeOf(context)?.awaitingIdentity != true) {
+        return const SizedBox.shrink();
+      }
+      return DriveSignInPrompt(
+        onSignIn: () => unawaited(_openDriveSignIn(product)),
+      );
+    }
     return DrivePanel(
       key: const ValueKey('drivePanel'),
       controller: controller,
@@ -124,8 +139,35 @@ extension WideLayoutShellDrive on WideLayoutShellState {
       onUpload: () => unawaited(pickDriveUpload()),
       onDownloaded: (name, bytes) =>
           saveDriveDownload(name, bytes).then((_) => true),
-      onSignIn: () => unawaited(openSettings()),
+      // Same helper as the prompt above: on host-only channels the panel's
+      // unauthenticated banner launches the host signInUrl (the settings
+      // sign-in dialog is gated behind networksVisible, false here); the
+      // settings fallback stays everywhere else.
+      onSignIn: () =>
+          unawaited(_openDriveSignIn(ProductConfigScope.of(context))),
     );
+  }
+
+  /// The «Sign in to sync» action: on host-only channels the host app
+  /// owns authentication — the sign-in dialog is unreachable, so the
+  /// action opens the profile's [FaProductConfig.signInUrl]; everywhere
+  /// else it falls back to the connection settings (the same path the
+  /// panel's unauthenticated banner uses).
+  Future<void> _openDriveSignIn(FaProductConfig product) async {
+    final signInUrl = product.signInUrl;
+    if (product.hostOnlyChannels && signInUrl != null) {
+      try {
+        await url_launcher.launchUrl(
+          signInUrl,
+          mode: url_launcher.LaunchMode.externalApplication,
+        );
+      } on Object {
+        // A blocked/failed external launch must not crash the shell; the
+        // prompt stays as the affordance.
+      }
+      return;
+    }
+    await openSettings();
   }
 
   /// The sidebar body for the Drive section: quota summary + the sync-state

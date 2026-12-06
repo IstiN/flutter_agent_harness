@@ -828,6 +828,13 @@ class AppLocalizationsRu extends AppLocalizations {
   String get driveSignInAction => 'Войти';
 
   @override
+  String get driveSignInPrompt =>
+      'Файлы синхронизируются с Диском после входа.';
+
+  @override
+  String get driveSignInPromptAction => 'Войти для синхронизации';
+
+  @override
   String driveQuotaLabel(Object used, Object limit) {
     return 'Использовано $used из $limit';
   }

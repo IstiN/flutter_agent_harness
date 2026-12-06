@@ -17,6 +17,7 @@ import 'dart:async';
 
 import 'package:fa/boot/boot_watchdog.dart';
 import 'package:fa/boot/host_connection_resolver.dart';
+import 'package:fa/boot/host_session_adoption.dart';
 import 'package:fa/boot/host_session_bridge.dart';
 import 'package:fa/firebase_options.dart';
 import 'package:fa/l10n/app_localizations.dart';
@@ -426,7 +427,13 @@ Future<BootStores> loadBootStores(
     // its in-flight Future are gone. Resume that callback BEFORE the ordinary
     // wallet restore; a fresh process has no account to restore otherwise.
     // Both paths remain fire-and-forget — boot never blocks on the network.
-    unawaited(_restoreNetworkAccountAtBoot(networkSessions));
+    unawaited(
+      _restoreNetworkAccountAtBoot(
+        networkSessions,
+        productConfig: productConfig,
+        hostSessionBridge: hostSessionBridge,
+      ),
+    );
   }
   BootSteps.mark('storage:networkMode');
   // gh-2631 R1: Files = Drive wiring — gated on the product profile, the
@@ -471,10 +478,37 @@ Future<BootStores> loadBootStores(
 }
 
 Future<void> _restoreNetworkAccountAtBoot(
-  NetworkSessionManager networkSessions,
-) async {
+  NetworkSessionManager networkSessions, {
+  required FaProductConfig productConfig,
+  HostSessionBridge? hostSessionBridge,
+}) async {
   final resumed = await networkSessions.resumeOAuthSignInFromInitialLink();
   if (!resumed) await networkSessions.restoreAccount();
+  // gh-2657: a host-only product has no reachable in-app sign-in — every
+  // entry to the dialog is gated behind `networksVisible`, which is false
+  // on host-only channels. When the profile declares `sessionAdopt` and
+  // this manager still has no identity, adopt the HOST app's persisted
+  // session as the network account; the ordinary refresh cycle then owns
+  // it. Absent section / closed gates → stock behavior, untouched.
+  try {
+    final adopted = await maybeAdoptHostNetworkSession(
+      productConfig: productConfig,
+      sessions: networkSessions,
+      bridge: hostSessionBridge,
+    );
+    if (adopted == null) return;
+    AppLog.i(
+      'fa_network',
+      'adopted the host app session as the network account '
+          '(${adopted.login})',
+    );
+    await networkSessions.adoptAccount(adopted);
+    // Fresh-token check + best-effort membership sync, exactly like the
+    // ordinary wallet restore above.
+    await networkSessions.restoreAccount();
+  } on Object catch (e) {
+    AppLog.i('fa_network', 'host-session adoption skipped: $e');
+  }
 }
 
 /// The fa_network REST base URL; overridable with
