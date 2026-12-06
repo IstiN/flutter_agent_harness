@@ -546,6 +546,131 @@ void main() {
     expect(resolver.config.runtimePinned.contains('default'), isFalse);
   });
 
+  test('/provider while a run streams is refused — the in-flight turn keeps '
+      'its identity and no switch lands mid-run (gh-2661 AC4/IT-4)', () async {
+    // A HELD-OPEN turn: the stream stays live until the test releases it,
+    // so the switch genuinely races a streaming run (the scripted
+    // _RolesFactory turns settle synchronously).
+    final heldOpen = Completer<void>();
+    final calls = <String>[];
+    StreamFunction heldTurnFactory(String kind, String apiKey) {
+      return (model, context, {cancelToken}) {
+        calls.add(model.id);
+        final events = _textTurn(model.id, '${model.id} answer');
+        final stream = AssistantMessageEventStream();
+        stream.push(events.first);
+        heldOpen.future.then((_) {
+          for (final event in events.skip(1)) {
+            stream.push(event);
+          }
+          stream.end();
+        });
+        return stream;
+      };
+    }
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: const {
+          'default': [
+            ModelRef(
+              provider: 'openai',
+              modelId: 'kimi-for-coding',
+              baseUrl: 'https://api.kimi.com/coding/v1',
+              apiKeyName: 'FA_KEY_API_KIMI_COM',
+            ),
+          ],
+        },
+        retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+      ),
+      secrets: const {
+        'FA_KEY_API_KIMI_COM': 'kimi-key',
+        'ANTHROPIC_API_KEY': 'test-key',
+      },
+      streamFactory: heldTurnFactory,
+    );
+    final cli = cliFor(resolver);
+    final run = cli.run();
+
+    // The switch arrives while the old provider's run is streaming: it
+    // must be REFUSED (the startRun busy convention) — a mid-run swap
+    // would append the new identity's model_change record while the old
+    // stream is still live, and every late old-stream event would land
+    // AFTER it (the AC4 zombie).
+    io.sendLine('go');
+    await _waitFor(() => calls.isNotEmpty && cli.isBusy);
+    io.sendLine('/provider anthropic');
+    await _waitFor(
+      () => io.out.toString().contains('a run is already streaming'),
+    );
+    // The refusal printed while the run was STILL streaming, and the
+    // switch did not land: release the turn and settle.
+    heldOpen.complete();
+    await _waitFor(() => !cli.isBusy);
+    io.sendLine('/exit');
+    await run;
+
+    // The turn served the OLD binding; the switch never landed mid-run.
+    expect(calls, ['kimi-for-coding']);
+    expect(cli.agent.state.model.id, 'kimi-for-coding');
+    expect(io.out.toString(), isNot(contains('switched provider to')));
+  });
+
+  test('/model while a run streams is refused — no mid-run model_change '
+      '(gh-2661 AC4/IT-4)', () async {
+    final heldOpen = Completer<void>();
+    final calls = <String>[];
+    StreamFunction heldTurnFactory(String kind, String apiKey) {
+      return (model, context, {cancelToken}) {
+        calls.add(model.id);
+        final events = _textTurn(model.id, '${model.id} answer');
+        final stream = AssistantMessageEventStream();
+        stream.push(events.first);
+        heldOpen.future.then((_) {
+          for (final event in events.skip(1)) {
+            stream.push(event);
+          }
+          stream.end();
+        });
+        return stream;
+      };
+    }
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: const {
+          'default': [
+            ModelRef(
+              provider: 'openai',
+              modelId: 'kimi-for-coding',
+              baseUrl: 'https://api.kimi.com/coding/v1',
+              apiKeyName: 'FA_KEY_API_KIMI_COM',
+            ),
+          ],
+        },
+        retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+      ),
+      secrets: const {'FA_KEY_API_KIMI_COM': 'kimi-key'},
+      streamFactory: heldTurnFactory,
+    );
+    final cli = cliFor(resolver);
+    final run = cli.run();
+
+    // The same-provider re-pin swaps the live stream and appends
+    // model_change — it must wait out the stream like every other switch.
+    io.sendLine('go');
+    await _waitFor(() => calls.isNotEmpty && cli.isBusy);
+    io.sendLine('/model kimi-for-coding');
+    await _waitFor(
+      () => io.out.toString().contains('a run is already streaming'),
+    );
+    heldOpen.complete();
+    await _waitFor(() => !cli.isBusy);
+    io.sendLine('/exit');
+    await run;
+
+    expect(calls, ['kimi-for-coding']);
+    expect(io.out.toString(), isNot(contains('switched model to')));
+  });
+
   test('/provider custom in roles mode still asks for the key', () async {
     final factory = _RolesFactory({
       'claude-a': [_textTurn('claude-a', 'proxied answer')],

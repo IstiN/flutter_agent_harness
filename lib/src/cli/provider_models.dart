@@ -1528,6 +1528,15 @@ extension AgentCliModelPickers on AgentCli {
     String name,
     CustomModelDefinition def,
   ) async {
+    // gh-2661 (AC4): same busy rule as switchProvider/switchModel — a
+    // custom-definition switch never lands under a streaming run.
+    if (isBusy) {
+      io.writeln(
+        'a run is already streaming — wait for it to settle (or Ctrl+C '
+        'to stop it), then retry',
+      );
+      return;
+    }
     // Resolve exactly as fromYaml validated (both identifiers, filter) —
     // and never via a reachable `!` (issue #772 review).
     final spec = resolveCliProviderSpec(def.provider, honorBuildFilter: true);
@@ -1675,6 +1684,17 @@ extension AgentCliModelPickers on AgentCli {
     if (modelId.isEmpty) {
       io.writeln('model: ${current.id} (${current.api})');
       if (rolesResolver != null) io.writeln(rolesResolver.describeRoles());
+      return;
+    }
+    // gh-2661 (AC4): a switch never lands under a streaming run (see
+    // switchProvider) — the same-provider re-pin below swaps the live
+    // stream and appends model_change mid-run otherwise. Bare `/model`
+    // (the describe above) stays a mid-run-safe read.
+    if (isBusy) {
+      io.writeln(
+        'a run is already streaming — wait for it to settle (or Ctrl+C '
+        'to stop it), then retry',
+      );
       return;
     }
     // G1 backstop (gh-178): EVERY construction site below reuses the
