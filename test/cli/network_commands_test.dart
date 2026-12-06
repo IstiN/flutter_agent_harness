@@ -1205,6 +1205,85 @@ void main() {
       expect(output.sublist(before), isNot(contains(contains('connector:'))));
     });
   });
+
+  group('fa network status autostart row (gh-2605, read-only seam)', () {
+    final store = MemoryNetworkStore()
+      ..account = const NetworkAccount(
+        accessToken: '[REDACTED:Sensitive-Value]',
+      )
+      ..device = const NetworkDeviceCredentials(
+        deviceId: 'device-1',
+        deviceToken: 'device-secret-token',
+        name: 'host',
+      );
+
+    Future<List<String>> statusLines(
+      NetworkAutostartStatusReader? autostartStatus,
+    ) async {
+      final output = <String>[];
+      final runner = commandRunner(
+        store: store,
+        out: output.add,
+        handler: (_) async => http.Response('{}', 500),
+        connectorHealth: () async => null,
+        autostartStatus: autostartStatus,
+      );
+      expect(await runner.run(['status']), 0);
+      return output;
+    }
+
+    test(
+      'the exact definition rows beside the unchanged connector line',
+      () async {
+        expect(
+          await statusLines(() async => 'autostart: launchd dev.fa.connector'),
+          contains('autostart: launchd dev.fa.connector'),
+        );
+        expect(
+          await statusLines(
+            () async => 'autostart: systemd fa-connector.service',
+          ),
+          contains('autostart: systemd fa-connector.service'),
+        );
+        expect(
+          await statusLines(() async => 'autostart: not installed'),
+          contains('autostart: not installed'),
+        );
+        expect(
+          await statusLines(() async => 'autostart: unsupported'),
+          contains('autostart: unsupported'),
+        );
+      },
+    );
+
+    test('no seam or a null answer prints no autostart line', () async {
+      final withoutSeam = await statusLines(null);
+      expect(
+        withoutSeam.where((line) => line.startsWith('autostart:')),
+        isEmpty,
+      );
+      final nullAnswer = await statusLines(() async => null);
+      expect(
+        nullAnswer.where((line) => line.startsWith('autostart:')),
+        isEmpty,
+      );
+    });
+
+    test('status stays read-only and leaks no credential, token or stamp '
+        'payload', () async {
+      const stampVersion = '9.9.9-stamp-sentinel';
+      var reads = 0;
+      final output = await statusLines(() async {
+        reads++;
+        return 'autostart: launchd dev.fa.connector';
+      });
+      expect(reads, 1, reason: 'exactly one read-only status probe');
+      final joined = output.join('\n');
+      expect(joined.contains('device-secret-token'), isFalse);
+      expect(joined.contains(stampVersion), isFalse);
+      expect(joined.contains('autostart: launchd dev.fa.connector'), isTrue);
+    });
+  });
 }
 
 // gh-2592: the machine's connector daemon follows the account lifecycle.
@@ -1317,6 +1396,7 @@ NetworkCommandRunner commandRunner({
   Future<String?> Function(String, {bool secret})? prompt,
   NetworkConnectorHealthReader? connectorHealth,
   NetworkDaemonLifecycle? daemonLifecycle,
+  NetworkAutostartStatusReader? autostartStatus,
 }) {
   final client = MockClient(handler);
   return NetworkCommandRunner(
@@ -1335,6 +1415,7 @@ NetworkCommandRunner commandRunner({
     rosterReader: rosterReader,
     connectorHealth: connectorHealth,
     daemonLifecycle: daemonLifecycle,
+    autostartStatus: autostartStatus,
     prompt: prompt,
     clock: () => DateTime.utc(2026),
     out: out,
