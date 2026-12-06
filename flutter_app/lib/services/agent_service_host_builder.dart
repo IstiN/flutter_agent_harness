@@ -7,7 +7,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'app_log.dart';
 
 import 'package:fa/apps/apps_store.dart';
@@ -34,7 +33,6 @@ import 'package:fa/services/project_mount_env.dart';
 import 'package:fa_office_agent/fa_office_agent.dart'
     show OfficeApi, outlookTools;
 import 'agent_service.dart';
-
 
 /// The builder seam (issue #1079, slice 5): the typed
 /// [AgentCoreServices] this shell hands to `wireAgentCore`, and the
@@ -242,7 +240,12 @@ extension AgentServiceHostBuilder on AgentService {
       // context only through the quarantine fence (see outlook_tools);
       // approval overrides for the always-prompting pair are seeded into
       // the gate by the constructor.
-      if (officeApi != null) ...outlookTools(officeApi),
+      // gh-2653: registration additionally requires a FIRED Office
+      // handshake (`isReady`) — an api whose onReady has not returned
+      // must not advertise callable mail tools (AC4); later readiness
+      // installs through the shared coordinator (agent_service_office_
+      // readiness).
+      if (officeApi?.isReady ?? false) ...outlookTools(officeApi!),
     ],
     profileStates: {
       'flutter-app': const CapabilityOnState(),
