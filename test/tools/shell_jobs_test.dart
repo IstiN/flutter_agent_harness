@@ -497,7 +497,9 @@ void main() {
     });
 
     // In a jobs-capable host the denial's escape advice is background: true
-    // (the no-jobs fallback lives in the plain-shellTool tests).
+    // (the no-jobs fallback lives in the plain-shellTool tests). gh-2494:
+    // the advice teaches the settle wake + end-turn contract, not a
+    // bash_job progress pointer.
     test(
       'an unbounded bare long sleep is denied with the background advice',
       () async {
@@ -505,7 +507,9 @@ void main() {
         final text = _text(result);
         expect(text, contains('Denied: a bare foreground sleep of 300s'));
         expect(text, contains('background: true'));
-        expect(text, contains('bash_job'));
+        expect(text, contains('settle notification wakes you'));
+        expect(text, contains('end your turn'));
+        expect(text, isNot(contains('collect progress')));
         expect(text, contains('Never poll in the foreground'));
         expect(env.jobs, isEmpty);
       },
