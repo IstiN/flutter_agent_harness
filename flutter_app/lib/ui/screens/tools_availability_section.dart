@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/agent_service_office_readiness.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
 import 'package:fa_ui/fa_ui.dart' as faui;
 import 'package:flutter/material.dart';
@@ -21,14 +22,52 @@ import 'package:flutter/material.dart';
 class ToolsAvailabilitySection extends StatelessWidget {
   const ToolsAvailabilitySection({super.key, required this.service});
 
-  /// The service carrying (and persisting) the tool availability.
+  /// The agent service carrying (and persisting) the tool availability.
   final AgentService service;
+
+  /// The absent row's subtitle: the capability's reason, plus — when the
+  /// absence is recoverable — the explicit Retry gesture. Today that is
+  /// the Office bridge's `unavailable` state (gh-2653): the shipped note
+  /// says "then Retry", so the control MUST exist (review round 2). Tapping
+  /// starts ONE new bounded attempt; the service's readiness watch re-applies
+  /// the row live (retrying swaps the note, ready installs the family,
+  /// another failure returns the control).
+  Widget? _absentSubtitle(BuildContext context, String id) {
+    final availability = service.toolAvailability[id]!;
+    final reason = Text(
+      context.l10n.toolsAvailabilityUnavailable(availability.reason ?? ''),
+    );
+    if (id != officeReadinessGatedToolId ||
+        !service.officeReadinessRetryAvailable) {
+      return reason;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        reason,
+        // The styleguide action (fa_ui, not raw Material — the gh-2462
+        // material_widgets ratchet): dense ghost is the compact variant
+        // for secondary surfaces.
+        faui.FaButton(
+          label: context.l10n.toolsAvailabilityRetry,
+          variant: faui.FaButtonVariant.ghost,
+          dense: true,
+          onPressed: service.retryOfficeReadiness,
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = faui.FaDesignTokens.of(context);
+    // The service covers user toggles; the office readiness watch mutates
+    // rows programmatically (late install, note swaps, Retry transitions)
+    // and pulses separately (gh-2653 round 3) — listen to both when the
+    // host is office-bound.
+    final pulse = service.officeReadinessUiPulse;
     return ListenableBuilder(
-      listenable: service,
+      listenable: pulse == null ? service : Listenable.merge([service, pulse]),
       builder: (context, _) {
         final availability = service.toolAvailability;
         final ids = availability.keys.toList()..sort();
@@ -51,9 +90,8 @@ class ToolsAvailabilitySection extends StatelessWidget {
                       ),
                       Text(
                         context.l10n.toolsAvailabilityHint,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodySmall?.copyWith(color: tokens.ink2),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: tokens.ink2),
                       ),
                     ],
                   ),
@@ -73,11 +111,7 @@ class ToolsAvailabilitySection extends StatelessWidget {
                 title: Text(id),
                 subtitle: availability[id]!.capabilityPresent
                     ? null
-                    : Text(
-                        context.l10n.toolsAvailabilityUnavailable(
-                          availability[id]!.reason ?? '',
-                        ),
-                      ),
+                    : _absentSubtitle(context, id),
               ),
           ],
         );
