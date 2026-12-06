@@ -33,6 +33,7 @@ import 'agent_service_inbox.dart';
 import 'agent_service_host_builder.dart';
 import 'agent_service_skills.dart';
 import 'agent_service_lifecycle.dart';
+import 'agent_service_office_readiness.dart';
 import 'agent_service_assistant.dart';
 import 'agent_service_background.dart';
 import 'agent_service_config.dart';
@@ -1042,12 +1043,9 @@ class AgentService extends ChangeNotifier
     }
 
     // gh-1409: publish the boot discovery's enabled skills — the pin
-    // registry's source set. Derived state (P2): re-published on consent
-    // and toggle changes; without this the app host's pin mechanism is a
-    // silent no-op until a settings change.
+    // registry's source set (re-published on consent/toggle changes).
     agent.operativeSkills = List.of(_bootOperativeSkills);
-    // The main agent's inbox: messages from children (agent_message to
-    // "main") and from other Fa instances arrive at turn boundaries.
+    // The main agent's inbox: children + other Fa instances (turn boundaries).
     agent.externalSteeringSource = mainInboxMessages;
     // Non-draining probe for the same inbox: mid-run mail also triggers the
     // tool phase's soft-yield so a long bash/task call does not delay it.
@@ -1099,6 +1097,8 @@ class AgentService extends ChangeNotifier
         agent.state.systemPrompt = composeSystemPrompt(config);
       },
     );
+    // gh-2653: shared Office readiness machine (post-availability wiring).
+    attachOfficeReadiness();
     // Durable facts from past sessions join the prompt asynchronously
     // (memory stores initialize lazily; recompose on arrival).
     unawaited(refreshMemorySection());
