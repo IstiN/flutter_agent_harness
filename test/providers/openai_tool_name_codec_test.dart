@@ -12,6 +12,8 @@
 //   history-only / unknown / malformed wire names never execute;
 // - canonical→wire and wire→canonical collisions fail with BOTH canonical
 //   names before any HTTP traffic.
+import 'dart:convert';
+
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:test/test.dart';
 
@@ -227,5 +229,100 @@ void main() {
       expect(OpenAiToolNameCodec.isProviderSafe('a b'), isFalse);
       expect(OpenAiToolNameCodec.isProviderSafe('café'), isFalse);
     });
+
+    test('every encoded alias parses back through the documented payload '
+        'grammar (independent test-side decoder, UT-NAME-1)', () {
+      // Exact-string pins for the three required aliases (the wire form
+      // is a compatibility contract, not an implementation detail):
+      expect(
+        _decodeAliasPayload('fah1_outlook_dread_ucurrent_uitem'),
+        'outlook.read_current_item',
+      );
+      expect(
+        _decodeAliasPayload('fah1_outlook_dread_uattachment'),
+        'outlook.read_attachment',
+      );
+      expect(
+        _decodeAliasPayload('fah1_outlook_dinsert_udraft_ubody'),
+        'outlook.insert_draft_body',
+      );
+      // Safe names are their own wire form — underscore-bearing ones too
+      // (`_` is inside the endpoint grammar).
+      expect(_decodeAliasPayload('read_file'), 'read_file');
+      expect(_decodeAliasPayload('trailing_'), 'trailing_');
+      expect(_decodeAliasPayload('__double'), '__double');
+      // Property round trips over the tricky payload shapes: dotted,
+      // underscore-bearing, non-ASCII (Latin-1 supplement), and astral
+      // multi-byte canonical names all parse back to the exact input.
+      const names = <String>[
+        'my_tool.v2',
+        '_leading.underscore',
+        'dot_under_.x',
+        'naïve.tool',
+        '日本.mail',
+        'emoji🚀.read',
+        'a-b_C9.d',
+      ];
+      for (final name in names) {
+        final wire = OpenAiToolNameCodec.encodeName(name);
+        expect(wire, isNot(name), reason: '$name must encode');
+        expect(
+          _decodeAliasPayload(wire),
+          name,
+          reason: 'wire form of "$name" ($wire) must parse back',
+        );
+      }
+    });
+
+    test('malformed alias payloads cannot parse (UT-NAME-2: unknown wire '
+        'names never resolve)', () {
+      // Bare/trailing underscores, unknown escape letters, uppercase
+      // hex, truncated hex escapes: the grammar decoder rejects all of
+      // them — and the RUNTIME decode (map lookup) never even tries.
+      for (final bad in <String>[
+        'fah1_a_b',
+        'fah1_x_',
+        'fah1_w3_2',
+        'fah1_xc3xaf_', // uppercase hex
+        'fah1_a_xc3', // truncated hex escape (no closing underscore)
+        'fah1_a_xc', // short hex escape
+        'fah1_xc3_a', // missing closing underscore
+        'fah1__xff_', // 0xFF alone is not valid UTF-8
+      ]) {
+        expect(_decodeAliasPayload(bad), isNull, reason: bad);
+      }
+    });
   });
+}
+
+/// Test-side decoder mirroring the documented payload grammar
+/// (`fah1_` + letters/digits/`-` copy, `_u` → `_`, `_d` → `.`,
+/// `_xhh_` → byte, lowercase hex). Null on any malformed payload.
+String? _decodeAliasPayload(String wire) {
+  const prefix = 'fah1_';
+  if (!wire.startsWith(prefix)) return wire;
+  final payload = wire.substring(prefix.length);
+  // Full-grammar validation: every payload unit is a plain grammar char or
+  // a complete escape (`_u`, `_d`, `_x` + two lowercase hex + `_`).
+  if (!RegExp(r'^([A-Za-z0-9-]|_u|_d|_x[0-9a-f]{2}_)+$').hasMatch(payload)) {
+    return null;
+  }
+  final bytes = <int>[];
+  for (final m in RegExp('_u|_d|_x([0-9a-f]{2})_|.').allMatches(payload)) {
+    final hex = m[1];
+    if (hex != null) {
+      bytes.add(int.parse(hex, radix: 16));
+    } else if (m[0] == '_u') {
+      bytes.add(0x5F);
+    } else if (m[0] == '_d') {
+      bytes.add(0x2E);
+    } else {
+      bytes.addAll(utf8.encode(m[0]!));
+    }
+  }
+  try {
+    return utf8.decode(bytes);
+  } on FormatException {
+    return null;
+  }
 }

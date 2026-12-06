@@ -157,65 +157,15 @@ final class OpenAiToolNameCodec {
 
   /// Wire → canonical, or null when the wire name is not in the request's
   /// allowlisted map (unknown / malformed / history-only / ambiguity-safe).
+  ///
+  /// Deliberately MAP-LOOKUP-ONLY: there is no payload decoder in the
+  /// library — a provider-supplied name can never be parsed into a tool
+  /// identity that the request did not declare (no fuzzy decoding, no
+  /// decode-then-register). The payload grammar is verified by the codec
+  /// tests, which parse the encoder's output against the documented
+  /// `_u`/`_d`/`_xhh_` scheme.
   String? decode(String wire) => _reverse[wire];
 
   /// Request-scoped canonical → wire (see [encodeName] for the payload).
   String encode(String canonical) => encodeName(canonical);
-
-  /// Pure payload decode of an encoded name (no allowlist): null when the
-  /// payload after `fah1_` is malformed. Exposed for tests.
-  static String? decodePayload(String wire) {
-    if (!wire.startsWith(_aliasPrefix)) {
-      return null;
-    }
-    final payload = wire.substring(_aliasPrefix.length);
-    final units = <int>[];
-    var i = 0;
-    while (i < payload.length) {
-      final unit = payload.codeUnitAt(i);
-      if ((unit >= 0x41 && unit <= 0x5A) ||
-          (unit >= 0x61 && unit <= 0x7A) ||
-          (unit >= 0x30 && unit <= 0x39) ||
-          unit == 0x2D) {
-        units.add(unit);
-        i++;
-        continue;
-      }
-      if (unit != 0x5F) {
-        return null; // bare escape char — malformed
-      }
-      if (i + 1 >= payload.length) return null;
-      final marker = payload.codeUnitAt(i + 1);
-      if (marker == 0x75) {
-        units.add(0x5F); // '_u' → '_'
-        i += 2;
-      } else if (marker == 0x64) {
-        units.add(0x2E); // '_d' → '.'
-        i += 2;
-      } else if (marker == 0x78) {
-        // '_xhh_': two lowercase hex digits, closing '_'.
-        if (i + 4 >= payload.length) return null;
-        final hi = _hexValue(payload.codeUnitAt(i + 2));
-        final lo = _hexValue(payload.codeUnitAt(i + 3));
-        if (hi < 0 || lo < 0 || payload.codeUnitAt(i + 4) != 0x5F) {
-          return null;
-        }
-        units.add(hi * 16 + lo);
-        i += 5;
-      } else {
-        return null;
-      }
-    }
-    try {
-      return utf8.decode(units);
-    } on FormatException {
-      return null; // payload bytes are not valid UTF-8 — malformed
-    }
-  }
-}
-
-int _hexValue(int unit) {
-  if (unit >= 0x30 && unit <= 0x39) return unit - 0x30;
-  if (unit >= 0x61 && unit <= 0x66) return unit - 0x61 + 10;
-  return -1;
 }
