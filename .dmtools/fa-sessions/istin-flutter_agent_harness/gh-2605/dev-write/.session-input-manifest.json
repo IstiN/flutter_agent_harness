@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06T11:29:41.042Z",
+  "ticketKey": "gh-2605",
+  "headSha": "29a530cc11793ef4f8f280b94f039f49d46b6b90",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9871ae0761552c68",
+      "size": 87
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:87e602570e0aa79f",
+      "size": 42678
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:0139bb5cf05855cb",
+      "size": 418318
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:3d64d6c1b12184f9",
+      "size": 1068
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:3f7a2ca3eedb4d46",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:df82db5e8d142978",
+      "size": 4760
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:b090cd52c1d1d702",
+      "size": 1909
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:eb99984b011476af",
+      "size": 515
+    },
+    "request.md": {
+      "hash": "fnv1a64:04f07d668c4f8a0e",
+      "size": 23340
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:14c200cd94bf11d5",
+      "size": 690
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:c26d2ef2c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:56572807d566b094",
+      "size": 23593
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:04f07d668c4f8a0e",
+      "size": 23340
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7ATDVV",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/io.dart:62",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `@internal` export breaks the Static gates — `dart analyze` is red on this PR's head**\n\n`ensureConnectorDaemonRunning` is annotated `@internal` in the new\n`lib/src/network/connector/connector_daemon_recovery_io.dart`, and `lib/io.dart`\nline 62 exports that library wholesale. The analyzer flags the export:\n\n```\nwarning - lib/io.dart:62:1 - The member 'ensureConnectorDaemonRunning' can't be\nexported as a part of a package's public API. Try using a hide clause to hide\n'ensureConnectorDaemonRunning'. - invalid_export_of_internal_element\n```\n\nCI runs `dart analyze --fatal-infos --fatal-warnings` → exit 2 → **Static gates\nfailed** on commit `29a530cc` (run 47640158040). Reproduced locally in the PR\ncheckout: `dart analyze lib bin test` → exactly this 1 issue.\n\nThis is the exact leak the barrel already guards against — see the `#2546 W1-1`\ncomment right above: promoted `@internal` helpers must be hidden from the\nbarrel's public API. Fix:\n\n```dart\n// lib/io.dart\nexport 'src/network/connector/connector_daemon_recovery_io.dart'\n    hide ensureConnectorDaemonRunning;\n```\n\nand import the recovery library directly at its one call site,\n`bin/fah_network.dart` (it currently resolves the name through the\n`io.dart` barrel):\n\n```dart\nimport 'package:flutter_agent_harness/src/network/connector/connector_daemon_recovery_io.dart';\n```\n\nThe second new export (`connector_autostart_backfill_io.dart`) is fine as-is —\nnothing in it is `@internal`, which the analyzer confirms (only line 62 is\nflagged)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:dade2da1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `@internal` export breaks the Static gates — `dart analyze` is red on this PR's head**\n\n`ensureConnectorDaemonRunning` is annotated `@internal` in the new\n`lib/src/network/connector/connector_daemon_recovery_io.dart`, and `lib/io.dart`\nline 62 exports that library wholesale. The analyzer flags the export:\n\n```\nwarning - lib/io.dart:62:1 - The member 'ensureConnectorDaemonRunning' can't be\nexported as a part of a package's public API. Try using a hide clause to hide\n'ensureConnectorDaemonRunning'. - invalid_export_of_internal_element\n```\n\nCI runs `dart analyze --fatal-infos --fatal-warnings` → exit 2 → **Static gates\nfailed** on commit `29a530cc` (run 47640158040). Reproduced locally in the PR\ncheckout: `dart analyze lib bin test` → exactly this 1 issue.\n\nThis is the exact leak the barrel already guards against — see the `#2546 W1-1`\ncomment right above: promoted `@internal` helpers must be hidden from the\nbarrel's public API. Fix:\n\n```dart\n// lib/io.dart\nexport 'src/network/connector/connector_daemon_recovery_io.dart'\n    hide ensureConnectorDaemonRunning;\n```\n\nand import the recovery library directly at its one call site,\n`bin/fah_network.dart` (it currently resolves the name through the\n`io.dart` barrel):\n\n```dart\nimport 'package:flutter_agent_harness/src/network/connector/connector_daemon_recovery_io.dart';\n```\n\nThe second new export (`connector_autostart_backfill_io.dart`) is fine as-is —\nnothing in it is `@internal`, which the analyzer confirms (only line 62 is\nflagged)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:94277387",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: One blocking issue: the new `@internal` `ensureConnectorDaemonRunning` is exported from `lib/io.dart:62`, so `dart analyze --fatal-infos` fails and the Static gates are red on the PR head (reproduced locally — the only analyzer issue in the diff). The gh-2605 backfill itself is well built: the recovery/backfill split keeps the version stamp as a throttle, degrades through the unchanged bounded spawn, and ships 116 green tests over the new seams.\n\n**Key Issues**:\n- 🚨 lib/io.dart:62 — `invalid_export_of_internal_element`: hide `ensureConnectorDaemonRunning` from the barrel and import the recovery library directly in `bin/fah_network.dart` (the barrel's own `#2546 W1-1` pattern).\n\n**CI note**: the three other Static-gates violations (size-budget regressions in `panel/app/canvaskit/*` inside `/tmp/*/art.zip`) touch no file this PR changes — foreign/engine churn per the failure triage, not chased here.\n\n**Next Steps**:\n1. Add `hide ensureConnectorDaemonRunning` to the `connector_daemon_recovery_io.dart` export in `lib/io.dart` and add the direct `src/network/connector/connector_daemon_recovery_io.dart` import to `bin/fah_network.dart`.\n2. Re-run `dart analyze --fatal-infos --fatal-warnings` locally — it must come back clean before push."
+    }
+  ]
+}
