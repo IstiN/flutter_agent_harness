@@ -37,17 +37,6 @@
   "pr-2368": [
     {
       "leg": "review",
-      "at": "2026-11-22T20:38:29Z",
-      "prompt": 98589,
-      "completion": 26747,
-      "total": 125336,
-      "cacheRead": 3609088,
-      "requests": 57,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-22T23:31:22Z",
       "prompt": 247358,
       "completion": 30174,
@@ -6727,6 +6716,17 @@
       "cacheRead": 3985728,
       "requests": 70,
       "source": "",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-06T20:53:59Z",
+      "prompt": 732115,
+      "completion": 45838,
+      "total": 777953,
+      "cacheRead": 21896704,
+      "requests": 145,
+      "source": "reported",
       "model": "glm-5.3-flash"
     }
   ],
