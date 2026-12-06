@@ -815,6 +815,28 @@ pre-1.0.506 tail stays in `CHANGELOG_ARCHIVE.md`). Conventions:
   the 60-second ceiling with zero automatic retries. The early
   fire-and-forget boot handshake (issue #202) is unchanged, and a
   user-disabled outlook toggle still wins after a late install.
+- fix(app): host-only products can finally sign into the network account —
+  boot now ADOPTS the host app's persisted session when the product profile
+  declares `hostConnection.sessionAdopt` (gh-2657). A branded host-only
+  product (`channels: "host-only"` + `faNetwork` + `driveSync`) had no
+  reachable in-app sign-in (every dialog entry is gated behind
+  `networksVisible`), so Files = Drive stayed inert despite the host app
+  holding a perfectly good session. When the wallet has no account, boot
+  reads the two same-origin storage keys the host app publishes
+  (shared_preferences JSON-quoting tolerated), requires a usable
+  unexpired-JWT pair (drive-usable `sub`, fresh `exp`), seeds the wallet
+  account (`provider: host`), and lets the UNCHANGED refresh cycle own it
+  (`POST {authEndpoint}/api/auth/refresh`). Absent section or closed gate →
+  stock behavior, byte-identical: no bridge read, no wallet write. Pinned by
+  the `gh-2657` groups in `test/boot/host_session_adoption_test.dart`,
+  `test/boot/app_boot_test.dart`, `test/network/network_session_manager_test.dart`
+  and the adoption IT in `test/drive/drive_sync_wiring_test.dart`.
+- fix(app): the Files surface no longer fails silently while drive sync
+  awaits an identity — the drive area renders a truthful «Sign in to sync»
+  affordance (`DriveSignInPrompt`, en+ru) instead of a blank panel. The
+  action is the product's reachable sign-in path: the host `signInUrl` on
+  host-only channels, the connection settings elsewhere. Golden-covered
+  (`test/goldens/drive_sign_in_prompt_golden_test.dart`, guard-map entry).
 - fix(model_roles): explicit provider selections now fail truthfully instead of serving another provider (gh-2661). Two mechanisms fixed. **A — atomic roles pin:** `ModelRolesResolver.setRoleChainAtomically` resolves a proposed pin through the same entry-building the live chain uses BEFORE any mutation; a failed `/provider`/`/model` pin (missing key, unknown provider) leaves config, `runtimePinned` marks, and cached wrappers untouched, and the CLI failure line names both identities (`cannot switch provider: … — still active: openai/kimi-for-coding`). Wired into `switchProvider`, the `/model` custom-definition switch, the same-provider re-pin, and the session-restore re-pin (`session_commands.dart`). **B — no skip into a keyed sibling:** queue entries written by an explicit provider/model pick carry `provider_config.selection: explicit` (`ProviderQueueEntry.selectionExplicit`); `buildProviderQueueChain` FAILS the queue build (`ConfigException`) on an unresolvable explicit entry instead of silently serving the next keyed provider (the kimi_ira masquerade). Legacy (unmarked) entries keep the documented gh-1781 skip+warn behavior — user-authored resilience queues keep transient failover; no config migration. The Flutter queue editor's picker-created entries (`_pickEntry`) mark themselves explicit; the settings-hub role pin stays eager by design (its key material can resolve from the secure store at stream time, so pick-time resolution would produce false negatives).
 - fix(cli): switches never land under a streaming run (gh-2661 AC4). `/provider` and `/model` dispatched mid-stream used to swap the live stream and append `model_change` while the OLD provider's run was still in flight — every late old-stream event landed after the new identity's record. `switchProvider`, `switchModel` (bare `/model` stays a mid-run-safe read) and the `/model` custom-definition switch now refuse with the line-mode busy note (`a run is already streaming — wait for it to settle (or Ctrl+C to stop it), then retry`), so a switch only ever takes effect between runs. Related truthfulness: a failed queue-edit reload no longer claims `live from the next turn` (the previous queue stays active and says so), and `providersQueueYamlBody` keeps the `selection: explicit` marker for explicit entries.
 
