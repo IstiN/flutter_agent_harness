@@ -78,8 +78,8 @@ concurrency:
 #   flutter-analyze → flutter_app analyze on ubuntu          (app/core/shared)
 #   flutter-tests → flutter_app tests sharded ×2 on ubuntu   (app/core/shared;
 #                   golden suite stays out — baselines are macOS-captured;
-#                   the nightly build-release macOS row guards goldens on
-#                   the pinned-font env, issue #1856 / #177 E5)
+#                   golden-regen.yml owns the pinned-font macOS verify and
+#                   self-healing commit-back, issue #1856 / gh-2642)
 #   flutter-app-exzone → JS-engine exclusion-zone tests on macOS (issue
 #               #1267 N1; PATH-TRIGGERED on pull_request events and SM
 #               validation dispatches alike — the changes classifier
@@ -2428,18 +2428,14 @@ jobs:
   # gate (platform class — it must block the merge, never the pure-Dart
   # publish, #1368).
   # ─────────────────────────────────────────────────────────────────────────
-  # Issue 2026-11-10 golden-drift leg: the golden suite was verified only
-  # by the nightly macOS row (main, post-merge) — a PR that changed
-  # rendering merged green and reddened the nightly hours later (the
-  # session_search_narrow_chats stale-baseline class: bottom-nav labels
-  # changed in a PR, the PNG regenerated only when the nightly went red).
-  # This leg closes that hole at PR time: path-triggered on flutter_app
-  # changes (app || shared, same filter as build-ios), macOS-hosted,
-  # pinned to the EXACT SDK the baselines were captured with (3.47.4,
-  # nightly #1856 parity) and running under the pinned-font contract
-  # (golden_test_helper.dart: every glyph from bundled faces — a diff is
-  # a real rendering regression, not a host substitution). Platform class
-  # in the Quality gate: reddens the merge check, never dart_ok (#1368).
+  # gh-2642: this path-triggered macOS leg now provides informational
+  # diagnostics and failure artifacts only. The pixel comparison below is
+  # continue-on-error, so rendering drift no longer reddens Quality gate;
+  # golden-regen.yml owns the authoritative verify-first + commit-back
+  # path — auto-armed by the golden-regen-arm job below, so drift is
+  # still repaired at PR time without a human.
+  # Keep the established job/quality-gate wiring for setup failures (still
+  # platform class, never dart_ok) and for the existing aggregate contract.
   flutter-app-goldens:
     name: Golden suite (macOS baselines)
     runs-on: [self-hosted, macos-m5]
@@ -2451,10 +2447,16 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    outputs:
+      # gh-2642 rework: the pixel verdict of THIS head, exposed for the
+      # golden-regen-arm job. steps.golden-reg is continue-on-error, so
+      # its outcome (not the job result) is the only drift signal; an
+      # empty value means the step never ran (setup failure / skip).
+      golden-reg: ${{ steps.golden-reg.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # EXACT patch — the golden baselines are pixel-sensitive to the
-      # engine's text stack; nightly renders them on the same 3.47.4.
+      # engine's text stack; capture and verification both pin 3.50.0.
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.50.0'
@@ -2471,9 +2473,17 @@ jobs:
           EOF
       - run: cp flutter_app/firebase_options.template.dart flutter_app/lib/firebase_options.dart
       - uses: ./.github/actions/flutter-pub-get
-      - name: flutter test/goldens (issue #1856 pinned-font env)
+      # gh-2642: this legacy comparison is INFORMATIONAL, never the merge
+      # gate. golden-regen.yml is the authoritative macOS verify-first +
+      # baseline commit-back path; Linux must never compare macOS-captured
+      # pixels. Keep this job id wired into quality-gate for its other setup
+      # failures and for the existing aggregate contract, but a pixel diff
+      # here cannot redden the run or masquerade as a silent pass there.
+      - name: Informational golden comparison (authoritative gate is golden-regen.yml)
+        id: golden-reg
         working-directory: flutter_app
         shell: bash
+        continue-on-error: true
         # TZ=UTC: the golden clock contract (golden_test_helper.dart) —
         # activity/session rows render fixed instants in the OS-local
         # zone; baselines embed UTC renderings, the runner's zone must
@@ -2487,7 +2497,7 @@ jobs:
       # instead of triangulated from percentages (the 2026-11-10
       # activity-golden red that passed locally).
       - name: Upload golden failure diffs
-        if: failure()
+        if: steps.golden-reg.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden-failure-diffs
@@ -2495,6 +2505,91 @@ jobs:
           # dir (test/goldens/failures/), not the goldens/ dir.
           path: flutter_app/test/goldens/failures/
           if-no-files-found: ignore
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # gh-2642: with the pixel comparison above informational, arming the
+  # authoritative golden-regen.yml path must be AUTOMATIC — otherwise the
+  # 2026-11-10 drift class re-opens (a rendering-changing PR merged green
+  # and reddened the nightly hours later; only a manually added label
+  # would ever heal the baselines). Reusing the changes classifier's
+  # app/shared outputs, add the `golden-regen` label to the validated PR,
+  # which fires golden-regen.yml's macOS verify-first + commit-back path.
+  #
+  # The arm MUST ride RELEASE_PAT: an event triggered by GITHUB_TOKEN does
+  # not create a workflow run, so a GITHUB_TOKEN label would fire the
+  # `labeled` event and golden-regen.yml would never start (the same
+  # reason the PR watchdog retrigger and the golden commit-back push ride
+  # the PAT). Fork PRs carry no secrets, so they keep the manual opt-in
+  # (their commit-back is fork-guarded anyway).
+  #
+  # gh-2642 rework (thread PRRT_kwDOTXdlLc7AL9oe): the arm is no longer
+  # one-shot per PR. It consumes the informational leg's pixel verdict
+  # (needs.flutter-app-goldens.outputs.golden-reg): a RED comparison on
+  # ANY validated head means the committed baselines no longer cover it —
+  # the arm removes and re-adds the label (the unlabeled event fires
+  # nothing; the re-add fires the one labeled event golden-regen.yml
+  # listens to), re-arming the authoritative repair path for that head.
+  # On a [golden-regen] auto-commit head whose comparison still fails,
+  # the re-added label starts a run that the check-head loop guard
+  # skips — no new head is created, so re-arming cannot loop. A green
+  # comparison keeps the idempotent add-when-absent arm: a present label
+  # fires no second labeled event, so every later green validation
+  # dispatch is inert.
+  # ─────────────────────────────────────────────────────────────────────────
+  golden-regen-arm:
+    name: Auto-arm golden-regen label (app/shared diffs)
+    runs-on: ubuntu-24.04-arm
+    needs: [release-pending, release-dedupe, changes, flutter-app-goldens]
+    if: >-
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
+      (needs.changes.outputs.app == 'true' || needs.changes.outputs.shared == 'true') &&
+      needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
+    timeout-minutes: 5
+    permissions:
+      contents: read # GITHUB_TOKEN stays read-only — the arm rides the PAT
+    steps:
+      - name: Arm golden-regen on the validated PR (re-arm on drift)
+        env:
+          HAS_PAT: ${{ secrets.RELEASE_PAT != '' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GOLDEN_REG: ${{ needs.flutter-app-goldens.outputs.golden-reg }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_PAT" != 'true' ]; then
+            echo '::notice::RELEASE_PAT not configured (fork PR) — golden-regen stays manually opt-in'
+            exit 0
+          fi
+          # SM validation dispatches carry NO pull_request context, so
+          # resolve the open PR from the validated head SHA (the #1267
+          # dispatch-arm model). A failed resolve stays soft: the next
+          # validation dispatch re-arms, and a red convenience job must not
+          # redden an otherwise-green validation run.
+          pr="$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}/pulls" \
+            --jq '[.[] | select(.state == "open")][0].number // empty' 2>/dev/null || true)"
+          if [ -z "$pr" ]; then
+            echo '::notice::no open PR for this head — nothing to arm'
+            exit 0
+          fi
+          # gh-2642 rework: a RED informational comparison on THIS head
+          # means the committed baselines no longer cover it — re-arm the
+          # repair path on every drifted head, not just the first. The
+          # unlabeled event fires nothing; the re-add fires the one
+          # labeled event golden-regen.yml listens to. On a [golden-regen]
+          # auto-commit head the check-head loop guard still skips the
+          # re-run, so this cannot loop.
+          if [ "$GOLDEN_REG" = 'failure' ]; then
+            echo '::warning::informational golden comparison failed on this head — re-arming golden-regen (label remove + re-add)'
+            gh pr edit "$pr" --remove-label golden-regen 2>/dev/null || true
+            gh pr edit "$pr" --add-label golden-regen
+            exit 0
+          fi
+          if gh pr view "$pr" --json labels --jq '.labels[].name' | grep -Fxq 'golden-regen'; then
+            echo '::notice::golden-regen already armed and the baselines verify green — nothing to re-arm'
+            exit 0
+          fi
+          gh pr edit "$pr" --add-label golden-regen
 
   flutter-app-lock-smoke:
     name: Lockfile smoke (${{ matrix.os }} release)

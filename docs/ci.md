@@ -36,6 +36,49 @@ a manual ASC click (`APP_STORE_AUTOMATIC_RELEASE` repo variable flips it).
 `workflow_dispatch` input `legs` selects a single leg (`all` by default) —
 the safe way to smoke one channel.
 
+## Golden baseline self-healing on PRs
+
+The `golden-regen` label arms the authoritative macOS golden check. The
+`ci.yml` `golden-regen-arm` job adds it automatically to same-repo PRs whose
+validated diff touches the app or shared classifier paths (a fork PR or a
+missing `RELEASE_PAT` keeps the manual opt-in), so rendering drift is
+repaired at PR time without a human. The arm is drift-driven, not one-shot:
+it reads the informational macOS comparison's outcome for the validated
+head, and whenever that comparison fails — on the first head or any later
+push — it removes and re-adds the label, which re-runs
+`golden-regen.yml` on exactly that head. `golden-regen.yml` uses the same
+self-hosted `macos-m5` pool, Flutter 3.50.0, bundled fonts, and `TZ=UTC`
+contract for both verification and capture:
+
+- It first runs `flutter test test/goldens` against the committed baselines.
+  A green comparison ends the run with no artifact and no commit.
+- A red comparison continues into `--update-goldens` and uploads the existing
+  `goldens-macos-350` artifact. For a same-repo PR, the follow-up job then
+  replaces only `flutter_app/test/goldens/goldens/` and pushes any changed
+  baselines to the PR head branch as `ai.teammate`, with
+  `chore(goldens): re-capture macOS baselines [golden-regen]`.
+- If the re-capture comes back byte-identical (the committed baselines fail
+  verify but reproduce themselves), nothing is committed; the run emits a
+  `::warning::` and uploads the comparison failure diffs as the
+  `golden-failure-diffs` artifact so the non-determinism stays visible.
+- The commit job never targets `main`, never force-pushes, and never pushes to
+  fork PRs. A head whose commit message contains `[golden-regen]` skips the
+  regen path, preventing a capture/commit loop. To re-capture on such a head,
+  push a new commit first, then remove and re-add the label (a green
+  comparison on an already-armed head fires no second `labeled` event — only
+  a failed comparison makes automation re-add the label, and a re-arm on a
+  `[golden-regen]` head is skipped by the loop guard rather than looping).
+  The push uses the established `RELEASE_PAT` pattern rather than
+  `GITHUB_TOKEN`, so every other PR workflow still runs on the new head; the
+  commit deliberately has no `[skip ci]`.
+
+No Linux leg compares these macOS-rendered baselines. The legacy `ci.yml`
+comparison is non-blocking informational diagnostics only (its failure diffs
+remain available as artifacts); `golden-regen.yml` owns verification and
+healing. Developers still run and inspect goldens locally exactly as described
+in `docs/agents/golden-tests.md`, and should review the auto-committed PNG diff
+before merge.
+
 ## Versioning
 
 The scheme (gh-1522): the git TAG is the single source of truth —
