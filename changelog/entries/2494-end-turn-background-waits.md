@@ -1,3 +1,4 @@
+---
 type: fix
 scope: agent
 issue: 2494
