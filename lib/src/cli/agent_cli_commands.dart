@@ -1008,8 +1008,10 @@ extension ProviderQueueEditor on AgentCli {
   }
 
   /// Runs [edit] on the live entries, persists the new list into the
-  /// project config (validated upsert), and rebuilds the runtime — the
-  /// edit is live from the next turn.
+  /// project config (validated upsert), and rebuilds the runtime — a
+  /// successful rebuild makes the edit live from the next turn; a failed
+  /// one says so and the previous queue stays active (gh-2661 AC3, see
+  /// [_persistProviderQueue]).
   Future<void> _providerQueueEdit(
     List<ProviderQueueEntry> Function(List<ProviderQueueEntry>) edit,
   ) async {
