@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
@@ -38,11 +39,28 @@ final class IdbDriveSyncStore implements DriveSyncStore {
       ).toDart).dartify();
       return _decode(raw);
     } catch (error) {
-      if ('$error'.contains('DriveStoreConcurrency')) {
+      if (_isConcurrencyRejection(error)) {
         throw DriveStoreConcurrencyException(snapshot.scopeKey);
       }
       rethrow;
     }
+  }
+
+  /// The `drive_store.js` CAS rejects with
+  /// `{name: 'DriveStoreConcurrency', current: <revision>}`. Under dart2js
+  /// the rejected plain JS object surfaces as a `JSObject` whose Dart
+  /// `toString()` is `[object Object]` (gh-2635 E2E caught the string
+  /// contains-check silently never matching, so a cross-tab CAS conflict
+  /// leaked as an untyped JS error), so the name is read through interop.
+  /// The map and string shapes stay for other runtimes' dartify paths.
+  static bool _isConcurrencyRejection(Object? error) {
+    if (error is Map) return error['name'] == 'DriveStoreConcurrency';
+    final JSAny? any = error as JSAny?;
+    if (any.isA<JSObject>()) {
+      final name = (any as JSObject).getProperty('name'.toJS) as JSString?;
+      return name?.toDart == 'DriveStoreConcurrency';
+    }
+    return '$error'.contains('DriveStoreConcurrency');
   }
 
   DriveWorkspaceSnapshot _decode(Object? raw) {

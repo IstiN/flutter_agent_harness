@@ -118,6 +118,10 @@ dependencies:
   flutter_markdown: ^0.7.7+1
   re_highlight: ^0.0.3
   http: ^1.6.0
+  # Direct: persistent_web_env.dart annotates with meta's @protected (the
+  # identical annotation flutter/foundation re-exports) so the file stays
+  # compilable by plain dart2js for the drive web E2E bundle (gh-2635).
+  meta: ^1.19.0
   cupertino_http: ^2.0.2
   uuid: ^4.6.0
   flutter_chat_core: ^2.9.0

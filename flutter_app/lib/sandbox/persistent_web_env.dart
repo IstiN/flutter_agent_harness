@@ -6,7 +6,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show protected;
+// `package:meta`'s `@protected`, NOT flutter's foundation re-export: this
+// file must stay compilable by plain dart2js (no flutter SDK) so the chrome
+// drive E2E harness (test/browser_ext/drive_web_e2e_test.dart) can compile
+// the REAL web sandbox persistence layer for the browser. The annotation is
+// the identical meta class foundation re-exports.
+import 'package:meta/meta.dart' show protected;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/sandbox/fs_persistence.dart';

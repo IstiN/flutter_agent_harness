@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>fa drive web E2E fixture</title>
+</head>
+<body>
+  <!--
+    gh-2635 drive E2E: assembled by drive_web_e2e_test.dart into
+    .dart_tool/drive_e2e_bundle/ together with the PRODUCTION IndexedDB
+    helpers (flutter_app/web/fs_store.js + drive_store.js) and the
+    dart2js-compiled entry (main.dart.js). The load order matches the
+    production bootstrap (fs_store before drive_store — the drive database
+    name derives from the fs namespace).
+  -->
+  <script src="fs_store.js"></script>
+  <script src="drive_store.js"></script>
+  <script src="main.dart.js"></script>
+</body>
+</html>

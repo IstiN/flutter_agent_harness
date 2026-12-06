@@ -93,7 +93,12 @@ const expectedUsesPerWorkflow = {
   '.github/workflows/nightly.yml': 2,
   '.github/workflows/build-mobile.yml': 4,
   '.github/workflows/build-macos.yml': 1,
-  '.github/workflows/browser-ext.yml': 1,
+  // 1 + 1 (gh-2635): the drive web E2E leg resolves flutter_app through
+  // the shared action BEFORE `dart test test/browser_ext/` — the new
+  // suite compiles a dart2js fixture bundle that imports package:fa, so
+  // the leg needs the app's package_config resolved (bounded retry +
+  // lockfile-enforced) before its first test.
+  '.github/workflows/browser-ext.yml': 2,
   '.github/workflows/office-addin.yml': 1,
   '.github/workflows/pages.yml': 1,
 };

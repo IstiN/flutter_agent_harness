@@ -38,4 +38,14 @@ void main() {
     expect(fs, greaterThan(product));
     expect(drive, greaterThan(fs));
   });
+
+  test('the dart CAS mapping reads the JS rejection name through interop '
+      '(gh-2635: dart2js toString of the rejection is [object Object])', () {
+    final dart = File(
+      'lib/services/cloud/idb_drive_sync_store.dart',
+    ).readAsStringSync();
+    expect(dart, contains("error['name'] == 'DriveStoreConcurrency'"));
+    expect(dart, contains("getProperty('name'.toJS)"));
+    expect(dart, contains("contains('DriveStoreConcurrency')"));
+  });
 }
