@@ -60,6 +60,16 @@ Future<int> runNetworkCommand(List<String> args) async {
       // alive after login and across reboots; logout removes it.
       daemonLifecycle: (event) =>
           _followDaemonLifecycle(event, home: homeDir()),
+      // gh-2605: the persisted autostart definition, read-only — what
+      // launchd/systemd would start at the next login, distinct from the
+      // live daemon's `connector:` line above.
+      autostartStatus: () async {
+        final autostart = ConnectorAutoStart(homeDirectory: homeDir());
+        return networkAutostartStatusLine(
+          autostart.serviceManager,
+          installed: autostart.isInstalled,
+        );
+      },
       out: stdout.writeln,
       error: stderr.writeln,
     );
@@ -149,6 +159,15 @@ Future<CliNetworkPresence?> restoreNetworkPresence({
       ensureDaemonRunning: () => ensureConnectorDaemonRunning(
         homeDirectory: home,
         deviceId: device.deviceId,
+        // gh-2605: a pre-#2592 enrollment has no launchd/systemd definition
+        // and no `fa network enroll` behind it — the on-demand recovery
+        // backfills the per-user service (once per home + version) before
+        // falling back to the unmanaged direct spawn.
+        autostartBackfill: ConnectorAutostartBackfill(
+          homeDirectory: home,
+          resolveExecutable: wakeExecutable,
+          packageVersion: fahPackageVersion,
+        ),
       ),
       directController: () {
         final env = LocalExecutionEnv(cwd: Directory.current.path);
