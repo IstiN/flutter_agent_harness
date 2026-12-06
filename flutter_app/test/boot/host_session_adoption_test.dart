@@ -175,12 +175,26 @@ void main() {
       );
     });
 
-    test('sub without @ is required (the drive identity contract)', () {
+    test('an email-shaped sub is a valid opaque subject (gh-2657 R1)', () {
+      // AIN (Auth0/Firebase-style) signs user JWTs with sub = <email>; the
+      // subject is opaque — only emptiness and control characters ban it.
       final access = jwt({'sub': 'user@example.com'}, now: _now);
       expect(
         adoptedHostAccount(
           access: access,
           refresh: jwt({'sub': 'user@example.com'}, now: _now),
+          clock: () => _now,
+        ),
+        isNotNull,
+      );
+    });
+
+    test('a subject with control characters adopts nothing', () {
+      final access = jwt({'sub': 'bad\u0007sub'}, now: _now);
+      expect(
+        adoptedHostAccount(
+          access: access,
+          refresh: jwt({'sub': 'bad\u0007sub'}, now: _now),
           clock: () => _now,
         ),
         isNull,

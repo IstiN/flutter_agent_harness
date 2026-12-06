@@ -312,11 +312,22 @@ void main() {
       },
     );
 
-    test('email is never accepted as the immutable subject', () {
+    test('an email-shaped sub is a valid opaque subject (gh-2657 R1)', () {
+      // Auth0/Firebase/AIN-style issuers sign sub = <email>; the subject
+      // is opaque — emptiness and control characters stay invalid.
+      const CloudIdentity(
+        tenantId: 'tenant',
+        subject: 'user\u0040example.com',
+        deviceId: 'device',
+        authGeneration: 1,
+      ).validate();
+    });
+
+    test('a subject with control characters is rejected', () {
       expect(
         () => const CloudIdentity(
           tenantId: 'tenant',
-          subject: 'user\u0040example.com',
+          subject: 'bad\u0007subject',
           deviceId: 'device',
           authGeneration: 1,
         ).validate(),

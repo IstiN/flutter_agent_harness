@@ -35,8 +35,9 @@ import '../network/network_session_manager.dart';
 
 /// Parses the adopted host session into a [WalletAccount]. Null unless
 /// BOTH tokens decode as JWTs, the access token carries an unexpired
-/// `exp` claim and a drive-usable `sub` claim (never an email — the
-/// CloudIdentity contract). Tolerates the JSON quoting shared_preferences
+/// `exp` claim and a drive-usable `sub` claim (opaque non-empty string
+/// without control characters — email-shaped subs are valid, gh-2657
+/// R1). Tolerates the JSON quoting shared_preferences
 /// applies on web (`"eyJ…"` stored raw).
 WalletAccount? adoptedHostAccount({
   required String? access,
@@ -66,13 +67,14 @@ bool _usableAccessClaims(
   DateTime Function()? clock,
 ) => _driveUsableSubject(claims) && _unexpired(claims, clock);
 
-/// The `sub` claim must be a non-empty string, never an email (the
-/// CloudIdentity contract), with no control characters.
+/// The `sub` claim must be a non-empty opaque string with no control
+/// characters (gh-2657 R1: email-shaped subs are valid — Auth0/Firebase/
+/// AIN sign sub = <email>, and the platform drive API keys tenancy on the
+/// raw subject).
 bool _driveUsableSubject(Map<String, Object?> claims) {
   final subject = claims['sub'];
   return subject is String &&
       subject.isNotEmpty &&
-      !subject.contains('@') &&
       !RegExp(r'[\x00-\x1f\x7f]').hasMatch(subject);
 }
 

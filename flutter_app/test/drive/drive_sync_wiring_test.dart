@@ -141,7 +141,8 @@ void main() {
   );
 
   test('UT-WIRE-ID-1: the JWT sub claim resolves the identity; an email '
-      'sub (or opaque token) keeps the drive signed out', () {
+      'sub resolves that exact subject, opaque token stays signed out '
+      '(gh-2657 R1)', () {
     final good = DriveSyncWiring.resolveDriveIdentity(
       jwt: _jwtOf({'sub': 'user-123', 'email': 'x@y.z'}),
       tenantId: 'ai-native.cloud',
@@ -152,15 +153,26 @@ void main() {
     expect(good?.tenantId, 'ai-native.cloud');
     expect(good?.deviceId, 'd1');
 
+    // The subject is opaque: an email-shaped sub (what AIN signs) must
+    // resolve to a CloudIdentity carrying that exact raw subject — the
+    // platform drive API keys tenancy on it, so no rewriting/hashing.
+    final email = DriveSyncWiring.resolveDriveIdentity(
+      jwt: _jwtOf({'sub': 'x@y.z'}),
+      tenantId: 't',
+      deviceId: 'd1',
+      nextGeneration: () => 1,
+    );
+    expect(email?.subject, 'x@y.z');
+
     expect(
       DriveSyncWiring.resolveDriveIdentity(
-        jwt: _jwtOf({'sub': 'x@y.z'}),
+        jwt: _jwtOf({'sub': 'bad\u0007sub'}),
         tenantId: 't',
         deviceId: 'd1',
         nextGeneration: () => 1,
       ),
       isNull,
-      reason: 'the subject is never an email',
+      reason: 'control characters never resolve',
     );
     expect(
       DriveSyncWiring.resolveDriveIdentity(
@@ -644,7 +656,7 @@ void main() {
     expect(await noSessions.resolveIdentityForTest(), isNull);
 
     // A manager without an account, then with an empty jwt, then an
-    // unusable (email-sub) jwt → all stay signed out.
+    // unusable (control-char-sub) jwt → all stay signed out.
     final manager = NetworkSessionManager(
       baseUrl: Uri.parse('https://ai-native.cloud'),
       wallet: await KeyWallet.load(MemoryWalletBackend()),
@@ -653,7 +665,7 @@ void main() {
     expect(await wiring.resolveIdentityForTest(), isNull);
     manager.jwt = '';
     expect(await wiring.resolveIdentityForTest(), isNull);
-    manager.jwt = _jwtOf({'sub': 'x@y.z'});
+    manager.jwt = _jwtOf({'sub': 'bad\u0007sub'});
     expect(await wiring.resolveIdentityForTest(), isNull);
 
     // A usable sub claim signs the wiring in; the SAME jwt then resolves

@@ -1415,7 +1415,10 @@ final class CloudIdentity {
 
   final String tenantId;
 
-  /// Immutable issuer subject, never an email address or display name.
+  /// Opaque issuer subject (gh-2657 R1: any non-empty string without
+  /// control characters — Auth0/Firebase/AIN-style issuers sign
+  /// sub = <email>, and the platform drive API keys tenancy on that raw
+  /// subject), never a display name.
   final String subject;
   final String deviceId;
   final int authGeneration;
@@ -1429,9 +1432,6 @@ final class CloudIdentity {
       if (value.isEmpty || value.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
         throw FormatException('$name is invalid');
       }
-    }
-    if (subject.contains('@')) {
-      throw const FormatException('subject must be immutable, never email');
     }
     if (authGeneration < 1) {
       throw ArgumentError.value(authGeneration, 'authGeneration');

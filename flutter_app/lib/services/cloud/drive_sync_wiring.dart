@@ -689,10 +689,12 @@ final class DriveSyncWiring extends ChangeNotifier
   }
 
   /// Pure identity resolution off a live JWT (gh-2631 R1): the subject is
-  /// the immutable issuer `sub` claim — NEVER the email (the CloudIdentity
-  /// contract forbids `@`), the tenant is the product's auth deployment.
-  /// Null when the token carries no usable subject (opaque bearer tokens
-  /// and malformed JWTs keep the drive signed out).
+  /// the issuer `sub` claim, treated as an opaque string (gh-2657 R1:
+  /// email-shaped subs are valid — the platform drive API keys tenancy on
+  /// that raw subject), never a display name; the tenant is the product's
+  /// auth deployment. Null when the token carries no usable subject
+  /// (opaque bearer tokens, empty or control-character subjects keep the
+  /// drive signed out).
   @visibleForTesting
   static CloudIdentity? resolveDriveIdentity({
     required String jwt,
@@ -704,7 +706,6 @@ final class DriveSyncWiring extends ChangeNotifier
     final subject = claims?['sub'];
     if (subject is! String ||
         subject.isEmpty ||
-        subject.contains('@') ||
         RegExp(r'[\x00-\x1f\x7f]').hasMatch(subject)) {
       return null;
     }
