@@ -239,6 +239,8 @@ const _exempt = <String, String>{
   'lib/ui/widgets/apps_panel.dart': 'test/goldens/apps_panel_golden_test.dart',
   'lib/ui/widgets/drive_panel.dart':
       'test/goldens/drive_panel_golden_test.dart',
+  'lib/ui/widgets/drive_sign_in_prompt.dart':
+      'test/goldens/drive_sign_in_prompt_golden_test.dart',
   'lib/ui/widgets/provider_selection_list.dart':
       'list-based provider picker; rendered inside AgentSettingsForm (covered by settings goldens)',
   'lib/ui/screens/codemie_sso_webview.dart':
