@@ -300,6 +300,12 @@ void main() {
     await tester.tap(find.byTooltip('Remove').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('env wins'), findsOneWidget);
+    // gh-2661 IT-3 (AC3): the refused write leaves the queue EXACTLY as
+    // resolved — the removed row stays (no optimistic mutation, the list
+    // state updates only through the success reload), no success state
+    // is shown, and the editor holds no half-edit.
+    expect(find.byTooltip('Remove'), findsOneWidget);
+    expect(find.textContaining('Queue saved to'), findsNothing);
   });
 
   testWidgets('unsupported platforms show the web note only', (tester) async {
