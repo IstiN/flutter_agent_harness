@@ -247,6 +247,19 @@ List<ChainEntry> buildProviderQueueChain(
     }
     final stack = collectKeyStack(secrets, keyEnv);
     if (stack.isEmpty && refreshValue.isEmpty) {
+      // gh-2661 (AC2): an explicitly selected entry is NEVER skipped into
+      // a later keyed provider — serving another provider for the user's
+      // pick is exactly the wrong-provider fallback this card forbids.
+      // The selection fails here, before any entry serves (zero model
+      // requests under a substituted identity).
+      if (entry.selectionExplicit) {
+        throw ConfigException(
+          'queue entry ${entry.label} is explicitly selected but unusable: '
+          '${_queueSkipReason(entry, keyEnv, refreshName)} — the queue will '
+          'not serve another provider for this selection; fix the key or '
+          're-select',
+        );
+      }
       skipped_.add(_queueSkipLine(entry, keyEnv, refreshName));
       continue;
     }
@@ -324,24 +337,32 @@ RefreshedCredential _chatGptRefreshCredential(
   return (refreshEnv, secrets[refreshEnv] ?? '');
 }
 
-/// The skip line for an entry with no resolvable credential: names the
-/// missing refresh env for a mint entry, the named key env for a plain
-/// entry, and the DEFAULT slot + login path for a chatgpt-codex entry
-/// that named no `apiKeyEnv` (what to set / where to log in) — never the
-/// secret value.
+/// The skip line for a legacy (non-explicit) entry with no resolvable
+/// credential: `label (reason)` — names the missing refresh env for a mint
+/// entry, the named key env for a plain entry, and the DEFAULT slot +
+/// login path for a chatgpt-codex entry that named no `apiKeyEnv` (what
+/// to set / where to log in) — never the secret value.
 String _queueSkipLine(
+  ProviderQueueEntry entry,
+  String keyEnv,
+  String refreshName,
+) => '${entry.label} (${_queueSkipReason(entry, keyEnv, refreshName)})';
+
+/// The missing-credential reason for [entry] — the same fix hint the
+/// legacy skip line carries. Shared with the explicit-selection failure
+/// (gh-2661) so both surfaces name the same repair.
+String _queueSkipReason(
   ProviderQueueEntry entry,
   String keyEnv,
   String refreshName,
 ) {
   if (refreshName.isNotEmpty) {
-    return '${entry.label} (missing refresh token: set $refreshName)';
+    return 'missing refresh token: set $refreshName';
   }
   if (keyEnv == entry.apiKeyEnv) {
-    return '${entry.label} (missing API key: set $keyEnv)';
+    return 'missing API key: set $keyEnv';
   }
-  return '${entry.label} (no ChatGPT login: set $keyEnv or run '
-      '`/provider chatgpt oauth`)';
+  return 'no ChatGPT login: set $keyEnv or run `/provider chatgpt oauth`';
 }
 
 /// The default refresh-token minter: the real OAuth refresh against

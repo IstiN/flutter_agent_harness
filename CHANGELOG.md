@@ -121,6 +121,69 @@ pre-1.0.506 tail stays in `CHANGELOG_ARCHIVE.md`). Conventions:
   summarizer-down valve can no longer take the assignment or the newest
   instruction out of the live context. Mail stays data: `isSyntheticUserText`
   is untouched.
+- fix(cli): the gh-1788 request-build coherence gate is now ENDPOINT-AWARE
+  for legacy-alias models (gh-2493). A fresh env-only headless boot whose
+  OpenRouter endpoint and session key come from the same declared binding
+  (`OPENROUTER_API_KEY`, its documented `OPENAI_API_KEY` fallback, the
+  default `--provider openai-completions` binding, `± --session`, or the
+  `FA_PROVIDER_TYPE` + `FA_PROVIDER_CONFIG` shape) used to die pre-socket
+  with the terminal `DIFFERENT provider family` refusal: `_legacyOpenAiSpec`
+  reports `provider: openai` whenever `--base-url` is non-null (including
+  OpenRouter's own default URL), `providerKeyFor` resolved the openai spec
+  store-only against that endpoint (nothing, on a clean runner), and the
+  foreign-family scan then found the identical key through the openrouter
+  family — the legacy alias was treated as the key's endpoint identity.
+  Before the foreign scan, the gate now counts the session key as ACTIVE
+  when the existing endpoint key resolver resolves the same value for a
+  wire-compatible catalog family whose default endpoint is
+  `sameEndpoint`-equal to `model.baseUrl` (the shared one-trailing-slash
+  normalization). The recognition stays endpoint-bound: catalog env names
+  still cannot hijack an unrelated custom endpoint, and explicit-token,
+  header-auth, keyless, saved-entry and conservative
+  unknown-key behavior are unchanged (`test/cli/agent_cli_model_coherence_test.dart`,
+  UT layer `test/cli/model_switch_coherence_test.dart`).
+  Headless refusals now also print a surface-valid repair: `fa -p` has no
+  slash surface, so the CLI adapter renders the `--provider <kind>`
+  `--model`/`--base-url` flags or the `FA_PROVIDER_TYPE` +
+  `FA_PROVIDER_CONFIG` JSON remedy (naming the endpoint's own key env
+  var), never a `/provider`- or `/model`-shaped instruction — and the
+  error line no longer truncates a coherence refusal's repair clause at
+  the 300-char provider-blob clamp.
+- fix(agent): teach end-turn waiting for background shell jobs (gh-2494).
+  The headless drain already held runs alive and woke them on settle
+  (`headless.shellJobDrainMs` + `onShellJobSettled`), but every
+  model-facing guidance surface taught polling instead: the bash
+  description said "check progress with bash_job", the
+  `background: true` result repeated it, `autoBackgroundHandbackText`
+  said "or poll progress with bash_job", and the drain's start line went
+  only to the host. Factory run 46186528757 (gh-2479) spent 81 minutes
+  in 201 `sleep 55; echo tick` cycles plus 214 `bash_job output/status`
+  calls and died unfinished; the gh-2554 recurrence made 499 model
+  requests / 472 shell calls. Three surfaces:
+  (1) guidance — bash description (token-budget-neutral, ~13-token
+  headroom kept), background start result, bare-sleep denial,
+  auto-background + soft-yield handbacks, and the `bash_job` description
+  now teach "when only the job remains, do other work or end your turn —
+  the settle notice wakes you; bash_job status/output stays for a
+  purposeful inspection, stop unchanged";
+  (2) runtime channel — the first headless drain round with live,
+  notification-eligible shell jobs emits exactly ONE bounded
+  model-visible `<system-notice>` (`headlessDrainActiveNoticeText`:
+  ids/counts/quiet-drain config facts, honest ceiling/detach fallback,
+  never a command body or log content) through the cap-exempt notice
+  lane (`Agent.steerNotice`), so it is delivered at the settle reaction
+  run's start poll — zero extra model turns; no-job and
+  `shellJobDrainMs: 0` paths emit no promise;
+  (3) docs — `docs/bench.md` (new § Background-job waits: good/bad
+  patterns, both evidence sets, one shell-side watcher with a break
+  condition), `docs/agents/cli.md`, and `docs/agents/sdk-subsystems.md`.
+  Scheduling, settle/quiet cadence, probe suppression, ceiling/round
+  detach, auto-background and adoption behavior are unchanged.
+  Tests: `test/tools/bash_end_turn_guidance_test.dart` (UT-1 + REG-1
+  guard), `test/cli/agent_cli_headless_drain_notice_test.dart` (IT-1
+  once/silence/kill-switch + IT-3 canary privacy), updated pins in
+  `shell_jobs_test.dart` (sleep-denial advice) and the liveness harness
+  (notice-run classification reads whole call-time snapshots).
 - fix(tools): document the headless timer/job asymmetry of `schedule_message`
   (gh-2496) — armed timers never held a headless run (the gh-1459 drain
   counts only subagents and live shell jobs; the process exits and the
@@ -247,6 +310,25 @@ pre-1.0.506 tail stays in `CHANGELOG_ARCHIVE.md`). Conventions:
   the doc (duplicate drops never acked, in-memory daemon outbox, 15 s
   deliver-ack redelivery latency, no client payload budget, send_rpc timeout
   mismatch, full-snapshot roster churn).
+- fix(network): a DM whose processing failed TRANSIENTLY (secure-store read
+  error, mailbox write error) is no longer swallowed by the dedup window:
+  the mux remembers only terminal outcomes, so the server's redelivery is
+  processed again instead of being dropped as a duplicate without an ack.
+  Live incident 2026-12-05: a mymac DM (`3bc31bff`) failed to decode at
+  09:57, was `dedup_drop`ped at 10:01 and 10:06, and looped in the server
+  backlog forever (gh-2570). Transient decode failures now also log the
+  error's runtime TYPE (never its value — host errors may carry secrets)
+  so the next field diagnosis names the failing component.
+- fix(network): a DM fanned out on the SENDER's dm channel is now decoded
+  and delivered instead of thrown as `non-local DM route left unacked`.
+  The server routes fanout on the sender's channel, so on every remote
+  recipient the route names a FOREIGN device — the normal inbound shape.
+  Both host guards (`_decodeDmMail`, `_onDmSink`) required a local channel,
+  producing a non-typed StateError that the connector classified as
+  transient → unacked → the frame looped in the server backlog (live
+  incident 2026-12-05, mymac `3bc31bff`, 30+ min of redeliveries). The
+  local recipient and the reply route now come from `envelope.to`; local
+  same-device channels keep the own-echo shape and the recipient guard.
 - feat(drive,app): generic remote-drive seam + host drive panel (gh-2573, v4) —
   a product profile references its drive provider by JSR extension id
   (`drive: { provider: "jsr", extensionId, cacheBudgetBytes }` + `drive`
@@ -579,6 +661,108 @@ pre-1.0.506 tail stays in `CHANGELOG_ARCHIVE.md`). Conventions:
   AC2 abort partials, AC3 no-usage unknowns, AC4 exit-pass counter, AC5
   stable single-line prefix, line-mode REPL exit, task-child fold into
   the printed line).
+- fix(app): a run on the placeholder boot connection never reaches the wire
+  (gh-2640). The web/office shells boot the post-onboarding home on
+  `openai-completions/placeholder` (empty endpoint, empty key); the first
+  turn before a provider sign-in used to ship a real HTTP request at that
+  doomed endpoint and surface the provider's `405` HTML page as assistant
+  error text. The connection shape is now the registry's NON-RUNNABLE
+  marker (`isPlaceholderConnection` / `placeholderModelId`):
+  `providerConnectionProblem` refuses it everywhere a connection is
+  applied or restored (reconfigure, boot restore, relay, provider
+  linkage), the send guard refuses the turn with a localized
+  "no provider connected — sign in / pick a model" message (new
+  `chatNoProviderConnected` arb key, en+ru, resolved context-free via
+  `processL10n()`), and `completeOnce` (the JS-app/subagent LLM handler)
+  fails fast the same way — no request is built on any path.
+  Non-JSON provider error bodies are summarized, never dumped raw
+  (AC2): `formatProviderError` renders HTML/other non-JSON non-200 bodies
+  as `"<status>: <endpoint> answered with a <HTML|non-JSON> response
+  instead of a provider error"` — JSON bodies keep the classic bounded
+  status+body diagnosis. Pinned by
+  `flutter_app/test/pre_sign_in_placeholder_turn_test.dart` (AC4:
+  zero provider calls on sendText en/ru, sendImage, completeOnce; the
+  signed-in shape still runs), the AC3 cases in
+  `flutter_app/test/provider_connection_guard_test.dart` (predicate,
+  reconfigure refusal, boot-restore refusal) and the AC2 cases in
+  `test/providers/provider_common_test.dart`.
+- ci(goldens): the label-triggered macOS golden workflow now verifies committed
+  baselines before re-capturing and automatically commits changed macOS PNGs
+  back to same-repo PR branches as `ai.teammate`. The `[golden-regen]` commit
+  tag prevents regen loops without suppressing other CI, fork pushes are
+  blocked, and the legacy `ci.yml` pixel comparison is informational rather
+  than a blocking merge gate; Linux stays out of golden comparisons.
+- ci(goldens): `ci.yml` auto-arms the `golden-regen` label for same-repo PRs
+  whose validated diff touches app/shared paths (fork PRs keep the manual
+  opt-in), restoring automatic PR-time drift repair; the arm is drift-driven,
+  not one-shot — a failed informational comparison on any validated head
+  removes and re-adds the label, re-running the repair on exactly that head
+  (the `[golden-regen]` loop guard keeps re-arms loop-free); a red verify
+  whose re-capture is byte-identical now emits a `::warning::` and uploads
+  the failure diffs instead of ending silently green.
+- fix(core): agent media tools no longer overheat the device or freeze the
+  host UI (gh-2645). Three harness-side fixes behind one ticket:
+  **cancellable tool execution** — the loop's plain-path executor call
+  (supervision-excluded tools) now races the run `CancelToken`, so Stop
+  settles an in-flight call that ignores its token instead of pinning the
+  run forever; the abandoned call reports "tool not started or abandoned
+  mid-flight". **Off-isolate media pipeline** — new
+  `ImagePipelineExecutor` seam (`ProcessImageJob`/`KeepOriginalImageJob`/
+  `StitchTilesJob`; only bytes/strings cross the seam): `read` and
+  `inspect_image` consult the boot-published `imagePipelineExecutor`
+  instead of calling `package:image` directly, so heavy decode/resize/
+  re-encode leaves the UI isolate via `IsolateImagePipelineExecutor`
+  (exported from `lib/io.dart`, published at CLI and flutter_app boot;
+  web keeps the byte-identical inline default).
+  **Back-pressure + re-read cost** — `AgentTool.maxConcurrent` lets a tool
+  declare a decode budget the parallel batch executor enforces as a FIFO
+  queue (`inspect_image` declares 2); queued calls abort promptly on Stop.
+  The isolate executor caps concurrent decodes at 2 (the yoclip fix's
+  budget), and the read tool caches the processed inline image keyed
+  path+mtime+size (`ProcessedImageCache`, LRU 8) — a re-read of an
+  unchanged photo costs a stat, not a full read + decode.
+  Pinned by `test/agent/gh2645_stop_unblocks_tool_test.dart`,
+  `test/agent/gh2645_max_concurrent_test.dart`,
+  `test/tools/image_pipeline_executor_test.dart`, and
+  `test/tools/read_image_cache_test.dart`.
+- fix(scripts): `build_product_web.dart` now EMITS the product profile's
+  `driveSync` block into the generated `product_config.{json,js}` (gh-2647).
+  The generator parsed the gh-2618 block (`FaProductConfig.fromJson` →
+  `FaDriveSyncConfig.fromJson`, HTTPS-gated) but never wrote it back, so a
+  branded web build silently shipped `driveSync: null` and the Files =
+  Drive lazy sync never wired — with zero build-time signal. The validated
+  config is serialized back to its public four-field shape (`endpoint`,
+  `mode`, `cacheBudgetBytes`, `maxFileBytes`) — the same one-parser,
+  two-readers contract as the `drive` block above it; absent when
+  undeclared, so stock profiles stay byte-stable. Validation parity: a
+  DECLARED-but-invalid block (non-map, non-HTTPS endpoint, unknown mode,
+  non-positive budget) now FAILS the branded build (and `--validate-only`)
+  before Flutter runs — `_validateDriveSyncBlock` mirrors
+  `_validateDriveBlock` — instead of the runtime's warn-and-drop. Pinned by
+  the `gh-2647` group in `test/scripts/build_product_web_test.dart`
+  (round-trip + desktop-parity corpus, byte-stability, invalid-variant
+  matrix, failure-message shape, validate-only, runtime tamper still
+  drops with a warning).
+- fix(ci): the `windows-app` release-train leg dispatches `build-windows.yml`
+  with its full argument set again (gh-2649). The gh-2638 explanatory
+  comment block sat INSIDE the step's backslash-continuation chain, so
+  bash joined `\<newline>` through the next line — a `#` comment — which
+  terminated the logical line there: the dispatch ran without `--title`
+  and without the `-f version` / `-f create_release=false` inputs, and
+  the orphaned tail executed as the command `--title` → exit 127
+  (v1.0.840, run 47579919622). The child therefore built with
+  `build-windows.yml` defaults (`version=auto`, `create_release=true`),
+  minted a stray auto-versioned v1.0.841 draft release, and the parent
+  never attached the windows installer set — cascading the gh-1832
+  required-assets assert (no `fa-setup-windows-x64.exe` → no publish)
+  and the vpinned marker gate (`E_PIN_PROVENANCE_MISSING`, no
+  SHA256SUMS) red. The comment block now lives above the command, and
+  `test/ci_2649_windows_dispatch_continuation_guard_test.dart` pins the
+  shape: the whole `dispatch_and_watch` invocation must stay one logical
+  line, and NO `run:` block in ci.yml may ever carry a `#` comment line
+  inside a continuation chain (the shape `bash -n` cannot catch — the
+  broken script was syntactically valid).
+- fix(model_roles): explicit provider selections now fail truthfully instead of serving another provider (gh-2661). Two mechanisms fixed. **A — atomic roles pin:** `ModelRolesResolver.setRoleChainAtomically` resolves a proposed pin through the same entry-building the live chain uses BEFORE any mutation; a failed `/provider`/`/model` pin (missing key, unknown provider) leaves config, `runtimePinned` marks, and cached wrappers untouched, and the CLI failure line names both identities (`cannot switch provider: … — still active: openai/kimi-for-coding`). Wired into `switchProvider`, the `/model` custom-definition switch, the same-provider re-pin, and the session-restore re-pin (`session_commands.dart`). **B — no skip into a keyed sibling:** queue entries written by an explicit provider/model pick carry `provider_config.selection: explicit` (`ProviderQueueEntry.selectionExplicit`); `buildProviderQueueChain` FAILS the queue build (`ConfigException`) on an unresolvable explicit entry instead of silently serving the next keyed provider (the kimi_ira masquerade). Legacy (unmarked) entries keep the documented gh-1781 skip+warn behavior — user-authored resilience queues keep transient failover; no config migration. The Flutter queue editor's picker-created entries (`_pickEntry`) mark themselves explicit; the settings-hub role pin stays eager by design (its key material can resolve from the secure store at stream time, so pick-time resolution would produce false negatives).
 
 ## Archive index
 

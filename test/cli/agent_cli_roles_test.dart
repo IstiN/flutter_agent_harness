@@ -492,6 +492,60 @@ void main() {
     expect(io.out.toString(), contains('GOOGLE_API_KEY'));
   });
 
+  test('failed /provider pin is atomic — zero old-provider requests for the '
+      'failed selection, both identities named (gh-261 AC1/E5)', () async {
+    // The owner's incident shape: kimi_ira active, an explicit selection
+    // of a provider whose credential cannot resolve.
+    final factory = _RolesFactory({
+      'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi answer')],
+    });
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: const {
+          'default': [
+            ModelRef(
+              provider: 'openai',
+              modelId: 'kimi-for-coding',
+              baseUrl: 'https://api.kimi.com/coding/v1',
+              apiKeyName: 'FA_KEY_API_KIMI_COM',
+            ),
+          ],
+        },
+        retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+      ),
+      secrets: const {'FA_KEY_API_KIMI_COM': 'kimi-key'},
+      streamFactory: factory.call,
+    );
+    final cli = cliFor(resolver);
+    final run = cli.run();
+
+    // The selected provider (google) has no resolvable key: the switch
+    // must fail naming the SELECTED and the STILL-ACTIVE identities.
+    io.sendLine('/provider google');
+    await _waitFor(() => io.out.toString().contains('cannot switch provider'));
+    await _waitFor(
+      () => io.out.toString().contains('still active: openai/kimi-for-coding'),
+    );
+    // AC1: the failed attempt never reports the selected provider active.
+    expect(io.out.toString(), isNot(contains('switched provider to google')));
+
+    // E5: a deliberate send on the retained old binding rides the OLD
+    // provider under its real identity — zero requests were made for the
+    // failed selection.
+    io.sendLine('go');
+    await _waitFor(() => factory.calls.isNotEmpty && !cli.isBusy);
+    io.sendLine('/exit');
+    await run;
+
+    expect(factory.calls, ['kimi-for-coding']);
+    // Atomic across persistence: the resolver config still holds the OLD
+    // chain and the role was never marked runtime-pinned by the failure.
+    final chain = resolver.config.roles['default']!;
+    expect(chain.first.modelId, 'kimi-for-coding');
+    expect(chain.first.apiKeyName, 'FA_KEY_API_KIMI_COM');
+    expect(resolver.config.runtimePinned.contains('default'), isFalse);
+  });
+
   test('/provider custom in roles mode still asks for the key', () async {
     final factory = _RolesFactory({
       'claude-a': [_textTurn('claude-a', 'proxied answer')],

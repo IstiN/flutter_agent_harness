@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 
 import '../compaction/context_window_registry.dart';
+import '../exceptions.dart';
 import '../model.dart';
 import '../model_roles/model_roles.dart';
 import '../model_roles/vision_models.dart';
@@ -1539,28 +1540,40 @@ extension AgentCliModelPickers on AgentCli {
       final pinnedKeyName =
           rolesKeyNameFor(spec.name, def.baseUrl) ??
           scopedKeyNameForNonDefault(spec.name, def.baseUrl);
-      rolesResolver.setDefaultChain([
-        ModelRef(
-          // gh-2602: a `models:` definition riding a generic
-          // OpenAI-compatible provider onto a Copilot host/key slot is
-          // written with the credential's kind — never a chain entry the
-          // plain-OpenAI adapter cannot authenticate.
-          provider: copilotChainProviderKind(
-            spec.name,
+      // gh-2661 (mechanism A): resolve the explicit selection BEFORE any
+      // mutation — a failed pin leaves the old binding live and consistent.
+      try {
+        rolesResolver.setRoleChainAtomically([
+          ModelRef(
+            // gh-2602: a `models:` definition riding a generic
+            // OpenAI-compatible provider onto a Copilot host/key slot is
+            // written with the credential's kind — never a chain entry the
+            // plain-OpenAI adapter cannot authenticate.
+            provider: copilotChainProviderKind(
+              spec.name,
+              baseUrl: def.baseUrl,
+              apiKeyName: pinnedKeyName,
+            ),
+            modelId: def.model,
             baseUrl: def.baseUrl,
+            contextWindow: def.contextWindow,
+            maxTokens: def.maxTokens,
+            input: def.input,
+            // Keep the endpoint's scoped key on the pin (see switchProvider).
             apiKeyName: pinnedKeyName,
+            authHeader: def.authHeader,
           ),
-          modelId: def.model,
-          baseUrl: def.baseUrl,
-          contextWindow: def.contextWindow,
-          maxTokens: def.maxTokens,
-          input: def.input,
-          // Keep the endpoint's scoped key on the pin (see switchProvider).
-          apiKeyName: pinnedKeyName,
-          authHeader: def.authHeader,
-        ),
-      ]);
-      rolesResolver.applyToAgent(agent);
+        ]);
+        rolesResolver.applyToAgent(agent);
+      } on ConfigException catch (error) {
+        // gh-2661 (AC1): name the SELECTED and the STILL-ACTIVE identity.
+        final active = agent.state.model;
+        io.writeln(
+          'cannot switch model: ${error.message} — '
+          'still active: ${active.provider}/${active.id}',
+        );
+        return;
+      }
       streamFunction = agent.streamFunction;
       // Same invariant as switchProvider: the session key field must name
       // THIS endpoint's key, or a later /model switch re-seeds the pinned
@@ -1719,33 +1732,44 @@ extension AgentCliModelPickers on AgentCli {
           seedEnvKeyStack(rolesResolver, pinnedKeyName);
         }
       }
-      rolesResolver.setDefaultChain([
-        ModelRef(
-          // gh-2602: the re-pin carries the CREDENTIAL's kind, not the
-          // possibly-mismatched serving identity it inherited — a chain
-          // booted on `provider: openai` + a Copilot host heals its
-          // persisted shape on the next /model switch instead of
-          // re-persisting the 401-bound combination.
-          provider: copilotChainProviderKind(
-            current.provider,
+      // gh-2661 (mechanism A): resolve the explicit selection BEFORE any
+      // mutation — a failed pin leaves the old binding live and consistent.
+      try {
+        rolesResolver.setRoleChainAtomically([
+          ModelRef(
+            // gh-2602: the re-pin carries the CREDENTIAL's kind, not the
+            // possibly-mismatched serving identity it inherited — a chain
+            // booted on `provider: openai` + a Copilot host heals its
+            // persisted shape on the next /model switch instead of
+            // re-persisting the 401-bound combination.
+            provider: copilotChainProviderKind(
+              current.provider,
+              baseUrl: current.baseUrl,
+              apiKeyName: pinnedKeyName,
+            ),
+            modelId: modelId,
             baseUrl: current.baseUrl,
+            contextWindow: window,
+            maxTokens: cap,
             apiKeyName: pinnedKeyName,
+            // A saved entry's authHeader must survive /model switches
+            // (issue #964) — the pin rebuilds the model.
+            authHeader: current.authHeader,
+            // Same for the CodeMie project (issue #1941): the JWT path
+            // (no cookie header) rides the roles chain, and a header-less
+            // pin bills the DEFAULT project.
+            project: current.codeMieProject,
           ),
-          modelId: modelId,
-          baseUrl: current.baseUrl,
-          contextWindow: window,
-          maxTokens: cap,
-          apiKeyName: pinnedKeyName,
-          // A saved entry's authHeader must survive /model switches
-          // (issue #964) — the pin rebuilds the model.
-          authHeader: current.authHeader,
-          // Same for the CodeMie project (issue #1941): the JWT path
-          // (no cookie header) rides the roles chain, and a header-less
-          // pin bills the DEFAULT project.
-          project: current.codeMieProject,
-        ),
-      ]);
-      rolesResolver.applyToAgent(agent);
+        ]);
+        rolesResolver.applyToAgent(agent);
+      } on ConfigException catch (error) {
+        // gh-2661 (AC1): name the SELECTED and the STILL-ACTIVE identity.
+        io.writeln(
+          'cannot switch model: ${error.message} — '
+          'still active: ${current.provider}/${current.id}',
+        );
+        return;
+      }
       streamFunction = agent.streamFunction;
       await session?.appendModelChange(
         provider: current.provider,

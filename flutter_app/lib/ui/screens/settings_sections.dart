@@ -1018,6 +1018,10 @@ class _ProviderQueueSectionState extends State<ProviderQueueSection> {
         model: override.modelId,
         baseUrl: override.baseUrl.isEmpty ? null : override.baseUrl,
         apiKeyEnv: override.apiKeyName,
+        // gh-2661: a picker-created entry is an EXPLICIT selection — the
+        // queue must serve exactly this entry or fail the selection; it
+        // never inherits the legacy skip-into-the-keyed-sibling semantics.
+        selectionExplicit: true,
         // Overrides the picker does not touch ride along; a re-picked
         // entry is explicit from here on (a ref entry's ref is dropped).
         contextWindow: initial?.contextWindow,

@@ -1166,7 +1166,12 @@ extension AgentCliProviderCommands on AgentCli {
         // switch's key on the next model pick.
         apiKey = token ?? providerKeyFor(spec, baseUrl) ?? '';
         try {
-          rolesResolver.setDefaultChain([
+          // gh-2661 (mechanism A): the pin is an explicit selection —
+          // resolve it BEFORE any mutation. A failed pin throws here and
+          // leaves the previous binding the live resolution everywhere
+          // (config, pins, wrappers); setDefaultChain would have mutated
+          // first and let applyToAgent throw afterwards.
+          rolesResolver.setRoleChainAtomically([
             ModelRef(
               // gh-2602: a Copilot credential (host or key slot) under a
               // non-copilot kind cannot authenticate — the written chain
@@ -1189,7 +1194,14 @@ extension AgentCliProviderCommands on AgentCli {
           ]);
           rolesResolver.applyToAgent(agent);
         } on ConfigException catch (error) {
-          io.writeln('cannot switch provider: ${error.message}');
+          // gh-2661 (AC1): one actionable error naming the SELECTED and
+          // the STILL-ACTIVE identity — the retained old binding must
+          // never masquerade as the failed pick.
+          final active = agent.state.model;
+          io.writeln(
+            'cannot switch provider: ${error.message} — '
+            'still active: ${active.provider}/${active.id}',
+          );
           return;
         }
         streamFunction = agent.streamFunction;

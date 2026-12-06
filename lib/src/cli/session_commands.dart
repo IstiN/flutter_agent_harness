@@ -2097,7 +2097,11 @@ extension AgentCliSessionCommands on AgentCli {
     final previousChain =
         resolver.config.roles[defaultModelRole] ?? const <ModelRef>[];
     try {
-      resolver.setDefaultChain([
+      // gh-2661 (mechanism A): the restore re-pin resolves BEFORE any
+      // mutation — a corrupt/missing pin fails the restore visibly and
+      // leaves the previous chain intact (the compensating setRoleChain
+      // below stays only as a safety net for non-validation throws).
+      resolver.setRoleChainAtomically([
         ModelRef(
           // gh-2602: the boot restore re-pins with the credential's kind —
           // a persisted triple carrying a generic kind onto a Copilot

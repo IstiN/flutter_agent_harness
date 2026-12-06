@@ -1,0 +1,7 @@
+---
+type: fix
+scope: model_roles
+issue: 2661
+---
+
+- fix(model_roles): explicit provider selections now fail truthfully instead of serving another provider (gh-2661). Two mechanisms fixed. **A — atomic roles pin:** `ModelRolesResolver.setRoleChainAtomically` resolves a proposed pin through the same entry-building the live chain uses BEFORE any mutation; a failed `/provider`/`/model` pin (missing key, unknown provider) leaves config, `runtimePinned` marks, and cached wrappers untouched, and the CLI failure line names both identities (`cannot switch provider: … — still active: openai/kimi-for-coding`). Wired into `switchProvider`, the `/model` custom-definition switch, the same-provider re-pin, and the session-restore re-pin (`session_commands.dart`). **B — no skip into a keyed sibling:** queue entries written by an explicit provider/model pick carry `provider_config.selection: explicit` (`ProviderQueueEntry.selectionExplicit`); `buildProviderQueueChain` FAILS the queue build (`ConfigException`) on an unresolvable explicit entry instead of silently serving the next keyed provider (the kimi_ira masquerade). Legacy (unmarked) entries keep the documented gh-1781 skip+warn behavior — user-authored resilience queues keep transient failover; no config migration. The Flutter queue editor's picker-created entries (`_pickEntry`) mark themselves explicit; the settings-hub role pin stays eager by design (its key material can resolve from the secure store at stream time, so pick-time resolution would produce false negatives).

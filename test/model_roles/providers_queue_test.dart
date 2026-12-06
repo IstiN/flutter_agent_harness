@@ -99,11 +99,13 @@ ProviderQueueEntry _entry(
   String model, {
   String? baseUrl,
   String? apiKeyEnv = 'K_API_KEY',
+  bool selectionExplicit = false,
 }) => ProviderQueueEntry(
   providerType: kind,
   model: model,
   baseUrl: baseUrl,
   apiKeyEnv: apiKeyEnv,
+  selectionExplicit: selectionExplicit,
 );
 
 Map<String, String> _secrets([Map<String, String> extra = const {}]) => {
@@ -334,7 +336,11 @@ void main() {
   group('queue-entry compaction block (gh-2582)', () {
     Map<String, Object?> entry(Map<String, Object?> config) => {
       'provider_type': 'zai',
-      'provider_config': {'model': 'glm-5.3-flash', 'apiKeyEnv': 'K_API_KEY', ...config},
+      'provider_config': {
+        'model': 'glm-5.3-flash',
+        'apiKeyEnv': 'K_API_KEY',
+        ...config,
+      },
     };
 
     test('parses a compaction block through the shared strict parser', () {
@@ -359,14 +365,11 @@ void main() {
     });
 
     test('absent block → null tuning (no opinion)', () {
-      final parsed = parseProviderQueueJsonText(
-        jsonEncode([entry(const {})]),
-      );
+      final parsed = parseProviderQueueJsonText(jsonEncode([entry(const {})]));
       expect(parsed.entries.single.compaction, isNull);
     });
 
-    test('a typo in a block VALUE is a strict boot error naming the entry',
-        () {
+    test('a typo in a block VALUE is a strict boot error naming the entry', () {
       expect(
         () => parseProviderQueueJsonText(
           jsonEncode([
@@ -481,9 +484,11 @@ void main() {
       final body = providersQueueYamlBody(parsed.entries);
       expect(body, contains('compaction:'));
       expect(body, contains('softRatio: 0.3'));
-      final doc = loadYaml('- provider_type: zai\n  provider_config:\n'
-          '    model: m\n'
-          '${body.split('\n').skip(3).join('\n')}\n');
+      final doc = loadYaml(
+        '- provider_type: zai\n  provider_config:\n'
+        '    model: m\n'
+        '${body.split('\n').skip(3).join('\n')}\n',
+      );
       final reparsed = parseProviderQueueYaml(doc, source: 'test');
       expect(reparsed.entries.single.compaction?.softRatio, 0.3);
     });
@@ -882,6 +887,163 @@ void main() {
       );
       expect(warnings, isEmpty);
     });
+
+    // gh-2661 (AC2): an explicitly selected head is NEVER skipped into a
+    // later keyed provider — the queue serving kimi_ira for the user's
+    // local pick is exactly the wrong-provider fallback this card forbids.
+    test('an explicitly selected head with no key fails the queue — '
+        'no skip into the keyed sibling (gh-261 UT-2)', () {
+      final serving = <ProviderQueueEntry>[];
+      expect(
+        () => buildProviderQueueChain(
+          [
+            _entry(
+              'anthropic',
+              'm-local',
+              apiKeyEnv: 'MISSING_KEY',
+              selectionExplicit: true,
+            ),
+            _entry('anthropic', 'm-kimi', apiKeyEnv: 'K2_API_KEY'),
+          ],
+          secrets: _secrets(),
+          servingEntries: serving,
+        ),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            allOf(
+              contains('m-local'),
+              contains('explicitly selected'),
+              contains('MISSING_KEY'),
+            ),
+          ),
+        ),
+      );
+      // The failure happens BEFORE any entry serves: the sibling never
+      // enters the chain (the endpoint ledger stays empty — AC7's
+      // "zero requests" proven at build time).
+      expect(serving, isEmpty);
+    });
+
+    test('a single explicitly selected entry with no key names the '
+        'selection in the failure (gh-261 AC2)', () {
+      expect(
+        () => buildProviderQueueChain([
+          _entry(
+            'anthropic',
+            'm-local',
+            apiKeyEnv: 'MISSING_KEY',
+            selectionExplicit: true,
+          ),
+        ], secrets: _secrets()),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('explicitly selected'), contains('m-local')),
+          ),
+        ),
+      );
+    });
+
+    test('an explicit head WITH a resolvable key serves exactly — the '
+        'keyed sibling stays a later fallback member (gh-261 UT-2)', () {
+      final serving = <ProviderQueueEntry>[];
+      final chain = buildProviderQueueChain(
+        [
+          _entry(
+            'anthropic',
+            'm-local',
+            apiKeyEnv: 'K_API_KEY',
+            selectionExplicit: true,
+          ),
+          _entry('anthropic', 'm-kimi', apiKeyEnv: 'K2_API_KEY'),
+        ],
+        secrets: _secrets(),
+        servingEntries: serving,
+      );
+      expect(chain, hasLength(2));
+      expect(chain.first.model.id, 'm-local');
+      expect(serving.first.model, 'm-local');
+    });
+
+    test('a LEGACY head with no key still skips into the keyed sibling — '
+        'the user-authored resilience queue keeps its documented behavior '
+        '(gh-261 AC6/REG-1)', () {
+      final skipped = <String>[];
+      final serving = <ProviderQueueEntry>[];
+      final chain = buildProviderQueueChain(
+        [
+          _entry('anthropic', 'm-local', apiKeyEnv: 'MISSING_KEY'),
+          _entry('anthropic', 'm-kimi', apiKeyEnv: 'K2_API_KEY'),
+        ],
+        secrets: _secrets(),
+        skipped: skipped,
+        servingEntries: serving,
+      );
+      expect(chain, hasLength(1));
+      expect(chain.single.model.id, 'm-kimi');
+      expect(skipped.single, contains('MISSING_KEY'));
+      expect(serving.single.model, 'm-kimi');
+    });
+
+    test('selection: explicit round-trips through parse and toJson '
+        '(gh-261 — no migration: absent stays legacy)', () {
+      final yaml =
+          loadYaml('''
+- provider_type: anthropic
+  provider_config:
+    model: m-local
+    apiKeyEnv: MISSING_KEY
+    selection: explicit
+''')
+              as YamlList;
+      final parsed = ProviderQueueEntry.fromJsonMap(
+        yaml.first as Map<Object?, Object?>,
+        position: 1,
+      );
+      expect(parsed.selectionExplicit, isTrue);
+      final config = parsed.toJson()['provider_config'] as Map;
+      expect(config['selection'], 'explicit');
+
+      final legacy =
+          loadYaml('''
+- provider_type: anthropic
+  provider_config:
+    model: m-legacy
+    apiKeyEnv: K_API_KEY
+''')
+              as YamlList;
+      final legacyEntry = ProviderQueueEntry.fromJsonMap(
+        legacy.first as Map<Object?, Object?>,
+        position: 1,
+      );
+      // Absent marker = legacy behavior, byte-parity with existing configs.
+      expect(legacyEntry.selectionExplicit, isFalse);
+      final legacyConfig = legacyEntry.toJson()['provider_config'] as Map;
+      expect(legacyConfig.containsKey('selection'), isFalse);
+    });
+
+    test('an unknown selection value is a strict parse error (gh-261 — '
+        'a typo must not silently degrade to legacy)', () {
+      final yaml =
+          loadYaml('''
+- provider_type: anthropic
+  provider_config:
+    model: m-local
+    apiKeyEnv: K_API_KEY
+    selection: explicat
+''')
+              as YamlList;
+      expect(
+        () => ProviderQueueEntry.fromJsonMap(
+          yaml.first as Map<Object?, Object?>,
+          position: 1,
+        ),
+        throwsA(isA<ConfigException>()),
+      );
+    });
   });
 
   // Issue #1704: chatgpt-codex entries resolve their credential on a
@@ -1127,8 +1289,7 @@ void main() {
       expect(runtime.activeEntry!.model, 'm-1');
     });
 
-    test('failover switches the active entry (tuning follows the model)',
-        () {
+    test('failover switches the active entry (tuning follows the model)', () {
       final runtime = ProviderQueueRuntime.build(
         ProviderQueueResolution(
           scope: ProviderQueueScope.env,
