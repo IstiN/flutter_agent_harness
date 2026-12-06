@@ -58,9 +58,6 @@ final class DriveMountScope {
         throw const FormatException('invalid drive mount scope');
       }
     }
-    if (subject.contains('@')) {
-      throw const FormatException('drive scope subject must not be email');
-    }
   }
 }
 
