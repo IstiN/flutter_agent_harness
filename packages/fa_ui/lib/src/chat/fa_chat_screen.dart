@@ -830,6 +830,17 @@ class _FaChatScreenState extends State<FaChatScreen>
     if (!_serviceStateMoved()) return;
     final wasStreaming = _isStreaming;
     _mirrorServiceState();
+    // gh-2651 diagnostic: ONE line per stream transition — the host
+    // transcript count vs the rendered window, for the "history
+    // vanishes mid-stream" triage (a list drop shows up as synced <
+    // transcript at stream end).
+    if (_isStreaming != wasStreaming && mounted) {
+      debugPrint(
+        'fa_chat: stream ${_isStreaming ? 'start' : 'end'} '
+        'transcript=${widget.service.messages.length} '
+        'synced=${_lastSynced.length}',
+      );
+    }
     _releaseClampOnStreamEnd(wasStreaming);
     if (mounted) setState(() {});
     // A "newer" state arriving while the user is parked at the bottom
@@ -856,9 +867,15 @@ class _FaChatScreenState extends State<FaChatScreen>
     } on Object catch (e, stack) {
       // _syncMessages runs from a Timer callback: an escape here is an
       // unhandled async error that repeats on every service notification
-      // (the "Uncaught Error" console storm). Log it and leave
-      // _lastSynced stale so the next notification retries the sync.
+      // (the "Uncaught Error" console storm). Log it and REBASE the
+      // synced mirror on the controller's actual list (gh-2651): a diff
+      // that threw halfway left the controller mid-way (some inserts
+      // applied, some not) — retrying from the pre-failure mirror would
+      // re-diff from a baseline that no longer matches what renders,
+      // permanently skipping/duplicating rows. Rebasing makes the next
+      // sync reconstruct from the real rendered state.
       debugPrint('chat sync failed: $e\n$stack');
+      _lastSynced = List.of(_chatController.messages);
     } finally {
       _isSyncing = false;
       _remeasureRevealPostFrame();

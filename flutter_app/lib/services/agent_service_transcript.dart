@@ -168,7 +168,12 @@ extension AgentServiceTranscript on AgentService {
         spliceRevealedHistory(
           chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage),
         ),
-      );
+      )
+      // gh-2651: the relief path runs MID-RUN — the live rows (streaming
+      // assistant/thinking bubbles, in-flight tool tiles) are not records
+      // yet; a records-only rebuild drops them and the rest of the turn
+      // renders nowhere. Same contract as `_applyJumpedTailView`.
+      ..addAll(liveTranscriptRows());
   }
 
   /// Re-inserts the previously revealed history rows (gh-2554 AC3) above
