@@ -39,13 +39,20 @@ extension AgentCliModelCoherence on AgentCli {
     return (model, context, {cancelToken}) {
       final refusal = _requestBuildRefusal(model);
       if (refusal != null) {
+        // gh-2493 AC5: the repair wording is selected by the SURFACE —
+        // `fa -p` has no slash surface, so its terminal error names the
+        // CLI flags / FA_PROVIDER_* env declaration instead. Interactive
+        // text keeps the refusal's own slash-command repair verbatim.
+        final message = headlessMode
+            ? refusal.messageWithRepair(_headlessRepair(refusal, model))
+            : refusal.message;
         // Terminal error stop (the pushStreamErrorEvent house contract):
         // the default StopReason.stop would classify the refused turn as a
         // clean empty completion and fire the one-shot continue nudge — a
         // second refusal cycle instead of the terminal stop (gh-1788).
         final state = ProviderStreamState(model)
           ..stopReason = StopReason.error
-          ..errorMessage = refusal.message;
+          ..errorMessage = message;
         final stream = AssistantMessageEventStream();
         stream.push(
           ErrorEvent(
@@ -58,6 +65,41 @@ extension AgentCliModelCoherence on AgentCli {
       }
       return inner(model, context, cancelToken: cancelToken);
     };
+  }
+
+  /// The gh-2493 headless remedy for [refusal] on [model]: a `--provider`
+  /// spelling the CLI ACCEPTS — the identity's adapter kind, falling back
+  /// to the session's own wiring kind when the identity does not resolve
+  /// at all (the probe's `fa: unknown provider: openai` came from
+  /// suggesting an unresolvable alias) — plus the model id and endpoint,
+  /// and — for key mismatches — the request endpoint's own key env name
+  /// when a wire-compatible catalog family owns that endpoint. Never a
+  /// slash command, never a key value.
+  String _headlessRepair(ModelCoherenceRefusal refusal, Model model) {
+    final kind = resolveCliProviderSpec(model.provider)?.kind ?? providerKind;
+    return headlessCoherenceRepair(
+      providerSpelling: kind,
+      modelId: model.id,
+      baseUrl: model.baseUrl,
+      keyMismatch: refusal.fields.contains('key'),
+      keyEnvName: _endpointKeyEnvName(model.baseUrl, kind),
+    );
+  }
+
+  /// The first catalog env name of the WIRE-COMPATIBLE family whose
+  /// default endpoint is [baseUrl] — the key env the headless remedy
+  /// names. Null when no enabled family owns the endpoint (a custom
+  /// endpoint's key env is its own declaration's business — the remedy
+  /// asks for the `apiKeyEnvVar` ref without guessing a name).
+  String? _endpointKeyEnvName(String baseUrl, String? kind) {
+    if (kind == null || baseUrl.isEmpty) return null;
+    for (final candidate in enabledProviders()) {
+      if (candidate.kind != kind) continue;
+      if (candidate.defaultBaseUrl.isEmpty) continue;
+      if (!sameEndpoint(candidate.defaultBaseUrl, baseUrl)) continue;
+      return candidate.apiKeyEnvNames.firstOrNull;
+    }
+    return null;
   }
 
   /// The G2 request-build verdict for [model] under the CURRENT wiring:
@@ -113,6 +155,30 @@ extension AgentCliModelCoherence on AgentCli {
         bindingError == null) {
       final activeKey = providerKeyFor(spec, model.baseUrl);
       activeFamilyResolvesSameKey = activeKey != null && activeKey == apiKey;
+      if (!activeFamilyResolvesSameKey) {
+        // gh-2493: the endpoint-aware active-binding verdict. The
+        // legacy-alias boot (`provider: openai` over OpenRouter's default
+        // URL) misses the name-keyed check above, but the endpoint's OWN
+        // wire-compatible family resolves the same session key through
+        // the same chain that serves the request — that key is ACTIVE,
+        // not foreign. Catalog env names stay endpoint-bound: no family
+        // whose default endpoint differs from model.baseUrl matches, so
+        // a catalog key can never hijack a custom endpoint.
+        activeFamilyResolvesSameKey = endpointFamilyResolvesKey(
+          key: apiKey,
+          baseUrl: model.baseUrl,
+          identityKind: identityKind,
+          families: [
+            for (final candidate in enabledProviders())
+              (
+                kind: candidate.kind,
+                defaultBaseUrl: candidate.defaultBaseUrl,
+                key: providerKeyFor(candidate, candidate.defaultBaseUrl),
+              ),
+          ],
+          sameEndpoint: sameEndpoint,
+        );
+      }
       if (!activeFamilyResolvesSameKey) {
         foreignFamilyResolvesSameKey = _foreignFamilyHoldsKey(
           apiKey,
