@@ -6,6 +6,7 @@
 import 'dart:convert';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
 import 'package:test/test.dart';
 
 import 'agent_cli_test_support.dart';
@@ -764,6 +765,424 @@ void main() {
       );
     },
   );
+
+  // IT-1 (gh-2493): the env-only OpenRouter probe shapes. Every
+  // originally refused configuration shares one post-boot state: the
+  // legacy-alias model (`provider: openai` from `_legacyOpenAiSpec`'s
+  // non-null-baseUrl rule) targeting OpenRouter's DEFAULT endpoint, with
+  // the session key resolved from that endpoint's own catalog env names.
+  // The G2 gate must count that key as the endpoint's ACTIVE binding and
+  // let the request through exactly once; the custom-env control (the
+  // probe's passing shape) keeps streaming. The six probe spellings
+  // (default binding, explicit `--provider openai-completions`, ±
+  // `--session`, the `OPENAI_API_KEY` alias, `FA_PROVIDER_TYPE` +
+  // `FA_PROVIDER_CONFIG`) collapse to these distinct states at the G2
+  // gate — each case names the probe configuration it reproduces.
+  group('IT-1: env-only OpenRouter bindings reach the inner stream (gh-2493 '
+      'AC1/AC2)', () {
+    const openrouterUrl = 'https://openrouter.ai/api/v1';
+    const probeModelId = 'z-ai/glm-4.6';
+    // Synthetic sentinels — never real credentials (REG-2).
+    const openrouterSentinel = 'gh2493-openrouter-sentinel';
+    const openaiAliasSentinel = 'gh2493-openai-alias-sentinel';
+    const probeOwnSentinel = 'gh2493-probe-own-sentinel';
+
+    /// The clean-runner boot: no user/project config, an EMPTY secure
+    /// store, the session key riding catalog env names only. The model
+    /// is built by the production constructor (`buildCliDefaultModel`)
+    /// so the test observes the boot's own provider identity, never a
+    /// hand-built stand-in.
+    Future<(AgentCli, FakeStreamFunction)> probeCli({
+      String? baseUrl,
+      Map<String, String> envKeys = const {},
+      required String sessionKey,
+    }) async {
+      final store = FakeSecureKeyStore();
+      final cache = SecureKeyCache(store);
+      final fake = FakeStreamFunction([textTurn('probe-ok')]);
+      final cli = AgentCli(
+        config: AgentCliConfig(
+          model: buildCliDefaultModel(
+            'openai-completions',
+            modelId: probeModelId,
+            baseUrl: baseUrl,
+          ),
+          // The boot resolves the session key the same way the gate's
+          // families will read it — env first, store never (empty).
+          apiKey: sessionKey,
+          env: env,
+          sessionRoot: '/sessions',
+          envVarValue: (name) => envKeys[name],
+          envVarIsSet: (name) => envKeys.containsKey(name),
+          secureKeys: cache,
+          providerKind: 'openai-completions',
+          catalogStreamOverride: (kind, key) => fake.call,
+        ),
+        io: io,
+      );
+      return (cli, fake);
+    }
+
+    Future<void> expectStreams((AgentCli, FakeStreamFunction) fixture) async {
+      final (cli, fake) = fixture;
+      final run = await boot(cli);
+      io.sendLine('hello');
+      await waitForIt(() => !cli.isBusy);
+      io.sendLine('/exit');
+      await run;
+      final output = io.out.toString();
+      expect(
+        output,
+        isNot(contains('model coherence refusal')),
+        reason: 'the env-only binding was refused — CLI output: $output',
+      );
+      expect(
+        fake.calls,
+        1,
+        reason:
+            'the declared binding must reach the inner stream '
+            'exactly once',
+      );
+      // REG-2 inline: the sentinel key values never leak into CLI
+      // output.
+      expect(output, isNot(contains('sentinel')));
+    }
+
+    test('the default OpenRouter binding (default binding, explicit '
+        '--provider openai-completions, ± session — the URL the binding '
+        'declares) streams', () async {
+      // The legacy-alias provenance: the boot really does build
+      // `provider: openai` over the OpenRouter default URL (the
+      // non-goal-pinned `_legacyOpenAiSpec` rule — the guard must
+      // tolerate it, the selection must not change).
+      final model = buildCliDefaultModel(
+        'openai-completions',
+        modelId: probeModelId,
+        baseUrl: openrouterUrl,
+      );
+      expect(
+        model.provider,
+        'openai',
+        reason:
+            'the legacy alias is the root-cause provenance; '
+            'changing provider auto-selection is a non-goal',
+      );
+      await expectStreams(
+        await probeCli(
+          baseUrl: openrouterUrl,
+          envKeys: {'OPENROUTER_API_KEY': openrouterSentinel},
+          sessionKey: openrouterSentinel,
+        ),
+      );
+    });
+
+    test('the OPENAI_API_KEY alias (the documented fallback name) '
+        'streams', () async {
+      await expectStreams(
+        await probeCli(
+          baseUrl: openrouterUrl,
+          envKeys: {'OPENAI_API_KEY': openaiAliasSentinel},
+          sessionKey: openaiAliasSentinel,
+        ),
+      );
+    });
+
+    test('FA_PROVIDER_TYPE + FA_PROVIDER_CONFIG with '
+        'apiKeyEnvVar=OPENROUTER_API_KEY streams (the JSON-controlled '
+        'refused pair)', () async {
+      // The preconfig boots kind `openai-completions`, the declared
+      // baseUrl, and `apiKey = env[apiKeyEnvVar]` — the same post-boot
+      // state the JSON probe produced.
+      await expectStreams(
+        await probeCli(
+          baseUrl: openrouterUrl,
+          envKeys: {'OPENROUTER_API_KEY': openrouterSentinel},
+          sessionKey: openrouterSentinel,
+        ),
+      );
+    });
+
+    test('the custom-env control (apiKeyEnvVar=PROBE_OR_KEY, catalog '
+        'key envs unset) streams — renaming the key must stay '
+        'unnecessary, not required', () async {
+      await expectStreams(
+        await probeCli(
+          baseUrl: openrouterUrl,
+          envKeys: {'PROBE_OR_KEY': probeOwnSentinel},
+          sessionKey: probeOwnSentinel,
+        ),
+      );
+    });
+  });
+
+  // IT-3 (gh-2493 AC5): a genuine refusal on the HEADLESS surface names
+  // only remedies `fa -p` can apply — the FA_PROVIDER_* declaration for
+  // a key mismatch, the CLI flags for an identity/binding mismatch — and
+  // never a slash command (the probe's `fa: unknown provider: openai`
+  // came from the old text suggesting a CLI-invalid alias).
+  group('IT-3: the headless refusal repair is surface-valid (gh-2493)', () {
+    test('a forced foreign-key refusal in a headless run names the '
+        'FA_PROVIDER_* declaration and issues ZERO requests', () async {
+      final store = FakeSecureKeyStore()..map['KIMI_API_KEY'] = 'kimi-key';
+      final cache = SecureKeyCache(store);
+      final fake = FakeStreamFunction([textTurn('should-never-run')]);
+      final cli = AgentCli(
+        config: AgentCliConfig(
+          model: const Model(
+            id: 'kimi-for-coding',
+            api: 'openai-completions',
+            provider: 'copilot',
+            baseUrl: 'https://api.enterprise.githubcopilot.com',
+            contextWindow: 1000000,
+            maxTokens: 32768,
+          ),
+          // The incident's mixed boot wiring: copilot kind + a kimi key.
+          apiKey: 'kimi-key',
+          env: env,
+          sessionRoot: '/sessions',
+          envVarValue: (name) => store.map[name],
+          envVarIsSet: (name) => store.map.containsKey(name),
+          secureKeys: cache,
+          providerKind: 'copilot',
+          catalogStreamOverride: (kind, key) => fake.call,
+        ),
+        io: io,
+      );
+      await cli.runHeadless('hello');
+
+      expect(fake.calls, 0, reason: 'no request may leave the process');
+      final output = io.out.toString();
+      expect(output, contains('model coherence refusal'));
+      expect(output, contains('FA_PROVIDER_TYPE=copilot'));
+      expect(output, contains('FA_PROVIDER_CONFIG'));
+      expect(output, contains('"model":"kimi-for-coding"'));
+      expect(output, isNot(contains('/provider')), reason: output);
+      expect(output, isNot(contains('/model')), reason: output);
+      expect(output, isNot(contains('/key')), reason: output);
+      // REG-2: the key value never leaks into the headless output.
+      expect(output, isNot(contains('kimi-key')));
+    });
+
+    test(
+      'a genuine foreign key over the OpenRouter default endpoint in a '
+      'headless run names the endpoint key env (E4, zero requests)',
+      () async {
+        final store = FakeSecureKeyStore()..map['KIMI_API_KEY'] = 'kimi-key';
+        final cache = SecureKeyCache(store);
+        final fake = FakeStreamFunction([textTurn('should-never-run')]);
+        final cli = AgentCli(
+          config: AgentCliConfig(
+            // The gh-2493 legacy-alias triple with a GENUINELY foreign key:
+            // the endpoint's own family resolves nothing (no
+            // OPENROUTER_API_KEY), the kimi family holds the wiring key —
+            // refused, with the remedy naming the key env the endpoint
+            // actually wants.
+            model: buildCliDefaultModel(
+              'openai-completions',
+              modelId: 'z-ai/glm-4.6',
+              baseUrl: 'https://openrouter.ai/api/v1',
+            ),
+            apiKey: 'kimi-key',
+            env: env,
+            sessionRoot: '/sessions',
+            envVarValue: (name) => store.map[name],
+            envVarIsSet: (name) => store.map.containsKey(name),
+            secureKeys: cache,
+            providerKind: 'openai-completions',
+            catalogStreamOverride: (kind, key) => fake.call,
+          ),
+          io: io,
+        );
+        await cli.runHeadless('hello');
+
+        expect(fake.calls, 0, reason: 'no request may leave the process');
+        final output = io.out.toString();
+        expect(output, contains('model coherence refusal'));
+        expect(output, contains('DIFFERENT provider family'));
+        expect(output, contains('OPENROUTER_API_KEY'));
+        expect(output, contains('FA_PROVIDER_TYPE=openai-completions'));
+        expect(output, isNot(contains('/provider')), reason: output);
+        expect(output, isNot(contains('/model')), reason: output);
+        expect(output, isNot(contains('kimi-key')), reason: output);
+      },
+    );
+
+    test('an unresolvable model identity in a headless run names CLI '
+        'flags with a --provider spelling the CLI accepts', () async {
+      final fake = FakeStreamFunction([textTurn('should-never-run')]);
+      final cli = AgentCli(
+        config: AgentCliConfig(
+          // An identity no catalog record resolves (a stale/foreign
+          // provider id) — the flags remedy must spell the KIND the CLI
+          // accepts, never the dead alias.
+          model: const Model(
+            id: 'z-ai/glm-4.6',
+            api: 'openai-completions',
+            provider: 'openai-legacy-unknown',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            contextWindow: 200000,
+            maxTokens: 16384,
+          ),
+          apiKey: 'or-key',
+          env: env,
+          sessionRoot: '/sessions',
+          secureKeys: SecureKeyCache(FakeSecureKeyStore()),
+          providerKind: 'openai-completions',
+          catalogStreamOverride: (kind, key) => fake.call,
+        ),
+        io: io,
+      );
+      await cli.runHeadless('hello');
+
+      expect(fake.calls, 0, reason: 'no request may leave the process');
+      final output = io.out.toString();
+      expect(output, contains('--provider openai-completions'));
+      expect(output, contains('--model z-ai/glm-4.6'));
+      expect(output, contains('--base-url https://openrouter.ai/api/v1'));
+      expect(
+        output,
+        isNot(contains('--provider openai-legacy-unknown')),
+        reason: output,
+      );
+      expect(output, isNot(contains('/provider')), reason: output);
+      expect(output, isNot(contains('/model')), reason: output);
+    });
+  });
+
+  // IT-2 (gh-2493 AC3/AC4): the endpoint-aware ACTIVE verdict must never
+  // weaken foreign detection — a catalog env key stays bound to its own
+  // default endpoint, and the bypass classes keep their verdicts.
+  group('IT-2: the endpoint-aware verdict preserves refusal edges '
+      '(gh-2493)', () {
+    /// The G2 gate over one explicit quadruple, riding the real stream
+    /// wrapper (`catalogStreamOverride`) with the given model and wiring.
+    Future<(AgentCli, FakeStreamFunction)> gateCli({
+      required Model model,
+      required String apiKey,
+      required String providerKind,
+      Map<String, String> envKeys = const {},
+      Map<String, String> storeKeys = const {},
+    }) async {
+      final store = FakeSecureKeyStore()..map.addAll(storeKeys);
+      final cache = SecureKeyCache(store);
+      final fake = FakeStreamFunction([textTurn('gate-ok')]);
+      final cli = AgentCli(
+        config: AgentCliConfig(
+          model: model,
+          apiKey: apiKey,
+          env: env,
+          sessionRoot: '/sessions',
+          envVarValue: (name) => envKeys[name],
+          envVarIsSet: (name) => envKeys.containsKey(name),
+          secureKeys: cache,
+          providerKind: providerKind,
+          catalogStreamOverride: (kind, key) => fake.call,
+        ),
+        io: io,
+      );
+      return (cli, fake);
+    }
+
+    test('an OPENROUTER_API_KEY env key cannot ride an unrelated CUSTOM '
+        'endpoint (non-hijack, zero requests)', () async {
+      final (cli, fake) = await gateCli(
+        model: const Model(
+          id: 'some-model',
+          api: 'openai-completions',
+          provider: 'openai',
+          baseUrl: 'https://api.acme.example/v1',
+          contextWindow: 200000,
+          maxTokens: 16384,
+        ),
+        apiKey: 'or-key',
+        providerKind: 'openai-completions',
+        envKeys: {'OPENROUTER_API_KEY': 'or-key'},
+      );
+      final run = await boot(cli);
+      io.sendLine('hello');
+      await waitForIt(() => !cli.isBusy);
+      io.sendLine('/exit');
+      await run;
+
+      expect(fake.calls, 0, reason: 'no request may leave the process');
+      expect(io.out.toString(), contains('DIFFERENT provider family'));
+    });
+
+    test('the one-trailing-slash twin of the default endpoint resolves '
+        'the env key ACTIVE (the shared normalization)', () async {
+      final (cli, fake) = await gateCli(
+        model: buildCliDefaultModel(
+          'openai-completions',
+          modelId: 'z-ai/glm-4.6',
+          baseUrl: 'https://openrouter.ai/api/v1/',
+        ),
+        apiKey: 'or-key',
+        providerKind: 'openai-completions',
+        envKeys: {'OPENROUTER_API_KEY': 'or-key'},
+      );
+      final run = await boot(cli);
+      io.sendLine('hello');
+      await waitForIt(() => !cli.isBusy && fake.calls == 1);
+      io.sendLine('/exit');
+      await run;
+
+      expect(fake.calls, 1);
+      expect(io.out.toString(), isNot(contains('model coherence refusal')));
+    });
+
+    test('an explicit session token keeps bypassing the key verdict '
+        '(a foreign-family key rides when the user provided it)', () async {
+      final (cli, fake) = await gateCli(
+        model: const Model(
+          id: 'kimi-for-coding',
+          api: 'openai-completions',
+          provider: 'copilot',
+          baseUrl: 'https://api.enterprise.githubcopilot.com',
+          contextWindow: 1000000,
+          maxTokens: 32768,
+        ),
+        apiKey: 'kimi-key',
+        providerKind: 'copilot',
+        envKeys: {'KIMI_API_KEY': 'kimi-key'},
+      );
+      // `/provider … --token` marks the wiring's key explicitly provided
+      // — trusted, never judged (the pre-existing bypass contract).
+      cli.explicitToken = true;
+      final run = await boot(cli);
+      io.sendLine('hello');
+      await waitForIt(() => !cli.isBusy && fake.calls == 1);
+      io.sendLine('/exit');
+      await run;
+
+      expect(fake.calls, 1);
+      expect(io.out.toString(), isNot(contains('model coherence refusal')));
+    });
+
+    test('header-auth wiring keeps bypassing the key verdict', () async {
+      final (cli, fake) = await gateCli(
+        model: const Model(
+          id: 'kimi-for-coding',
+          api: 'openai-completions',
+          provider: 'copilot',
+          baseUrl: 'https://api.enterprise.githubcopilot.com',
+          contextWindow: 1000000,
+          maxTokens: 32768,
+          headers: {'cookie': 'session-cookie'},
+        ),
+        apiKey: 'kimi-key',
+        providerKind: 'copilot',
+        envKeys: {'KIMI_API_KEY': 'kimi-key'},
+      );
+      final run = await boot(cli);
+      io.sendLine('hello');
+      await waitForIt(() => !cli.isBusy && fake.calls == 1);
+      io.sendLine('/exit');
+      await run;
+
+      expect(fake.calls, 1);
+      expect(io.out.toString(), isNot(contains('model coherence refusal')));
+    });
+  });
 }
 
 /// A one-turn fake stream serving a single text completion (the G3 fixture

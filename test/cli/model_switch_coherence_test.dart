@@ -440,6 +440,191 @@ void main() {
       expect((plan as CrossProviderSwitch).provider, 'kimi');
     });
   });
+
+  // UT-1b (gh-2493): the endpoint-aware active-binding verdict — pure
+  // resolver over injected family facts.
+  group('endpointFamilyResolvesKey (UT-1b, gh-2493)', () {
+    // The shared trailing-slash normalization (one trailing slash).
+    bool slashAware(String a, String b) {
+      String norm(String u) =>
+          u.endsWith('/') ? u.substring(0, u.length - 1) : u;
+      return norm(a) == norm(b);
+    }
+
+    CoherenceFamilyKey fam(String kind, String url, String? key) =>
+        (kind: kind, defaultBaseUrl: url, key: key);
+    const openrouterUrl = 'https://openrouter.ai/api/v1';
+    final families = [
+      fam('openai-completions', openrouterUrl, 'or-key'),
+      fam('openai-completions', 'https://api.openai.com/v1', 'oa-key'),
+      fam('copilot', 'https://api.githubcopilot.com', 'cop-key'),
+    ];
+
+    bool resolves({
+      required String baseUrl,
+      String? identityKind = 'openai-completions',
+      String key = 'or-key',
+      List<CoherenceFamilyKey> withFamilies = const [],
+    }) => endpointFamilyResolvesKey(
+      key: key,
+      baseUrl: baseUrl,
+      identityKind: identityKind,
+      families: withFamilies.isEmpty ? families : withFamilies,
+      sameEndpoint: slashAware,
+    );
+
+    test('the endpoint-compatible family resolving the key is ACTIVE', () {
+      // The gh-2493 shape: the legacy-alias model (`openai`) riding the
+      // OpenRouter default URL, key resolved by OpenRouter's own family.
+      expect(
+        resolves(baseUrl: openrouterUrl),
+        isTrue,
+        reason: 'the family owning the request endpoint holds the session key',
+      );
+    });
+
+    test('a family whose DEFAULT endpoint differs never matches (no '
+        'custom-endpoint hijack)', () {
+      expect(resolves(baseUrl: 'https://api.acme.example/v1'), isFalse);
+      expect(resolves(baseUrl: 'https://openrouter.ai/api/v2'), isFalse);
+    });
+
+    test('the one-trailing-slash twin of a default endpoint matches (the '
+        'shared sameEndpoint normalization)', () {
+      expect(resolves(baseUrl: '$openrouterUrl/'), isTrue);
+    });
+
+    test('a DIFFERENT key value is not active', () {
+      expect(resolves(baseUrl: openrouterUrl, key: 'other-key'), isFalse);
+    });
+
+    test('a key no family resolves is not active (unknown keys are '
+        'handled by the conservative arm, never here)', () {
+      expect(
+        resolves(
+          baseUrl: openrouterUrl,
+          key: 'probe-own-key',
+          withFamilies: [
+            fam('openai-completions', openrouterUrl, null),
+            ...families.skip(1),
+          ],
+        ),
+        isFalse,
+      );
+    });
+
+    test('a wire-INCOMPATIBLE family owning the endpoint does not '
+        'validate the key', () {
+      expect(
+        resolves(
+          baseUrl: 'https://api.githubcopilot.com',
+          identityKind: 'openai-completions',
+          key: 'cop-key',
+        ),
+        isFalse,
+        reason:
+            'a copilot-kind family must not validate an '
+            'openai-completions identity',
+      );
+    });
+
+    test('an unresolvable identity (null kind) is never active', () {
+      expect(resolves(baseUrl: openrouterUrl, identityKind: null), isFalse);
+    });
+  });
+
+  // UT-2 (gh-2493 AC5/AC6): the headless-surface repair wording — pure
+  // formatting over explicit inputs.
+  group('headlessCoherenceRepair + messageWithRepair (UT-2, gh-2493)', () {
+    const keyRefusalFields = ['key', 'baseUrl'];
+    test('the key-mismatch remedy names the endpoint key env and the '
+        'FA_PROVIDER_* declaration', () {
+      final repair = headlessCoherenceRepair(
+        providerSpelling: 'openai-completions',
+        modelId: 'z-ai/glm-4.6',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        keyMismatch: true,
+        keyEnvName: 'OPENROUTER_API_KEY',
+      );
+      expect(repair, contains('OPENROUTER_API_KEY'));
+      expect(repair, contains('FA_PROVIDER_TYPE=openai-completions'));
+      expect(repair, contains('FA_PROVIDER_CONFIG'));
+      expect(repair, contains('"apiKeyEnvVar":"OPENROUTER_API_KEY"'));
+    });
+
+    test('the identity/binding remedy names --provider/--model/--base-url '
+        'flags', () {
+      final repair = headlessCoherenceRepair(
+        providerSpelling: 'openai-completions',
+        modelId: 'z-ai/glm-4.6',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        keyMismatch: false,
+      );
+      expect(repair, contains('--provider openai-completions'));
+      expect(repair, contains('--model z-ai/glm-4.6'));
+      expect(repair, contains('--base-url https://openrouter.ai/api/v1'));
+    });
+
+    test('no headless remedy is a slash-command instruction', () {
+      final remedies = [
+        headlessCoherenceRepair(
+          providerSpelling: 'openai-completions',
+          modelId: 'm',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          keyMismatch: true,
+          keyEnvName: 'OPENROUTER_API_KEY',
+        ),
+        headlessCoherenceRepair(
+          providerSpelling: 'openai-completions',
+          modelId: 'm',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          keyMismatch: true,
+          keyEnvName: null,
+        ),
+        headlessCoherenceRepair(
+          providerSpelling: 'openai-completions',
+          modelId: 'm',
+          baseUrl: 'https://openrouter.ai/api/v1',
+          keyMismatch: false,
+        ),
+      ];
+      for (final remedy in remedies) {
+        expect(remedy, isNot(contains('/provider')));
+        expect(remedy, isNot(contains('/model')));
+        expect(remedy, isNot(contains('/key')));
+      }
+    });
+
+    test('messageWithRepair re-renders the refusal with the given repair, '
+        'and `message` is its pass-through (interactive text unchanged)', () {
+      const refusal = ModelCoherenceRefusal(
+        problem:
+            'the session key was resolved for a DIFFERENT provider '
+            'family',
+        fields: keyRefusalFields,
+        repair: '/provider kimi — then /model <id>',
+      );
+      expect(refusal.messageWithRepair(refusal.repair), refusal.message);
+      final headless = refusal.messageWithRepair(
+        'restart with the key env this endpoint owns',
+      );
+      expect(headless, contains('model coherence refusal'));
+      expect(headless, contains('restart with the key env this endpoint owns'));
+      expect(headless, isNot(contains('/provider')));
+    });
+
+    test('no secret-shaped value is interpolated (AC6)', () {
+      const sentinel = 'sk-super-secret-value-gh2493';
+      final repair = headlessCoherenceRepair(
+        providerSpelling: 'openai-completions',
+        modelId: 'z-ai/glm-4.6',
+        baseUrl: 'https://openrouter.ai/api/v1',
+        keyMismatch: true,
+        keyEnvName: 'OPENROUTER_API_KEY',
+      );
+      expect(repair, isNot(contains(sentinel)));
+    });
+  });
 }
 
 bool containsIgnoringCase(String haystack, String needle) =>

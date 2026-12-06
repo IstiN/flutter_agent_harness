@@ -53,7 +53,13 @@ final class ModelCoherenceRefusal {
 
   /// The single-line user-facing message (E6 — no stacks, no multi-line
   /// dumps, no unrelated key names).
-  String get message {
+  String get message => messageWithRepair(repair);
+
+  /// The single-line message with [repair] replacing this refusal's own
+  /// repair clause — the host-side surface selection (gh-2493 AC5): the
+  /// CLI adapter renders the headless-valid remedy through this instead
+  /// of re-assembling the sentence and drifting from [message]'s shape.
+  String messageWithRepair(String repair) {
     final buffer = StringBuffer('model coherence refusal: $problem');
     if (fields.isNotEmpty) {
       buffer.write(' (mismatched: ${fields.join(', ')})');
@@ -272,6 +278,88 @@ final class RequestCoherenceInput {
   /// Quadruple fields this input already knows are mismatched, with the
   /// problem clause — set for the identity/wire/binding failures.
   final ({String problem, List<String> fields})? mismatch;
+}
+
+/// One catalog family's endpoint/key fact, injected by the host: the
+/// family's adapter kind, its default endpoint, and the key that
+/// family's own binding currently resolves (null = nothing resolves).
+/// Values ride as opaque data — the pure core never reads env, stores
+/// or the catalog itself.
+typedef CoherenceFamilyKey = ({
+  String kind,
+  String defaultBaseUrl,
+  String? key,
+});
+
+/// The endpoint-aware active-binding verdict (gh-2493): whether [key] is
+/// the key [baseUrl]'s OWN family currently resolves — some
+/// WIRE-COMPATIBLE catalog family ([family.kind] == [identityKind])
+/// whose DEFAULT endpoint is [sameEndpoint] to [baseUrl] resolves
+/// exactly [key].
+///
+/// This is what reclassifies a legacy-alias model's key as active: the
+/// `openai-completions` boot reports `provider: openai` over OpenRouter's
+/// default URL (`_legacyOpenAiSpec`'s non-null-baseUrl rule), and
+/// OpenRouter's own family resolves the session key through
+/// `OPENROUTER_API_KEY`/`OPENAI_API_KEY` — the same endpoint-key
+/// resolver that serves the request itself. The recognition stays
+/// endpoint-bound: a catalog env name can never hijack a DIFFERENT
+/// (custom) endpoint this way, because no family's default endpoint
+/// matches that URL and the foreign-family scan still runs there.
+bool endpointFamilyResolvesKey({
+  required String key,
+  required String baseUrl,
+  required String? identityKind,
+  required Iterable<CoherenceFamilyKey> families,
+  required bool Function(String a, String b) sameEndpoint,
+}) {
+  if (identityKind == null || baseUrl.isEmpty) return false;
+  for (final family in families) {
+    if (family.kind != identityKind) continue;
+    if (family.defaultBaseUrl.isEmpty) continue;
+    if (!sameEndpoint(family.defaultBaseUrl, baseUrl)) continue;
+    final resolved = family.key;
+    if (resolved != null && resolved == key) return true;
+  }
+  return false;
+}
+
+/// The headless-surface repair line for a G2 refusal (gh-2493 AC5): `fa
+/// -p` has no slash surface, so the remedy names the CLI flags /
+/// `FA_PROVIDER_*` env declaration that repairs the same quadruple —
+/// never a `/provider`-, `/model`- or `/key`-shaped instruction, and
+/// never a key value (only env NAMES, AC6).
+///
+/// [providerSpelling] is a `--provider` value the CLI ACCEPTS — an
+/// adapter kind, never the legacy `openai` alias (the probe's
+/// `fa: unknown provider: openai` came from suggesting that alias).
+/// [keyEnvName] is the request endpoint's own key env name when one is
+/// known; null = a custom endpoint, whose key env is the declaration's
+/// own, so the remedy asks for the `apiKeyEnvVar` ref without guessing
+/// a name.
+String headlessCoherenceRepair({
+  required String providerSpelling,
+  required String modelId,
+  required String? baseUrl,
+  required bool keyMismatch,
+  String? keyEnvName,
+}) {
+  if (keyMismatch) {
+    final config =
+        '{"baseUrl":"${baseUrl ?? '<BASE_URL>'}","model":"$modelId",'
+        '"apiKeyEnvVar":"${keyEnvName ?? '<ENDPOINT_KEY_ENV>'}"}';
+    final envRemedy = keyEnvName == null
+        ? 'rerun with the key env this endpoint owns'
+        : 'set $keyEnvName in the environment and rerun';
+    return '$envRemedy — or declare it explicitly: '
+        'FA_PROVIDER_TYPE=$providerSpelling '
+        "FA_PROVIDER_CONFIG='$config'";
+  }
+  final flags =
+      '--provider $providerSpelling --model $modelId'
+      '${baseUrl == null ? '' : ' --base-url $baseUrl'}';
+  return 'rerun with $flags — or FA_PROVIDER_TYPE=$providerSpelling '
+      'with an FA_PROVIDER_CONFIG declaring the same endpoint and model id';
 }
 
 /// G2: the request-build gate. Returns the refusal to surface instead of

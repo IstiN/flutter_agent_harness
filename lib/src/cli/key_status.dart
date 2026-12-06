@@ -228,6 +228,14 @@ final class KeyStatusRenderer {
     String? provider,
     String? model,
   }) {
+    // The coherence refusals (gh-1788/gh-2493) are the harness's own
+    // E6-contracted single-line text — problem, mismatched fields, and
+    // the exact repair. The provider-blob clamp below would cut the
+    // repair clause off mid-word (the headless FA_PROVIDER_CONFIG JSON
+    // remedy), leaving a remedy the user cannot run.
+    if (message.startsWith('model coherence refusal: ')) {
+      return red('error: $message');
+    }
     final compact = compactProviderError(message);
     if (isAuthError(compact)) {
       // gh-2600 (I2): the named Copilot host-mismatch terminal means the
