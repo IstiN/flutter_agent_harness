@@ -842,6 +842,7 @@
   "settingsRedaction": "Secret redaction",
   "settingsRedactionHint": "Mask API keys and secrets in everything Fa sends or stores. Applies immediately, no restart.",
   "toolsAvailabilityUnavailable": "Unavailable: {reason}",
+  "toolsAvailabilityRetry": "Retry",
   "githubAccountSection": "GitHub account",
   "githubAccountHint": "Connect GitHub to publish your widgets to the fa_widgets catalog.",
   "githubConnect": "Connect GitHub",

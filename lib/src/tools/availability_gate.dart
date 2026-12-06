@@ -56,6 +56,21 @@ final class ToolAvailabilityGate {
     }
   }
 
+  /// Adopts a late-gated family (gh-2653): the outlook.* surface registers
+  /// only after `Office.onReady` fires, so the gate learns it post
+  /// construction. From here on the family is governed by the availability
+  /// resolution exactly like construction-time wiring — the user toggle
+  /// hides it, disabled ids tombstone calls, and the default partition
+  /// keeps the capability-conditional names in the manifest. Idempotent.
+  void adoptLateTools(String id, List<AgentTool> tools) {
+    final bucket = _toolsById.putIfAbsent(id, () => <AgentTool>[...tools]);
+    for (final tool in tools) {
+      if (!bucket.any((t) => t.name == tool.name)) bucket.add(tool);
+      _namesById.putIfAbsent(id, () => <String>{}).add(tool.name);
+      _idByName[tool.name] = id;
+    }
+  }
+
   /// The last resolution passed to [apply]; `null` before the first apply.
   ToolAvailabilityResolution? get resolution => _resolution;
 

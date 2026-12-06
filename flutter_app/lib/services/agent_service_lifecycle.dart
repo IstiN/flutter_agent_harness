@@ -9,6 +9,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'app_log.dart';
 import 'agent_service_connection_guard.dart';
+import 'agent_service_office_readiness.dart';
 
 import 'package:fa/apps/dynamic_messages.dart';
 import 'agent_service.dart';
@@ -183,6 +184,9 @@ extension AgentServiceLifecycle on AgentService {
     // gh-1164 Part B: the JS-app error channel subscription dies with
     // the service — a disposed session must never turn a notice.
     unawaited(jsAppErrorSub?.cancel());
+    // gh-2653: the Office readiness watch dies with the service — a
+    // disposed session must never install a tool family.
+    cancelOfficeReadinessWatch();
     idleWatchdog?.cancel();
     liveActivityEndTimer?.cancel();
     sessionWatchTimer?.cancel();

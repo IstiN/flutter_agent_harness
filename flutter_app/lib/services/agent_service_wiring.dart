@@ -8,8 +8,6 @@ import 'package:flutter/foundation.dart';
 import 'package:fa/boot/host_connection_resolver.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
-
 import 'package:fa/services/agent_network_controller.dart';
 import 'package:fa/services/tools_availability_store.dart';
 import 'package:fa/services/project_mount_env.dart';
@@ -22,8 +20,8 @@ import 'package:fa/webllm/webllm_stream_function.dart';
 import 'package:fa/webllm/webllm_types.dart';
 import 'agent_service.dart';
 import 'agent_service_connection_guard.dart';
+import 'agent_service_office_readiness.dart';
 import 'agent_service_prompt.dart';
-
 
 /// Backend wiring of [AgentService]: the stream-function picker, the
 /// redaction + approval attachment, the skills/tools consent setters,
@@ -177,6 +175,10 @@ extension AgentServiceWiring on AgentService {
       if (promptSuffix.isNotEmpty) promptSuffix,
       if (memorySection.isNotEmpty) memorySection,
       if (_messagingSection().isNotEmpty) _messagingSection(),
+      // gh-2653: content-free Office readiness status — early requests get
+      // an honest "Office is starting/unavailable; use Retry" answer
+      // instead of a failing mail-tool call.
+      ?officeReadinessPromptNote(officeApi),
     ];
     return parts.join('\n\n');
   }
@@ -336,5 +338,6 @@ extension AgentServiceWiring on AgentService {
   /// The agent's opt-in hub membership (issue #402) — surfaces read the
   /// live state and toggle the join from here.
   AgentNetworkController get agentNetwork =>
-      agentNetworkValue ?? (throw StateError('agentNetwork before initialize()'));
+      agentNetworkValue ??
+      (throw StateError('agentNetwork before initialize()'));
 }

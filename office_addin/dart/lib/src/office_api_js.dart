@@ -124,7 +124,15 @@ final class JsOfficeApi implements OfficeApi {
   OfficeHostId get host => officeHostFromName(_hostName);
 
   @override
-  Future<void> onReady() => _readyFuture ??= _doOnReady();
+  Future<void> onReady() => _readyFuture ??= _doOnReady().whenComplete(() {
+    // gh-2653: a FAILED attempt must not stay memoized — the readiness
+    // coordinator's explicit Retry needs a NEW bounded attempt, not an
+    // eternal replay of the same error. A successful attempt keeps the
+    // memo (every later observer rides the same handshake).
+    if (!_readyFired) {
+      _readyFuture = null;
+    }
+  });
 
   Future<void> _doOnReady() async {
     if (_officeRoot == null) {

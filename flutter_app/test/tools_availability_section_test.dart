@@ -191,10 +191,15 @@ void main() {
     test('office host: the outlook floor is present, on, and mutable '
         '(gh-2639 AC3)', () async {
       final env = MemoryExecutionEnv();
+      final office = FakeOfficeContext();
+      // gh-2653: the family installs on a FIRED handshake — observe the
+      // memoized boot handshake before building the service.
+      office.ready.fire();
+      await office.onReady();
       final service = await AgentService.create(
         config: _config(),
         env: env,
-        officeApi: FakeOfficeContext(),
+        officeApi: office,
       );
       addTearDown(service.dispose);
 
@@ -288,10 +293,14 @@ void main() {
         '(gh-2639 AC3)', (tester) async {
       late final AgentService service;
       await tester.runAsync(() async {
+        final office = FakeOfficeContext();
+        // gh-2653: the family installs on a FIRED handshake.
+        office.ready.fire();
+        await office.onReady();
         service = await AgentService.create(
           config: _config(),
           env: MemoryExecutionEnv(),
-          officeApi: FakeOfficeContext(),
+          officeApi: office,
         );
       });
       addTearDown(service.dispose);
@@ -335,6 +344,95 @@ void main() {
       expect(names, isNot(contains('outlook.read_current_item')));
       expect(names, isNot(contains('outlook.read_attachment')));
       expect(names, isNot(contains('outlook.insert_draft_body')));
+    });
+
+    testWidgets('office unavailable: the outlook row carries the Retry '
+        'control and tapping it installs the recovered family live '
+        '(gh-2653 review round 2)', (tester) async {
+      late final AgentService service;
+      await tester.runAsync(() async {
+        // The handshake FAILS (CDN blocked): the bridge lands unavailable —
+        // the exact scenario the shipped "then Retry" note describes.
+        final office = FakeOfficeContext()..officeUnavailable = true;
+        service = await AgentService.create(
+          config: _config(),
+          env: MemoryExecutionEnv(),
+          officeApi: office,
+        );
+        await pumpEventQueue();
+        // Recovery happens BEFORE the tap: zero automatic retries, so the
+        // family must still be absent until the user presses Retry.
+        office.officeUnavailable = false;
+        office.ready.fire();
+        await pumpEventQueue();
+        expect(
+          service.toolsForTest.any((t) => t.name.startsWith('outlook.')),
+          isFalse,
+        );
+      });
+      addTearDown(service.dispose);
+
+      Future<void> pumpN([int n = 10]) async {
+        for (var i = 0; i < n; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildFahTheme(),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ToolsAvailabilitySection(service: service),
+            ),
+          ),
+        ),
+      );
+      await pumpN();
+
+      // The unavailable row: off, disabled, its reason — and the Retry
+      // control that the note promises. Structural absences (sqlite) get
+      // no such control.
+      final outlookRow = tester.widget<SettingsSwitchRow>(_row('outlook'));
+      expect(outlookRow.value, isFalse);
+      expect(outlookRow.onChanged, isNull);
+      expect(find.textContaining('Office mail unavailable'), findsOneWidget);
+      // Exactly ONE Retry control — the outlook family's row; structural
+      // absences (sqlite above) carry reason text only.
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.textContaining('FFI SQLite engine'), findsOneWidget);
+
+      // Tap: ONE new attempt starts; the ready handshake installs the
+      // family live and the control disappears with the reason. The row
+      // sits below the viewport's fold (the section lists every known id),
+      // so bring it on-screen first.
+      await tester.ensureVisible(find.text('Retry'));
+      await pumpN();
+      await tester.tap(find.text('Retry'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await pumpN();
+
+      expect(
+        service.toolsForTest
+            .map((tool) => tool.name)
+            .where((n) => n.startsWith('outlook.'))
+            .toSet(),
+        {
+          'outlook.read_current_item',
+          'outlook.read_attachment',
+          'outlook.insert_draft_body',
+        },
+      );
+      expect(
+        tester.widget<SettingsSwitchRow>(_row('outlook')).onChanged,
+        isNotNull,
+      );
+      expect(find.textContaining('Office mail unavailable'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
     });
 
     testWidgets('toggling a row hides the tool live', (tester) async {
