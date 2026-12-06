@@ -1158,15 +1158,20 @@ extension AgentCliProviderCommands on AgentCli {
         // endpoint's deterministic slot is never read (a fake token must
         // not be the difference between a valid keyless connection and a
         // failed switch). A saved entry's `keyless` marker is the
-        // deliberate choice; without the marker the intent is inferred
-        // only when NO key material resolves for the endpoint and no
-        // scoped name is known. Hosted catalog defaults are never
-        // inferred keyless — their missing-key refusal stays loud.
+        // deliberate choice and WINS UNCONDITIONALLY — including on the
+        // hosted default endpoint (review rework: the default-endpoint
+        // guard applies to INFERENCE only, never to a recorded intent).
+        // Without the marker the intent is inferred only when NO key
+        // material resolves for the endpoint and no scoped name is known,
+        // never on a hosted catalog default — their missing-key refusal
+        // stays loud. A freshly TYPED token is the user naming a key
+        // right now — it overrides a stored marker (deliberate named
+        // credentials are never stripped).
         final keylessPin =
             token == null &&
-            baseUrl != spec.defaultBaseUrl &&
             (keyless ||
-                (tokenKeyName == null &&
+                (baseUrl != spec.defaultBaseUrl &&
+                    tokenKeyName == null &&
                     rolesKeyNameFor(spec.name, baseUrl) == null &&
                     (providerKeyFor(spec, baseUrl) ?? '').isEmpty));
         final preservedName = keylessPin

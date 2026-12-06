@@ -959,6 +959,24 @@ void main() {
           ),
         ),
       );
+      // Review rework: the same contradiction through refreshTokenEnv —
+      // otherwise the marker's meaning depends on the environment (the
+      // refresh env present = OAuth mint path, absent = keyless).
+      expect(
+        () => parseProviderQueueJsonText(
+          '[{"provider_type": "chatgpt-codex", "provider_config":'
+          ' {"model": "gpt-5-codex", "keyless": true,'
+          ' "refreshTokenEnv": "CHATGPT_REFRESH"}}]',
+          source: 'test',
+        ),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('keyless'), contains('refreshTokenEnv')),
+          ),
+        ),
+      );
     });
 
     // gh-1624 review r2: a queue entry whose vendor prefix names another

@@ -767,6 +767,53 @@ void main() {
       expect(fixture.keys, ['kimi-key']);
     });
 
+    test('review rework: an explicit keyless marker wins even on the '
+        'hosted default endpoint', () async {
+      final fixture = kimiActiveWithLocalEntry(
+        scripts: {
+          'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi')],
+          'gpt-5': [_textTurn('gpt-5', 'default-endpoint answer')],
+        },
+        registryOverride: CustomProviderRegistry([
+          // A deliberate keyless save whose baseUrl IS the openai spec's
+          // default endpoint. The default-endpoint guard applies to
+          // INFERENCE only — a recorded intent wins.
+          CustomProviderEntry(
+            name: 'local',
+            apiType: 'openai',
+            baseUrl: 'https://api.openai.com/v1',
+            modelId: 'gpt-5',
+            keyless: true,
+          ),
+        ]),
+      );
+      final run = fixture.cli.run();
+
+      io.sendLine('/provider local');
+      await _waitFor(
+        () => io.out.toString().contains('switched provider to openai'),
+      );
+      io.sendLine('go');
+      await _waitFor(
+        () => fixture.models.contains('gpt-5') && !fixture.cli.isBusy,
+      );
+      io.sendLine('/exit');
+      await run;
+
+      final chain = fixture.resolver.config.roles['default']!;
+      expect(chain.first.modelId, 'gpt-5');
+      expect(chain.first.baseUrl, 'https://api.openai.com/v1');
+      expect(chain.first.keyless, isTrue);
+      expect(chain.first.apiKeyName, isNull);
+      expect(
+        fixture.keys,
+        [''],
+        reason:
+            'the hosted default never lends its env key to a marked '
+            'keyless entry',
+      );
+    });
+
     test('IT-1b: /model on an active keyless pin re-pins keyless', () async {
       final fixture = kimiActiveWithLocalEntry(
         scripts: {

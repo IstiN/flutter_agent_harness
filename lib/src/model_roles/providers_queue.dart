@@ -222,11 +222,12 @@ final class ProviderQueueEntry {
       );
     }
     final apiKeyEnv = _optionalString(config, 'apiKeyEnv', where);
+    final refreshTokenEnv = _optionalString(config, 'refreshTokenEnv', where);
     final keyless = config['keyless'] == true;
-    if (keyless && apiKeyEnv != null) {
+    if (keyless && (apiKeyEnv != null || refreshTokenEnv != null)) {
       throw ConfigException(
-        '$where: "keyless" and "apiKeyEnv" are mutually exclusive — '
-        'a keyless entry takes no credential',
+        '$where: "keyless" and "${apiKeyEnv != null ? 'apiKeyEnv' : 'refreshTokenEnv'}" '
+        'are mutually exclusive — a keyless entry takes no credential',
       );
     }
     return ProviderQueueEntry(
@@ -234,7 +235,7 @@ final class ProviderQueueEntry {
       model: model.trim(),
       baseUrl: _optionalString(config, 'baseUrl', where),
       apiKeyEnv: apiKeyEnv,
-      refreshTokenEnv: _optionalString(config, 'refreshTokenEnv', where),
+      refreshTokenEnv: refreshTokenEnv,
       keyless: keyless,
       contextWindow: _optionalInt(config, 'contextWindow', where),
       maxTokens: _optionalInt(config, 'maxTokens', where),
@@ -267,11 +268,14 @@ final class ProviderQueueEntry {
     final model = overrides?['model'] as String?;
     final baseUrl = overrides?['baseUrl'] as String?;
     final apiKeyEnv = overrides?['apiKeyEnv'] as String?;
+    final refreshTokenEnv = overrides?['refreshTokenEnv'] as String?;
     final keyless = overrides?['keyless'] == true || resolved.keyless;
-    if (keyless && apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty) {
+    if (keyless &&
+        ((apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty) ||
+            (refreshTokenEnv != null && refreshTokenEnv.trim().isNotEmpty))) {
       throw ConfigException(
-        '$where: "keyless" and "apiKeyEnv" are mutually exclusive — '
-        'a keyless entry takes no credential',
+        '$where: "keyless" and "${apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty ? 'apiKeyEnv' : 'refreshTokenEnv'}" '
+        'are mutually exclusive — a keyless entry takes no credential',
       );
     }
     final contextWindow = _optionalInt(
