@@ -492,6 +492,25 @@ void main() {
       final reparsed = parseProviderQueueYaml(doc, source: 'test');
       expect(reparsed.entries.single.compaction?.softRatio, 0.3);
     });
+
+    test('providersQueueYamlBody emits selection: explicit for explicit '
+        'entries (gh-2661 — a writer adopting the helper keeps the '
+        'marker; legacy entries stay byte-identical)', () {
+      final body = providersQueueYamlBody([
+        _entry('zai', 'm-local', selectionExplicit: true),
+      ]);
+      expect(body, contains('selection: explicit'));
+      final reparsed = parseProviderQueueYaml(loadYaml(body), source: 'test');
+      expect(reparsed.entries.single.selectionExplicit, isTrue);
+
+      final legacy = providersQueueYamlBody([_entry('zai', 'm')]);
+      expect(legacy, isNot(contains('selection:')));
+      final legacyParsed = parseProviderQueueYaml(
+        loadYaml(legacy),
+        source: 'test',
+      );
+      expect(legacyParsed.entries.single.selectionExplicit, isFalse);
+    });
   });
 
   group('resolveProviderQueueScopes', () {

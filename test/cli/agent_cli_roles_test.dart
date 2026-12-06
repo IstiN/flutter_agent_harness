@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:test/test.dart';
 
-import 'agent_cli_test_support.dart' show FakeSecureKeyStore;
+import 'agent_cli_test_support.dart'
+    show FakeSecureKeyStore, messageText;
 
 AssistantMessage _msg(
   String modelId, {
@@ -49,12 +50,16 @@ class _RolesFactory {
   final Map<String, List<List<AssistantMessageEvent>>> scripts;
   final calls = <String>[];
   final contexts = <Context>[];
+  // The endpoint FAMILY each request went to (the streamFactory kind) —
+  // the provider-level half of the AC7 egress ledger.
+  final kinds = <String>[];
 
   _RolesFactory(this.scripts);
 
   StreamFunction call(String kind, String apiKey) {
     return (model, context, {cancelToken}) {
       calls.add(model.id);
+      kinds.add(kind);
       contexts.add(context);
       final queue = scripts[model.id];
       if (queue == null || queue.isEmpty) {
@@ -669,6 +674,138 @@ void main() {
 
     expect(calls, ['kimi-for-coding']);
     expect(io.out.toString(), isNot(contains('switched model to')));
+  });
+
+  test('egress: a failed selection sends zero requests and leaks no '
+      'credential; the canary reaches only the real serving provider '
+      '(gh-2661 AC7/REG-2, IT layer)', () async {
+    final factory = _RolesFactory({
+      'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi answer')],
+      'claude-a': [_textTurn('claude-a', 'claude answer')],
+    });
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: const {
+          'default': [
+            ModelRef(
+              provider: 'openai',
+              modelId: 'kimi-for-coding',
+              baseUrl: 'https://api.kimi.com/coding/v1',
+              apiKeyName: 'FA_KEY_API_KIMI_COM',
+            ),
+          ],
+        },
+        retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+      ),
+      // Sentinel credential VALUES: no diagnostic may ever echo them.
+      secrets: const {
+        'FA_KEY_API_KIMI_COM': 'sentinel-kimi-2661',
+        'ANTHROPIC_API_KEY': 'sentinel-anthropic-2661',
+      },
+      streamFactory: factory.call,
+    );
+    final cli = cliFor(resolver);
+    final run = cli.run();
+
+    // FAILED selection: google has no resolvable key. The attempt makes
+    // ZERO model requests — nothing reaches kimi's or google's endpoint.
+    io.sendLine('/provider google');
+    await _waitFor(() => io.out.toString().contains('cannot switch provider'));
+    // REG-2: the diagnostic names the missing key NAME, never a value.
+    expect(io.out.toString(), contains('GOOGLE_API_KEY'));
+    expect(io.out.toString(), isNot(contains('sentinel-kimi-2661')));
+    expect(io.out.toString(), isNot(contains('sentinel-anthropic-2661')));
+    expect(factory.calls, isEmpty);
+
+    // E5/AC7: a deliberate send on the retained old binding carries the
+    // prompt canary to the REAL old provider only — the failed selection
+    // never saw session bytes.
+    io.sendLine('gh-2661-canary turn');
+    await _waitFor(() => factory.calls.isNotEmpty && !cli.isBusy);
+
+    // SUCCESS control: the usable switch serves exactly the selected
+    // provider; the old fake receives nothing further.
+    io.sendLine('/provider anthropic');
+    await _waitFor(
+      () => io.out.toString().contains('switched provider to anthropic'),
+    );
+    io.sendLine('second canary turn');
+    await _waitFor(() => factory.calls.length == 2 && !cli.isBusy);
+    io.sendLine('/exit');
+    await run;
+
+    // The first send rode the REAL old binding (kind openai/kimi); the
+    // successful switch then served the SELECTED provider (anthropic) —
+    // the old fake received nothing further.
+    expect(factory.calls, hasLength(2));
+    expect(factory.kinds, ['openai-completions', 'anthropic']);
+    final canaries = factory.contexts.first.messages
+        .whereType<UserMessage>()
+        .map(messageText)
+        .where((text) => text.contains('gh-2661-canary turn'));
+    expect(canaries, isNotEmpty);
+  });
+
+  test('/model of a models: custom definition whose key cannot resolve '
+      'fails atomically — both identities named (gh-2661 /model failure '
+      'path, AC1)', () async {
+    final factory = _RolesFactory({
+      'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi answer')],
+    });
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: const {
+          'default': [
+            ModelRef(
+              provider: 'openai',
+              modelId: 'kimi-for-coding',
+              baseUrl: 'https://api.kimi.com/coding/v1',
+              apiKeyName: 'FA_KEY_API_KIMI_COM',
+            ),
+          ],
+        },
+        retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+      ),
+      secrets: const {'FA_KEY_API_KIMI_COM': 'kimi-key'},
+      streamFactory: factory.call,
+    );
+    final cli = AgentCli(
+      config: AgentCliConfig(
+        model: _placeholderModel,
+        apiKey: '',
+        env: env,
+        sessionRoot: '/sessions',
+        modelRolesResolver: resolver,
+        modelsConfig: ModelsConfig(
+          custom: {
+            'small-local': const CustomModelDefinition(
+              provider: 'google',
+              baseUrl: 'https://generativelanguage.example/v1',
+              model: 'gemini-x',
+            ),
+          },
+        ),
+      ),
+      io: io,
+    );
+    final run = cli.run();
+
+    // The custom pick cannot resolve its key: the failure names the
+    // SELECTED definition and the STILL-ACTIVE kimi identity, and nothing
+    // was sent anywhere.
+    io.sendLine('/model small-local');
+    await _waitFor(() => io.out.toString().contains('cannot switch model'));
+    await _waitFor(
+      () => io.out.toString().contains('still active: openai/kimi-for-coding'),
+    );
+    io.sendLine('/exit');
+    await run;
+
+    // Atomic: the kimi pin is untouched, no request left the process.
+    final chain = resolver.config.roles['default']!;
+    expect(chain.single.modelId, 'kimi-for-coding');
+    expect(chain.single.apiKeyName, 'FA_KEY_API_KIMI_COM');
+    expect(factory.calls, isEmpty);
   });
 
   test('/provider custom in roles mode still asks for the key', () async {
