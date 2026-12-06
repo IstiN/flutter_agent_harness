@@ -2242,6 +2242,9 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get toolsAvailabilityRetry => 'Повторить';
+
+  @override
   String get githubAccountSection => 'GitHub-аккаунт';
 
   @override

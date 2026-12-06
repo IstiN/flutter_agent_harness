@@ -220,6 +220,59 @@ void main() {
     });
   });
 
+  group('name-length guard', () {
+    test('an encoded alias over the 64-char endpoint cap fails locally', () {
+      // 30 dots: `fah1_` + 30 × `_d` = 95 wire chars > 64 — the endpoint
+      // would answer 400; build() must refuse before HTTP.
+      final canonical = 'a${'.' * 30}z';
+      expect(
+        () => OpenAiToolNameCodec.build(activeNames: [canonical]),
+        throwsA(
+          isA<OpenAiToolNameTooLongException>()
+              .having((e) => e.canonicalName, 'canonicalName', canonical)
+              .having((e) => e.wireName, 'wireName', 'fah1_a${'_d' * 30}z')
+              .having(
+                (e) => e.limit,
+                'limit',
+                OpenAiToolNameCodec.maxProviderNameLength,
+              ),
+        ),
+      );
+    });
+
+    test('an already-safe canonical over the cap fails locally too', () {
+      // 65 plain letters pass the grammar untouched — still too long.
+      expect(
+        () => OpenAiToolNameCodec.build(activeNames: ['a' * 65]),
+        throwsA(
+          isA<OpenAiToolNameTooLongException>().having(
+            (e) => e.wireName.length,
+            'wireName.length',
+            65,
+          ),
+        ),
+      );
+    });
+
+    test('a wire name of exactly 64 chars is accepted', () {
+      // An unsafe canonical whose alias lands exactly on the cap:
+      // `fah1_` + `_d` + 57 letters = 64.
+      final canonical = '.${'a' * 57}';
+      final codec = OpenAiToolNameCodec.build(activeNames: [canonical]);
+      expect(codec.encode(canonical), 'fah1__d${'a' * 57}');
+      expect(
+        codec.encode(canonical).length,
+        OpenAiToolNameCodec.maxProviderNameLength,
+      );
+      // The safe path is capped identically: 64 grammar-conforming chars
+      // pass untouched.
+      expect(
+        OpenAiToolNameCodec.encodeName('b' * 64).length,
+        OpenAiToolNameCodec.maxProviderNameLength,
+      );
+    });
+  });
+
   group('payload grammar (static helpers)', () {
     test('isProviderSafe mirrors the observed endpoint grammar', () {
       expect(OpenAiToolNameCodec.isProviderSafe('read_file'), isTrue);

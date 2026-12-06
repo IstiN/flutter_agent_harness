@@ -56,9 +56,43 @@ final class OpenAiToolNameCollisionException implements Exception {
       'canonical tools.';
 }
 
+/// A request cannot be serialized safely: the provider-safe wire name for
+/// [canonicalName] exceeds the endpoint's name-length cap (64 chars —
+/// OpenAI Chat Completions rejects longer function names with a 400).
+/// Encoded aliases grow (every non-safe byte widens), so a long canonical
+/// id would otherwise surface as a provider 400 instead of a local
+/// diagnostic. The adapter raises this BEFORE the HTTP request.
+final class OpenAiToolNameTooLongException implements Exception {
+  OpenAiToolNameTooLongException({
+    required this.canonicalName,
+    required this.wireName,
+    required this.limit,
+  });
+
+  /// The canonical tool name whose wire form is too long.
+  final String canonicalName;
+
+  /// The wire name that exceeds [limit].
+  final String wireName;
+
+  /// The endpoint's maximum name length.
+  final int limit;
+
+  @override
+  String toString() =>
+      'OpenAI tool-name too long: "$canonicalName" serializes to wire name '
+      '"$wireName" (${wireName.length} chars > $limit); the endpoint would '
+      'reject the request with a 400. Shorten the canonical tool name.';
+}
+
 /// Deterministic bidirectional tool-name plan for one OpenAI Completions
 /// request. See the library comment for the naming contract.
 final class OpenAiToolNameCodec {
+  /// The endpoint's documented maximum function-name length (OpenAI Chat
+  /// Completions: `^[A-Za-z0-9_-]{1,64}$`). Enforced in [build] so an
+  /// over-long name fails locally instead of as a provider 400.
+  static const int maxProviderNameLength = 64;
+
   OpenAiToolNameCodec._(this._reverse);
 
   /// wire → canonical, allowlisted to ACTIVE names only (execution map).
@@ -76,6 +110,13 @@ final class OpenAiToolNameCodec {
     final wireOwners = <String, String>{};
     void add(String canonical) {
       final wire = encodeName(canonical);
+      if (wire.length > maxProviderNameLength) {
+        throw OpenAiToolNameTooLongException(
+          canonicalName: canonical,
+          wireName: wire,
+          limit: maxProviderNameLength,
+        );
+      }
       final existingOwner = wireOwners[wire];
       if (existingOwner != null && existingOwner != canonical) {
         throw OpenAiToolNameCollisionException(

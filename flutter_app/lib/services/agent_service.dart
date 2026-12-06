@@ -1483,6 +1483,14 @@ class AgentService extends ChangeNotifier
     if (store != null) unawaited(store.save(toolsAvailability.config));
   }
 
+  /// Re-advertises tool availability to the listening UI (the Settings
+  /// section) after a PROGRAMMATIC availability mutation — no user toggle
+  /// is involved: the Office readiness watch's late family install, its
+  /// pending/unavailable note swaps, and the Retry gesture's transitions
+  /// (gh-2653). The watch applies on the coordinator's `changes` stream,
+  /// so this lands outside the build phase.
+  void notifyToolsAvailabilityChanged() => notifyListeners();
+
   /// Internal: shared across the agent_service facade files.
   late final Agent agent;
 

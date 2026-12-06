@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/agent_service_office_readiness.dart';
 import 'package:fa/ui/screens/settings_tiles.dart';
 import 'package:fa_ui/fa_ui.dart' as faui;
 import 'package:flutter/material.dart';
@@ -21,8 +22,45 @@ import 'package:flutter/material.dart';
 class ToolsAvailabilitySection extends StatelessWidget {
   const ToolsAvailabilitySection({super.key, required this.service});
 
-  /// The service carrying (and persisting) the tool availability.
+  /// The agent service carrying (and persisting) the tool availability.
   final AgentService service;
+
+  /// The absent row's subtitle: the capability's reason, plus — when the
+  /// absence is recoverable — the explicit Retry gesture. Today that is
+  /// the Office bridge's `unavailable` state (gh-2653): the shipped note
+  /// says "then Retry", so the control MUST exist (review round 2). Tapping
+  /// starts ONE new bounded attempt; the service's readiness watch re-applies
+  /// the row live (retrying swaps the note, ready installs the family,
+  /// another failure returns the control).
+  Widget? _absentSubtitle(BuildContext context, String id) {
+    final availability = service.toolAvailability[id]!;
+    final reason = Text(
+      context.l10n.toolsAvailabilityUnavailable(availability.reason ?? ''),
+    );
+    if (id != officeReadinessGatedToolId ||
+        !service.officeReadinessRetryAvailable) {
+      return reason;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        reason,
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
+            ),
+            onPressed: service.retryOfficeReadiness,
+            child: Text(context.l10n.toolsAvailabilityRetry),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -73,11 +111,7 @@ class ToolsAvailabilitySection extends StatelessWidget {
                 title: Text(id),
                 subtitle: availability[id]!.capabilityPresent
                     ? null
-                    : Text(
-                        context.l10n.toolsAvailabilityUnavailable(
-                          availability[id]!.reason ?? '',
-                        ),
-                      ),
+                    : _absentSubtitle(context, id),
               ),
           ],
         );

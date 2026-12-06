@@ -12,7 +12,7 @@
 //   pending parents and clones carry no Outlook registry entry, no
 //   `AgentState.tools` entry, no provider-schema entry);
 // - the ready transition installs all three canonical tools exactly once
-//   into the live registry and re-aplies availability + prompt + snapshot
+//   into the live registry and re-applies availability + prompt + snapshot
 //   (AC5), honoring the user's persisted toggle (E7);
 // - pending/unavailable states publish content-free notes (Settings reason
 //   + agent-facing prompt suffix) instead of #2639's misleading
@@ -30,6 +30,10 @@ import 'agent_service.dart';
 /// Per-service readiness watch, so [AgentService.dispose] can detach.
 final _officeWatchSubs = Expando<StreamSubscription<OfficeReadinessState>>();
 
+/// The availability-table id the readiness machine gates — the Settings
+/// Retry control lives on THIS family's row only (review round 2).
+const officeReadinessGatedToolId = 'outlook';
+
 /// The agent-facing content-free status note, or null when the host is not
 /// office-bound or the surface is ready. Tool names and coded guidance
 /// only — never keys, mail content, attachment bytes, or arguments.
@@ -42,13 +46,13 @@ String? officeReadinessPromptNote(OfficeApi? api) {
       '## Office host status\n'
           'The Office (Outlook add-in) host is starting. The `outlook.*` mail '
           'tools are NOT available in this session yet — do not attempt mail '
-          'reads. If the user asks for mail, say Office is still loading and '
-          'they can use the Retry control once it finishes.',
+          'reads. If the user asks for mail, say Office is still loading.',
     OfficeReadinessState.unavailable =>
       '## Office host status\n'
           'The Office host never became ready, so the `outlook.*` mail tools '
           'are unavailable in this session — do not attempt mail reads. Tell '
-          'the user they can use the Retry control to start a new attempt.',
+          'the user they can use the Retry control for the outlook tools in '
+          'Settings → Tools to start a new attempt.',
     OfficeReadinessState.ready => null,
   };
 }
@@ -68,6 +72,29 @@ String? officeReadinessAbsentReason(OfficeApi? api) {
 }
 
 extension AgentServiceOfficeReadiness on AgentService {
+  /// Whether the Settings Retry control applies right now: the host is
+  /// office-bound and the bridge is `unavailable` — the only state whose
+  /// note invites the gesture (pending/retrying are in-flight, ready is
+  /// done). Drives the button's visibility in the Tools section.
+  bool get officeReadinessRetryAvailable {
+    final api = officeApi;
+    if (api == null) return false;
+    return OfficeReadinessCoordinator.forApi(api).state ==
+        OfficeReadinessState.unavailable;
+  }
+
+  /// The Settings Retry gesture: starts ONE new bounded attempt through
+  /// the shared coordinator (single-flight inside it — pending/retrying/
+  /// ready/disposed return false). The service's `changes` watch re-applies
+  /// availability on every resulting transition: `retrying` swaps the
+  /// note to the pending copy, `ready` installs the family, a repeated
+  /// failure returns to `unavailable` with the Retry control back.
+  bool retryOfficeReadiness() {
+    final api = officeApi;
+    if (api == null) return false;
+    return OfficeReadinessCoordinator.forApi(api).retry();
+  }
+
   /// Attaches this service to the bridge's shared readiness machine.
   /// Idempotent per service. The coordinator observes the SAME memoized
   /// handshake the early boot started (issue #202) — nothing here delays
@@ -96,6 +123,10 @@ extension AgentServiceOfficeReadiness on AgentService {
           officeReadinessAbsentReason(api),
         );
       }
+      // The row/notes moved without a user toggle — re-advertise to the
+      // listening Settings surface (the Retry UX is live: tap → retrying
+      // note → ready installs, or back to unavailable with the control).
+      notifyToolsAvailabilityChanged();
     });
     // A service built after the handshake already fired needs no watch —
     // the builder wired the family (`officeApi.isReady`) and the guard

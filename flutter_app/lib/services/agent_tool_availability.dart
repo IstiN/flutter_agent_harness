@@ -49,8 +49,10 @@ class AgentToolAvailability {
        _loadMode = loadMode,
        // ignore: prefer_initializing_formals
        _onDevice = onDevice,
+       // The construction-time wiring, computed ONCE — the same list the
+       // capability floor falls back to on the no-registry test path.
        _wiredTools = tools.whereType<AgentTool>().toList() {
-    final agentTools = tools.whereType<AgentTool>().toList();
+    final agentTools = _wiredTools;
     _capabilities = _capabilitiesFor(agentTools, onDevice: onDevice);
     final toolsById = <String, List<AgentTool>>{};
     for (final tool in agentTools) {
@@ -161,7 +163,7 @@ class AgentToolAvailability {
   final Map<String, String> _absentReasonOverrides = {};
 
   /// Sets (or clears with null) the dynamic absent reason for [id] and
-  /// re-aplies. Idempotent no-op when unchanged.
+  /// re-applies. Idempotent no-op when unchanged.
   void setAbsentReasonOverride(String id, String? reason) {
     if (reason == null) {
       if (!_absentReasonOverrides.containsKey(id)) return;
@@ -178,7 +180,7 @@ class AgentToolAvailability {
   /// live registry (exactly-once), ADOPTS the family into the gate (the
   /// user toggle and tombstones must govern it exactly like
   /// construction-time wiring), then re-derives the capability floor and
-  /// re-aplies — availability, prompt and the agent tool snapshot all
+  /// re-applies — availability, prompt and the agent tool snapshot all
   /// move in one apply (a persisted `outlook: false` stays off, E7).
   void registerLateTools(Iterable<AgentTool> tools) {
     final target = registry;
@@ -199,7 +201,7 @@ class AgentToolAvailability {
 
   /// Re-derives the capability floor from the live registry (or the
   /// construction-time wiring on the pre-constructed-agent path) and
-  /// re-aplies.
+  /// re-applies.
   void _refreshCapabilities() {
     final current =
         registry?.tools.whereType<AgentTool>().toList() ?? _wiredTools;
