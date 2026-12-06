@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **791 live notes and
+The project-memory corpus under `.fah/memory/` holds **793 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -18,14 +18,18 @@ flagged that the Pages deploy machinery still exists at HEAD
 extension-zip-via-Pages + Last-Modified-watcher part died with gh-1684
 (`pages.yml:109-114`: "the Chrome extension no longer ships on the site").
 The original corpus therefore contributes 790 kept notes; the 791st is a
-post-revisit re-add. Split: **766 ids traced to pushed
+post-revisit re-add. Two more notes were added after the revisit by the
+gh-2660 rework laps (n_1031_c8e6 — the keyless contract, n_1032_3008 — the
+rework contract): **793** live notes total. Split: **766 ids traced to pushed
 refs** and **24 ids from local-only** operator history. This record is
 documentation pinned by `test/memory/provenance_record_test.dart` — update
 both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 791 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- 793 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+  Post-revisit adds: the gh-260 rework-lap notes n_1031_c8e6 (keyless
+  contract) and n_1032_3008 (keyless media/rework contract).
 - gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).
