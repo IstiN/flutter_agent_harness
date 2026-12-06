@@ -34,10 +34,10 @@ import '../network/network_session_manager.dart';
 ///   shape the OAuth sign-in persists).
 
 /// Parses the adopted host session into a [WalletAccount]. Null unless
-/// BOTH tokens decode, the access token carries an unexpired `exp` claim
-/// and a drive-usable `sub` claim (never an email — the CloudIdentity
-/// contract). Tolerates the JSON quoting shared_preferences applies on
-/// web (`"eyJ…"` stored raw).
+/// BOTH tokens decode as JWTs, the access token carries an unexpired
+/// `exp` claim and a drive-usable `sub` claim (never an email — the
+/// CloudIdentity contract). Tolerates the JSON quoting shared_preferences
+/// applies on web (`"eyJ…"` stored raw).
 WalletAccount? adoptedHostAccount({
   required String? access,
   required String? refresh,
@@ -48,6 +48,12 @@ WalletAccount? adoptedHostAccount({
   if (accessToken == null || refreshToken == null) return null;
   final claims = jwtClaims(accessToken);
   if (claims == null) return null;
+  // The documented contract: BOTH tokens decode. A pair with a corrupt
+  // refresh token would only die at the first rotation (terminal refresh
+  // rejection → the dead-end unauthenticated banner), so it adopts
+  // nothing up front. Decode only — the refresh token legitimately
+  // outlives the access token, so no `exp` freshness is required here.
+  if (jwtClaims(refreshToken) == null) return null;
   final exp = claims['exp'];
   final subject = claims['sub'];
   if (exp is! num || subject is! String) return null;
