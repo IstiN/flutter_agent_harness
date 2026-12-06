@@ -1,0 +1,118 @@
+// Copyright (c) 2026, the Flutter Agent Harness authors.
+// Use of this source code is governed by a MIT license that can be found
+// in the LICENSE file.
+
+// Office-ready gating for the outlook.* consumer surface (gh-2653).
+//
+// The shared [OfficeReadinessCoordinator] — one per memoized Office bridge,
+// shared with every `AgentService.clone()` — owns the pending / retrying /
+// ready / unavailable machine. This extension owns the SERVICE side:
+//
+// - the family registers ONLY on real readiness (never pre-ready — AC4:
+//   pending parents and clones carry no Outlook registry entry, no
+//   `AgentState.tools` entry, no provider-schema entry);
+// - the ready transition installs all three canonical tools exactly once
+//   into the live registry and re-aplies availability + prompt + snapshot
+//   (AC5), honoring the user's persisted toggle (E7);
+// - pending/unavailable states publish content-free notes (Settings reason
+//   + agent-facing prompt suffix) instead of #2639's misleading
+//   "available in the Outlook add-in host only";
+// - the explicit Retry gesture stays single-flight inside the coordinator;
+//   the service never starts attempts on its own (AC6).
+library;
+
+import 'dart:async';
+
+import 'package:fa_office_agent/fa_office_agent.dart';
+
+import 'agent_service.dart';
+
+/// Per-service readiness watch, so [AgentService.dispose] can detach.
+final _officeWatchSubs = Expando<StreamSubscription<OfficeReadinessState>>();
+
+/// The agent-facing content-free status note, or null when the host is not
+/// office-bound or the surface is ready. Tool names and coded guidance
+/// only — never keys, mail content, attachment bytes, or arguments.
+String? officeReadinessPromptNote(OfficeApi? api) {
+  if (api == null) return null;
+  final coordinator = OfficeReadinessCoordinator.forApi(api);
+  if (coordinator.isReady) return null;
+  return switch (coordinator.state) {
+    OfficeReadinessState.pending || OfficeReadinessState.retrying =>
+      '## Office host status\n'
+          'The Office (Outlook add-in) host is starting. The `outlook.*` mail '
+          'tools are NOT available in this session yet — do not attempt mail '
+          'reads. If the user asks for mail, say Office is still loading and '
+          'they can use the Retry control once it finishes.',
+    OfficeReadinessState.unavailable =>
+      '## Office host status\n'
+          'The Office host never became ready, so the `outlook.*` mail tools '
+          'are unavailable in this session — do not attempt mail reads. Tell '
+          'the user they can use the Retry control to start a new attempt.',
+    OfficeReadinessState.ready => null,
+  };
+}
+
+/// The Settings-row absent reason for a non-ready Office bridge (content
+/// free, actionable); null once ready.
+String? officeReadinessAbsentReason(OfficeApi? api) {
+  if (api == null) return null;
+  final coordinator = OfficeReadinessCoordinator.forApi(api);
+  if (coordinator.isReady) return null;
+  return switch (coordinator.state) {
+    OfficeReadinessState.pending ||
+    OfficeReadinessState.retrying => officeReadinessPendingNote,
+    OfficeReadinessState.unavailable => officeReadinessUnavailableNote,
+    OfficeReadinessState.ready => null,
+  };
+}
+
+extension AgentServiceOfficeReadiness on AgentService {
+  /// Attaches this service to the bridge's shared readiness machine.
+  /// Idempotent per service. The coordinator observes the SAME memoized
+  /// handshake the early boot started (issue #202) — nothing here delays
+  /// or blocks boot.
+  void attachOfficeReadiness() {
+    final api = officeApi;
+    if (api == null) return;
+    if (_officeWatchSubs[this] != null) return;
+    final coordinator = OfficeReadinessCoordinator.forApi(api);
+    coordinator.start();
+    // Pre-ready at build time: publish the honest note (the misleading
+    // host-absence reason must not show inside the Outlook host).
+    if (!coordinator.isReady) {
+      toolsAvailability.setAbsentReasonOverride(
+        'outlook',
+        officeReadinessAbsentReason(api),
+      );
+    }
+    _officeWatchSubs[this] = coordinator.changes.listen((state) {
+      if (disposed) return;
+      if (state == OfficeReadinessState.ready) {
+        _installOfficeSurface(api);
+      } else {
+        toolsAvailability.setAbsentReasonOverride(
+          'outlook',
+          officeReadinessAbsentReason(api),
+        );
+      }
+    });
+    // A service built after the handshake already fired needs no watch —
+    // the builder wired the family (`officeApi.isReady`) and the guard
+    // below keeps a duplicate install impossible.
+    if (coordinator.isReady) _installOfficeSurface(api);
+  }
+
+  /// Installs the outlook.* family exactly once (per-tool contains-guard)
+  /// and moves availability + prompt + agent tool snapshot in one apply.
+  void _installOfficeSurface(OfficeApi api) {
+    toolsAvailability.registerLateTools(outlookTools(api));
+    toolsAvailability.setAbsentReasonOverride('outlook', null);
+  }
+
+  /// Detaches the readiness watch (called from [AgentService.dispose]).
+  void cancelOfficeReadinessWatch() {
+    _officeWatchSubs[this]?.cancel();
+    _officeWatchSubs[this] = null;
+  }
+}

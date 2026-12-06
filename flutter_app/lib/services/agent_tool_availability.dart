@@ -46,7 +46,10 @@ class AgentToolAvailability {
        // ignore: prefer_initializing_formals
        _configScopes = configScopes,
        // ignore: prefer_initializing_formals
-       _loadMode = loadMode {
+       _loadMode = loadMode,
+       // ignore: prefer_initializing_formals
+       _onDevice = onDevice,
+       _wiredTools = tools.whereType<AgentTool>().toList() {
     final agentTools = tools.whereType<AgentTool>().toList();
     _capabilities = _capabilitiesFor(agentTools, onDevice: onDevice);
     final toolsById = <String, List<AgentTool>>{};
@@ -142,6 +145,71 @@ class AgentToolAvailability {
   final AgentLoadMode _loadMode;
   late final ToolAvailabilityGate _gate;
   Map<String, ToolCapability> _capabilities = const {};
+
+  /// Platform marker the capability floor re-derivation needs (gh-2653:
+  /// the floor refreshes when a late-gated family installs).
+  final bool _onDevice;
+
+  /// The wiring at construction (the no-registry test path has no live
+  /// registry to re-read from).
+  final List<AgentTool> _wiredTools;
+
+  /// gh-2653: dynamic absent reasons for registration-driven readiness —
+  /// a family whose capability follows a runtime transition (the Office
+  /// bridge) publishes its pending/unavailable note here instead of the
+  /// static host-absence reason.
+  final Map<String, String> _absentReasonOverrides = {};
+
+  /// Sets (or clears with null) the dynamic absent reason for [id] and
+  /// re-aplies. Idempotent no-op when unchanged.
+  void setAbsentReasonOverride(String id, String? reason) {
+    if (reason == null) {
+      if (!_absentReasonOverrides.containsKey(id)) return;
+      _absentReasonOverrides.remove(id);
+    } else {
+      if (_absentReasonOverrides[id] == reason) return;
+      _absentReasonOverrides[id] = reason;
+    }
+    _refreshCapabilities();
+  }
+
+  /// gh-2653: installs a late-gated tool family (the outlook.* surface
+  /// after `Office.onReady` fires). Registers every tool missing from the
+  /// live registry (exactly-once), ADOPTS the family into the gate (the
+  /// user toggle and tombstones must govern it exactly like
+  /// construction-time wiring), then re-derives the capability floor and
+  /// re-aplies — availability, prompt and the agent tool snapshot all
+  /// move in one apply (a persisted `outlook: false` stays off, E7).
+  void registerLateTools(Iterable<AgentTool> tools) {
+    final target = registry;
+    if (target == null) return;
+    final adopted = <String, List<AgentTool>>{};
+    for (final tool in tools) {
+      if (!target.contains(tool.name)) {
+        target.register(tool);
+      }
+      final id = toolAvailabilityIdOf(tool.name);
+      if (id != null) adopted.putIfAbsent(id, () => []).add(tool);
+    }
+    for (final MapEntry(key: id, value: family) in adopted.entries) {
+      _gate.adoptLateTools(id, family);
+    }
+    _refreshCapabilities();
+  }
+
+  /// Re-derives the capability floor from the live registry (or the
+  /// construction-time wiring on the pre-constructed-agent path) and
+  /// re-aplies.
+  void _refreshCapabilities() {
+    final current =
+        registry?.tools.whereType<AgentTool>().toList() ?? _wiredTools;
+    _capabilities = _capabilitiesFor(
+      current,
+      onDevice: _onDevice,
+      absentReasonOverrides: _absentReasonOverrides,
+    );
+    _apply();
+  }
 
   /// The user's per-tool availability choices (the app twin of the CLI
   /// `tools:` section; persisted via `ToolsAvailabilityStore`).
@@ -260,10 +328,16 @@ String _absentToolReason(String id, {required bool onDevice}) {
 
 /// Builds the capability floor for every known id from the ACTUAL tool
 /// wiring: an id is present iff at least one of its tools was registered.
+/// [absentReasonOverrides] replaces the static absence reason per id
+/// (gh-2653: pending/unavailable Office readiness must not claim host
+/// absence).
 Map<String, ToolCapability> _capabilitiesFor(
   Iterable<AgentTool> tools, {
   required bool onDevice,
+  Map<String, String> absentReasonOverrides = const {},
 }) {
+  String reason(String id) =>
+      absentReasonOverrides[id] ?? _absentToolReason(id, onDevice: onDevice);
   final wired = <String>{
     for (final tool in tools) ?toolAvailabilityIdOf(tool.name),
   };
@@ -271,6 +345,6 @@ Map<String, ToolCapability> _capabilitiesFor(
     for (final id in knownToolIds)
       id: wired.contains(id)
           ? const ToolCapability.available()
-          : ToolCapability.absent(_absentToolReason(id, onDevice: onDevice)),
+          : ToolCapability.absent(reason(id)),
   };
 }

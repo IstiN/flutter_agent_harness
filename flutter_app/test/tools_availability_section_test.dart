@@ -191,10 +191,15 @@ void main() {
     test('office host: the outlook floor is present, on, and mutable '
         '(gh-2639 AC3)', () async {
       final env = MemoryExecutionEnv();
+      final office = FakeOfficeContext();
+      // gh-2653: the family installs on a FIRED handshake — observe the
+      // memoized boot handshake before building the service.
+      office.ready.fire();
+      await office.onReady();
       final service = await AgentService.create(
         config: _config(),
         env: env,
-        officeApi: FakeOfficeContext(),
+        officeApi: office,
       );
       addTearDown(service.dispose);
 
@@ -288,10 +293,14 @@ void main() {
         '(gh-2639 AC3)', (tester) async {
       late final AgentService service;
       await tester.runAsync(() async {
+        final office = FakeOfficeContext();
+        // gh-2653: the family installs on a FIRED handshake.
+        office.ready.fire();
+        await office.onReady();
         service = await AgentService.create(
           config: _config(),
           env: MemoryExecutionEnv(),
-          officeApi: FakeOfficeContext(),
+          officeApi: office,
         );
       });
       addTearDown(service.dispose);
