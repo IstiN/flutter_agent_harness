@@ -1,5 +1,5 @@
 ---
-type: test
+type: other
 scope: drive
 issue: 2635
 ---
