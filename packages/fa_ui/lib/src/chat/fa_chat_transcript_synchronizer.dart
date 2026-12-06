@@ -104,6 +104,12 @@ class FaChatTranscriptSynchronizer {
   bool _disposed = false;
   bool _recoveryPending = false;
 
+  /// The serialized mutation queue: every [apply] and [recover] chains
+  /// onto it, so burst-delivered deltas never interleave their
+  /// `await`-spanning state mutations (see [apply]). Null when nothing
+  /// is in flight.
+  Future<void>? _applyQueue;
+
   // ---- instrumentation counters (AC1) -----------------------------------
   int _deltasApplied = 0;
   int _fullProjections = 0;
@@ -169,14 +175,44 @@ class FaChatTranscriptSynchronizer {
 
   /// Re-reads the host snapshot through [FaChatSnapshotLoader] and
   /// reinstalls it. Safe after dispose (no-op). A missing loader clears
-  /// the pending flag and leaves the state to the caller.
-  Future<void> recover() async {
-    if (_disposed) return;
+  /// the pending flag synchronously (nothing to install — the caller
+  /// drives the recovery) and leaves the state to the caller.
+  ///
+  /// Serialized through the same queue as [apply]: a recovery must not
+  /// interleave with an in-flight delta (see `_applyQueue`). The
+  /// loader-less case is flag-only (no controller ops) and settles
+  /// synchronously so `await apply` keeps clearing it.
+  Future<void> recover() {
+    if (_disposed) return Future.value();
     final loader = _loadSnapshot;
     if (loader == null) {
       _recoveryPending = false;
-      return;
+      return Future.value();
     }
+    final previous = _applyQueue;
+    final Future<void> recovered = previous == null
+        ? _recoverNow(loader)
+        : previous.then<void>(
+            (_) => _recoverNow(loader),
+            onError: (Object _) => _recoverNow(loader),
+          );
+    _applyQueue = recovered;
+    void clearIfTail() {
+      if (identical(_applyQueue, recovered)) _applyQueue = null;
+    }
+
+    unawaited(
+      recovered.then<void>(
+        (_) => clearIfTail(),
+        onError: (Object _) {
+          clearIfTail();
+        },
+      ),
+    );
+    return recovered;
+  }
+
+  Future<void> _recoverNow(FaChatSnapshotLoader loader) async {
     try {
       final (revision, snapshot) = loader();
       await initialize(snapshot, revision: revision);
@@ -206,8 +242,45 @@ class FaChatTranscriptSynchronizer {
   /// - true: applied, replay-dropped, or dropped during a pending recovery;
   /// - false: the delta triggered a snapshot recovery — the event itself
   ///   was not applied and must not be retried by the caller.
-  Future<bool> apply(FaChatDelta delta) async {
-    if (_disposed) return false;
+  ///
+  /// Applies serialize: broadcast streams deliver a burst as separate
+  /// callbacks while the previous apply is still suspended at a
+  /// controller `await`, and `_messages`/`_rows`/`_indexById` mutate
+  /// across those await points while `_baseline` advances only in the
+  /// post-await epilogue — an interleaved prologue would misread the
+  /// revision gate (spurious gap recovery, baseline rewind, ghost rows).
+  /// Each call chains onto `_applyQueue`, so deltas apply strictly in
+  /// arrival order even when a controller op suspends across event-loop
+  /// turns.
+  Future<bool> apply(FaChatDelta delta) {
+    if (_disposed) return Future.value(false);
+    final previous = _applyQueue;
+    final Future<bool> applied = previous == null
+        ? _applyNow(delta)
+        : previous.then<bool>(
+            (_) => _applyNow(delta),
+            onError: (Object _) => _applyNow(delta),
+          );
+    _applyQueue = applied;
+    void clearIfTail() {
+      if (identical(_applyQueue, applied)) _applyQueue = null;
+    }
+
+    // Settle bookkeeping that never turns an errored apply into an
+    // unhandled async exception (a malformed delta still surfaces to
+    // THIS call's returned future).
+    unawaited(
+      applied.then<void>(
+        (_) => clearIfTail(),
+        onError: (Object _) {
+          clearIfTail();
+        },
+      ),
+    );
+    return applied;
+  }
+
+  Future<bool> _applyNow(FaChatDelta delta) async {
     final watch = Stopwatch()..start();
     switch (delta) {
       case FaChatDeltaReset():

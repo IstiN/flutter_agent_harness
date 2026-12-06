@@ -8,6 +8,8 @@
 /// secret-free diagnostics contract (UT-01..UT-05, UT-06).
 library;
 
+import 'dart:async';
+
 import 'package:fa_ui/fa_ui.dart';
 import 'package:fa_ui/src/chat/chat_message_projection.dart'
     show projectFaChatMessages;
@@ -628,6 +630,43 @@ void main() {
     });
   });
 
+  group('burst delivery applies serialized (gh-2668 review)', () {
+    test('two deltas in one host turn with a suspending controller op — '
+        'no spurious recovery, controller equals sync.messages', () async {
+      final controller = SuspendingChatController()..suspendInserts = true;
+      final sync = FaChatTranscriptSynchronizer(controller: controller);
+      await sync.initialize([_msg('u-1', 'user', 'go')], revision: 0);
+
+      // BURST: two appends emitted in one host turn (revisions 1, 2
+      // over baseline 0). The second apply must not run its revision
+      // gate while the first is still suspended at its controller
+      // `await` — unserialized, it reads the stale baseline (0), sees
+      // revision 2 as a gap and triggers a full reload mid-burst.
+      final first = sync.apply(
+        FaChatDelta.append(_msg('a-2', 'assistant', 'partial'), revision: 1),
+      );
+      final second = sync.apply(
+        FaChatDelta.append(_msg('n-3', 'user', 'hello'), revision: 2),
+      );
+      controller.release(); // let the suspended insert complete
+      expect(await first, isTrue);
+      expect(await second, isTrue);
+
+      expect(sync.recoveries, 0, reason: 'no spurious gap inside a burst');
+      expect(controller.messages.map((m) => m.id), [
+        'u-1',
+        'a-2',
+        'n-3',
+      ], reason: 'controller applied both rows in order');
+      expect(sync.messages.map((m) => m.id), [
+        'u-1',
+        'a-2',
+        'n-3',
+      ], reason: 'no ghost row — controller and synchronizer agree');
+      expect(sync.baselineRevision, 2, reason: 'no baseline rewind');
+    });
+  });
+
   group('projection parity inside the reducer', () {
     test('delta path rows equal the whole-list projection of the same '
         'transcript (AC3 core)', () async {
@@ -658,4 +697,67 @@ void main() {
       expect(semanticRows(sync.rows), semanticRows(expected));
     });
   });
+}
+
+/// A [ChatController] whose `insertMessage` suspends across event-loop
+/// turns until [release] — models a genuinely async controller op
+/// (an animated wrapper, a platform-backed controller), the shape that
+/// makes unserialized burst applies interleave (gh-2668 review).
+class SuspendingChatController implements ChatController {
+  final List<Message> _messages = [];
+
+  @override
+  List<Message> get messages => _messages;
+
+  bool suspendInserts = false;
+  final List<Completer<void>> _gates = <Completer<void>>[];
+
+  /// Completes every pending (and future) insert — call once both
+  /// burst deltas are queued in flight.
+  void release() {
+    suspendInserts = false;
+    for (final gate in _gates) {
+      gate.complete();
+    }
+    _gates.clear();
+  }
+
+  @override
+  Future<void> insertMessage(Message message, {int? index}) async {
+    if (suspendInserts) {
+      final gate = Completer<void>();
+      _gates.add(gate);
+      await gate.future;
+    }
+    _messages.insert(index ?? _messages.length, message);
+  }
+
+  @override
+  Future<void> setMessages(List<Message> messages) async {
+    _messages
+      ..clear()
+      ..addAll(messages);
+  }
+
+  @override
+  Future<void> insertAllMessages(List<Message> messages, {int? index}) async {
+    _messages.insertAll(index ?? _messages.length, messages);
+  }
+
+  @override
+  Future<void> updateMessage(Message oldMessage, Message newMessage) async {
+    final index = _messages.indexWhere((m) => m.id == oldMessage.id);
+    if (index >= 0) _messages[index] = newMessage;
+  }
+
+  @override
+  Future<void> removeMessage(Message message) async {
+    _messages.removeWhere((m) => m.id == message.id);
+  }
+
+  @override
+  Stream<ChatOperation> get operationsStream => const Stream.empty();
+
+  @override
+  void dispose() {}
 }

@@ -120,13 +120,39 @@ extension _FaChatScreenSync on _FaChatScreenState {
     final revision = source.revision;
     final snapshot = service.messages;
     _suppressInsertAnimations = true;
-    await sync.initialize(snapshot, revision: revision);
+    try {
+      await sync.initialize(snapshot, revision: revision);
+    } on Object catch (error) {
+      // A malformed initial snapshot (duplicate row ids rejected by the
+      // controller) must not escape `unawaited(...)` as an uncaught
+      // async error and wedge the transcript (the handshake would never
+      // complete and every delta would queue unboundedly): recover
+      // through exactly one fresh snapshot — the same bounded shape
+      // `_applyDelta` uses.
+      debugPrint('chat delta handshake failed ($error); recovering');
+      try {
+        await sync.recover();
+      } on Object {
+        // Bounded: the fresh read failed too — still complete the
+        // handshake below so queued deltas flow through `_applyDelta`'s
+        // bounded recovery (each retry re-arms on the next delta)
+        // instead of queueing forever.
+      }
+    }
     if (!mounted || _deltaSync == null) return;
     _finishDeltaSync(structural: true);
     _handshakeComplete = true;
     final queued = List<FaChatDelta>.of(_handshakeQueue);
     _handshakeQueue.clear();
     for (final delta in queued) {
+      // The installed snapshot already covers (or supersedes) every
+      // event emitted before it landed: a queued delta with
+      // `revision <= revision` is stale — a duplicate replay, or a
+      // `reset` from a host that rebases revisions across a session
+      // switch. Dropping it here keeps the reset from rolling the
+      // fresh transcript back; a LIVE reset (newer revision) still
+      // applies at any revision.
+      if (delta.revision <= revision) continue;
       await _applyDelta(delta);
       if (!mounted || _deltaSync == null) return;
     }
@@ -143,6 +169,9 @@ extension _FaChatScreenSync on _FaChatScreenState {
 
   /// Broadcast delivery (AC10/E15): a delta reaching a disposed screen is
   /// ignored; deltas during the snapshot read are queued for the drain.
+  /// Applies serialize inside the synchronizer (`_applyQueue` there):
+  /// broadcast bursts deliver one event per callback while the previous
+  /// apply may still be suspended at a controller `await`.
   Future<void> _onDelta(FaChatDelta delta) async {
     if (!mounted || _deltaSync == null) return;
     if (!_handshakeComplete) {

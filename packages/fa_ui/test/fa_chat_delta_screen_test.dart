@@ -348,10 +348,131 @@ void main() {
     first.close();
     second.close();
   });
+
+  testWidgets(
+    'REWORK BLOCKING: a malformed initial snapshot must not wedge the '
+    'transcript — the handshake recovers and stays live (gh-2668 review)',
+    (tester) async {
+      final events = <FaChatDeltaDiagnostic>[];
+      FaChatHost.onDeltaDiagnostic = events.add;
+      // Duplicate stable ids: the controller rejects the snapshot, so
+      // the handshake install throws.
+      final service = _DeltaTestService()
+        ..msgs = [
+          FaChatMessage(id: 'd-0', role: 'user', content: 'one'),
+          FaChatMessage(id: 'd-0', role: 'assistant', content: 'two'),
+        ];
+      await _pump(tester, service);
+
+      // No uncaught async error may escape the handshake, and nothing
+      // may render yet (the host snapshot is malformed).
+      expect(find.text('one'), findsNothing);
+      expect(find.text('two'), findsNothing);
+
+      // The host repairs its transcript; the still-live pipe must
+      // recover through a fresh snapshot instead of wedging forever.
+      final repaired = [
+        ..._snapshot(3),
+        FaChatMessage(id: 'm-3', role: 'user', content: 'recovered'),
+      ];
+      service
+        ..msgs = repaired
+        ..emit(
+          FaChatDelta.append(
+            FaChatMessage(id: 'm-3', role: 'user', content: 'recovered'),
+            revision: 4,
+          ),
+        );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('recovered'), findsOneWidget);
+      expect(find.text('row 2'), findsOneWidget);
+      expect(
+        events.where((e) => e.op == 'recovered'),
+        isNotEmpty,
+        reason: 'the transcript recovered through a fresh snapshot',
+      );
+      service.close();
+    },
+  );
+
+  testWidgets(
+    'REWORK IMPORTANT: a delta burst applies serialized — no spurious '
+    'gap recovery, no ghost rows (gh-2668 review)',
+    (tester) async {
+      final events = <FaChatDeltaDiagnostic>[];
+      FaChatHost.onDeltaDiagnostic = events.add;
+      final service = _DeltaTestService()..msgs = _snapshot(2);
+      await _pump(tester, service);
+
+      // BURST: two appends emitted in one host turn — broadcast
+      // delivery hands both to the screen before either apply settles.
+      service
+        ..emit(
+          FaChatDelta.append(
+            FaChatMessage(id: 'm-2', role: 'user', content: 'burst one'),
+            revision: 1,
+          ),
+        )
+        ..emit(
+          FaChatDelta.append(
+            FaChatMessage(id: 'm-3', role: 'assistant', content: 'burst two'),
+            revision: 2,
+          ),
+        );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(
+        events.where((e) => e.op == 'gap' || e.op == 'recovery'),
+        isEmpty,
+        reason: 'no spurious gap recovery inside a burst',
+      );
+      expect(find.text('burst one'), findsOneWidget);
+      expect(find.text('burst two'), findsOneWidget);
+      expect(find.text('row 0'), findsOneWidget);
+      expect(find.text('row 1'), findsOneWidget);
+      service.close();
+    },
+  );
+
+  testWidgets('REWORK SUGGESTION: a stale reset queued during the handshake is '
+      'dropped — the installed snapshot is not rolled back; a live reset '
+      'still applies (gh-2668 review)', (tester) async {
+    final service = RebasingResetService()
+      ..revision = 9
+      ..msgs = [FaChatMessage(id: 'old-0', role: 'user', content: 'current')]
+      ..staleReset = FaChatDelta.reset([
+        FaChatMessage(id: 'new-0', role: 'user', content: 'rolled'),
+      ], revision: 0);
+    await _pump(tester, service);
+
+    // The reset (revision rebased to 0) was emitted while the
+    // handshake read `messages`: it queues behind a snapshot at
+    // revision 9 that already supersedes it — the drain must drop it
+    // instead of rolling the fresh transcript back.
+    expect(find.text('rolled'), findsNothing);
+    expect(find.text('current'), findsOneWidget);
+
+    // A LIVE reset (revision newer than the baseline) still applies
+    // at any revision — session switches keep working.
+    service.emit(
+      FaChatDelta.reset([
+        FaChatMessage(id: 'live-0', role: 'user', content: 'switched'),
+      ], revision: 10),
+    );
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('switched'), findsOneWidget);
+    expect(find.text('current'), findsNothing);
+    service.close();
+  });
 }
 
 /// A plain legacy [FakeChatService] (no delta capability).
-class LegacyHostService extends FakeChatService {  List<FaChatMessage> msgs = const [];
+class LegacyHostService extends FakeChatService {
+  List<FaChatMessage> msgs = const [];
   @override
   List<FaChatMessage> get messages => msgs;
   bool streaming = false;
@@ -375,6 +496,26 @@ class RacyDeltaService extends _DeltaTestService {
           revision: 1,
         ),
       );
+    }
+    return super.messages;
+  }
+}
+
+/// Emits a stale session-switch reset (revision REBASED to 0) while the
+/// handshake's snapshot read runs: the reset queues behind a snapshot
+/// whose revision already supersedes it, so the drain must drop it —
+/// a rebasing host must not roll the fresh transcript back
+/// (gh-2668 review, handshake drain contract).
+class RebasingResetService extends _DeltaTestService {
+  FaChatDelta? staleReset;
+  bool _fired = false;
+
+  @override
+  List<FaChatMessage> get messages {
+    if (!_fired) {
+      _fired = true;
+      final reset = staleReset;
+      if (reset != null) emit(reset);
     }
     return super.messages;
   }
