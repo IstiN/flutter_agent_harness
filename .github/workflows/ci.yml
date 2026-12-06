@@ -5549,13 +5549,19 @@ jobs:
         run: |
           set -euo pipefail
           rc=0
+          # Exact displayTitle correlation: the child's run-name is
+          # "build-windows (create_release=${{ inputs.create_release }})",
+          # so the watcher title MUST be the run-name template rendered
+          # with the inputs we dispatch — a custom title never matches
+          # and the watcher would poll out (gh-2638 round 1). The block
+          # stays OUTSIDE the continuation chain: a `#` line after a
+          # trailing `\` ends the logical line there and the rest leaks
+          # out as its own command (gh-2649, v1.0.840: --title/-f ran as
+          # the command `--title` → exit 127; the child dispatched with
+          # defaults, minted the stray v1.0.841 draft, and the parent
+          # never attached the installer → gh-1832 + pin gates went red).
           bash scripts/dispatch_and_watch.sh build-windows.yml \
             --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
-            # Exact displayTitle correlation: the child's run-name is
-            # "build-windows (create_release=${{ inputs.create_release }})",
-            # so the watcher title MUST be the run-name template rendered
-            # with the inputs we dispatch — a custom title never matches
-            # and the watcher would poll out (gh-2638 round 1).
             --title 'build-windows (create_release=false)' \
             -f version="${GITHUB_REF_NAME}" \
             -f create_release=false \
