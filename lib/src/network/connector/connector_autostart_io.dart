@@ -177,6 +177,24 @@ final class AutoStartFailed extends AutoStartResult {
   String toString() => 'failed: $error';
 }
 
+/// The read-only `fa network status` row for the persisted autostart
+/// definition (gh-2605): what launchd/systemd WOULD start at the next
+/// login — never a claim that the service is running (the live daemon has
+/// its own `connector:` line) and never a version-stamp payload. `manager`
+/// null = unsupported host.
+String networkAutostartStatusLine(
+  AutoStartServiceManager? manager, {
+  required bool installed,
+}) => switch ((manager, installed)) {
+  (AutoStartServiceManager.launchd, true) =>
+    'autostart: launchd ${ConnectorAutoStart.launchdLabel}',
+  (AutoStartServiceManager.systemd, true) =>
+    'autostart: systemd ${ConnectorAutoStart.systemdUnitName}',
+  (AutoStartServiceManager.launchd, false) ||
+  (AutoStartServiceManager.systemd, false) => 'autostart: not installed',
+  (null, _) => 'autostart: unsupported',
+};
+
 /// Registers the Machine Connector daemon (`fa connector run`) with the
 /// user's service manager so it starts at login and is restarted whenever
 /// it exits. Platform effects are all behind seams — see the library docs.
