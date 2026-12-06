@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06T12:59:02.267Z",
+  "ticketKey": "pr-2652",
+  "headSha": "cd1e1c72649bb208ff3e9cc888089013ea831d30",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:ebbc7a7cf6c9e0af",
+      "size": 1261
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:6be08c944615a626",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:cf321381c5e157f4",
+      "size": 9063
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:1f1347a563d768b3",
+      "size": 3243
+    },
+    "request.md": {
+      "hash": "fnv1a64:3612fedff6c79b3f",
+      "size": 2905
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:db2fceffc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:024538d081fc848f",
+      "size": 2985
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:3612fedff6c79b3f",
+      "size": 2905
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:876ad174",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: red CI — the new E2E suite fails in the Headless Chrome leg (boot race on the first `sessionStorage` evaluate)**\n\nThe `Headless Chrome suite` leg is red on this exact commit (`4d1eb378`, [run 47631106867](https://github.com/IstiN/flutter_agent_harness/actions/runs/47631106867/job/146023614583)) — 25 tests passed, 1 failed:\n\n```\n❌ test/browser_ext/drive_web_e2e_test.dart: (setUpAll) (failed)\nCdpException(Runtime.evaluate): Uncaught SecurityError: Failed to read the\n'sessionStorage' property from 'Window': Access is denied for this document.\n  chrome_driver.dart 148:7        CdpSession._evaluateRaw\n  drive_web_e2e_test.dart 463:17  _Tab.readEpoch\n  drive_web_e2e_test.dart 472:15  _waitBooted\n  drive_web_e2e_test.dart 79:5    main.<fn>\n```\n\n**Root cause**: `_waitBoted` calls `tab.readEpoch()` (line 472) immediately after `_Tab.open` → `Target.createTarget(url)`. If the evaluate lands before the navigation commits, it executes in the initial empty document, whose browser-initiated origin is **opaque** — `window.sessionStorage` access there throws exactly this `SecurityError`, which propagates out of `setUpAll` and kills the whole suite. On a fast local machine the commit wins the race (5/5 locally), on a cold CI runner it reliably loses it.\n\nNote `_reloadTab` already tolerates this exact class of failure (`try { ... } on CdpException {}` around its poll), but `_waitBoted`'s first `readEpoch` runs unguarded — inconsistent handling of the same race.\n\n**Fix**: make the boot wait tolerant like `_reloadTab` — either wrap `readEpoch` in `on CdpException → 0` (the `pollUntil` below already waits for the handler, so a 0 epoch is harmless), or wait for the document to be on the fixture origin before the first evaluate (e.g. poll `document.location.href === fixture.url` / `document.readyState === 'complete'`). Since the suite is `-j 1`-serialized in CI, the unguarded race fails the whole leg on every run of this PR until fixed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:23fd5d1d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the bundle staleness check tracks an enumerated input list, not the compiled closure — local reruns can silently test a stale bundle**\n\n`_buildBundle` decides \"fresh\" by comparing the output mtime against an explicit `inputs` list (lines 380–396), but the entry imports `package:flutter_agent_harness/flutter_agent_harness.dart` — the whole SDK barrel — so the compiled bundle transitively depends on hundreds of files not in the list (e.g. `lib/src/cloud/drive_provider.dart`, `hydrating_env.dart`'s own imports, …). Only 5 SDK files are enumerated.\n\nConsequence: a developer edits a non-enumerated SDK file, re-runs the E2E locally → the output is still newer than every listed input → **no rebuild, and the suite green-lights code it never compiled**. CI is honest (fresh checkout always compiles), so this is a local-workflow hazard, but it directly undercuts the suite's purpose (pinning real prod behavior).\n\nCheap hardening: hash the fixture entry's resolved transitive inputs (e.g. feed the compiled `.d` deps file from `dart compile js` back as the staleness key), or at minimum document `FAH_DRIVE_E2E_FORCE_BUILD=1` in the suite header comment next to \"rebuilt when any input is newer\", so the next person knows the enumeration is a subset, not the closure."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:f4c8aa36",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 **Fixed** — commit `1db1e1c3f5` (`test/browser_ext/drive_web_e2e_test.dart`, `_waitBooted`, now line ~480).\n\n**What changed**: the first `tab.readEpoch()` is now guarded exactly as suggested (option A):\n\n```dart\ntry {\n  tab.epoch = await tab.readEpoch();\n} on CdpException {\n  // ... pre-commit document (opaque origin) — tolerated, epoch 0\n  tab.epoch = 0;\n}\nawait pollUntil(() => tab.session.evaluate('typeof window.__driveE2e'), ...);\n```\n\nThe `pollUntil` below probes `typeof window.__driveE2e` — a storage-less expression, safe on any document including the opaque pre-commit one — so after a tolerated SecurityError it keeps polling until the handler appears on the fixture origin. A 0 epoch is harmless: `tab.epoch` is never read back (reload detection re-reads epochs inside `_reloadTab`). This makes the boot wait consistent with `_reloadTab`, which already tolerated the same exception class.\n\n**Verification** (the race is CI-timing-specific, so it was pinned deterministically):\n\n- RED — a throwaway probe opened a tab whose navigation never commits (unreachable URL): the **unguarded** `sessionStorage` evaluate threw the exact CI error (`CdpException(Runtime.evaluate): … Failed to read the 'sessionStorage' property … Access is denied for this document`) 100% of the time, and the guarded shape (try/on CdpException → 0, then storage-less polls) survived. Probe was throwaway-only and is not committed.\n- GREEN — full suite before the fix: **5/5** (warm machine wins the race, as the finding says); after the fix: **5/5** (`dart test test/browser_ext/drive_web_e2e_test.dart -j 1 --tags integration`).\n- `dart format --set-exit-if-changed` and `dart analyze` clean on the file."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:52ae4cf7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 **Fixed (documented hardening)** — commit `1db1e1c3f5` (`test/browser_ext/drive_web_e2e_test.dart`).\n\n**What changed**: `FAH_DRIVE_E2E_FORCE_BUILD=1` is now documented in both load-bearing spots, stating explicitly that the enumeration is a **subset, not the closure**:\n\n- Suite header, right next to \"reused while newer than its inputs\" (now \"…its **enumerated** inputs — that list is a SUBSET of the compiled closure … force one with `FAH_DRIVE_E2E_FORCE_BUILD=1`\").\n- `_buildBundle`'s doc comment, next to the staleness logic: \"The staleness check keys off the enumerated inputs list — a SUBSET of the compiled closure (the entry imports the whole SDK barrel …). A non-enumerated SDK edit will NOT trigger a local rebuild: force one with `FAH_DRIVE_E2E_FORCE_BUILD=1`.\"\n\n**Why the hash/deps-file variant was not taken**: `dart compile js` exposes no dependency-manifest option (checked `dart compile js -h -v` — there is no `.d`/deps output to feed back as the staleness key), so hashing the resolved transitive closure would mean re-implementing package resolution outside the compiler. The documented force-build escape hatch is the reviewer's accepted minimum, is doc-only in a test file (zero CI risk), and the real hazard stays bounded: CI checkouts are always fresh and compile — the stale-bundle window is local reruns only, now loudly signposted."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:9d366ce5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The suite itself is well built — real Chromium over the production IndexedDB stack, the dart2js CAS-mapping bug it caught in `IdbDriveSyncStore.save` is a genuine prod fix with correct interop-based handling — but the Headless Chrome CI leg is red on this commit: the new E2E's `setUpAll` evaluates `sessionStorage` on the initial pre-commit document (opaque origin → `SecurityError`), failing the whole suite in CI while passing locally.\n\n**Key Issues**:\n- 🚨 BLOCKING — `drive_web_e2e_test.dart:472`: unguarded first `readEpoch()` races the navigation commit; CI run 47631106867 fails with `CdpException … SecurityError: Access is denied for this document` in `_waitBoted`. Guard it like `_reloadTab` already does (`on CdpException`).\n- 💡 SUGGESTION — `_buildBundle` staleness keys off an enumerated input list, not the barrel's transitive closure; local reruns can silently run a stale bundle.\n\n**What's good**: the boot-epoch reload guard, per-namespace device isolation mirroring IT-DEV-1, the typed CAS recovery spec, SHA-pinned flutter-action + path-filter additions in `browser-ext.yml`, and the `meta` import swap (behavior-identical, lock updated) all check out; the new suite is correctly fenced to the browser-ext leg via tags (`--exclude-tags browser-ext` keeps ci.yml/nightly/coverage legs clean).\n\n**Next Steps**:\n1. Make `_waitBoted`'s boot evaluate tolerant of the pre-commit document (`on CdpException → epoch 0`, the `pollUntil` handler-wait already covers the rest) — that alone turns the CI leg green.\n2. Optional: hash-based bundle staleness or document `FAH_DRIVE_E2E_FORCE_BUILD=1` in the suite header."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-06:37156159",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 28fa17899a78bc3891f9007f23a290555ccbb639 — run 47644061813 still queued at 2026-12-06T12:15:45.052Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
