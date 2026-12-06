@@ -59,5 +59,6 @@ export 'src/tools/sqlite/sqlite3_engine_stub.dart'
 // never enters lib/flutter_agent_harness.dart.
 export 'src/network/connector/device_transport_io.dart';
 export 'src/network/connector/connector_daemon_io.dart';
+export 'src/network/connector/connector_daemon_recovery_io.dart';
 export 'src/network/connector/connector_autostart_io.dart';
 export 'src/network/connector/connector_autostart_backfill_io.dart';

@@ -19,7 +19,6 @@ import 'package:flutter_agent_harness/io.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart';
 import 'package:test/test.dart';
 
-import '../../../bin/fah_connector.dart';
 import 'fake_device_server.dart';
 
 const _device = NetworkDeviceCredentials(
@@ -37,7 +36,7 @@ final class _Recording {
 /// A real [ConnectorAutostartBackfill] over recording seams; the scripted
 /// install can simulate what `installAndStart()` effectively does (bring a
 /// real loopback daemon up) or answer a typed failure.
-ConnectorAutostartBackfill recordingBackfill(
+ConnectorAutostartBackfill _recordingBackfill(
   Directory home, {
   required _Recording rec,
   AutoStartResult? outcome,
@@ -109,7 +108,7 @@ void main() {
     final state = await ensureConnectorDaemonRunning(
       homeDirectory: home.path,
       deviceId: _device.deviceId,
-      autostartBackfill: recordingBackfill(home, rec: rec),
+      autostartBackfill: _recordingBackfill(home, rec: rec),
       spawnDetached: (_) => fail('a live daemon must not spawn'),
       probeBudget: const Duration(milliseconds: 300),
     );
@@ -124,7 +123,7 @@ void main() {
     final state = await ensureConnectorDaemonRunning(
       homeDirectory: home.path,
       deviceId: _device.deviceId,
-      autostartBackfill: recordingBackfill(home, rec: rec),
+      autostartBackfill: _recordingBackfill(home, rec: rec),
       spawnDetached: (_) => fail('a managed start must not direct-spawn'),
       probeBudget: const Duration(milliseconds: 300),
     );
@@ -142,7 +141,7 @@ void main() {
     final state = await ensureConnectorDaemonRunning(
       homeDirectory: home.path,
       deviceId: _device.deviceId,
-      autostartBackfill: recordingBackfill(
+      autostartBackfill: _recordingBackfill(
         home,
         rec: rec,
         onInstall: () async {
@@ -166,7 +165,7 @@ void main() {
     final state = await ensureConnectorDaemonRunning(
       homeDirectory: home.path,
       deviceId: _device.deviceId,
-      autostartBackfill: recordingBackfill(
+      autostartBackfill: _recordingBackfill(
         home,
         rec: rec,
         outcome: const AutoStartFailed('launchctl: bootstrap failed'),
@@ -195,6 +194,21 @@ void main() {
     expect(state, isNull);
   });
 
+  test('an empty resolved executable aborts before spawning anything '
+      '(dart run has no spawnable binary of its own)', () async {
+    final spawned = <String>[];
+    final state = await ensureConnectorDaemonRunning(
+      homeDirectory: home.path,
+      deviceId: _device.deviceId,
+      autostartBackfill: null,
+      spawnDetached: spawned.add,
+      resolveExe: () => '',
+      probeBudget: const Duration(milliseconds: 300),
+    );
+    expect(spawned, isEmpty);
+    expect(state, isNull);
+  });
+
   test('daemon alive for ANOTHER device: not returned, recovery proceeds '
       '(probe stays per-device)', () async {
     final (host, daemon) = await realDaemon(deviceId: 'dev-other-machine');
@@ -204,7 +218,7 @@ void main() {
     final state = await ensureConnectorDaemonRunning(
       homeDirectory: home.path,
       deviceId: _device.deviceId,
-      autostartBackfill: recordingBackfill(home, rec: rec),
+      autostartBackfill: _recordingBackfill(home, rec: rec),
       spawnDetached: rec.spawns.add,
       resolveExe: () => '/usr/local/bin/fa',
       probeBudget: const Duration(milliseconds: 300),

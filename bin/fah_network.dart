@@ -10,7 +10,6 @@ import 'package:flutter_agent_harness/src/network/network_account_client.dart';
 // forks that want a different or no hub client patch this import and the
 // 'hub' case in `builtInPlugin`.
 import 'fah_util.dart';
-import 'fah_connector.dart';
 import 'fah_connector_log.dart';
 
 /// `fa network` composition root: all host effects (home directory, HTTP,
@@ -159,6 +158,7 @@ Future<CliNetworkPresence?> restoreNetworkPresence({
       ensureDaemonRunning: () => ensureConnectorDaemonRunning(
         homeDirectory: home,
         deviceId: device.deviceId,
+        resolveExe: wakeExecutable,
         // gh-2605: a pre-#2592 enrollment has no launchd/systemd definition
         // and no `fa network enroll` behind it — the on-demand recovery
         // backfills the per-user service (once per home + version) before

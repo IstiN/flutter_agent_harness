@@ -424,10 +424,9 @@ final class _Seams {
     required this.version,
     required this.definitionInstalled,
     required this.stamp,
-    Future<AutoStartResult> Function()? install,
-    void Function(String version)? writeStamp,
-  }) : _install = install,
-       _writeStamp = writeStamp;
+    this._install,
+    this._writeStamp,
+  });
 
   final String? exe;
   final String version;

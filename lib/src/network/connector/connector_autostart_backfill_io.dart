@@ -254,7 +254,16 @@ final class ConnectorAutostartBackfill {
     final stamped = _stampReader() == version && version.isNotEmpty;
     if (definitionPresent && stamped) return const AutostartBackfillCurrent();
     // I2: managed success is the only success stamp.
-    final result = await _installer();
+    return _backfillOutcome(await _installer(), version);
+  }
+
+  /// Maps the installer's typed outcome onto the backfill result, stamping
+  /// only managed success ([AutoStartInstalled] /
+  /// [AutoStartAlreadyRunning]) with [version].
+  Future<AutostartBackfillResult> _backfillOutcome(
+    AutoStartResult result,
+    String version,
+  ) async {
     switch (result) {
       case AutoStartInstalled() || AutoStartAlreadyRunning():
         var stampWritten = false;
