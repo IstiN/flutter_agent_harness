@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06T21:18:28.134Z",
+  "ticketKey": "gh-2657",
+  "headSha": "cbcad1016992f70933e0b33218ebf01d52dda1eb",
+  "baseBranch": "main",
+  "reviewDecision": "APPROVED",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:355133aa764de288",
+      "size": 2531
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:104543d8c8f18f48",
+      "size": 91
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:3003615aba05332f",
+      "size": 42691
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:a1cf130031f35979",
+      "size": 418639
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:2ddba49eb12184f9",
+      "size": 1068
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a6147664a42b2efb",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:c560ed4c8c1ae47a",
+      "size": 19529
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:20de7c5557b62744",
+      "size": 3928
+    },
+    "request.md": {
+      "hash": "fnv1a64:e61137cfd6b7d284",
+      "size": 5198
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f57dda99dfd3635f",
+      "size": 630
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:14e1f266c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:bc24672ec4665c6e",
+      "size": 5310
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:e61137cfd6b7d284",
+      "size": 5198
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:eddc1c6d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the documented contract claims BOTH tokens decode — only the access token is validated**\n\n`adoptedHostAccount`'s docstring (lines 30–31, 36–37) promises: «The tokens must\ndecode as a usable JWT pair … garbage or expired pairs adopt nothing» / «Null\nunless BOTH tokens decode». The implementation validates only the **access**\ntoken through `jwtClaims` (decode, `exp` freshness, drive-usable `sub`); the\nrefresh token is only null/empty-checked at line 48 — `refresh: 'not-a-jwt'`\nwith a valid access token is adopted and persisted into the wallet. The tests\nmirror the code (`garbage / malformed tokens are ignored` varies only `access`).\n\nBehavioral consequence: a pair with a corrupt refresh token passes the gate,\nthen the first rotation after access expiry fails terminally → `_sessionExpired`\n→ the dead-end banner flow from the panel banner. Two ways to align:\n\n1. Enforce the documented contract: require `jwtClaims(refresh) != null`\n   (one condition, mirrors the access check) — a corrupt pair adopts nothing\n   and the truthful prompt stays visible; or\n2. Reword the doc to «the access token must decode as a usable unexpired JWT;\n   the refresh token must merely be present».\n\nEither is fine — the doc and the code should tell the same story."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:18d8b0ea",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fix applied — the banner now routes through `_openDriveSignIn` (⚠️ IMPORTANT, PRRT_kwDOTXdlLc7ATzc1)**\n\nThe suggested one-line fix is in, on the exact line the thread anchors:\n\n```dart\n// flutter_app/lib/ui/widgets/wide_layout_shell_drive.dart (buildDriveArea)\nreturn DrivePanel(\n  key: const ValueKey('drivePanel'),\n  controller: controller,\n  topPadding: 12,\n  onUpload: () => unawaited(pickDriveUpload()),\n  onDownloaded: (name, bytes) =>\n      saveDriveDownload(name, bytes).then((_) => true),\n  onSignIn: () =>\n      unawaited(_openDriveSignIn(ProductConfigScope.of(context))),\n);\n```\n\n- Host-only channels: the panel's unauthenticated banner now launches the\n  profile's `signInUrl` externally (`LaunchMode.externalApplication`), the same\n  path the `DriveSignInPrompt` above it already uses — the settings surface\n  whose network sign-in dialog is gated behind `networksVisible == false` is\n  no longer reachable from this banner, so the gh-2657 dead end is closed for\n  both affordances on the Files surface.\n- Non-host-only channels: `_openDriveSignIn` falls back to `openSettings()` —\n  byte-identical to the previous behavior.\n\n**TDD (RED→GREEN):** new widget tests in\n`flutter_app/test/drive/drive_shell_wiring_test.dart`:\n\n1. *host-only*: a host-only product (`channels: \"host-only\"` + `signInUrl`) with\n   a drive provider registered in `appDriveBridge` that answers the\n   `unauthenticated` error envelope → the controller mounts unauthenticated, the\n   `driveAuthBanner` renders, tapping it must launch `https://host.example/signin`\n   (mocked `UrlLauncherPlatform`) and the section must stay\n   `WideShellSection.drive`. Failed before the fix (no launch — the dead end the\n   thread describes), passes after.\n2. *non-host-only companion*: same banner, no host-only channels → the tap keeps\n   the settings fallback (`shell.section == WideShellSection.settings`, no\n   launch), pinning the unchanged path.\n\nBoth tests plus the pre-existing three in the file pass (`5 tests passed`); the\nfull `flutter_app` suite and the golden guard re-ran clean."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:9dca7bae",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Contract enforced in code — a corrupt refresh token now adopts nothing (💡 SUGGESTION, PRRT_kwDOTXdlLc7ATzeP)**\n\nTook option 1: the documented contract is now the enforced contract, because the\nbehavioral consequence the thread names (a pair that passes the gate and dies at\nthe first rotation → terminal refresh rejection → the dead-end banner flow) is\nexactly what gh-2657 exists to remove:\n\n```dart\n// flutter_app/lib/boot/host_session_adoption.dart (adoptedHostAccount)\nfinal claims = jwtClaims(accessToken);\nif (claims == null) return null;\n// The documented contract: BOTH tokens decode. A pair with a corrupt\n// refresh token would only die at the first rotation (terminal refresh\n// rejection → the dead-end unauthenticated banner), so it adopts\n// nothing up front. Decode only — the refresh token legitimately\n// outlives the access token, so no `exp` freshness is required here.\nif (jwtClaims(refreshToken) == null) return null;\n```\n\n- `refresh: 'not-a-jwt'` with a valid access token → `null` (nothing is seeded\n  into the wallet; the truthful prompt stays visible).\n- The docstring is tweaked to the precise story: «Null unless BOTH tokens decode\n  **as JWTs**, the access token carries an unexpired `exp` …» — decode is checked\n  for both, freshness/sub only for the access token (a refresh token legitimately\n  outlives the access token, so requiring a fresh `exp` on it would reject good\n  pairs).\n\n**TDD (RED→GREEN):** new test\n`a corrupt refresh token with a valid access token adopts nothing` in\n`flutter_app/test/boot/host_session_adoption_test.dart` (`'not-a-jwt'` and\n`'a.b'` refresh variants). It failed before the fix — the account was adopted\n(`Actual: <Instance of 'WalletAccount'>`), reproducing the thread's scenario —\nand passes after; the whole file is green (16 tests), including the existing\n`garbage / malformed tokens` and `missing refresh token` cases which are\nunchanged."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:78287968",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the rework commit deletes all 108 tracked integration screenshots — unexplained scope creep carried by this PR**\n\n*(Anchored at the rework hunk of `host_session_adoption.dart` because that is the diff hunk of commit `887fedbb` — the actual deletions are the 108 binary files under `test/integration/screenshots/`.)*\n\nCommit `887fedbb` (\"gh-2657 Rework: address PR review comments\") deletes **every** tracked PNG under `test/integration/screenshots/`: `origin/main` has 108 files there, this branch has **0** (`git ls-tree` on both). The commit message and the PR description never mention it — the rework was supposed to touch `wide_layout_shell_drive.dart` and `host_session_adoption.dart` only.\n\nThe mechanical cause is identifiable: `flutter_app/test/cli_visual/fa_cli_visual_test.dart` (`setUpAll`, lines ~38–44) **deletes every `.png`/`.txt`** in that directory («Remove stale screenshots from previous runs so only the current run's output is left») before regenerating them. The rework run executed the visual suite, the suite wiped the directory, and the resulting working tree — deletions included — was committed.\n\nThese PNGs are not disposable build artifacts: `docs/agents/flutter-app.md:50` and `docs/agents/flutter-app-subsystems.md:249–250` document them as the committed visual record of the app, main's history shows them actively maintained (updated by gh-2573, gh-2589, gh-2597 PRs), and **no CI workflow regenerates them** — after merge they stay gone until someone remembers to re-run `flutter test test/cli_visual --tags integration` and commit.\n\n**Fix**: restore the deleted files before merge, e.g. `git checkout origin/main -- test/integration/screenshots` (or drop the 108 deletions from the PR). Nothing in the gh-2657 scope requires their removal."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:8724bd3f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Already addressed — the 108 screenshots are restored (⚠️ IMPORTANT, PRRT_kwDOTXdlLc7AWN72)**\n\nThe finding was real and the mechanical cause named in the thread is exactly\nright: the previous rework run executed the visual suite, whose `setUpAll`\nwipes `test/integration/screenshots/`, and the resulting deletions were swept\ninto the rework commit `887fedbb`.\n\n**Fixed by commit `f69b487d97`** («gh-2657: restore the 108 integration\nscreenshots wiped by the rework run») — a pure binary restore of every\ndeleted PNG, touching nothing else. Verified against the current head\n(`4b3dcdc81a`) before this reply:\n\n```bash\ngit ls-tree -r HEAD --name-only -- test/integration/screenshots | wc -l   # 117\ngit ls-tree -r origin/main --name-only -- test/integration/screenshots | wc -l   # 117\ngit diff origin/main HEAD --stat -- test/integration/screenshots | wc -l  # 0 — byte-identical\ngit status --porcelain -- test/integration/screenshots | wc -l            # 0 — clean\n```\n\n(The directory now tracks 117 files, not the 108 the thread counted at\nreview time: main itself gained files via the gh-2635 follow-up merge —\nboth sides match exactly, which is the invariant that matters.)\n\n- The gh-2657 rework scope is untouched by the restore: no gh-2657 file is\n  affected (`git show f69b487d97 --stat` lists only PNGs).\n- The round-1 fixes remain in place at the current head: the DrivePanel banner\n  routes through `_openDriveSignIn(ProductConfigScope.of(context))`\n  (`wide_layout_shell_drive.dart`), and `adoptedHostAccount` enforces the\n  both-tokens-decode contract (`jwtClaims(refreshToken) == null → null`).\n- Touched-surface suites re-ran green on the current merged head:\n  `test/boot/host_session_adoption_test.dart` + `test/drive/drive_shell_wiring_test.dart`\n  + `test/ui/styleguide_guard_test.dart` → 29 passed; `dart format\n  --set-exit-if-changed` clean on the rework files.\n- CI on the rework head: no failed checks.\n\nNothing in the gh-2657 scope requires the screenshots' removal; the deletions\nare fully reverted on this branch.\n\n— Audit (gh-957): no code change required — this thread is already addressed on the current head or an invalid finding. Resolved by rework run https://github.com/IstiN/flutter_agent_harness/actions/runs/47686635984."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:f85d0be8",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2657 adoption path is well-gated (absent `sessionAdopt` → byte-identical stock behavior; existing identity always wins; refresh rotation covered by tests) and golden/l10n coverage is complete, but one important gap remains: after this PR a host-only product can reach the DrivePanel's unauthenticated banner (adopted session → terminal refresh rejection), and that banner's «Sign in» still opens connection settings whose sign-in dialog is invisible on host-only channels — the exact dead end gh-2657 removes.\n\n**Key Issues**:\n- ⚠️ `wide_layout_shell_drive.dart:142` (unchanged panel block; thread anchored at :132) — DrivePanel banner sign-in routes to `openSettings()` on host-only channels; should reuse `_openDriveSignIn` (external `signInUrl` launch). Details: `outputs/pr_review_comments/comment1.md`\n- 💡 `host_session_adoption.dart:47` — doc claims \"both tokens decode\", code validates only the access token; align doc or add the refresh-token decode check. Details: `outputs/pr_review_comments/comment2.md`\n\n**Ranked digest** (no thread needed):\n- `flutter_app/lib/boot/app_boot.dart:500` — the adoption log prints `adopted.login`, which can be the host JWT's email claim; no other fa_network log prints the login — consider dropping it.\n- `flutter_app/lib/ui/widgets/wide_layout_shell_drive.dart:126` — while controller warmup is in flight the prompt can flash briefly before the panel mounts (`awaitingIdentity` is true in that window).\n- `flutter_app/lib/ui/widgets/wide_layout_shell_drive.dart:165` — host-only + `sessionAdopt` declared but `signInUrl` null falls back to `openSettings()` (dead end); consider keeping the hint-only prompt (`onSignIn: null`) in that case.\n\n**Next Steps**:\n1. Route the DrivePanel banner's `onSignIn` through `_openDriveSignIn` so host-only launches the host sign-in URL.\n2. Align the `adoptedHostAccount` refresh-token contract (validate or reword the doc).\n3. Author-side reminder (already flagged as C1 in the description): the AIN product profile outside this repo must declare `hostConnection.sessionAdopt` for production effect — the in-repo change alone stays inert."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-06:1ce6d92b",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 23f56e1db47970c898aefe8094c022b9dab5ee01 — stale base at 2026-12-06T13:55:02.669Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:97a42e26",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the DrivePanel's «Sign in» banner still routes to a dead end on host-only channels**\n\nAnchored at the added prompt action (line 132) because that is the hunk line —\nthe actual code in question is the unchanged `DrivePanel` construction below\n(`wide_layout_shell_drive.dart:142`).\n\nThe PR's own decision (description + the new `_openDriveSignIn` doc) is that on\nhost-only channels the product's reachable sign-in path is the external launch\nof `signInUrl`, because every entry to the network sign-in dialog is gated\nbehind `networksVisible`, which is false on host-only channels\n(`wide_layout_shell.dart:605`). The new `DriveSignInPrompt` correctly uses\n`_openDriveSignIn` for that — but the panel banner on this same surface still\nuses the old settings fallback:\n\n```dart\nreturn DrivePanel(\n  ...\n  onSignIn: () => unawaited(openSettings()),\n);\n```\n\nThis state becomes reachable **because of this PR**: boot now seeds a host-only\nproduct's wallet via adoption, so the product can enter the\nadopted → access expires → refresh terminally rejected (400/401/403)\n→ `_sessionExpired` → wallet retained → unauthenticated banner flow. Tapping\n«Sign in» opens connection settings whose network sign-in entry is invisible on\nhost-only channels — exactly the gh-2657 dead end this PR exists to remove.\n\nSuggested fix (one line): route the banner through the same helper so host-only\nlaunches the host sign-in URL too:\n\n```dart\nonSignIn: () => unawaited(\n  _openDriveSignIn(ProductConfigScope.of(context)),\n),\n```\n\nNon-host-only behavior is unchanged (the helper falls back to `openSettings()`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:f935e694",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (re-review round 2)\n\n**Summary**: Both round-1 findings are verifiably fixed in the rework commit (`887fedbb`): the DrivePanel «Sign in» banner now routes through `_openDriveSignIn` (host-only → external `signInUrl` launch, verified by the new wiring tests, 21/21 green in `test/boot/host_session_adoption_test.dart` + `test/drive/drive_shell_wiring_test.dart`), and `adoptedHostAccount` now enforces the documented both-tokens-decode contract. One important rework-regression remains: the same commit also deletes all 108 tracked PNGs under `test/integration/screenshots/` — a test-suite side effect (`fa_cli_visual_test.dart` wipes the directory on `setUpAll`) swept into the commit, unmentioned in the PR description; restore them before merge.\n\n**Key Issues**:\n- ⚠️ `flutter_app/lib/boot/host_session_adoption.dart:57` (anchor; deletions carried by commit `887fedbb`) — the rework commit deletes all 108 tracked `test/integration/screenshots/*.png` (main: 108, branch: 0); nothing in CI regenerates them. Details: `outputs/pr_review_comments/comment1.md`\n\n**Fixed from round 1** (dispositions in `findingReview`):\n- F1 (⚠️ → fixed): `wide_layout_shell_drive.dart:146-147` — panel banner routes through `_openDriveSignIn`; host-only launch + non-host-only fallback pinned by tests.\n- F2 (💡 → fixed): `host_session_adoption.dart:51-57` — refresh token must decode as a JWT (`jwtClaims(refreshToken) == null → nothing adopts`); corrupt-pair test added.\n\n**Ranked digest** (unchanged from round 1 — frozen lines, no thread needed):\n- `flutter_app/lib/boot/app_boot.dart:503` — the adoption log prints `adopted.login`, which can be the host JWT's email claim; no other fa_network log prints the login — consider dropping it.\n- `flutter_app/lib/ui/widgets/wide_layout_shell_drive.dart:126-128` — while controller warmup is in flight the prompt can flash briefly before the panel mounts (`awaitingIdentity` is true in that window).\n- `flutter_app/lib/ui/widgets/wide_layout_shell_drive.dart:158-170` — host-only + `sessionAdopt` declared but `signInUrl` null falls back to `openSettings()` (dead end); consider keeping the hint-only prompt (`onSignIn: null`) in that case.\n\n**Next Steps**:\n1. Restore the 108 deleted screenshots (`git checkout origin/main -- test/integration/screenshots`) or explicitly revert those deletions in the PR.\n2. Author-side reminder (description C1): the AIN product profile outside this repo must declare `hostConnection.sessionAdopt` for production effect — the in-repo change alone stays inert."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:f4d5c0a7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (re-review round 3)\n\n**Summary**: The round-2 regression is fixed: commit `f69b487d97` restores all 108 tracked `test/integration/screenshots/*.png`, and every restored blob is byte-identical to `origin/main` (full `ls-tree` diff verified; the commit touches nothing else). With F1 (banner → `_openDriveSignIn`) and F2 (both-tokens-decode adoption contract) already verified fixed in round 2 — 21/21 tests green — all registry findings are closed and the re-review scope (a pure binary restore) introduces nothing new.\n\n**Key Issues**: none — no blocking, important, suggestion or nit threads this round.\n\n**Ranked digest** (advisory only, unchanged from earlier rounds — frozen lines, no action required for merge):\n- `flutter_app/lib/boot/app_boot.dart:503` — the adoption log prints `adopted.login`, which can be the host JWT's email claim; no other fa_network log prints the login — consider dropping it.\n- `flutter_app/lib/ui/widgets/wide_layout_shell_drive.dart:126-128` — while controller warmup is in flight the prompt can flash briefly before the panel mounts (`awaitingIdentity` is true in that window).\n- `flutter_app/lib/ui/widgets/wide_layout_shell_drive.dart:158-170` — host-only + `sessionAdopt` declared but `signInUrl` null falls back to `openSettings()` (dead end); consider keeping the hint-only prompt (`onSignIn: null`) in that case.\n\n**Next Steps**:\n1. Merge — the in-repo scope is complete and consistent with the ticket.\n2. Author-side reminder (description C1, outside this repo): the AIN product profile must declare `hostConnection.sessionAdopt` (with the AIN client's `flutter.aiinAccess` / `flutter.aiinRefresh` key names) for production effect — the in-repo change alone stays inert."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-06:cd688bb5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel f69b487d97d57294cc4be45fc49cceeb08baecde — stale base at 2026-12-06T18:32:04.657Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-06:1795ace2",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Queue check: this PR has both human and AI approvals and R1 is reworked, yet the repo has not merged a single PR since ~13:00Z (11+ hours). The Quality/Binaries/JS gates keep re-pending on every bot main-merge but nothing ever completes or merges. Is the merge queue / gate runner fleet wedged? If the gates cannot complete, could a maintainer merge manually (or restart the merge bot)? AIN's Files = Drive rollout is blocked solely on this PR landing."
+    }
+  ]
+}
