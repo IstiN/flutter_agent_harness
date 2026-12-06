@@ -364,6 +364,7 @@ extension AgentCliProviderCommands on AgentCli {
       modelId: modelId,
       keyName: keyName,
       keyNotPersisted: persisted.keyNotPersisted,
+      keyless: token == null && keyName == null,
       editName: editName,
       existingEntry: existingEntry,
     );
@@ -404,6 +405,8 @@ extension AgentCliProviderCommands on AgentCli {
         // The just-saved entry IS the identity: the switch must state it
         // (pin + gate keying) instead of silently meaning "catalog".
         customName: entry?.name,
+        // gh-2660: the marker rides the immediate post-save switch too.
+        keyless: entry?.keyless ?? false,
       );
       return;
     }
@@ -451,6 +454,7 @@ extension AgentCliProviderCommands on AgentCli {
     required String modelId,
     required String? keyName,
     required bool keyNotPersisted,
+    required bool keyless,
     required String? editName,
     required CustomProviderEntry? existingEntry,
   }) async {
@@ -479,6 +483,11 @@ extension AgentCliProviderCommands on AgentCli {
       );
     }
     entry.keyNotPersisted = keyNotPersisted;
+    // gh-2660: a save with no typed token and no key slot records the
+    // DELIBERATE keyless intent (the marker the roles pins read). Any
+    // typed token — even a session-only one that could not persist — is a
+    // named credential and clears the marker.
+    entry.keyless = keyless;
     // The wizard persists via its own switch-time fire (below); only the
     // extension flows use the persisting variant of the shared helper.
     await saveCustomProviderEntry(entry, persist: false);
@@ -558,6 +567,9 @@ extension AgentCliProviderCommands on AgentCli {
       tokenKeyName: keyName,
       authHeader: entry.authHeader,
       customName: entry.name,
+      // gh-2660: a deliberate no-credential save pins keyless — a stale
+      // value under the endpoint's deterministic slot is never read.
+      keyless: entry.keyless,
     );
   }
 
@@ -1121,6 +1133,7 @@ extension AgentCliProviderCommands on AgentCli {
     String? authHeader,
     String? project,
     String? customName,
+    bool keyless = false,
   }) async {
     try {
       // The switch WRITES the pin: entry.name for a saved-custom switch,
@@ -1139,8 +1152,26 @@ extension AgentCliProviderCommands on AgentCli {
         // registry entry's keyName carries over — otherwise the pin silently
         // drops the scoped key and the next turn reads the (stale) catalog
         // env name instead ("the provider key reset itself").
-        final preservedName =
-            tokenKeyName ?? rolesKeyNameFor(spec.name, baseUrl);
+        // gh-2660: explicit keyless intent. A custom endpoint selected
+        // with no credential pins the EMPTY credential: no secret name is
+        // probed, no env ring is seeded, and a stale value under the
+        // endpoint's deterministic slot is never read (a fake token must
+        // not be the difference between a valid keyless connection and a
+        // failed switch). A saved entry's `keyless` marker is the
+        // deliberate choice; without the marker the intent is inferred
+        // only when NO key material resolves for the endpoint and no
+        // scoped name is known. Hosted catalog defaults are never
+        // inferred keyless — their missing-key refusal stays loud.
+        final keylessPin =
+            token == null &&
+            baseUrl != spec.defaultBaseUrl &&
+            (keyless ||
+                (tokenKeyName == null &&
+                    rolesKeyNameFor(spec.name, baseUrl) == null &&
+                    (providerKeyFor(spec, baseUrl) ?? '').isEmpty));
+        final preservedName = keylessPin
+            ? null
+            : (tokenKeyName ?? rolesKeyNameFor(spec.name, baseUrl));
         final pinnedKeyName = token != null
             ? (preservedName ?? CustomProviderRegistry.keyNameFor(baseUrl))
             : preservedName;
@@ -1163,8 +1194,18 @@ extension AgentCliProviderCommands on AgentCli {
         // switch re-seeds the pinned chain from `apiKey` as "the session's
         // live key material", so the stale startup key (resolved for a
         // different profile's endpoint) would otherwise clobber this
-        // switch's key on the next model pick.
-        apiKey = token ?? providerKeyFor(spec, baseUrl) ?? '';
+        // switch's key on the next model pick. A keyless pin forces the
+        // EMPTY session key — the stale key of the previous provider must
+        // never ride a later re-pin.
+        apiKey = keylessPin
+            ? ''
+            : (token ?? providerKeyFor(spec, baseUrl) ?? '');
+        // The previous chain is restored when the new pin fails to
+        // resolve (gh-2660 AC3): setDefaultChain mutates before
+        // applyToAgent throws, and a chain left pointing at the failed
+        // entry would persist the broken pin for the next boot.
+        final previousChain =
+            rolesResolver.config.roles[defaultModelRole] ?? const <ModelRef>[];
         try {
           rolesResolver.setDefaultChain([
             ModelRef(
@@ -1180,6 +1221,9 @@ extension AgentCliProviderCommands on AgentCli {
               modelId: modelId,
               baseUrl: baseUrl,
               apiKeyName: pinnedKeyName,
+              // gh-2660: the keyless pin carries NO key name — the resolver
+              // serves the empty credential without probing any secret.
+              keyless: keylessPin,
               authHeader: authHeader,
               // The chain serves from the pin: the CodeMie project must
               // ride it or the pin bills the DEFAULT project (issue
@@ -1189,6 +1233,9 @@ extension AgentCliProviderCommands on AgentCli {
           ]);
           rolesResolver.applyToAgent(agent);
         } on ConfigException catch (error) {
+          if (previousChain.isNotEmpty) {
+            rolesResolver.setRoleChain(defaultModelRole, previousChain);
+          }
           io.writeln('cannot switch provider: ${error.message}');
           return;
         }

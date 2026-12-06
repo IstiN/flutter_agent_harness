@@ -586,4 +586,358 @@ void main() {
     expect(store.map[entry.keyName], 'sk-typed-in-roles-mode');
     expect(io.out.toString(), isNot(contains('sk-typed-in-roles-mode')));
   });
+
+  group('gh-2660 — keyless custom entry survives a roles-mode switch', () {
+    /// The owner's shape: `kimi_ira` serves from a scoped store key and a
+    /// saved custom `local` entry (OpenAI-compatible, no credential) waits.
+    /// Records every (model, key) pair the scripted stream factory saw.
+    ({
+      AgentCli cli,
+      ModelRolesResolver resolver,
+      List<String> models,
+      List<String> keys,
+    })
+    kimiActiveWithLocalEntry({
+      Map<String, List<List<AssistantMessageEvent>>> scripts = const {},
+      CustomProviderRegistry? registryOverride,
+      ModelsConfig? modelsConfig,
+    }) {
+      final models = <String>[];
+      final keys = <String>[];
+      StreamFunction factory(String kind, String apiKey) {
+        return (model, context, {cancelToken}) {
+          models.add(model.id);
+          keys.add(apiKey);
+          final stream = AssistantMessageEventStream();
+          for (final event in (scripts[model.id] ?? const []).removeAt(0)) {
+            stream.push(event);
+          }
+          stream.end();
+          return stream;
+        };
+      }
+
+      final resolver = ModelRolesResolver(
+        config: ModelRolesConfig(
+          roles: const {
+            'default': [
+              ModelRef(
+                provider: 'openai',
+                modelId: 'kimi-for-coding',
+                baseUrl: 'https://api.kimi.com/coding/v1',
+                apiKeyName: 'FA_KEY_API_KIMI_COM_KIMI_IRA1',
+              ),
+            ],
+          },
+          retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+        ),
+        secrets: const {'FA_KEY_API_KIMI_COM_KIMI_IRA1': 'kimi-key'},
+        streamFactory: factory,
+      );
+      final registry =
+          registryOverride ??
+          CustomProviderRegistry([
+            CustomProviderEntry(
+              name: 'local',
+              apiType: 'openai',
+              baseUrl: 'http://127.0.0.1:800/v1',
+              modelId: 'llama3',
+            ),
+          ]);
+      final cli = AgentCli(
+        config: AgentCliConfig(
+          model: _placeholderModel,
+          apiKey: '',
+          env: env,
+          sessionRoot: '/sessions',
+          modelRolesResolver: resolver,
+          customProviders: registry,
+          modelsConfig: modelsConfig,
+          envVarValue: (_) => null,
+        ),
+        io: io,
+      );
+      return (cli: cli, resolver: resolver, models: models, keys: keys);
+    }
+
+    test(
+      'IT-1: /provider local pins keyless and kimi_ira is never called',
+      () async {
+        final fixture = kimiActiveWithLocalEntry(
+          scripts: {
+            'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi')],
+            'llama3': [_textTurn('llama3', 'local')],
+          },
+        );
+        final run = fixture.cli.run();
+
+        io.sendLine('/provider local');
+        await _waitFor(
+          () => io.out.toString().contains('switched provider to openai'),
+          reason: 'keyless switch success line',
+        );
+        io.sendLine('go');
+        await _waitFor(
+          () => fixture.models.isNotEmpty && !fixture.cli.isBusy,
+          reason: 'first turn served',
+        );
+        io.sendLine('/exit');
+        await run;
+
+        // AC1: exactly the local binding serves — its own endpoint, its own
+        // model, the EMPTY credential.
+        expect(
+          fixture.cli.agent.state.model.baseUrl,
+          'http://127.0.0.1:800/v1',
+        );
+        expect(fixture.cli.agent.state.model.id, 'llama3');
+        expect(fixture.models, [
+          'llama3',
+        ], reason: 'kimi_ira must receive zero calls');
+        expect(fixture.keys, [
+          '',
+        ], reason: 'the keyless pin serves the empty credential');
+        final chain = fixture.resolver.config.roles['default']!;
+        expect(chain.first.baseUrl, 'http://127.0.0.1:800/v1');
+        expect(chain.first.modelId, 'llama3');
+        expect(
+          chain.first.apiKeyName,
+          isNull,
+          reason: 'keyless and apiKeyName are mutually exclusive',
+        );
+        expect(chain.first.keyless, isTrue);
+        expect(io.out.toString(), isNot(contains('cannot switch provider')));
+      },
+    );
+
+    test('AC3: a keyed-missing switch fails loudly and stays atomic', () async {
+      final fixture = kimiActiveWithLocalEntry(
+        scripts: {
+          'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi')],
+          'keyed-model': [_textTurn('keyed-model', 'never')],
+        },
+        registryOverride: CustomProviderRegistry([
+          // A KEYED entry whose store slot is empty: never converts to
+          // keyless — the switch fails visibly and the old binding stays.
+          CustomProviderEntry(
+            name: 'keyed',
+            apiType: 'openai',
+            baseUrl: 'http://127.0.0.1:900/v1',
+            modelId: 'keyed-model',
+            keyName: 'FA_KEY_KEYED_SLOT',
+          ),
+          CustomProviderEntry(
+            name: 'local',
+            apiType: 'openai',
+            baseUrl: 'http://127.0.0.1:800/v1',
+            modelId: 'llama3',
+          ),
+        ]),
+      );
+      final run = fixture.cli.run();
+
+      io.sendLine('/provider keyed');
+      await _waitFor(
+        () => io.out.toString().contains('cannot switch provider'),
+        reason: 'visible keyed-missing failure',
+      );
+      io.sendLine('go');
+      await _waitFor(
+        () => fixture.models.isNotEmpty && !fixture.cli.isBusy,
+        reason: 'the old binding still serves',
+      );
+      io.sendLine('/exit');
+      await run;
+
+      final output = io.out.toString();
+      expect(
+        output,
+        isNot(contains('switched provider to openai')),
+        reason: 'no false success',
+      );
+      final chain = fixture.resolver.config.roles['default']!;
+      expect(
+        chain.first.baseUrl,
+        'https://api.kimi.com/coding/v1',
+        reason: 'the pin is unchanged',
+      );
+      expect(fixture.models, [
+        'kimi-for-coding',
+      ], reason: 'no silent fallback request to the next provider');
+      expect(fixture.keys, ['kimi-key']);
+    });
+
+    test('IT-1b: /model on an active keyless pin re-pins keyless', () async {
+      final fixture = kimiActiveWithLocalEntry(
+        scripts: {
+          'llama3': [_textTurn('llama3', 'local')],
+          'llama3-70b': [_textTurn('llama3-70b', 'local-big')],
+        },
+      );
+      final run = fixture.cli.run();
+
+      io.sendLine('/provider local');
+      await _waitFor(
+        () => io.out.toString().contains('switched provider to openai'),
+      );
+      io.sendLine('/model llama3-70b');
+      await _waitFor(
+        () => io.out.toString().contains('switched model to llama3-70b'),
+        reason: 'a same-endpoint model switch keeps the keyless binding',
+      );
+      io.sendLine('go');
+      await _waitFor(
+        () => fixture.models.contains('llama3-70b') && !fixture.cli.isBusy,
+      );
+      io.sendLine('/exit');
+      await run;
+
+      final chain = fixture.resolver.config.roles['default']!;
+      expect(chain.first.modelId, 'llama3-70b');
+      expect(chain.first.baseUrl, 'http://127.0.0.1:800/v1');
+      expect(chain.first.keyless, isTrue);
+      expect(chain.first.apiKeyName, isNull);
+      expect(fixture.models, [
+        'llama3-70b',
+      ], reason: 'no provider call served the switch itself');
+      expect(fixture.keys, [
+        '',
+      ], reason: 'no secret material may appear on the keyless re-pin');
+    });
+
+    test('IT-1c: /model <models: def> onto a keyless local endpoint '
+        'pins keyless', () async {
+      final fixture = kimiActiveWithLocalEntry(
+        scripts: {
+          'llama3-70b': [_textTurn('llama3-70b', 'local-big')],
+        },
+        modelsConfig: ModelsConfig(
+          custom: {
+            'local-big': const CustomModelDefinition(
+              provider: 'openai',
+              baseUrl: 'http://127.0.0.1:800/v1',
+              model: 'llama3-70b',
+            ),
+          },
+        ),
+      );
+      final run = fixture.cli.run();
+
+      io.sendLine('/model local-big');
+      await _waitFor(
+        () => io.out.toString().contains('switched model to local-big'),
+        reason: 'the keyless custom model switch must succeed',
+      );
+      io.sendLine('go');
+      await _waitFor(
+        () => fixture.models.contains('llama3-70b') && !fixture.cli.isBusy,
+      );
+      io.sendLine('/exit');
+      await run;
+
+      final chain = fixture.resolver.config.roles['default']!;
+      expect(chain.first.modelId, 'llama3-70b');
+      expect(chain.first.baseUrl, 'http://127.0.0.1:800/v1');
+      expect(chain.first.keyless, isTrue);
+      expect(chain.first.apiKeyName, isNull);
+      expect(fixture.models, [
+        'llama3-70b',
+      ], reason: 'kimi_ira receives zero calls');
+      expect(fixture.keys, ['']);
+    });
+
+    test('T3: an empty-token wizard save writes the keyless marker and the '
+        'next switch pins keyless even over a stale sentinel', () async {
+      // The wizard flow (roles mode): add provider with an EMPTY key.
+      final registry = CustomProviderRegistry([]);
+      final store = FakeSecureKeyStore()
+        // A stale sentinel under the endpoint's deterministic slot: the
+        // deliberate keyless save must ignore it (AC2/E1).
+        ..map['FA_KEY_127_0_0_1_1'] = 'sentinel-stale';
+      final cache = SecureKeyCache(store);
+      await cache.probe();
+      final scripts = <String, List<List<AssistantMessageEvent>>>{
+        'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi')],
+        'llama3': [_textTurn('llama3', 'local')],
+      };
+      final models = <String>[];
+      final keys = <String>[];
+      StreamFunction factory(String kind, String apiKey) {
+        return (model, context, {cancelToken}) {
+          models.add(model.id);
+          keys.add(apiKey);
+          final stream = AssistantMessageEventStream();
+          for (final event in (scripts[model.id] ?? const []).removeAt(0)) {
+            stream.push(event);
+          }
+          stream.end();
+          return stream;
+        };
+      }
+
+      final resolver = ModelRolesResolver(
+        config: ModelRolesConfig(
+          roles: const {
+            'default': [
+              ModelRef(
+                provider: 'openai',
+                modelId: 'kimi-for-coding',
+                baseUrl: 'https://api.kimi.com/coding/v1',
+                apiKeyName: 'FA_KEY_API_KIMI_COM_KIMI_IRA1',
+              ),
+            ],
+          },
+          retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+        ),
+        secrets: const {'FA_KEY_API_KIMI_COM_KIMI_IRA1': 'kimi-key'},
+        streamFactory: factory,
+      );
+      final cli = AgentCli(
+        config: AgentCliConfig(
+          model: _placeholderModel,
+          apiKey: '',
+          env: env,
+          sessionRoot: '/sessions',
+          modelRolesResolver: resolver,
+          customProviders: registry,
+          secureKeys: cache,
+          envVarValue: (_) => null,
+        ),
+        io: io,
+      );
+      final run = cli.run();
+
+      io.sendLine('/provider custom');
+      await _waitFor(() => io.out.toString().contains('type a number:'));
+      io.sendLine('1'); // openai-like
+      await _waitFor(() => io.out.toString().contains('base URL (empty ='));
+      io.sendLine('http://127.0.0.1:1');
+      await _waitFor(
+        () => io.out.toString().contains('provider name (empty ='),
+      );
+      io.sendLine('local');
+      await _waitFor(() => io.out.toString().contains('API key (empty for'));
+      io.sendLine('');
+      await _waitFor(() => io.out.toString().contains('model id (empty keeps'));
+      io.sendLine('llama3');
+      await _waitFor(
+        () => io.out.toString().contains('switched provider to openai'),
+        reason: 'the keyless wizard switch succeeds',
+      );
+      io.sendLine('/exit');
+      await run;
+
+      // The save wrote the DELIBERATE keyless marker.
+      final entry = registry.find('local')!;
+      expect(entry.keyName, isNull);
+      expect(entry.keyless, isTrue);
+      // The immediate post-save pin is keyless — the stale sentinel under
+      // the endpoint slot never reached the adapter or the output.
+      final chain = resolver.config.roles['default']!;
+      expect(chain.first.keyless, isTrue);
+      expect(chain.first.apiKeyName, isNull);
+      expect(chain.first.baseUrl, 'http://127.0.0.1:1');
+      expect(io.out.toString(), isNot(contains('sentinel-stale')));
+    });
+  });
 }

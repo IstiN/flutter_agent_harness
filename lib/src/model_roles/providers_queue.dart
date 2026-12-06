@@ -29,6 +29,7 @@ typedef KindBaseUrlModelKeyName = ({
   String? baseUrl,
   String model,
   String? keyName,
+  bool keyless,
 });
 
 /// The default cooldown when a 429 carries no `Retry-After` (issue #418
@@ -78,6 +79,7 @@ final class ProviderQueueEntry {
     this.ref,
     this.connectTimeout,
     this.streamIdleTimeout,
+    this.keyless = false,
   }) {
     if (!providerQueueKinds.contains(providerType)) {
       throw ArgumentError.value(
@@ -103,6 +105,13 @@ final class ProviderQueueEntry {
   /// Env var NAME holding the API key. Null inherits the resolved custom
   /// provider's key name (ref entries) — keys never ride in the blob.
   final String? apiKeyEnv;
+
+  /// DELIBERATE no-credential entry (gh-2660): the entry SERVES with the
+  /// EMPTY key instead of being skipped for a missing credential. A
+  /// queue built from explicitly keyless entries stays usable (E5) — the
+  /// old all-missing-key skip semantics only apply to entries that are
+  /// MEANT to carry a key. Mutually exclusive with [apiKeyEnv].
+  final bool keyless;
 
   /// Env var NAME holding a ChatGPT refresh token (`chatgpt-codex` entries,
   /// issue #1704): when the slot is selected the runtime mints the initial
@@ -196,6 +205,7 @@ final class ProviderQueueEntry {
               'model',
               'baseUrl',
               'apiKeyEnv',
+              'keyless',
               'refreshTokenEnv',
               'contextWindow',
               'maxTokens',
@@ -211,12 +221,21 @@ final class ProviderQueueEntry {
         '${unknown.map((k) => '"$k"').join(', ')} — carried as params',
       );
     }
+    final apiKeyEnv = _optionalString(config, 'apiKeyEnv', where);
+    final keyless = config['keyless'] == true;
+    if (keyless && apiKeyEnv != null) {
+      throw ConfigException(
+        '$where: "keyless" and "apiKeyEnv" are mutually exclusive — '
+        'a keyless entry takes no credential',
+      );
+    }
     return ProviderQueueEntry(
       providerType: providerType,
       model: model.trim(),
       baseUrl: _optionalString(config, 'baseUrl', where),
-      apiKeyEnv: _optionalString(config, 'apiKeyEnv', where),
+      apiKeyEnv: apiKeyEnv,
       refreshTokenEnv: _optionalString(config, 'refreshTokenEnv', where),
+      keyless: keyless,
       contextWindow: _optionalInt(config, 'contextWindow', where),
       maxTokens: _optionalInt(config, 'maxTokens', where),
       compaction: CompactionTuning.fromSection(
@@ -248,6 +267,13 @@ final class ProviderQueueEntry {
     final model = overrides?['model'] as String?;
     final baseUrl = overrides?['baseUrl'] as String?;
     final apiKeyEnv = overrides?['apiKeyEnv'] as String?;
+    final keyless = overrides?['keyless'] == true || resolved.keyless;
+    if (keyless && apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty) {
+      throw ConfigException(
+        '$where: "keyless" and "apiKeyEnv" are mutually exclusive — '
+        'a keyless entry takes no credential',
+      );
+    }
     final contextWindow = _optionalInt(
       overrides ?? const {},
       'contextWindow',
@@ -262,9 +288,14 @@ final class ProviderQueueEntry {
       baseUrl: (baseUrl != null && baseUrl.trim().isNotEmpty)
           ? baseUrl.trim()
           : resolved.baseUrl,
+      // gh-2660: a keyless referenced entry carries NO key name — the
+      // endpoint-scoped slot would never resolve and must never be probed.
       apiKeyEnv: (apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty)
           ? apiKeyEnv.trim()
+          : keyless
+          ? null
           : resolved.keyName,
+      keyless: keyless,
       contextWindow: contextWindow,
       maxTokens: maxTokens,
       compaction: CompactionTuning.fromSection(
@@ -282,6 +313,7 @@ final class ProviderQueueEntry {
       'model': model,
       if (baseUrl != null) 'baseUrl': baseUrl,
       if (apiKeyEnv != null) 'apiKeyEnv': apiKeyEnv,
+      if (keyless) 'keyless': true,
       if (refreshTokenEnv != null) 'refreshTokenEnv': refreshTokenEnv,
       if (contextWindow != null) 'contextWindow': contextWindow,
       if (maxTokens != null) 'maxTokens': maxTokens,

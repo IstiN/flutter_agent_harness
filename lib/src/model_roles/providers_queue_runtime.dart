@@ -209,12 +209,16 @@ List<ChainEntry> buildProviderQueueChain(
       entry,
       secrets,
     );
-    final keyEnv =
-        entry.apiKeyEnv ??
-        (entry.providerType == 'chatgpt-codex'
-            ? chatGptOAuthCredentialsEnvName
-            : null);
-    if (keyEnv == null) {
+    // gh-2660: an explicitly keyless entry serves the EMPTY credential —
+    // no key name is required, none is probed. The loud missing-key skip
+    // stays for entries that are MEANT to carry a key.
+    final String? keyEnv = entry.keyless
+        ? null
+        : entry.apiKeyEnv ??
+              (entry.providerType == 'chatgpt-codex'
+                  ? chatGptOAuthCredentialsEnvName
+                  : null);
+    if (keyEnv == null && !entry.keyless) {
       throw ConfigException(
         'queue entry ${entry.label} has no apiKeyEnv — keys never ride in '
         'the queue blob; name the env var holding the key',
@@ -245,9 +249,34 @@ List<ChainEntry> buildProviderQueueChain(
     for (final warning in binding.warnings) {
       warnings?.add('warning: binding — ${entry.label}: $warning');
     }
-    final stack = collectKeyStack(secrets, keyEnv);
+    final stack = keyEnv == null
+        ? const <ApiKeyCredential>[]
+        : collectKeyStack(secrets, keyEnv);
     if (stack.isEmpty && refreshValue.isEmpty) {
-      skipped_.add(_queueSkipLine(entry, keyEnv, refreshName));
+      if (keyEnv != null) {
+        skipped_.add(_queueSkipLine(entry, keyEnv, refreshName));
+        continue;
+      }
+      // gh-2660: a keyless entry never skips — it serves the EMPTY
+      // credential byte-parity with the resolver's gh-1570 keyless ring.
+      final spec0 = catalogProvider(binding.catalogRecord)!;
+      servingEntries?.add(entry);
+      chain.add(
+        ChainEntry(
+          model: buildCatalogModel(
+            spec0.name,
+            entry.model,
+            baseUrl: entry.baseUrl,
+            contextWindow: entry.contextWindow,
+            maxTokens: entry.maxTokens,
+          ),
+          keyRing: ApiKeyRing(
+            baseName: '',
+            credentials: const [ApiKeyCredential('', '')],
+          ),
+          streamForKey: (_) => factory(spec0.kind, ''),
+        ),
+      );
       continue;
     }
     final spec = catalogProvider(binding.catalogRecord)!;
@@ -272,7 +301,7 @@ List<ChainEntry> buildProviderQueueChain(
         ChainEntry(
           model: model,
           keyRing: ApiKeyRing(
-            baseName: keyEnv,
+            baseName: keyEnv ?? '',
             credentials: [ApiKeyCredential(refreshName, refreshValue)],
           ),
           streamForKey: _mintingStreamForKey(
@@ -289,7 +318,7 @@ List<ChainEntry> buildProviderQueueChain(
     chain.add(
       ChainEntry(
         model: model,
-        keyRing: ApiKeyRing(baseName: keyEnv, credentials: stack),
+        keyRing: ApiKeyRing(baseName: keyEnv ?? '', credentials: stack),
         streamForKey: (apiKey) =>
             inner, // single entry-bound adapter; the key is baked in
       ),

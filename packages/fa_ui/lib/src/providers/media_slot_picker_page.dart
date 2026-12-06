@@ -652,9 +652,17 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
       return;
     }
     final provider = widget.provider;
+    final keyless = switch (provider) {
+      // gh-2660: an entry that never remembered a key is keyless BY
+      // DESIGN — the synthesized host-scoped slot must not pretend a
+      // credential exists (the endpoint would never see it probed).
+      CustomProvider custom => !custom.requiresKey,
+      _ => false,
+    };
     final keyName = switch (provider) {
       ProviderPreset preset => hostedProviderKeyName(preset),
-      CustomProvider _ => ProviderRegistry.keyNameFor(_baseUrl),
+      CustomProvider custom =>
+        custom.requiresKey ? ProviderRegistry.keyNameFor(_baseUrl) : null,
       _ => null,
     };
     // The voice only applies to the TTS slot; an empty field clears it.
@@ -672,6 +680,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
           baseUrl: _baseUrl,
           modelId: model,
           apiKeyName: keyName,
+          keyless: keyless,
           voice: voice.isEmpty ? null : voice,
           providerId: switch (provider) {
             CustomProvider custom => custom.id,
