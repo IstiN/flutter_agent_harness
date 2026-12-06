@@ -742,6 +742,13 @@ String providersQueueYamlBody(List<ProviderQueueEntry> entries) {
     if (entry.refreshTokenEnv != null) {
       buffer.writeln('    refreshTokenEnv: ${entry.refreshTokenEnv}');
     }
+    // gh-2661: the explicit-selection marker rides the emitted config
+    // exactly like toJson — only when true, never for legacy entries
+    // (a writer adopting this helper must not silently drop the marker
+    // into legacy skip semantics).
+    if (entry.selectionExplicit) {
+      buffer.writeln('    selection: explicit');
+    }
     if (entry.contextWindow != null) {
       buffer.writeln('    contextWindow: ${entry.contextWindow}');
     }

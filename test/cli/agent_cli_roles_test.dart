@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:test/test.dart';
 
-import 'agent_cli_test_support.dart'
-    show FakeSecureKeyStore, messageText;
+import 'agent_cli_test_support.dart' show FakeSecureKeyStore, messageText;
 
 AssistantMessage _msg(
   String modelId, {
@@ -573,6 +572,7 @@ void main() {
         return stream;
       };
     }
+
     final resolver = ModelRolesResolver(
       config: ModelRolesConfig(
         roles: const {
@@ -639,6 +639,7 @@ void main() {
         return stream;
       };
     }
+
     final resolver = ModelRolesResolver(
       config: ModelRolesConfig(
         roles: const {
