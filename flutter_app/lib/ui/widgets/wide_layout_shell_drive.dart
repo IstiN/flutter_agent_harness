@@ -139,7 +139,12 @@ extension WideLayoutShellDrive on WideLayoutShellState {
       onUpload: () => unawaited(pickDriveUpload()),
       onDownloaded: (name, bytes) =>
           saveDriveDownload(name, bytes).then((_) => true),
-      onSignIn: () => unawaited(openSettings()),
+      // Same helper as the prompt above: on host-only channels the panel's
+      // unauthenticated banner launches the host signInUrl (the settings
+      // sign-in dialog is gated behind networksVisible, false here); the
+      // settings fallback stays everywhere else.
+      onSignIn: () =>
+          unawaited(_openDriveSignIn(ProductConfigScope.of(context))),
     );
   }
 

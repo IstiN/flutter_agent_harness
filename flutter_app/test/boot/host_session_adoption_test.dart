@@ -140,29 +140,28 @@ void main() {
       }
     });
 
-    test('a corrupt refresh token with a valid access token adopts nothing', () {
-      // The documented contract: BOTH tokens decode. A pair whose refresh
-      // token is garbage would pass the gate here and only die at the
-      // first rotation (terminal refresh rejection → the dead-end
-      // unauthenticated banner) — so it adopts nothing up front.
-      final access = jwt({'sub': 'u'}, now: _now);
-      expect(
-        adoptedHostAccount(
-          access: access,
-          refresh: 'not-a-jwt',
-          clock: () => _now,
-        ),
-        isNull,
-      );
-      expect(
-        adoptedHostAccount(
-          access: access,
-          refresh: 'a.b',
-          clock: () => _now,
-        ),
-        isNull,
-      );
-    });
+    test(
+      'a corrupt refresh token with a valid access token adopts nothing',
+      () {
+        // The documented contract: BOTH tokens decode. A pair whose refresh
+        // token is garbage would pass the gate here and only die at the
+        // first rotation (terminal refresh rejection → the dead-end
+        // unauthenticated banner) — so it adopts nothing up front.
+        final access = jwt({'sub': 'u'}, now: _now);
+        expect(
+          adoptedHostAccount(
+            access: access,
+            refresh: 'not-a-jwt',
+            clock: () => _now,
+          ),
+          isNull,
+        );
+        expect(
+          adoptedHostAccount(access: access, refresh: 'a.b', clock: () => _now),
+          isNull,
+        );
+      },
+    );
 
     test('missing refresh token is rejected (refresh cycle needs it)', () {
       final access = jwt({'sub': 'u'}, now: _now);

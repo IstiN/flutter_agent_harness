@@ -21,6 +21,7 @@ import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_sync_wiring.dart';
+import 'package:fa/services/drive/drive_provider_factory.dart';
 import 'package:fa/services/ext/extension_boot.dart';
 import 'package:fa/services/ext/web_ext_store.dart';
 import 'package:fa/ui/widgets/drive_panel.dart';
@@ -32,6 +33,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 
 AgentService _service(ExecutionEnv env) => AgentService(
   agent: Agent(
@@ -80,13 +83,16 @@ AgentService _service(ExecutionEnv env) => AgentService(
 /// [syncWiring] wraps the shell in a [DriveSyncScope] (gh-2657): pass a
 /// wiring whose identity never lands to stage the awaiting-identity Files
 /// surface. With [driveSyncProduct] the product also carries the
-/// driveSync flag + block (the wiring's own gate).
+/// driveSync flag + block (the wiring's own gate). [productConfig]
+/// overrides the built product entirely (the host-only banner surface,
+/// gh-2657 review thread).
 Future<(WideLayoutShellState, MemoryExecutionEnv, FaProductConfig)>
 pumpDriveShell(
   WidgetTester tester, {
   String extensionId = 'example-drive',
   DriveSyncWiring? syncWiring,
   bool driveSyncProduct = false,
+  FaProductConfig? productConfig,
 }) async {
   debugFaGlassAlwaysFake = true;
   addTearDown(() => debugFaGlassAlwaysFake = false);
@@ -110,20 +116,22 @@ pumpDriveShell(
   // app boots with (`appDriveBridge`): [extensionId] names the bridge
   // registration it needs — `example-drive` ships registered; any other
   // id is absent until an extension registers (the E3 race window).
-  final product = FaProductConfig(
-    productId: 'drive-host',
-    displayName: 'Drive Host',
-    featureFlags: {'drive', if (driveSyncProduct) 'driveSync'},
-    driveConfig: FaDriveConfig.fromJson(<String, String>{
-      'provider': 'jsr',
-      'extensionId': extensionId,
-    }),
-    driveSyncConfig: driveSyncProduct
-        ? FaDriveSyncConfig.fromJson(<String, Object?>{
-            'endpoint': 'https://platform.example/v1',
-          })
-        : null,
-  );
+  final product =
+      productConfig ??
+      FaProductConfig(
+        productId: 'drive-host',
+        displayName: 'Drive Host',
+        featureFlags: {'drive', if (driveSyncProduct) 'driveSync'},
+        driveConfig: FaDriveConfig.fromJson(<String, String>{
+          'provider': 'jsr',
+          'extensionId': extensionId,
+        }),
+        driveSyncConfig: driveSyncProduct
+            ? FaDriveSyncConfig.fromJson(<String, Object?>{
+                'endpoint': 'https://platform.example/v1',
+              })
+            : null,
+      );
 
   await tester.pumpWidget(
     MaterialApp(
@@ -307,4 +315,138 @@ void main() {
       expect(shell.section, WideShellSection.settings);
     },
   );
+
+  testWidgets(
+    'gh-2657 review: the DrivePanel auth banner sign-in launches the host '
+    'signInUrl on host-only channels (never the settings dead end)',
+    (tester) async {
+      // The provider answers every read with the typed unauthenticated
+      // envelope → the panel mounts over the unauthenticated state and the
+      // banner (the AC2 re-login affordance) is the surface under test.
+      appDriveBridge.registerProvider(
+        extensionId: 'drive-auth-it',
+        descriptor: {
+          'id': 'drive-auth-it',
+          'capabilities': <String, Object?>{'changes': false},
+          'methods': ['list', 'quota'],
+        },
+        invoke: (method, args) async => method == 'list'
+            ? {
+                'error': {'code': 'unauthenticated'},
+              }
+            : {
+                'error': {'code': 'invalidMethod'},
+              },
+      );
+      final launcher = _RecordingUrlLauncher();
+      final previousLauncher = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = launcher;
+      addTearDown(() => UrlLauncherPlatform.instance = previousLauncher);
+      // Host-only channels + signInUrl: every entry to the network
+      // sign-in dialog is gated behind networksVisible (false here), so
+      // the product's reachable sign-in path is the external launch.
+      final product = FaProductConfig.fromJson(<String, Object?>{
+        'productId': 'drive-host-only',
+        'displayName': 'Drive Host Only',
+        'channels': 'host-only',
+        'featureFlags': ['drive'],
+        'apiEndpoint': 'https://api.example/v1',
+        'authEndpoint': 'https://auth.example/authorize',
+        'signInUrl': 'https://host.example/signin',
+        'hostConnection': {
+          'baseUrl': 'https://api.example/v1',
+          'sessionBridge': {'storage': 'localStorage', 'key': 'bridge_key'},
+          'defaultModel': 'host/flash',
+        },
+        'drive': {'provider': 'jsr', 'extensionId': 'drive-auth-it'},
+      });
+      final (shell, _, _) = await pumpDriveShell(
+        tester,
+        extensionId: 'drive-auth-it',
+        productConfig: product,
+      );
+      expect(shell.driveController, isNotNull);
+      expect(find.byKey(const ValueKey('driveAuthBanner')), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('driveAuthBanner')),
+          matching: find.byType(TextButton),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        launcher.launches.map((record) => record.$1),
+        contains('https://host.example/signin'),
+        reason:
+            'host-only: the banner sign-in must launch the host signInUrl '
+            'externally — the settings sign-in dialog is unreachable here',
+      );
+      expect(
+        shell.section,
+        WideShellSection.drive,
+        reason: 'no dead-end navigation to the settings surface',
+      );
+    },
+  );
+
+  testWidgets(
+    'gh-2657 review: the DrivePanel auth banner sign-in keeps the settings '
+    'fallback on non-host-only channels',
+    (tester) async {
+      appDriveBridge.registerProvider(
+        extensionId: 'drive-auth-it',
+        descriptor: {
+          'id': 'drive-auth-it',
+          'capabilities': <String, Object?>{'changes': false},
+          'methods': ['list', 'quota'],
+        },
+        invoke: (method, args) async => method == 'list'
+            ? {
+                'error': {'code': 'unauthenticated'},
+              }
+            : {
+                'error': {'code': 'invalidMethod'},
+              },
+      );
+      final launcher = _RecordingUrlLauncher();
+      final previousLauncher = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = launcher;
+      addTearDown(() => UrlLauncherPlatform.instance = previousLauncher);
+      final (shell, _, _) = await pumpDriveShell(
+        tester,
+        extensionId: 'drive-auth-it',
+      );
+      expect(find.byKey(const ValueKey('driveAuthBanner')), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('driveAuthBanner')),
+          matching: find.byType(TextButton),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        shell.section,
+        WideShellSection.settings,
+        reason: 'non-host-only: the in-app sign-in dialog stays reachable',
+      );
+      expect(launcher.launches, isEmpty);
+    },
+  );
+}
+
+/// Mock seam for `url_launcher` (the dev dependency
+/// url_launcher_platform_interface exists exactly for this).
+final class _RecordingUrlLauncher extends UrlLauncherPlatform {
+  final launches = <(String, LaunchOptions)>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launches.add((url, options));
+    return true;
+  }
 }
