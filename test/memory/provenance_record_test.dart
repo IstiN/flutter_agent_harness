@@ -61,7 +61,10 @@ void main() {
     });
 
     test('record names the current totals', () {
-      expect(_count(content, RegExp(r'(\d+) live notes')), 793);
+      // 791 at the gh-2626 baseline + 2 post-restore additions (gh-2635:
+      // n_1031_7fb8, n_1032_5279) + 2 gh-2660 rework additions
+      // (n_1031_c8e6, n_1032_3008) — see PROVENANCE.md "Counts".
+      expect(_count(content, RegExp(r'(\d+) live notes')), 795);
       expect(_count(content, RegExp(r'(\d+) tombstones')), 172);
     });
 
@@ -200,7 +203,10 @@ void main() {
     test('corpus size equals the recorded totals', () {
       final notes = _idsIn('notes');
       final deleted = _idsIn('deleted');
-      expect(notes.length, 793, reason: '793 unique live ids');
+      // 791 at the gh-2626 baseline + 2 post-restore additions (gh-2635:
+      // n_1031_7fb8, n_1032_5279) + 2 gh-2660 rework additions
+      // (n_1031_c8e6, n_1032_3008).
+      expect(notes.length, 795, reason: '795 unique live ids');
       expect(
         notes.contains('n_0452_49a4'),
         isTrue,
