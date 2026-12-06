@@ -412,7 +412,7 @@ jobs:
         if: matrix.target == 'macos'
         working-directory: flutter_app
         shell: bash
-        # TZ=UTC — the golden clock contract (see ci.yml flutter-app-goldens).
+        # TZ=UTC — the golden clock contract (see golden-regen.yml).
         env:
           TZ: UTC
         run: flutter test test/goldens
