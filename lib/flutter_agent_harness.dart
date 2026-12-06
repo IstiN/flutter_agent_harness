@@ -253,6 +253,7 @@ export 'src/providers/google.dart';
 export 'src/providers/models_endpoint.dart';
 export 'src/providers/models_for_endpoint.dart';
 export 'src/providers/openai_completions.dart';
+export 'src/providers/openai_tool_name_codec.dart';
 export 'src/providers/openrouter_oauth.dart';
 export 'src/providers/provider_common.dart';
 export 'src/providers/provider_tuning.dart';

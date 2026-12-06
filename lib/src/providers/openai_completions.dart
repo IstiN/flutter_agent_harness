@@ -35,6 +35,7 @@ import '../model.dart';
 import '../types.dart';
 import 'aiin_auth.dart';
 import 'codemie_sso.dart' show codeMieRequestHeaders, isCodeMieBaseUrl;
+import 'openai_tool_name_codec.dart';
 import 'provider_common.dart';
 import 'transient_retry_stream.dart' show providerErrorDetailSeparator;
 
@@ -224,6 +225,12 @@ final class _OpenAICompletionsSession {
   final pendingReasoningDetailsByToolCallId = <String, String>{};
   var hasFinishReason = false;
 
+  /// gh-2653: the per-request provider-name plan — canonical registry ids
+  /// inside, grammar-safe wire names on the boundary. Built in [run]
+  /// BEFORE any HTTP traffic so a name collision fails locally (ErrorEvent)
+  /// instead of a provider 400.
+  late OpenAiToolNameCodec codec;
+
   TextStreamingBlock? textBlock;
   ThinkingStreamingBlock? thinkingBlock;
 
@@ -246,6 +253,14 @@ final class _OpenAICompletionsSession {
   /// placeholder — the turn survives and the model can explain the swap
   /// instead of dying with a raw API error.
   Future<void> run() async {
+    // gh-2653: build the bidirectional name plan from the active tools and
+    // every historical name this request serializes. A collision throws
+    // here — before `_startRequest` sends anything — and runProviderStream
+    // surfaces it as an ErrorEvent (fail locally, never a provider 400).
+    codec = OpenAiToolNameCodec.build(
+      activeNames: context.tools?.map((tool) => tool.name) ?? const [],
+      historyNames: _historyToolNames(context.messages),
+    );
     http.StreamedResponse response;
     try {
       response = await _startRequest();
@@ -272,7 +287,7 @@ final class _OpenAICompletionsSession {
             tools: context.tools,
           );
     final params = await applyPayloadHook(
-      _buildParams(model, retryContext, options, compat),
+      _buildParams(model, retryContext, options, compat, codec),
       model,
       options?.onPayload,
     );
@@ -682,7 +697,10 @@ final class _OpenAICompletionsSession {
     if (function is Map) {
       final name = function['name'] as String?;
       if (block.name.isEmpty && name != null) {
-        block.name = name;
+        // gh-2653: decode exactly once at ingestion — the block carries the
+        // canonical name so agent-facing ToolCalls, resend matching and
+        // history serialization all stay in canonical space.
+        block.name = codec.decode(name) ?? name;
       }
     }
   }
@@ -812,11 +830,14 @@ final class _OpenAICompletionsSession {
     if (name == null || name.isEmpty) {
       return null;
     }
+    // gh-2653: compare in canonical space — the stored block name was
+    // decoded at ingestion, so the re-sent provider alias must decode too.
+    final decoded = codec.decode(name) ?? name;
     final args = function['arguments'] is String
         ? function['arguments'] as String
         : '';
     final last = _lastToolCallBlock(blocks);
-    if (last == null || last.name.isEmpty || last.name != name) {
+    if (last == null || last.name.isEmpty || last.name != decoded) {
       return null;
     }
     final existing = last.partialArgs.toString();
@@ -843,7 +864,14 @@ final class _OpenAICompletionsSession {
     final function = toolCall['function'];
     final block = ToolCallStreamingBlock(
       id: id ?? '',
-      name: function is Map ? function['name'] as String? ?? '' : '',
+      // gh-2653: decode exactly once at ingestion (see
+      // [_applyToolCallIdentity]); unmapped aliases stay verbatim and fall
+      // through to the normal unknown-tool path downstream.
+      name: function is Map
+          ? codec.decode(function['name'] as String? ?? '') ??
+                function['name'] as String? ??
+                ''
+          : '',
       streamIndex: streamIndex,
     );
     if (streamIndex != null) {
@@ -1105,9 +1133,10 @@ Map<String, dynamic> _buildParams(
   Context context,
   OpenAICompletionsOptions? options,
   _ResolvedCompat compat,
+  OpenAiToolNameCodec codec,
 ) {
   final retention = _resolveCacheRetention(options);
-  final messages = _convertMessages(model, context, compat);
+  final messages = _convertMessages(model, context, compat, codec);
 
   final params = <String, dynamic>{
     'model': model.id,
@@ -1133,7 +1162,7 @@ Map<String, dynamic> _buildParams(
     params['temperature'] = options!.temperature;
   }
 
-  _applyToolsParam(params, context, compat);
+  _applyToolsParam(params, context, compat, codec);
 
   if (options?.toolChoice != null) {
     params['tool_choice'] = options!.toolChoice;
@@ -1291,9 +1320,10 @@ void _applyToolsParam(
   Map<String, dynamic> params,
   Context context,
   _ResolvedCompat compat,
+  OpenAiToolNameCodec codec,
 ) {
   if (context.tools != null && context.tools!.isNotEmpty) {
-    params['tools'] = _convertTools(context.tools!, compat);
+    params['tools'] = _convertTools(context.tools!, compat, codec);
   } else if (_hasToolHistory(context.messages)) {
     // Anthropic (via LiteLLM/proxy) requires tools param when conversation
     // has tool_calls/tool_results.
@@ -1330,6 +1360,7 @@ List<Map<String, dynamic>> _convertMessages(
   Model model,
   Context context,
   _ResolvedCompat compat,
+  OpenAiToolNameCodec codec,
 ) {
   final params = <Map<String, dynamic>>[];
 
@@ -1346,14 +1377,14 @@ List<Map<String, dynamic>> _convertMessages(
         params.add(converted);
       }
     } else if (message is AssistantMessage) {
-      final converted = _convertAssistantMessage(message, model);
+      final converted = _convertAssistantMessage(message, model, codec);
       if (converted != null) {
         params.add(converted);
       }
     } else if (message is ToolResultMessage) {
       // Tool results arrive in consecutive runs; convert the whole run (and
       // its image fan-out) in one go, then skip the consumed tail.
-      i = _convertToolResultRun(messages, i, model, compat, params) - 1;
+      i = _convertToolResultRun(messages, i, model, compat, params, codec) - 1;
     }
   }
 
@@ -1453,11 +1484,12 @@ Map<String, dynamic>? _convertUserMessage(UserMessage message) {
 Map<String, dynamic>? _convertAssistantMessage(
   AssistantMessage message,
   Model model,
+  OpenAiToolNameCodec codec,
 ) {
   final assistantMsg = <String, dynamic>{'role': 'assistant'};
 
   _applyAssistantContent(assistantMsg, message.content);
-  _applyAssistantToolCalls(assistantMsg, message.content, model);
+  _applyAssistantToolCalls(assistantMsg, message.content, model, codec);
 
   // Skip assistant messages that have no content and no tool calls.
   // When tool_calls are present, the OpenAI Chat Completions wire format
@@ -1524,6 +1556,7 @@ void _applyAssistantToolCalls(
   Map<String, dynamic> assistantMsg,
   List<ContentBlock> content,
   Model model,
+  OpenAiToolNameCodec codec,
 ) {
   final toolCalls = [
     for (final block in content)
@@ -1538,7 +1571,10 @@ void _applyAssistantToolCalls(
         'id': _normalizeToolCallId(toolCall.id, model),
         'type': 'function',
         'function': {
-          'name': toolCall.name,
+          // gh-2653: historical canonical names serialize to their
+          // grammar-safe aliases (pre-fix dotted histories replay with no
+          // migration); the in-memory call keeps its canonical identity.
+          'name': codec.encode(toolCall.name),
           'arguments': jsonEncode(toolCall.arguments),
         },
       },
@@ -1562,6 +1598,7 @@ int _convertToolResultRun(
   Model model,
   _ResolvedCompat compat,
   List<Map<String, dynamic>> params,
+  OpenAiToolNameCodec codec,
 ) {
   final imageBlocks = <Map<String, dynamic>>[];
   final videoBlocks = <Map<String, dynamic>>[];
@@ -1569,7 +1606,7 @@ int _convertToolResultRun(
 
   for (; j < messages.length && messages[j] is ToolResultMessage; j++) {
     final toolMessage = messages[j] as ToolResultMessage;
-    params.add(_convertToolResult(toolMessage, model, compat));
+    params.add(_convertToolResult(toolMessage, model, compat, codec));
     if (model.input.contains('image')) {
       imageBlocks.addAll(_toolResultImageParts(toolMessage));
     }
@@ -1604,6 +1641,7 @@ Map<String, dynamic> _convertToolResult(
   ToolResultMessage toolMessage,
   Model model,
   _ResolvedCompat compat,
+  OpenAiToolNameCodec codec,
 ) {
   // Extract text and image content.
   final textResult = [
@@ -1625,7 +1663,8 @@ Map<String, dynamic> _convertToolResult(
     'tool_call_id': _normalizeToolCallId(toolMessage.toolCallId, model),
   };
   if (compat.requiresToolResultName && toolMessage.toolName.isNotEmpty) {
-    toolResultMsg['name'] = toolMessage.toolName;
+    // gh-2653: the optional result name rides the same alias plan.
+    toolResultMsg['name'] = codec.encode(toolMessage.toolName);
   }
   return toolResultMsg;
 }
@@ -1661,13 +1700,17 @@ List<Map<String, dynamic>> _toolResultVideoParts(
 List<Map<String, dynamic>> _convertTools(
   List<Tool> tools,
   _ResolvedCompat compat,
+  OpenAiToolNameCodec codec,
 ) {
   return [
     for (final tool in tools)
       {
         'type': 'function',
         'function': {
-          'name': tool.name,
+          // gh-2653: definitions carry the grammar-safe wire alias
+          // (canonical dotted ids never reach a strict endpoint); every
+          // non-name field stays untouched.
+          'name': codec.encode(tool.name),
           'description': tool.description,
           'parameters': tool.parameters,
         },
@@ -1676,6 +1719,25 @@ List<Map<String, dynamic>> _convertTools(
         if (compat.sendsToolStrict) 'strict': false,
       },
   ];
+}
+
+/// Every canonical tool name this request serializes from history —
+/// assistant `tool_calls` names plus optional tool-result names. The codec
+/// plan covers them so pre-fix dotted histories replay as aliases.
+List<String> _historyToolNames(List<Message> messages) {
+  final names = <String>[];
+  for (final message in messages) {
+    if (message is AssistantMessage) {
+      for (final block in message.content) {
+        if (block is ToolCall && block.name.isNotEmpty) {
+          names.add(block.name);
+        }
+      }
+    } else if (message is ToolResultMessage && message.toolName.isNotEmpty) {
+      names.add(message.toolName);
+    }
+  }
+  return names;
 }
 
 Usage _parseChunkUsage(Map<String, dynamic> rawUsage, Model model) {
