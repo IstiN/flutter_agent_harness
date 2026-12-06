@@ -281,3 +281,54 @@ String headlessLivenessElapsedText(Duration elapsed) {
   final d = Duration(milliseconds: clamped);
   return d.inMinutes >= 1 ? '${d.inMinutes}m' : '${d.inSeconds}s';
 }
+
+/// How many job ids the drain-entry notice lists before folding the rest
+/// into a `…+N more` clause — bounded like every other job notice.
+const _drainNoticeMaxListedIds = 5;
+
+/// The model-facing drain-entry notice (gh-2494): the ONE
+/// `<system-notice>` the headless drain emits at its first round with
+/// live, notification-eligible shell jobs, alongside the host
+/// `⏳ waiting` line. It teaches the end-turn contract at the decision
+/// point: the run stays alive, ending/continuing to end the turn is
+/// correct, a settle starts the reaction turn. The wording keeps the
+/// honest fallbacks — quiet liveness notices only when
+/// `headless.shellJobQuietMs > 0`, and the ceiling/round-cap detach
+/// clause; it never promises a wake after drain disable, detach, or
+/// process death.
+///
+/// Pure text over bounded primitives — job ids/counts and configuration
+/// facts ONLY. There is deliberately no command/log parameter: a command
+/// body, log tail, or secret-shaped value cannot ride this notice (the
+/// IT-3 canary contract). Delivered through the cap-exempt notice lane
+/// (`Agent.steerNotice`), so it reaches the model at the settle reaction
+/// run's start poll — never its own model turn.
+String headlessDrainActiveNoticeText({
+  required List<String> jobIds,
+  required int quietMs,
+  required int drainMs,
+}) {
+  final listed = jobIds.length <= _drainNoticeMaxListedIds
+      ? jobIds.join(', ')
+      : '${jobIds.take(_drainNoticeMaxListedIds).join(', ')} '
+            '…+${jobIds.length - _drainNoticeMaxListedIds} more';
+  final quietLine = quietMs > 0
+      ? 'Interim quiet-liveness notices are configured (every '
+            '${headlessLivenessElapsedText(Duration(milliseconds: quietMs))}).'
+      : 'Interim quiet-liveness notices are off '
+            '(headless.shellJobQuietMs: 0).';
+  final ceilingLine = drainMs > 0
+      ? 'If the drain ceiling '
+            '(${headlessLivenessElapsedText(Duration(milliseconds: drainMs))}) '
+            'or its round cap is reached first, the job detaches (keeps '
+            'running) and the run exits without its result.'
+      : 'Shell-job draining is disabled (headless.shellJobDrainMs: 0).';
+  return '<system-notice>\n'
+      'Background shell-job drain active: ${jobIds.length} job(s) still '
+      'running ($listed). The run stays alive waiting for them — ending '
+      '(or keeping ended) your turn is correct; do not sleep or poll '
+      'bash_job in a loop. A job settle starts your next turn '
+      'automatically: read its result once, then finish. $quietLine '
+      '$ceilingLine\n'
+      '</system-notice>';
+}

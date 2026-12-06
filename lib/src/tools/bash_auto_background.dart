@@ -3,8 +3,10 @@
 /// background shell job — never killed, never restarted. The same process
 /// keeps running (it started as a registry job from the beginning), the
 /// pending tool call resolves exactly once with the backgrounded result,
-/// and the MODEL decides what happens next: wait for the settle, poll
-/// `bash_job output`, or stop the job and retry differently.
+/// and the MODEL decides what happens next: end the turn and let the
+/// settle wake it, keep doing other work, or stop the job and retry
+/// differently (gh-2494: polling is not a branch — `bash_job output`
+/// stays for a purposeful inspection only).
 ///
 /// The conversion notice rides the TOOL RESULT only (the channel decision
 /// in gh-1835): the result lands exactly where the model is already
@@ -34,10 +36,11 @@ import '../agent/stuck_tool.dart' show stuckBackgroundHandbackSentence;
 const defaultShellAutoBackgroundSeconds = 60;
 
 /// The backgrounded tool-result text for a call converted at the liveness
-/// threshold: job id, elapsed, log path, and the SHORT inline guidance with
-/// both branches — if the duration is unexpected, stop the job
-/// (`bash_job stop`) and retry differently; otherwise continue other work
-/// (the settle wakes the model) or poll `bash_job output`.
+/// threshold: job id, elapsed, log path, and the SHORT inline guidance —
+/// if the duration is unexpected, stop the job (`bash_job stop`) and
+/// retry differently; otherwise continue other work or end the turn (the
+/// settle wakes the model; gh-2494 — `bash_job output` stays for a
+/// purposeful inspection, not a poll loop).
 ///
 /// The text is anchored on [stuckBackgroundHandbackSentence] so the loop's
 /// background-hand-back recognition (`_isBackgroundHandback`) classifies it
@@ -68,7 +71,7 @@ String autoBackgroundHandbackText({
       '\n'
       'If this duration is unexpected: stop the job (bash_job action: stop, '
       'id: $jobId) and retry with a different approach or a bounded '
-      'timeout. Otherwise continue other work — you will be notified when '
-      'it finishes, or poll progress with bash_job (action: output, '
-      'id: $jobId).';
+      'timeout. Otherwise continue other work or end your turn — you will '
+      'be notified when it finishes (a purposeful inspection rides '
+      'bash_job action: output, id: $jobId; a poll loop does not).';
 }
