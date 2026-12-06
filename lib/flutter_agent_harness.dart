@@ -27,6 +27,7 @@ export 'src/agent/auto_compactor.dart'
         AutoCompactorPass,
         AutoCompactorSources;
 export 'src/agent/param_validator.dart';
+export 'src/agent/tool_concurrency_gate.dart';
 export 'src/agent/tool_registry.dart';
 export 'src/agent/finalize_gate.dart';
 export 'src/apps/js_app_errors.dart';
@@ -341,6 +342,7 @@ export 'src/tools/builtin_tools.dart';
 export 'src/tools/checkpoint_tool.dart';
 export 'src/tools/dynamic_message_tool.dart';
 export 'src/tools/image_pipeline.dart';
+export 'src/tools/image_pipeline_executor.dart';
 export 'src/tools/inspect_image.dart';
 export 'src/tools/inspect_image_stitch.dart';
 export 'src/tools/job_id_resolution.dart';

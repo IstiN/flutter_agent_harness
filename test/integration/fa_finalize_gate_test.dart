@@ -85,6 +85,16 @@ void main() {
 
   tearDown(() async {
     await mock.close();
+    // gh-2645 CI: the CLI subprocess can flush its last log line between
+    // recursive delete's listing and unlink ("Directory not empty",
+    // errno 39) — retry briefly before giving up.
+    for (var attempt = 0; attempt < 5 && tempDir.existsSync(); attempt++) {
+      try {
+        tempDir.deleteSync(recursive: true);
+      } on FileSystemException {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   });
 
