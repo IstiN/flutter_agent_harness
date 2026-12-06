@@ -5,12 +5,12 @@ import 'package:http/http.dart' as http; // the auto-update probe client
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/io.dart';
 import 'package:flutter_agent_harness/src/cli/network_commands.dart';
+import 'package:flutter_agent_harness/src/network/connector/connector_daemon_recovery_io.dart';
 import 'package:flutter_agent_harness/src/network/network_account_client.dart';
 // The ONLY place the core CLI imports the hub client package: downstream
 // forks that want a different or no hub client patch this import and the
 // 'hub' case in `builtInPlugin`.
 import 'fah_util.dart';
-import 'fah_connector.dart';
 import 'fah_connector_log.dart';
 
 /// `fa network` composition root: all host effects (home directory, HTTP,
@@ -60,6 +60,16 @@ Future<int> runNetworkCommand(List<String> args) async {
       // alive after login and across reboots; logout removes it.
       daemonLifecycle: (event) =>
           _followDaemonLifecycle(event, home: homeDir()),
+      // gh-2605: the persisted autostart definition, read-only — what
+      // launchd/systemd would start at the next login, distinct from the
+      // live daemon's `connector:` line above.
+      autostartStatus: () async {
+        final autostart = ConnectorAutoStart(homeDirectory: homeDir());
+        return networkAutostartStatusLine(
+          autostart.serviceManager,
+          installed: autostart.isInstalled,
+        );
+      },
       out: stdout.writeln,
       error: stderr.writeln,
     );
@@ -149,6 +159,16 @@ Future<CliNetworkPresence?> restoreNetworkPresence({
       ensureDaemonRunning: () => ensureConnectorDaemonRunning(
         homeDirectory: home,
         deviceId: device.deviceId,
+        resolveExe: wakeExecutable,
+        // gh-2605: a pre-#2592 enrollment has no launchd/systemd definition
+        // and no `fa network enroll` behind it — the on-demand recovery
+        // backfills the per-user service (once per home + version) before
+        // falling back to the unmanaged direct spawn.
+        autostartBackfill: ConnectorAutostartBackfill(
+          homeDirectory: home,
+          resolveExecutable: wakeExecutable,
+          packageVersion: fahPackageVersion,
+        ),
       ),
       directController: () {
         final env = LocalExecutionEnv(cwd: Directory.current.path);
