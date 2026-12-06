@@ -37,8 +37,11 @@
 // D-Bus-less and this suite fails there — the `browser-ext` tag keeps it in
 // the browser-ext.yml workflow's Chrome-for-Testing leg and out of every
 // other suite). The bundle compiles lazily in setUpAll and is reused while
-// newer than its inputs. No Chrome → loud ChromeLaunchException, like the
-// rest of test/browser_ext/.
+// newer than its enumerated inputs — that list is a SUBSET of the compiled
+// closure (the fixture entry imports the whole SDK barrel), so a
+// non-enumerated SDK edit does not trigger a local rebuild: force one with
+// `FAH_DRIVE_E2E_FORCE_BUILD=1`. No Chrome → loud ChromeLaunchException,
+// like the rest of test/browser_ext/.
 @Tags(['integration', 'browser-ext'])
 @TestOn('vm')
 @Timeout(Duration(minutes: 12))
@@ -370,6 +373,12 @@ void main() {
 /// the compiled JS + the production IndexedDB helpers + the fixture page.
 /// Skipped when the output is newer than every input (CI checkouts are
 /// always fresh and compile).
+///
+/// The staleness check keys off the enumerated [inputs] list — a SUBSET of
+/// the compiled closure (the entry imports the whole SDK barrel, so the
+/// bundle transitively depends on hundreds of unlisted files). A
+/// non-enumerated SDK edit will NOT trigger a local rebuild: force one
+/// with `FAH_DRIVE_E2E_FORCE_BUILD=1`.
 Future<void> _buildBundle() async {
   final repoRoot = Directory.current.resolveSymbolicLinksSync();
   final fixtureSrc = '$repoRoot/test/browser_ext/fixture/drive_web';
@@ -469,7 +478,19 @@ final class _Tab {
 
 /// Waits for the bundle to expose the op handler (fresh page or reload).
 Future<void> _waitBooted(_Tab tab) async {
-  tab.epoch = await tab.readEpoch();
+  try {
+    tab.epoch = await tab.readEpoch();
+  } on CdpException {
+    // The first evaluate can land before the Target.createTarget
+    // navigation commits: the initial empty document's origin is opaque,
+    // so `sessionStorage` access throws SecurityError there — the old
+    // unguarded read killed the whole suite from setUpAll on cold CI
+    // runners (gh-2635, run 47631106867). Tolerate it exactly like
+    // _reloadTab's poll: the pollUntil below reads only
+    // `typeof window.__driveE2e` (no storage access — safe on any
+    // document), so a 0 epoch here is harmless.
+    tab.epoch = 0;
+  }
   await pollUntil(
     () => tab.session.evaluate('typeof window.__driveE2e'),
     (v) => v == 'function',
