@@ -1122,6 +1122,17 @@ extension AgentCliProviderCommands on AgentCli {
     String? project,
     String? customName,
   }) async {
+    // gh-2661 (AC4): a switch never lands under a streaming run — the
+    // still-streaming OLD provider would keep appending events after the
+    // new identity's model_change record (the zombie the card forbids).
+    // The line-mode convention is startRun's busy note: wait out the run.
+    if (isBusy) {
+      io.writeln(
+        'a run is already streaming — wait for it to settle (or Ctrl+C '
+        'to stop it), then retry',
+      );
+      return;
+    }
     try {
       // The switch WRITES the pin: entry.name for a saved-custom switch,
       // null for a catalog switch. Session records below carry the pin
