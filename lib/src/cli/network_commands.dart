@@ -203,6 +203,13 @@ enum NetworkDaemonEvent { enrolled, loggedOut }
 typedef NetworkDaemonLifecycle =
     Future<void> Function(NetworkDaemonEvent event);
 
+/// gh-2605: read-only `fa network status` probe of the persisted autostart
+/// definition — returns the rendered `autostart:` row (see
+/// `networkAutostartStatusLine`), or null when there is nothing to report.
+/// The runner only prints it; status never installs, starts, stops or
+/// repairs anything and never sees the version stamp.
+typedef NetworkAutostartStatusReader = Future<String?> Function();
+
 /// Command-line controller. Secret values are accepted as inputs but never
 /// included in output, usage errors, or status rendering.
 final class NetworkCommandRunner {
@@ -219,6 +226,7 @@ final class NetworkCommandRunner {
     this.rosterReader,
     this.connectorHealth,
     this.daemonLifecycle,
+    this.autostartStatus,
     this.prompt,
     DateTime Function()? clock,
     void Function(String line)? out,
@@ -256,6 +264,11 @@ final class NetworkCommandRunner {
   /// Daemon follow-up of the account lifecycle (gh-2592), absent on hosts
   /// without a connector daemon.
   final NetworkDaemonLifecycle? daemonLifecycle;
+
+  /// Read-only autostart-definition probe for `fa network status`
+  /// (gh-2605), absent on hosts without the connector/autostart seam: the
+  /// `autostart:` row is printed only when the seam is present.
+  final NetworkAutostartStatusReader? autostartStatus;
   final DateTime Function() _clock;
   final void Function(String line) _out;
   final void Function(String line) _error;
@@ -567,6 +580,13 @@ fa network rename --clear               Clear THIS device's friendly name''';
       for (final line in networkStatusConnectorLines(health)) {
         _out(line);
       }
+    }
+    // gh-2605: the persisted launchd/systemd definition — separate from
+    // the live daemon above, read-only, never a service-active claim.
+    final readAutostart = autostartStatus;
+    if (readAutostart != null) {
+      final line = await readAutostart();
+      if (line != null) _out(line);
     }
     if (refreshFailure != null) {
       _error('fa network: $refreshFailure');
