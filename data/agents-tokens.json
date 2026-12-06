@@ -2,17 +2,6 @@
   "pr-2365": [
     {
       "leg": "review",
-      "at": "2026-11-22T07:59:47Z",
-      "prompt": 374604,
-      "completion": 27085,
-      "total": 401689,
-      "cacheRead": 3374656,
-      "requests": 61,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-22T09:13:16Z",
       "prompt": 135840,
       "completion": 8249,
@@ -6304,6 +6293,19 @@
       "total": 182389,
       "cacheRead": 1011776,
       "requests": 31,
+      "source": "",
+      "model": "glm-5.3-flash"
+    }
+  ],
+  "issue-2635": [
+    {
+      "leg": "dev",
+      "at": "2026-12-06T09:03:58Z",
+      "prompt": 3227206,
+      "completion": 107246,
+      "total": 3334452,
+      "cacheRead": 49716224,
+      "requests": 346,
       "source": "",
       "model": "glm-5.3-flash"
     }
