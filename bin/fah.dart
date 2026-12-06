@@ -50,6 +50,10 @@ Future<void> main(List<String> args) async {
       '[fd] raised soft file-descriptor limit: $fdSoftBefore → $fdSoftAfter',
     );
   }
+  // gh-2645: publish the isolate-backed media pipeline (package:image
+  // decode/resize/re-encode for read/inspect_image) — heavy pixel work
+  // never blocks the CLI's main isolate, capped at 2 concurrent decodes.
+  imagePipelineExecutor = IsolateImagePipelineExecutor();
   // Provider forensics composition root (gh-1395 review round 1): the
   // pure barrel carries only the contracts; the io seams (env knob
   // lookup, [conn-trace] stderr lines, the observed dart:io client, the

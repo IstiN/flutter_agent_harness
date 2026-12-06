@@ -15,6 +15,7 @@ import '../context.dart';
 import '../exceptions.dart';
 import '../types.dart';
 import 'agent_tool.dart';
+import 'tool_concurrency_gate.dart';
 import 'stuck_tool.dart';
 import 'foreground_call_budget.dart';
 import 'agent_loop.dart';
@@ -203,6 +204,12 @@ Future<ExecutedToolCallBatch> _executeToolCallsParallel(
   // One entry per started tool call, in assistant source order.
   final pending = <Future<_FinalizedToolCall>>[];
 
+  // gh-2645 ask 3: per-tool concurrency budgets declared via
+  // `AgentTool.maxConcurrent` — surplus parallel calls queue in arrival
+  // order instead of all starting at once. Gates are per tool NAME and
+  // shared across the batch; a queued call aborts promptly on cancel.
+  final gates = <String, ToolConcurrencyGate>{};
+
   for (final toolCall in toolCalls) {
     await emit(
       ToolExecutionStartEvent(
@@ -228,26 +235,46 @@ Future<ExecutedToolCallBatch> _executeToolCallsParallel(
         // Executes concurrently; tool_execution_end is emitted in completion
         // order as each call settles.
         pending.add(() async {
-          final executed = await _executePreparedToolCall(
-            toolCall,
-            toolExecutor,
-            cancelToken,
-            emit,
-            stuckTool: config.stuckTool,
-            foregroundCallBudget: config.foregroundCallBudget,
-            foregroundBudgetControls: config.foregroundBudgetControls,
-            pendingSteeringCount: config.pendingSteeringCount,
-          );
-          final finalized = await _finalizeExecutedToolCall(
-            context,
-            assistantMessage,
-            toolCall,
-            executed,
-            config,
-            cancelToken,
-          );
-          await _emitToolExecutionEnd(finalized, emit);
-          return finalized;
+          final gate = _concurrencyGateFor(context, toolCall, config, gates);
+          if (gate != null) {
+            try {
+              await gate.acquire(cancelToken);
+            } catch (error) {
+              // Aborted while queued: report the abandonment instead of
+              // executing (gh-2645 — Stop never waits behind the queue).
+              final finalized = _FinalizedToolCall(
+                toolCall,
+                _errorToolResult(error, toolName: toolCall.name),
+                true,
+              );
+              await _emitToolExecutionEnd(finalized, emit);
+              return finalized;
+            }
+          }
+          try {
+            final executed = await _executePreparedToolCall(
+              toolCall,
+              toolExecutor,
+              cancelToken,
+              emit,
+              stuckTool: config.stuckTool,
+              foregroundCallBudget: config.foregroundCallBudget,
+              foregroundBudgetControls: config.foregroundBudgetControls,
+              pendingSteeringCount: config.pendingSteeringCount,
+            );
+            final finalized = await _finalizeExecutedToolCall(
+              context,
+              assistantMessage,
+              toolCall,
+              executed,
+              config,
+              cancelToken,
+            );
+            await _emitToolExecutionEnd(finalized, emit);
+            return finalized;
+          } finally {
+            gate?.release();
+          }
         }());
     }
 
@@ -263,6 +290,27 @@ Future<ExecutedToolCallBatch> _executeToolCallsParallel(
   return ExecutedToolCallBatch(
     messages,
     terminate: _shouldTerminateToolBatch(finalizedCalls),
+  );
+}
+
+/// gh-2645 ask 3: the shared per-tool-name gate for [toolCall] when its
+/// registered [AgentTool] declares `maxConcurrent`, else `null` (the
+/// unbounded parallel default). Lookup goes through the same tool search
+/// the mode decision uses ([_findTool]); a tool missing from both lists
+/// fails later in the executor as `Tool not found` — never gated.
+ToolConcurrencyGate? _concurrencyGateFor(
+  Context context,
+  ToolCall toolCall,
+  AgentLoopConfig config,
+  Map<String, ToolConcurrencyGate> gates,
+) {
+  final tool = _findTool(context, toolCall.name, config);
+  if (tool is! AgentTool) return null;
+  final maxConcurrent = tool.maxConcurrent;
+  if (maxConcurrent == null || maxConcurrent < 1) return null;
+  return gates.putIfAbsent(
+    toolCall.name,
+    () => ToolConcurrencyGate(maxPermits: maxConcurrent),
   );
 }
 
@@ -453,7 +501,13 @@ Future<_ExecutedToolCallOutcome> _executePreparedToolCall(
           controls: foregroundBudgetControls,
           pendingSteeringCount: pendingSteeringCount,
         )
-      : run(cancelToken);
+      // gh-2645: on the plain path (supervision excluded for this tool) a
+      // token-ignoring tool used to pin the loop's await forever — Stop
+      // cancelled the run but the call never settled, so the host UI spun.
+      // Race the executor against the run token: cancellation lands, the
+      // call reports aborted immediately and the orphan future's eventual
+      // outcome is discarded.
+      : _runPlainWithStopRace(() => run(cancelToken), cancelToken);
   try {
     final result = await execution;
     acceptingUpdates = false;
@@ -469,6 +523,39 @@ Future<_ExecutedToolCallOutcome> _executePreparedToolCall(
           error is ToolValidationException || error is ToolNotFoundException,
     );
   }
+}
+
+/// gh-2645: the plain-path executor call, raced against the run token.
+/// When the token cancels first the race throws [CancelledException] —
+/// the catch above converts it into the aborted tool result — and the
+/// executor future's eventual outcome (value OR throw) is swallowed: an
+/// un-killable tool settling after Stop must not surface as an unhandled
+/// async error. With no token (or a token that fires only after the call
+/// settled) this is byte-identical to awaiting the executor directly.
+Future<ToolExecutionResult> _runPlainWithStopRace(
+  Future<ToolExecutionResult> Function() run,
+  CancelToken? cancelToken,
+) {
+  if (cancelToken == null) return run();
+  final raced = Completer<ToolExecutionResult>.sync();
+  unawaited(
+    run().then(
+      (result) {
+        if (!raced.isCompleted) raced.complete(result);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (!raced.isCompleted) raced.completeError(error, stackTrace);
+      },
+    ),
+  );
+  unawaited(
+    cancelToken.onCancel.then((_) {
+      if (!raced.isCompleted) {
+        raced.completeError(CancelledException(cancelToken.cancelReason));
+      }
+    }),
+  );
+  return raced.future;
 }
 
 /// Port of pi's `finalizeExecutedToolCall`: apply the `afterToolCall` hook's
@@ -613,7 +700,8 @@ ToolExecutionResult _cancelledToolResult(String name, CancelledException e) {
     content: [
       TextContent(
         text:
-            'Tool error ($name): run was aborted — tool not started'
+            'Tool error ($name): run was aborted — tool not started or '
+            'abandoned mid-flight'
             '${reason == null ? '' : ' (cancel reason: $reason)'}',
       ),
     ],

@@ -288,6 +288,21 @@
   `:table[:key][?params]`, `?q=SELECT`). FFI engine (`package:sqlite3`)
   exported only from `lib/io.dart`, passed via `builtinTools(env, sqlite:)`;
   without it a clean "not supported" note.
+- `lib/src/tools/image_pipeline_executor.dart` — injectable execution seam
+  for the heavy media pipeline (gh-2645): `read`/`inspect_image` consult the
+  boot-published process-global `imagePipelineExecutor` (the
+  `imageRegistryConfig` precedent) with `ProcessImageJob` /
+  `KeepOriginalImageJob` / `StitchTilesJob` — only bytes/strings cross the
+  seam, `Image` objects never do. The default
+  `InlineImagePipelineExecutor` is byte-identical to the direct
+  `package:image` calls (web keeps it); **IO host authors should publish
+  `IsolateImagePipelineExecutor()` (exported from `lib/io.dart`) at boot** —
+  the CLI does it in `bin/fah.dart`, the app in `main()` via
+  `image_pipeline_factory.dart` — so heavy decode/resize/re-encode never
+  blocks the UI isolate. The isolate executor also caps concurrent decodes
+  at 2 (`ToolConcurrencyGate`), and the read tool caches processed inline
+  payloads keyed path+mtime+size (`ProcessedImageCache`, LRU 8), so a
+  re-read of an unchanged image costs a stat, not a decode.
 - `lib/src/tools/shell_jobs.dart` — background shell jobs:
   `ShellJobRegistry` over the `BackgroundShell` capability
   (`execution_env.dart`; `LocalShell`/`LocalExecutionEnv` implement it,
