@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-05T23:58:41.236Z",
+  "ticketKey": "pr-2646",
+  "headSha": "0131bb09f9ddff771bf753347600d80050ebefcd",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:bbb6bd0780a5d1b6",
+      "size": 478
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:2a735491556c928a",
+      "size": 135294
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:942aec976887dba1",
+      "size": 2951070
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:054425482d3ce6e8",
+      "size": 503
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:5fa4d7cd546772c9",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:5ff8875ed9b3b68d",
+      "size": 3399
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:5677abd798c555d2",
+      "size": 1866
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:9196b78409782699",
+      "size": 2575
+    },
+    "request.md": {
+      "hash": "fnv1a64:6846128f1524fe09",
+      "size": 2236
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:6fb7faee1184764e",
+      "size": 534
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:ae07785ac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:3bebd518c4890e88",
+      "size": 2311
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:6846128f1524fe09",
+      "size": 2236
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Solid implementation of all four gh-2645 harness asks — cancellable plain-path tool calls, the off-isolate `ImagePipelineExecutor` seam (byte-identical inline default, isolate-backed at CLI + flutter_app boot), `AgentTool.maxConcurrent` back-pressure, and the `path+mtime+size` processed-image cache. All 16 pinned gh-2645 tests pass; `dart format` and targeted `dart analyze` are clean; the barrel/isolate-export placement follows the `SessionParseExecutor` precedent and the append-only barrel rule.\n\n**Key Issues**: None blocking. Two nit-level cleanups (digest, no threads needed):\n- `lib/src/tools/builtin_tools_image.dart:37` — `readProcessImage` (and its private dimension/byte aliases) no longer has any caller after the read tool moved to `ProcessImageJob`; delete or re-inline the facade wrapper.\n- `lib/src/tools/builtin_tools_read.dart` — `_imageToolResult` declares `Future<ToolExecutionResult?>` but never returns null, so the cache-hit path's `if (result != null)` fall-through is unreachable; tighten the type and drop the dead branch.\n\n**Next Steps**:\n1. Merge is safe as-is; the two nits can ride a follow-up cleanup.\n2. Scope note on ticket ask 2 (background-isolate handlers \"by default in the dispatcher\"): the opt-in seam is the right call given the pure-Dart `lib/` constraint (web must compile), but SDK embedders on IO hosts that never publish `imagePipelineExecutor` keep today's UI-blocking decode — worth a docs line in `docs/agents/` so host authors know to wire it."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-05:7a89fe7c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-05",
+      "updatedAt": "2026-12-05",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Solid implementation of all four gh-2645 harness asks — cancellable plain-path tool calls, the off-isolate `ImagePipelineExecutor` seam (byte-identical inline default, isolate-backed at CLI + flutter_app boot), `AgentTool.maxConcurrent` back-pressure, and the `path+mtime+size` processed-image cache. All 16 pinned gh-2645 tests pass; `dart format` and targeted `dart analyze` are clean; the barrel/isolate-export placement follows the `SessionParseExecutor` precedent and the append-only barrel rule.\n\n**Key Issues**: None blocking. Two nit-level cleanups (digest, no threads needed):\n- `lib/src/tools/builtin_tools_image.dart:37` — `readProcessImage` (and its private dimension/byte aliases) no longer has any caller after the read tool moved to `ProcessImageJob`; delete or re-inline the facade wrapper.\n- `lib/src/tools/builtin_tools_read.dart` — `_imageToolResult` declares `Future<ToolExecutionResult?>` but never returns null, so the cache-hit path's `if (result != null)` fall-through is unreachable; tighten the type and drop the dead branch.\n\n**Next Steps**:\n1. Merge is safe as-is; the two nits can ride a follow-up cleanup.\n2. Scope note on ticket ask 2 (background-isolate handlers \"by default in the dispatcher\"): the opt-in seam is the right call given the pure-Dart `lib/` constraint (web must compile), but SDK embedders on IO hosts that never publish `imagePipelineExecutor` keep today's UI-blocking decode — worth a docs line in `docs/agents/` so host authors know to wire it."
+    }
+  ]
+}
