@@ -54,6 +54,13 @@ class _LivenessRoutingStream {
   /// reliable way to know what a run was steered for.
   final lastUserTexts = <String>[];
 
+  /// The JOINED user-message texts AT call time, per [contexts] entry.
+  /// gh-2494: the drain-entry notice rides the notice runs' contexts
+  /// (queued at drain entry, delivered at the next run's start poll), so
+  /// the last user text is not necessarily the steered notice — the
+  /// classification and the notice extraction scan the whole snapshot.
+  final userTexts = <String>[];
+
   /// Whether each call CONTINUES a run after a tool result (vs starting
   /// fresh): a continuation's messages carry a [ToolResultMessage] ahead
   /// of the last user message — its last UserMessage is the STEER PAYLOAD
@@ -65,6 +72,11 @@ class _LivenessRoutingStream {
     }
     return '';
   }
+
+  String _joinedUserTexts(Context context) => [
+    for (final message in context.messages)
+      if (message is UserMessage) messageText(message),
+  ].join('\n');
 
   /// A continuation call's messages carry a [ToolResultMessage] ahead of
   /// the last user message; a fresh call's last message IS the user
@@ -84,16 +96,25 @@ class _LivenessRoutingStream {
   }) {
     contexts.add(context);
     final last = _lastUserText(context);
+    final joined = _joinedUserTexts(context);
     final continuation = _isToolContinuation(context);
     lastUserTexts.add(last);
+    userTexts.add(joined);
     continuations.add(continuation);
     final List<AssistantMessageEvent> script;
-    if (!continuation && last.contains(_livenessMarker)) {
+    // gh-2494: the drain-entry notice rides the notice runs' contexts as
+    // the LAST user message, and a run's history can carry an EARLIER
+    // notice's text — so the classification reads the whole call-time
+    // snapshot with the settle wake first (a settle notice always starts
+    // its own run; a liveness wake never shares a run with a settle).
+    if (!continuation && joined.contains('finished with exit code')) {
+      script = _settleScript;
+    } else if (!continuation &&
+        joined.contains(_livenessMarker) &&
+        !joined.contains('finished with exit code')) {
       script = _livenessScripts.isNotEmpty
           ? _livenessScripts.removeAt(0)
           : textTurn('noted.');
-    } else if (!continuation && last.contains('finished with exit code')) {
-      script = _settleScript;
     } else if (_leadScripts.isNotEmpty) {
       script = _leadScripts.removeAt(0);
     } else {
@@ -260,24 +281,43 @@ class _LivenessHarness {
   }
 
   /// The runs steered by interim liveness notices (in order), classified
-  /// by the CALL-TIME user text (the Context objects mutate as tool
+  /// by the CALL-TIME user texts (the Context objects mutate as tool
   /// rounds append results); continuation calls of a notice run (its
-  /// tool rounds) do not count.
+  /// tool rounds) do not count. gh-2494: the drain-entry notice may sit
+  /// after the steered notice in the same context — the scan covers the
+  /// whole snapshot.
   List<Context> get livenessRuns => [
     for (var i = 0; i < stream.contexts.length; i++)
       if (!stream.continuations[i] &&
-          stream.lastUserTexts[i].contains(_livenessMarker))
+          stream.userTexts[i].contains(_livenessMarker) &&
+          !stream.userTexts[i].contains('finished with exit code'))
         stream.contexts[i],
   ];
 
-  /// The call-time user text of the n-th liveness run (1-based).
+  /// The call-time text carrying the n-th liveness notice (1-based): the
+  /// enclosing `<system-notice>` block (gh-2494 — the drain-entry notice
+  /// may share the context; the block extraction reads the steered
+  /// notice, not the whole snapshot).
   String livenessNotice(int n) {
     var seen = 0;
     for (var i = 0; i < stream.contexts.length; i++) {
       if (!stream.continuations[i] &&
-          stream.lastUserTexts[i].contains(_livenessMarker)) {
+          stream.userTexts[i].contains(_livenessMarker) &&
+          !stream.userTexts[i].contains('finished with exit code')) {
         seen++;
-        if (seen == n) return stream.lastUserTexts[i];
+        if (seen == n) {
+          final text = stream.userTexts[i];
+          // The NEWEST marker occurrence is the steered notice — earlier
+          // occurrences are history (gh-2494: the drain notice and prior
+          // notices ride the same context).
+          final markerAt = text.lastIndexOf(_livenessMarker);
+          final start = text.lastIndexOf('<system-notice>', markerAt);
+          final end = text.indexOf('</system-notice>', markerAt);
+          return text.substring(
+            start < 0 ? 0 : start,
+            end < 0 ? text.length : end,
+          );
+        }
       }
     }
     fail('only $seen liveness notice(s) were steered');

@@ -392,7 +392,25 @@
   interim liveness notice (`job <id> running · <elapsed> · tail: …` +
   the bash_job escape hatch), skipped for a crossing the model probed
   itself (`bash_job status/output` bumps the entry's probe generation)
-  (gh-1459 ask #4). The headless `finally` then closes the session with
+  (gh-1459 ask #4). The wait contract the whole guidance stack teaches is
+  END-TURN (gh-2494): when only background jobs remain, the agent does
+  other work or ends its turn and the settle wake starts the reaction
+  run — polling evidence (run 46186528757: 81 minutes, 201 sleep cycles,
+  214 bash_job calls; gh-2554 recurrence: 499 requests, 472 shell) sits
+  in `docs/bench.md`. The tool/result wording carries it (bash
+  description, `background: true` result, auto-background + soft-yield
+  handbacks, `bash_job` description — retired: "check/poll progress with
+  bash_job"), and at the first drain round with live notification-
+  eligible shell jobs the host emits ONE bounded model-visible
+  `<system-notice>` (`Background shell-job drain active: N job(s) …
+  ending your turn is correct; a settle starts the next turn; quiet
+  notices only when shellJobQuietMs > 0; ceiling/round-cap detach is the
+  fallback`) through the cap-exempt notice lane (`Agent.steerNotice`,
+  gh-2623) — delivered at the reaction run's start poll, so the wake turn
+  costs zero extra model calls; the builder
+  (`headlessDrainActiveNoticeText`) takes ids/config primitives only, so
+  no command body, log tail, or secret can ride it. The headless
+  `finally` then closes the session with
   the SEAL (`Session.seal`, gh-1589): after the usage fold + the
   job-board/obligations/subagent flushes (close order: drain → usage
   fold → seal → exit, the REPL teardown seals the same way), every writer

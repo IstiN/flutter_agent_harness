@@ -229,6 +229,11 @@ extension AgentCliLifecycle on AgentCli {
       if (!namedWaiting) {
         namedWaiting = true;
         await _nameHeadlessWaiting();
+        // The ONE model-visible drain-entry notice (gh-2494), alongside
+        // the host line: at the decision point the model is told the
+        // drain is active and ending the turn is correct. Shell-scoped —
+        // a subagent-only drain teaches nothing about shell jobs.
+        _steerHeadlessDrainNotice();
       }
       await _headlessDrainRound(
         deadline,
@@ -282,6 +287,33 @@ extension AgentCliLifecycle on AgentCli {
   Future<void> _nameHeadlessWaiting() async {
     final snap = await waiting.snapshot();
     io.writeln('⏳ waiting: ${waiting.describe(snap)}');
+  }
+
+  /// Emits the ONE model-visible drain-entry notice (gh-2494): queued
+  /// through the cap-exempt notice lane (`Agent.steerNotice`) while the
+  /// host is idle, so it is delivered at the settle reaction run's start
+  /// poll — the wake turn costs zero extra model calls and the settle
+  /// notice wins alongside it. Never a fresh run: starting one here
+  /// would contradict the end-turn contract the notice itself teaches.
+  /// Eligibility mirrors the shell-job scope of the drain: only live,
+  /// notification-eligible shell jobs promise a settle wake; a
+  /// subagent-only drain emits nothing, and the `shellJobDrainMs: 0`
+  /// kill switch detaches at the action check before this runs. Quiet
+  /// facts ride the builder's honest branching. Emitted once per drain
+  /// (the `namedWaiting` round), so multiple jobs and later rounds cannot
+  /// duplicate it; the command body and log tail never join it.
+  void _steerHeadlessDrainNotice() {
+    final active = _headlessActiveShellJobs();
+    if (active.isEmpty) return;
+    agent.steerNotice(
+      UserMessage.text(
+        headlessDrainActiveNoticeText(
+          jobIds: [for (final job in active) job.id],
+          quietMs: config.headless.shellJobQuietMs,
+          drainMs: config.headless.shellJobDrainMs,
+        ),
+      ),
+    );
   }
 
   /// One drain round: wait for every active settle at once — bounded by

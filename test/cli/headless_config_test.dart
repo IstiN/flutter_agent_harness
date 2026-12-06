@@ -433,4 +433,75 @@ void main() {
       expect(headlessLivenessElapsedText(const Duration(seconds: -90)), '0s');
     });
   });
+
+  group('headlessDrainActiveNoticeText (the drain-entry notice, gh-2494)', () {
+    test('single job: contract, quiet-on clause, ceiling clause, id', () {
+      final text = headlessDrainActiveNoticeText(
+        jobIds: const ['sh-1-abc'],
+        quietMs: 5 * 60 * 1000,
+        drainMs: 30 * 60 * 1000,
+      );
+      expect(text, startsWith('<system-notice>'));
+      expect(text, endsWith('</system-notice>'));
+      expect(text, contains('drain active'));
+      expect(text, contains('sh-1-abc'));
+      expect(text, contains('1 job(s)'));
+      // The end-turn contract and the settle wake.
+      expect(text, contains('your turn'));
+      expect(text, contains('settle'));
+      expect(text, contains('do not sleep or poll'));
+      // Configuration facts, honestly branched.
+      expect(text, contains('every 5m'));
+      expect(text, contains('30m'));
+    });
+
+    test(
+      'quiet disabled: the off clause names the knob, no cadence promise',
+      () {
+        final text = headlessDrainActiveNoticeText(
+          jobIds: const ['sh-1-abc'],
+          quietMs: 0,
+          drainMs: 30 * 60 * 1000,
+        );
+        expect(text, contains('headless.shellJobQuietMs: 0'));
+        expect(text, isNot(contains('every ')));
+      },
+    );
+
+    test('many jobs: bounded id list with the overflow clause (E2)', () {
+      final text = headlessDrainActiveNoticeText(
+        jobIds: const [
+          'sh-1-a',
+          'sh-2-b',
+          'sh-3-c',
+          'sh-4-d',
+          'sh-5-e',
+          'sh-6-f',
+          'sh-7-g',
+        ],
+        quietMs: 0,
+        drainMs: 30 * 60 * 1000,
+      );
+      expect(text, contains('7 job(s)'));
+      expect(text, contains('sh-5-e'));
+      expect(text, isNot(contains('sh-6-f')));
+      expect(text, contains('+2 more'));
+    });
+
+    test('carries only ids/counts/config facts — no command or log content '
+        '(IT-3 shape)', () {
+      // The builder signature takes ids and configuration primitives
+      // ONLY: there is no parameter a command body, log tail, or any
+      // job-log content could ride in on.
+      final text = headlessDrainActiveNoticeText(
+        jobIds: const ['sh-1-abc'],
+        quietMs: 0,
+        drainMs: 30 * 60 * 1000,
+      );
+      expect(text, isNot(contains('FA_TOKEN')));
+      expect(text, isNot(contains('echo')));
+      expect(text, isNot(contains('tail:')));
+      expect(text, isNot(contains('Log:')));
+    });
+  });
 }
