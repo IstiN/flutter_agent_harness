@@ -1,0 +1,227 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06T20:58:21.475Z",
+  "ticketKey": "pr-2664",
+  "headSha": "fe02a490890b24a8a229e2af055b45538b9cf49a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f72671a252165095",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:b448ad8fc19c086c",
+      "size": 30452
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:390ec89b00c7085d",
+      "size": 2190
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:d57cb8d1bc0526a7",
+      "size": 4775
+    },
+    "request.md": {
+      "hash": "fnv1a64:7fa7b79b3275279a",
+      "size": 4434
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:bf6ad5212168a8d0",
+      "size": 720
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:885c81c3c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:7008ac5824c2479d",
+      "size": 4513
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7fa7b79b3275279a",
+      "size": 4434
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AX-e9",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/memory/provenance_record_test.dart:209",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the rework commit silently wiped a live memory note to an empty file (no tombstone)**\n\nCommit `0d13b1f08d` (this PR's rework) rewrote corpus note `n_0677_94f0` (\"Extension panel boot order: extension-host detection must run before local onboarding/restore…\") as an **empty** file: `.fah/memory/notes/n_0677_94f0_cbe83080.md` (23 lines of content) was deleted and `.fah/memory/notes/n_0677_94f0_e3b0c442.md` — a **0-byte** file whose fingerprint is the sha256 of the empty string — was added in its place. It is the only frontmatter-less note in the corpus (`grep -rL '^---' .fah/memory/notes` matches exactly this file), and `n_0677_94f0` has **no tombstone** under `.fah/memory/deleted/`.\n\nThis bypasses the corpus's deletion governance: deletions go through the real `memory delete` flow → a tombstone in `deleted/` (gh-2607 \"zero silent losses\", audited in gh-2626; AGENTS.md §Memory). The provenance pin at `test/memory/provenance_record_test.dart:209` (`795 unique live ids`) still passes because the count is arithmetically consistent — the husk keeps the same note id, so it counts as a rewrite — but one live note now carries **no content**: the boot-order invariant is silently lost from the corpus while the test certifies \"795 unique live ids\" over a record that includes a corrupt husk. Merging lands the corruption permanently (the content stays recoverable only via git history).\n\n**Fix**: restore the note content — `git show b78ba05ea3:.fah/memory/notes/n_0677_94f0_cbe83080.md` — into the note file via a normal memory write (which recomputes the content fingerprint), or, if the note is genuinely obsolete, delete it through the real `memory delete` flow so a tombstone records the removal. Either way the corpus must end the PR with zero empty note files."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:a8eed939",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: an explicit `keyless` marker is silently dropped when the entry's baseUrl equals the spec's default endpoint**\n\n`keylessPin` requires `baseUrl != spec.defaultBaseUrl` **even when the saved entry carries the explicit marker** (`keyless || (...)` — the marker only bypasses the inference half, not this guard). The PR's own contract says the marker wins unconditionally (changelog entry 2660 and `.fah/memory/notes/n_1031_c8e6_1cc9e627.md`: \"marker wins unconditionally\"); the ticket only forbids *inference* on hosted defaults.\n\nReachable corner: a custom entry deliberately saved with `keyless: true` whose baseUrl is the spec's default hosted URL (e.g. `api.openai.com`). On switch, the marker is ignored, `preservedName` falls through to the hosted chain-entry/entry key name, and the pin rides the named path — with a hosted env key present the switch serves *that* key on the custom entry; without, a missing-key refusal naming the hosted env var. Both contradict the user's recorded intent.\n\n**Fix**: let the explicit marker win for saved custom entries (keep the `baseUrl != defaultBaseUrl` guard on the *inference* branch only), or document the limitation where the marker is parsed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:a1ed0683",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `keyless` + `refreshTokenEnv` parses fine but silently drops the keyless marker at runtime**\n\n`fromJson`/`fromResolved` make `keyless` + `apiKeyEnv` a hard parse error (this hunk and `providers_queue.dart:271`), but the same contradiction with `refreshTokenEnv` is accepted. At chain build, `_chatGptRefreshCredential` (`providers_queue_runtime.dart:341`) reads `entry.refreshTokenEnv` without checking `entry.keyless`, so a `chatgpt-codex` entry with `keyless: true` + `refreshTokenEnv: X`:\n\n- X present in secrets → `refreshValue` non-empty → the keyless branch at `providers_queue_runtime.dart:263` is skipped entirely and the entry rides the OAuth-minting branch — the keyless marker is silently ignored;\n- X absent → the same config resolves keyless.\n\nSame config, environment-dependent intent — exactly the silent-drop class the `apiKeyEnv` check was added to prevent. **Fix**: extend the mutual-exclusion error to `refreshTokenEnv` (one more branch in both parse paths), mirroring the `keyless`+`apiKeyEnv` message."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:5ddeb788",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed on the rework head — `0e81c086e3` (`gh-2660: review rework — keyless media sends no Authorization header`).\n\n**What changed** (`flutter_app/lib/services/media_tools.dart`):\n\n- Added a shared `_authHeaders(MediaEndpoint)` guard (the `_minimaxHeaders` pattern — `if (endpoint.apiKey.isNotEmpty)`) and routed all four flagged builders through it:\n  - `_postJson` bearer branch (`media_tools.dart:775` in the rework tree) — image/video/music generation\n  - TTS `/audio/speech` (`media_tools.dart:203`)\n  - `_getJson` video-status poll (`media_tools.dart:701`)\n  - video content download `sendAuth` branch (`media_tools.dart:675` — now `sendAuth && endpoint.apiKey.isNotEmpty`)\n\nA keyless media call now carries **no** `authorization` header at all — never the malformed `Bearer ` value — on every path the reworked `MediaEndpoint.keyless` gate opens.\n\n**The deferred REG-2 assertion is in this lap too** (`flutter_app/test/media_tools_test.dart`):\n\n- `generate_image` group: `gh-2660 REG-2: a keyless override sends NO Authorization header (empty-credential boundary)` — asserts no `authorization` key (case-insensitive) reaches the request on the `/images/generations` path.\n- `speak` group: the same assertion for `/audio/speech`.\n\nBoth fail against the pre-fix headers (`Bearer ` present) and pass with the guard. `flutter test test/media_tools_test.dart` — 38 passed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:8964017d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Picked up (cheap, same-file rework) — fixed on the rework head, `0e81c086e3`.\n\n**What changed** (`lib/src/cli/provider_commands.dart`, `switchProvider`):\n\nThe `keylessPin` rule now reads\n\n```dart\nfinal keylessPin =\n    token == null &&\n    (keyless ||\n        (baseUrl != spec.defaultBaseUrl &&\n            tokenKeyName == null &&\n            rolesKeyNameFor(spec.name, baseUrl) == null &&\n            (providerKeyFor(spec, baseUrl) ?? '').isEmpty));\n```\n\n- The explicit saved-entry marker (`keyless`) is OR-ed **outside** the `baseUrl != spec.defaultBaseUrl` guard — the guard now applies to the *inference* branch only, exactly as the ticket requires (\"Hosted catalog defaults are never *inferred* keyless\"). A deliberate keyless save on the hosted default endpoint now pins the keyless ref instead of silently riding the hosted env key (or a loud missing-key refusal).\n- A freshly **typed** token still overrides a stored marker (`token == null` fronts the whole rule) — the ticket's \"deliberately configured real/fake custom key remains `named` and is not stripped\" is preserved.\n\n**Regression test** (`test/cli/agent_cli_roles_test.dart`, gh-2660 group): `review rework: an explicit keyless marker wins even on the hosted default endpoint` — a `keyless: true` entry on `https://api.openai.com/v1` switched while `kimi_ira` serves: the chain head pins `keyless: true`, `apiKeyName: null`, and the recorded adapter key is `''` (the hosted default never lends its env key). 17 passed in the file."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:513c7c95",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Picked up (cheap, same-file rework) — fixed on the rework head, `0e81c086e3`.\n\n**What changed** (`lib/src/model_roles/providers_queue.dart`):\n\n- `ProviderQueueEntry.fromJsonMap` (`providers_queue.dart:224–232`) — the mutual-exclusion check now rejects `keyless` together with `refreshTokenEnv`, mirroring the `apiKeyEnv` message: `\"keyless\" and \"refreshTokenEnv\" are mutually exclusive — a keyless entry takes no credential`.\n- `ProviderQueueEntry.resolvedRef` (`providers_queue.dart:268–280`) — the same rejection for the `{\"ref\": ...}` form (inline `provider_config.refreshTokenEnv` over a keyless referenced entry, or an inline `keyless: true` on a refresh-bearing override), in both trim-aware variants.\n\nThe environment-dependent silent drop is gone: a config that used to ride the OAuth-mint branch when the refresh env happened to be present (and resolve keyless when absent) is now a hard parse error naming the entry, in both parse paths. A keyless entry can no longer carry ANY credential channel — no `apiKeyEnv`, no `refreshTokenEnv`.\n\n**Regression test** (`test/model_roles/providers_queue_test.dart`, gh-2660 UT-3): a `chatgpt-codex` entry with `keyless: true` + `refreshTokenEnv` asserts the `ConfigException` naming both fields. 85 passed in the file."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:dd958ab9",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING — CI red on the rework head: `media_models_section_test.dart:161` \"a custom provider is picked by name and saved as its URL\"**\n\nCI check `Flutter app tests (shard 1/2)` on `b78ba05e`: `2639 tests passed, 3 failed` — this is one of the three. Reproduced locally at this head (not flaky, not foreign):\n\n```\nExpected: 'FA_KEY_ACME_EXAMPLE'\n  Actual: <null>\n```\n\nThe test encodes the **old** contract — \"Custom providers store their host-scoped key name\" — but this PR's picker change (`media_slot_picker_page.dart:664`) is exactly what makes `keyName` null for a `requiresKey == false` custom provider: the in-memory `Acme` provider in the test has no remembered key (`ProviderRegistry.inMemory()` has no keychain → `add` sets `requiresKey: false`), so keyless-by-design is the **intended** new behavior (it is this ticket's RCA fix for the media picker — \"always writes `ProviderRegistry.keyNameFor(baseUrl)` for a custom provider, even when no key exists\", ticket.md RCA).\n\n**Fix**: update the test to the new contract — expect `saved.keyless` isTrue and `saved.apiKeyName` isNull (the named row contract for keyed customs is already covered by the `requiresKey` branch). Same class of stale expectation also fails in `settings_providers_queue_test.dart` (see its thread)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:4de2433e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING — CI red on the rework head: `settings_providers_queue_test.dart:211` \"add runs the two-step provider→model picker and appends\"**\n\nCI check `Flutter app tests (shard 1/2)` on `b78ba05e`: `2639 tests passed, 3 failed` — this is the third. Reproduced locally at this head:\n\n```\nExpected: 'FA_KEY_ACME_EXAMPLE'\n  Actual: <null>\n```\n\nSame root cause as the `media_models_section_test` failure: the two-step provider→model picker builds the queue entry from the picker result, and for an in-memory `Acme` provider (no remembered key → `requiresKey == false`) the picker now records keyless-by-design — the queue entry is written with `apiKeyEnv: null` instead of the host-scoped name. The test asserts the old always-named contract.\n\n**Fix**: update the expectation — `added.keyless` isTrue, `added.apiKeyEnv` isNull. The queue runtime already serves such an entry correctly (the PR's own E5 suite is green: an explicitly keyless entry serves the empty credential and never skips).\n\n⚠️ Do **not** \"fix\" this by re-deriving `ProviderRegistry.keyNameFor(baseUrl)` for unkeyed providers in the picker — that is the exact stale-slot-probing behavior this ticket removes. The named entry contract stays reserved for providers that actually carry a key (`requiresKey == true`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:ab211b80",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING — CI red on the rework head, and this one is a REAL regression, not a stale test: `quick_model_chip_test.dart:289` \"host-only: picking a DIFFERENT host model updates the chip and the live connection (gh-2391 addendum 9 item 2)\"**\n\nCI check `Flutter app tests (shard 1/2)` on `b78ba05e`: `2639 tests passed, 3 failed`. Reproduced locally at this head:\n\n```\nExpected: 'bridged-secret'\n  Actual: ''\n```\n\nCausal chain (all verified in this tree):\n\n1. The test registers a **host-session** custom provider — `CustomProvider(provenance: 'host', kind: 'host-session')` — and `requiresKey` is never set, so it defaults **false** (`provider_registry.dart:39`).\n2. `registry.rememberSessionKey('host', 'bridged-secret')` stores the bridged credential — but `rememberSessionKey` does **not** flip `requiresKey` (only `rememberKey` does, `provider_registry.dart:266-286`).\n3. This hunk's keyless inference (`media_slot_picker_page.dart:659`, `!custom.requiresKey`) therefore classifies the provider **keyless-by-design** and saves `keyName: null`.\n4. The default-chat save path resolves `override.apiKeyName` → `_resolveKeyByName(registry, null)` → `''` (`default_chat_model.dart:169`) — the live connection reconfigures **without the bridged credential**.\n\nThis contradicts the ticket's preserve-list: *\"Flutter default/quick chat — Existing direct keyless behavior remains\"* and *\"host-session entries — Existing auth rules remain\"* (ticket.md capability tiering). The ticket's non-overlap section explicitly demands the default-chat path keep resolving keys as before; only the *keyless* custom case may resolve to `''`.\n\nNote the difference from the other two red tests: those providers have **no** key anywhere, so keyless-by-design is the intended new contract and only the test expectations are stale. Here the provider **has** a resolvable key (session-key store) and the inference silently drops it — a code defect on a preserve-listed path.\n\n**Fix options** (any one):\n- In the keyless switch, only claim keyless-by-design when the provider's key slot resolves empty through the host — the pattern already used at `add_provider_picker.dart:565`: `FaUiHost.resolveKey(ProviderRegistry.keyNameFor(_baseUrl), () => '').isEmpty` (session keys included).\n- Or flip `requiresKey` in `rememberSessionKey` too, so the marker tracks every key store the way `rememberKey` already does.\n- Or special-case `provenance: 'host'` entries as never-inferred-keyless.\n\nA test-only update here would codify the credential drop — the connection must keep serving `bridged-secret`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:36030ee1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — stale expectation updated to the keyless-by-design contract on the rework head (`4fab2b766a`).\n\n`flutter_app/test/media_models_section_test.dart` — \"a custom provider is picked by name and saved as its URL\" now asserts the new contract exactly as specified:\n\n```dart\nexpect(saved.keyless, isTrue);\nexpect(saved.apiKeyName, isNull);\n```\n\nThe in-memory `Acme` provider has no remembered key and nothing resolvable through the host chain, so keyless-by-design is the intended RCA behavior for this path (this thread's diagnosis confirmed). The named-row contract stays reserved for customs that carry a key — the sibling `requiresKey` case (a remembered key resolves through `FaUiHost.resolveKey` → the override saves the host-scoped `FA_KEY_<HOST>` name, `keyless` false) is unchanged and covered by the keyed-custom branch of the picker (`media_slot_picker_page.dart` `_save()`).\n\nNo production code changed for this thread; no `keyNameFor` re-derivation was reintroduced (per the thread guard shared with thread `PRRT_kwDOTXdlLc7AVelB`).\n\nVerified locally on the rework head: the full `flutter_app` suite run and `flutter test test/media_models_section_test.dart` — the test passes with the new expectations."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:a68d9874",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — stale expectation updated on the rework head (`4fab2b766a`), plus the code gap the new expectation exposed is closed.\n\n1. **Test** (`flutter_app/test/settings_providers_queue_test.dart` — \"add runs the two-step provider→model picker and appends\"): now asserts exactly the specified contract:\n\n```dart\nexpect(added.keyless, isTrue);\nexpect(added.apiKeyEnv, isNull);\n```\n\n2. **Code** — updating the test alone was not enough: the queue-entry builder in `flutter_app/lib/ui/screens/settings_sections.dart` dropped the picker's keyless marker (`apiKeyEnv: override.apiKeyName` only), so a keyless-by-design picker result parsed as a legacy entry that is MEANT to carry a key — the entry the queue would skip for a missing credential instead of serving with the empty one (E5 semantics in `ProviderQueueEntry.keyless`). The builder now threads the marker:\n\n```dart\nProviderQueueEntry(\n  providerType: override.providerKind,\n  model: override.modelId,\n  baseUrl: override.baseUrl.isEmpty ? null : override.baseUrl,\n  apiKeyEnv: override.apiKeyName,\n  keyless: override.keyless,\n  ...\n```\n\nand the re-pick `initial` override carries `keyless: initial.keyless`, so editing a keyless entry in place cannot silently downgrade it to a legacy entry.\n\nNo `ProviderRegistry.keyNameFor(baseUrl)` re-derivation for unkeyed providers was reintroduced — the named-entry contract stays reserved for providers that actually carry a key (`requiresKey == true` or a key resolvable through the live chain), exactly per this thread's guard (shared with thread `PRRT_kwDOTXdlLc7AVej1`).\n\nVerified locally on the rework head: the test passes, and the full `flutter_app` suite run is green on this tree."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:288f704d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed in code (real regression)** — rework head `4fab2b766a`. The test is untouched, as this thread requires: it reproduced red at `b78ba05e` (`Expected: 'bridged-secret' / Actual: ''`) and passes green on the rework head.\n\n**What changed** (`packages/fa_ui/lib/src/providers/media_slot_picker_page.dart`, `_save()`): the keyless-by-design claim no longer rests on `!custom.requiresKey` alone. It now consults the same resolution chain the consumers use — `resolveProviderKey(provider, registry:, keysStore:)` (session keys via `ProviderRegistry.keyFor`, the entry-scoped Copilot slot fallback, the host chain via `FaUiHost.resolveKey`, and the saved-keys store) — and claims keyless only when that resolves to the empty string:\n\n```dart\nfinal resolvedKey = switch (provider) {\n  CustomProvider custom => resolveProviderKey(\n    custom,\n    registry: widget.registry,\n    keysStore: SessionKeysScope.maybeOf(context),\n  ),\n  _ => '',\n};\nfinal keyless = switch (provider) {\n  CustomProvider custom => !custom.requiresKey && resolvedKey.isEmpty,\n  _ => false,\n};\nfinal keyName = switch (provider) {\n  ProviderPreset preset => hostedProviderKeyName(preset),\n  CustomProvider custom =>\n    custom.requiresKey || !keyless\n        ? ProviderRegistry.keyNameFor(_baseUrl)\n        : null,\n  _ => null,\n};\n```\n\n**Why this option (option 1 of the thread's list):**\n\n- A host-session entry with a bridged session key (`rememberSessionKey('host', 'bridged-secret')`) resolves NON-empty, so it keeps the NAMED row (`apiKeyName = ProviderRegistry.keyNameFor(baseUrl)`, `keyless: false`). The default-chat apply path (`_resolveKeyByName`) and the media/queue consumers (`MediaModelsStore.resolve` / queue boot via the app's `providerRegistry.keyValueForName(name)` chain) resolve the bridged value by that name — the live connection keeps serving `bridged-secret` (`quick_model_chip_test.dart` \"host-only: picking a DIFFERENT host model…\" now passes unchanged).\n- Option 2 (flipping `requiresKey` in `rememberSessionKey`) was rejected: `rememberSessionKey` deliberately never flips the persisted marker — the #2391 invariant (\"the bridged key is never written to providers.json, never flipped onto the entry's requiresKey marker, never persisted to any secure store\"). Flipping it would persist host-bridged state and break the invariant; the inference fix keeps the invariant intact.\n- Option 3 (`provenance: 'host'` special case) was rejected as too narrow: session keys are not the only non-`requiresKey` key source (saved-keys store / host chain entries resolve through the same helper), and a host entry with NO key would still need the keyless-by-design path.\n\nThreads `PRRT_kwDOTXdlLc7AVej1` / `PRRT_kwDOTXdlLc7AVelB` behavior is preserved: a `requiresKey == false` custom with nothing resolvable anywhere still records keyless-by-design (`keyName: null`), since `resolveProviderKey` returns `''` for it.\n\nVerified locally on the rework head: the full `flutter_app` suite run is green on this tree (the regression test included, expectations unchanged)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:09c22d5f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the rework commit silently wiped a live memory note to an empty file (no tombstone)**\n\nCommit `0d13b1f08d` (this PR's rework) rewrote corpus note `n_0677_94f0` (\"Extension panel boot order: extension-host detection must run before local onboarding/restore…\") as an **empty** file: `.fah/memory/notes/n_0677_94f0_cbe83080.md` (23 lines of content) was deleted and `.fah/memory/notes/n_0677_94f0_e3b0c442.md` — a **0-byte** file whose fingerprint is the sha256 of the empty string — was added in its place. It is the only frontmatter-less note in the corpus (`grep -rL '^---' .fah/memory/notes` matches exactly this file), and `n_0677_94f0` has **no tombstone** under `.fah/memory/deleted/`.\n\nThis bypasses the corpus's deletion governance: deletions go through the real `memory delete` flow → a tombstone in `deleted/` (gh-2607 \"zero silent losses\", audited in gh-2626; AGENTS.md §Memory). The provenance pin at `test/memory/provenance_record_test.dart:209` (`795 unique live ids`) still passes because the count is arithmetically consistent — the husk keeps the same note id, so it counts as a rewrite — but one live note now carries **no content**: the boot-order invariant is silently lost from the corpus while the test certifies \"795 unique live ids\" over a record that includes a corrupt husk. Merging lands the corruption permanently (the content stays recoverable only via git history).\n\n**Fix**: restore the note content — `git show b78ba05ea3:.fah/memory/notes/n_0677_94f0_cbe83080.md` — into the note file via a normal memory write (which recomputes the content fingerprint), or, if the note is genuinely obsolete, delete it through the real `memory delete` flow so a tombstone records the removal. Either way the corpus must end the PR with zero empty note files."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:32219e44",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The keyless intent threading is consistent across all six pin sites and the CLI/queue/fa_ui suites pass, but the new keyless media gate routes empty-key endpoints into header builders that still send `Authorization: Bearer ` unconditionally — violating the ticket's empty-credential boundary (`ticket.md:47`) on the image/TTS/video paths.\n\n**Key Issues**:\n- ⚠️ `flutter_app/lib/services/media_tools.dart` sends an empty bearer header on keyless media calls (only `_minimaxHeaders` guards `isNotEmpty`) — see inline thread at `media_models_store.dart:401`.\n- 💡 Explicit `keyless` marker silently dropped for a saved entry whose baseUrl equals the spec's default endpoint (`provider_commands.dart:1167`).\n- 💡 `keyless` + `refreshTokenEnv` queue entry parses but the marker is silently dropped at runtime depending on the env (`providers_queue.dart:226`).\n\n**Digest**:\n- `lib/src/cli/provider_commands.dart:1236` — a failed first-ever pin (empty previous chain) leaves the broken pin in the in-memory default chain; the rollback guard consciously skips the empty case (pre-existing shape).\n- Deferred REG-2 sentinel/header-absence byte-scan on the media keyless path (PR Notes) — fold into the ⚠️ fix.\n\n**Next Steps**:\n1. Guard all four media header builders with `if (endpoint.apiKey.isNotEmpty)` and add the media keyless header-absence test now.\n2. Decide: explicit marker wins at the default endpoint, or document the corner.\n3. Add the `keyless`×`refreshTokenEnv` parse rejection.\n\nTicket ACs: AC1–AC7 are covered by the new suites (IT-1, AC3 atomicity, AC6 restore, UT-3 round-trips, E5 queue) — verified green locally for `agent_cli_roles_test` + `agent_cli_folder_model_restore_test` + `providers_queue_test` (119 tests) and the four fa_ui suites (60 tests); `flutter_app` compaction IT suite could not run in this checkout (missing `.env` asset) — CI covers it. Legacy configs stay byte-identical (`toJson` omits `keyless` when false; absent field = legacy interpretation) — E7 honored."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:96bac204",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: keyless media calls still send `Authorization: Bearer ` (empty value)**\n\nThis gate change (`media_models_store.dart:401`) makes a keyless override usable with an empty `apiKey`, and the media picker now records keyless-by-design for `requiresKey == false` custom providers. That newly routes empty-key `MediaEndpoint`s into `flutter_app/lib/services/media_tools.dart` header builders — **none of which guard the empty key** except `_minimaxHeaders`:\n\n- `_postJson` (`media_tools.dart:771`): `'authorization': 'Bearer ${endpoint.apiKey}'` — image/video/music generation path\n- TTS `/audio/speech` (`media_tools.dart:203`) — unconditional\n- `_getJson` video-status poll (`media_tools.dart:695`) — unconditional\n- video content download (`media_tools.dart:669`, `sendAuth` branch) — unconditional\n\nA keyless image/TTS/video slot therefore sends `Authorization: Bearer ` (empty bearer) on the wire. This contradicts the ticket's empty-credential boundary — `ticket.md:47`: *\"A keyless pin probes no catalog or endpoint-scoped secret names and sends no `Authorization: Bearer` value\"* — and the PR's own claim (\"keyless media slots serve without an Authorization header\", PR Notes). No other provider's credential leaks (the value is empty), but a strict no-auth local server can reject a malformed bearer, and the documented boundary is not met on the paths this PR opens.\n\n**Fix**: apply the `_minimaxHeaders` pattern (`if (endpoint.apiKey.isNotEmpty)`) to all four builders, and add the deferred REG-2 header-absence assertion for the media keyless path now (the PR Notes defer it to a follow-up — this finding is exactly the hole that assertion would have caught)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:712e78ef",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review (round 2) — REQUEST_CHANGES\n\n**Summary**: The rework verifiably fixes all three round-1 findings (F1 keyless media empty-bearer, F2 marker-at-default-endpoint, F3 keyless×refreshTokenEnv — each cited in the registry dispositions, all fixing suites green locally), but CI is red on the rework head: `Flutter app tests (shard 1/2)` fails with 3 deterministic test failures caused by the picker's keyless-by-design change.\n\n**Key Issues**:\n- 🚨 `media_models_section_test.dart:161` — stale old-contract expectation (`FA_KEY_ACME_EXAMPLE` → null); update the test to the keyless-by-design contract.\n- 🚨 `settings_providers_queue_test.dart:211` — same root cause in the queue two-step picker; expect `keyless: true` / `apiKeyEnv` null.\n- 🚨 `quick_model_chip_test.dart:289` — **real regression**: a session-keyed host-session provider is misclassified keyless (`!custom.requiresKey` misses `rememberSessionKey` keys) and the live connection drops its bridged credential — contradicts the ticket's preserve-list for the default-chat path.\n\n**Next Steps**:\n1. Update the two stale tests to the new keyless-by-design contract (never re-derive the host-scoped name for unkeyed providers).\n2. Fix the keyless inference to consult resolvable keys (session store included) before claiming keyless-by-design — see thread 3 for options.\n3. Re-run the `Flutter app tests` shards green.\n\nRegistry dispositions: F1 **fixed** (`_authHeaders` guard on all four media header builders + REG-2 header-absence tests), F2 **fixed** (marker wins unconditionally; default-endpoint guard now inference-only + rework test), F3 **fixed** (`keyless`×`refreshTokenEnv` rejected in both queue parse paths + rework test). Verified locally: root CLI/queue suites 120 green (incl. both rework tests), `media_tools_test` + compaction IT 49 green (incl. both new REG-2 tests), the three CI failures reproduced red at `b78ba05e`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:c08fdd33",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review (round 3) — REQUEST_CHANGES\n\n**Summary**: All three round-2 BLOCKING findings (F4/F5/F6) are verifiably fixed on this head — the two stale test expectations were updated to the keyless-by-design contract, the queue builder threads the keyless marker, and the picker's keyless inference now consults the full key-resolution chain (session keys included), with the previously failing CI tests passing unchanged expectations where code was the fix (27 app tests + 57 fa_ui tests green locally). One new ⚠️: the rework commit silently wiped memory note `n_0677_94f0` into a 0-byte file without a tombstone — data loss in the governed corpus.\n\n**Key Issues**:\n- ⚠️ `.fah/memory/notes/n_0677_94f0_e3b0c442.md` — empty rewrite of a live note, no tombstone (see inline thread at `test/memory/provenance_record_test.dart:209`).\n\n**Next Steps**:\n1. Restore `n_0677_94f0`'s content (`git show b78ba05ea3:.fah/memory/notes/n_0677_94f0_cbe83080.md`) or tombstone it via the real `memory delete` flow — zero empty note files in the corpus.\n2. Re-merge/rebase onto current main is already done (gh-2635 content); CI green on the three previously red tests.\n\n**Registry dispositions**: F4 **fixed** (`flutter_app/test/media_models_section_test.dart:163-170` — keyless expectations), F5 **fixed** (`flutter_app/test/settings_providers_queue_test.dart:205-212` + `flutter_app/lib/ui/screens/settings_sections.dart:1002-1005,1025-1028` — builder threads `keyless` from `initial` and `override`), F6 **fixed in code** (`packages/fa_ui/lib/src/providers/media_slot_picker_page.dart:655-682` — keyless-by-design now requires `resolveProviderKey` empty; a resolvable session/bridged key keeps the named row and the consumer's `keyValueForName` serves the same value; `quick_model_chip_test.dart` passes with unchanged expectations). Verified locally: `flutter test test/media_models_section_test.dart test/settings_providers_queue_test.dart test/quick_model_chip_test.dart` — 27 passed; `packages/fa_ui` picker/keyless/media-store suites — 57 passed; `dart test test/memory/provenance_record_test.dart` — 7 passed.\n\n**Digest**:\n- `test/integration/screenshots/*.png` — ~80 regenerated `cli_visual` artifacts + 10 deletions ride in the rework commits; generated, unpinned by any test, no invariant touched (informational).\n\nTicket ACs: the keyless-switch scope (IT-1/IT-1b/IT-1c, AC3 atomicity, E5 queue, E7 legacy compatibility) was verified in rounds 1–2 and is untouched by these hunks; the rework laps only touch the fa_ui/flutter_app picker + queue-builder path, all green here."
+    }
+  ]
+}
