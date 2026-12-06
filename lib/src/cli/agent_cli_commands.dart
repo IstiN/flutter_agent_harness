@@ -1053,11 +1053,22 @@ extension ProviderQueueEditor on AgentCli {
       _queueEditFail('could not write $path');
       return;
     }
-    await _rebuildProviderQueueRuntime();
-    io.writeln(
-      'providersQueue updated (${next.length} entries) → $path — '
-      'live from the next turn',
-    );
+    // gh-2661 (AC3): a failed rebuild leaves the PREVIOUS runtime
+    // installed — claiming "live from the next turn" here would present
+    // the old provider as the newly selected one. The failure says what
+    // actually serves.
+    if (await _rebuildProviderQueueRuntime()) {
+      io.writeln(
+        'providersQueue updated (${next.length} entries) → $path — '
+        'live from the next turn',
+      );
+    } else {
+      io.writeln(
+        'queue file written to $path, but the previous queue stays '
+        'active: reload failed (see above) — fix the key or re-select; '
+        'nothing from this write is live',
+      );
+    }
   }
 
   /// The queue file the edit must land in, or null when the edit is
@@ -1101,11 +1112,14 @@ extension ProviderQueueEditor on AgentCli {
 
   /// Rebuilds the queue runtime from the boot scopes after an edit so the
   /// next run resolves through the fresh queue (turn-boundary liveness).
+  /// Returns whether the rebuild SUCCEEDED: false means the old runtime
+  /// (or none) is still installed and the caller must not claim liveness
+  /// (gh-2661 AC3 — the failure's ConfigException line already printed).
   /// [warn] keeps the rebuild's skip/binding warnings loud — true for a
   /// user-initiated edit (the reload is the only channel those lines
   /// reach), false for the boot-time quota-feed rebind (the boot already
   /// rendered the same lines; gh-1781 AC2 prints them once).
-  Future<void> _rebuildProviderQueueRuntime({bool warn = true}) async {
+  Future<bool> _rebuildProviderQueueRuntime({bool warn = true}) async {
     try {
       final queue = resolveProviderQueueAtBoot(
         projectDir: config.env.cwd,
@@ -1122,8 +1136,10 @@ extension ProviderQueueEditor on AgentCli {
               // binding mismatches say themselves, like at boot.
               onBindingWarning: warn ? io.writeln : null,
             );
+      return true;
     } on ConfigException catch (error) {
       io.writeln('queue reload failed: ${error.message}');
+      return false;
     }
   }
 
