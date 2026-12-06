@@ -96,6 +96,43 @@ void main() {
       expect(a.mountKey, isNot(contains('subject-a')));
     });
 
+    test('an email-shaped subject derives a mount scope (gh-2657 R1)', () {
+      // The subject is opaque: Auth0/Firebase/AIN-style issuers sign
+      // `sub = <email>`, and the mount scope must derive from it (the local
+      // key stays hashed in mountKey — the raw subject is never exposed).
+      const emailIdentity = CloudIdentity(
+        tenantId: 'tenant-a',
+        subject: 'user\u0040example.com',
+        deviceId: 'device-a',
+        authGeneration: 1,
+      );
+      final scope = DriveMountScope.forIdentity(
+        providerId: 'drive-a',
+        connectionId: 'connection-a',
+        identity: emailIdentity,
+      );
+      expect(scope.subject, 'user\u0040example.com');
+      expect(
+        scope.mountKey,
+        DriveMountScope.forIdentity(
+          providerId: 'drive-a',
+          connectionId: 'connection-a',
+          identity: emailIdentity,
+        ).mountKey,
+      );
+      expect(
+        () => DriveMountScope(
+          providerId: 'drive-a',
+          connectionId: 'connection-a',
+          tenantId: 'tenant-a',
+          subject: 'bad\u0007subject',
+          mount: '/drive',
+        ).mountKey,
+        throwsFormatException,
+        reason: 'control characters stay invalid',
+      );
+    });
+
     test(
       'upload carries conditional base revision, hash and idempotency key',
       () {
