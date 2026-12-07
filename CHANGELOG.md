@@ -329,6 +329,14 @@ pre-1.0.506 tail stays in `CHANGELOG_ARCHIVE.md`). Conventions:
   incident 2026-12-05, mymac `3bc31bff`, 30+ min of redeliveries). The
   local recipient and the reply route now come from `envelope.to`; local
   same-device channels keep the own-echo shape and the recipient guard.
+- fix(network): a redelivered duplicate of an already terminally processed DM
+  is now re-acked, so a relay whose first ack was lost stops redelivering
+  instead of looping to its cap. In-flight duplicates still collapse without
+  an ack (the original's completion decides), and a re-used `msgId` with a
+  different route/ciphertext is dropped unacked as an `id_conflict`.
+- The `dedup_drop` trace line now carries `state=ackable|in_flight` (or
+  `reason=id_conflict`) plus `firstSeen=<ISO>`, and a terminal duplicate emits
+  a replacement `ack_tx` after the drop — see `docs/dm-tracing.md`.
 - feat(drive,app): generic remote-drive seam + host drive panel (gh-2573, v4) —
   a product profile references its drive provider by JSR extension id
   (`drive: { provider: "jsr", extensionId, cacheBudgetBytes }` + `drive`
