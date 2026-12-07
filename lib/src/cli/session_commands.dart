@@ -2082,10 +2082,10 @@ extension AgentCliSessionCommands on AgentCli {
   /// the same wiring a live `/provider` switch builds. The resolved key
   /// material is seeded under the pinned key name FIRST: a store-backed
   /// key never reaches the resolver's startup snapshot. Returns true on
-  /// success; on a FAILED re-pin (`setRoleChain` mutates before
-  /// `applyToAgent` throws) rolls the chain AND the captured CLI fields
-  /// back and prints the named notes — never a raw 401 on the next turn
-  /// (AC3/E3).
+  /// success; on a FAILED re-pin (`setRoleChainAtomically` validates the
+  /// proposed chain BEFORE any mutation — gh-2661) rolls the chain AND
+  /// the captured CLI fields back and prints the named notes — never a
+  /// raw 401 on the next turn (AC3/E3).
   bool _repinRolesChain({
     required ModelRolesResolver resolver,
     required ProviderSpec spec,
@@ -2105,12 +2105,18 @@ extension AgentCliSessionCommands on AgentCli {
     if (pinnedKeyName != null && key.isNotEmpty) {
       resolver.addSecret(pinnedKeyName, key);
     }
-    // The resolver's default chain is captured too: a FAILED re-pin must
-    // restore it (setRoleChain mutates before applyToAgent throws).
+    // The resolver's default chain is captured too: a non-validation
+    // throw after a partial mutation must still find the ORIGINAL chain
+    // here (the atomic pin validates first; this capture is the safety
+    // net for everything else).
     final previousChain =
         resolver.config.roles[defaultModelRole] ?? const <ModelRef>[];
     try {
-      resolver.setDefaultChain([
+      // gh-2661 (mechanism A): the restore re-pin resolves BEFORE any
+      // mutation — a corrupt/missing pin fails the restore visibly and
+      // leaves the previous chain intact (the compensating setRoleChain
+      // below stays only as a safety net for non-validation throws).
+      resolver.setRoleChainAtomically([
         ModelRef(
           // gh-2602: the boot restore re-pins with the credential's kind —
           // a persisted triple carrying a generic kind onto a Copilot

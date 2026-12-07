@@ -76,6 +76,9 @@ providersQueue:
   AgentCli cliFor({
     ProviderQueueRuntime? runtime,
     Map<String, String>? providerQueueEnv = const {},
+    // Override for tests that need the CLI's rebuild env view to DIFFER
+    // from the boot-time resolution (e.g. a secure-store-only key).
+    String? Function(String name)? envVarValue,
   }) {
     return AgentCli(
       config: AgentCliConfig(
@@ -92,10 +95,12 @@ providersQueue:
         // hosts export one) must not flip these tests to the env-wins
         // refusal. Null (the production default) = Platform.environment.
         providerQueueEnv: providerQueueEnv,
-        envVarValue: (name) => switch (name) {
-          'K_A' || 'K_B' || 'K_C' || 'K_X' => 'secret-$name',
-          _ => null,
-        },
+        envVarValue:
+            envVarValue ??
+            (name) => switch (name) {
+              'K_A' || 'K_B' || 'K_C' || 'K_X' => 'secret-$name',
+              _ => null,
+            },
         modelsHttpClient: http.Client(),
       ),
       io: io,
@@ -191,6 +196,53 @@ providersQueue:
     final aIndex = body.indexOf('queue-a');
     final bIndex = body.indexOf('queue-b');
     expect(bIndex, lessThan(aIndex), reason: 'queue-b moved to the head');
+  });
+
+  test('gh-2661 AC3: a failed reload after an edit never claims liveness '
+      '— the previous queue stays active', () async {
+    // The file carries an explicit entry whose key only the BOOT
+    // resolution could see (e.g. the secure store); the CLI rebuild's env
+    // view lost it. The edit persists fine, the runtime rebuild throws
+    // (gh-2661 AC2), and the OLD queue keeps serving — the flow must say
+    // so instead of printing the "live from the next turn" success.
+    File('${home.path}/.fah/config.yaml').writeAsStringSync('''
+provider: openai-completions
+model: test-model
+baseUrl: http://127.0.0.1:1/v1
+allowedTools: []
+providersQueue:
+  - provider_type: openai-completions
+    provider_config:
+      model: queue-a
+      apiKeyEnv: K_A
+      baseUrl: http://127.0.0.1:1/v1
+  - provider_type: openai-completions
+    provider_config:
+      model: queue-x
+      apiKeyEnv: K_X
+      selection: explicit
+      baseUrl: http://127.0.0.1:1/v1
+''');
+    final bootRuntime = runtimeFromBoot();
+    final cli = cliFor(
+      runtime: bootRuntime,
+      // gh-2661: the rebuild cannot resolve K_X — the key existed only in
+      // the boot-time resolution, so the explicit entry is unusable there.
+      envVarValue: (name) => name == 'K_X' ? null : 'secret-$name',
+    );
+    await runCli(cli, '/providers queue move 1 0');
+    final out = io.out.toString();
+    expect(out, contains('queue reload failed:'));
+    expect(out, contains('queue-x'));
+    // The truthful state — never the liveness claim.
+    expect(out, contains('previous queue stays active'));
+    expect(
+      out.contains('live from the next turn'),
+      isFalse,
+      reason: 'the OLD queue keeps serving; a liveness line would lie',
+    );
+    // The pre-edit runtime is still the installed one.
+    expect(identical(cli.config.providersQueueRuntime, bootRuntime), isTrue);
   });
 
   test('issue #675: an ambient FA_PROVIDERS_QUEUE in the CLI env view '

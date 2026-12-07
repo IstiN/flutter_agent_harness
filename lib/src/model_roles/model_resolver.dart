@@ -306,6 +306,25 @@ final class ModelRolesResolver {
     final refs = config.chainFor(role, cwd: cwd, homeDir: homeDir);
     if (refs == null) return null;
     final skipped = skippedEntries[role] = <String>[];
+    return _resolveRefs(refs, skipped, role);
+  }
+
+  /// Builds the entries for [refs] (models from the provider catalog, key
+  /// rings from the secrets snapshot), recording skips in [skipped].
+  /// Shared by [chainFor] (the live per-run resolution) and
+  /// [setRoleChainAtomically] (the explicit-selection preflight) — ONE
+  /// entry-building path, so a pin is validated exactly as it would serve.
+  ///
+  /// Throws when no entry survives: unknown providers (a config written by
+  /// a newer app/CLI) throw the dedicated version-skew subtype
+  /// [UnknownProviderRoleException]; a chain of KNOWN providers merely
+  /// missing keys degrades as [UnusableRoleChainException] (gh-760: the
+  /// boot must not process-exit on a condition a `/key set` repairs).
+  List<ChainEntry> _resolveRefs(
+    List<ModelRef> refs,
+    List<String> skipped,
+    String role,
+  ) {
     final entries = <ChainEntry>[];
     // Typed version-skew marker (gh-760 review): classification NEVER
     // substring-matches the human-readable skip reasons — those embed
@@ -769,6 +788,36 @@ final class ModelRolesResolver {
       // their wrapper (and its cooldown state).
       _wrappers.removeWhere((r, _) => !config.roles.containsKey(r));
     }
+  }
+
+  /// gh-2661 (mechanism A): the EXPLICIT-selection pin — resolves [chain]
+  /// through the same entry-building the live [chainFor] uses BEFORE any
+  /// mutation. An unusable selection (unknown provider, no resolvable
+  /// credential) throws [UnusableRoleChainException] and leaves the
+  /// resolver byte-identical: config, `runtimePinned` marks, and cached
+  /// wrappers untouched, the previous binding still the one live
+  /// resolution everywhere. The plain [setRoleChain] path mutates first
+  /// and lets [applyToAgent] throw afterwards — correct for a pre-validated
+  /// caller, but a half-applied switch for an explicit user pick (the CLI
+  /// error would print while the config already claims the new provider).
+  /// Key-material additions (a typed token / seeded env stack) happen
+  /// before this call and are intentionally kept on failure: they add a
+  /// secret, they do not select anything.
+  void setRoleChainAtomically(
+    List<ModelRef> chain, {
+    String role = defaultModelRole,
+  }) {
+    if (chain.isEmpty) {
+      throw ArgumentError.value(
+        chain,
+        'chain',
+        'a role needs at least one chain entry',
+      );
+    }
+    // The preflight: a throwaway skip list — the PROPOSED chain's skips
+    // must not overwrite the live role's last recorded skip diagnostics.
+    _resolveRefs(chain, <String>[], role);
+    setRoleChain(role, chain);
   }
 
   /// Replaces the retry policy (the settings-hub resilience flow, issue

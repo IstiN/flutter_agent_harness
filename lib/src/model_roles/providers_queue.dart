@@ -79,6 +79,7 @@ final class ProviderQueueEntry {
     this.ref,
     this.connectTimeout,
     this.streamIdleTimeout,
+    this.selectionExplicit = false,
     this.keyless = false,
   }) {
     if (!providerQueueKinds.contains(providerType)) {
@@ -147,6 +148,16 @@ final class ProviderQueueEntry {
   /// global value, then the 300 s default.
   final Duration? streamIdleTimeout;
 
+  /// gh-2661 (AC2): the entry was written by an explicit provider/model
+  /// SELECTION (the picker flow), not authored as a resilience-queue
+  /// member. An explicit entry whose credential does not resolve FAILS the
+  /// queue build (`ConfigException`) — it is never skipped into a later
+  /// keyed provider, because serving another provider for the user's pick
+  /// is the wrong-provider fallback gh-2661 forbids. Absent/false keeps
+  /// the documented legacy skip+warn behavior (gh-1781) — no config
+  /// migration.
+  final bool selectionExplicit;
+
   /// Parses one entry from a decoded JSON map (the env / `@file` form).
   /// Throws [ConfigException] with the 1-based [position] (entry index)
   /// in every message; unknown keys inside `provider_config` are tolerated
@@ -212,6 +223,7 @@ final class ProviderQueueEntry {
               'compaction',
               'connectTimeoutMs',
               'streamIdleTimeoutMs',
+              'selection',
             ].contains(key))
           key,
     ];
@@ -245,6 +257,7 @@ final class ProviderQueueEntry {
       ),
       connectTimeout: _optionalTimeout(config, 'connectTimeoutMs', where),
       streamIdleTimeout: _optionalTimeout(config, 'streamIdleTimeoutMs', where),
+      selectionExplicit: _selectionExplicit(config['selection'], where),
     );
   }
 
@@ -328,6 +341,7 @@ final class ProviderQueueEntry {
         label: '$where provider_config.compaction',
       ),
       ref: name,
+      selectionExplicit: _selectionExplicit(overrides?['selection'], where),
     );
   }
 
@@ -347,6 +361,9 @@ final class ProviderQueueEntry {
         'connectTimeoutMs': connectTimeout!.inMilliseconds,
       if (streamIdleTimeout != null)
         'streamIdleTimeoutMs': streamIdleTimeout!.inMilliseconds,
+      // Legacy configs carry no marker (no migration); only an explicit
+      // selection writes the key back.
+      if (selectionExplicit) 'selection': 'explicit',
     },
   };
 
@@ -371,6 +388,20 @@ Duration? _optionalTimeout(
   String key,
   String where,
 ) => parseProviderTimeoutMs(map[key], key, where);
+
+/// gh-2661: parses `provider_config.selection` — the explicit-selection
+/// marker. Only the literal `explicit` sets it; any other value is a hard
+/// parse error (a typo must not silently degrade an explicit selection to
+/// the legacy skip behavior — that degradation IS the kimi_ira symptom).
+bool _selectionExplicit(Object? value, String where) {
+  if (value == null) return false;
+  if (value is String && value.trim() == 'explicit') return true;
+  throw ConfigException(
+    '$where: provider_config."selection" must be "explicit" '
+    '(got "$value") — the marker flags an entry written by an explicit '
+    'provider/model pick',
+  );
+}
 
 /// The tuning keys a queue entry's `compaction:` block may carry
 /// (gh-2582). Sibling yaml-section keys with their own parsers
@@ -767,6 +798,13 @@ String providersQueueYamlBody(List<ProviderQueueEntry> entries) {
     }
     if (entry.refreshTokenEnv != null) {
       buffer.writeln('    refreshTokenEnv: ${entry.refreshTokenEnv}');
+    }
+    // gh-2661: the explicit-selection marker rides the emitted config
+    // exactly like toJson — only when true, never for legacy entries
+    // (a writer adopting this helper must not silently drop the marker
+    // into legacy skip semantics).
+    if (entry.selectionExplicit) {
+      buffer.writeln('    selection: explicit');
     }
     if (entry.contextWindow != null) {
       buffer.writeln('    contextWindow: ${entry.contextWindow}');

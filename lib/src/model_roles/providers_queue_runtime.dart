@@ -294,6 +294,9 @@ ChainEntry _buildQueueChainEntry(
         credentials: const [ApiKeyCredential('', '')],
       ),
       streamForKey: (_) => factory(spec0.kind, ''),
+      // gh-2661 (AC2/AC7): the explicit marker rides the chain entry —
+      // the failover stream treats it as a chain terminator.
+      selectionExplicit: entry.selectionExplicit,
     );
   }
   final spec = catalogProvider(head.binding.catalogRecord)!;
@@ -321,6 +324,7 @@ ChainEntry _buildQueueChainEntry(
         head.refreshValue,
         mintChatGptCredentials,
       ),
+      selectionExplicit: entry.selectionExplicit,
     );
   }
   final inner = factory(spec.kind, head.stack.first.value);
@@ -329,6 +333,7 @@ ChainEntry _buildQueueChainEntry(
     keyRing: ApiKeyRing(baseName: head.keyEnv ?? '', credentials: head.stack),
     streamForKey: (apiKey) =>
         inner, // single entry-bound adapter; the key is baked in
+    selectionExplicit: entry.selectionExplicit,
   );
 }
 
@@ -350,6 +355,21 @@ List<ChainEntry> buildProviderQueueChain(
     if (head.stack.isEmpty &&
         head.refreshValue.isEmpty &&
         head.keyEnv != null) {
+      // gh-2661 (AC2): an explicitly selected entry is NEVER skipped into
+      // a later keyed provider — serving another provider for the user's
+      // pick is exactly the wrong-provider fallback this card forbids.
+      // The selection fails here, before any entry serves (zero model
+      // requests under a substituted identity). Keyless entries
+      // (gh-2660: keyEnv == null) are legitimate providers that serve —
+      // the refusal applies only to entries that would be SKIPPED.
+      if (entry.selectionExplicit) {
+        throw ConfigException(
+          'queue entry ${entry.label} is explicitly selected but unusable: '
+          '${_queueSkipReason(entry, head.keyEnv!, head.refreshName)} — the '
+          'queue will not serve another provider for this selection; fix '
+          'the key or re-select',
+        );
+      }
       skipped_.add(_queueSkipLine(entry, head.keyEnv!, head.refreshName));
       continue;
     }
@@ -385,24 +405,32 @@ RefreshedCredential _chatGptRefreshCredential(
   return (refreshEnv, secrets[refreshEnv] ?? '');
 }
 
-/// The skip line for an entry with no resolvable credential: names the
-/// missing refresh env for a mint entry, the named key env for a plain
-/// entry, and the DEFAULT slot + login path for a chatgpt-codex entry
-/// that named no `apiKeyEnv` (what to set / where to log in) — never the
-/// secret value.
+/// The skip line for a legacy (non-explicit) entry with no resolvable
+/// credential: `label (reason)` — names the missing refresh env for a mint
+/// entry, the named key env for a plain entry, and the DEFAULT slot +
+/// login path for a chatgpt-codex entry that named no `apiKeyEnv` (what
+/// to set / where to log in) — never the secret value.
 String _queueSkipLine(
+  ProviderQueueEntry entry,
+  String keyEnv,
+  String refreshName,
+) => '${entry.label} (${_queueSkipReason(entry, keyEnv, refreshName)})';
+
+/// The missing-credential reason for [entry] — the same fix hint the
+/// legacy skip line carries. Shared with the explicit-selection failure
+/// (gh-2661) so both surfaces name the same repair.
+String _queueSkipReason(
   ProviderQueueEntry entry,
   String keyEnv,
   String refreshName,
 ) {
   if (refreshName.isNotEmpty) {
-    return '${entry.label} (missing refresh token: set $refreshName)';
+    return 'missing refresh token: set $refreshName';
   }
   if (keyEnv == entry.apiKeyEnv) {
-    return '${entry.label} (missing API key: set $keyEnv)';
+    return 'missing API key: set $keyEnv';
   }
-  return '${entry.label} (no ChatGPT login: set $keyEnv or run '
-      '`/provider chatgpt oauth`)';
+  return 'no ChatGPT login: set $keyEnv or run `/provider chatgpt oauth`';
 }
 
 /// The default refresh-token minter: the real OAuth refresh against

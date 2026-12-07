@@ -339,6 +339,11 @@ extension SettingsFlow on AgentCli {
           // skipping the entry for a missing key.
           keyless: entry?.keyless ?? false,
         );
+        // NOTE (gh-2661): deliberately NOT setRoleChainAtomically — this
+        // flow's key material can resolve from the secure store at stream
+        // time rather than the resolver's boot snapshot, so a pick-time
+        // resolution would reject pins whose keys are present. The write
+        // stays eager; an unusable pin fails loudly at the next run.
         _ensureRolesResolver().setRoleChain(roleId, [ref]);
         config.onModelsConfigChanged?.call();
         io.writeln('role $roleId → ${choice.modelId} @ ${choice.baseUrl}');
