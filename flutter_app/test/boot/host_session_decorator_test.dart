@@ -431,4 +431,12 @@ final class _Bridge implements HostSessionBridge {
 
   @override
   String? read(String key) => values[key];
+
+  @override
+  void write({
+    required String accessKey,
+    required String refreshKey,
+    required String access,
+    required String refresh,
+  }) {}
 }

@@ -870,6 +870,14 @@ final class _FakeHostBridge implements HostSessionBridge {
 
   @override
   String? read(String key) => values[key];
+
+  @override
+  void write({
+    required String accessKey,
+    required String refreshKey,
+    required String access,
+    required String refresh,
+  }) {}
 }
 
 /// The AIN product profile carrying the Porcelain theme pack (gh-2391
