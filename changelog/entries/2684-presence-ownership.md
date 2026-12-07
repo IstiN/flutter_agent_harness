@@ -29,3 +29,14 @@ scope: network
   preserves stored fields on empty input; this client fix makes the wire
   itself honest so new sessions are visible even before the first rich
   roster PATCH.
+
+- fix(network): roster and presence session titles are clipped to the
+  server's 64-Unicode-codepoint display limit (with an ellipsis), including
+  long session names and cwd-folder fallbacks; previously one overlong
+  title could reject the whole session row.
+- fix(cli): the connector daemon logs its selected session-catalog root and
+  emits an explicit Full Disk Access warning when macOS privacy protection
+  forces the App Group fallback. The launchd daemon was observed receiving
+  `EPERM` on a directory listing; this is an operational access failure,
+  not a roster-title serialization failure.
+

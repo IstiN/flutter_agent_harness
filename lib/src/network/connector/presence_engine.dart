@@ -29,6 +29,7 @@ library;
 import 'dart:async';
 import 'dart:convert' show jsonEncode, utf8;
 
+import 'device_api.dart';
 import 'envelope.dart';
 
 /// Injectable clock seam (tests freeze time; hosts use [SystemClock]).
@@ -254,7 +255,8 @@ final class ConnectorSessionMetadata {
 
   /// Wire fields merged into a roster/presence session row.
   Map<String, Object?> toJson() => {
-    if (title != null && title!.isNotEmpty) 'title': title,
+    if (title != null && title!.isNotEmpty)
+      'title': networkRosterTitleWire(title!),
     if (snippet != null && snippet!.isNotEmpty) 'snippet': snippet,
     if (path != null && path!.isNotEmpty) 'path': path,
     if (cwd != null && cwd!.isNotEmpty) 'cwd': cwd,

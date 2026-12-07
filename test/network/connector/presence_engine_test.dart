@@ -675,4 +675,18 @@ void main() {
       engine3.dispose();
     });
   });
+
+  group('presence metadata title wire bound', () {
+    test(
+      'heartbeat titles use the same 64-rune server bound as roster PATCH',
+      () {
+        final metadata = ConnectorSessionMetadata(
+          title: List.filled(80, '😀').join(),
+        );
+        final wire = metadata.toJson()['title']! as String;
+        expect(wire.runes.length, 64);
+        expect(wire, '${List.filled(63, '😀').join()}…');
+      },
+    );
+  });
 }
