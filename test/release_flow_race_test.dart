@@ -125,11 +125,25 @@ if [ -f "\$GH_STUB_DIR/pubdev-switch-after" ]; then
     exit 0
   fi
 fi
-if [ -f "\$GH_STUB_DIR/rerun-done" ] && [ -f "\$GH_STUB_DIR/pubdev-new.json" ]; then
-  cat "\$GH_STUB_DIR/pubdev-new.json"
+# gh-2675 seam: serve the NEW version only after the NTH rerun — the shape
+# of a `--failed` rerun concluding GREEN without publishing (the publish
+# job was SKIPPED, never revived by --failed) and the FULL rerun actually
+# publishing. When the seam is present it GOVERNS (the legacy
+# rerun-done flip below is bypassed); absent = legacy behavior.
+if [ -f "\$GH_STUB_DIR/pubdev-new-after-rerun" ]; then
+  n="\$(cat "\$GH_STUB_DIR/rerun-count" 2>/dev/null || echo 0)"
+  want="\$(cat "\$GH_STUB_DIR/pubdev-new-after-rerun")"
+  if [ "\$n" -ge "\$want" ]; then
+    cat "\$GH_STUB_DIR/pubdev-new.json"
+    exit 0
+  fi
 else
-  cat "\$GH_STUB_DIR/pubdev.json"
+  if [ -f "\$GH_STUB_DIR/rerun-done" ] && [ -f "\$GH_STUB_DIR/pubdev-new.json" ]; then
+    cat "\$GH_STUB_DIR/pubdev-new.json"
+    exit 0
+  fi
 fi
+cat "\$GH_STUB_DIR/pubdev.json"
 ''');
 
   File('${bin.path}/gh').writeAsStringSync(r'''
@@ -182,14 +196,21 @@ case "$cmd" in
         n=$(cat "$cf" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$cf"
         f="$GH_STUB_DIR/run-$id.$n.json"
         [ -f "$f" ] || f="$GH_STUB_DIR/run-$id.json"
-        if [ -f "$GH_STUB_DIR/rerun-done" ] && [ -f "$GH_STUB_DIR/run-$id-post.json" ]; then
+        # gh-2675 seam: the SECOND rerun's view — when a fixture plants
+        # run-<id>-post2.json it governs from the second rerun onward, so a
+        # test can make recovery rung 1 green and rung 2 red (or vice versa).
+        if [ -f "$GH_STUB_DIR/rerun-count" ] && [ "$(cat "$GH_STUB_DIR/rerun-count")" -ge 2 ] && [ -f "$GH_STUB_DIR/run-$id-post2.json" ]; then
+          f="$GH_STUB_DIR/run-$id-post2.json"
+        elif [ -f "$GH_STUB_DIR/rerun-done" ] && [ -f "$GH_STUB_DIR/run-$id-post.json" ]; then
           f="$GH_STUB_DIR/run-$id-post.json"
         fi
         [ -f "$f" ] || { echo "stub: no fixture for run '$id'" >&2; exit 1; }
         jq -r "$jqf" "$f"
         ;;
       watch) exit 0 ;;
-      rerun) touch "$GH_STUB_DIR/rerun-done"; exit 0 ;;
+      rerun)
+        c="$GH_STUB_DIR/rerun-count"; n=$(cat "$c" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$c"
+        touch "$GH_STUB_DIR/rerun-done"; exit 0 ;;
       *) exit 0 ;;
     esac
     ;;
@@ -298,6 +319,14 @@ VerifyRun runVerify(
   int? ghListFailOnRead,
   String conclusion = 'success',
   bool rerunToSuccess = false,
+  // gh-2675 fixture seam: pub.dev flips to the tag version only after the
+  // NTH `gh run rerun` — models a `--failed` rerun that goes green WITHOUT
+  // publishing (the publish job was skipped) and a FULL rerun that does.
+  int? pubdevNewAfterRerun,
+  // gh-2675 fixture seam: the SECOND recovery rung's conclusion — makes
+  // rung 2 conclude differently from rung 1 (e.g. green rung 1, red rung 2
+  // with publish still uploaded).
+  String? secondConclusion,
   // #1368 fixture seams: the run-view Nth-read override (run-<id>.1.json)
   // serves a queued status before the base completed one — the
   // terminal-wait flip.
@@ -379,6 +408,16 @@ VerifyRun runVerify(
     File(
       '${dir.path}/gh-list-fail-on',
     ).writeAsStringSync('$ghListFailOnRead');
+  }
+  if (pubdevNewAfterRerun != null) {
+    File(
+      '${dir.path}/pubdev-new-after-rerun',
+    ).writeAsStringSync('$pubdevNewAfterRerun');
+  }
+  if (secondConclusion != null) {
+    File(
+      '${dir.path}/run-4242-post2.json',
+    ).writeAsStringSync('{"status":"completed","conclusion":"$secondConclusion"}');
   }
 
   // The run-view fixture mirrors EVERY listed run's status: a queued/
@@ -762,6 +801,161 @@ void main() {
         hasLength(1),
       );
     });
+
+    // gh-2675 — the 2026-12-07 v1.0.849 class: a gate leg died on a
+    // degraded runner, the publish job never ran (SKIPPED by the needs-red
+    // transitive skip, fa#456 — never FAILED), and `rerun --failed` cannot
+    // revive a skipped job: that rerun concludes GREEN with publish still
+    // skipped and pub.dev never catches up. The leg must escalate to ONE
+    // full rerun (every job re-runs, including the skipped publish chain)
+    // before reaching the manual alarm.
+    test(
+      'gh-2675: green --failed rerun without publish (skipped publish) '
+      'escalates to a FULL rerun and recovers',
+      () {
+        final r = runVerify(
+          'skipped-publish-escalates',
+          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+          conclusion: 'failure',
+          rerunToSuccess: true,
+          // pub.dev flips only after the SECOND rerun — the --failed rerun
+          // goes green without publishing; the full rerun publishes.
+          pubdevNewAfterRerun: 2,
+        );
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.status, 'recovered');
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && l.contains('--failed'),
+          ),
+          hasLength(1),
+          reason: 'rung 1 is the targeted --failed rerun',
+        );
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+          ),
+          hasLength(1),
+          reason: 'rung 2 is the FULL rerun (no --failed flag)',
+        );
+        expect(r.outputs['published'], '0.1.497');
+      },
+    );
+
+    test(
+      'gh-2675: a rerun that goes RED fails loud without escalating '
+      '(a fresh allocation cannot fix a defect)',
+      () {
+        final r = runVerify(
+          'rerun-red-no-escalation',
+          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+          conclusion: 'failure',
+          // rerunToSuccess stays false — the post-rerun view stays red.
+          pubdevNewAfterRerun: 2,
+        );
+        expect(r.exitCode, isNot(0), reason: r.output);
+        expect(r.errored, isTrue);
+        expect(r.output, contains('failed again'));
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+          ),
+          isEmpty,
+          reason: 'a red rerun must not burn a full-rerun escalation',
+        );
+      },
+    );
+
+    test(
+      'gh-2675: a rerun that goes RED while its publish job still uploaded '
+      'recovers — pub.dev is the source of truth (gh-1522)',
+      () {
+        // The degraded-runner flake recurs on the rerun: an UNRELATED leg
+        // goes red while the publish job succeeds. The old (pre-gh-2675)
+        // flow recovered here; the first gh-2675 revision regressed it by
+        // hard-exiting on the red conclusion before consulting pub.dev.
+        final r = runVerify(
+          'rerun-red-but-published',
+          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+          conclusion: 'failure',
+          rerunToSuccess: false, // the rerun stays red…
+          pubdevNewAfterRerun: 1, // …but the publish job uploaded
+        );
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.status, 'recovered');
+        expect(
+          r.errored,
+          isFalse,
+          reason:
+              'an ::error:: annotation would file the manual-publish issue '
+              'while the store already serves the version',
+        );
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+          ),
+          isEmpty,
+          reason: 'a red rung-1 rerun must not burn the full-rerun rung',
+        );
+      },
+    );
+
+    test(
+      'gh-2675: a green rung-1 + red FULL rerun whose publish still uploaded '
+      'recovers the same way (symmetric poll-before-alarm)',
+      () {
+        final r = runVerify(
+          'full-rerun-red-but-published',
+          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+          conclusion: 'failure',
+          rerunToSuccess: true, // rung 1 green (publish still skipped)
+          secondConclusion: 'failure', // rung 2 red (duplicate-upload or flake)
+          pubdevNewAfterRerun: 2, // …but the publish job uploaded at rung 2
+        );
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.status, 'recovered');
+        expect(r.errored, isFalse, reason: r.output);
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+          ),
+          hasLength(1),
+          reason: 'rung 2 is the FULL rerun (no --failed flag)',
+        );
+      },
+    );
+
+    test(
+      'gh-2675: a green FULL rerun that still does not publish is the '
+      'manual alarm — exactly one escalation, never a loop',
+      () {
+        final r = runVerify(
+          'full-rerun-still-stuck',
+          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+          conclusion: 'failure',
+          rerunToSuccess: true,
+          // 99 reruns: pub.dev NEVER serves the tag version — both reruns
+          // go green, nothing uploads → the manual alarm, no loop.
+          pubdevNewAfterRerun: 99,
+        );
+        expect(r.exitCode, isNot(0), reason: r.output);
+        expect(r.errored, isTrue);
+        expect(r.output, contains('publish did not upload'));
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && l.contains('--failed'),
+          ),
+          hasLength(1),
+        );
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+          ),
+          hasLength(1),
+          reason: 'the escalation fires exactly once — no rerun loop',
+        );
+      },
+    );
 
     test(
       'E4: re-pushed OLD tag with a fresh run never reads «never triggered»',
