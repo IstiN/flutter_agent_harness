@@ -2314,7 +2314,13 @@ jobs:
           # --coverage (issue #433): each shard emits lcov for the
           # app-crap-gate job; the covered surface matches the CRAP
           # sources [lib] exactly.
-          flutter test --exclude-tags integration --coverage $(cat shard-files.txt)
+          # --concurrency 4: this public repo's ubuntu-24.04-arm job runs on
+          # a 4-vCPU hosted runner, so flutter test's default (ncpu/2) is
+          # already 2. Use the measured plateau instead: local serial runs
+          # of a 54-file slice saw 101s at j=1, 36s at j=4, and no wall win
+          # at j>=4 (serial exec critical path ~28-30s); memory stayed well
+          # under the 16 GB runner cap. This merge run is the live A/B.
+          flutter test --concurrency 4 --exclude-tags integration --coverage $(cat shard-files.txt)
 
       # gh-1724 review follow-up: same gh-1412 one-shot retry as the other
       # sharded evidence legs — app-crap-gate hard-fails its merge on
