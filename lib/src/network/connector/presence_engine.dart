@@ -290,6 +290,7 @@ final class PresenceFrame {
     required this.ts,
     required this.machine,
     this.agents = const {},
+    this.agentDmPubs = const {},
     this.sessions = const {},
     this.sessionMetadata = const {},
   });
@@ -305,6 +306,13 @@ final class PresenceFrame {
 
   /// Agent presence riding inside the machine frame (§5).
   final Map<String, AgentRunState> agents;
+
+  /// Agent DM public keys (fanet1 addressing), keyed by agent address.
+  /// Additive wire field: without it a presence write used to REPLACE the
+  /// server's agent row with a keyless one, wiping the dmPub that roster
+  /// PATCHes had delivered — the phone then failed every DM with
+  /// `no roster dmPub` (2026-12-07).
+  final Map<String, String> agentDmPubs;
 
   /// Exposed-session presence (lease-derived).
   final Map<String, ConnectorSessionPresence> sessions;
@@ -333,6 +341,8 @@ final class PresenceFrame {
                   'address': entry.key,
                   'name': _wireAgentName(entry.key),
                   'state': entry.value.wireName,
+                  if (agentDmPubs[entry.key] != null)
+                    'dmPub': agentDmPubs[entry.key],
                 },
             ],
           'sessions': [
@@ -472,6 +482,12 @@ final class PresenceEngine {
 
   MachinePresence _machine = MachinePresence.offline;
   final _agents = <String, AgentRunState>{};
+
+  /// Optional delegate resolving an agent address to its DM public key.
+  /// Publishers point it at the device registry's `dmPubOf`; the snapshot
+  /// then carries `dmPub` inside every presence agent row so a presence
+  /// write can never strip the key the roster PATCH delivered.
+  String? Function(String address)? dmPubFor;
   final _frames = StreamController<PresenceFrame>.broadcast();
   ConnectorTimer? _heartbeat;
   ConnectorTimer? _grace;
@@ -569,6 +585,10 @@ final class PresenceEngine {
       ts: rfc3339Timestamp(_clock.now()),
       machine: _machine,
       agents: Map.unmodifiable(_agents),
+      agentDmPubs: {
+        for (final address in _agents.keys)
+          if (dmPubFor?.call(address) != null) address: dmPubFor!(address)!,
+      },
       sessions: sessions,
       sessionMetadata: _budgetedSessionMetadata(exposed, metadata),
     );

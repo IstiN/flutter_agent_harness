@@ -90,6 +90,30 @@ void main() {
     engine.dispose();
   });
 
+  test('presence agents carry dmPub from the dmPubFor delegate '
+      '(fanet1 addressing must survive presence writes)', () {
+    final engine = PresenceEngine(timers: FakeTimers(), clock: FakeClock());
+    engine.dmPubFor = (address) =>
+        address == 'alpha@dev-1' ? 'PUBKEY-ALPHA' : null;
+    engine.setAgentStates(const {
+      'alpha@dev-1': AgentRunState.live,
+      'beta@dev-1': AgentRunState.busy,
+    });
+    final envelope = engine.snapshot().toEnvelope();
+    final agents = (envelope.payload['agents']! as List)
+        .cast<Map<String, Object?>>();
+    final alpha = agents.singleWhere((a) => a['address'] == 'alpha@dev-1');
+    final beta = agents.singleWhere((a) => a['address'] == 'beta@dev-1');
+    expect(alpha['dmPub'], 'PUBKEY-ALPHA');
+    expect(
+      beta.containsKey('dmPub'),
+      isFalse,
+      reason: 'agents without a key stay additive-clean',
+    );
+    expect(alpha['state'], 'live');
+    expect(beta['state'], 'busy');
+  });
+
   test('heartbeat constant sits inside the contract §5 window (15–30 s)', () {
     expect(
       PresenceEngine.presenceHeartbeatInterval.inSeconds,
