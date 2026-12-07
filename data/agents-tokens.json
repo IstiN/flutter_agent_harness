@@ -7317,6 +7317,17 @@
       "requests": 126,
       "source": "reported",
       "model": "kimi-for-coding"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-07T10:33:38Z",
+      "prompt": 66794,
+      "completion": 11455,
+      "total": 78249,
+      "cacheRead": 879262,
+      "requests": 27,
+      "source": "",
+      "model": "kimi-for-coding"
     }
   ],
   "pr-2681": [
