@@ -16,7 +16,11 @@
 /// - **full** apps — every command the host offers (`allow: [*]`).
 ///
 /// Network defaults ride the level: L1 has none, L2 allows the common dev
-/// hosts on 443, L3 allows everything. A preset is not a file: ids resolve
+/// hosts on 443, L3 allows everything. So does the agent's tool surface
+/// (`spec.agentTools`): L1 offers [l1AgentTools] — local file work, the
+/// sandboxed shell and recall of the agent's OWN session — L2 adds
+/// [l2ExtraAgentTools] (web search/fetch behind the network gate,
+/// subagents), L3 every tool. A preset is not a file: ids resolve
 /// to generated manifests (rooted at the **current folder**) through
 /// [CubePresets.manifestYaml], parsed by the strict [CubeSpec] parser — so
 /// a preset can never drift from the schema. A project manifest with the
@@ -85,6 +89,24 @@ final class CubePresets {
     'api.search.brave.com',
     'api.tavily.com',
   ];
+
+  /// The L1 agent tool surface (host tool availability ids).
+  static const l1AgentTools = [
+    'read',
+    'ls',
+    'edit',
+    'write',
+    'bash',
+    'bash_job',
+    'session_search',
+    'compact_expand',
+    'ask',
+    'obligations',
+    'checkpoint',
+  ];
+
+  /// The agent tools L2 adds on top of [l1AgentTools].
+  static const l2ExtraAgentTools = ['web_search', 'task'];
 
   /// The basic read/navigate command set of the `core` app axis (plus
   /// read-only git subcommands).
@@ -155,6 +177,18 @@ final class CubePresets {
       buffer.writeln('    allow:');
       for (final tool in coreToolAllow) {
         buffer.writeln("      - '${_q(tool)}'");
+      }
+    }
+    buffer.writeln('  agentTools:');
+    if (level == 'L3') {
+      buffer.writeln('    allow: ["*"]');
+    } else {
+      buffer.writeln('    allow:');
+      for (final tool in [
+        ...l1AgentTools,
+        if (level == 'L2') ...l2ExtraAgentTools,
+      ]) {
+        buffer.writeln('      - $tool');
       }
     }
     buffer.writeln('  network:');

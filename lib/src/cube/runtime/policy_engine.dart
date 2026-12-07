@@ -9,6 +9,7 @@
 /// kernel sandbox backends (`lib/src/cube/backends/`) are the hard boundary.
 library;
 
+import '../../utils/path_text.dart';
 import '../config/cube_spec.dart';
 import '../config/fs_policy.dart';
 import '../config/tool_policy.dart';
@@ -87,9 +88,97 @@ final class CubePolicyEngine {
       if (!networkDecision.allowed) return networkDecision;
       final redirectDecision = _checkRedirects(segment);
       if (!redirectDecision.allowed) return redirectDecision;
+      final protectedDecision = _checkProtectedOperands(words);
+      if (!protectedDecision.allowed) return protectedDecision;
     }
     return const CubePolicyDecision.allowed();
   }
+
+  /// Checks command operands against the host-protected `deny` paths (the
+  /// session store): an operand inside one, a glob whose literal prefix
+  /// can reach one, or a recursive walker ([_recursiveWalkers]) aimed at
+  /// an ancestor of one is refused. Lexical, like the rest of the engine —
+  /// the kernel profile is the boundary; this keeps policy mode from
+  /// handing the store to a plain `cat`/`grep -r`.
+  CubePolicyDecision _checkProtectedOperands(List<String> words) {
+    final denied = _protectedDenyRoots();
+    if (denied.isEmpty) return const CubePolicyDecision.allowed();
+    final walker = _recursiveWalkers.contains(words.first);
+    for (final word in words.skip(1)) {
+      final operand = _operandPath(word);
+      if (operand == null) continue;
+      if (_reachesProtected(operand, denied, walker: walker)) {
+        return CubePolicyDecision.denied(
+          "access to '$word' denied by cube '${spec.name}' (protected path)",
+        );
+      }
+    }
+    return const CubePolicyDecision.allowed();
+  }
+
+  /// The resolved roots of every protected `deny` path.
+  List<String> _protectedDenyRoots() => [
+    for (final mount in _fsPolicy.protectedMounts)
+      if (mount.access == CubePathAccess.deny) ?_lexicalAbsolute(mount.path),
+  ];
+
+  /// Whether the absolute [operand] lands in (or, for globs and recursive
+  /// walkers, can reach) one of the [denied] roots.
+  static bool _reachesProtected(
+    String operand,
+    List<String> denied, {
+    required bool walker,
+  }) {
+    final glob = operand.indexOf(RegExp(r'[*?\[]'));
+    if (glob >= 0) {
+      final literal = operand.substring(0, glob);
+      return denied.any(
+        (root) => root.startsWith(literal) || literal.startsWith(root),
+      );
+    }
+    return denied.any(
+      (root) =>
+          _isWithin(operand, root) || (walker && _isWithin(root, operand)),
+    );
+  }
+
+  /// [word] as an absolute path when it is path-shaped (`/…`, `~…`, `.…`,
+  /// `$HOME…`, or containing a `/`), after stripping a `--flag=` prefix;
+  /// `null` for plain words.
+  String? _operandPath(String word) {
+    var value = word;
+    final eq = value.indexOf('=');
+    if (value.startsWith('-') && eq > 0) value = value.substring(eq + 1);
+    final home = homeDir;
+    if (home != null) {
+      value = value
+          .replaceFirst(RegExp(r'^\$\{HOME\}'), home)
+          .replaceFirst(RegExp(r'^\$HOME\b'), home);
+    }
+    final pathShaped =
+        value.startsWith('/') ||
+        value.startsWith('~') ||
+        value.startsWith('.') ||
+        value.contains('/');
+    return pathShaped ? _lexicalAbsolute(value) : null;
+  }
+
+  /// [path] resolved lexically to an absolute, normalized path (`~` via
+  /// [homeDir], relative against the real workspace root).
+  String? _lexicalAbsolute(String path) {
+    var target = path;
+    if (target == '~' || target.startsWith('~/')) {
+      final home = homeDir;
+      if (home == null) return null;
+      target = '$home${target.substring(1)}';
+    } else if (!target.startsWith('/')) {
+      target = _targetPath(target);
+    }
+    return normalizeLexicalPath(target);
+  }
+
+  static bool _isWithin(String path, String root) =>
+      root == '/' || path == root || path.startsWith('$root/');
 
   /// Checks the tool policy for one command's words, keeping the deny-match
   /// and not-in-allowlist reason wordings apart.
@@ -182,7 +271,7 @@ final class CubePolicyEngine {
   /// judged against the real root (the same swap the fs guard applies).
   CubeFsPolicy get _fsPolicy => workspaceRoot == null
       ? spec.filesystem
-      : CubeFsPolicy(workspace: workspaceRoot!, mounts: spec.filesystem.mounts);
+      : spec.filesystem.withWorkspace(workspaceRoot!);
 
   /// Resolves a redirect target for the policy: absolute and `~` paths as
   /// written, relative against the real workspace root.
@@ -191,6 +280,25 @@ final class CubePolicyEngine {
     return '${workspaceRoot ?? spec.filesystem.workspace}/$target';
   }
 }
+
+/// Commands that walk a directory tree: aimed at an ancestor of a
+/// protected `deny` path they would descend into it.
+const Set<String> _recursiveWalkers = {
+  'grep',
+  'egrep',
+  'fgrep',
+  'rg',
+  'ag',
+  'ack',
+  'find',
+  'fd',
+  'tree',
+  'tar',
+  'zip',
+  'rsync',
+  'cp',
+  'scp',
+};
 
 /// URL form recognized for network checks: `scheme://host[:port]/...`.
 ///

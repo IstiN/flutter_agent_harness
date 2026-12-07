@@ -18,6 +18,7 @@ import 'package:yaml/yaml.dart';
 /// schema and docs ahead of the parser (kernel activation in review).
 const parserSpecKeys = {
   'tools',
+  'agentTools',
   'network',
   'filesystem',
   'env',

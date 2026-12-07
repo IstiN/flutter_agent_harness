@@ -107,9 +107,9 @@ final class LinuxUnshareBackend
   String _preamble(CubeSpec spec) {
     final parts = <String>[
       for (final mount in spec.filesystem.mounts)
-        if (mount.access == CubePathAccess.readOnly)
-          'mount --bind ${shellQuote(mount.path)} ${shellQuote(mount.path)} '
-              '&& mount -o remount,ro,bind ${shellQuote(mount.path)};',
+        if (mount.access == CubePathAccess.readOnly) _readOnlyBind(mount.path),
+      for (final mount in spec.filesystem.protectedMounts)
+        ?_protectedMount(mount),
     ];
     final memory = spec.resources.memoryBytes;
     if (memory != null) {
@@ -120,5 +120,25 @@ final class LinuxUnshareBackend
       parts.add('ulimit -t ${timeout.inSeconds};');
     }
     return parts.isEmpty ? '' : '${parts.join(' ')} ';
+  }
+
+  /// Re-binds [path] onto itself read-only.
+  static String _readOnlyBind(String path) =>
+      'mount --bind ${shellQuote(path)} ${shellQuote(path)} '
+      '&& mount -o remount,ro,bind ${shellQuote(path)};';
+
+  /// The mount-namespace clamp for one host-protected path: `ro` re-binds
+  /// read-only; `deny` hides the path — an empty read-only tmpfs over a
+  /// directory, `/dev/null` over a file (the namespace's root may mount
+  /// over, never unmount, so this is the unprivileged way to deny).
+  static String? _protectedMount(CubeMount mount) {
+    final path = shellQuote(mount.path);
+    return switch (mount.access) {
+      CubePathAccess.readWrite => null,
+      CubePathAccess.readOnly => '[ -e $path ] && ${_readOnlyBind(mount.path)}',
+      CubePathAccess.deny =>
+        'if [ -d $path ]; then mount -t tmpfs -o ro,size=4k fa_cube $path; '
+            'elif [ -e $path ]; then mount --bind /dev/null $path; fi;',
+    };
   }
 }

@@ -364,15 +364,33 @@ extension AgentCliTools on AgentCli {
           ToolScope.global => state.global,
           ToolScope.project => state.project,
           ToolScope.session => state.session,
-          ToolScope.runtime =>
+          ToolScope.runtime => _cubeToolClamp().mergedOver(
             piActive
                 ? piToolsOverride()
                 : config.runtimeTools ?? const ToolsConfig(),
+          ),
           // Never reached: toolScopeStack carries no builtin floor.
           ToolScope.builtin => const ToolsConfig(),
         },
       ),
   ];
+
+  /// The active cube's `agentTools` as the deepest runtime clamp: every
+  /// tool id (and live `mcp:<server>`) the cube withholds is forced off,
+  /// so no shallower scope, `--tools` or the pi override can re-enable it
+  /// while the cube is active. No cube or no section → no clamp.
+  ToolsConfig _cubeToolClamp() {
+    final policy = cubeEnv.activeSpec?.agentTools;
+    if (policy == null || !policy.restricts) return const ToolsConfig();
+    return ToolsConfig(
+      tools: {
+        for (final id in knownToolIds)
+          if (!policy.permits(id)) id: false,
+        for (final server in _liveMcpServerIds())
+          if (!policy.permits('mcp:$server')) 'mcp:$server': false,
+      },
+    );
+  }
 
   /// Registers or unregisters the `others` discovery surface (GOAL #28,
   /// issue #2416) so the registry matches the LIVE load mode and the LIVE
