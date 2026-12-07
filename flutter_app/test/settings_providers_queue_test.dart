@@ -202,12 +202,14 @@ void main() {
     expect(added.providerType, 'openai-completions');
     expect(added.model, 'claude-x');
     expect(added.baseUrl, 'https://acme.example/v1');
-    // The key indirection is the registry's host-scoped NAME (never a
-    // value) — the same name the queue boot resolves.
-    expect(
-      added.apiKeyEnv,
-      ProviderRegistry.keyNameFor(registry.providers.single.baseUrl),
-    );
+    // gh-2660: the in-memory Acme entry never remembered a key and nothing
+    // resolves through the host chain — the picker records KEYLESS BY
+    // DESIGN (no synthesized host-scoped name pretending a credential
+    // exists). The queue serves such an entry with the empty credential
+    // (E5); the named-entry contract stays reserved for providers that
+    // carry a key (requiresKey == true).
+    expect(added.keyless, isTrue);
+    expect(added.apiKeyEnv, isNull);
     // gh-2661: a picker-created entry is an EXPLICIT selection — it must
     // never be skipped into a later keyed queue entry on a missing key.
     expect(added.selectionExplicit, isTrue);

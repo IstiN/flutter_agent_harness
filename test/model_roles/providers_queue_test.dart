@@ -313,6 +313,7 @@ void main() {
           baseUrl: 'https://kimi.test/v1',
           model: 'kimi-k2',
           keyName: 'KIMI_API_KEY',
+          keyless: false,
         ),
       );
       expect(parsed.entries.single.providerType, 'openai-completions');
@@ -320,6 +321,23 @@ void main() {
       // Inline override wins over the ref's model (UT-inline-merge).
       expect(parsed.entries.single.model, 'override-model');
       expect(parsed.entries.single.apiKeyEnv, 'KIMI_API_KEY');
+      // gh-2660: a ref to a KEYLESS entry carries NO key name — the
+      // endpoint slot would never resolve and must never be probed.
+      final keylessRef = parseProviderQueueEntries(
+        [
+          {'ref': 'local'},
+        ],
+        source: 'test',
+        resolveRef: (name) => (
+          kind: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:800/v1',
+          model: 'llama3',
+          keyName: null,
+          keyless: true,
+        ),
+      );
+      expect(keylessRef.entries.single.keyless, isTrue);
+      expect(keylessRef.entries.single.apiKeyEnv, isNull);
       expect(
         () => parseProviderQueueEntries(
           [
@@ -446,6 +464,7 @@ void main() {
           baseUrl: 'https://kimi.test/v1',
           model: 'kimi-k2',
           keyName: 'KIMI_API_KEY',
+          keyless: false,
         ),
       );
       expect(parsed.entries.single.compaction?.softRatio, 0.4);
@@ -863,6 +882,121 @@ void main() {
           _entry('anthropic', 'm', apiKeyEnv: 'MISSING_KEY'),
         ], secrets: _secrets()),
         throwsA(isA<ConfigException>()),
+      );
+    });
+
+    test('gh-2660 E5: every entry explicitly keyless — the queue serves '
+        'the empty credential, never the all-missing-key exception', () {
+      final skipped = <String>[];
+      final probe = _Probe({
+        '': [_okTurn(_model('openai', 'local-1'), 'local answer')],
+      });
+      final chain = buildProviderQueueChain(
+        [
+          ProviderQueueEntry(
+            providerType: 'openai-completions',
+            model: 'local-1',
+            baseUrl: 'http://127.0.0.1:800/v1',
+            keyless: true,
+          ),
+          ProviderQueueEntry(
+            providerType: 'anthropic',
+            model: 'local-2',
+            baseUrl: 'http://127.0.0.1:801/v1',
+            keyless: true,
+          ),
+        ],
+        secrets: const {'SENTINEL_STALE': 'sentinel-value'},
+        streamFactory: (kind, apiKey) => probe.streamForKey(apiKey),
+        skipped: skipped,
+      );
+      expect(skipped, isEmpty, reason: 'a keyless entry never skips');
+      expect(chain, hasLength(2));
+      // The empty ring: no secret name, the EMPTY credential.
+      expect(chain[0].keyRing.baseName, '');
+      expect(chain[0].keyRing.currentCredential.value, '');
+      expect(chain[1].keyRing.currentCredential.value, '');
+      // The adapter factory receives the EMPTY key — the stale sentinel
+      // under any slot name never reaches the adapter.
+      expect(probe.calls, isEmpty);
+    });
+
+    test('gh-2660 E5 drive: the keyless chain entry serves with the empty '
+        'key', () async {
+      final probe = _Probe({
+        '': [_okTurn(_model('openai', 'local-1'), 'local answer')],
+      });
+      final chain = buildProviderQueueChain(
+        [
+          ProviderQueueEntry(
+            providerType: 'openai-completions',
+            model: 'local-1',
+            baseUrl: 'http://127.0.0.1:800/v1',
+            keyless: true,
+          ),
+        ],
+        secrets: const {},
+        streamFactory: (kind, apiKey) => probe.streamForKey(apiKey),
+      );
+      final events = await chain.single
+          .streamForKey('')(
+            _model('openai', 'local-1'),
+            const Context(messages: []),
+          )
+          .toList();
+      expect(events.whereType<DoneEvent>(), hasLength(1));
+      expect(probe.calls, [
+        'local-1:',
+      ], reason: 'the adapter sees the EMPTY key, never a secret');
+    });
+
+    test('gh-2660 UT-3: keyless queue entry round-trips; keyless plus '
+        'apiKeyEnv is a hard parse error', () {
+      final parsed = parseProviderQueueJsonText(
+        '[{"provider_type": "openai-completions", "provider_config":'
+        ' {"model": "local-1", "baseUrl": "http://127.0.0.1:800/v1",'
+        ' "keyless": true}}]',
+        source: 'test',
+      );
+      expect(parsed.entries.single.keyless, isTrue);
+      expect(parsed.entries.single.apiKeyEnv, isNull);
+      expect(
+        (parsed.entries.single.toJson()['provider_config'] as Map)['keyless'],
+        true,
+      );
+
+      expect(
+        () => parseProviderQueueJsonText(
+          '[{"provider_type": "openai-completions", "provider_config":'
+          ' {"model": "m", "baseUrl": "http://127.0.0.1:800/v1",'
+          ' "keyless": true, "apiKeyEnv": "K_API_KEY"}}]',
+          source: 'test',
+        ),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('keyless'), contains('apiKeyEnv')),
+          ),
+        ),
+      );
+      // Review rework: the same contradiction through refreshTokenEnv —
+      // otherwise the marker's meaning depends on the environment (the
+      // refresh env present = OAuth mint path, absent = keyless).
+      expect(
+        () => parseProviderQueueJsonText(
+          '[{"provider_type": "chatgpt-codex", "provider_config":'
+          ' {"model": "gpt-5-codex", "keyless": true,'
+          ' "refreshTokenEnv": "CHATGPT_REFRESH"}}]',
+          source: 'test',
+        ),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('keyless'), contains('refreshTokenEnv')),
+          ),
+        ),
       );
     });
 

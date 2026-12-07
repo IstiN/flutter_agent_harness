@@ -999,6 +999,10 @@ class _ProviderQueueSectionState extends State<ProviderQueueSection> {
                 baseUrl: initial.baseUrl ?? '',
                 modelId: initial.model,
                 apiKeyName: initial.apiKeyEnv,
+                // gh-2660: re-picking a keyless entry keeps the marker —
+                // the edit must not silently turn it into a legacy entry
+                // meant to carry a key.
+                keyless: initial.keyless,
               ),
         registry: widget.registry,
         modelsFetcher: widget.modelsFetcher,
@@ -1022,6 +1026,10 @@ class _ProviderQueueSectionState extends State<ProviderQueueSection> {
         // queue must serve exactly this entry or fail the selection; it
         // never inherits the legacy skip-into-the-keyed-sibling semantics.
         selectionExplicit: true,
+        // gh-2660: the picker's keyless-by-design marker rides along —
+        // without it the entry would parse as a legacy entry MEANT to
+        // carry a key and be skipped for the missing credential.
+        keyless: override.keyless,
         // Overrides the picker does not touch ride along; a re-picked
         // entry is explicit from here on (a ref entry's ref is dropped).
         contextWindow: initial?.contextWindow,

@@ -29,6 +29,7 @@ typedef KindBaseUrlModelKeyName = ({
   String? baseUrl,
   String model,
   String? keyName,
+  bool keyless,
 });
 
 /// The default cooldown when a 429 carries no `Retry-After` (issue #418
@@ -79,6 +80,7 @@ final class ProviderQueueEntry {
     this.connectTimeout,
     this.streamIdleTimeout,
     this.selectionExplicit = false,
+    this.keyless = false,
   }) {
     if (!providerQueueKinds.contains(providerType)) {
       throw ArgumentError.value(
@@ -104,6 +106,13 @@ final class ProviderQueueEntry {
   /// Env var NAME holding the API key. Null inherits the resolved custom
   /// provider's key name (ref entries) — keys never ride in the blob.
   final String? apiKeyEnv;
+
+  /// DELIBERATE no-credential entry (gh-2660): the entry SERVES with the
+  /// EMPTY key instead of being skipped for a missing credential. A
+  /// queue built from explicitly keyless entries stays usable (E5) — the
+  /// old all-missing-key skip semantics only apply to entries that are
+  /// MEANT to carry a key. Mutually exclusive with [apiKeyEnv].
+  final bool keyless;
 
   /// Env var NAME holding a ChatGPT refresh token (`chatgpt-codex` entries,
   /// issue #1704): when the slot is selected the runtime mints the initial
@@ -207,6 +216,7 @@ final class ProviderQueueEntry {
               'model',
               'baseUrl',
               'apiKeyEnv',
+              'keyless',
               'refreshTokenEnv',
               'contextWindow',
               'maxTokens',
@@ -223,12 +233,22 @@ final class ProviderQueueEntry {
         '${unknown.map((k) => '"$k"').join(', ')} — carried as params',
       );
     }
+    final apiKeyEnv = _optionalString(config, 'apiKeyEnv', where);
+    final refreshTokenEnv = _optionalString(config, 'refreshTokenEnv', where);
+    final keyless = config['keyless'] == true;
+    if (keyless && (apiKeyEnv != null || refreshTokenEnv != null)) {
+      throw ConfigException(
+        '$where: "keyless" and "${apiKeyEnv != null ? 'apiKeyEnv' : 'refreshTokenEnv'}" '
+        'are mutually exclusive — a keyless entry takes no credential',
+      );
+    }
     return ProviderQueueEntry(
       providerType: providerType,
       model: model.trim(),
       baseUrl: _optionalString(config, 'baseUrl', where),
-      apiKeyEnv: _optionalString(config, 'apiKeyEnv', where),
-      refreshTokenEnv: _optionalString(config, 'refreshTokenEnv', where),
+      apiKeyEnv: apiKeyEnv,
+      refreshTokenEnv: refreshTokenEnv,
+      keyless: keyless,
       contextWindow: _optionalInt(config, 'contextWindow', where),
       maxTokens: _optionalInt(config, 'maxTokens', where),
       compaction: CompactionTuning.fromSection(
@@ -239,6 +259,39 @@ final class ProviderQueueEntry {
       streamIdleTimeout: _optionalTimeout(config, 'streamIdleTimeoutMs', where),
       selectionExplicit: _selectionExplicit(config['selection'], where),
     );
+  }
+
+  /// The inline `provider_config` string override, trimmed; null when the
+  /// key is absent, not a String, or blank (the referenced value wins).
+  static String? _trimmedOverride(
+    Map<Object?, Object?>? overrides,
+    String key,
+  ) {
+    final raw = overrides?[key];
+    return raw is String && raw.trim().isNotEmpty ? raw.trim() : null;
+  }
+
+  /// gh-2660: a keyless queue entry takes NO credential channel — neither
+  /// `apiKeyEnv` nor `refreshTokenEnv` (the refresh contradiction used to
+  /// parse fine and drop the marker depending on the environment).
+  static void _assertKeylessTakesNoCredential({
+    required bool keyless,
+    required String? apiKeyEnv,
+    required String? refreshTokenEnv,
+    required String where,
+  }) {
+    if (!keyless) return;
+    for (final (key, value) in [
+      ('apiKeyEnv', apiKeyEnv),
+      ('refreshTokenEnv', refreshTokenEnv),
+    ]) {
+      if (value != null) {
+        throw ConfigException(
+          '$where: "keyless" and "$key" are mutually exclusive — '
+          'a keyless entry takes no credential',
+        );
+      }
+    }
   }
 
   /// Parses a `{"ref": name}` entry: fields resolve through the saved
@@ -258,28 +311,31 @@ final class ProviderQueueEntry {
         '$where: ref "$name" matches no customProviders entry',
       );
     }
-    final model = overrides?['model'] as String?;
-    final baseUrl = overrides?['baseUrl'] as String?;
-    final apiKeyEnv = overrides?['apiKeyEnv'] as String?;
-    final contextWindow = _optionalInt(
-      overrides ?? const {},
-      'contextWindow',
-      where,
+    final model = _trimmedOverride(overrides, 'model') ?? resolved.model;
+    final baseUrl = _trimmedOverride(overrides, 'baseUrl') ?? resolved.baseUrl;
+    final apiKeyEnv = _trimmedOverride(overrides, 'apiKeyEnv');
+    final refreshTokenEnv = _trimmedOverride(overrides, 'refreshTokenEnv');
+    final keyless = overrides?['keyless'] == true || resolved.keyless;
+    _assertKeylessTakesNoCredential(
+      keyless: keyless,
+      apiKeyEnv: apiKeyEnv,
+      refreshTokenEnv: refreshTokenEnv,
+      where: where,
     );
-    final maxTokens = _optionalInt(overrides ?? const {}, 'maxTokens', where);
     return ProviderQueueEntry(
       providerType: resolved.kind,
-      model: (model != null && model.trim().isNotEmpty)
-          ? model.trim()
-          : resolved.model,
-      baseUrl: (baseUrl != null && baseUrl.trim().isNotEmpty)
-          ? baseUrl.trim()
-          : resolved.baseUrl,
-      apiKeyEnv: (apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty)
-          ? apiKeyEnv.trim()
-          : resolved.keyName,
-      contextWindow: contextWindow,
-      maxTokens: maxTokens,
+      model: model,
+      baseUrl: baseUrl,
+      // gh-2660: a keyless referenced entry carries NO key name — the
+      // endpoint-scoped slot would never resolve and must never be probed.
+      apiKeyEnv: keyless ? null : (apiKeyEnv ?? resolved.keyName),
+      keyless: keyless,
+      contextWindow: _optionalInt(
+        overrides ?? const {},
+        'contextWindow',
+        where,
+      ),
+      maxTokens: _optionalInt(overrides ?? const {}, 'maxTokens', where),
       compaction: CompactionTuning.fromSection(
         overrides?['compaction'],
         label: '$where provider_config.compaction',
@@ -296,6 +352,7 @@ final class ProviderQueueEntry {
       'model': model,
       if (baseUrl != null) 'baseUrl': baseUrl,
       if (apiKeyEnv != null) 'apiKeyEnv': apiKeyEnv,
+      if (keyless) 'keyless': true,
       if (refreshTokenEnv != null) 'refreshTokenEnv': refreshTokenEnv,
       if (contextWindow != null) 'contextWindow': contextWindow,
       if (maxTokens != null) 'maxTokens': maxTokens,
