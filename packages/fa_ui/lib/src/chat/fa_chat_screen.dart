@@ -46,8 +46,11 @@ import 'chat_message_tile.dart';
 import 'chat_strings.dart';
 import 'fa_adaptive_header.dart';
 import 'fa_chat_features.dart';
+import 'fa_chat_delta.dart';
+import 'fa_chat_delta_source.dart';
 import 'fa_chat_host.dart';
 import 'fa_chat_service.dart';
+import 'fa_chat_transcript_synchronizer.dart';
 import 'fa_duo_control_rail.dart';
 import 'fa_duo_layout.dart';
 import 'fa_run_status_row.dart';
@@ -337,6 +340,19 @@ class _FaChatScreenState extends State<FaChatScreen>
   final _system = const User(id: 'system', name: 'system');
 
   List<Message> _lastSynced = [];
+
+  /// gh-2668: the incremental-transcript reducer when the host implements
+  /// [FaChatDeltaSource] — null keeps the legacy whole-list snapshot sync.
+  /// The delta path applies streaming updates to their one target row
+  /// without reprojecting the rest of the transcript.
+  FaChatTranscriptSynchronizer? _deltaSync;
+  StreamSubscription<FaChatDelta>? _deltaSub;
+
+  /// Deltas that arrive while the revision handshake (subscribe → read
+  /// revision R + snapshot S) is still reading; drained in order through
+  /// the synchronizer's revision gate once the snapshot lands.
+  final List<FaChatDelta> _handshakeQueue = [];
+  bool _handshakeComplete = false;
 
   /// Transcript row keys by message id (`msg-<index>`): jump-to-message
   /// targets (see [_scrollToMessage]); pruned on every sync.
@@ -826,6 +842,19 @@ class _FaChatScreenState extends State<FaChatScreen>
   }
 
   void _onServiceChanged() {
+    if (_deltaSync != null) {
+      // gh-2668 delta mode: transcript changes arrive through the delta
+      // stream; notifications here only carry the mirrored state (the
+      // streaming flag, errors, history paging) — never a whole-list
+      // resync.
+      if (!_serviceStateMoved()) return;
+      final wasStreaming = _isStreaming;
+      _mirrorServiceState();
+      _releaseClampOnStreamEnd(wasStreaming);
+      if (mounted) setState(() {});
+      _followTailIfPinned();
+      return;
+    }
     _scheduleDeferredSync();
     if (!_serviceStateMoved()) return;
     final wasStreaming = _isStreaming;
@@ -839,6 +868,9 @@ class _FaChatScreenState extends State<FaChatScreen>
   }
 
   Future<void> _syncMessages() async {
+    // gh-2668: the delta path owns the transcript when the host is a
+    // FaChatDeltaSource — the legacy whole-list sync never runs there.
+    if (_deltaSync != null) return;
     if (_isSyncing) {
       _scheduleDeferredSync();
       return;
@@ -883,6 +915,41 @@ class _FaChatScreenState extends State<FaChatScreen>
     // Drop jump anchors for ids the sync removed (edits rebuild ids).
     final liveIds = {for (final message in newList) message.id};
     _itemKeys.removeWhere((id, _) => !liveIds.contains(id));
+    // The first completed sync was the history load — live inserts from
+    // here on animate normally.
+    _suppressInsertAnimations = false;
+    _scrollToTailIfFollowing();
+  }
+
+  /// gh-2668 delta-path post-apply bookkeeping: O(turn) only — never a
+  /// whole-transcript scan. Follow counting on appends, chip re-arm and
+  /// jump-anchor pruning on structural shapes, tail re-pin always.
+  void _finishDeltaSync({
+    bool counted = false,
+    bool emptinessFlipped = false,
+    bool structural = false,
+  }) {
+    final sync = _deltaSync;
+    if (sync == null) return;
+    _lastSynced = sync.rowsView;
+    if (counted && mounted) {
+      setState(() => _follow = _follow.appended(1));
+    }
+    if (emptinessFlipped && mounted) setState(() {});
+    // A new tail row may present a dynamic widget; in-place updates never
+    // introduce a new widget id (re-presented widgets arrive as
+    // append/batch).
+    if (structural || counted) {
+      _rearmTurnWidgetIds();
+      _rebuildChipShellIfTargetMoved();
+    }
+    if (structural) {
+      // Batch/reset swaps the row set: prune jump anchors for ids that
+      // vanished (per-delta this set build is paid on structural shapes
+      // only, never on the streaming path).
+      final liveIds = {for (final message in _lastSynced) message.id};
+      _itemKeys.removeWhere((id, _) => !liveIds.contains(id));
+    }
     // The first completed sync was the history load — live inserts from
     // here on animate normally.
     _suppressInsertAnimations = false;

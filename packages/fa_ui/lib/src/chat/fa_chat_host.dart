@@ -8,6 +8,7 @@ import 'package:cross_file/cross_file.dart';
 import 'package:flutter/widgets.dart';
 
 import 'fa_chat_service.dart';
+import 'fa_chat_transcript_synchronizer.dart';
 
 /// A file picked by the host for attachment (already read into memory).
 typedef FaChatUploadFile = ({String name, Uint8List bytes, String mimeType});
@@ -145,6 +146,14 @@ class FaChatHeaderAction {
 abstract final class FaChatHost {
   /// Analytics sink; events are dropped when unset.
   static FaChatAnalytics? analytics;
+
+  /// Incremental-transcript diagnostics (gh-2668 AC1/AC9): content-free
+  /// [FaChatDeltaDiagnostic] events (operation type, revision, row id,
+  /// row counts, timing) emitted by the [FaChatTranscriptSynchronizer] on
+  /// the delta path. Null = no instrumentation. The events never carry
+  /// message text, attachment bytes, tool arguments/results, or provider
+  /// responses — a diagnostic scan must be safe to log.
+  static void Function(FaChatDeltaDiagnostic event)? onDeltaDiagnostic;
 
   /// Reports [event] to the [analytics] sink when one is installed.
   static void track(String event, [Map<String, Object> params = const {}]) {

@@ -8,18 +8,33 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
 
 import 'fa_chat_service.dart';
 
+/// The rendered flutter_chat row id of the message at [index]: the host's
+/// stable id when it supplies one (gh-2668), the legacy positional
+/// `msg-<index>` otherwise.
+String faChatRowId(FaChatMessage message, int index) =>
+    message.id ?? 'msg-$index';
+
+/// Projects the single backend message at [index] into its flutter_chat
+/// row, using [source] for the notice-run neighborhood. The whole-list
+/// [projectFaChatMessages] is exactly this per row — the incremental
+/// synchronizer reprojects single rows and single notice runs with the
+/// SAME code, so both paths render identically.
+Message projectFaChatMessage(List<FaChatMessage> source, int index) =>
+    _projectDisplayMessage(source, index, source[index], faChatRowId);
+
 /// Projects backend messages into flutter_chat rows, collapsing consecutive
 /// visible system notices for display only. Empty aborted assistant turns
 /// between notices are transparent: they have no visual payload and must not
 /// split an otherwise continuous heartbeat run.
 ///
-/// Message ids keep their original `msg-<backend-index>` positions. A notice
-/// run is represented by one visible group at its first position and
-/// zero-height rows at every other position, so history paging, record jumps
-/// and incremental id-based diffing keep their existing contract.
+/// Message ids keep their original `msg-<backend-index>` positions — or the
+/// host's stable id (gh-2668). A notice run is represented by one visible
+/// group at its first position and zero-height rows at every other position,
+/// so history paging, record jumps and incremental id-based diffing keep
+/// their existing contract.
 List<Message> projectFaChatMessages(List<FaChatMessage> source) => [
   for (final (index, chat) in source.indexed)
-    _projectDisplayMessage(source, index, chat),
+    _projectDisplayMessage(source, index, chat, faChatRowId),
 ];
 
 bool _isEmptyAssistant(FaChatMessage chat) =>
@@ -31,9 +46,10 @@ Message _projectDisplayMessage(
   List<FaChatMessage> source,
   int index,
   FaChatMessage chat,
+  String Function(FaChatMessage, int) rowId,
 ) {
   final now = DateTime.now();
-  final id = 'msg-$index';
+  final id = rowId(chat, index);
   if (isFaSystemNoticeContent(chat.content)) {
     var previous = index - 1;
     while (previous >= 0 && _isEmptyAssistant(source[previous])) {

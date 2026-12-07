@@ -40,7 +40,17 @@ enum FaChatDeliveryStatus { queued, accepted }
 /// chat UI.
 final class FaChatMessage {
   /// Creates a chat message.
+  ///
+  /// [id] is the optional DURABLE host identity (gh-2668): a session
+  /// record id, a tool-call id, whatever the backend can keep stable
+  /// across streaming updates, history paging and index shifts. Hosts
+  /// that supply it enable the incremental delta protocol
+  /// ([FaChatDeltaSource] + [FaChatTranscriptSynchronizer]); the row id
+  /// in the rendered transcript becomes the host id. Null (the legacy
+  /// default) keeps the positional `msg-<index>` row ids — two sessions
+  /// may reuse an id only across an explicit reset boundary.
   FaChatMessage({
+    this.id,
     required this.role,
     required this.content,
     this.attachments = const [],
@@ -49,6 +59,10 @@ final class FaChatMessage {
     this.data,
     this.deliveryStatus,
   });
+
+  /// The host's stable identity for this message (gh-2668), or null for
+  /// legacy hosts that keep the positional-id behavior.
+  final String? id;
 
   /// `user` | `assistant` | `tool` | `system` | `systemNotice` | `widget`.
   final String role;

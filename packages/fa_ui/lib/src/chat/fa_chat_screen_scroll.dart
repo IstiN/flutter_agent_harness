@@ -137,8 +137,16 @@ extension _FaChatScreenScroll on _FaChatScreenState {
   /// silently gives up on out-of-window targets anymore.
   Future<void> _scrollToMessage(String messageId) async {
     final index = int.tryParse(messageId.replaceFirst('msg-', ''));
-    if (index != null && index >= _lastSynced.length) {
+    // gh-2668: positional ids (`msg-<index>`) drive the index-fraction
+    // fallback below; a host id has no transcript position — its own
+    // jumpToMessage pages the target in and the key pass lands exactly.
+    final positional = messageId.startsWith('msg-') && index != null;
+    if (!positional || index >= _lastSynced.length) {
       await widget.service.jumpToMessage(messageId);
+      if (!positional) {
+        // Give paged-in rows a frame to mount their jump anchors.
+        await WidgetsBinding.instance.endOfFrame;
+      }
     }
     for (var pass = 0; pass < 4; pass++) {
       final target = _itemKeys[messageId]?.currentContext;
@@ -152,7 +160,7 @@ extension _FaChatScreenScroll on _FaChatScreenState {
       }
       if (!_chatScrollController.hasClients) return;
       final total = _lastSynced.length;
-      if (index == null || index < 0 || index >= total || total < 2) return;
+      if (!positional || index < 0 || index >= total || total < 2) return;
       final fraction = (total - 1 - index) / (total - 1);
       _chatScrollController.jumpTo(
         fraction * _chatScrollController.position.maxScrollExtent,

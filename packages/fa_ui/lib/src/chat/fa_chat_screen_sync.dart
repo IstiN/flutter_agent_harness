@@ -17,8 +17,13 @@ extension _FaChatScreenSync on _FaChatScreenState {
 
   void _subscribeToService(FaChatService service) {
     service.addListener(_onServiceChanged);
-    service.scrollToMessageHandler = _scrollToMessage;
-    // This screen renders approval prompts as Material dialogs; clearing the
+    // gh-2668: a delta-capable host feeds the transcript incrementally;
+    // the screen swaps the whole-list sync for the synchronizer.
+    if (service is FaChatDeltaSource) {
+      _startDeltaSync(service);
+    }
+    service.scrollToMessageHandler =
+        _scrollToMessage; // This screen renders approval prompts as Material dialogs; clearing the
     // handler on dispose restores the deny-by-default for headless runs.
     if (widget.features.approvals) {
       service.approvalPromptHandler = _handleApprovalPrompt;
@@ -41,6 +46,7 @@ extension _FaChatScreenSync on _FaChatScreenState {
 
   void _unsubscribeFromService(FaChatService service) {
     service.removeListener(_onServiceChanged);
+    _stopDeltaSync();
     if (service.scrollToMessageHandler == _scrollToMessage) {
       service.scrollToMessageHandler = null;
     }
@@ -79,6 +85,149 @@ extension _FaChatScreenSync on _FaChatScreenState {
   Future<String?> _handlePasswordPrompt(String prompt) {
     if (!mounted) return Future.value(null);
     return showPasswordPromptSheet(context, prompt);
+  }
+
+  // ---- gh-2668 incremental delta path ----------------------------------
+
+  /// Starts the incremental handshake for a [FaChatDeltaSource] host:
+  /// subscribe FIRST (events arriving during the snapshot read queue),
+  /// then read `revision` + `messages` as one consistent snapshot, then
+  /// drain the queue through the synchronizer's revision gate (events
+  /// with revision <= baseline are discarded idempotently, R+1.. apply
+  /// in order).
+  void _startDeltaSync(FaChatService service) {
+    // `FaChatDeltaSource` is an interface (implementable outside this
+    // library), so `is` checks don't type-promote — cast explicitly.
+    final source = service as FaChatDeltaSource;
+    _deltaSync = FaChatTranscriptSynchronizer(
+      controller: _chatController,
+      loadSnapshot: () => (source.revision, service.messages),
+      onDiagnostic: FaChatHost.onDeltaDiagnostic,
+      // History loads / batches land as one non-animated pass: rows are
+      // read from disk and must appear as one frame, not slide in.
+      replaceAll: (rows) => _chatController.setMessages(rows, animated: false),
+    );
+    _handshakeComplete = false;
+    _handshakeQueue.clear();
+    _deltaSub = source.deltas.listen(_onDelta);
+    unawaited(_completeDeltaHandshake(service));
+  }
+
+  Future<void> _completeDeltaHandshake(FaChatService service) async {
+    final sync = _deltaSync;
+    if (sync == null) return;
+    final source = service as FaChatDeltaSource;
+    final revision = source.revision;
+    final snapshot = service.messages;
+    _suppressInsertAnimations = true;
+    try {
+      await sync.initialize(snapshot, revision: revision);
+    } on Object catch (error) {
+      // A malformed initial snapshot (duplicate row ids rejected by the
+      // controller) must not escape `unawaited(...)` as an uncaught
+      // async error and wedge the transcript (the handshake would never
+      // complete and every delta would queue unboundedly): recover
+      // through exactly one fresh snapshot — the same bounded shape
+      // `_applyDelta` uses.
+      debugPrint('chat delta handshake failed ($error); recovering');
+      try {
+        await sync.recover();
+      } on Object {
+        // Bounded: the fresh read failed too — still complete the
+        // handshake below so queued deltas flow through `_applyDelta`'s
+        // bounded recovery (each retry re-arms on the next delta)
+        // instead of queueing forever.
+      }
+    }
+    if (!mounted || _deltaSync == null) return;
+    _finishDeltaSync(structural: true);
+    _handshakeComplete = true;
+    final queued = List<FaChatDelta>.of(_handshakeQueue);
+    _handshakeQueue.clear();
+    for (final delta in queued) {
+      // The installed snapshot already covers (or supersedes) every
+      // event emitted before it landed: a queued delta with
+      // `revision <= revision` is stale — a duplicate replay, or a
+      // `reset` from a host that rebases revisions across a session
+      // switch. Dropping it here keeps the reset from rolling the
+      // fresh transcript back; a LIVE reset (newer revision) still
+      // applies at any revision.
+      if (delta.revision <= revision) continue;
+      await _applyDelta(delta);
+      if (!mounted || _deltaSync == null) return;
+    }
+  }
+
+  void _stopDeltaSync() {
+    _deltaSub?.cancel();
+    _deltaSub = null;
+    _handshakeQueue.clear();
+    _handshakeComplete = false;
+    _deltaSync?.dispose();
+    _deltaSync = null;
+  }
+
+  /// Broadcast delivery (AC10/E15): a delta reaching a disposed screen is
+  /// ignored; deltas during the snapshot read are queued for the drain.
+  /// Applies serialize inside the synchronizer (`_applyQueue` there):
+  /// broadcast bursts deliver one event per callback while the previous
+  /// apply may still be suspended at a controller `await`.
+  Future<void> _onDelta(FaChatDelta delta) async {
+    if (!mounted || _deltaSync == null) return;
+    if (!_handshakeComplete) {
+      _handshakeQueue.add(delta);
+      return;
+    }
+    await _applyDelta(delta);
+  }
+
+  Future<void> _applyDelta(FaChatDelta delta) async {
+    final sync = _deltaSync;
+    if (sync == null) return;
+    try {
+      await _applyDeltaInner(sync, delta);
+    } on Object catch (error) {
+      // A malformed structural delta (e.g. duplicate row ids rejected by
+      // the controller) must never kill the subscription: recover
+      // through exactly one fresh snapshot — never guess (loss-free
+      // fallback, gh-2668).
+      debugPrint('chat delta apply failed ($error); recovering');
+      try {
+        await sync.recover();
+      } on Object {
+        return; // bounded: the failed load re-arms on the next delta.
+      }
+      if (!mounted || _deltaSync == null) return;
+      _finishDeltaSync(structural: true);
+    }
+  }
+
+  Future<void> _applyDeltaInner(
+    FaChatTranscriptSynchronizer sync,
+    FaChatDelta delta,
+  ) async {
+    final emptinessBefore = sync.rowsView.isEmpty;
+    final counted = delta is FaChatDeltaAppend && _follow.isHeld;
+    final structural = delta is FaChatDeltaBatch || delta is FaChatDeltaReset;
+    final applied = await sync.apply(delta);
+    if (!mounted || _deltaSync == null) return;
+    if (!applied) {
+      // A recovery was scheduled: the fresh snapshot lands on a later
+      // microtask — resync the screen-side bookkeeping then.
+      unawaited(_resyncAfterRecovery());
+      return;
+    }
+    _finishDeltaSync(
+      counted: counted,
+      emptinessFlipped: emptinessBefore != sync.rowsView.isEmpty,
+      structural: structural,
+    );
+  }
+
+  Future<void> _resyncAfterRecovery() async {
+    await Future<void>.delayed(Duration.zero);
+    if (!mounted || _deltaSync == null) return;
+    _finishDeltaSync(structural: true);
   }
 
   /// Re-syncs the transcript soon: the 50ms debounce coalesces a burst of
