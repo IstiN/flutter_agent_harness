@@ -19,6 +19,9 @@ library;
 
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'envelope.dart';
 
@@ -80,6 +83,28 @@ enum DemuxOutcome {
   invalid,
 }
 
+/// The terminal completion state of one in-window `msgId` (gh-2570).
+///
+/// The dedup window alone only remembers "seen" — it cannot tell a
+/// duplicate whether the original reached an ack-worthy terminal state.
+/// This enum adds that bit:
+///
+/// - [inFlight]: accepted/queued but not terminal. A duplicate is
+///   coalesced with the original and is NOT acked — the original's
+///   completion decides the outcome (ack-after-write, contract §3).
+/// - [ackable]: an ack-worthy terminal path completed (successful sink
+///   write, permanent rejection, own echo). A duplicate keeps its
+///   `dedup_drop` collapse and calls the relay ack again — relay acks are
+///   idempotent, so a replacement ack repairs a lost first ack without a
+///   second execution.
+enum MailCompletion {
+  /// Accepted/queued, no ack-worthy terminal path has completed yet.
+  inFlight,
+
+  /// The ack-worthy terminal path completed; a duplicate may re-ack.
+  ackable,
+}
+
 /// Handle returned by [ConnectorMux.registerSink]; close it to detach the
 /// sink (idempotent).
 final class SinkRegistration {
@@ -113,8 +138,12 @@ final class SinkRegistration {
 /// durable offline outbox).
 ///
 /// Dedup bookkeeping also remembers WHEN each id was first seen
-/// ([firstSeenAt]): the `[dm-trace] dedup_drop` line reports it, so a
-/// redelivery storm shows its own period.
+/// ([firstSeenAt]), so a redelivery storm shows its own period, and its
+/// TERMINAL completion state ([MailCompletion], gh-2570): a duplicate of
+/// an `ackable` id re-acks (idempotent relay ack — repairs a lost first
+/// ack), a duplicate of an `inFlight` id stays coalesced and unacked,
+/// and a same-id frame with a different route/ciphertext is a conflict
+/// ([conflictsWithRemembered]) that never inherits the original's ack.
 final class ConnectorMux {
   /// Builds a mux. [dedupWindow] bounds the seen-`msgId` ring (at-least-once
   /// redeliveries are recent; 4096 ids is generous). `onUnrouted` and
@@ -150,6 +179,16 @@ final class ConnectorMux {
   final _seen = SplayTreeSet<String>((a, b) => a.compareTo(b));
   final _seenOrder = Queue<String>();
   final _seenAt = <String, DateTime>{};
+
+  /// Per-id terminal completion state (gh-2570): bounded by the same
+  /// window as `_seen` — every mutation of `_seen` evicts/clears the
+  /// matching entries here, so no unbounded state is added.
+  final _completion = <String, MailCompletion>{};
+
+  /// Per-id content fingerprint (gh-2570 E6): route + ciphertext digest
+  /// of the FIRST acceptance; a same-id frame with a different digest is
+  /// a conflict, not a benign duplicate. Bounded like `_completion`.
+  final _fingerprints = <String, String>{};
   final _outbound = Queue<NetworkEnvelope>();
   final _pumpDone = <Completer<void>>{};
   OutboundSender? _sender;
@@ -179,11 +218,33 @@ final class ConnectorMux {
   /// `[dm-trace] dedup_drop` line.
   DateTime? firstSeenAt(String msgId) => _seenAt[msgId];
 
-  /// Demuxes one inbound frame (contract §3): validate → dedup → route.
-  /// Validation runs BEFORE the dedup window so malformed frames never
-  /// consume ids. Handlers chain per route (FIFO); [demux] returns once the
-  /// frame is queued for its sinks, not after the sinks ran — await
-  /// [settle] for the handlers to finish.
+  /// Whether [msgId] reached an ack-worthy terminal state ([MailCompletion
+  /// .ackable], gh-2570). Unknown ids — never seen, released or evicted —
+  /// fail safe as NON-ackable: a duplicate without remembered completion
+  /// state never acks from a state that no longer exists.
+  bool isAckable(String msgId) => _completion[msgId] == MailCompletion.ackable;
+
+  /// Publishes the ack-worthy terminal state for [msgId] (gh-2570).
+  ///
+  /// Called by the ack-worthy terminal path BEFORE its first ack write, so
+  /// a duplicate in a later event-loop turn can only RE-ack (idempotent),
+  /// never ack early. Unknown ids are a no-op: a released or evicted id
+  /// re-processes from scratch and the fresh attempt owns its own state.
+  void markAckable(String msgId) {
+    if (_completion.containsKey(msgId)) {
+      _completion[msgId] = MailCompletion.ackable;
+    }
+  }
+
+  /// Whether [envelope] reuses an in-window `msgId` with a DIFFERENT
+  /// route/ciphertext than the remembered original (gh-2570 E6) — a
+  /// conflict, not a benign duplicate: it must not be acked from the
+  /// original's terminal state. Unknown ids report no conflict.
+  bool conflictsWithRemembered(NetworkEnvelope envelope) {
+    final remembered = _fingerprints[envelope.msgId];
+    return remembered != null && remembered != _fingerprint(envelope);
+  }
+
   DemuxOutcome demux(NetworkEnvelope envelope) {
     if (envelope.kind != NetworkEnvelopeKind.mail) {
       return DemuxOutcome.invalid;
@@ -193,7 +254,7 @@ final class ConnectorMux {
       onInvalid?.call(envelope, problems);
       return DemuxOutcome.invalid;
     }
-    if (!_remember(envelope.msgId)) {
+    if (!_remember(envelope)) {
       return DemuxOutcome.duplicate;
     }
     final sinks = _sinksFor(envelope);
@@ -221,19 +282,40 @@ final class ConnectorMux {
     _seen.remove(msgId);
     _seenAt.remove(msgId);
     _seenOrder.remove(msgId);
+    _completion.remove(msgId);
+    _fingerprints.remove(msgId);
   }
 
-  bool _remember(String msgId) {
+  bool _remember(NetworkEnvelope envelope) {
+    final msgId = envelope.msgId;
     if (!_seen.add(msgId)) return false;
     _seenOrder.addLast(msgId);
     _seenAt[msgId] = _now().toUtc();
+    _completion[msgId] = MailCompletion.inFlight;
+    _fingerprints[msgId] = _fingerprint(envelope);
     while (_seenOrder.length > dedupWindow) {
       final evicted = _seenOrder.removeFirst();
       _seen.remove(evicted);
       _seenAt.remove(evicted);
+      _completion.remove(evicted);
+      _fingerprints.remove(evicted);
     }
     return true;
   }
+
+  /// The credential-free identity of one mail frame: route +
+  /// ciphertext digest. `from`/`ts` are deliberately excluded — the relay
+  /// rewrites authenticated senders and re-stamps redeliveries (incident
+  /// 8ff48b96), so they differ on legitimate redeliveries. Bounded to a
+  /// 32-byte digest per in-window id.
+  static String _fingerprint(NetworkEnvelope envelope) => sha256
+      .convert(
+        utf8.encode(
+          '${envelope.network ?? ''}\x00${envelope.channel ?? ''}\x00'
+          '${envelope.to ?? ''}\x00${envelope.ciphertext ?? ''}',
+        ),
+      )
+      .toString();
 
   List<MailSink> _sinksFor(NetworkEnvelope envelope) {
     final exact =
@@ -371,6 +453,8 @@ final class ConnectorMux {
     _seen.clear();
     _seenOrder.clear();
     _seenAt.clear();
+    _completion.clear();
+    _fingerprints.clear();
     _routeTails.clear();
   }
 }
