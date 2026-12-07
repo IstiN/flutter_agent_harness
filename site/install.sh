@@ -432,7 +432,15 @@ else
   fi
 fi
 
-# ── 6. Done ──────────────────────────────────────────────────────────────────
+# ── 6. Restart a managed connector after replacing its executable ───────────
+# `connector restart` is a no-op when no launchd/systemd daemon is active.
+# The install itself must still succeed when only this best-effort restart
+# fails; the next on-demand recovery can start the new binary.
+if ! "$install_dir/fa" connector restart >/dev/null 2>&1; then
+  warn "fa was installed, but the connector daemon restart failed. Run: fa connector restart"
+fi
+
+# ── 7. Done ──────────────────────────────────────────────────────────────────
 say ""
 ok "Installation complete."
 say ""

@@ -27,8 +27,10 @@ Future<int> runConnectorCommand(List<String> args) async {
       return _connectorDaemonStatus();
     case 'stop':
       return _stopConnectorDaemon();
+    case 'restart':
+      return _restartConnectorDaemon();
     default:
-      stderr.writeln('usage: fa connector run|status|stop [--port N]');
+      stderr.writeln('usage: fa connector run|status|stop|restart [--port N]');
       return 64;
   }
 }
@@ -158,6 +160,22 @@ Future<int> _connectorDaemonStatus() async {
   for (final line in connectorDaemonStatusLines(state, health)) {
     stdout.writeln(line);
   }
+  return 0;
+}
+
+Future<int> _restartConnectorDaemon() async {
+  final result = await ConnectorAutoStart(
+    homeDirectory: homeDir(),
+  ).restartIfActive();
+  if (result == null) {
+    stdout.writeln('fa connector: no active managed daemon');
+    return 0;
+  }
+  if (result is AutoStartFailed) {
+    stderr.writeln('fa connector: $result');
+    return 1;
+  }
+  stdout.writeln('fa connector: $result');
   return 0;
 }
 

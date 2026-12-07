@@ -117,6 +117,27 @@ final class AutoStartInstalled extends AutoStartResult {
 
 /// The service manager already had the daemon loaded and the on-disk
 /// definition was current — nothing was restarted.
+/// The already-loaded managed daemon was explicitly restarted, for example
+/// after `fa update` replaced its executable without changing the plist.
+final class AutoStartRestarted extends AutoStartResult {
+  /// Const.
+  const AutoStartRestarted(this.serviceManager);
+
+  @override
+  final AutoStartServiceManager serviceManager;
+
+  @override
+  bool get managedByLaunchd =>
+      serviceManager == AutoStartServiceManager.launchd;
+
+  @override
+  bool get managedBySystemd =>
+      serviceManager == AutoStartServiceManager.systemd;
+
+  @override
+  String toString() => 'restarted ($serviceManager)';
+}
+
 final class AutoStartAlreadyRunning extends AutoStartResult {
   /// Const.
   const AutoStartAlreadyRunning(this.serviceManager);
@@ -416,6 +437,54 @@ final class ConnectorAutoStart {
       }
     } on Object {
       return false;
+    }
+  }
+
+  /// Restarts an installed AND currently active managed daemon after its
+  /// executable was replaced. Returns null when there is no managed active
+  /// service (an intentionally stopped daemon stays stopped); failures are
+  /// values, never exceptions.
+  Future<AutoStartResult?> restartIfActive() async {
+    try {
+      switch (serviceManager) {
+        case AutoStartServiceManager.launchd:
+          if (!isInstalled) return null;
+          final uid = await _resolveUid();
+          if (uid == null) {
+            return const AutoStartFailed(
+              'cannot resolve the login session uid for connector restart',
+            );
+          }
+          final domain = 'gui/$uid';
+          if (!(await _launchctlPrint(domain)).ok) return null;
+          final restart = await _run('launchctl', [
+            'kickstart',
+            '-k',
+            '$domain/$launchdLabel',
+          ]);
+          if (restart.ok) {
+            return const AutoStartRestarted(AutoStartServiceManager.launchd);
+          }
+          return AutoStartFailed(
+            'launchctl kickstart -k $domain/$launchdLabel failed '
+            '(exit ${restart.exitCode}): ${restart.describeError()}',
+          );
+        case AutoStartServiceManager.systemd:
+          if (!isInstalled) return null;
+          if (!(await _systemctl('is-active')).ok) return null;
+          final restart = await _systemctl('restart');
+          if (restart.ok) {
+            return const AutoStartRestarted(AutoStartServiceManager.systemd);
+          }
+          return AutoStartFailed(
+            'systemctl --user restart $systemdUnitName failed '
+            '(exit ${restart.exitCode}): ${restart.describeError()}',
+          );
+        case null:
+          return null;
+      }
+    } on Object catch (e) {
+      return AutoStartFailed('connector restart failed: $e');
     }
   }
 
