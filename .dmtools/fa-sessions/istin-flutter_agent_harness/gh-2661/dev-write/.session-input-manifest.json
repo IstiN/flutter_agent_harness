@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T06:33:13.256Z",
+  "ticketKey": "gh-2661",
+  "headSha": "6c2d3f22489e7ef16e994043a0fa85aa6abe4d6b",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:69bb2c488e432ead",
+      "size": 1016
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:c25f336f6e8dc25a",
+      "size": 98
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:d38944a03954ecb5",
+      "size": 73957
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:b36649f89f721ef7",
+      "size": 2783606
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:171ef2d6d60381ef",
+      "size": 517
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:7ff97a4a6fa053f5",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:072b69d91c860291",
+      "size": 23819
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:005342eb9f3de2ef",
+      "size": 526
+    },
+    "request.md": {
+      "hash": "fnv1a64:1fc19b7414cdb02f",
+      "size": 15449
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:cf5ecd1dc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:c8785951efe39157",
+      "size": 15633
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:1fc19b7414cdb02f",
+      "size": 15449
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:2b3b76ea",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ FIXED — the CLI queue-edit flow no longer claims liveness after a failed reload.\n\n**What changed** (`lib/src/cli/agent_cli_commands.dart`):\n\n- `_rebuildProviderQueueRuntime` now returns `bool` (was `void`): `true` when the runtime was rebuilt, `false` when the `ConfigException` (including the new gh-2661 explicit-entry throw at `providers_queue_runtime.dart:257`) was caught and the previous runtime stays installed. The failure diagnostic (`queue reload failed: …`) is unchanged.\n- `_persistProviderQueue` branches on that result: on success it keeps the existing `providersQueue updated (N entries) → <path> — live from the next turn` line; on failure it prints the truthful state instead of the liveness claim:\n\n  ```\n  queue file written to <path>, but the previous queue stays active: reload failed (see above) — fix the key or re-select; nothing from this write is live\n  ```\n\nThe boot-time quota-feed rebind (`attachProviderQueueQuotaFeed`, the other caller) ignores the flag by design — it prints no liveness claim, and keeping the boot-built runtime after a failed silent rebuild is the correct fallback there.\n\n**Test** (RED→GREEN, `test/cli/providers_queue_editor_test.dart`): `gh-2661 AC3: a failed reload after an edit never claims liveness — the previous queue stays active` seeds a queue whose explicit entry's key only the boot-time resolution can see, runs `/providers queue move 1 0`, and asserts (1) `queue reload failed:` + the entry name print, (2) the `previous queue stays active` line prints, (3) `live from the next turn` does NOT print, and (4) `identical(config.providersQueueRuntime, bootRuntime)` — the old queue is still the serving one. The test failed before the fix with exactly the false pair reported here (`queue reload failed: …` followed by `providersQueue updated (2 entries) → … — live from the next turn`) and passes after."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:8c27e878",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: pin the CORRUPT-session-pin flavor of IT-5 — the catch that serves it is tested only through the missing-key flavor**\n\nAC5/IT-5 (ticket.md:85, ticket.md:98 — \"corrupt/missing pin … explicit restore failure, no default substitution\") is now substantively covered on this branch: exact restore is pinned by the pre-existing folder-restore suite, the MISSING-key flavor of the failed restore is pinned by `test/cli/agent_cli_folder_model_restore_test.dart:817` (\"roles mode: a failed re-pin keeps the previous model AND chain\"), and the corrupted-QUEUE flavor by `flutter_app/test/providers_queue_e2e_resume_test.dart` (E2E-2c). The one uncovered sliver: a persisted session pin naming an UNKNOWN provider / malformed shape on resume. The code path is this exact catch — `UnknownProviderRoleException extends UnusableRoleChainException extends ConfigException` — but no test proves the corrupt flavor is treated as a visible restore failure rather than a boot refusal (a future special-case of the version-skew subtype would silently change restore semantics).\n\nAsk: one test next to `agent_cli_folder_model_restore_test.dart:817` that seeds a folder state / chain whose pin names an unknown provider, resumes, and asserts the same invariants as the missing-key test: the note names the failure, the previous chain still resolves (`resolveRole('default')` unchanged), nothing claims a completed restore, and the first turn sends ZERO requests (the factory ledger stays empty). Test-only change — the behavior is already correct."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:1142afca",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "The corrupt-pin flavor of the IT-5 restore is now pinned, next to the missing-key test, in the same suite.\n\n**Test** (RED→GREEN as a characterization pin — the behavior was already correct; `test/cli/agent_cli_folder_model_restore_test.dart`, `roles mode: a CORRUPT pin (provider unknown to this build) fails the restore like the missing-key flavor (gh-2661 IT-5)`):\n\n- **Seeding the version-skew shape without touching persisted state**: the test sets the runtime `FA_PROVIDERS` filter (`providerFilterEnvOverride = 'anthropic'`) over a pin that names a normal, keyed entry (`kimi_me`, key preloaded). The restore's own guards resolve the provider unfiltered, so the pin passes the stale-note/gate stages; then the roles re-pin validates the proposed chain with the build filter (`resolveCliProviderSpec(..., honorBuildFilter: true)` at `_buildEntry`), `openai` classifies as the version-skew subtype (`UnknownProviderRoleException` — the \"unknown provider\" skip), and the SAME `on ConfigException` catch at `session_commands.dart:2119` that serves the missing-key flavor serves this one. The key IS preloaded (`kimiMeKeyName`) precisely so the failure cannot be the missing-key flavor in disguise.\n- **Pinned invariants** (the reviewer's list, all four): (1) the note names the failure — `unknown provider: openai` inside the `note: role \"default\" has no usable chain entry: …` line; (2) the previous chain still resolves — `resolveRole('default')` returns claude-a/anthropic, unchanged, and the agent model stays `claude-a` (no default substitution); (3) nothing claims a completed restore — `restored k3-256k` is asserted ABSENT, and the keep line `keeping claude-a (anthropic) — set the key, then restart this session to retry the restore` prints; (4) the stream-factory ledger stays EMPTY — the failed restore never wires a stream and no request is attempted under the corrupt identity (plus `activeCustomProviderName` is null: the wiring rollback keeps status bar and stream consistent).\n\n**Verification**: the new test passes; the full file suite is 19/19 (18 pre-existing + this one); `dart format` clean, `dart analyze` clean. One mechanical splice in the first commit accidentally dropped the adjacent `mail-wake credential binding (gh-1226 AC1)` group — caught on suite diff and restored verbatim from `803dcf2aaf` in the follow-up commit (`d3a84e08d8`); final suite re-run green.\n\nCommits: `d06e7779ea` (the corrupt-pin IT-5 test) + `d3a84e08d8` (restore of the inadvertently dropped group) on `ai/gh-2661`. No production code changed — test-only, as asked."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:62657301",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The two root-cause mechanisms (atomic roles pin; explicit queue head never skipped into a keyed sibling) are correctly implemented and well tested — 149 SDK tests + 9 Flutter widget tests pass, legacy gh-1781 skip behavior is preserved (AC6). Two ⚠️ IMPORTANT issues gate approval: the CLI queue-edit flow now prints a false \"live from the next turn\" success after the new explicit-entry failure, and the PR claims to close gh-2661 while AC4/AC7 and their test layers are absent.\n\n**Key Issues**:\n- ⚠️ `lib/src/cli/agent_cli_commands.dart:1057` — after `queue reload failed: …`, `_persistProviderQueue` still prints `providersQueue updated (N entries) → path — live from the next turn`; the old queue keeps serving under a false liveness claim (violates ticket.md:83 AC3 and ticket.md:12). Detail: `outputs/pr_review_comments/comment1.md` (thread anchored on the new throw at `providers_queue_runtime.dart:257`).\n- ⚠️ Ticket-contract gap — \"Closes #2661\" but AC4 (ticket.md:84, abort/drain lifecycle, IT-4) and AC7 (ticket.md:87, canary/sentinel egress tests, REG-2/E2E-1/E2E-2 per ticket.md:96-101) have no implementation or tests; Flutter coverage is entry-flag assertions only (IT-3 failure-state labels/persistence missing). Add the missing layers or split the card so closure reflects what shipped.\n\nDigest (unchanged-line/style findings — no threads):\n- `lib/src/cli/session_commands.dart:2093` — `_repinRolesChain` doc still says \"`setRoleChain` mutates before `applyToAgent` throws\"; the body is now the atomic pin with rollback as safety net.\n- `lib/src/cli/provider_models.dart:1546,1738` — the two new `/model` failure paths (\"cannot switch model …\") have no direct test; only the `/provider` failure is covered.\n- `lib/src/model_roles/providers_queue.dart:732` — `providersQueueYamlBody` (test-only helper) does not emit `selection: explicit`; a fidelity trap if a writer ever adopts it.\n\n**Next Steps**:\n1. Fix the queue-edit success line to reflect a failed reload (report the still-active queue).\n2. Reconcile scope with the ticket: implement/test AC4 + AC7 (or re-scope the card instead of closing it).\n3. Opportunistic: refresh the `_repinRolesChain` doc comment; add `/model` failure-path tests."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:876fe9b1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The previous round's ⚠️ false-liveness finding (F1) is fixed: `_rebuildProviderQueueRuntime` now reports success/failure and `_persistProviderQueue` prints the truthful \"previous queue stays active — nothing from this write is live\" state, pinned by a RED→GREEN test (verified green locally). One ⚠️ from the last round stays open: the PR claims \"Closes #2661\" while the card's AC4/AC7 verification layers are still absent.\n\n**Key Issues**:\n- ⚠️ **Ticket-contract gap (carried from the previous round — the rework did not address it)**: \"Closes #2661\" but AC4 (issue #2661: \"A successful switch aborts/drains the old stream before serving the new binding … no late old-stream event mutates the new identity\" — IT-4), AC5 resume tests (IT-5/E2E-2), AC7 egress suites (issue #2661: \"Prompt canaries and sentinel credentials reach only the selected fake endpoint on success and no endpoint on failed selection\" — REG-2/E2E-1/E2E-2) and IT-3 Flutter failure-state labels/persistence have no implementation or tests anywhere on the branch (tree-search verified). The only AC7-adjacent coverage is the build-time empty-serving-ledger assertion (test/model_roles/providers_queue_test.dart:924). The card's own gate — \"A red or unexpectedly skipped REG job blocks merge even when all UT/IT/E2E jobs are green\" — cannot pass because the REG job does not exist. Source read this run: github.com/IstiN/flutter_agent_harness/issues/2661 (via dmtools). Implement the missing layers or split the card so closure reflects what shipped.\n\n**Digest** (unchanged-line/advisory — no threads):\n- `lib/src/cli/session_commands.dart:2076,2096` — `_repinRolesChain` doc still describes the mutating `setRoleChain`; the body is the atomic pin with rollback.\n- `lib/src/cli/provider_models.dart:1572,1768` — the two `/model` failure paths (\"cannot switch model …\") still have no direct test; only `/provider` failure is covered.\n- `lib/src/model_roles/providers_queue.dart:732` — `providersQueueYamlBody` omits `selection: explicit`; a writer adopting the helper would silently emit legacy entries.\n\n**Next Steps**:\n1. Implement/test the missing AC4/AC7 layers (IT-4 abort/drain, IT-5 resume, REG-2/E2E canary-sentinel egress, IT-3 Flutter failure-state) — or split gh-2661 so \"Closes #2661\" reflects what shipped.\n2. Opportunistic: refresh the `_repinRolesChain` doc comment; add `/model` failure-path tests; emit `selection: explicit` from `providersQueueYamlBody`."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-06:1f3048ce",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 3ba5da286e753946fea89bbd7198347360eca930 — stale base at 2026-12-06T20:49:08.141Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:fc61e0cd",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the new explicit-entry failure arms a false \"live from the next turn\" success in the CLI queue-edit flow**\n\nThe new throw here is correct and well-tested at the builder level — but its CLI caller still claims success after the rebuild fails. `_rebuildProviderQueueRuntime` (`lib/src/cli/agent_cli_commands.dart:1104-1122`) catches this `ConfigException`, prints `queue reload failed: …`, and leaves the OLD runtime installed; `_persistProviderQueue` (`lib/src/cli/agent_cli_commands.dart:1057-1060`) then unconditionally prints:\n\n```\nprovidersQueue updated (N entries) → <path> — live from the next turn\n```\n\nSo the exact gh-2661 scenario in the CLI now reads:\n\n```\nqueue reload failed: queue entry … is explicitly selected but unusable: missing API key: set … — the queue will not serve another provider for this selection; fix the key or re-select\nprovidersQueue updated (2 entries) → .fah/config.yaml — live from the next turn\n```\n\nThe user is told the new (explicit) queue is live next turn while the previous queue — e.g. `kimi_ira` — keeps serving every subsequent request. That is precisely what the card forbids: ticket.md:83 (AC3 — \"no … active-queue success state\") and ticket.md:12 (\"A diagnostic printed during a failed command is not enough if the UI/session later presents the old provider as the newly selected one or sends a request under that false identity\").\n\nSuggested fix: make `_rebuildProviderQueueRuntime` report failure to its caller (it already returns `void`; have it return `bool`/throw) and let `_persistProviderQueue` print a truthful line on failure, e.g. `queue file written, but the previous queue stays active: <reason>` instead of the liveness claim. Reachable both from `/providers queue …` edits and from the boot-time quota-feed rebind on a file that already contains an explicit entry."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:271bcd19",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: This lap delivered the AC4/AC7 core: switches now refuse mid-stream (`switchProvider`, `/model`, custom-definition — busy-guard + two tests pin no mid-run `model_change`/zombie events), and a sentinel/canary egress test pins zero-requests-on-failure, secret-free diagnostics and exact-serving success (gh-2661 AC7/REG-2 IT layer); all three digest items from the last round are fixed with tests, verified green locally. One ⚠️ from the previous rounds stays open, narrowed: the PR still says \"Closes #2661\" while three of the card's prescribed verification layers are absent.\n\n**Key Issues**:\n- ⚠️ **Ticket-contract gap (narrowed — the AC4/AC7 core landed this lap)**: AC5/IT-5 (kill/resume restore — exact binding, corrupt pin, visible restore failure, no default substitution), AC3/IT-3 (Flutter failure-state labels/persistence — the Flutter surface still carries entry-flag assertions only) and E2E-1/E2E-2 (real CLI / Flutter-desktop loopback runs with endpoint request ledgers) have no implementation or tests on the branch (tree-search verified). Source read this run: github.com/IstiN/flutter_agent_harness/issues/2661 (via dmtools). The card's own gate — \"A red or unexpectedly skipped REG job blocks merge even when all UT/IT/E2E jobs are green\" — treats these layers as merge-blocking, and \"Closes #2661\" would auto-close the card over them. Split the card so closure reflects what shipped (follow-up card for E2E-1/E2E-2 + IT-3 + IT-5), or add the layers before merge.\n\n**Next Steps**:\n1. Reconcile the closure claim: split gh-2661 (E2E-1/E2E-2 + IT-3 + IT-5 follow-up card) or implement those layers before merge."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:4dd05c8a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: This lap delivered AC3/IT-3: the refused-write widget test now pins the Flutter persistence contract — the removed row stays (no optimistic mutation), the verbatim error shows, and no `Queue saved to …` success state appears (verified green locally, 9/9). The gh-2661 product contract is now implemented and tested at UT/IT/widget level on every surface this PR touches (atomic pin, explicit-entry queue failure, truthful reload lines, mid-stream refusal, sentinel/canary egress). One ⚠️ remains, narrowed to the closure claim and the still-unrun prescribed layers.\n\n**Key Issues**:\n- ⚠️ **Ticket-contract gap (final narrowing — closure claim + two unrun layers)**: the PR still says \"Closes #2661\" with a \"Development changes.\" body, so merge auto-closes the card while AC5's prescribed IT-5 layer (issue #2661: \"After kill/resume, the last successful provider/model is restored exactly or restoration fails visibly; no default/current provider is silently substituted\" — resume-restore tests: exact binding, corrupt/missing pin, explicit restore failure) and the E2E layers (E2E-1 \"Real CLI + two instrumented loopback providers … `kimi_ira` fake sees zero canary bytes\"; E2E-2 \"Real Flutter desktop + loopback providers … restart/resume, endpoint request ledgers\") have no implementation or tests on the branch (tree-search verified). Source read this run: github.com/IstiN/flutter_agent_harness/issues/2661 (via dmtools). Split gh-261 — file the follow-up card owning E2E-1/E2E-2 + IT-5 and reword the PR body so merge does not auto-close the full card — or add those layers before merge.\n\n**Next Steps**:\n1. Reconcile the closure claim: split gh-2661 (E2E-1/E2E-2 + IT-5 follow-up card; PR body references it instead of \"Closes #2661\") or add the IT-5/E2E layers."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-07:2cf74a94",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 🔧 Rework instructions for `ai/gh-2661` (merge conflict + remaining verification tests)\n\n1. **Resolve `DIRTY` merge conflict with `origin/main`** (caused by #2664 `gh-2660` landing on `main`): fetch & merge `origin/main` into `ai/gh-2661`, keeping both #2664's keyless-provider changes and #2661's explicit-selection refusal changes intact.\n2. **Implement the remaining verification tests from issue #2661 in code on this branch** (do NOT treat them as out-of-scope ticket management — implement the tests so `Closes #2661` is 100% truthful):\n   - **AC5 / IT-5 (session kill/resume restore tests)**: test that after session reload/resume, (a) the last successful explicit provider/model pin is restored exactly, and (b) when the pinned provider/credential is missing or corrupt on resume, restoration fails visibly with zero silent substitution to `kimi_ira` or another default/unselected provider.\n   - **E2E-1 (CLI + two instrumented loopback HTTP servers)**: spawn/run the CLI turn path against two local `HttpServer.bind(InternetAddress.loopbackIPv4, 0)` fakes (selected provider vs unselected `kimi_ira` fake with request ledgers) — verify prompt canary & credential reach ONLY the selected fake on success, and `kimi_ira` fake records **zero** requests when the selected provider fails (401/500/missing key).\n   - **E2E-2 (Flutter/app session + loopback HTTP servers across restart/resume)**: verify the same two-loopback-server request-ledger invariant across app/controller initialization and session resume.\n3. Verify `dart analyze`, `flutter analyze` (if touched), unit/widget/E2E tests, and `crap4dart` (`<= 12.00`), then commit & push."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:7a404ab7",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework lap delivered the owner-prescribed verification layers and the E2E ledgers are real: E2E-1 (3 scenarios, actual loopback `HttpServer` fakes — canary + sentinel credential reach ONLY the selected provider; the kimi-shaped sibling records ZERO on 401-failure and missing-key boot refusal) and E2E-2 (app restart/resume with byte-identical yaml re-resolution, 401-across-restart zero-sibling, corrupted-queue loud failure) all pass locally, alongside 202 SDK tests. All ⚠️ from the previous rounds are verified resolved: the false \"live from the next turn\" line (AC3 — `_rebuildProviderQueueRuntime` now returns bool and `_persistProviderQueue` says \"the previous queue stays active\"; RED→GREEN test pinned), the mid-stream switch zombie (AC4 — busy-guards on `/provider`, `/model`, custom-definition), IT-3 Flutter failure-state widget coverage, the runtime failover terminator (`ChainEntry.selectionExplicit`: the selection starts every call, dies verbatim, never advances — legacy queues keep gh-1781 failover, AC6/UT-1..5), and the merge with gh-2660's keyless semantics kept BOTH contracts (a keyless selection serves with the empty credential; the explicit refusal fires only where a selection would be skipped — merged-contract test pins it).\n\n**Key Issues**:\n- 💡 `lib/src/cli/session_commands.dart:2119` — one IT-5 sliver remains untested: the CORRUPT-session-pin flavor (unknown-provider/malformed pin on resume). The code path is the same `ConfigException` catch verified for the missing-key flavor; a single test would pin that the version-skew subtype stays a visible restore failure, never a boot refusal. Test-only (behavior already correct). Detail: `outputs/pr_review_comments/comment1.md`.\n\n**Next Steps**:\n1. (polish) Add the corrupt-session-pin resume test beside `agent_cli_folder_model_restore_test.dart:817`.\n2. Merge — \"Closes #2661\" is now substantively truthful: AC1–AC7 each verified at the ticket's mapped layer (UT/IT/widget/E2E), REG-1 legacy behavior and REG-2 egress ledgers included."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-07:00ae7305",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 🔴 Owned `Static gates` failure: regenerate `CHANGELOG.md` after merging `origin/main`\n\n`Static gates` failed in `Changelog entries guard (gh-2463)` because `origin/main` merged new changelog entries while this branch's `CHANGELOG.md` was generated against an older `main`:\n```\nCHANGELOG.md was hand-edited — it must be the exact output of `dart scripts/gen_changelog.dart --write-changelog` (gh-2463); regenerate instead\n```\nRun `git fetch origin main && git merge origin/main` (if needed), then `dart scripts/gen_changelog.dart --write-changelog && dart scripts/gen_changelog.dart --validate`, commit, and push."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:1cd6b5ef",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer b9dd432f390f85dc782db22356553c43e8a629af — run 47743486788 still queued at 2026-12-07T03:45:29.673Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-07:ede1ad94",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 🔴 Permanent fix for `Changelog entries guard (gh-2463)` — restore `CHANGELOG.md` to `origin/main`\n\nPer `scripts/gen_changelog.dart` & `scripts/check_changelog_entry.py` (gh-2463):\n> *\"Each PR adds ITS OWN entry file `changelog/entries/<issue-or-pr>-<slug>.md` and **never edits `CHANGELOG.md`** — parallel agents never touch a shared file.\"*\n\nBecause this branch modified the root `CHANGELOG.md`, every silent merge of `origin/main` (which adds new `changelog/entries/*.md` from other PRs without regenerating `CHANGELOG.md`) makes `CHANGELOG.md` stale vs `gen_changelog.dart --write-changelog` and breaks `Static gates`!\n\n**Required fix (1 command — permanent, survives any future `main` merge):**\n```bash\ngit fetch origin main && git checkout origin/main -- CHANGELOG.md && python3 scripts/check_changelog_entry.py && dart scripts/gen_changelog.dart --validate\n```\nKeep your `changelog/entries/*.md` file, leave `CHANGELOG.md` untouched vs `origin/main`, commit, and push!"
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:6870f3ce",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 2049ec7c4a8e4dea6291a27be82bc84325db6d14 — run 47758917536 still queued at 2026-12-07T05:54:34.142Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
