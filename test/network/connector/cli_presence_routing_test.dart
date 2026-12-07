@@ -12,6 +12,7 @@
 /// fallback and works exactly as before.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -171,6 +172,109 @@ void main() {
   );
 
   test(
+    'standalone presence writes ONLY its own session row: no catalog '
+    'fan-out, no cross-session retractions (2026-12-07 roster wipe)',
+    () async {
+      final patches = <Map<String, Object?>>[];
+      final direct = directCliNetworkPresence(
+        device: _device,
+        baseUrl: 'https://network.fa1.dev',
+        devices: DeviceEnrollmentClient(
+          httpClient: MockClient((request) async {
+            if (request.url.path.endsWith('/ws-ticket')) {
+              return http.Response('{"ticket":"ticket-cli"}', 200);
+            }
+            if (request.method == 'PATCH') {
+              patches.add(jsonDecode(request.body) as Map<String, Object?>);
+            }
+            return http.Response('{"patched":"dev-mac-1"}', 200);
+          }),
+        ),
+        store: MemoryNetworkStore()..device = _device,
+        transport: server.transport,
+        catalogStore: _TwoSessionCatalog(),
+      );
+      await direct.startSession(
+        const CliNetworkSession(sessionId: 'sess-cli', mailboxPrefix: 'cli'),
+      );
+      await waitFor(() => patches.isNotEmpty);
+      await direct.stop();
+
+      final touched = <String>{};
+      for (final patch in patches) {
+        for (final row in (patch['sessions'] as List? ?? const [])) {
+          touched.add((row as Map<String, Object?>)['id']! as String);
+        }
+      }
+      expect(
+        touched,
+        {'sess-cli'},
+        reason:
+            'a standalone single-session presence must never publish '
+            'or retract OTHER sessions: last-write-wins on the server let '
+            'one CLI exit wipe the daemon-owned live rows (names and live '
+            'states disappeared from every phone). The daemon owns the '
+            'catalog.',
+      );
+      final heartbeatSessionIds = <String>{
+        for (final envelope in server.received)
+          if (envelope.kind == NetworkEnvelopeKind.presence)
+            for (final row
+                in (envelope.payload['sessions'] as List? ?? const []))
+              (row as Map<String, Object?>)['id']! as String,
+      };
+      expect(
+        heartbeatSessionIds,
+        {'sess-cli'},
+        reason:
+            'REST ownership also applies to WS presence: a standalone '
+            'CLI must not overwrite other sessions state every heartbeat',
+      );
+    },
+  );
+
+  test('standalone live row absent from the catalog gets a folder title and '
+      'an offline row on stop', () async {
+    final patches = <Map<String, Object?>>[];
+    final direct = directCliNetworkPresence(
+      device: _device,
+      baseUrl: 'https://network.fa1.dev',
+      devices: DeviceEnrollmentClient(
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/ws-ticket')) {
+            return http.Response('{"ticket":"ticket-cli"}', 200);
+          }
+          if (request.method == 'PATCH') {
+            patches.add(jsonDecode(request.body) as Map<String, Object?>);
+          }
+          return http.Response('{"patched":"dev-mac-1"}', 200);
+        }),
+      ),
+      store: MemoryNetworkStore()..device = _device,
+      transport: server.transport,
+      catalogStore: _EmptyCatalog(),
+    );
+    await direct.startSession(
+      const CliNetworkSession(
+        sessionId: 'sess-uncatalogued',
+        mailboxPrefix: 'cli',
+        cwd: '/tmp/uncatalogued-project',
+      ),
+    );
+    await waitFor(() => patches.isNotEmpty);
+    await direct.stop();
+
+    final rows = <Map<String, Object?>>[
+      for (final patch in patches)
+        for (final row in (patch['sessions'] as List? ?? const []))
+          if ((row as Map<String, Object?>)['id'] == 'sess-uncatalogued') row,
+    ];
+    expect(rows, isNotEmpty);
+    expect(rows.first['title'], 'uncatalogued-project');
+    expect(rows.last['state'], 'offline');
+  });
+
+  test(
     'a daemon alive for ANOTHER device is not used: the state file + '
     'probe guarantee is per deviceId, the direct fallback dials once',
     () async {
@@ -291,4 +395,33 @@ void main() {
       expect(server.connectionCount, 1);
     },
   );
+}
+
+final class _TwoSessionCatalog implements SessionCatalogStore {
+  @override
+  Future<List<SessionCatalogEntry>> loadSessions({
+    Set<String> liveSessionIds = const {},
+  }) async => [
+    SessionCatalogEntry(
+      id: 'sess-cli',
+      live: true,
+      cwd: '/tmp/cli',
+      lastActiveAt: DateTime.utc(2026, 12, 7),
+      title: 'own session',
+    ),
+    SessionCatalogEntry(
+      id: 'sess-other',
+      live: false,
+      cwd: '/tmp/other',
+      lastActiveAt: DateTime.utc(2026, 12, 6),
+      title: 'someone else',
+    ),
+  ];
+}
+
+final class _EmptyCatalog implements SessionCatalogStore {
+  @override
+  Future<List<SessionCatalogEntry>> loadSessions({
+    Set<String> liveSessionIds = const {},
+  }) async => const [];
 }

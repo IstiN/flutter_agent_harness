@@ -29,6 +29,7 @@ library;
 import 'dart:async';
 import 'dart:convert' show jsonEncode, utf8;
 
+import 'device_api.dart';
 import 'envelope.dart';
 
 /// Injectable clock seam (tests freeze time; hosts use [SystemClock]).
@@ -254,7 +255,8 @@ final class ConnectorSessionMetadata {
 
   /// Wire fields merged into a roster/presence session row.
   Map<String, Object?> toJson() => {
-    if (title != null && title!.isNotEmpty) 'title': title,
+    if (title != null && title!.isNotEmpty)
+      'title': networkRosterTitleWire(title!),
     if (snippet != null && snippet!.isNotEmpty) 'snippet': snippet,
     if (path != null && path!.isNotEmpty) 'path': path,
     if (cwd != null && cwd!.isNotEmpty) 'cwd': cwd,
@@ -293,6 +295,7 @@ final class PresenceFrame {
     this.agentDmPubs = const {},
     this.sessions = const {},
     this.sessionMetadata = const {},
+    this.sessionNetworks = const {},
   });
 
   /// The frame id (also the dedup key).
@@ -322,6 +325,13 @@ final class PresenceFrame {
   /// caps it at [PresenceEngine.presenceMetadataBudgetBytes] newest-first.
   final Map<String, ConnectorSessionMetadata> sessionMetadata;
 
+  /// Network memberships keyed by exposed session id. WITHOUT this every
+  /// heartbeat wrote `{id,state}`-only rows and the server's last-write-wins
+  /// apply stored networks=[] — the Roster() read filter then hid the
+  /// session from EVERY network (2026-12-07: live rows invisible on phones
+  /// even though their state was live). Additive; legacy peers omit it.
+  final Map<String, List<String>> sessionNetworks;
+
   /// How many of [sessions] carry display metadata in this frame (the
   /// budgeted subset — every [sessions] entry still has its presence state).
   int get metadataCount => sessionMetadata.length;
@@ -350,6 +360,9 @@ final class PresenceFrame {
               {
                 'id': entry.key,
                 'state': entry.value.wireName,
+                if (sessionNetworks[entry.key] case final networks?
+                    when networks.isNotEmpty)
+                  'networks': networks,
                 ...?sessionMetadata[entry.key]?.toJson(),
               },
           ],
@@ -488,6 +501,11 @@ final class PresenceEngine {
   /// [metadataBudgetBytes] (see [_wireMetadata]).
   Map<String, ConnectorSessionMetadata> Function()? sessionMetadata;
 
+  /// Network memberships stamped on EVERY exposed-session row of every
+  /// frame (heartbeat included). Pulled at frame build like the other
+  /// views; empty/absent means the row carries no networks (legacy form).
+  List<String> Function()? sessionNetworks;
+
   MachinePresence _machine = MachinePresence.offline;
   final _agents = <String, AgentRunState>{};
 
@@ -598,6 +616,12 @@ final class PresenceEngine {
       },
       sessions: sessions,
       sessionMetadata: _budgetedSessionMetadata(exposed, metadata),
+      sessionNetworks: switch (sessionNetworks?.call()) {
+        final networks? when networks.isNotEmpty => {
+          for (final id in exposed) id: networks,
+        },
+        _ => const {},
+      },
     );
   }
 

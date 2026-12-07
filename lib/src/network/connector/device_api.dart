@@ -184,6 +184,19 @@ final class DeviceRosterAgent {
 }
 
 /// One session entry in a device roster merge patch.
+/// Maximum display-title size accepted by the network roster (Unicode
+/// code points, not UTF-16 code units). Longer values reject the whole
+/// session row server-side.
+const networkRosterTitleMaxRunes = 64;
+
+/// Clips one title for the roster/presence wire, preserving whole Unicode
+/// code points and marking truncation with an ellipsis inside the limit.
+String networkRosterTitleWire(String title) {
+  final runes = title.runes;
+  if (runes.length <= networkRosterTitleMaxRunes) return title;
+  return '${String.fromCharCodes(runes.take(networkRosterTitleMaxRunes - 1))}…';
+}
+
 final class DeviceRosterSession {
   /// Builds a session projection entry.
   const DeviceRosterSession({
@@ -226,7 +239,7 @@ final class DeviceRosterSession {
     'id': id,
     'state': state,
     'networks': networks,
-    if (title != null) 'title': title,
+    if (title != null) 'title': networkRosterTitleWire(title!),
     if (snippet != null) 'snippet': snippet,
     if (path != null) 'path': path,
     if (cwd != null) 'cwd': cwd,
