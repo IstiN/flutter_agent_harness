@@ -199,6 +199,12 @@ class AgentToolAvailability {
     _refreshCapabilities();
   }
 
+  /// Whether a late-gated family [id] has been adopted into the gate
+  /// (gh-2680 diagnostics) — true once its late install ran, even while
+  /// the user's toggle hides it from the live schema. See
+  /// [ToolAvailabilityGate.hasFamily].
+  bool hasLateFamily(String id) => _gate.hasFamily(id);
+
   /// Re-derives the capability floor from the live registry (or the
   /// construction-time wiring on the pre-constructed-agent path) and
   /// re-applies.
