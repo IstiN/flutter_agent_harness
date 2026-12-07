@@ -356,6 +356,32 @@ void main() {
       },
     );
 
+    test('gh-2660: a keyless override serves the EMPTY credential — the '
+        'usability gate does not refuse it and no secret is probed', () async {
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.imageGeneration,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:800/v1',
+          modelId: 'llava',
+          keyless: true,
+        ),
+      );
+
+      // The resolver is absent AND a stale sentinel sits under every name
+      // it could name — a keyless endpoint probes nothing and serves ''.
+      final endpoint = await store.resolve(
+        MediaSlot.imageGeneration,
+        fallback,
+        resolveKey: (name) async => 'sentinel-${name.toLowerCase()}',
+      );
+      expect(endpoint, isNotNull, reason: 'the deliberate keyless endpoint');
+      expect(endpoint!.apiKey, isEmpty);
+      expect(endpoint.fromOverride, isTrue);
+      expect(endpoint.keyless, isTrue);
+    });
+
     test('an unresolvable apiKeyName makes the endpoint unusable', () async {
       final store = MediaModelsStore.inMemory();
       await store.setOverride(MediaSlot.imageGeneration, override);
