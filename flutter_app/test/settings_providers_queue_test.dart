@@ -34,13 +34,12 @@ ProviderQueueResolution _res(
 Future<ModelsEndpointInfo> _someModels(
   String baseUrl, {
   required String apiKey,
-}) async =>
-    (
-      const ['m-1', 'm-2'],
-      const <String, int>{},
-      const <String, int>{},
-      const <String, List<String>>{},
-    );
+}) async => (
+  const ['m-1', 'm-2'],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 /// Drives the two-step flow opened by [open]: provider list → model list →
 /// Save with [model].
@@ -56,10 +55,7 @@ Future<void> _pickModel(
   await tester.tap(find.text(provider));
   await tester.pumpAndSettle();
   expect(find.byType(MediaSlotModelPage), findsOneWidget);
-  await tester.enterText(
-    find.widgetWithText(TextField, 'Model id'),
-    model,
-  );
+  await tester.enterText(find.widgetWithText(TextField, 'Model id'), model);
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text('Save'));
   await tester.tap(find.text('Save'));
@@ -206,10 +202,17 @@ void main() {
     expect(added.providerType, 'openai-completions');
     expect(added.model, 'claude-x');
     expect(added.baseUrl, 'https://acme.example/v1');
-    // The key indirection is the registry's host-scoped NAME (never a
-    // value) — the same name the queue boot resolves.
-    expect(added.apiKeyEnv, ProviderRegistry.keyNameFor(registry.providers
-        .single.baseUrl));
+    // gh-2660: the in-memory Acme entry never remembered a key and nothing
+    // resolves through the host chain — the picker records KEYLESS BY
+    // DESIGN (no synthesized host-scoped name pretending a credential
+    // exists). The queue serves such an entry with the empty credential
+    // (E5); the named-entry contract stays reserved for providers that
+    // carry a key (requiresKey == true).
+    expect(added.keyless, isTrue);
+    expect(added.apiKeyEnv, isNull);
+    // gh-2661: a picker-created entry is an EXPLICIT selection — it must
+    // never be skipped into a later keyed queue entry on a missing key.
+    expect(added.selectionExplicit, isTrue);
   });
 
   testWidgets('tapping a row re-picks its provider/model in place', (
@@ -263,6 +266,8 @@ void main() {
     expect(edited.baseUrl, 'https://acme.example/v1');
     // Overrides the picker does not touch ride along.
     expect(edited.contextWindow, 123456);
+    // gh-2661: a re-picked entry stays an explicit selection.
+    expect(edited.selectionExplicit, isTrue);
     // The row shows the new value.
     expect(find.text('acme-2'), findsOneWidget);
   });
@@ -297,6 +302,12 @@ void main() {
     await tester.tap(find.byTooltip('Remove').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('env wins'), findsOneWidget);
+    // gh-2661 IT-3 (AC3): the refused write leaves the queue EXACTLY as
+    // resolved — the removed row stays (no optimistic mutation, the list
+    // state updates only through the success reload), no success state
+    // is shown, and the editor holds no half-edit.
+    expect(find.byTooltip('Remove'), findsOneWidget);
+    expect(find.textContaining('Queue saved to'), findsNothing);
   });
 
   testWidgets('unsupported platforms show the web note only', (tester) async {

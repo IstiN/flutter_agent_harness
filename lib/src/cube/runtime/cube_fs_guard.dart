@@ -31,6 +31,9 @@ import '../config/cube_spec.dart';
 import '../config/fs_policy.dart';
 import '../../env/execution_env.dart';
 
+typedef AccessResolved = ({CubePathAccess access, String? resolved});
+typedef FileErrorStringPair = (FileError?, String);
+
 /// A [FileSystem] whose operations are gated by a cube's filesystem policy.
 ///
 /// The policy is consulted per operation, so a spec swapped at runtime is
@@ -74,9 +77,13 @@ final class CubeFsGuard implements FileSystem {
   /// The access level for [path] plus — with a probe — the resolved
   /// canonical path to open, with relative paths resolved against the
   /// delegate cwd first.
-  ({CubePathAccess access, String? resolved}) _accessFor(String path) {
+  AccessResolved _accessFor(String path) {
     final resolved = path.startsWith('/') ? path : '${_delegate.cwd}/$path';
-    return _policy.accessForResolved(resolved, homeDir: _homeDir, probe: _pathProbe);
+    return _policy.accessForResolved(
+      resolved,
+      homeDir: _homeDir,
+      probe: _pathProbe,
+    );
   }
 
   /// The guard-prefixed denial message for [path] at [access].
@@ -191,10 +198,13 @@ final class CubeFsGuard implements FileSystem {
   /// The `permissionDenied` error for a refused write to [path], plus the
   /// path to open (the resolved target when a probe is active), or a null
   /// error when the write may proceed.
-  (FileError?, String) _writeCheck(String path) {
+  FileErrorStringPair _writeCheck(String path) {
     final (:access, :resolved) = _accessFor(path);
     if (access != CubePathAccess.readWrite) {
-      return (FileError(FileErrorCode.permissionDenied, _message(path, access)), path);
+      return (
+        FileError(FileErrorCode.permissionDenied, _message(path, access)),
+        path,
+      );
     }
     return (null, resolved ?? path);
   }
@@ -203,10 +213,13 @@ final class CubeFsGuard implements FileSystem {
   /// reads vanish, they never reveal the path exists — plus the path to
   /// open (the resolved target when a probe is active), or a null error
   /// when the read may proceed.
-  (FileError?, String) _readCheck(String path) {
+  FileErrorStringPair _readCheck(String path) {
     final (:access, :resolved) = _accessFor(path);
     if (access == CubePathAccess.deny) {
-      return (FileError(FileErrorCode.notFound, _deniedReadMessage(path)), path);
+      return (
+        FileError(FileErrorCode.notFound, _deniedReadMessage(path)),
+        path,
+      );
     }
     return (null, resolved ?? path);
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/ui/screens/chat_screen.dart';
 import 'package:fa/services/flutter_session_manager.dart';
@@ -20,6 +21,7 @@ import 'package:fa/transformers_js/transformers_js_types.dart';
 import 'package:fa/webllm/webllm_types.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fa_ui/fa_ui.dart' show KeychainStore;
 import 'package:fa_ui/fa_ui.dart'
     show MediaSlotModelPage, MediaSlotProviderPickerPage;
 
@@ -93,13 +95,12 @@ Finder _editorField(String label) {
 Future<ModelsEndpointInfo> _someModels(
   String baseUrl, {
   required String apiKey,
-}) async =>
-    (
-      const ['acme-1', 'acme-2'],
-      const <String, int>{},
-      const <String, int>{},
-      const <String, List<String>>{},
-    );
+}) async => (
+  const ['acme-1', 'acme-2'],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 /// Sets the provider editor's model through the model selector its model
 /// row opens (the editor itself has no model text field anymore).
@@ -1257,6 +1258,180 @@ void main() {
     test('web only', () {
       expect(webLlmProviderVisible(isWeb: true), isTrue);
       expect(webLlmProviderVisible(isWeb: false), isFalse);
+    });
+  });
+
+  // gh-2597 — the editor quick-select fetches with the entry's STORED
+  // credential when the key field is empty (the restarted-app scenario),
+  // the field never receives the resolved value, and an unresolvable
+  // credential names its reason instead of an empty silent list.
+  group('stored credential quick-select (gh-2597)', () {
+    const channel = MethodChannel('fah/keychain');
+    final backend = <String, String>{};
+
+    setUp(() {
+      backend.clear();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            switch (call.method) {
+              case 'isAvailable':
+                return true;
+              case 'readAll':
+                return Map<String, String>.of(backend);
+              case 'set':
+                backend[call.arguments['name'] as String] =
+                    call.arguments['value'] as String;
+                return true;
+              case 'delete':
+                backend.remove(call.arguments['name'] as String);
+                return true;
+            }
+            return null;
+          });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    /// The CodeMie-shaped entry + registry whose session map is COLD (the
+    /// key was stored after boot hydration ran — a second surface's
+    /// write, or a hydration race) while the secure store holds it.
+    Future<(ProviderRegistry, CustomProvider)> coldEntry() async {
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const KeychainStore(),
+      );
+      final baseUrl = 'https://codemie.lab.epam.com/code-assistant-api/v1';
+      final entry = await registry.add(
+        name: 'codemie_personal',
+        baseUrl: baseUrl,
+        modelId: 'claude-sonnet-4-5',
+      );
+      // The secure-store write lands AFTER boot (re-login on another
+      // surface): hydration already ran, so the session map stays cold.
+      backend[ProviderRegistry.keyNameFor(baseUrl)] = 'stored-cookie-value';
+      await registry.upsert(
+        CustomProvider(
+          id: entry.id,
+          name: entry.name,
+          baseUrl: entry.baseUrl,
+          modelId: entry.modelId,
+          requiresKey: true,
+        ),
+      );
+      return (registry, entry);
+    }
+
+    testWidgets('IT-1: a keyed entry with an empty field fetches with the '
+        'RESOLVED stored credential; the field stays empty', (tester) async {
+      final (registry, _) = await coldEntry();
+      String? fetchedWith;
+      await _pumpForm(
+        tester,
+        registry,
+        modelsFetcher: (url, {required String apiKey}) async {
+          fetchedWith = apiKey;
+          return (
+            ['m-1', 'm-2'],
+            const <String, int>{},
+            const <String, int>{},
+            const <String, List<String>>{},
+          );
+        },
+      );
+
+      await _selectProvider(tester, 'codemie_personal');
+      // The debounced quick-select fetch (400 ms) runs with the resolved
+      // stored credential.
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+
+      expect(fetchedWith, 'stored-cookie-value');
+      // AC1: the field stays empty the whole time — the resolved value
+      // rode only the fetch call.
+      expect(_field(tester, 'API key (optional)').controller!.text, isEmpty);
+      // The provenance note names the source and the count.
+      expect(find.textContaining('via the stored credential'), findsOneWidget);
+      expect(find.textContaining('models: 2'), findsOneWidget);
+    });
+
+    testWidgets('IT-2: a typed key overrides the stored one', (tester) async {
+      final (registry, _) = await coldEntry();
+      String? fetchedWith;
+      await _pumpForm(
+        tester,
+        registry,
+        modelsFetcher: (url, {required String apiKey}) async {
+          fetchedWith = apiKey;
+          return (
+            ['m-1'],
+            const <String, int>{},
+            const <String, int>{},
+            const <String, List<String>>{},
+          );
+        },
+      );
+
+      await _selectProvider(tester, 'codemie_personal');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'API key (optional)'),
+        'sk-typed-in-session',
+      );
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+
+      expect(fetchedWith, 'sk-typed-in-session');
+      // No stored-credential provenance on the session-key path.
+      expect(find.textContaining('via the stored credential'), findsNothing);
+    });
+
+    testWidgets('AC3: an unresolvable credential names no-credential in '
+        'the UI and never fetches', (tester) async {
+      final env = MemoryExecutionEnv();
+      final registry = await ProviderRegistry.load(
+        env,
+        keychain: const KeychainStore(),
+      );
+      final entry = await registry.add(
+        name: 'codemie_personal',
+        baseUrl: 'https://codemie.lab.epam.com/code-assistant-api/v1',
+        modelId: 'claude-sonnet-4-5',
+      );
+      await registry.upsert(
+        CustomProvider(
+          id: entry.id,
+          name: entry.name,
+          baseUrl: entry.baseUrl,
+          modelId: entry.modelId,
+          requiresKey: true,
+        ),
+      );
+      var fetchCalls = 0;
+      await _pumpForm(
+        tester,
+        registry,
+        modelsFetcher: (url, {required String apiKey}) async {
+          fetchCalls++;
+          return (
+            const <String>[],
+            const <String, int>{},
+            const <String, int>{},
+            const <String, List<String>>{},
+          );
+        },
+      );
+
+      await _selectProvider(tester, 'codemie_personal');
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+
+      // The named reason renders under the model field; the fetcher is
+      // never called.
+      expect(fetchCalls, 0);
+      expect(find.textContaining('no-credential'), findsOneWidget);
     });
   });
 }

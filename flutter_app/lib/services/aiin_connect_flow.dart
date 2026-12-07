@@ -22,6 +22,8 @@ import 'package:fa_ui/fa_ui.dart'
     show pushFaPage, showFahErrorSnack, showFahSnack;
 import 'package:url_launcher/url_launcher.dart' as url_launcher;
 
+typedef StringBoolPair = (String, bool?);
+
 /// Runs the full AIIN (aiin.by) connect flow:
 ///
 /// **Desktop (macOS/Windows/Linux)** — an ephemeral loopback callback server
@@ -733,6 +735,7 @@ Future<bool> _finishAiinConnect(
     aiinModelsFetcher: aiinModelsFetcher,
   );
   if (pick == null) return false;
+  final (pickedModelId, pickedSupportsImages) = pick;
   await _registerAiinProvider(
     registry: registry,
     service: service,
@@ -741,8 +744,8 @@ Future<bool> _finishAiinConnect(
     keychainStore: keychainStore,
     apiKey: apiKey,
     accountLabel: accountLabel ?? 'AIIN',
-    modelId: pick.$1,
-    supportsImages: pick.$2,
+    modelId: pickedModelId,
+    supportsImages: pickedSupportsImages,
   );
   return true;
 }
@@ -798,7 +801,7 @@ Future<bool> _reauthenticateAiin({
 /// page, and returns the chosen id with the endpoint's word about its
 /// image input (null when unreported — the host's heuristic decides);
 /// null when the user backed out or the context unmounted.
-Future<(String, bool?)?> _pickAiinModel(
+Future<StringBoolPair?> _pickAiinModel(
   BuildContext context, {
   required String apiKey,
   required Future<ModelsEndpointInfo> Function(

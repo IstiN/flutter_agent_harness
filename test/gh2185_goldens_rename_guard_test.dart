@@ -80,6 +80,13 @@ void main() {
       r'flutter_app/test/goldens[a-z/]*',
     ).allMatches(text)) {
       final ref = match.group(0)!;
+      // gh-2642: `failures/` is the transient flutter_test failure-triple
+      // output — gitignored, materializes only on a red comparison — so it
+      // legitimately does not exist on a clean checkout. The ci.yml
+      // informational leg uploads it unchanged; golden-regen.yml now
+      // uploads it too (the byte-identical re-capture flake shape).
+      final dir = ref.replaceAll(RegExp(r'/$'), '');
+      if (dir == 'flutter_app/test/goldens/failures') continue;
       expect(
         File(ref).existsSync() || Directory(ref).existsSync(),
         isTrue,

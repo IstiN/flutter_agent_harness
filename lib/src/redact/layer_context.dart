@@ -8,6 +8,8 @@ library;
 
 import 'redaction_types.dart';
 
+typedef IntIntPair = (int, int);
+
 /// Marker label used for generic context values.
 const String sensitiveValueLabel = 'Sensitive Value';
 
@@ -84,12 +86,13 @@ void _scanContextValues(String text, void Function(int, int, String) add) {
   for (final anchor in _contextAnchor.allMatches(text)) {
     final span = _valueSpan(text, anchor.end);
     if (span == null) continue;
-    add(span.$1, span.$2, sensitiveValueLabel);
+    final (spanStart, spanEnd) = span;
+    add(spanStart, spanEnd, sensitiveValueLabel);
   }
 }
 
 /// Resolves the value span that follows a key/value anchor at [i].
-(int, int)? _valueSpan(String text, int i) {
+IntIntPair? _valueSpan(String text, int i) {
   if (i >= text.length) return null;
   final quote = text[i];
   if (quote == '"' || quote == "'") return _quotedSpan(text, i);
@@ -97,7 +100,7 @@ void _scanContextValues(String text, void Function(int, int, String) add) {
 }
 
 /// Quoted value: everything between the quotes (escapes skip one char).
-(int, int)? _quotedSpan(String text, int start) {
+IntIntPair? _quotedSpan(String text, int start) {
   final quote = text[start];
   var j = start + 1;
   while (j < text.length) {
@@ -114,7 +117,7 @@ void _scanContextValues(String text, void Function(int, int, String) add) {
 }
 
 /// Unquoted value: until a delimiter; placeholders are rejected.
-(int, int)? _plainSpan(String text, int start) {
+IntIntPair? _plainSpan(String text, int start) {
   var j = start;
   while (j < text.length && !_valueStops.contains(text[j])) {
     j++;
@@ -138,13 +141,14 @@ void _scanCertValues(String text, void Function(int, int, String) add) {
     for (var k = 0; k < anchors.length; k++) {
       final span = _dnSpan(chunk, anchors, k);
       if (span == null) continue;
-      add(base + span.$1, base + span.$2, certificateDnLabel);
+      final (spanStart, spanEnd) = span;
+      add(base + spanStart, base + spanEnd, certificateDnLabel);
     }
   }
 }
 
 /// Value span of the k-th DN anchor on a certificate-dump line.
-(int, int)? _dnSpan(String chunk, List<RegExpMatch> anchors, int k) {
+IntIntPair? _dnSpan(String chunk, List<RegExpMatch> anchors, int k) {
   final anchor = anchors[k];
   final limit = k + 1 < anchors.length ? anchors[k + 1].start : chunk.length;
   var j = anchor.end;

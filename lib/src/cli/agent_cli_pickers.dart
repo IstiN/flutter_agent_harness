@@ -1,22 +1,43 @@
-part of 'agent_cli.dart';
-
 // TUI picker members of [AgentCli] — the slash-menu item builder, the
 // generic picker selection/cancel routing (wizard answers, sessions,
 // mode, approval, provider), and the picker openers. The picker-handler
 // map and the row-state fields stay class members of `agent_cli.dart`
 // (extensions cannot declare instance fields). Split out to keep that
-// file under the repo's line gate. Same library (a `part of`), so the
-// extension sees the class's private members with no visibility change.
+// file under the repo's line gate.
+//
+// A facade library importing `agent_cli.dart`, so the extension reaches
+// the class's public/@internal surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../approval/approval.dart';
+import '../import/foreign_session.dart';
+import '../import/harness_adapter.dart';
+import '../import/import_runner.dart';
+import '../session/session_repo.dart';
+import '../session/session_storage.dart';
+
+import 'agent_cli.dart';
+import 'session_tree.dart';
+import 'slash_menu.dart';
+import 'tui_helpers.dart';
+import 'tui_repl.dart';
+import 'tui_theme.dart';
 
 extension AgentCliPickers on AgentCli {
-  List<MenuItem> _buildSlashMenu(String prefix) => buildSlashMenuItems(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> buildSlashMenu(String prefix) => buildSlashMenuItems(
     prefix,
     slashCommands: builtinSlashCommands,
-    pluginSlashCommands: _pluginSlashCommands,
-    pluginSlashDescriptions: _pluginSlashDescriptions,
-    extSlashCommands: _ext.slashCommands,
-    templates: _templates,
-    skills: _enabledSkills,
+    pluginSlashCommands: pluginSlashCommands,
+    pluginSlashDescriptions: pluginSlashDescriptions,
+    extSlashCommands: ext.slashCommands,
+    templates: templates,
+    skills: cliEnabledSkills,
   );
 
   /// Routes a generic TUI picker selection (sessions/mode/approval) to the
@@ -26,11 +47,13 @@ extension AgentCliPickers on AgentCli {
   /// dart_tui's `runCmd` (which prints `Caught command exception` plus the
   /// full stack to stderr), so a throwing handler renders the clean
   /// one-line error panel instead.
-  Future<void> _tuiPickerSelected(String pickerId, String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickerSelected(String pickerId, String key) async {
     // Wizard pickers (a guided flow's multiple-choice questions) complete
     // their pending answer instead of the command handlers.
     if (_completeWizardPicker(pickerId, key)) return;
-    final handler = _tuiPickerHandlers[pickerId];
+    final handler = tuiPickerHandlers[pickerId];
     if (handler == null) return;
     await runContainedSubmit(
       () => handler(key),
@@ -41,7 +64,7 @@ extension AgentCliPickers on AgentCli {
   /// Completes the pending wizard-picker answer for [pickerId] (null [key]
   /// = dismissed with Esc); returns whether a wizard was waiting.
   bool _completeWizardPicker(String pickerId, String? key) {
-    final wizard = _wizardPickerAnswer;
+    final wizard = wizardPickerAnswer;
     if (wizard == null) return false;
     return _finishWizardPicker(pickerId, key, wizard);
   }
@@ -62,19 +85,21 @@ extension AgentCliPickers on AgentCli {
   /// clears the pending answer.
   void _resolveWizard(Completer<String?> wizard, String? key) {
     if (!wizard.isCompleted) wizard.complete(key);
-    _wizardPickerAnswer = null;
+    wizardPickerAnswer = null;
   }
 
   /// A sessions-picker selection (issue #198): `flat`/`tree` flips the
   /// view and reopens; `r<index>` resolves through the most recent
   /// picker's row list.
-  Future<void> _tuiPickSession(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickSession(String key) async {
     if (key == 'flat' || key == 'tree') {
-      _sessionPickerFlat = key == 'flat';
-      return _openSessionsPicker();
+      sessionPickerFlat = key == 'flat';
+      return openSessionsPicker();
     }
     if (!key.startsWith('r')) return;
-    final rows = _lastSessionRows;
+    final rows = lastSessionRows;
     final row = rows == null
         ? null
         : listItemAt(rows, int.tryParse(key.substring(1)) ?? -1);
@@ -87,16 +112,16 @@ extension AgentCliPickers on AgentCli {
       // default full open refuses outright). resolveSessionName pages
       // older chunks when the name record sits outside the resident
       // tail, matching what the old full open could see.
-      final session = await _repo.open(metadata, windowed: true);
+      final session = await repo.open(metadata, windowed: true);
       final label = await session.resolveSessionName() ?? metadata.id;
-      await _switchToMetadata(metadata, label);
+      await switchToMetadata(metadata, label);
     } on Object catch (error) {
       // Never let a broken session file kill the TUI through the picker's
       // Cmd — report inline instead.
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'failed to open session ${metadata.id}: $error',
-          _agent.state.model.baseUrl,
+          agent.state.model.baseUrl,
         ),
       );
     }
@@ -107,8 +132,10 @@ extension AgentCliPickers on AgentCli {
   /// `ext:<name>:<id>` runs that extension's provider flow (AC5; namespaced
   /// keys can never shadow the bare core ids), anything else is a catalog
   /// provider name.
-  Future<void> _tuiPickProvider(String key) async {
-    if (key == 'add') return _openAddProviderPicker();
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickProvider(String key) async {
+    if (key == 'add') return openAddProviderPicker();
     if (key.startsWith('saved:')) return _tuiPickSavedProviderEdit(key);
     await _tuiPickExtOrCatalog(key);
   }
@@ -116,7 +143,7 @@ extension AgentCliPickers on AgentCli {
   /// An `ext:<name>:<id>` key runs that extension's provider flow (AC5;
   /// namespaced keys can never shadow the bare core ids).
   Future<void> _tuiPickExtOrCatalog(String key) async {
-    if (key.startsWith('ext:')) return _startExtProviderFlow(key);
+    if (key.startsWith('ext:')) return startExtProviderFlow(key);
     await _tuiPickCatalogOrSaved(key);
   }
 
@@ -125,7 +152,7 @@ extension AgentCliPickers on AgentCli {
   Future<void> _tuiPickSavedProviderEdit(String key) async {
     final name = key.substring('saved:'.length);
     final entry = config.customProviders?.find(name);
-    if (entry != null) _providerEditOrDelete(entry);
+    if (entry != null) providerEditOrDelete(entry);
   }
 
   /// A non-`custom` provider-picker selection: a saved entry or a catalog
@@ -135,88 +162,96 @@ extension AgentCliPickers on AgentCli {
       await _tuiPickSavedProvider(key.substring('saved:'.length));
       return;
     }
-    await _handleProviderCommand(key);
+    await handleProviderCommand(key);
   }
 
   /// A `saved:<name>` provider-picker selection restores the saved custom
   /// provider when it still exists.
   Future<void> _tuiPickSavedProvider(String name) async {
     final entry = config.customProviders?.find(name);
-    if (entry != null) await _switchToSavedProvider(entry);
+    if (entry != null) await switchToSavedProvider(entry);
   }
 
   /// A generic picker dismissed with Esc: wizard pickers resolve their
   /// pending answer as cancelled (the flow then aborts cleanly).
-  void _tuiPickerCancelled(String pickerId) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void tuiPickerCancelled(String pickerId) {
     _completeWizardPicker(pickerId, null);
   }
 
-  Future<void> _openSessionsPicker() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> openSessionsPicker() async {
     final List<SessionMetadata> sessions;
     try {
       // List every session in the shared root, across all workspaces, so a
       // session created in the Fa app or in another `fa` run is reachable.
       // The current folder's sessions lead the list (issue #83).
-      sessions = sortSessionsCurrentFolderFirst(await _repo.list(), _env.cwd);
+      sessions = sortSessionsCurrentFolderFirst(await repo.list(), env.cwd);
     } on Object catch (error) {
       // A failing store must surface as an inline error, never kill the TUI
       // (a Cmd exception in dart_tui terminates the whole program silently).
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'failed to list sessions: $error',
-          _agent.state.model.baseUrl,
+          agent.state.model.baseUrl,
         ),
       );
       return;
     }
-    _lastSessionRows = await _sessionPickerRows(sessions);
-    _tuiController?.openPicker(
+    lastSessionRows = await sessionPickerRows(sessions);
+    tuiController?.openPicker(
       'sessions',
       'Sessions',
       // The view toggle rides the first item (issue #198 open question:
       // remembered per run, not persisted).
-      sessionPickerItems(_lastSessionRows!, flat: _sessionPickerFlat),
+      sessionPickerItems(lastSessionRows!, flat: sessionPickerFlat),
     );
     // For the picker tests: the items the picker opened with.
     sessionPickerItemsForTest = sessionPickerItems(
-      _lastSessionRows!,
-      flat: _sessionPickerFlat,
+      lastSessionRows!,
+      flat: sessionPickerFlat,
     );
   }
 
   /// Tree-grouped picker rows (children nested under their parent, issue
   /// #198), or the flat single-level rows while toggled.
-  Future<List<SessionListRow>> _sessionPickerRows(
+  @internal
+  Future<List<SessionListRow>> sessionPickerRows(
     List<SessionMetadata> sessions,
   ) async {
     return buildSessionListRows(
       sessions: sessions,
-      flat: _sessionPickerFlat,
-      names: await sessionDisplayNames(_repo, sessions),
-      currentSessionPath: (await _session?.getMetadata())?.path,
+      flat: sessionPickerFlat,
+      names: await sessionDisplayNames(repo, sessions),
+      currentSessionPath: (await session?.getMetadata())?.path,
     );
   }
 
   /// Last non-empty path segment, with a fallback for the filesystem root.
-  String _pathBasename(String path) {
+  @internal
+  String pathBasename(String path) {
     final parts = path.split('/').where((s) => s.isNotEmpty).toList();
     return parts.isEmpty ? path : parts.last;
   }
 
-  void _openModePicker() {
+  @internal
+  void openModePicker() {
     final items = [
-      for (final name in _modes.keys.toList()..sort())
+      for (final name in modes.keys.toList()..sort())
         MenuItem(
           key: name,
           label: name,
-          description: name == _currentMode.name ? '(current)' : '',
+          description: name == currentMode.name ? '(current)' : '',
         ),
     ];
-    _tuiController?.openPicker('mode', 'Select mode', items);
+    tuiController?.openPicker('mode', 'Select mode', items);
   }
 
-  void _openApprovalPicker() {
-    _tuiController?.openPicker(
+  @internal
+  void openApprovalPicker() {
+    tuiController?.openPicker(
       'approval',
       'Approval mode',
       approvalPickerItems(),
@@ -240,7 +275,7 @@ extension AgentCliPickers on AgentCli {
           label: mode.label,
           description:
               '${descriptions[mode.label] ?? ''}'
-              '${mode == _approval.mode ? ' (current)' : ''}',
+              '${mode == approval.mode ? ' (current)' : ''}',
         ),
     ];
   }
@@ -255,20 +290,23 @@ extension AgentCliPickers on AgentCli {
 
   /// `/import`: the TUI import flow — harness picker, then the
   /// session-search picker. Line mode points at the headless CLI form.
-  Future<void> _handleImportCommand(String rest) async {
-    if (_tuiController == null) {
+  @internal
+  Future<void> handleImportCommand(String rest) async {
+    if (tuiController == null) {
       io.writeln(
         '/import opens the interactive import picker. Headless equivalent: '
         '`fa import --harness=<omp|claude> (--all | --session=<id>)`.',
       );
       return;
     }
-    _openImportHarnessPicker();
+    openImportHarnessPicker();
   }
 
   /// Step 1 of the flow (GOAL UX contract): the harness picker — four
   /// entries, type-to-filter free, Esc cancels with zero writes.
-  void _openImportHarnessPicker() {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  void openImportHarnessPicker() {
     // Rows derive from the import layer's single registry (same order)
     // so the TUI surface cannot drift from the CLI validation set.
     final items = [
@@ -280,14 +318,16 @@ extension AgentCliPickers on AgentCli {
         ),
     ];
     importHarnessItemsForTest = items;
-    _tuiController?.openPicker('import-harness', 'Import sessions', items);
+    tuiController?.openPicker('import-harness', 'Import sessions', items);
   }
 
   /// Step 2: discover the current folder's foreign sessions and open the
   /// session-search picker (rows carry title + first/last previews; typing
   /// keyword-searches CONTENT through the host rebuild callback, GOAL
   /// F10/F11).
-  Future<void> _tuiPickImportHarness(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickImportHarness(String key) async {
     if (!implementedHarnesses.contains(key)) {
       io.writeln(
         'import: "$key" is pending its format discovery spike — '
@@ -300,15 +340,15 @@ extension AgentCliPickers on AgentCli {
     final discovered = await _discoverHarnessSessions(adapter);
     if (discovered == null) return;
     if (discovered.isEmpty) {
-      io.writeln('import: no ${adapter.id} sessions found for ${_env.cwd}');
+      io.writeln('import: no ${adapter.id} sessions found for ${env.cwd}');
       return;
     }
-    _importHarness = key;
-    _importSummaries = await _describeHarnessSessions(adapter, discovered);
-    _tuiController?.openPicker(
+    importHarness = key;
+    importSummaries = await _describeHarnessSessions(adapter, discovered);
+    tuiController?.openPicker(
       'import-sessions',
       'Import from ${adapter.id}',
-      _importSessionMenuItems(''),
+      importSessionMenuItems(''),
     );
   }
 
@@ -319,24 +359,24 @@ extension AgentCliPickers on AgentCli {
   ) async {
     try {
       return await adapter.discover(
-        fs: _env,
-        cwd: _env.cwd,
+        fs: env,
+        cwd: env.cwd,
         homeDir: config.homeDir ?? '',
         tempDir: '',
         limits: const ImportLimits(),
       );
     } on ForeignStoreAbsent catch (error) {
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'import: no ${adapter.id} store at ${error.root}',
-          _agent.state.model.baseUrl,
+          agent.state.model.baseUrl,
         ),
       );
     } on ForeignFileError catch (error) {
       io.writeln(
-        _keyStatusView.errorLine(
+        keyStatusView.errorLine(
           'import: ${error.message}',
-          _agent.state.model.baseUrl,
+          agent.state.model.baseUrl,
         ),
       );
     }
@@ -355,7 +395,7 @@ extension AgentCliPickers on AgentCli {
         described.add(
           await describeForeignSession(
             adapter: adapter,
-            fs: _env,
+            fs: env,
             summary: summary,
             limits: const ImportLimits(),
             homeDir: config.homeDir ?? '',
@@ -371,13 +411,15 @@ extension AgentCliPickers on AgentCli {
   /// The picker rows: `All (<n> sessions)` first, then one row per
   /// session — selection keys carry the source id so a filtered view's
   /// selection still resolves.
-  List<MenuItem> _importSessionMenuItems(String filter) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> importSessionMenuItems(String filter) {
     final rows = _importRowsFor(filter);
     return [
       MenuItem(
         key: 'all',
-        label: 'All (${_importSummaries.length} sessions)',
-        description: 'import every discovered ${_importHarness ?? ''} session',
+        label: 'All (${importSummaries.length} sessions)',
+        description: 'import every discovered ${importHarness ?? ''} session',
       ),
       for (final summary in rows)
         MenuItem(
@@ -392,14 +434,16 @@ extension AgentCliPickers on AgentCli {
   /// The host-callback rebuild the import-sessions picker filters through
   /// (the models-picker mechanism, GOAL F10): keyword search over title +
   /// bounded message text, recency order when the query is empty.
-  List<MenuItem> _buildImportSessionMenu(String filter) =>
-      _importSessionMenuItems(filter);
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  List<MenuItem> buildImportSessionMenu(String filter) =>
+      importSessionMenuItems(filter);
 
   List<ForeignSessionSummary> _importRowsFor(String filter) {
     final query = filter.trim().toLowerCase();
-    if (query.isEmpty) return _importSummaries;
+    if (query.isEmpty) return importSummaries;
     return [
-      for (final summary in _importSummaries)
+      for (final summary in importSummaries)
         if (summary.title.toLowerCase().contains(query) ||
             summary.searchText.toLowerCase().contains(query))
           summary,
@@ -409,26 +453,28 @@ extension AgentCliPickers on AgentCli {
   /// Step 3: import the selection — one session or every discovered one —
   /// through the same runner the CLI uses; per-session progress lines in
   /// the shared summary format. Esc never reaches here (zero writes).
-  Future<void> _tuiPickImportSession(String key) async {
-    final harness = _importHarness;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickImportSession(String key) async {
+    final harness = importHarness;
     final adapter = harness == null ? null : adapterFor(harness);
-    final repo = _repo;
-    if (adapter == null || repo is! JsonlSessionRepo) {
+    final store = repo;
+    if (adapter == null || store is! JsonlSessionRepo) {
       // A non-Jsonl store cannot import — observable dead end, never a
       // silent no-op after the user picked a harness and a session.
       io.writeln('import: this session store does not support import');
       return;
     }
     final selected = key == 'all'
-        ? _importSummaries
-        : _importSummaries.where((s) => s.sourceId == key.substring(2));
+        ? importSummaries
+        : importSummaries.where((s) => s.sourceId == key.substring(2));
     for (final summary in selected) {
       try {
         final result = await runImport(
           adapter: adapter,
-          fs: _env,
-          repo: repo,
-          cwd: _env.cwd,
+          fs: env,
+          repo: store,
+          cwd: env.cwd,
           selector: ImportSelector.one(summary.sourceId),
           limits: const ImportLimits(),
           homeDir: config.homeDir ?? '',
@@ -440,9 +486,9 @@ extension AgentCliPickers on AgentCli {
         }
       } on Object catch (error) {
         io.writeln(
-          _keyStatusView.errorLine(
+          keyStatusView.errorLine(
             'import ${summary.sourceId} failed: $error',
-            _agent.state.model.baseUrl,
+            agent.state.model.baseUrl,
           ),
         );
       }

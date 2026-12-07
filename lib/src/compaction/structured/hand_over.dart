@@ -15,6 +15,14 @@ import '../../context.dart';
 import '../record_tag.dart' show stripRecordTags;
 import '../summary_sanitizer.dart';
 
+typedef PickIgnoredEndsConsumed = ({
+  HandOverHidePick? pick,
+  bool ignored,
+  bool ends,
+  bool consumed,
+});
+typedef PickIgnored = ({HandOverHidePick? pick, bool ignored});
+
 /// One hide proposal: the inclusive alias range `from`..`to` on the S0
 /// epoch plus the model's raw label text (unsanitized).
 final class HandOverHidePick {
@@ -158,8 +166,7 @@ HandOverReply parseHandOverReply(String text) {
 /// the list (the separator, or a line that is no id at all), and
 /// [consumed] says whether the line belongs to the list (a non-id line
 /// starts the transfer itself).
-({HandOverHidePick? pick, bool ignored, bool ends, bool consumed})
-_hideListLine(String line, Set<String> seen) {
+PickIgnoredEndsConsumed _hideListLine(String line, Set<String> seen) {
   final trimmed = line.trim();
   if (trimmed.isEmpty) {
     return (pick: null, ignored: false, ends: false, consumed: true);
@@ -189,10 +196,7 @@ _hideListLine(String line, Set<String> seen) {
 
 /// An id line's pick: an inverted or over-long range is [ignored]
 /// (counted, never content).
-({HandOverHidePick? pick, bool ignored}) _aliasLine(
-  RegExpMatch match, {
-  required bool isRange,
-}) {
+PickIgnored _aliasLine(RegExpMatch match, {required bool isRange}) {
   final from = int.parse(match.group(1)!);
   final to = isRange ? int.parse(match.group(2)!) : from;
   if (from <= 0 || to < from || to - from >= _maxRangeSpan) {

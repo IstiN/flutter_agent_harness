@@ -56,6 +56,12 @@ import 'package:fa/apps/js_app_engine.dart';
 import 'package:fa/apps/js_theme.dart';
 import 'package:fa/apps/viewport_reporter.dart';
 
+typedef PhoneBarTitlebarTopToolbarHeight = ({
+  bool phoneBar,
+  double titlebarTop,
+  double toolbarHeight,
+});
+
 /// Flutter cannot stretch a row's children when its parent gives it an
 /// unbounded height (commonly a non-flex row inside a column). Keep stretch
 /// semantics wherever they are valid, but fall back to centered children at
@@ -158,6 +164,7 @@ class JsAppView extends StatefulWidget {
     required this.env,
     required this.permissionsStore,
     this.llmHandler,
+    this.panelsHost,
     this.platformHandler,
     this.onSendToAgent,
     this.fsRevision,
@@ -170,12 +177,14 @@ class JsAppView extends StatefulWidget {
     this.webViewHost,
     this.embeddedInPanel = false,
     this.panelChrome,
+    this.onEngine,
   });
 
   final JsAppInfo app;
   final ExecutionEnv env;
   final AppPermissionsStore permissionsStore;
   final FaLlmHandler? llmHandler;
+  final FaPanelsHost? panelsHost;
   final FaPlatformHandler? platformHandler;
 
   /// Transcriber behind the `jsr.fa.asr.transcribe` bridge call; `null`
@@ -232,6 +241,12 @@ class JsAppView extends StatefulWidget {
 
   /// Non-null replaces route chrome with the messenger panel header.
   final JsAppPanelChrome? panelChrome;
+
+  /// gh-2620: called with the engine once it boots (and again on every
+  /// reload) — the panel host uses the handle to route inter-panel
+  /// messages (`panels.message` events) into the running app. Null args
+  /// never fire: only successfully-started engines surface here.
+  final void Function(JsAppEngine engine)? onEngine;
 
   @override
   State<JsAppView> createState() => _JsAppViewState();
@@ -435,6 +450,7 @@ class _JsAppViewState extends State<JsAppView> {
       env: widget.env,
       permissions: effective,
       llmHandler: widget.llmHandler,
+      panelsHost: widget.panelsHost,
       platformHandler: widget.platformHandler,
       asrTranscriber:
           widget.asrTranscriber ??
@@ -458,6 +474,9 @@ class _JsAppViewState extends State<JsAppView> {
       return;
     }
     setState(() => _engine = engine);
+    // gh-2620: the panel host learns the live engine here (re-fires on
+    // reload — the handle it holds is always the running one).
+    widget.onEngine?.call(engine);
     // Restart ONLY when this app's files change afterwards (see
     // [_restartIfAppChanged]) — record the signature we booted from.
     _appSignature = await _readAppSignature();
@@ -798,8 +817,7 @@ class _JsAppViewState extends State<JsAppView> {
   /// Desktop and the Duo vertical rail keep the 56pt Material toolbar:
   /// the desktop title band has no platform inset (`titlebarTop` 0) and
   /// the Duo rail is its own chrome system.
-  ({bool phoneBar, double titlebarTop, double toolbarHeight})
-  _panelBarMetrics() {
+  PhoneBarTitlebarTopToolbarHeight _panelBarMetrics() {
     final statusBarTop = MediaQuery.paddingOf(context).top;
     final phoneBar = statusBarTop > 0 && FaDuoControlRail.widthOf(context) == 0;
     final titlebarTop = phoneBar

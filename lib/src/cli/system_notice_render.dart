@@ -9,6 +9,8 @@
 /// keep the raw tags — only the TUI view changes.
 library;
 
+typedef IntStringStringTriple = (int, String, String);
+
 const _openTag = '<system-notice>';
 const _closeTag = '</system-notice>';
 const _taskOpenPrefix = '<task-result';
@@ -40,7 +42,7 @@ bool _isServiceLine(String line, bool inside) =>
 /// closer — `(-1, '', '')` when none. `<task-result` may carry attributes
 /// (`<task-result id="a">`); the opener's own `>` decides the real end
 /// (see [_taskOpenerEnd]).
-(int, String, String) _nextOpenTag(String rest) {
+IntStringStringTriple _nextOpenTag(String rest) {
   final i1 = rest.indexOf(_openTag);
   final i2 = rest.indexOf(_taskOpenPrefix);
   final int i;

@@ -1,6 +1,7 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
+import 'package:fa/ui/widgets/product_rail.dart';
 import 'package:fa_ui/fa_ui.dart'
     show FaSurface, FaVisualDirection, buildFaTheme;
 import 'package:flutter/foundation.dart';
@@ -130,8 +131,11 @@ void main() {
     // clearance applies: first row at 8 + 44 = 52.
     debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
     await tester.pumpWidget(_wrap(rail()));
-    expect(firstRowTop().top, MessengerNavRail.seam + 44,
-        reason: 'clears the macOS traffic lights');
+    expect(
+      firstRowTop().top,
+      MessengerNavRail.seam + 44,
+      reason: 'clears the macOS traffic lights',
+    );
     debugDefaultTargetPlatformOverride = null;
   });
 
@@ -215,5 +219,98 @@ void main() {
     await tester.tapAt(Offset(row.left + 8, row.bottom - 8));
     await tester.pump();
     expect(taps, 1);
+  });
+
+  group('product leading rows (gh-2567)', () {
+    testWidgets('leading rows render above the stock destinations', (
+      tester,
+    ) async {
+      var brandTaps = 0;
+      await tester.pumpWidget(
+        _wrap(
+          MessengerNavRail(
+            leadingRows: [
+              ProductRailBrandRow(onTap: () => brandTaps++),
+              MessengerNavRailItem(
+                destination: MessengerRailDestination(
+                  rowKey: const ValueKey('productRailLink-0'),
+                  icon: Icons.payments,
+                  label: 'Pricing',
+                  selected: false,
+                  onTap: (_) {},
+                ),
+              ),
+            ],
+            destinations: [
+              MessengerRailDestination(
+                rowKey: const ValueKey('railAll'),
+                icon: Icons.inbox_outlined,
+                label: 'All',
+                selected: false,
+                onTap: (_) {},
+              ),
+            ],
+            settingsLabel: 'Settings',
+            onSettingsTap: () {},
+          ),
+        ),
+      );
+
+      expect(brandTaps, 0);
+      await tester.tap(find.byKey(const ValueKey('productRailBrandRow')));
+      expect(brandTaps, 1);
+
+      final brand = tester.getRect(
+        find.byKey(const ValueKey('productRailBrandRow')),
+      );
+      final link = tester.getRect(
+        find.byKey(const ValueKey('productRailLink-0')),
+      );
+      final all = tester.getRect(find.byKey(const ValueKey('railAll')));
+      expect(brand.top, lessThan(link.top));
+      expect(link.bottom, lessThanOrEqualTo(all.top));
+    });
+
+    testWidgets('a long custom link label truncates inside the fixed rail '
+        'width (AC5/E2)', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          MessengerNavRail(
+            leadingRows: [
+              for (var index = 0; index < 8; index++)
+                MessengerNavRailItem(
+                  destination: MessengerRailDestination(
+                    rowKey: ValueKey('productRailLink-$index'),
+                    icon: Icons.payments,
+                    label: 'A very long custom product link label $index',
+                    selected: false,
+                    onTap: (_) {},
+                  ),
+                ),
+            ],
+            destinations: const [],
+            settingsLabel: 'Settings',
+            onSettingsTap: () {},
+          ),
+        ),
+      );
+
+      for (var index = 0; index < 8; index++) {
+        final row = tester.getRect(
+          find.byKey(ValueKey('productRailLink-$index')),
+        );
+        expect(row.width, MessengerNavRail.width);
+        expect(row.height, MessengerNavRail.rowPitch);
+        expect(find.byKey(ValueKey('productRailLink-$index')), findsOneWidget);
+        final label = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(ValueKey('productRailLink-$index')),
+            matching: find.byType(Text),
+          ),
+        );
+        expect(label.maxLines, 1);
+        expect(label.overflow, TextOverflow.ellipsis);
+      }
+    });
   });
 }

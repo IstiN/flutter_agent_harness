@@ -35,7 +35,9 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'connector_mux.dart';
+import 'device_dm.dart' show dmTraceAddressPrefix;
 import 'device_registry.dart';
+import 'dm_trace.dart';
 import 'envelope.dart';
 import 'exposure_acl.dart';
 import 'offline_outbox.dart';
@@ -178,6 +180,7 @@ final class MachineConnector {
     this.leases,
     this._liveLeasesSync,
     this.idFactory = defaultIdFactory,
+    this.traceSide,
     void Function(String)? onLog,
   }) : mux =
            mux ??
@@ -198,6 +201,10 @@ final class MachineConnector {
     // leases from the (cached) async delegate.
     this.presence.exposedSessions = _exposedSessionIds;
     this.presence.liveLeases = () => _leaseCache;
+    // Presence agents must carry dmPub: without it a presence write made
+    // the server REPLACE the agent row keyless, wiping the roster-PATCH
+    // key and breaking every phone DM with 'no roster dmPub' (2026-12-07).
+    this.presence.dmPubFor = registry.dmPubOf;
   }
 
   /// The local exposure registry (§2/§6).
@@ -225,6 +232,15 @@ final class MachineConnector {
   final IdFactory idFactory;
 
   final void Function(String)? _onLog;
+
+  /// The component's `[dm-trace]` formatter (docs/dm-tracing.md): one
+  /// instance, every DM hop line of this file goes through it.
+  final _trace = DmTrace();
+
+  /// The `side=` label of every trace line (docs/dm-tracing.md joins the
+  /// three logs on it): the daemon host passes `daemon`, the CLI session's
+  /// own presence `cli`, the app `app`. Null = `daemon`.
+  final String? traceSide;
   final Set<String> Function()? _liveLeasesSync;
   var _leaseCache = const <String>{};
   StreamSubscription<NetworkEnvelope>? _inboundSubscription;
@@ -351,6 +367,14 @@ final class MachineConnector {
       ciphertext: body,
     )..requireValid();
     await outbox.put(OutboxEntry(envelope: envelope));
+    if (!upstream.isReady) {
+      // The frame waits in the outbox for the next connect (AC5) — the
+      // trace names the wait so a "sent" reply that never left the machine
+      // is attributable.
+      _traceCall(DmHop.outboxEnqueue, envelope.msgId, const {
+        'reason': 'upstream_down',
+      });
+    }
     unawaited(_drainOutbox());
     return envelope.msgId;
   }
@@ -396,11 +420,12 @@ final class MachineConnector {
     // being mistaken for this connector's echo.
     if (isDmChannel(envelope.channel ?? '') &&
         _sentMailIds.contains(envelope.msgId)) {
+      _traceCall(DmHop.echoDrop, envelope.msgId, const {'reason': 'own_echo'});
       _onLog?.call(
         'own reply echo (own DM echo) acknowledged and dropped '
         '(${envelope.msgId})',
       );
-      upstream.acknowledge(envelope.msgId);
+      _acknowledge(envelope.msgId);
       return;
     }
 
@@ -409,19 +434,24 @@ final class MachineConnector {
       decoded = await decodeMail(envelope);
     } on MailDecodeException catch (error) {
       _rejections.add(RejectedMail(envelope: envelope, reason: error.reason));
+      _traceCall(DmHop.aclDrop, envelope.msgId, {'reason': error.reason});
       _onLog?.call(
         'permanently rejected undecryptable mail ${envelope.msgId}: '
         '${error.reason}',
       );
       // A permanent cryptographic/shape failure must not redeliver forever.
-      upstream.acknowledge(envelope.msgId);
+      _acknowledge(envelope.msgId);
       return;
-    } on Object {
+    } on Object catch (error) {
       // Secure-store and other transient decode failures leave the original
-      // unacked. Never log the thrown value: host errors may contain secrets.
+      // unacked. Never log the thrown value: host errors may contain secrets
+      // — the runtime TYPE is safe and is what a field diagnosis needs.
       _onLog?.call(
-        'mail decode failed for ${envelope.msgId}; delivery left unacked',
+        'mail decode failed for ${envelope.msgId} (${error.runtimeType}); '
+        'delivery left unacked, redelivery will retry',
       );
+      // gh-2570: the retry must not demux as a duplicate.
+      mux.release(envelope.msgId);
       return;
     }
 
@@ -436,6 +466,9 @@ final class MachineConnector {
       // case is NEVER silent: the ::warning log line plus the AC6
       // rejection surface make a recurrence visible in the field.
       if (_sentMailIds.contains(envelope.msgId)) {
+        _traceCall(DmHop.echoDrop, envelope.msgId, const {
+          'reason': 'own_echo',
+        });
         _onLog?.call(
           'own reply echo acknowledged and dropped (${envelope.msgId})',
         );
@@ -444,6 +477,9 @@ final class MachineConnector {
             'non-echo frame with rewritten sender: sender id equals the '
             'addressed agent and the payload is empty';
         _rejections.add(RejectedMail(envelope: envelope, reason: reason));
+        _traceCall(DmHop.aclDrop, envelope.msgId, const {
+          'reason': 'rewritten_sender',
+        });
         _onLog?.call(
           '::warning non-echo frame with rewritten sender '
           '(${envelope.msgId}): sender id equals the addressed agent with '
@@ -451,7 +487,7 @@ final class MachineConnector {
           '(incident 8ff48b96 shape)',
         );
       }
-      upstream.acknowledge(envelope.msgId);
+      _acknowledge(envelope.msgId);
       return;
     }
 
@@ -462,9 +498,10 @@ final class MachineConnector {
       _rejections.add(
         RejectedMail(envelope: envelope, reason: decision.reason),
       );
+      _traceCall(DmHop.aclDrop, envelope.msgId, {'reason': decision.reason});
       _onLog?.call('ACL rejected mail ${envelope.msgId}: ${decision.reason}');
       // Acked: refused content must not loop via redelivery (§6 AC6).
-      upstream.acknowledge(envelope.msgId);
+      _acknowledge(envelope.msgId);
       return;
     }
     final mail = InboundMail(
@@ -477,12 +514,85 @@ final class MachineConnector {
     try {
       await sink(mail);
     } on Object catch (error) {
-      // No ack — the server redelivers (§3: no lost input).
+      // No ack — the server redelivers (§3: no lost input); gh-2570: the
+      // redelivery must be processed again, not dropped as a duplicate.
       _onLog?.call('sink write failed for ${envelope.msgId}: $error');
+      mux.release(envelope.msgId);
       return;
     }
     _dmMail.add(mail);
-    upstream.acknowledge(envelope.msgId);
+    _acknowledge(envelope.msgId);
+  }
+
+  /// [rfc3339Timestamp] at millisecond precision (no microsecond tail) —
+  /// the stamp shape of the trace lines themselves.
+  static String _traceIso(DateTime time) {
+    final iso = rfc3339Timestamp(time);
+    final dot = iso.indexOf('.');
+    return dot < 0 ? iso : '${iso.substring(0, dot + 4)}Z';
+  }
+
+  /// Emits one `[dm-trace]` line for [msgId] through the `onLog` seam,
+  /// tagged with this component's [traceSide].
+  void _traceCall(DmHop hop, String msgId, Map<String, Object?> fields) {
+    _onLog?.call(
+      _trace.line(
+        hop,
+        msgId: msgId,
+        fields: {'side': traceSide ?? 'daemon', ...fields},
+      ),
+    );
+  }
+
+  /// Acks [msgId] upstream and names it: `ack_tx via=live` on a ready link,
+  /// `via=deferred` while offline (the server redelivers; the connector
+  /// acks then). Every ack path of the inbound belt goes through here so a
+  /// `grep <msgId>` always shows whether the frame was acknowledged.
+  void _acknowledge(String msgId) {
+    // gh-2570: publish the terminal state BEFORE the first ack write —
+    // a duplicate in a later event-loop turn can then only RE-ack
+    // (idempotent), never ack an in-flight frame early. The mux reports
+    // the id as ackable from this point until it is released or evicted.
+    mux.markAckable(msgId);
+    _traceCall(DmHop.ackTx, msgId, {
+      'via': upstream.isReady ? 'live' : 'deferred',
+    });
+    upstream.acknowledge(msgId);
+  }
+
+  /// The `dedup_drop` branch for one collapsed duplicate (gh-2570): the
+  /// remembered completion state decides whether the duplicate repairs a
+  /// lost ack (ackable), stays coalesced and unacked (in flight), or is a
+  /// same-id content conflict that never inherits the original's ack.
+  void _traceDuplicate(NetworkEnvelope envelope) {
+    final firstSeen = mux.firstSeenAt(envelope.msgId);
+    final firstSeenField = firstSeen == null ? null : _traceIso(firstSeen);
+    if (mux.conflictsWithRemembered(envelope)) {
+      // E6: the id is reused with a different route/ciphertext — not a
+      // benign duplicate. Never ack from the original's terminal state;
+      // surface a credential-free warning (msgId only, no content).
+      _traceCall(DmHop.dedupDrop, envelope.msgId, {
+        'reason': 'id_conflict',
+        'firstSeen': firstSeenField,
+      });
+      _onLog?.call(
+        '::warning mail ${envelope.msgId} reuses an in-window dedup id '
+        'with a different route/ciphertext; dropped unacked (no ack '
+        'inherited from the original id state)',
+      );
+      return;
+    }
+    final ackable = mux.isAckable(envelope.msgId);
+    _traceCall(DmHop.dedupDrop, envelope.msgId, {
+      'state': ackable ? 'ackable' : 'in_flight',
+      'firstSeen': firstSeenField,
+    });
+    if (!ackable) return;
+    // AC1: the original reached an ack-worthy terminal state but its ack
+    // may have been lost (offline drop, failed write). Relay acks are
+    // idempotent — the replacement ack stops the redelivery loop without
+    // a second decode/ACL/sink execution.
+    _acknowledge(envelope.msgId);
   }
 
   void _handleFrame(NetworkEnvelope envelope) {
@@ -513,7 +623,17 @@ final class MachineConnector {
   /// an error frame referencing the mail (§3) so the server stops
   /// redelivering payloads no local sink owns.
   void _handleMail(NetworkEnvelope envelope) {
+    // The first hop of every inbound DM (docs/dm-tracing.md): envelope
+    // metadata only — the sender's device prefix and the frame kind (the
+    // session id lives inside the ciphertext and surfaces at inbox_write).
+    _traceCall(DmHop.frameRx, envelope.msgId, {
+      'from': dmTraceAddressPrefix(envelope.from ?? ''),
+      'kind': envelope.kind.wireName,
+    });
     final outcome = mux.demux(envelope);
+    if (outcome == DemuxOutcome.duplicate) {
+      _traceDuplicate(envelope);
+    }
     if (outcome != DemuxOutcome.unrouted) return;
     unawaited(
       upstream
@@ -543,15 +663,35 @@ final class MachineConnector {
     }
   }
 
+  /// Drains the outbox head-first while the link is up (AC5) and names
+  /// the attempt when there was something to drain: the `outbox_drain`
+  /// line (`queued`, the head's `ageMs`, `delivered`) — `reason` appears
+  /// when the send failed and the head stayed queued for the next connect.
   Future<void> _drainOutbox() async {
     if (_draining) return;
     _draining = true;
     try {
-      await drainOutbox(
-        outbox,
-        (entry) => upstream.send(entry.envelope),
-        canSend: () => upstream.isReady,
-      );
+      final pending = upstream.isReady ? await outbox.list() : const [];
+      if (pending.isEmpty) return;
+      final head = pending.first;
+      Object? failure;
+      final delivered = await drainOutbox(outbox, (entry) async {
+        try {
+          await upstream.send(entry.envelope);
+        } on Object catch (error) {
+          failure = error;
+          rethrow;
+        }
+      }, canSend: () => upstream.isReady);
+      _traceCall(DmHop.outboxDrain, head.envelope.msgId, {
+        'queued': pending.length,
+        'ageMs': _trace.ageMs(head.queuedAt),
+        'delivered': delivered,
+        if (delivered == 0)
+          'reason': failure == null || failure is ConnectorOfflineException
+              ? 'upstream_down'
+              : 'send_failed',
+      });
     } finally {
       _draining = false;
     }

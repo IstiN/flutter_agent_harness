@@ -1,18 +1,29 @@
-part of 'wide_layout_shell.dart';
+import 'dart:async';
+import 'dart:math' as math;
 
-extension _WideLayoutShellPresentationSurface on _WideLayoutShellState {
+
+import 'package:fa/apps/app_icon.dart';
+import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/js_app_navigation.dart';
+
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
+/// Internal: shared across the wide_layout_shell facade files.
+extension WideLayoutShellPresentationSurface on WideLayoutShellState {
   /// Arms the presented surface's animated entrance. A surface already on
   /// screen (pin/Full toggles, app swaps) must not replay it.
-  void _presentSurface() {
+  void presentSurface() {
     if (!mounted) return;
-    _presentationEpoch++;
-    _bumpPresentationWidthForDuo();
+    presentationEpoch++;
+    bumpPresentationWidthForDuo();
     _collapseSidebarForDuoPresentation();
     if (FaMotion.reduceMotionOf(context)) {
-      _presentationReveal.value = 1;
+      presentationReveal.value = 1;
       return;
     }
-    unawaited(_presentationReveal.forward());
+    unawaited(presentationReveal.forward());
   }
 
   /// Owner call (Duo): a presented surface (a JS app OR the native Files
@@ -21,44 +32,45 @@ extension _WideLayoutShellPresentationSurface on _WideLayoutShellState {
   /// is saved once per presentation run and restored on close/minimize; a
   /// manual toggle in between clears the save (the user's intent wins).
   void _collapseSidebarForDuoPresentation() {
-    if (!_presentationMounted ||
-        _sidebarStateBeforePresentation != null ||
-        _isNarrow ||
+    if (!presentationMounted ||
+        sidebarStateBeforePresentation != null ||
+        isNarrow ||
         !FaDuoControlRail.isActive(context)) {
       return;
     }
-    _sidebarStateBeforePresentation = _sidebarCollapsed;
-    if (!_sidebarCollapsed) _sidebarCollapsed = true;
+    sidebarStateBeforePresentation = sidebarCollapsed;
+    if (!sidebarCollapsed) sidebarCollapsed = true;
   }
 
   /// Restores the sidebar state saved by
   /// [_collapseSidebarForDuoPresentation] when the presented surface (app
   /// or Files) goes away. A chat files panel still open keeps owning the
   /// collapse — its own close restores instead.
-  void _restoreSidebarAfterPresentation() {
-    if (_chatFilesPanelActive) return;
-    final saved = _sidebarStateBeforePresentation;
+  void restoreSidebarAfterPresentation() {
+    if (chatFilesPanelActive) return;
+    final saved = sidebarStateBeforePresentation;
     if (saved == null) return;
-    _sidebarStateBeforePresentation = null;
-    if (_sidebarCollapsed != saved) _sidebarCollapsed = saved;
+    sidebarStateBeforePresentation = null;
+    if (sidebarCollapsed != saved) sidebarCollapsed = saved;
   }
 
-  Future<void> _backToChatsFromPresentedApp() async {
-    await _minimizePresentedApp();
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> backToChatsFromPresentedApp() async {
+    await minimizePresentedApp();
     if (!mounted) return;
-    _selectSection(_WideShellSection.chats);
+    selectSection(WideShellSection.chats);
   }
 
   /// Quick installed/running app chooser hosted by Duo's vertical rail.
   /// Selecting an app changes only the presented surface: the center pane
   /// stays on its current destination instead of becoming a cramped Apps
   /// directory beside the open app.
-  Future<void> _showQuickApps() async {
-    final installed = await _appsStore.listApps();
+  Future<void> showQuickApps() async {
+    final installed = await appsStore.listApps();
     if (!mounted) return;
-    final runningIds = _runningApps.map((entry) => entry.app.id).toSet();
+    final runningIds = runningApps.map((entry) => entry.app.id).toSet();
     final apps = <JsAppInfo>[
-      for (final presentation in _runningApps) presentation.app,
+      for (final presentation in runningApps) presentation.app,
       for (final app in installed)
         if (!runningIds.contains(app.id)) app,
     ];
@@ -109,9 +121,9 @@ extension _WideLayoutShellPresentationSurface on _WideLayoutShellState {
       ],
     );
     if (selected == null || !mounted) return;
-    if (_appPresentation?.app.id == selected.id) return;
+    if (appPresentation?.app.id == selected.id) return;
     if (runningIds.contains(selected.id)) {
-      await _activateRunningApp(selected.id);
+      await activateRunningApp(selected.id);
       return;
     }
     await pushJsApp(

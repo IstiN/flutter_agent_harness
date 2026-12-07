@@ -104,6 +104,39 @@ void main() {
       expect(commit.hooks, isEmpty);
       expect(commit.slash, isEmpty);
       expect(commit.flows, isEmpty);
+      expect(commit.drives, isEmpty);
+    });
+
+    test('drive descriptors pass through RAW (gh-2589)', () {
+      // The bridge is the single descriptor validator: parseExtCommit must
+      // NOT reject (or reshape) drive entries — even semantically malformed
+      // ones reach JsrDriveBridge.registerProvider and are rejected there
+      // with the bridge's own messages while the extension keeps running.
+      final commit = parseExtCommit({
+        'drives': [
+          {
+            'id': 'ain-drive',
+            'capabilities': {'changes': true},
+            'methods': {'list': 7, 'quota': 8},
+          },
+          {'id': ''}, // bridge rejects: id must be a non-empty plain string
+          {'methods': ['list']}, // bridge rejects: missing required method
+          'junk', // non-map entry — passed through, bridge rejects
+        ],
+      });
+      expect(commit.drives, hasLength(4));
+      expect(commit.drives[0].descriptor, {
+        'id': 'ain-drive',
+        'capabilities': {'changes': true},
+        'methods': {'list': 7, 'quota': 8},
+      });
+      expect(commit.drives[1].descriptor, {'id': ''});
+      expect(commit.drives[2].descriptor, {'methods': ['list']});
+      expect(commit.drives[3].descriptor, 'junk');
+    });
+
+    test('a non-list drives key is a protocol problem', () {
+      expect(problemsOf({'drives': 42}), contains('drives must be a list'));
     });
   });
 

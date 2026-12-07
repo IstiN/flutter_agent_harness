@@ -27,7 +27,9 @@
 library;
 
 import 'dart:async';
+import 'dart:convert' show jsonEncode, utf8;
 
+import 'device_api.dart';
 import 'envelope.dart';
 
 /// Injectable clock seam (tests freeze time; hosts use [SystemClock]).
@@ -253,7 +255,8 @@ final class ConnectorSessionMetadata {
 
   /// Wire fields merged into a roster/presence session row.
   Map<String, Object?> toJson() => {
-    if (title != null && title!.isNotEmpty) 'title': title,
+    if (title != null && title!.isNotEmpty)
+      'title': networkRosterTitleWire(title!),
     if (snippet != null && snippet!.isNotEmpty) 'snippet': snippet,
     if (path != null && path!.isNotEmpty) 'path': path,
     if (cwd != null && cwd!.isNotEmpty) 'cwd': cwd,
@@ -289,8 +292,10 @@ final class PresenceFrame {
     required this.ts,
     required this.machine,
     this.agents = const {},
+    this.agentDmPubs = const {},
     this.sessions = const {},
     this.sessionMetadata = const {},
+    this.sessionNetworks = const {},
   });
 
   /// The frame id (also the dedup key).
@@ -305,12 +310,31 @@ final class PresenceFrame {
   /// Agent presence riding inside the machine frame (§5).
   final Map<String, AgentRunState> agents;
 
+  /// Agent DM public keys (fanet1 addressing), keyed by agent address.
+  /// Additive wire field: without it a presence write used to REPLACE the
+  /// server's agent row with a keyless one, wiping the dmPub that roster
+  /// PATCHes had delivered — the phone then failed every DM with
+  /// `no roster dmPub` (2026-12-07).
+  final Map<String, String> agentDmPubs;
+
   /// Exposed-session presence (lease-derived).
   final Map<String, ConnectorSessionPresence> sessions;
 
   /// Display metadata keyed by exposed session id. This map may be sparser
-  /// than [sessions]; legacy peers simply leave it empty.
+  /// than [sessions]; legacy peers simply leave it empty, and the engine
+  /// caps it at [PresenceEngine.presenceMetadataBudgetBytes] newest-first.
   final Map<String, ConnectorSessionMetadata> sessionMetadata;
+
+  /// Network memberships keyed by exposed session id. WITHOUT this every
+  /// heartbeat wrote `{id,state}`-only rows and the server's last-write-wins
+  /// apply stored networks=[] — the Roster() read filter then hid the
+  /// session from EVERY network (2026-12-07: live rows invisible on phones
+  /// even though their state was live). Additive; legacy peers omit it.
+  final Map<String, List<String>> sessionNetworks;
+
+  /// How many of [sessions] carry display metadata in this frame (the
+  /// budgeted subset — every [sessions] entry still has its presence state).
+  int get metadataCount => sessionMetadata.length;
 
   /// Builds the wire envelope (kind `presence`, device-level).
   NetworkEnvelope toEnvelope({IdFactory idFactory = defaultIdFactory}) =>
@@ -327,6 +351,8 @@ final class PresenceFrame {
                   'address': entry.key,
                   'name': _wireAgentName(entry.key),
                   'state': entry.value.wireName,
+                  if (agentDmPubs[entry.key] != null)
+                    'dmPub': agentDmPubs[entry.key],
                 },
             ],
           'sessions': [
@@ -334,6 +360,9 @@ final class PresenceFrame {
               {
                 'id': entry.key,
                 'state': entry.value.wireName,
+                if (sessionNetworks[entry.key] case final networks?
+                    when networks.isNotEmpty)
+                  'networks': networks,
                 ...?sessionMetadata[entry.key]?.toJson(),
               },
           ],
@@ -362,6 +391,14 @@ final class PresenceFrame {
           if (node is Map && parseAgent(node) != null)
             '${node['address']}': parseAgent(node)!,
       },
+      agentDmPubs: {
+        for (final node in (envelope.payload['agents'] as List? ?? const []))
+          if (node is Map &&
+              parseAgent(node) != null &&
+              node['dmPub'] is String &&
+              (node['dmPub'] as String).isNotEmpty)
+            '${node['address']}': node['dmPub'] as String,
+      },
       sessions: {
         for (final node in (envelope.payload['sessions'] as List? ?? const []))
           if (node is Map && parseSession(node) != null)
@@ -387,7 +424,8 @@ final class PresenceFrame {
   @override
   String toString() =>
       'PresenceFrame(machine: ${machine.wireName}, '
-      'agents: ${agents.length}, sessions: ${sessions.length})';
+      'agents: ${agents.length}, sessions: ${sessions.length}, '
+      'metadata: $metadataCount)';
 }
 
 /// The presence engine (§5): holds the machine lifecycle, the proxied
@@ -408,6 +446,7 @@ final class PresenceEngine {
     this.offlineGrace = defaultOfflineGrace,
     this.exposedSessions,
     this.liveLeases,
+    this.metadataBudgetBytes = presenceMetadataBudgetBytes,
     this.idFactory = defaultIdFactory,
   }) : _clock = clock ?? const SystemClock(),
        _timers = timers ?? const SystemTimers();
@@ -419,11 +458,26 @@ final class PresenceEngine {
   /// inference runs the same window).
   static const defaultOfflineGrace = Duration(seconds: 45);
 
+  /// Byte budget for one frame's `sessionMetadata` (serialized UTF-8 JSON).
+  /// The 2026-12-01 storm was one metadata row per exposed session growing
+  /// the 20 s heartbeat past the relay read limit (512 KiB; contract budget
+  /// for an envelope payload is 256 KiB) — a typical catalog row (title,
+  /// path, cwd slug, activity stamp) is ~180 bytes, so 16 KiB keeps ~90
+  /// rows on the wire and bounds the metadata share of every heartbeat.
+  static const presenceMetadataBudgetBytes = 16 * 1024;
+
   /// How often the heartbeat frame goes out.
   final Duration heartbeatInterval;
 
   /// How long a lost socket stays degraded before flipping offline.
   final Duration offlineGrace;
+
+  /// Upper bound on the serialized `sessionMetadata` bytes in one frame.
+  /// Rows ride newest-first by `lastActivity` until the next row would
+  /// exceed it; the sessions past the cut stay in
+  /// [PresenceFrame.sessions] with their presence state and no metadata.
+  /// A non-positive budget attaches no metadata at all.
+  final int metadataBudgetBytes;
 
   /// Frame id factory (injectable for tests).
   final IdFactory idFactory;
@@ -443,10 +497,23 @@ final class PresenceEngine {
   /// Optional display metadata for exposed sessions. The delegate is pulled
   /// with the exposure/lease views so create/rename/activity updates ride the
   /// next immediate roster update or heartbeat without a wire-version bump.
+  /// Only the fields the phone renders reach the wire, under
+  /// [metadataBudgetBytes] (see [_wireMetadata]).
   Map<String, ConnectorSessionMetadata> Function()? sessionMetadata;
+
+  /// Network memberships stamped on EVERY exposed-session row of every
+  /// frame (heartbeat included). Pulled at frame build like the other
+  /// views; empty/absent means the row carries no networks (legacy form).
+  List<String> Function()? sessionNetworks;
 
   MachinePresence _machine = MachinePresence.offline;
   final _agents = <String, AgentRunState>{};
+
+  /// Optional delegate resolving an agent address to its DM public key.
+  /// Publishers point it at the device registry's `dmPubOf`; the snapshot
+  /// then carries `dmPub` inside every presence agent row so a presence
+  /// write can never strip the key the roster PATCH delivered.
+  String? Function(String address)? dmPubFor;
   final _frames = StreamController<PresenceFrame>.broadcast();
   ConnectorTimer? _heartbeat;
   ConnectorTimer? _grace;
@@ -522,7 +589,10 @@ final class PresenceEngine {
   }
 
   /// The current full snapshot (frame payload built from machine state,
-  /// proxied agent states, exposure + lease delegates).
+  /// proxied agent states, exposure + lease delegates). Display metadata
+  /// rides under [metadataBudgetBytes] (issue #2571): newest-first by
+  /// `lastActivity` until the next row would exceed it — sessions past the
+  /// cut keep their [PresenceFrame.sessions] state.
   PresenceFrame snapshot() {
     final exposed = exposedSessions?.call() ?? const <String>{};
     final leases = liveLeases?.call() ?? const <String>{};
@@ -534,18 +604,62 @@ final class PresenceEngine {
             ? ConnectorSessionPresence.live
             : ConnectorSessionPresence.wakeOnDm,
     };
-    final metadata = sessionMetadata?.call() ?? const {};
+    final metadata =
+        sessionMetadata?.call() ?? const <String, ConnectorSessionMetadata>{};
     return PresenceFrame(
       msgId: idFactory(),
       ts: rfc3339Timestamp(_clock.now()),
       machine: _machine,
       agents: Map.unmodifiable(_agents),
+      agentDmPubs: {
+        for (final address in _agents.keys) address: ?dmPubFor?.call(address),
+      },
       sessions: sessions,
-      sessionMetadata: {
-        for (final id in exposed)
-          if (metadata[id] != null) id: metadata[id]!,
+      sessionMetadata: _budgetedSessionMetadata(exposed, metadata),
+      sessionNetworks: switch (sessionNetworks?.call()) {
+        final networks? when networks.isNotEmpty => {
+          for (final id in exposed) id: networks,
+        },
+        _ => const {},
       },
     );
+  }
+
+  /// Applies [metadataBudgetBytes] to the delegate's rows for [exposed]:
+  /// each row is projected by [_wireMetadata], rows whose projection renders
+  /// nothing are skipped, the rest are ordered newest-first by `lastActivity`
+  /// (unstamped rows last, id as the deterministic tie-break) and attached
+  /// until the next row would exceed the budget.
+  Map<String, ConnectorSessionMetadata> _budgetedSessionMetadata(
+    Iterable<String> exposed,
+    Map<String, ConnectorSessionMetadata> metadata,
+  ) {
+    final candidates = <_MetadataCandidate>[];
+    for (final id in exposed) {
+      final row = metadata[id];
+      if (row == null) continue;
+      final projected = _wireMetadata(row);
+      if (projected.isEmpty) continue;
+      candidates.add(
+        _MetadataCandidate(id, projected, _metadataBytes(projected)),
+      );
+    }
+    if (candidates.isEmpty) return const <String, ConnectorSessionMetadata>{};
+    candidates.sort((a, b) {
+      final byActivity = _newestFirst(
+        a.metadata.lastActivity,
+        b.metadata.lastActivity,
+      );
+      return byActivity != 0 ? byActivity : a.id.compareTo(b.id);
+    });
+    final kept = <String, ConnectorSessionMetadata>{};
+    var used = 0;
+    for (final candidate in candidates) {
+      if (used + candidate.bytes > metadataBudgetBytes) break;
+      kept[candidate.id] = candidate.metadata;
+      used += candidate.bytes;
+    }
+    return kept;
   }
 
   /// Closes the frame stream (after [stop]).
@@ -571,4 +685,47 @@ final class PresenceEngine {
     _grace?.cancel();
     _grace = null;
   }
+}
+
+/// One exposed session's metadata row competing for the frame budget.
+final class _MetadataCandidate {
+  const _MetadataCandidate(this.id, this.metadata, this.bytes);
+
+  /// The exposed session id.
+  final String id;
+
+  /// The wire projection of the delegate's row.
+  final ConnectorSessionMetadata metadata;
+
+  /// Serialized size of [metadata] on the wire (UTF-8 JSON).
+  final int bytes;
+}
+
+/// Projects a delegate row onto the fields the phone renders from a
+/// presence frame: `title`, `path`/`cwd`, `lastActivity`, plus the
+/// `isSubagent` row-removal filter. `snippet` is dropped — the app reaches
+/// it only as the third-level title fallback behind the title and the path
+/// basename, and every catalog row carries a cwd.
+ConnectorSessionMetadata _wireMetadata(ConnectorSessionMetadata row) =>
+    ConnectorSessionMetadata(
+      title: row.title,
+      path: row.path,
+      cwd: row.cwd,
+      lastActivity: row.lastActivity,
+      isSubagent: row.isSubagent,
+    );
+
+/// Serialized size of one metadata row on the wire: UTF-8 JSON of
+/// [ConnectorSessionMetadata.toJson], braces included (they stand in for
+/// the `,` that merges the row into its session entry) — the same measure
+/// the upstream client logs as `frame_tx bytes`.
+int _metadataBytes(ConnectorSessionMetadata row) =>
+    utf8.encode(jsonEncode(row.toJson())).length;
+
+/// Newest-first ordering of activity stamps; unstamped rows sort after every
+/// stamped row (they have nothing to rank by).
+int _newestFirst(DateTime? a, DateTime? b) {
+  if (a == null) return b == null ? 0 : 1;
+  if (b == null) return -1;
+  return b.compareTo(a);
 }

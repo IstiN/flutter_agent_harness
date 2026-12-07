@@ -14,6 +14,8 @@ import 'dart:convert';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef ValueConsumed = ({String value, int consumed});
+
 const int webShellMaxBodyBytes = 1024 * 1024;
 const int webShellMaxRedirects = 5;
 const Duration webShellMaxTimeout = Duration(seconds: 120);
@@ -715,7 +717,12 @@ String _writeOutEscape(String escaped) => switch (escaped) {
 };
 
 /// Handles the `%` at [index]; returns the new loop index.
-int _writeOutVariable(StringBuffer out, String template, int index, int? status) {
+int _writeOutVariable(
+  StringBuffer out,
+  String template,
+  int index,
+  int? status,
+) {
   if (index + 1 < template.length && template[index + 1] == '%') {
     out.write('%');
     return index + 1;
@@ -738,7 +745,7 @@ void _validateWriteOut(String template, String program) {
 bool _optionMatches(String arg, String? short, String long) =>
     arg == short || arg == long || arg.startsWith('$long=');
 
-({String value, int consumed}) _optionValue(
+ValueConsumed _optionValue(
   List<String> args,
   int index,
   String program,

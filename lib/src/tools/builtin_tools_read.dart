@@ -1,5 +1,56 @@
-/// The `read` tool ([readFileTool]) and its text pipeline: trailing-selector mapping, offset/limit windows, head truncation with continuation notices, hashline numbering/snapshot recording, and multi-range rendering. Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// The `read` tool ([readFileTool]) and its text pipeline: trailing-selector mapping, offset/limit windows, head truncation with continuation notices, hashline numbering/snapshot recording, and multi-range rendering. Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../agent/image_registry.dart' show imageRegistryConfig;
+import '../approval/approval.dart';
+import '../cancel_token.dart';
+import '../env/execution_env.dart';
+import '../hashline/hashline.dart';
+import '../model.dart';
+import '../prompts/prompts.g.dart';
+import '../skills/builtin_skills.dart';
+import '../skills/skill_pointer.dart';
+import '../types.dart';
+
+import 'builtin_tools.dart';
+import 'builtin_tools_image.dart';
+import 'builtin_tools_read_archive.dart';
+import 'builtin_tools_read_sqlite.dart';
+import 'builtin_tools_truncate.dart';
+import 'builtin_tools_write_edit.dart';
+import 'image_pipeline.dart'
+    show defaultImageMaxBase64Bytes, defaultImageMaxDimension;
+import 'image_pipeline_executor.dart';
+import 'inspect_image.dart';
+import 'misuse_policy.dart';
+import 'read_selector.dart';
+import 'sqlite/sqlite_reader.dart';
+
+typedef OffsetLimitBeyondEofNote = ({
+  int? offset,
+  int? limit,
+  String? beyondEofNote,
+});
+typedef SelectedContentUserLimitedLines = ({
+  String selectedContent,
+  int? userLimitedLines,
+});
+typedef TextSeenLines = ({String text, List<int> seenLines});
+typedef NoticesBlocksBlockStartsBlockLengths = ({
+  List<String> notices,
+  List<String> blocks,
+  List<int> blockStarts,
+  List<int> blockLengths,
+});
+typedef OffsetLimit = ({int? offset, int? limit});
 
 // ---------------------------------------------------------------------------
 // read (ported from pi's tools/read.ts, with image support; extended with
@@ -119,6 +170,9 @@ AgentTool readFileTool(
   bool Function()? transcribeAvailable,
 }) {
   final store = snapshots ?? HashlineSnapshotStore();
+  // gh-2645 ask 4: per-session processed-image cache — one tool instance
+  // per agent session, so the cache lives and dies with the session.
+  final imageCache = ProcessedImageCache();
   return AgentTool(
     name: 'read',
     label: 'read',
@@ -180,97 +234,34 @@ AgentTool readFileTool(
         sqlite,
         cancelToken,
       );
-      if (extended != null) return _withNotice(extended, windowNotice);
+      if (extended != null) return withNotice(extended, windowNotice);
 
       final path = split.path;
       // Built-in skills (issue #1151): builtin:// paths resolve from the
       // embedded copy before any filesystem access.
       final embedded = _resolveBuiltinText(path, builtinText);
       if (embedded == null) {
-        final binaryRead = await env.readBinaryFile(path);
-        if (binaryRead.isErr) {
-          // gh-1444 AC1: a skill pointer sibling (<path>.pointer) resolves
-          // the read onto the compiled-in builtin body — the seeded
-          // `.fah/skills/<name>/SKILL.md.pointer` files become transparent.
-          // A present-but-invalid pointer is refused loudly (E1); no
-          // pointer keeps the original error.
-          final followed = await followSkillPointer(
-            path,
-            (pointerPath) async =>
-                (await env.readTextFile(pointerPath)).valueOrNull,
-          );
-          switch (followed) {
-            case SkillPointerResolved(:final text):
-              return _withNotice(
-                await _readTextContent(
-                  env,
-                  store,
-                  path,
-                  parsed,
-                  offset,
-                  limit,
-                  text,
-                  hashlineMode,
-                  cancelToken,
-                ),
-                windowNotice,
-              );
-            case SkillPointerRefused(:final reason):
-              throw StateError('read $path: skill pointer refused: $reason');
-            case SkillPointerAbsent():
-              throw StateError('${binaryRead.errorOrNull}');
-          }
-        } else {
-          final bytes = binaryRead.valueOrNull!;
-          cancelToken?.throwIfCancelled();
-
-          final imageResult = await _readImageResult(
-            path,
-            bytes,
-            parsed,
-            model,
-            vision: vision,
-            autoInspect: autoInspect,
-            onImageUsage: onImageUsage,
-            cancelToken: cancelToken,
-          );
-          if (imageResult != null) {
-            return _withNotice(imageResult, windowNotice);
-          }
-          // gh-1985 C1: a video extension routes the bytes natively — to a
-          // video-capable chat model (VideoContent rides), else to the
-          // configured media/vision slot with attribution; without either,
-          // today's behavior (the AC10 note when the host opted in, else
-          // the plain fall-through) keeps byte-identical.
-          final videoResult = await _readVideoResult(
-            path,
-            bytes,
-            parsed,
-            model,
-            vision: vision,
-            autoInspect: autoInspect,
-            onImageUsage: onImageUsage,
-            cancelToken: cancelToken,
-          );
-          if (videoResult != null) {
-            return _withNotice(videoResult, windowNotice);
-          }
-          // Audio/video files (gh-1984 AC10): an honest note naming the
-          // tool/slot/host instead of a bare fall-through. The gate keeps
-          // hosts without media wiring byte-identical to today.
-          final mediaNote = mediaFileReadNotes
-              ? _mediaFileNote(path, transcribeAvailable: transcribeAvailable)
-              : null;
-          if (mediaNote != null) {
-            return _withNotice(
-              ToolExecutionResult(content: [TextContent(text: mediaNote)]),
-              windowNotice,
-            );
-          }
-        }
+        final media = await _readNonTextTarget(
+          env,
+          store,
+          path,
+          parsed,
+          offset,
+          limit,
+          hashlineMode,
+          imageCache,
+          model: model,
+          vision: vision,
+          autoInspect: autoInspect,
+          onImageUsage: onImageUsage,
+          cancelToken: cancelToken,
+          mediaFileReadNotes: mediaFileReadNotes,
+          transcribeAvailable: transcribeAvailable,
+        );
+        if (media != null) return withNotice(media, windowNotice);
       }
 
-      return _withNotice(
+      return withNotice(
         await _readTextContent(
           env,
           store,
@@ -286,6 +277,153 @@ AgentTool readFileTool(
       );
     },
   );
+}
+
+/// The `embedded == null` branch of [readFileTool] — a real filesystem
+/// target that may be a cached image (gh-2645 ask 4), a skill pointer,
+/// an image, a video, or an opted-in media note. Returns null when the
+/// bytes are none of those, so the caller falls through to the plain
+/// text read. Split from the dispatcher so the gate's complexity census
+/// stays per-stage (the CI CRAP ratchet measures per function).
+Future<ToolExecutionResult?> _readNonTextTarget(
+  ExecutionEnv env,
+  HashlineSnapshotStore store,
+  String path,
+  ReadSelector parsed,
+  int? offset,
+  int? limit,
+  bool hashlineMode,
+  ProcessedImageCache imageCache, {
+  Model? Function()? model,
+  Future<InspectImageConfig?> Function()? vision,
+  bool Function()? autoInspect,
+  void Function(Usage usage)? onImageUsage,
+  CancelToken? cancelToken,
+  bool mediaFileReadNotes = false,
+  bool Function()? transcribeAvailable,
+}) async {
+  // gh-2645 ask 4: a hit on the processed-image cache (path + mtime +
+  // size) serves the cached inline payload without re-reading or
+  // re-decoding the file — the agent's repeated reads of one photo
+  // cost a stat, not a decode.
+  final stat = await env.fileInfo(path);
+  final cached = stat.isOk
+      ? imageCache.get(_imageCacheKey(path, stat.valueOrNull!))
+      : null;
+  if (cached != null) {
+    if (parsed is! ReadSelectorNone) {
+      throw StateError(
+        'Line selectors (:N, :A-B, :raw) apply to text files; '
+        "'$path' is an image.",
+      );
+    }
+    return _imageToolResult(
+      path,
+      cached,
+      model,
+      vision: vision,
+      autoInspect: autoInspect,
+      onImageUsage: onImageUsage,
+      cancelToken: cancelToken,
+    );
+  }
+  final binaryRead = await env.readBinaryFile(path);
+  if (binaryRead.isErr) {
+    return _skillPointerResult(
+      env,
+      store,
+      path,
+      parsed,
+      offset,
+      limit,
+      hashlineMode,
+      binaryRead.errorOrNull,
+      cancelToken,
+    );
+  }
+  final bytes = binaryRead.valueOrNull!;
+  cancelToken?.throwIfCancelled();
+
+  final imageResult = await _readImageResult(
+    path,
+    bytes,
+    parsed,
+    model,
+    imageCache: imageCache,
+    stat: stat.isOk ? stat.valueOrNull : null,
+    vision: vision,
+    autoInspect: autoInspect,
+    onImageUsage: onImageUsage,
+    cancelToken: cancelToken,
+  );
+  if (imageResult != null) return imageResult;
+  // gh-1985 C1: a video extension routes the bytes natively — to a
+  // video-capable chat model (VideoContent rides), else to the
+  // configured media/vision slot with attribution; without either,
+  // today's behavior (the AC10 note when the host opted in, else
+  // the plain fall-through) keeps byte-identical.
+  final videoResult = await _readVideoResult(
+    path,
+    bytes,
+    parsed,
+    model,
+    vision: vision,
+    autoInspect: autoInspect,
+    onImageUsage: onImageUsage,
+    cancelToken: cancelToken,
+  );
+  if (videoResult != null) return videoResult;
+  // Audio/video files (gh-1984 AC10): an honest note naming the
+  // tool/slot/host instead of a bare fall-through. The gate keeps
+  // hosts without media wiring byte-identical to today.
+  final mediaNote = mediaFileReadNotes
+      ? _mediaFileNote(path, transcribeAvailable: transcribeAvailable)
+      : null;
+  if (mediaNote != null) {
+    return ToolExecutionResult(content: [TextContent(text: mediaNote)]);
+  }
+  return null;
+}
+
+/// The read-binary-error branch of [_readNonTextTarget]: gh-1444 AC1 — a
+/// skill pointer sibling (`<path>.pointer`) resolves the read onto the
+/// compiled-in builtin body — the seeded
+/// `.fah/skills/<name>/SKILL.md.pointer` files become transparent.
+/// A present-but-invalid pointer is refused loudly (E1); no pointer keeps
+/// the original error ([originalError]).
+Future<ToolExecutionResult> _skillPointerResult(
+  ExecutionEnv env,
+  HashlineSnapshotStore store,
+  String path,
+  ReadSelector parsed,
+  int? offset,
+  int? limit,
+  bool hashlineMode,
+  Object? originalError,
+  CancelToken? cancelToken,
+) async {
+  final followed = await followSkillPointer(
+    path,
+    (pointerPath) async => (await env.readTextFile(pointerPath)).valueOrNull,
+  );
+  switch (followed) {
+    case SkillPointerResolved(:final text):
+      return _readTextContent(
+        env,
+        store,
+        path,
+        parsed,
+        offset,
+        limit,
+        text,
+        hashlineMode,
+        cancelToken,
+      );
+    case SkillPointerRefused(:final reason):
+      throw StateError('read $path: skill pointer refused: $reason');
+    case SkillPointerAbsent():
+      throw StateError('$originalError');
+  }
 }
 
 /// Probes [rawPath] for the extended read targets (archive inner paths and
@@ -304,9 +442,9 @@ Future<ToolExecutionResult?> _readExtendedTarget(
   final rawPathIsLiteral =
       split.sel == null && splitPathAndSel(rawPath).sel != null;
   if (rawPathIsLiteral) return null;
-  final archiveResult = await _tryReadArchive(env, rawPath, cancelToken);
+  final archiveResult = await tryReadArchive(env, rawPath, cancelToken);
   if (archiveResult != null) return archiveResult;
-  final sqliteResult = await _tryReadSqlite(env, rawPath, sqlite);
+  final sqliteResult = await tryReadSqlite(env, rawPath, sqlite);
   if (sqliteResult != null) cancelToken?.throwIfCancelled();
   return sqliteResult;
 }
@@ -326,20 +464,66 @@ Future<ToolExecutionResult?> _readImageResult(
   Uint8List bytes,
   ReadSelector parsed,
   Model? Function()? model, {
+  ProcessedImageCache? imageCache,
+  FileInfo? stat,
   Future<InspectImageConfig?> Function()? vision,
   bool Function()? autoInspect,
   void Function(Usage usage)? onImageUsage,
   CancelToken? cancelToken,
 }) async {
-  final format = _detectImageFormat(bytes);
-  if (format == null || !_supportedImageFormats.contains(format)) return null;
+  final format = readDetectImageFormat(bytes);
+  if (format == null || !readSupportedImageFormats.contains(format)) {
+    return null;
+  }
   if (parsed is! ReadSelectorNone) {
     throw StateError(
       'Line selectors (:N, :A-B, :raw) apply to text files; '
       "'$path' is an image.",
     );
   }
-  final processed = _processImage(bytes, format);
+  final processed = await imagePipelineExecutor.run(
+    ProcessImageJob(
+      bytes: bytes,
+      format: format,
+      maxDimension: defaultImageMaxDimension,
+      maxBase64Bytes: defaultImageMaxBase64Bytes,
+    ),
+  );
+  // gh-2645 ask 4: remember the processed payload under this file's
+  // stat; a later read of the SAME file serves it without re-decoding.
+  if (imageCache != null && stat != null) {
+    imageCache.put(_imageCacheKey(path, stat), processed);
+  }
+  return _imageToolResult(
+    path,
+    processed,
+    model,
+    vision: vision,
+    autoInspect: autoInspect,
+    onImageUsage: onImageUsage,
+    cancelToken: cancelToken,
+  );
+}
+
+/// gh-2645 ask 4: the processed-image cache identity — absolute-ish path
+/// plus the file's stat. Any byte-level change to the file moves mtime or
+/// size and invalidates.
+String _imageCacheKey(String path, FileInfo stat) =>
+    [stat.path, stat.mtimeMs, stat.size].join('|');
+
+/// The model-facing half of [_readImageResult], shared with the
+/// processed-image cache hit path (gh-2645 ask 4): a vision chat model
+/// gets the payload inline; a non-vision model routes through the
+/// auto-route / note helpers. Always renders a result — null never.
+Future<ToolExecutionResult> _imageToolResult(
+  String path,
+  InlineImageResult processed,
+  Model? Function()? model, {
+  Future<InspectImageConfig?> Function()? vision,
+  bool Function()? autoInspect,
+  void Function(Usage usage)? onImageUsage,
+  CancelToken? cancelToken,
+}) async {
   final currentModel = model?.call();
   final chatModelSeesImages =
       currentModel == null || currentModel.input.contains('image');
@@ -373,7 +557,7 @@ Future<ToolExecutionResult?> _readImageResult(
 /// the boot-published `imageRegistryConfig.autoInspect` global.
 Future<ToolExecutionResult> _routeNonVisionImage(
   String path,
-  _InlineImageResult processed, {
+  ReadInlineImageResult processed, {
   Future<InspectImageConfig?> Function()? vision,
   bool Function()? autoInspect,
   void Function(Usage usage)? onImageUsage,
@@ -414,7 +598,7 @@ String _nonVisionGuidance(InspectImageConfig? visionConfig) {
 /// inline description with the attribution marker, and the AC6 degrades.
 Future<ToolExecutionResult> _autoRouteVisionDescription(
   String path,
-  _InlineImageResult processed,
+  ReadInlineImageResult processed,
   InspectImageConfig visionConfig, {
   void Function(Usage usage)? onImageUsage,
   CancelToken? cancelToken,
@@ -485,7 +669,7 @@ Future<ToolExecutionResult> _autoRouteVisionDescription(
 /// substitute an explicit placeholder at request time — unchanged).
 ToolExecutionResult _omittedImageResult(
   String path,
-  _InlineImageResult processed, {
+  ReadInlineImageResult processed, {
   required String extra,
 }) {
   return ToolExecutionResult(
@@ -757,7 +941,7 @@ const _videoExtensions = [
 /// `formatDimensionNote`, and `getNonVisionImageNote`).
 String _imageNoteHeader(
   String path,
-  _InlineImageResult processed,
+  ReadInlineImageResult processed,
   Model? Function()? model,
 ) {
   final note = StringBuffer()
@@ -843,7 +1027,7 @@ Future<ToolExecutionResult> _readTextContent(
     return ToolExecutionResult.text(beyondEofNote);
   }
 
-  final formatted = _selectAndTruncate(
+  final formatted = selectAndTruncate(
     allLines: allLines,
     entityLabel: 'file',
     offset: window.offset,
@@ -878,7 +1062,7 @@ Future<ToolExecutionResult> _readMultiRangeText(
   bool raw,
   bool hashlineMode,
 ) async {
-  final multi = _formatMultiRange(
+  final multi = formatMultiRange(
     allLines: allLines,
     ranges: parsed.ranges,
     raw: raw,
@@ -903,7 +1087,7 @@ Future<ToolExecutionResult> _readMultiRangeText(
 /// pipeline; a range past EOF yields omp's graceful note instead. A
 /// non-range selector (whole-file or raw) keeps the caller's [offset] and
 /// [limit] arguments.
-({int? offset, int? limit, String? beyondEofNote}) _singleRangeWindow(
+OffsetLimitBeyondEofNote _singleRangeWindow(
   ReadSelector parsed,
   int totalFileLines,
   int? offset,
@@ -938,7 +1122,7 @@ Future<String> _withHashlineHeader(
   HashlineSnapshotStore store,
   String path,
   String rawContent,
-  _SelectedText formatted,
+  SelectedText formatted,
   bool raw,
   bool hashlineMode,
 ) async {
@@ -977,10 +1161,13 @@ Future<String> _recordHashlineSnapshot(
   return store.record(canonical, normalized, seenLines);
 }
 
-/// The result of [_selectAndTruncate]: the rendered text plus the window of
+/// The result of [selectAndTruncate]: the rendered text plus the window of
 /// lines actually displayed (for hashline seen-line recording).
-final class _SelectedText {
-  const _SelectedText({
+///
+/// Internal: shared across the builtin_tools facade files.
+@internal
+final class SelectedText {
+  const SelectedText({
     required this.text,
     required this.startLineDisplay,
     required this.displayedLines,
@@ -1008,7 +1195,9 @@ final class _SelectedText {
 ///   display mode).
 /// - [path] enables the `sed` continuation hint for local files; pass null
 ///   for archive members (a snippet is shown instead, like omp).
-_SelectedText _selectAndTruncate({
+/// Internal: shared across the builtin_tools facade files.
+@internal
+SelectedText selectAndTruncate({
   required List<String> allLines,
   required String entityLabel,
   int? offset,
@@ -1030,7 +1219,7 @@ _SelectedText _selectAndTruncate({
   final displayContent = numbered
       ? formatNumberedLines(selectedContent, startLineDisplay)
       : selectedContent;
-  final truncation = _truncateHead(displayContent);
+  final truncation = truncateHead(displayContent);
   final outputText = _selectedOutputText(
     allLines: allLines,
     entityLabel: entityLabel,
@@ -1041,7 +1230,7 @@ _SelectedText _selectAndTruncate({
     path: path,
     truncation: truncation,
   );
-  return _SelectedText(
+  return SelectedText(
     text: outputText,
     startLineDisplay: startLineDisplay,
     displayedLines: truncation.outputLines,
@@ -1052,7 +1241,7 @@ _SelectedText _selectAndTruncate({
 /// offset/limit mapping): throws when [offset] is past EOF, and reports how
 /// many lines the caller's limit actually selected (for the "N more lines"
 /// notice).
-({String selectedContent, int? userLimitedLines}) _selectLineWindow(
+SelectedContentUserLimitedLines _selectLineWindow(
   List<String> allLines,
   String entityLabel,
   int? offset,
@@ -1092,7 +1281,7 @@ String _selectedOutputText({
   required int? userLimitedLines,
   required bool raw,
   required String? path,
-  required _Truncation truncation,
+  required Truncation truncation,
 }) {
   if (truncation.firstLineExceedsLimit) {
     return _firstLineExceedsOutput(
@@ -1127,14 +1316,14 @@ String _selectedOutputText({
 String _truncatedNoticeOutput(
   int startLineDisplay,
   int totalFileLines,
-  _Truncation truncation,
+  Truncation truncation,
   bool raw,
 ) {
   final endLineDisplay = startLineDisplay + truncation.outputLines - 1;
   final nextOffset = endLineDisplay + 1;
   var outputText = truncation.content;
   if (!raw) {
-    if (truncation.truncatedBy == _TruncatedBy.lines) {
+    if (truncation.truncatedBy == TruncatedBy.lines) {
       outputText +=
           '\n\n[Showing lines $startLineDisplay-$endLineDisplay of '
           '$totalFileLines. Use offset=$nextOffset to continue.]';
@@ -1162,7 +1351,7 @@ String _firstLineExceedsOutput(
     return _bytePrefixSnippet(line, defaultToolMaxBytes);
   }
   return '[Line $startLineDisplay is '
-      '${formatToolSize(_byteLength(line))}, exceeds '
+      '${formatToolSize(byteLength(line))}, exceeds '
       '${formatToolSize(defaultToolMaxBytes)} limit. Use bash: '
       "sed -n '${startLineDisplay}p' $path | "
       'head -c $defaultToolMaxBytes]';
@@ -1188,7 +1377,9 @@ String _bytePrefixSnippet(String line, int maxBytes) {
 /// ranges past EOF surface as `[… skipped]` notices so the model can correct
 /// the next call. No leading/trailing context is added — multi-range callers
 /// always specify exact bounds.
-({String text, List<int> seenLines}) _formatMultiRange({
+/// Internal: shared across the builtin_tools facade files.
+@internal
+TextSeenLines formatMultiRange({
   required List<String> allLines,
   required List<LineRange> ranges,
   required bool raw,
@@ -1209,7 +1400,7 @@ String _bytePrefixSnippet(String line, int maxBytes) {
   );
 
   var output = blocks.join('\n\n…\n\n');
-  final truncation = _truncateHead(output);
+  final truncation = truncateHead(output);
   output = truncation.content;
 
   final seenLines = hashlineMode && !raw
@@ -1236,17 +1427,11 @@ String _bytePrefixSnippet(String line, int maxBytes) {
   return (text: output, seenLines: seenLines);
 }
 
-/// Per-range blocks for [_formatMultiRange]: each in-bounds range emits one
+/// Per-range blocks for [formatMultiRange]: each in-bounds range emits one
 /// block (numbered in hashline mode), and ranges past EOF surface as
 /// `[… skipped]` notices. No leading/trailing context is added —
 /// multi-range callers always specify exact bounds.
-({
-  List<String> notices,
-  List<String> blocks,
-  List<int> blockStarts,
-  List<int> blockLengths,
-})
-_collectMultiRangeBlocks({
+NoticesBlocksBlockStartsBlockLengths _collectMultiRangeBlocks({
   required List<String> allLines,
   required List<LineRange> ranges,
   required bool raw,
@@ -1314,7 +1499,9 @@ List<int> _multiRangeSeenLines({
 /// Converts a single-range selector to the offset/limit pair used by archive
 /// directory listings (omp's `selToOffsetLimit`): returns the FIRST range
 /// only — multi-range callers must branch before calling this.
-({int? offset, int? limit}) _selToOffsetLimit(ReadSelector sel) {
+/// Internal: shared across the builtin_tools facade files.
+@internal
+OffsetLimit selToOffsetLimit(ReadSelector sel) {
   if (sel is ReadSelectorLines) {
     final first = sel.ranges.first;
     return (

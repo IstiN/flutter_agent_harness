@@ -17,6 +17,8 @@ import '../exceptions.dart';
 import 'skills.dart';
 import 'package:yaml/yaml.dart';
 
+typedef SkillToggleScopeSkillsConfigPair = (SkillToggleScope, SkillsConfig);
+
 /// Where a skill toggle decision can come from. Resolution precedence is
 /// shallow→deep: [SkillToggleScope.global] < [SkillToggleScope.project].
 enum SkillToggleScope { global, project }
@@ -123,7 +125,7 @@ final class SkillAvailabilityResolution {
 /// wins, matching the tools rule.
 SkillAvailabilityResolution resolveSkillAvailability({
   required List<Skill> skills,
-  required List<(SkillToggleScope, SkillsConfig)> scopes,
+  required List<SkillToggleScopeSkillsConfigPair> scopes,
 }) {
   final intent = <String, bool>{};
   final intentScope = <String, SkillToggleScope>{};

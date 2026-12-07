@@ -5,31 +5,59 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 /// UI-facing state adapter for Files/Recent surfaces. Construction is opt-in
 /// by a host product; stock FileBrowser leaves this null and stays local-only.
+///
+/// gh-2618 lazy-mode contract on top of the engine:
+/// - [scheduleFlush] debounces a captured write into one flush (2 s default);
+/// - [notifyFilesVisible] pulls on Files-open and every [pullInterval] while
+///   Files is visible; [notifyFocus] pulls on window focus;
+/// - [signOut] pauses ALL network (state `localOnly('signed out')`), keeps
+///   captured writes queued, and [signIn] re-arms the fence + flush.
 final class DriveSyncController extends ChangeNotifier {
   DriveSyncController({
     required this.engine,
     required this.scope,
-    required this._identity,
+    required CloudIdentity initialIdentity,
     bool autoLoad = true,
-  }) {
+    this.flushDebounce = const Duration(seconds: 2),
+    this.pullInterval = const Duration(seconds: 60),
+  }) : _identity = initialIdentity {
     if (autoLoad) unawaited(refresh());
   }
 
   final DriveSyncEngine engine;
   final DriveMountScope scope;
-  CloudIdentity _identity;
+  CloudIdentity? _identity;
   DriveWorkspaceSnapshot? _snapshot;
   Object? lastError;
 
-  CloudIdentity get identity => _identity;
+  /// Debounce window for [scheduleFlush] (ticket: 2 s after every captured
+  /// write). Injectable so tests run with millisecond windows.
+  final Duration flushDebounce;
+
+  /// Pull cadence while Files is visible (ticket: 60 s). Injectable for
+  /// deterministic tests.
+  final Duration pullInterval;
+
+  CloudIdentity? get identity => _identity;
+
+  /// True between [signOut] and [signIn]: every network op is a silent no-op.
+  bool get signedOut => _identity == null;
+
+  Timer? _flushTimer;
+  Timer? _pullTimer;
 
   /// Account switch/sign-out advances the fence BEFORE another flush. The
   /// store namespace changes with tenant+subject; old writers cannot mutate
   /// the newly active account.
   void updateIdentity(CloudIdentity next) {
-    if (next.tenantId != _identity.tenantId ||
-        next.subject != _identity.subject ||
-        next.authGeneration < _identity.authGeneration) {
+    final current = _identity;
+    if (current == null) {
+      // Signed out: any identity may sign in (fence cannot regress past
+      // null).
+      next.validate();
+    } else if (next.tenantId != current.tenantId ||
+        next.subject != current.subject ||
+        next.authGeneration < current.authGeneration) {
       throw ArgumentError('identity switch must advance the auth fence');
     }
     _identity = next;
@@ -39,27 +67,111 @@ final class DriveSyncController extends ChangeNotifier {
     unawaited(refresh());
   }
 
+  /// gh-2618 AC8: signs out — state becomes `localOnly('signed out')`, all
+  /// network ops stop (zero calls), captured writes stay queued.
+  void signOut() {
+    if (signedOut) return;
+    _signedOutIdentity = _identity;
+    _identity = null;
+    _stopPullTimer();
+    _flushTimer?.cancel();
+    _flushTimer = null;
+    lastError = null;
+    notifyListeners();
+    unawaited(refresh());
+  }
+
+  /// Re-authenticates after [signOut] (or upgrades the fence). The queued
+  /// writes flush right away so the reconnect is invisible to the user.
+  void signIn(CloudIdentity next) {
+    updateIdentity(next);
+    _signedOutIdentity = null;
+    // Scheduled (not user-inspected): an unknown store error is recorded
+    // and surfaced through [lastError], never rethrown into an unobserved
+    // future (gh-2618 review: fire-and-forget arms swallow-and-record).
+    unawaited(
+      _guarded(() async {
+        // Re-fence the writes captured while signed out, then push them.
+        await engine.refencePending(scope, next);
+        return engine.flush(scope, next);
+      }, rethrowUnknown: false),
+    );
+  }
+
+  /// Pull trigger: Files tab opened / app start.
+  /// Synchronous stop of the Files-visible pull cadence — dispose paths
+  /// call this so no periodic timer outlives the surface (a widget-test
+  /// pending-timer leak otherwise).
+  void stopPullCadence() {
+    _stopPullTimer();
+  }
+
+  Future<void> notifyFilesVisible(bool visible) async {
+    if (!visible) {
+      _stopPullTimer();
+      return;
+    }
+    // Arm the cadence FIRST (gh-2618 digest): a slow or transiently
+    // failing initial pull must not kill the periodic rhythm — every
+    // scheduled pull is quiet (errors land in [lastError], listeners
+    // refresh), so a thrown StateError can never become an unhandled
+    // zone error from a Timer callback.
+    _stopPullTimer();
+    _pullTimer = Timer.periodic(pullInterval, (_) {
+      unawaited(_pullQuiet());
+    });
+    await _pullQuiet();
+  }
+
+  Future<void> _pullQuiet() =>
+      _guarded(() => engine.pull(scope, _identity!), rethrowUnknown: false);
+
+  /// Pull trigger: window focus.
+  Future<void> notifyFocus() => pull();
+
+  /// Flush trigger: after every captured write, debounced by [flushDebounce]
+  /// so a burst of writes coalesces into one flush.
+  void scheduleFlush() {
+    if (signedOut) return;
+    _flushTimer?.cancel();
+    _flushTimer = Timer(flushDebounce, () {
+      _flushTimer = null;
+      // Timer arm: swallow-and-record — the store failing here (web
+      // IndexedDB quota) must not reject an unobserved future.
+      unawaited(
+        _guarded(() => engine.flush(scope, _identity!), rethrowUnknown: false),
+      );
+    });
+  }
+
+  void _stopPullTimer() {
+    _pullTimer?.cancel();
+    _pullTimer = null;
+  }
+
+  @override
+  void dispose() {
+    _flushTimer?.cancel();
+    _stopPullTimer();
+    super.dispose();
+  }
+
   DriveSyncState get overallState {
+    if (signedOut) {
+      return const DriveSyncState.localOnly('signed out');
+    }
     final snapshot = _snapshot;
     if (snapshot == null) return const DriveSyncState.localOnly('loading');
-    for (final status in [
-      DriveSyncStatus.conflict,
-      DriveSyncStatus.providerReauthRequired,
-      DriveSyncStatus.planInactive,
-      DriveSyncStatus.quotaExceeded,
-      DriveSyncStatus.permanentError,
-      DriveSyncStatus.syncing,
-    ]) {
-      if (snapshot.files.values.any((file) => file.status == status)) {
-        return DriveSyncState(
-          status: status,
-          dirty: snapshot.pending.isNotEmpty,
-          operationId: snapshot.pending.isEmpty
-              ? null
-              : snapshot.pending.first.operationId,
-          providerDetails: _detailsFor(status),
-        );
-      }
+    final dominant = _dominantStatus(snapshot);
+    if (dominant != null) {
+      return DriveSyncState(
+        status: dominant,
+        dirty: snapshot.pending.isNotEmpty,
+        operationId: snapshot.pending.isEmpty
+            ? null
+            : snapshot.pending.first.operationId,
+        providerDetails: _detailsFor(dominant),
+      );
     }
     if (snapshot.files.isEmpty) {
       return const DriveSyncState.localOnly('no drive files');
@@ -67,12 +179,36 @@ final class DriveSyncController extends ChangeNotifier {
     return DriveSyncState(
       status: DriveSyncStatus.synced,
       dirty: false,
-      lastSyncedAt: snapshot.files.values
-          .map((file) => file.lastSyncedAt)
-          .whereType<DateTime>()
-          .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a),
+      lastSyncedAt: _latestSyncedAt(snapshot),
     );
   }
+
+  /// Severity-ordered first-match scan over the per-file statuses — the
+  /// same ranking the Files band's `_driveStatusLabel` table documents.
+  static const _overallPriority = [
+    DriveSyncStatus.conflict,
+    DriveSyncStatus.providerReauthRequired,
+    DriveSyncStatus.planInactive,
+    DriveSyncStatus.quotaExceeded,
+    DriveSyncStatus.permanentError,
+    DriveSyncStatus.syncing,
+  ];
+
+  static DriveSyncStatus? _dominantStatus(DriveWorkspaceSnapshot snapshot) {
+    for (final status in _overallPriority) {
+      if (snapshot.files.values.any((file) => file.status == status)) {
+        return status;
+      }
+    }
+    return null;
+  }
+
+  static DateTime? _latestSyncedAt(DriveWorkspaceSnapshot snapshot) => snapshot
+      .files
+      .values
+      .map((file) => file.lastSyncedAt)
+      .whereType<DateTime>()
+      .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a);
 
   DriveSyncState stateFor(DrivePath path) {
     final file = _snapshot?.files[path.absolute];
@@ -111,15 +247,53 @@ final class DriveSyncController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Local capture (no network) — works while signed out too: the write is
+  /// queued under the last known fence and re-fenced on sign-in (AC8).
   Future<void> enqueueUpload(DrivePath path, Uint8List bytes) =>
-      _run(() => engine.enqueueUpload(scope, _identity, path, bytes));
+      _run(() => engine.enqueueUpload(scope, _lastIdentity!, path, bytes));
 
   Future<void> enqueueDelete(DrivePath path) =>
-      _run(() => engine.enqueueDelete(scope, _identity, path));
+      _run(() => engine.enqueueDelete(scope, _lastIdentity!, path));
 
-  Future<void> flush() => _run(() => engine.flush(scope, _identity));
+  /// The fence of the last signed-in identity — captures keep working while
+  /// signed out; [signIn] re-fences the queue onto the new generation.
+  CloudIdentity? get _lastIdentity => _identity ?? _signedOutIdentity;
+  CloudIdentity? _signedOutIdentity;
 
-  Future<void> pull() => _run(() => engine.pull(scope, _identity));
+  Future<void> flush() => _guarded(() => engine.flush(scope, _identity!));
+
+  Future<void> pull() => _guarded(() => engine.pull(scope, _identity!));
+
+  /// Network op wrapper honouring the signed-out contract (AC8): signed out
+  /// every network op is a silent no-op — zero transport calls, the queue
+  /// stays exactly as it was.
+  ///
+  /// [rethrowUnknown] — user-initiated arms ([flush], [pull],
+  /// [synchronize], resolves) keep the rethrow so the caller can inspect
+  /// the failure; scheduled arms (timers, sign-in) pass `false` and the
+  /// unknown error is recorded ([lastError]) + notified instead, never an
+  /// unhandled async exception in the zone (gh-2618 review).
+  Future<void> _guarded(
+    Future<DriveWorkspaceSnapshot> Function() action, {
+    bool rethrowUnknown = true,
+  }) async {
+    if (signedOut) return;
+    try {
+      _snapshot = await action();
+      lastError = null;
+    } on DriveStoreConcurrencyException {
+      await refresh();
+    } on DriveProviderException catch (error) {
+      await refresh();
+      lastError = error;
+    } on Object catch (error) {
+      await refresh();
+      lastError = error;
+      if (rethrowUnknown) rethrow;
+    } finally {
+      notifyListeners();
+    }
+  }
 
   Future<void> synchronize() async {
     await flush();
@@ -127,10 +301,10 @@ final class DriveSyncController extends ChangeNotifier {
   }
 
   Future<void> resolveKeepLocal(DrivePath path) =>
-      _run(() => engine.resolveConflictKeepLocal(scope, _identity, path));
+      _run(() => engine.resolveConflictKeepLocal(scope, _identity!, path));
 
   Future<void> resolveAcceptRemote(DrivePath path) =>
-      _run(() => engine.resolveConflictAcceptRemote(scope, _identity, path));
+      _run(() => engine.resolveConflictAcceptRemote(scope, _identity!, path));
 
   Future<void> _run(Future<DriveWorkspaceSnapshot> Function() action) async {
     try {

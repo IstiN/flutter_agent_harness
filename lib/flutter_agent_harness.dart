@@ -27,6 +27,7 @@ export 'src/agent/auto_compactor.dart'
         AutoCompactorPass,
         AutoCompactorSources;
 export 'src/agent/param_validator.dart';
+export 'src/agent/tool_concurrency_gate.dart';
 export 'src/agent/tool_registry.dart';
 export 'src/agent/finalize_gate.dart';
 export 'src/apps/js_app_errors.dart';
@@ -61,6 +62,7 @@ export 'src/cli/cli_config.dart'
         loadCliConfig,
         loadProjectCompactionEngine,
         loadProjectCompactionTuning,
+        compactionTuningEnvOverride,
         loadProjectContextWindowCap,
         resolveContextWindowCap,
         loadProjectLoggingSection,
@@ -160,6 +162,7 @@ export 'src/compaction/token_estimation.dart';
 export 'src/compaction/bench_trigger.dart';
 export 'src/compaction/emergency_relief.dart';
 export 'src/compaction/tuning.dart';
+export 'src/compaction/tuning_env.dart';
 export 'src/compaction/working_set.dart';
 export 'src/compaction/working_set_snapshot.dart';
 export 'src/compaction/working_set_store.dart';
@@ -206,6 +209,7 @@ export 'src/kaomoji_faces.dart';
 export 'src/lsp/lsp.dart';
 export 'src/mcp/mcp.dart';
 export 'src/memory/harness_llm_provider.dart';
+export 'src/memory/git_mirror.dart';
 export 'src/memory_config.dart';
 export 'src/memory/memory_controller.dart';
 export 'src/memory/memory_tools.dart';
@@ -249,6 +253,7 @@ export 'src/providers/google.dart';
 export 'src/providers/models_endpoint.dart';
 export 'src/providers/models_for_endpoint.dart';
 export 'src/providers/openai_completions.dart';
+export 'src/providers/openai_tool_name_codec.dart';
 export 'src/providers/openrouter_oauth.dart';
 export 'src/providers/provider_common.dart';
 export 'src/providers/provider_tuning.dart';
@@ -338,6 +343,7 @@ export 'src/tools/builtin_tools.dart';
 export 'src/tools/checkpoint_tool.dart';
 export 'src/tools/dynamic_message_tool.dart';
 export 'src/tools/image_pipeline.dart';
+export 'src/tools/image_pipeline_executor.dart';
 export 'src/tools/inspect_image.dart';
 export 'src/tools/inspect_image_stitch.dart';
 export 'src/tools/job_id_resolution.dart';
@@ -370,6 +376,7 @@ export 'src/hosts/app_host_profile.dart';
 export 'src/telemetry/agent_telemetry.dart';
 export 'src/types.dart';
 export 'src/user_text.dart';
+export 'src/usage/run_usage_line.dart';
 export 'src/usage/usage_chain.dart';
 export 'src/usage/usage_fold.dart';
 export 'src/usage/usage_hygiene.dart';
@@ -405,17 +412,28 @@ export 'src/network/connector/catalog_poller.dart';
 // ── network DM delivery (#2214; append-only) ──
 export 'src/network/connector/device_dm.dart';
 export 'src/cli/network_presence.dart';
+export 'src/cli/wake_executable.dart';
 
 // ── product workspace ──
 export 'src/product/fa_product_config.dart';
+export 'src/product/fa_product_svg_icon.dart';
 export 'src/product/product_storage_coordinator.dart';
 
 // ── cloud drive ──
+export 'src/cloud/jsr_drive_sync_provider.dart';
 export 'src/cloud/drive_contract.dart';
 export 'src/cloud/drive_sync_store.dart';
 export 'src/cloud/drive_sync_engine.dart';
+export 'src/cloud/hydrating_env.dart';
 export 'src/cloud/session_sync_contract.dart';
 export 'src/cloud/cloud_session_synchronizer.dart';
 export 'src/cloud/cloud_session_repo.dart';
 export 'src/cloud/provider_readiness.dart';
 export 'src/cloud/drive_provider_contract_checks.dart';
+
+// ── remote drive (gh-2573, v4 JSR-extension seam) ──
+export 'src/drive/drive_config.dart';
+export 'src/drive/drive_provider.dart';
+export 'src/drive/env_local_drive_store.dart';
+export 'src/drive/jsr_drive_bridge.dart';
+export 'src/drive/local_drive_store.dart';

@@ -35,6 +35,8 @@ import '../types.dart' show Message, TextContent;
 import '../user_text.dart' show isSyntheticUserText, userMessageText;
 import 'structured/markers.dart' show pinBlockCloseTag, pinBlockOpenTag;
 
+typedef ListIntPair = (List<String>, int);
+
 /// A summary after sanitization: the cleaned [text] plus the [stripped]
 /// ephemeral/laundered spans (persist sites log them, e.g. in the compaction
 /// record's `details`) and the [marked] lines that gained a `[from
@@ -355,7 +357,7 @@ final class _BeltPinEnvelope {
 /// an envelope open when the heading arrives keeps the heading in the
 /// walker's pasthrough branch, so no section opens and nothing is graded
 /// until the envelope closes or re-arms.
-(List<String>, int) _beltSectionBody(
+ListIntPair _beltSectionBody(
   List<String> lines, {
   required int start,
   required bool sectionHeaded,

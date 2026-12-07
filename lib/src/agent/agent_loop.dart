@@ -34,22 +34,12 @@
 library;
 
 import 'dart:async';
-import 'dart:math';
-import 'dart:convert';
 
 import '../cancel_token.dart';
 import '../compaction/overhead_calibration.dart';
-import '../compaction/record_tag.dart' show TranscriptSeqMap, tagContext;
-import '../compaction/request_snapshot.dart'
-    show RequestRouting, RequestSnapshot, RequestSnapshotStore;
-import '../compaction/structured/projection.dart' show RecordSeqIndex;
-import '../compaction/soft_window.dart' show softWindowRegime, softWindowSkip;
-import '../compaction/token_estimation.dart' show estimateRequestTokens;
-import '../image_overflow.dart'
-    show classifyImageCapError, isPayloadTooLargeError;
-import '../overflow.dart' show classifyMessageCapError;
-import 'image_recovery.dart'
-    show ImagePayloadRecoveryState, ImageRecoveryEvent, imageRecoveryNotice;
+import '../compaction/record_tag.dart' show TranscriptSeqMap;
+import '../compaction/request_snapshot.dart' show RequestSnapshotStore;
+import 'image_recovery.dart' show ImagePayloadRecoveryState;
 // The supervisor's cancel marker + the soft-yield hand-back marker live in
 // the pure-data stuck_tool module (gh-1054 review) so the tool layer can
 // recognize a supervisor-driven yield; re-exported for the loop's
@@ -61,53 +51,67 @@ export 'stuck_tool.dart'
         stuckBackgroundHandbackMarker,
         stuckBackgroundHandbackSentence,
         stuckBackgroundHandbackText;
-import '../compaction/working_set_snapshot.dart'
-    show WorkingSetSnapshot, appendWorkingSetToSystemPrompt;
+import '../compaction/working_set_snapshot.dart' show WorkingSetSnapshot;
 import '../context.dart';
 import '../event_stream.dart';
 import '../exceptions.dart';
 import '../model.dart';
 import '../skills/skills.dart' show Skill;
-import '../skills/operative_pins.dart'
-    show
-        defaultPinBudgetChars,
-        injectOperativePinCarriers,
-        operativePinConfig,
-        operativePinNotice;
 import '../types.dart';
-import '../trajectory/event_projection.dart' show textPayloadOf;
-import '../trajectory/trajectory_blobs.dart';
-import '../trajectory/trajectory_record.dart';
 import 'agent_tool.dart';
 import 'empty_completion.dart';
-import 'finalize_gate.dart';
 import 'image_registry.dart';
-import 'message_cap.dart'
-    show MessageCapPolicy, coalesceMessagesForCap, kMessageCapDefaultMargin;
+import 'message_cap.dart' show MessageCapPolicy;
 import 'misuse_breaker.dart';
 import 'loop_guard.dart';
 import 'stuck_tool.dart';
 import 'foreground_call_budget.dart';
 import 'tool_pairing.dart';
-import 'stream_cache_routing.dart';
-part 'agent_loop_entry.dart';
+import 'agent_loop_entry.dart';
+import 'agent_loop_events.dart';
+import 'agent_loop_finalize_gate.dart';
+import 'agent_loop_message_cap.dart';
+import 'agent_loop_steering_yield.dart';
+import 'agent_loop_tool_calls.dart';
 
-part 'agent_loop_stuck_supervision.dart';
-part 'agent_loop_foreground_budget.dart';
-part 'agent_loop_empty_completion.dart';
-part 'agent_loop_finalize_gate.dart';
-part 'agent_loop_message_cap.dart';
-part 'agent_loop_image_recovery.dart';
-part 'agent_loop_steering_yield.dart';
-part 'agent_loop_tool_calls.dart';
-part 'agent_loop_events.dart';
+export 'agent_loop_empty_completion.dart' show retryEmptyCompletion;
+export 'agent_loop_entry.dart'
+    show AgentEventStream, agentLoop, agentLoopContinue;
+export 'agent_loop_events.dart'
+    show
+        AgentEvent,
+        AgentStartEvent,
+        AgentEndEvent,
+        AgentSettledEvent,
+        TurnStartEvent,
+        TurnEndEvent,
+        MessageStartEvent,
+        MessageUpdateEvent,
+        MessageEndEvent,
+        ToolExecutionStartEvent,
+        ModelRequestEvent,
+        TaskLedgerEvent,
+        ToolExecutionUpdateEvent,
+        ToolExecutionEndEvent,
+        ToolCallHeartbeatEvent,
+        StuckFollowUpAction,
+        ToolCallStuckEvent,
+        ToolPairingRepairEvent,
+        MessageCapRepairEvent,
+        ToolCallBudgetEvent,
+        ImagePayloadRecoveryEvent;
+export 'agent_loop_message_cap.dart'
+    show MessageCapRelief, applyMessageCapCoalesce;
+
+typedef ContextAgentLoopConfigPair = (Context, AgentLoopConfig);
+typedef ResultsHasMore = ({List<ToolResultMessage> results, bool hasMore});
 
 /// The default stall-window provider: minutes-class patience for
 /// embedders that do not derive one from their watchdog.
 Duration _defaultSteeringStallWindow() => const Duration(minutes: 5);
 
 /// Marker embedded in the over-window guard's error message (see
-/// [_streamAssistantResponse]): hosts match it to recognize "the loop
+/// [streamAssistantResponse]): hosts match it to recognize "the loop
 /// refused to send because the outgoing context exceeded the model
 /// window" and can then auto-compact + continue the interrupted turn.
 const String contextWindowExhaustedMarker = 'Context window exhausted';
@@ -406,6 +410,8 @@ final class AgentLoopConfig {
     this.getFollowUpMessages,
     this.steeringNotifications,
     this.hasPendingSteering,
+    this.getPendingSystemNotices,
+    this.hasPendingSystemNotices,
     this.maxEmptyRetries = 1,
     this.emptyHiccupRetries = 3,
     this.emptyHiccupBaseDelay = const Duration(milliseconds: 500),
@@ -517,6 +523,25 @@ final class AgentLoopConfig {
   /// steering source.
   final Future<bool> Function()? hasPendingSteering;
 
+  /// gh-2623: drains the host's cap-EXEMPT system notices (local
+  /// background shell-job lifecycle records — exited/adopted/liveness) at
+  /// every steering poll. Unlike [getSteeringMessages], this lane is
+  /// drained BEFORE/outside the [maxSteeringTurns] anti-chatter cap and
+  /// NEVER counts toward `steeringExtensions`: a long build/test session
+  /// with more background jobs than the cap must still deliver every
+  /// completion notice without starving or aborting the run. The returned
+  /// batch is injected at the boundary (or via the provider-phase
+  /// interrupt) through the same truthful inject path. Null when the host
+  /// has no exempt notice lane.
+  final QueuedMessagesSource? getPendingSystemNotices;
+
+  /// gh-2623: non-draining probe paired with [getPendingSystemNotices] —
+  /// true when an exempt notice is pending. Keeps the provider-phase
+  /// steering interrupt and the tool-phase soft-yield armed while the
+  /// steering budget itself is exhausted (a pending notice is still
+  /// deliverable by an interrupt). Null when the host has no lane.
+  final bool Function()? hasPendingSystemNotices;
+
   /// The mid-stream steering stall window PROVIDER (issue #1923 AC1):
   /// evaluated at every steering signal and stall re-arm — never
   /// snapshotted per run (bot r2, thread `PRRT_kwDOTXdlLc6wfxlV`: the
@@ -577,6 +602,14 @@ final class AgentLoopConfig {
   /// typed input queues behind an endless turn. Once the cap is reached
   /// the run settles; undelivered steering stays queued and is picked up
   /// by the next run (whose own wake caps apply). Default: 20.
+  ///
+  /// gh-2623: the cap is an anti-chatter budget for USER/agent steering
+  /// only. Local machine-generated system notices ([getPendingSystemNotices]
+  /// — shell-job lifecycle records) drain at every poll EXEMPT from the
+  /// cap and never consume a slot; and once the cap is exhausted the
+  /// provider-phase steering interrupt stays inert (the in-flight request
+  /// finishes; the run settles at the boundary) — at-cap steering never
+  /// aborts an active provider call.
   final int maxSteeringTurns;
 
   /// Owner-side effective context override (`agent.contextWindowCap`,
@@ -750,6 +783,8 @@ final class AgentLoopConfig {
       getFollowUpMessages: getFollowUpMessages,
       steeringNotifications: steeringNotifications,
       hasPendingSteering: hasPendingSteering,
+      getPendingSystemNotices: getPendingSystemNotices,
+      hasPendingSystemNotices: hasPendingSystemNotices,
       maxEmptyRetries: maxEmptyRetries,
       emptyHiccupRetries: emptyHiccupRetries,
       emptyHiccupBaseDelay: emptyHiccupBaseDelay,
@@ -851,15 +886,16 @@ Future<List<Message>> runAgentLoopContinue({
   );
 }
 
-void _drive(AgentEventStream stream, Future<void> run) {
-  unawaited(
-    run
-        .then((_) => stream.end())
-        // The loop converts provider/tool failures into events, so reaching
-        // here means a loop bug; still close the stream rather than hang.
-        .catchError((Object _) => stream.end()),
-  );
-}
+/// gh-2623 review: the steering-poll result with its two lanes kept
+/// DISTINCT — [steering] is real user/agent steering (budgeted by
+/// `maxSteeringTurns`; resets the gh-2461 identical-call streak and
+/// reopens a settling run); [notices] is the cap-exempt machine-notice
+/// lane ([AgentLoopConfig.getPendingSystemNotices], delivery-only).
+/// Consumers that DELIVER merge the lanes (the mid-stream interrupt
+/// drain and the start / end-of-turn boundary polls); consumers that
+/// make LOOP DECISIONS (streak resets, stop-check reopens) key on
+/// [steering] alone.
+typedef _SteeringPoll = ({List<Message> steering, List<Message> notices});
 
 /// Port of pi's `runAgentLoop` + `runLoop`.
 Future<List<Message>> _runAgentLoop({
@@ -885,15 +921,15 @@ Future<List<Message>> _runAgentLoop({
   // before any end-of-run rewrite could reach them. The strip therefore
   // happens at this choke point: the interceptor rewrites every
   // gate-mode assistant MessageEndEvent to the ledger-free message and
-  // stashes what it stripped; [_emitFinalizeGateFold] consumes the stash
+  // stashes what it stripped; [emitFinalizeGateFold] consumes the stash
   // when the run ends (including the error/aborted early return —
   // [_terminalRunMessages]). The gate key is read per event from the
   // loop's live config so the interceptor and the fold always agree on
   // the same value; within a run it is constant — nothing in the loop
   // mutates `finalizeGate` mid-run.
-  final strippedLedgers = <_StrippedLedger>[];
+  final strippedLedgers = <StrippedLedger>[];
   if (config.finalizeGate) {
-    emit = _finalizeGateStrippingSink(
+    emit = finalizeGateStrippingSink(
       emit,
       strippedLedgers,
       () => currentConfig.finalizeGate,
@@ -922,17 +958,58 @@ Future<List<Message>> _runAgentLoop({
   // the run alive forever. Undelivered steering stays queued; the next
   // run picks it up under its own wake caps.
   var steeringExtensions = 0;
-  Future<List<Message>> pollSteering(AgentLoopConfig config) async {
-    if (steeringExtensions >= config.maxSteeringTurns) {
-      return const <Message>[];
+  // gh-2623 Gate 1: whether steering can still be DRAINED in this run —
+  // the provider-phase interrupt and the tool-phase soft-yield stay armed
+  // only while this holds. A cap-exempt system notice keeps them armed:
+  // notices deliver at unproductive-stream interrupts and boundaries
+  // without burning the budget.
+  bool canInterruptForSteering(AgentLoopConfig config) =>
+      steeringExtensions < config.maxSteeringTurns ||
+      (config.hasPendingSystemNotices?.call() ?? false);
+  // gh-2623 review: the two poll lanes stay DISTINCT in the result —
+  // the steering lane is real user/agent input (budgeted by
+  // `maxSteeringTurns`, resets the gh-2461 identical-call streak,
+  // reopens a settling run); the exempt notice lane is DELIVERY-only
+  // (it never resets the streak and never holds a settling run open —
+  // see the stop-check drain below). The lanes merge only where they
+  // are consumed FOR DELIVERY: the mid-stream interrupt drain
+  // ([drainSteeringMessages]) and the start / end-of-turn boundary
+  // polls.
+  Future<_SteeringPoll> pollSteering(
+    AgentLoopConfig config, {
+    bool includeNotices = true,
+  }) async {
+    // gh-2623: cap-exempt system notices (shell-job lifecycle records)
+    // drain at EVERY poll regardless of the cap and never count toward
+    // `steeringExtensions` — 20+ background bash jobs in one dev leg must
+    // never starve or abort the run. `includeNotices: false` marks a poll
+    // that may DECIDE TO SETTLE: it must not consume records it will not
+    // deliver, so the lane stays untouched for the next run's start poll.
+    final notices = includeNotices
+        ? await config.getPendingSystemNotices?.call() ?? const <Message>[]
+        : const <Message>[];
+    var messages = const <Message>[];
+    if (steeringExtensions < config.maxSteeringTurns) {
+      messages = await _steeringMessages(config);
+      if (messages.isNotEmpty) steeringExtensions++;
     }
-    final messages = await _steeringMessages(config);
-    if (messages.isNotEmpty) steeringExtensions++;
-    return messages;
+    return (steering: messages, notices: notices);
   }
 
-  // Check for steering messages at start (user may have typed while waiting).
-  var pendingMessages = await pollSteering(currentConfig);
+  /// gh-2623 review: merged-lane drain for the mid-stream steering
+  /// interrupt — an exempt notice that fired the watch must ride the
+  /// same resubmit payload, so both lanes deliver merged here.
+  Future<List<Message>> drainSteeringMessages(AgentLoopConfig config) async {
+    final poll = await pollSteering(config);
+    return [...poll.steering, ...poll.notices];
+  }
+
+  // Check for steering messages at start (user may have typed while
+  // waiting). Both lanes deliver at this run's first boundary: queued
+  // notices from a previous run ride the start poll (the stop-check
+  // never consumes them).
+  var pendingPoll = await pollSteering(currentConfig);
+  var pendingMessages = [...pendingPoll.steering, ...pendingPoll.notices];
 
   // Outer loop: continues when queued follow-up messages arrive after the
   // agent would stop. Inner loop: tool calls and steering messages.
@@ -944,7 +1021,11 @@ Future<List<Message>> _runAgentLoop({
 
       // Inject queued messages before the next assistant response
       // (gh-2423 C3 boundary drain + the gh-2461 steering-only streak
-      // reset — see [_injectTurnBoundaryMessages]).
+      // reset — see [_injectTurnBoundaryMessages]). gh-2623 review: the
+      // streak resets on the STEERING lane only — a cap-exempt notice
+      // batch is machine content, not user evidence (the doctrine
+      // [_injectTurnBoundaryMessages] already applies to gh-2423
+      // context notices).
       pendingMessages = await _injectTurnBoundaryMessages(
         pendingMessages,
         currentConfig,
@@ -952,19 +1033,21 @@ Future<List<Message>> _runAgentLoop({
         emit,
         currentContext,
         newMessages,
+        steeringArrived: pendingPoll.steering.isNotEmpty,
       );
       AssistantMessage message;
-      (message, currentContext) = await _streamAssistantResponse(
+      (message, currentContext) = await streamAssistantResponse(
         currentContext,
         currentConfig,
         emit,
         streamFunction,
         cancelToken,
         newMessages: newMessages,
-        drainSteering: () => pollSteering(currentConfig),
+        drainSteering: () => drainSteeringMessages(currentConfig),
         cancelTokenSource: cancelTokenSource,
+        canInterruptForSteering: () => canInterruptForSteering(currentConfig),
       );
-      (message, currentContext) = await _retryDegenerateEmpty(
+      (message, currentContext) = await retryDegenerateEmpty(
         message,
         currentContext,
         currentConfig,
@@ -972,8 +1055,9 @@ Future<List<Message>> _runAgentLoop({
         streamFunction,
         cancelToken,
         newMessages: newMessages,
-        drainSteering: () => pollSteering(currentConfig),
+        drainSteering: () => drainSteeringMessages(currentConfig),
         cancelTokenSource: cancelTokenSource,
+        canInterruptForSteering: () => canInterruptForSteering(currentConfig),
       );
       newMessages.add(message);
 
@@ -995,6 +1079,7 @@ Future<List<Message>> _runAgentLoop({
         cancelToken,
         emit,
         newMessages,
+        canInterruptForSteering: () => canInterruptForSteering(currentConfig),
       );
       final toolResults = toolPhase.results;
       hasMoreToolCalls = toolPhase.hasMore;
@@ -1034,7 +1119,8 @@ Future<List<Message>> _runAgentLoop({
         turnUpdate,
       );
 
-      pendingMessages = await pollSteering(currentConfig);
+      pendingPoll = await pollSteering(currentConfig);
+      pendingMessages = [...pendingPoll.steering, ...pendingPoll.notices];
     }
 
     // Agent would stop here. Check for follow-up messages.
@@ -1043,22 +1129,37 @@ Future<List<Message>> _runAgentLoop({
     if (followUpMessages.isNotEmpty) {
       // Set as pending so the inner loop processes them.
       pendingMessages = followUpMessages;
+      // gh-2623 review bookkeeping: follow-ups are queued USER prompts —
+      // they arrived as non-empty pending at this boundary pre-gh-2623
+      // and so reset the guard streak; they count as steering evidence.
+      pendingPoll = (steering: followUpMessages, notices: const <Message>[]);
       continue;
     }
     // Final steering drain (issue #314): a steer landing between the last
     // boundary poll and this stop-check would otherwise sit queued with no
     // run left to deliver it - the loop is still alive here, so open the
     // turn now. Cap-exhausted steering stays queued for the next run.
-    pendingMessages = await pollSteering(currentConfig);
+    //
+    // gh-2623 review: this reopen keys on the STEERING lane only — the
+    // exempt notice lane never holds a settling run open (a machine
+    // notice pending at every poll would otherwise never let the run
+    // settle; pre-gh-2623 this loop was bounded by `maxSteeringTurns`).
+    // The notice lane is deliberately NOT drained here (`includeNotices:
+    // false`): a poll that decides to settle must not consume records it
+    // will not deliver — anything landing in this window waits in the
+    // lane and rides the next run's start poll (or a mid-run boundary
+    // poll when steering keeps the loop alive).
+    pendingPoll = await pollSteering(currentConfig, includeNotices: false);
+    pendingMessages = pendingPoll.steering;
     if (pendingMessages.isNotEmpty) continue;
 
     break;
   }
 
   // The FinalizeGate (gh-1412, gh-1516): unattended runs fold the task
-  // ledger out of the FINAL assistant message — see [_emitFinalizeGateFold].
+  // ledger out of the FINAL assistant message — see [emitFinalizeGateFold].
   if (currentConfig.finalizeGate) {
-    await _emitFinalizeGateFold(
+    await emitFinalizeGateFold(
       newMessages,
       currentContext.messages,
       strippedLedgers,
@@ -1103,7 +1204,7 @@ Future<List<Message>?> _terminalRunMessages(
   AssistantMessage message,
   List<Message> newMessages,
   List<Message> contextMessages,
-  List<_StrippedLedger> stash,
+  List<StrippedLedger> stash,
   bool finalizeGate,
   AgentEventSink emit,
 ) async {
@@ -1112,7 +1213,7 @@ Future<List<Message>?> _terminalRunMessages(
     return null;
   }
   if (finalizeGate) {
-    await _emitFinalizeGateFold(newMessages, contextMessages, stash, emit);
+    await emitFinalizeGateFold(newMessages, contextMessages, stash, emit);
   }
   await emit(TurnEndEvent(message: message, toolResults: const []));
   await emit(AgentEndEvent(List.unmodifiable(newMessages)));
@@ -1121,7 +1222,7 @@ Future<List<Message>?> _terminalRunMessages(
 
 /// Applies a [PrepareNextTurnHook]'s [turnUpdate]: replaces the context
 /// and/or model for the next turn; `null` keeps the current ones.
-(Context, AgentLoopConfig) _applyTurnUpdate(
+ContextAgentLoopConfigPair _applyTurnUpdate(
   Context currentContext,
   AgentLoopConfig currentConfig,
   AgentLoopTurnUpdate? turnUpdate,
@@ -1145,21 +1246,27 @@ Future<List<Message>?> _terminalRunMessages(
 /// evidence, and a reset on it would buy a degenerate loop 5 fresh
 /// identical calls exactly where notices fire most (near-limit reads).
 /// Always returns `const []`: the boundary queue is fully consumed.
+///
+/// gh-2623 review: [steeringArrived] is the caller's STEERING-lane
+/// verdict (whether that poll's steering lane was non-empty) — the
+/// merged [pendingMessages] may also carry cap-exempt system notices,
+/// which are machine content and must never reset the streak (the
+/// doctrine this function already applies to gh-2423 context notices).
 Future<List<Message>> _injectTurnBoundaryMessages(
   List<Message> pendingMessages,
   AgentLoopConfig config,
   IdenticalCallLoopGuard? loopGuard,
   AgentEventSink emit,
   Context currentContext,
-  List<Message> newMessages,
-) async {
-  final steeringArrived = pendingMessages.isNotEmpty;
+  List<Message> newMessages, {
+  required bool steeringArrived,
+}) async {
   final pendingNotices = config.takePendingNotices?.call() ?? const <Message>[];
   if (steeringArrived) loopGuard?.resetStreak();
   if (pendingNotices.isNotEmpty) {
     pendingMessages = [...pendingMessages, ...pendingNotices];
   }
-  await _injectPendingMessages(
+  await injectPendingMessages(
     pendingMessages,
     emit,
     currentContext,
@@ -1168,28 +1275,12 @@ Future<List<Message>> _injectTurnBoundaryMessages(
   return const [];
 }
 
-/// Emits and appends the queued steering/follow-up [pendingMessages] before
-/// the next assistant response.
-Future<void> _injectPendingMessages(
-  List<Message> pendingMessages,
-  AgentEventSink emit,
-  Context currentContext,
-  List<Message> newMessages,
-) async {
-  for (final message in pendingMessages) {
-    await emit(MessageStartEvent(message));
-    await emit(MessageEndEvent(message));
-    currentContext.messages.add(message);
-    newMessages.add(message);
-  }
-}
-
 /// gh-2461: folds the assistant [message] into the identical-call guard
 /// (outcome-aware: a turn whose every call failed is the tool-misuse
 /// breaker's jurisdiction, issue #862 — it never advances the streak) and
 /// applies the verdict.
 ///
-/// - `abortRun`: the honest terminal lands via [_finishWithoutStream] —
+/// - `abortRun`: the honest terminal lands via [finishWithoutStream] —
 ///   the 8th identical call executed once, the 9th never happens. The
 ///   run's final messages come back (the abort arm never returns null).
 /// - `injectNotice`: the armed notice rides AFTER this turn's tool
@@ -1205,7 +1296,7 @@ Future<List<Message>?> _applyIdenticalCallVerdict({
   required List<ToolResultMessage> toolResults,
   required Context currentContext,
   required AgentLoopConfig config,
-  required List<_StrippedLedger> strippedLedgers,
+  required List<StrippedLedger> strippedLedgers,
   required List<Message> newMessages,
   required AgentEventSink emit,
 }) async {
@@ -1216,10 +1307,10 @@ Future<List<Message>?> _applyIdenticalCallVerdict({
   );
   switch (verdict.action) {
     case IdenticalCallAction.abortRun:
-      final stop = await _finishWithoutStream(
+      final stop = await finishWithoutStream(
         currentContext,
         emit,
-        _terminalMessage(config.model, StopReason.error, verdict.text),
+        terminalMessage(config.model, StopReason.error, verdict.text),
       );
       newMessages.add(stop);
       return await _terminalRunMessages(
@@ -1232,7 +1323,7 @@ Future<List<Message>?> _applyIdenticalCallVerdict({
           ) ??
           newMessages;
     case IdenticalCallAction.injectNotice:
-      await _injectPendingMessages(
+      await injectPendingMessages(
         [UserMessage.text(verdict.text)],
         emit,
         currentContext,
@@ -1248,30 +1339,39 @@ Future<List<Message>?> _applyIdenticalCallVerdict({
 /// message was truncated by the token limit), appending the results to the
 /// context and [newMessages]. Returns the results and whether tool turns
 /// continue.
-Future<({List<ToolResultMessage> results, bool hasMore})> _runToolCallPhase(
+Future<ResultsHasMore> _runToolCallPhase(
   Context currentContext,
   AssistantMessage message,
   AgentLoopConfig currentConfig,
   ToolExecutor toolExecutor,
   CancelToken? cancelToken,
   AgentEventSink emit,
-  List<Message> newMessages,
-) {
+  List<Message> newMessages, {
+  required bool Function() canInterruptForSteering,
+}) {
   // The soft-yield token for this phase (see [currentYieldToken]): the first
   // steering arrival — in-process queue notification or the external probe's
   // slow poll — asks yield-aware long-running tools to finish early WITHOUT
   // stopping their work, so the user's message is delivered at the upcoming
   // step boundary instead of after the whole tool call.
+  //
+  // gh-2623 (AC3): the yield is gated on the steering cap — when the
+  // steering budget is exhausted, a USER steering arrival must not
+  // background a foreground tool for a message that cannot be delivered
+  // this run (the boundary poll keeps it queued). A cap-exempt system
+  // notice still yields: notices deliver without burning the budget.
   final yieldSource = CancelTokenSource();
   final notificationSub = currentConfig.steeringNotifications?.listen((_) {
-    yieldSource.cancel('steering message arrived');
+    if (canInterruptForSteering()) {
+      yieldSource.cancel('steering message arrived');
+    }
   });
   Timer? probeTimer;
   final probe = currentConfig.hasPendingSteering;
   if (probe != null) {
     probeTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
       try {
-        if (await probe()) {
+        if (await probe() && canInterruptForSteering()) {
           yieldSource.cancel('external steering message pending');
         }
       } on Object {
@@ -1307,7 +1407,7 @@ Future<({List<ToolResultMessage> results, bool hasMore})> _runToolCallPhase(
   });
 }
 
-Future<({List<ToolResultMessage> results, bool hasMore})> _executeToolCallPhase(
+Future<ResultsHasMore> _executeToolCallPhase(
   Context currentContext,
   AssistantMessage message,
   AgentLoopConfig currentConfig,
@@ -1325,12 +1425,12 @@ Future<({List<ToolResultMessage> results, bool hasMore})> _executeToolCallPhase(
     // every tool call in the message may carry truncated arguments. Fail
     // them all instead of executing potentially borked calls.
     final batch = message.stopReason == StopReason.length
-        ? await _failToolCallsFromTruncatedMessage(
+        ? await failToolCallsFromTruncatedMessage(
             toolCalls,
             emit,
             config: currentConfig,
           )
-        : await _executeToolCalls(
+        : await executeToolCalls(
             currentContext,
             message,
             toolCalls,
@@ -1354,582 +1454,4 @@ Future<List<Message>> _steeringMessages(AgentLoopConfig config) async {
   return await config.getSteeringMessages?.call() ?? const <Message>[];
 }
 
-/// The mid-turn over-window guard (issue #387): tool outputs can balloon
-/// one turn far past the model window (a 287k-token live context on a
-/// 200k model was seen in the wild because compaction only runs at turn
-/// boundaries). Stops BEFORE the request instead of silently sending a
-/// context the model cannot fit — the run ends with a clear error, the
-/// tool results stay in the session, and the post-run auto-compaction
-/// (with its local-trim valve) shrinks the transcript for the next turn.
-/// Only a GROSS overflow trips this (past the window itself): between the
-/// compaction trigger (window - reserve) and the window, the normal
-/// post-run compaction flow still owns the decision.
-///
-/// Issue #387 emergency relief: offers the host ONE synchronous
-/// compaction over the live transcript before giving up. A non-null
-/// result replaces the loop context (`retried`) and the request is
-/// rebuilt and retried; null, a throw, or a still-over result keeps the
-/// verbatim guard error. Bounded to one attempt — a tool result bigger
-/// than the window fails fast here instead of looping.
-typedef _OverWindowGuardStep = ({
-  /// The loop's live context after the guard (relief may have replaced
-  /// it — adopt when [retried]).
-  Context context,
-  bool reliefUsed,
-  bool retried,
-  (AssistantMessage, Context)? terminal,
-});
-
-Future<_OverWindowGuardStep> _overWindowGuardTurn(
-  Context context,
-  Context requestContext,
-  AgentLoopConfig config,
-  AgentEventSink emit,
-  bool reliefUsed,
-  CancelToken? cancelToken,
-  int window,
-  int tokens, {
-  bool sendAnyway = false,
-}) async {
-  // `window`/`tokens` are computed synchronously by the caller (the same
-  // accounting basis as the host's ctx meter and the compaction
-  // threshold: transcript estimate PLUS the system-prompt / tool-schema
-  // overhead when no provider-usage anchor prices them in — an
-  // unanchored estimate otherwise undercounts every request by that
-  // overhead — the "meter said 64% but the request was over-window"
-  // mismatch).
-  if (window <= 0 || tokens <= window) {
-    return (
-      context: context,
-      reliefUsed: reliefUsed,
-      retried: false,
-      terminal: null,
-    );
-  }
-  if (_reliefAvailable(reliefUsed, config)) {
-    try {
-      final relieved = await config.overWindowRelief!(context.messages);
-      if (_isCancelRequested(cancelToken)) {
-        // Issue #1085: the relief tokens are linked to the run token —
-        // a USER abort mid-relief cancels the compaction and lands
-        // here. The run must end aborted, NOT with the guard error:
-        // the guard error re-arms the host's auto-continuation funnel,
-        // which would silently resume the task the user just stopped.
-        return (
-          context: context,
-          reliefUsed: true,
-          retried: false,
-          terminal: await _abortedTurn(context, config, emit),
-        );
-      }
-      if (relieved != null) {
-        // The relieved transcript becomes the loop's live context:
-        // the retried request is built from it and every later turn
-        // rides it (the tuple return hands it back to the host).
-        return (
-          context: Context(
-            systemPrompt: context.systemPrompt,
-            messages: relieved,
-            tools: context.tools,
-          ),
-          reliefUsed: true,
-          retried: true,
-          terminal: null,
-        );
-      }
-    } catch (_) {
-      // A failed relief = no relief; the error below is the answer —
-      // unless the failure WAS a cancellation (user abort mid-relief,
-      // issue #1085): that must surface as aborted, never as the
-      // guard error.
-      if (_isCancelRequested(cancelToken)) {
-        return (
-          context: context,
-          reliefUsed: true,
-          retried: false,
-          terminal: await _abortedTurn(context, config, emit),
-        );
-      }
-    }
-  }
-  // gh-241 follow-up #5d (D5 — owner live test round 5): in the
-  // soft-window regime the configured window is below what EVERY request
-  // carries (fixed overhead + reserve); relief freed nothing; the
-  // provider is the real limit — it accepted 108–123 % requests all
-  // along. Stopping here ended a read-only turn in `stop=error`, exit 1:
-  // an unsent request is worse than a slightly over one. The request
-  // goes out as is.
-  if (sendAnyway) {
-    return (context: context, reliefUsed: true, retried: false, terminal: null);
-  }
-  return (
-    context: context,
-    reliefUsed: true,
-    retried: false,
-    terminal: (
-      await _finishWithoutStream(
-        context,
-        emit,
-        _terminalMessage(
-          config.model,
-          StopReason.error,
-          '$contextWindowExhaustedMarker: the outgoing context is '
-          '~$tokens tokens, '
-          'the ${config.model.id} effective window is $window. The request '
-          'was not sent. Auto-compaction runs next; if it keeps failing, '
-          'run /compact or start a fresh session.',
-        ),
-      ),
-      context,
-    ),
-  );
-}
-
-/// Whether the host's one-shot over-window relief is still on the table.
-bool _reliefAvailable(bool reliefUsed, AgentLoopConfig config) =>
-    !reliefUsed && config.overWindowRelief != null;
-
-/// Whether the run was cancelled before its request went out.
-bool _isCancelRequested(CancelToken? cancelToken) =>
-    cancelToken != null && cancelToken.isCancelled;
-
-/// The already-cancelled turn: no request leaves the loop.
-Future<(AssistantMessage, Context)> _abortedTurn(
-  Context context,
-  AgentLoopConfig config,
-  AgentEventSink emit,
-) async {
-  return (
-    await _finishWithoutStream(
-      context,
-      emit,
-      _terminalMessage(config.model, StopReason.aborted, 'Operation aborted'),
-    ),
-    context,
-  );
-}
-
-/// A provider/runtime error thrown by the stream call itself becomes an
-/// error turn, not a crash.
-Future<(AssistantMessage, Context)> _providerErrorTurn(
-  Context context,
-  AgentLoopConfig config,
-  AgentEventSink emit,
-  Object error,
-) async {
-  return (
-    await _finishWithoutStream(
-      context,
-      emit,
-      _terminalMessage(config.model, StopReason.error, '$error'),
-    ),
-    context,
-  );
-}
-
-/// Builds the synthetic error turn for a provider stream that closed
-/// without any terminal event (provider bug): keep the streamed partial
-/// when one landed, otherwise synthesize an empty error message.
-AssistantMessage _streamEndedWithoutTerminal(
-  AgentLoopConfig config,
-  AssistantMessage? partial,
-) {
-  const errorText = 'Provider stream ended without a terminal event';
-  return (partial ??
-          _terminalMessage(config.model, StopReason.error, errorText))
-      .copyWith(stopReason: StopReason.error, errorMessage: errorText);
-}
-
-/// Applies the request-payload rewrites before a provider call: the
-/// `transformContext` hook and the symmetric tool-pairing repair. Only the
-/// request payload is rewritten, never the transcript. Returns the payload
-/// plus what the pairing repair changed (empty when nothing did).
-Future<(Context, ToolPairingRepairReport)> _buildRequestContext(
-  Context context,
-  AgentLoopConfig config,
-  CancelToken? cancelToken, {
-  String? misuseNote,
-  int? capCoalesceTarget,
-  int? imageCapOverride,
-  ImagePayloadRecoveryState? recovery,
-}) async {
-  // pi applies transformContext (then convertToLlm) before each provider
-  // call; only the request payload is rewritten, never the transcript.
-  var requestContext = context;
-  // gh-2458: the LIVE tool list rides every request — a mid-loop mount
-  // (`others` → `ToolAvailabilityGate.apply` → `agent.state.tools`) must
-  // be advertised by the NEXT request in the SAME run; the run-start
-  // snapshot would keep the mounted tool invisible to the provider, so
-  // the model can never emit its call. First rewrite, so every later
-  // payload rewrite captures the fresh list.
-  final liveTools = config.toolsProvider?.call();
-  if (liveTools != null) {
-    requestContext = Context(
-      systemPrompt: requestContext.systemPrompt,
-      messages: requestContext.messages,
-      tools: liveTools,
-    );
-  }
-  final transformContext = config.transformContext;
-  if (transformContext != null) {
-    requestContext = Context(
-      systemPrompt: context.systemPrompt,
-      messages: await transformContext(List.of(context.messages), cancelToken),
-      // gh-2458 (review round 2): thread `requestContext.tools`, not the
-      // run-start `context.tools` — the liveTools rewrite above may have
-      // already swapped in the mounted list, and this rebuild must not
-      // clobber it back to the snapshot.
-      tools: requestContext.tools,
-    );
-  }
-  // Session image registry (#171): unique history images ride once as
-  // `[Image N]` carriers; every other occurrence becomes a text ref.
-  // Payload-only rewrite — the transcript is never touched, and the
-  // kill switch (`images.registry: false`) skips it entirely. Issue
-  // #1750: the cap resolves per model (latched > perModel config >
-  // catalog maxImages > the global maxPerRequest) so a request never
-  // carries more unique images than the target model accepts. #1889:
-  // the host-facing seam is the per-request report (one call per
-  // build, zero drops included) — hosts aggregate + latch it into a
-  // single user-facing notice; per-image detail stays on the debug
-  // surface inside the same report.
-  final rewritten = rewriteRequestImages(
-    requestContext.messages,
-    provider: config.model.provider,
-    modelId: config.model.id,
-    catalogMaxImages: config.model.maxImages,
-    capOverride: imageCapOverride,
-    recovery: recovery,
-  );
-  if (!identical(rewritten, requestContext.messages)) {
-    requestContext = Context(
-      systemPrompt: requestContext.systemPrompt,
-      messages: rewritten,
-      tools: requestContext.tools,
-    );
-  }
-  requestContext = _appendRecoveryNote(requestContext, recovery);
-  // gh-1409: compaction-pinned skill operative lines ride every
-  // post-boundary request as the verbatim carrier (AC2) — payload-only,
-  // the transcript is never touched; the kill switch
-  // (`operativePinConfig.enabled = false`) skips it entirely. Runs BEFORE
-  // tool-pairing repair: the carrier is a standalone user message and can
-  // never break a call/result run (it anchors outside them).
-  if (config.operativeSkills.isNotEmpty && operativePinConfig.enabled) {
-    // E9: the pin budget shrinks proportionally on tiny windows so pins
-    // never crowd out the recent-token working set — an eighth of the
-    // effective window, floored at 1024 chars (one 512-char line plus
-    // envelope), capped at the configured budget.
-    final window = effectiveContextWindow(
-      config.model.contextWindow,
-      config.contextWindowCap,
-    );
-    final budgetChars = min(
-      operativePinConfig.budgetChars ?? defaultPinBudgetChars,
-      // E9: at most an eighth of the effective window, floored at 1024
-      // chars (one 512-char line plus envelope) — a large window keeps the
-      // full default budget, a tiny one shrinks the pins proportionally.
-      max(window ~/ 8, 1024),
-    );
-    final injected = injectOperativePinCarriers(
-      requestContext.messages,
-      skills: config.operativeSkills,
-      budgetChars: budgetChars,
-      onNotice: operativePinNotice,
-    );
-    if (!identical(injected, requestContext.messages)) {
-      requestContext = Context(
-        systemPrompt: requestContext.systemPrompt,
-        messages: injected,
-        tools: requestContext.tools,
-      );
-    }
-  }
-  // Broken tool pairing (orphan results at any position, displaced results,
-  // duplicate ids, unanswered calls) makes providers hard-400 EVERY
-  // subsequent request; repair the payload, never the transcript.
-  // gh-1449: already-reported orphans drop silently; fresh ones are noted
-  // once. gh-2270: the latch does NOT fire here — a built request can
-  // still be terminal-refused (over-window) or thrown away pre-wire, and a
-  // request that never streamed must not consume the one-shot. The keys
-  // latch at delivery — the first stream event, in [_streamAttempt].
-  final repaired = repairToolPairing(
-    requestContext.messages,
-    reportedOrphanKeys: config.reportedOrphanKeys ?? const <String>{},
-  );
-  if (!identical(repaired.messages, requestContext.messages)) {
-    requestContext = Context(
-      systemPrompt: requestContext.systemPrompt,
-      messages: repaired.messages,
-      tools: requestContext.tools,
-    );
-  }
-  // gh-1680: armed cap repair coalesces the payload; AC7 keeps the transcript untouched.
-  requestContext = _applyMessageCapCoalesce(requestContext, capCoalesceTarget);
-  // gh-1556: an armed session deadline rides every request payload as a
-  // trailing `time-left:` line — a standalone user message, so it can
-  // never break a call/result run (same seat as the misuse note below).
-  // Payload-only: the transcript is never touched, and a null provider
-  // result (deadline unset/cleared) keeps the request byte-for-byte.
-  final budgetLine = config.budgetLineProvider?.call();
-  if (budgetLine != null) {
-    requestContext = Context(
-      systemPrompt: requestContext.systemPrompt,
-      messages: [...requestContext.messages, UserMessage.text(budgetLine)],
-      tools: requestContext.tools,
-    );
-  }
-  // Issue #862: an armed corrective note rides the NEXT request payload as
-  // a trailing user message — visible to the model, never in the transcript.
-  // Drained ONCE by the caller ([_streamAssistantResponse], before the
-  // attempt loop) and re-attached on every rebuild, so an over-window
-  // retry cannot silently drop an already-armed note (issue #862 review).
-  if (misuseNote != null) {
-    requestContext = Context(
-      systemPrompt: requestContext.systemPrompt,
-      messages: [...requestContext.messages, UserMessage.text(misuseNote)],
-      tools: requestContext.tools,
-    );
-  }
-  // gh-2423 (C1): the agent's working set rides the SYSTEM channel of
-  // every request — a suffix on the system prompt, decided LAST so every
-  // rewrite above priced the static prompt and the request snapshot
-  // captures what is really sent. Payload-only: no message, no record.
-  final workingSet = await config.workingSetProvider?.call();
-  if (workingSet != null) {
-    final systemPrompt = appendWorkingSetToSystemPrompt(
-      requestContext.systemPrompt,
-      workingSet,
-    );
-    if (!identical(systemPrompt, requestContext.systemPrompt)) {
-      requestContext = Context(
-        systemPrompt: systemPrompt,
-        messages: requestContext.messages,
-        tools: requestContext.tools,
-      );
-    }
-  }
-  return (requestContext, repaired.report);
-}
-
-/// Builds the outbound-request capture emitted with [ModelRequestEvent]
-/// (issue #385): the cheap summary (message count/sizes, tool names,
-/// bounded previews), the per-message block structure (F3), the full
-/// system-prompt blob (F1), the complete tool-manifest blob (F2), and —
-/// when [config.wireDump] is on — the RAW serialized request payload (F5;
-/// hosts redact and cap before persisting).
-ModelRequestEvent _captureRequest(AgentLoopConfig config, Context context) {
-  final messages = [
-    for (final message in context.messages)
-      TrajectoryRequestMessageSummary(
-        role: message.role,
-        // Unserializable arguments degrade to the placeholder instead of
-        // throwing mid-loop (issue #385 E3: never a crash).
-        chars: _safeJsonEncode(message.toJson()).length,
-        preview: _requestPreview(message),
-        blocks: _requestBlocksOf(message),
-      ),
-  ];
-  final tools = context.tools ?? const <Tool>[];
-  final prompt = context.systemPrompt;
-  final promptBlob = prompt == null || prompt.isEmpty
-      ? null
-      : TrajectoryPromptBlob.of(prompt);
-  final manifestBlob = tools.isEmpty
-      ? null
-      : TrajectoryToolManifestBlob.of(tools);
-  return ModelRequestEvent(
-    // gh-1073: the per-message detail is capped to the newest tail — an
-    // unbounded summary of a 1000-message request is what grew the ledger
-    // records to ~0.5 MB each.
-    detail: capTrajectoryRequestDetail(
-      TrajectoryRequestDetail(
-        messageCount: messages.length,
-        systemPromptChars: prompt?.length ?? 0,
-        toolCount: tools.length,
-        toolNames: [for (final tool in tools) tool.name],
-        messages: messages,
-        systemPromptHash: promptBlob?.hash,
-        toolManifestHash: manifestBlob?.hash,
-      ),
-    ),
-    promptBlob: promptBlob,
-    manifestBlob: manifestBlob,
-    rawWireDump: config.wireDump ? trajectoryWireDumpPayload(context) : null,
-  );
-}
-
 /// Block structure of one outbound request message (F3): bounded full
-/// texts and `[image WxH]` markers per content block, in request order.
-List<TrajectoryRequestMessageBlock> _requestBlocksOf(Message message) {
-  final List<ContentBlock> blocks = switch (message) {
-    UserMessage(:final content) =>
-      content is String
-          ? [TextContent(text: content)]
-          : List<ContentBlock>.of(content as List<ContentBlock>),
-    AssistantMessage(:final content) => content,
-    ToolResultMessage(:final content) => content,
-    _ => const <ContentBlock>[],
-  };
-  return trajectoryRequestBlocks(blocks);
-}
-
-/// [jsonEncode] that never throws (cyclic/unserializable values degrade
-/// to a placeholder).
-String _safeJsonEncode(Object? value) {
-  try {
-    return jsonEncode(value);
-  } catch (_) {
-    return '[unserializable]';
-  }
-}
-
-/// Bounded plain-text preview of a request message
-/// (~[requestPreviewChars] characters).
-String _requestPreview(Message message) {
-  final text = switch (message) {
-    UserMessage(:final content) => textPayloadOf(content),
-    AssistantMessage(:final content) => textPayloadOf(content),
-    ToolResultMessage(:final content) => textPayloadOf(content),
-    _ => '',
-  };
-  return text.length <= requestPreviewChars
-      ? text
-      : '${text.substring(0, requestPreviewChars)}…';
-}
-
-/// Finalizes the streamed terminal event into the context. The finished
-/// message's tool-call ids are first made session-unique (issue #85:
-/// some providers emit per-run position counters like `bash_198` that reset
-/// every run — ids are stamped against everything already in the transcript
-/// so replay/trim/branch can never put duplicate ids into one request).
-Future<AssistantMessage> _finishStreamed(
-  Context context,
-  AgentEventSink emit,
-  bool addedPartial,
-  AssistantMessageEvent terminalEvent,
-) async {
-  var finalMessage = terminalEvent.partial;
-  finalMessage = _stampSessionUniqueToolCallIds(
-    finalMessage,
-    context,
-    skipLast: addedPartial,
-  );
-  if (addedPartial) {
-    context.messages[context.messages.length - 1] = finalMessage;
-  } else {
-    context.messages.add(finalMessage);
-    await emit(MessageStartEvent(finalMessage));
-  }
-  await emit(MessageEndEvent(finalMessage));
-  return finalMessage;
-}
-
-/// Renames any [ToolCall] id of [message] that already appears in the
-/// transcript (or twice within [message] itself) to `<id>_2`, `<id>_3`, ….
-/// Ids are opaque to tools and providers echo them back verbatim, so only
-/// generation changes. Collisions with ids the context never sees are
-/// harmless; collisions inside one context are what break pairing.
-AssistantMessage _stampSessionUniqueToolCallIds(
-  AssistantMessage message,
-  Context context, {
-  required bool skipLast,
-}) {
-  if (!message.content.any((block) => block is ToolCall)) return message;
-  final end = context.messages.length - (skipLast ? 1 : 0);
-  return _stampAgainstUsed(
-    message,
-    _transcriptToolCallIds(context.messages, end),
-  );
-}
-
-/// The rename core of [_stampSessionUniqueToolCallIds] against a
-/// caller-owned [used] set (mutated: every id, original or fresh,
-/// registers). Shared by the final-message pass and the per-partial pass in
-/// [_consumeResponseStream] so both produce the same ids for one stream.
-AssistantMessage _stampAgainstUsed(AssistantMessage message, Set<String> used) {
-  var changed = false;
-  final content = <ContentBlock>[];
-  for (final block in message.content) {
-    if (block is! ToolCall) {
-      content.add(block);
-      continue;
-    }
-    final renamed = _freshToolCallId(block, used);
-    changed = changed || !identical(renamed, block);
-    content.add(renamed);
-  }
-  return changed ? message.copyWith(content: content) : message;
-}
-
-/// Collects every tool-call id visible in `messages[0, end)`: ids of calls
-/// inside assistant messages and ids of the results answering them.
-Set<String> _transcriptToolCallIds(List<Message> messages, int end) {
-  final used = <String>{};
-  for (var i = 0; i < end; i++) {
-    switch (messages[i]) {
-      case AssistantMessage(:final content):
-        for (final block in content) {
-          if (block is ToolCall) used.add(block.id);
-        }
-      case ToolResultMessage(:final toolCallId):
-        used.add(toolCallId);
-      default:
-        break;
-    }
-  }
-  return used;
-}
-
-/// Returns [call] unchanged (registered in [used]) when its id is free,
-/// otherwise renamed to the first free `<id>_2`, `<id>_3`, … which is then
-/// registered too.
-ToolCall _freshToolCallId(ToolCall call, Set<String> used) {
-  if (!used.contains(call.id)) {
-    used.add(call.id);
-    return call;
-  }
-  var k = 2;
-  var fresh = '${call.id}_$k';
-  while (used.contains(fresh)) {
-    k++;
-    fresh = '${call.id}_$k';
-  }
-  used.add(fresh);
-  return call.copyWith(id: fresh);
-}
-
-/// Appends (or replaces the partial with) [message] and emits its lifecycle
-/// events, for paths where no provider events flowed.
-Future<AssistantMessage> _finishWithoutStream(
-  Context context,
-  AgentEventSink emit,
-  AssistantMessage message, {
-  bool replaceLast = false,
-}) async {
-  if (replaceLast) {
-    context.messages[context.messages.length - 1] = message;
-  } else {
-    context.messages.add(message);
-    await emit(MessageStartEvent(message));
-  }
-  await emit(MessageEndEvent(message));
-  return message;
-}
-
-AssistantMessage _terminalMessage(
-  Model model,
-  StopReason stopReason,
-  String errorMessage,
-) {
-  return AssistantMessage(
-    content: const [],
-    api: model.api,
-    provider: model.provider,
-    model: model.id,
-    usage: Usage.zero,
-    stopReason: stopReason,
-    errorMessage: errorMessage,
-    timestamp: DateTime.now(),
-  );
-}

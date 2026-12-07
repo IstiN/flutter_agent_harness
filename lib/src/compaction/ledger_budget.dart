@@ -27,6 +27,12 @@ import '../context.dart';
 import '../session/session_record.dart';
 import '../types.dart';
 
+typedef CountsFirstLast = ({
+  Map<String, int> counts,
+  DateTime? first,
+  DateTime? last,
+});
+
 /// The budget over ALL hidden markers of ONE request, in harness
 /// estimate tokens (gh-2492 C4; #2423 §C4 pinned the figure).
 const int hiddenLedgerBudgetTokens = 1000;
@@ -334,9 +340,7 @@ String toolHistogramLabel(List<SessionRecord?> records) {
 /// are missing (`null`, an id the projection lost) and pre-epoch
 /// timestamps are skipped. Extracted so the label builder stays a
 /// shape-and-cap function (CRAP ratchet).
-({Map<String, int> counts, DateTime? first, DateTime? last}) _scanToolHistogram(
-  List<SessionRecord?> records,
-) {
+CountsFirstLast _scanToolHistogram(List<SessionRecord?> records) {
   final counts = <String, int>{};
   DateTime? first;
   DateTime? last;

@@ -218,6 +218,27 @@ class ProviderRegistry extends ChangeNotifier {
     return null;
   }
 
+  /// The credential the secure store keeps for provider [id] (gh-2597):
+  /// the same slots the boot hydration resolves ([_secureKeyFor] — the
+  /// host-scoped `FA_KEY_<HOST>` entry, the entry-scoped Copilot slot as
+  /// the fallback), read FRESH so a mid-session store change is visible.
+  /// Strictly read-only (a session-bridged key stays a session key, E4)
+  /// and degrading to `''` on ANY store error (Keychain locked, E10) —
+  /// the caller reports `no-credential`, the settings screen never
+  /// crashes. The empty string for an unknown [id] or a registry without
+  /// a secure backend (the in-memory instance).
+  Future<String> storedKeyFor(String id) async {
+    final keychain = _keychain;
+    final provider = _providers.where((p) => p.id == id).firstOrNull;
+    if (keychain == null || provider == null) return '';
+    try {
+      final secure = await keychain.readAll();
+      return _secureKeyFor(secure, provider) ?? '';
+    } on Object {
+      return '';
+    }
+  }
+
   /// The user-chosen default model for the preset named [presetKey]
   /// (`'openrouter'`, …), if one was saved; null means "use the preset's
   /// built-in default".

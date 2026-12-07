@@ -232,13 +232,13 @@ extension SessionCwd on ExecutionEnv {
     // Unwrap decorators (secrets/session-vars) that sit between callers
     // and the mount env so the mounted host path is found reliably.
     while (true) {
-      if (env is SecretsExecutionEnv) {
-        env = env.delegate;
-      } else if (env is SessionVarsExecutionEnv) {
-        env = env.delegate;
-      } else {
-        break;
-      }
+      final next = switch (env) {
+        SecretsExecutionEnv(:final delegate) => delegate,
+        SessionVarsExecutionEnv(:final delegate) => delegate,
+        _ => null,
+      };
+      if (next == null) break;
+      env = next;
     }
     // A cwd override IS the session's working directory: its folder
     // scopes the session even when a mount lives below the override.
@@ -256,19 +256,21 @@ extension SessionCwd on ExecutionEnv {
 /// [projectMountSegment], an override session (sandbox folder) keeps
 /// plain cwd-relative paths.
 bool envCwdResolvesToMountSegment(ExecutionEnv env) {
-  ExecutionEnv current = env;
+  var current = env;
   for (var depth = 0; depth < 8; depth++) {
     if (current case final ProjectMountEnv mount) {
       return mount.mountedRoot != null;
     }
-    if (current case final SecretsExecutionEnv secrets) {
-      current = secrets.delegate;
-    } else if (current case final SessionVarsExecutionEnv vars) {
-      current = vars.delegate;
-    } else {
+    final next = switch (current) {
+      SecretsExecutionEnv(:final delegate) => delegate,
+      SessionVarsExecutionEnv(:final delegate) => delegate,
+      _ => null,
+    };
+    if (next == null) {
       // A CwdOverrideEnv (or any other decorator) owns the cwd.
       return false;
     }
+    current = next;
   }
   return false;
 }
@@ -279,17 +281,20 @@ extension AppStorageCwd on ExecutionEnv {
   String get appStorageCwd {
     var env = this;
     while (true) {
-      if (env is SecretsExecutionEnv) {
-        env = env.delegate;
-      } else if (env is SessionVarsExecutionEnv) {
-        env = env.delegate;
-      } else if (env case final ProjectMountEnv mountEnv) {
-        env = mountEnv.delegate;
-      } else if (env case final AppOwnedStorage storage) {
-        return storage.appOwnedStorage.cwd;
-      } else {
-        return env.cwd;
+      final next = switch (env) {
+        SecretsExecutionEnv(:final delegate) => delegate,
+        SessionVarsExecutionEnv(:final delegate) => delegate,
+        ProjectMountEnv(:final delegate) => delegate,
+        _ => null,
+      };
+      if (next != null) {
+        env = next;
+        continue;
       }
+      if (env case final AppOwnedStorage storage) {
+        return storage.appOwnedStorage.cwd;
+      }
+      return env.cwd;
     }
   }
 }
@@ -305,17 +310,20 @@ extension AppOwnedEnv on ExecutionEnv {
   ExecutionEnv get appOwnedEnv {
     var env = this;
     while (true) {
-      if (env is SecretsExecutionEnv) {
-        env = env.delegate;
-      } else if (env is SessionVarsExecutionEnv) {
-        env = env.delegate;
-      } else if (env case final ProjectMountEnv mountEnv) {
-        env = mountEnv.delegate;
-      } else if (env case final AppOwnedStorage storage) {
-        return storage.appOwnedStorage;
-      } else {
-        return env;
+      final next = switch (env) {
+        SecretsExecutionEnv(:final delegate) => delegate,
+        SessionVarsExecutionEnv(:final delegate) => delegate,
+        ProjectMountEnv(:final delegate) => delegate,
+        _ => null,
+      };
+      if (next != null) {
+        env = next;
+        continue;
       }
+      if (env case final AppOwnedStorage storage) {
+        return storage.appOwnedStorage;
+      }
+      return env;
     }
   }
 }

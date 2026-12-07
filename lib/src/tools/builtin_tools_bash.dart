@@ -1,5 +1,44 @@
-/// The `bash` tool ([shellTool], a ported subset of pi's `tools/bash.ts`) and the `bash_job` tool ([bashJobTool]): foreground runs with transient-failure retries, the yield-aware job path, password-prompt detection wiring, and background-job status/output/stop actions. Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// The `bash` tool ([shellTool], a ported subset of pi's `tools/bash.ts`) and the `bash_job` tool ([bashJobTool]): foreground runs with transient-failure retries, the yield-aware job path, password-prompt detection wiring, and background-job status/output/stop actions. Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../approval/approval.dart';
+import '../approval/bash_interceptor.dart';
+import '../approval/bash_shape_redaction.dart';
+import '../cancel_token.dart';
+import '../env/execution_env.dart';
+import '../redact/redaction_types.dart';
+import '../types.dart';
+
+import 'bash_auto_background.dart';
+import 'builtin_tools.dart';
+import 'builtin_tools_truncate.dart';
+import 'job_id_resolution.dart';
+import 'password_prompt.dart';
+import 'shell_jobs.dart';
+
+typedef StringStringPair = (String, String?);
+
+/// Maximum shell timeout: pi clamps at the int32 max milliseconds.
+/// Internal: shared across the builtin_tools facade files.
+@internal
+const maxTimeoutMs = 2147483647;
+
+/// Backoff between bash retry attempts.
+/// Internal: shared across the builtin_tools facade files.
+@internal
+const bashRetryBackoff = Duration(seconds: 1);
+
+/// Output-silence window before a pending password-ask match fires the
+/// sheet (issue #367); parameterized for tests.
+/// Internal: shared across the builtin_tools facade files.
+@internal
+const bashPasswordQuiet = Duration(milliseconds: 250);
 
 // ---------------------------------------------------------------------------
 // bash (ported subset of pi's tools/bash.ts)
@@ -10,9 +49,9 @@ Duration _resolveTimeout(num timeoutSeconds) {
     throw StateError('Invalid timeout: must be a finite number of seconds');
   }
   final timeoutMs = (timeoutSeconds * 1000).round();
-  if (timeoutMs > _maxTimeoutMs) {
+  if (timeoutMs > maxTimeoutMs) {
     throw StateError(
-      'Invalid timeout: maximum is ${_maxTimeoutMs / 1000} seconds',
+      'Invalid timeout: maximum is ${maxTimeoutMs / 1000} seconds',
     );
   }
   return Duration(milliseconds: timeoutMs);
@@ -207,9 +246,9 @@ String? foregroundSleepDenial(String command, {required bool canJob}) {
       : '$seconds';
   final escape = canJob
       ? 'Re-run it with background: true: the command keeps running as a '
-            'job, the job id returns immediately, and a settle notification '
-            'wakes you when it finishes; collect progress with bash_job '
-            '(action: output).'
+            'job, the job id returns immediately, and a settle '
+            'notification wakes you when it finishes — end your turn and '
+            'let it wake you instead of waiting.'
       : 'Background jobs are not supported in this environment; bound the '
             'wait with an explicit timeout (seconds) instead — the call '
             'unwinds at the cap, so steering and cancel can reach you.';
@@ -228,7 +267,10 @@ String? foregroundSleepDenial(String command, {required bool canJob}) {
 /// gains three background behaviors:
 ///
 /// - `background: true` starts the command detached and returns immediately
-///   with the job id; completion is reported back as a follow-up message.
+///   with the job id; completion is reported back as a follow-up message,
+///   and when only the job remains the model ends its turn — the notice
+///   wakes it (gh-2494; `bash_job` inspection/stop stays for purposeful
+///   use).
 /// - Foreground runs still block, but a user steering message mid-run
 ///   (the loop's soft-yield token, see [currentYieldToken]) moves the command
 ///   into a background job WITHOUT killing it: the tool call answers with the
@@ -240,7 +282,7 @@ String? foregroundSleepDenial(String command, {required bool canJob}) {
 ///   CONVERTED to a background job — the same process keeps running, the
 ///   pending tool call resolves exactly once with the backgrounded result
 ///   (job id, elapsed, log path, inline guidance), and the model decides:
-///   wait for the settle, poll `bash_job output`, or stop and retry
+///   end the turn and let the settle wake it, or stop and retry
 ///   differently. An explicit `timeout` at or below the threshold keeps the
 ///   classic foreground path (the cap fires first, behavior unchanged); one
 ///   above the threshold carries over to the job as its cap. Hosts without
@@ -248,9 +290,9 @@ String? foregroundSleepDenial(String command, {required bool canJob}) {
 AgentTool shellTool(
   ExecutionEnv env, {
   ShellJobRegistry? jobs,
-  Duration retryBackoff = _bashRetryBackoff,
+  Duration retryBackoff = bashRetryBackoff,
   PasswordPromptCallback? onPasswordPrompt,
-  Duration passwordQuiet = _bashPasswordQuiet,
+  Duration passwordQuiet = bashPasswordQuiet,
   Duration autoBackgroundAfter = const Duration(
     seconds: defaultShellAutoBackgroundSeconds,
   ),
@@ -375,7 +417,8 @@ String _shellToolDescription(
     'total) as [bash attempt N]; environment-default timeouts fail once '
     'with the partial output. For long-running commands (builds, servers, '
     'watchers) pass background: true — you get the job id immediately and '
-    'a notice when it finishes; check progress with bash_job. A '
+    'a notice when it finishes; when only the job remains, end your turn '
+    '(bash_job inspects). A '
     'foreground command still running when the user sends a message is '
     'moved to a background job untouched (never killed).'
     '${autoBackgroundAfter > Duration.zero ? ' A command still running after ${autoBackgroundAfter.inSeconds}s is moved to a background job automatically (never restarted); carried timeouts are NOT auto-retried — retry if the completion notice reports a timeout.' : ''}'
@@ -466,7 +509,7 @@ Future<ToolExecutionResult> _executeShellCall(
 /// non-secret value; persisted-call replay (records reload as context,
 /// never re-executed) and steering rewrites (soft-yield hands the SAME
 /// process to a background job, gh-1835) cannot re-author argv.
-(String, String?) _rewriteShellCommand(
+StringStringPair _rewriteShellCommand(
   String command, {
   required RedactionConfig? redactionConfig,
   required Set<String> Function()? approvedSecretLiterals,
@@ -527,8 +570,10 @@ Future<ToolExecutionResult> _startBackgroundBash(
     '${rewriteNotice == null ? '' : '$rewriteNotice\n'}'
     'Started background job ${entry.id}.\n'
     'Log: ${entry.logPath}\n'
-    'You will be notified when it finishes; check progress with '
-    'bash_job (action: status | output | stop).',
+    'You will be notified when it finishes; when only this job remains, '
+    'do other work or end your turn — the notice wakes you, so never '
+    'sleep or poll in a loop. bash_job (action: status | output | stop) '
+    'is for a purposeful inspection or stop.',
   );
 }
 
@@ -817,13 +862,13 @@ String _bashOutput(ShellExecResult execResult) {
 
 /// Truncates command output to the tail, annotating what was cut.
 String _truncateBashOutput(String output) {
-  final truncation = _truncateTail(output);
+  final truncation = truncateTail(output);
   if (!truncation.truncated) return output;
   final startLine = truncation.totalLines - truncation.outputLines + 1;
   final endLine = truncation.totalLines;
   var notice =
       '\n\n[Showing lines $startLine-$endLine of ${truncation.totalLines}';
-  if (truncation.truncatedBy == _TruncatedBy.bytes) {
+  if (truncation.truncatedBy == TruncatedBy.bytes) {
     notice += ' (${formatToolSize(defaultToolMaxBytes)} limit)';
   }
   return '${truncation.content}$notice.]';
@@ -1060,10 +1105,10 @@ Future<ToolExecutionResult> _settledInlineResult(
     rawOutput = rawOutput.substring(0, rawOutput.length - 1);
   }
   // Issue #1408 AC3 (review 5456649624): the notice rides AFTER
-  // tail-truncation — _truncateTail keeps the TAIL, so a head-prefixed
+  // tail-truncation — truncateTail keeps the TAIL, so a head-prefixed
   // notice is cut exactly when the output is long enough to truncate,
   // silently defeating the "the agent sees the rewrite" contract.
-  final truncation = _truncateTail(rawOutput);
+  final truncation = truncateTail(rawOutput);
   var output = !truncation.truncated
       ? rawOutput
       : '${truncation.content}\n\n[Showing lines '
@@ -1124,10 +1169,13 @@ AgentTool bashJobTool(ShellJobRegistry jobs) {
     tier: ApprovalTier.write,
     description:
         'Manage background shell jobs (from bash background: true, and '
-        'adopted cmd & / nohup survivors). Actions: "status" lists '
-        'running + last 20 exited (all: true = every job; id = one), '
-        '"output" tails a log (id, lines), "stop" kills a running job '
-        '(id).',
+        'adopted cmd & / nohup survivors). Waiting on a job is passive: '
+        'when only the job remains, end your turn — the settle notice '
+        'wakes you; do not sleep or poll in a loop. Actions: "status" '
+        'lists running + last 20 exited (all: true = every job; id = '
+        'one), "output" tails a log (id, lines), "stop" kills a running '
+        'job (id) — use status/output for a purposeful inspection (new '
+        'evidence, an unexpected job), not as a wait loop.',
     parameters: const {
       'type': 'object',
       'properties': {

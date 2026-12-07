@@ -240,6 +240,65 @@ void main() {
       expect(extPlatformTagFromJsonName('toaster'), isNull);
     });
 
+    test('parses drive capability (flat boolean, gh-2589)', () {
+      final caps = ExtCapabilities.fromJson({
+        'network': true,
+        'drive': true,
+      });
+      expect(caps.drive, isTrue);
+      expect(caps.network, isTrue);
+      expect(
+        ExtCapabilities.fromJson({'drive': false}).drive,
+        isFalse,
+      );
+      // Absent key keeps the default (denied).
+      expect(ExtCapabilities.fromJson({}).drive, isFalse);
+    });
+
+    test('drive round-trips through toJson', () {
+      final caps = ExtCapabilities.fromJson({'drive': true});
+      final json = caps.toJson();
+      expect(json['drive'], isTrue);
+      expect(ExtCapabilities.fromJson(json), caps);
+    });
+
+    test('wrong drive type is a problem, not a crash', () {
+      expect(
+        () => ExtCapabilities.fromJson({'drive': 'yes'}),
+        throwsA(
+          isA<ExtManifestException>().having(
+            (e) => e.problems,
+            'problems',
+            contains('capabilities.drive must be a boolean'),
+          ),
+        ),
+      );
+    });
+
+    test('unknown capability keys are still tolerated', () {
+      // AIN's manifest carries product-specific capability keys; unknown
+      // keys are ignored (forward-compat), wrong types in KNOWN keys are
+      // problems.
+      final caps = ExtCapabilities.fromJson({
+        'drive': true,
+        'sessions': true,
+        'somethingElse': {'nested': 1},
+      });
+      expect(caps.drive, isTrue);
+      expect(caps.network, isFalse);
+    });
+
+    test('equality includes drive (gh-2589)', () {
+      expect(
+        const ExtCapabilities(drive: true),
+        const ExtCapabilities(drive: true),
+      );
+      expect(
+        const ExtCapabilities(drive: true),
+        isNot(const ExtCapabilities()),
+      );
+    });
+
     test('ExtCapabilities equality on all fields', () {
       const a = ExtCapabilities(network: true, allowedCommands: {'dart'});
       expect(

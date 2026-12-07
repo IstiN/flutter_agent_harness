@@ -12,13 +12,14 @@ library;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show AgentTool, ExecutionEnv;
+    show AgentTool, ExecutionEnv, JsrDriveBridge;
 import 'package:flutter_agent_harness/src/js_ext/ext_bootstrap_js.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_manifest.dart';
 import 'package:flutter_agent_harness/src/js_ext/extension_host.dart';
 import 'package:flutter_agent_harness/src/js_ext/extension_store.dart';
 import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
 
+import '../drive/drive_provider_factory.dart' show appDriveBridge;
 import 'ext_runtime_factory.dart';
 
 /// Owns the extension store, host, and loaded extensions for the app.
@@ -30,33 +31,58 @@ import 'ext_runtime_factory.dart';
 /// (contract section 14), pass it as [userDir].
 final class AppExtensionService {
   /// Creates the service over [env].
+  ///
+  /// [driveBridge] receives the `jsr.ext.drives` registrations of
+  /// extensions granted the `drive` capability (gh-2589) — default
+  /// [appDriveBridge], the same bridge the drive factory resolves
+  /// providers from (BR1/BR2), so a JS-registered provider and the Dart
+  /// reference share one resolution space.
   AppExtensionService({
     required ExecutionEnv env,
     String? userDir,
+    ExtStore? store,
     JsrRuntime Function(StoredExtension ext)? runtimeFactory,
     ExtHostConfig config = const ExtHostConfig(),
-  }) {
-    store = ExtensionStore(
-      env: env,
-      projectDir: env.cwd,
-      userDir: userDir ?? '${env.cwd}/.fa-user',
-    );
+    JsrDriveBridge? driveBridge,
+  }) : driveBridge = driveBridge ?? appDriveBridge {
+    this.store =
+        store ??
+        ExtensionStore(
+          env: env,
+          projectDir: env.cwd,
+          userDir: userDir ?? '${env.cwd}/.fa-user',
+        );
     host = JsExtensionHost(
       env: env,
-      store: store,
+      store: this.store,
       runtimeFactory: runtimeFactory ?? defaultJsrRuntimeFactory,
       bootstrapJs: kExtBootstrapJs,
       config: config,
+      driveBridge: this.driveBridge,
     );
   }
 
-  /// Engine bootstrap every app extension evaluates: the flutter_js
-  /// send-message transport + the shared engine-agnostic core.
+  /// Default bootstrap for engines that do not own their transport: the
+  /// flutter_js send-message composition (the IO/mobile default engine).
+  /// Engines declaring `ExtRuntimeBootstrap` override it per runtime —
+  /// gh-2615: the web worker requires the post-message composition
+  /// (`kExtBootstrapWebWorkerJs`), selected inside the host.
   static const String kExtBootstrapJs =
       '$kExtTransportSendMessageJs\n;\n$kExtBootstrapCoreJs';
 
-  /// Where installed extensions are read from (and [store.write] targets).
-  late final ExtensionStore store;
+  /// Where installed extensions are read from. The default is the
+  /// filesystem [ExtensionStore] over the sandbox env; product web builds
+  /// inject the read-only asset-backed store (gh-2608) — trust on web
+  /// comes only from the product build, never a runtime write.
+  late final ExtStore store;
+
+  /// The filesystem store when this service owns one (the default); null
+  /// over an injected read-only [ExtStore].
+  ExtensionStore? get fsStore =>
+      store is ExtensionStore ? store as ExtensionStore : null;
+
+  /// The JSR drive bridge JS drive registrations land in (gh-2589).
+  final JsrDriveBridge driveBridge;
 
   /// The loaded-extension manager; the AgentService wiring attaches from
   /// here (tools/hooks/sinks — see [JsExtensionHost]).

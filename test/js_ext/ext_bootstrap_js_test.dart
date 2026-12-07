@@ -47,6 +47,7 @@ void main() {
         'onHook:',
         'registerSlashCommand:',
         'registerProviderFlow:',
+        'registerProvider:',
       ]) {
         expectDefinedOnce(core, key);
       }
@@ -63,6 +64,17 @@ void main() {
       ]) {
         expectDefinedOnce(core, wire);
       }
+    });
+
+    test('drives namespace is capability-gated (gh-2589)', () {
+      // The namespace exists only when the host granted the drive
+      // capability (the host prepends __extCaps before the core runs).
+      expectDefinedOnce(core, 'var caps = g.__extCaps || {};');
+      expect(count(core, 'caps.drive'), 1);
+      expectDefinedOnce(core, 'drives: caps.drive ? {');
+      // Commit surface carries the buffered drive registrations.
+      expect(count(core, 'drives: []'), 1);
+      expect(count(core, 'drives: registrations.drives.map'), 1);
     });
 
     test('routes host calls through the transport; does not define one', () {
@@ -183,5 +195,27 @@ void main() {
             .length;
     expect(lines, lessThan(700), reason: 'JS sources total $lines lines');
     expect(total, greaterThan(0));
+  });
+
+  group('kExtBootstrapWebWorkerJs (gh-2615)', () {
+    const composed = kExtBootstrapWebWorkerJs;
+
+    test('is the post-message transport + the shared core', () {
+      expect(composed, '$kExtTransportPostMessageJs\n;\n$kExtBootstrapCoreJs');
+      expect(composed.contains(kExtTransportPostMessageJs.trim()), isTrue);
+      expect(composed.contains(kExtBootstrapCoreJs.trim()), isTrue);
+    });
+
+    test('never carries the flutter_js send-message transport', () {
+      // A browser Worker has no `sendMessage` global: the send-message
+      // composition throws during script evaluation and no product
+      // extension could ever commit on web (the drive pane stayed blank).
+      expect(composed.contains('sendMessage'), isFalse);
+      expect(composed.contains(kExtTransportSendMessageJs.trim()), isFalse);
+    });
+
+    test('keeps the web-worker engine identity', () {
+      expect(composed, contains("g.__extEngineId = 'web-worker';"));
+    });
   });
 }

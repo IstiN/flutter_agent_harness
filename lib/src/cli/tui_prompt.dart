@@ -21,6 +21,9 @@ import 'tui_key_hints.dart';
 import 'tui_text_width.dart';
 import 'tui_theme.dart';
 
+typedef StateResolved = ({TuiPromptState state, TuiPromptAnswer? resolved});
+typedef StringIntPair = (String, int);
+
 /// A transport-neutral key event — dart_tui's `KeyMsg` carries the same
 /// info but depends on `dart_tui`, so we re-shape it here and convert at
 /// the boundary.
@@ -316,10 +319,7 @@ List<String> renderTuiPrompt(TuiPromptState state, int width) {
 typedef _PromptKeyResult = ({TuiPromptState state, TuiPromptAnswer? resolved});
 
 /// Pure key handler: returns the next state and optionally a resolved answer.
-({TuiPromptState state, TuiPromptAnswer? resolved}) handleTuiPromptKey(
-  TuiPromptState state,
-  PromptKey key,
-) {
+StateResolved handleTuiPromptKey(TuiPromptState state, PromptKey key) {
   return switch (state.spec) {
     AskPromptSpec() => _handleAskKey(state, key),
     SecretPromptSpec() => _handleSecretKey(state, key),
@@ -394,11 +394,12 @@ _PromptKeyResult? _handleBufferBackspaceKey(
       resolved: null,
     );
   }
+  final (deletedValue, deletedCursor) = deleted;
   return (
     state: _withBufferEdit(
       state,
-      deleted.$1,
-      deleted.$2,
+      deletedValue,
+      deletedCursor,
       useAskCursor: useAskCursor,
     ),
     resolved: null,
@@ -407,7 +408,7 @@ _PromptKeyResult? _handleBufferBackspaceKey(
 
 /// The buffer and cursor after a backspace at [cursor], or null when the
 /// backspace is a no-op (empty buffer or cursor at the start).
-(String, int)? _backspacedBuffer(String buffer, int cursor) {
+StringIntPair? _backspacedBuffer(String buffer, int cursor) {
   if (cursor == 0 || buffer.isEmpty) return null;
   return (
     buffer.substring(0, cursor - 1) + buffer.substring(cursor),
@@ -445,10 +446,7 @@ _PromptKeyResult? _handleBufferCharKey(
 // Ask
 // ---------------------------------------------------------------------------
 
-({TuiPromptState state, TuiPromptAnswer? resolved}) _handleAskKey(
-  TuiPromptState state,
-  PromptKey key,
-) {
+StateResolved _handleAskKey(TuiPromptState state, PromptKey key) {
   final spec = state.askSpec;
   if (spec.options.isEmpty) {
     return _handleAskFreeTextKey(state, key);
@@ -650,10 +648,7 @@ TuiPromptState _revertAskToOptions(TuiPromptState state, AskPromptSpec spec) {
   );
 }
 
-({TuiPromptState state, TuiPromptAnswer? resolved}) _enterAskFreeText(
-  TuiPromptState state, {
-  String prepend = '',
-}) {
+StateResolved _enterAskFreeText(TuiPromptState state, {String prepend = ''}) {
   final next = state.copyWith(
     askMode: AskInputMode.freeText,
     secretValue: prepend,
@@ -759,8 +754,12 @@ _PromptKeyResult? _handleSecretBackspaceKey(
   if (state.secretCursor < 0) return _backspaceSecretName(state);
   final deleted = _backspacedBuffer(state.secretValue, state.secretCursor);
   if (deleted == null) return (state: state, resolved: null);
+  final (deletedValue, deletedCursor) = deleted;
   return (
-    state: state.copyWith(secretValue: deleted.$1, secretCursor: deleted.$2),
+    state: state.copyWith(
+      secretValue: deletedValue,
+      secretCursor: deletedCursor,
+    ),
     resolved: null,
   );
 }
@@ -881,7 +880,8 @@ _PromptKeyResult? _handleApprovalBackspaceKey(
     state.approvalInput.length,
   );
   if (deleted == null) return (state: state, resolved: null);
-  return (state: state.copyWith(approvalInput: deleted.$1), resolved: null);
+  final (deletedValue, _) = deleted;
+  return (state: state.copyWith(approvalInput: deletedValue), resolved: null);
 }
 
 /// The 1/2/3 decision keys — the layout-proof twin of y/a/n (a Cyrillic

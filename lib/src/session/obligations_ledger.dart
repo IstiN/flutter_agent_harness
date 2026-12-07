@@ -610,15 +610,16 @@ final class ObligationsLedgerWriter {
     for (final fileEntry in file.entries) {
       fileIds.add(fileEntry.id);
       final memoryEntry = memoryById[fileEntry.id];
-      if (memoryEntry == null) {
-        merged.add(fileEntry); // a foreign/external entry — adopt it
+      // Adopt the file entry when memory has no copy (a foreign/external
+      // entry) OR when the file is authoritative: the entry was never
+      // mutated here and its status moved (external cleanup wins).
+      if (memoryEntry == null ||
+          (!_mutatedIds.contains(fileEntry.id) &&
+              memoryEntry.status != fileEntry.status)) {
+        merged.add(fileEntry);
         changed = true;
-      } else if (_mutatedIds.contains(fileEntry.id) ||
-          memoryEntry.status == fileEntry.status) {
-        merged.add(memoryEntry);
       } else {
-        merged.add(fileEntry); // file authority — external cleanup wins
-        changed = true;
+        merged.add(memoryEntry);
       }
     }
     for (final memoryEntry in _ledger.entries) {

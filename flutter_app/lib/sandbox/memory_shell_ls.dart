@@ -1,5 +1,8 @@
 part of 'memory_shell.dart';
 
+typedef BoolBoolListTriple = (bool, bool, List<String>);
+typedef BoolBoolPair = (bool, bool);
+
 extension _MemoryShellLs on MemoryShell {
   Future<_StageResult> _ls(_Context ctx) async {
     final (showAll, longMode, paths) = _parseLsArgs(ctx.args);
@@ -33,7 +36,7 @@ extension _MemoryShellLs on MemoryShell {
   /// Splits `ls` arguments: a dash-prefixed word (`-la`) sets the short
   /// flags (`a` → hidden entries, `l` → long form); a bare `-` is a path,
   /// not a flag. Everything else is a path operand.
-  (bool, bool, List<String>) _parseLsArgs(List<String> args) {
+  BoolBoolListTriple _parseLsArgs(List<String> args) {
     var showAll = false;
     var longMode = false;
     final paths = <String>[];
@@ -53,7 +56,7 @@ extension _MemoryShellLs on MemoryShell {
   /// directories print a `name:` header (blank-line separated unless this
   /// is the first listing) then their entries, dotfiles hidden unless
   /// [showAll]. Returns `(headerPrinted, failed)`.
-  Future<(bool, bool)> _listLsPath({
+  Future<BoolBoolPair> _listLsPath({
     required StringBuffer out,
     required StringBuffer err,
     required String arg,

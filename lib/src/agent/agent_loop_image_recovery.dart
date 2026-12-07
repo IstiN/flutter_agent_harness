@@ -24,44 +24,20 @@
 /// kill switch (`images.registry: false`) and a missing
 /// [AgentLoopConfig.imageRecovery] state disable the whole ladder: the
 /// error surfaces as today (AC6, legacy shape).
-part of 'agent_loop.dart';
+library;
 
-/// Emitted when the gh-1934 recovery ladder ran: the request was refused
-/// for SIZE and a pass rebuilt the payload through the registry (pass
-/// events carry the real dropped/stripped counts the rebuilt request
-/// rode), or the ladder exhausted ([failed] — the single actionable
-/// exhaustion event, its counts describing the last refused build, after
-/// which nothing more could be shed). Repairs are never silent: per-pass
-/// counts also ride the host notice seam.
-///
-/// Mirrors `ImageRecoveryEvent` (the notice-seam type in
-/// `image_recovery.dart` — kept loop-layer-free), which is converted
-/// into this type at each emission site; keep the five fields in sync.
-final class ImagePayloadRecoveryEvent extends AgentEvent {
-  const ImagePayloadRecoveryEvent({
-    required this.pass,
-    required this.dropped,
-    required this.stripped,
-    this.failed = false,
-    this.providerError,
-  });
+import 'package:meta/meta.dart';
+import 'dart:async';
 
-  /// The ladder pass that ran (1 = budget drop, 2 = strip-all).
-  final int pass;
-
-  /// Images dropped by the halved adaptive budget.
-  final int dropped;
-
-  /// Image blocks stripped to `[image dropped: …]` placeholders.
-  final int stripped;
-
-  /// Whether the ladder exhausted (the provider still refuses): fired
-  /// once, then the error surfaces as before.
-  final bool failed;
-
-  /// The raw provider error behind a [failed] event.
-  final String? providerError;
-}
+import '../image_overflow.dart'
+    show isPayloadTooLargeError;
+import 'image_recovery.dart'
+    show ImagePayloadRecoveryState, ImageRecoveryEvent, imageRecoveryNotice;
+import '../context.dart';
+import '../types.dart';
+import 'image_registry.dart';
+import 'agent_loop.dart';
+import 'agent_loop_message_cap.dart';
 
 /// Whether a finished turn needs the gh-1934 413 recovery ladder: a
 /// classified payload-size refusal on an error stop, with the recovery
@@ -94,12 +70,14 @@ bool _needsImage413Recovery(
                 .latchFor(config.model.provider, config.model.id)
                 .stripAll));
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// The mutable gh-1934 ladder state of one streamed response: whether the
 /// ladder exhausted (no more passes) and how many passes ran. Mirrors how
 /// the other self-heal states stay response-local while the per-model
 /// consequences (budget, strip-all latch — issue #2269) ride
 /// [AgentLoopConfig.imageRecovery].
-final class _Image413RecoveryState {
+final class Image413RecoveryState {
   bool exhausted = false;
   int passes = 0;
 
@@ -108,7 +86,7 @@ final class _Image413RecoveryState {
   /// recovery configured, an image-free refused payload, the strip-all
   /// latch already set, ladder exhausted — after emitting the ONE
   /// actionable failure event, AC4).
-  Future<_AttemptResult?> healIfNeeded(
+  Future<AttemptResult?> healIfNeeded(
     AssistantMessage finished,
     Context context,
     AgentLoopConfig config,
@@ -149,15 +127,17 @@ final class _Image413RecoveryState {
     latch.halveBudget(imageRegistryConfig.maxBytesPerRequest);
     if (pass == 2) latch.stripAll = true;
     recovery.armNote(pass: pass);
-    return _AttemptRetry(context);
+    return AttemptRetry(context);
   }
 }
 
+/// Internal: shared across the agent_loop facade files.
+@internal
 /// gh-1934: an armed 413 recovery note rides the NEXT request payload as a
 /// trailing user message — the model sees why its images vanished and the
 /// assistant answer can note the recovery (AC1). Payload-only; the note is
 /// one-shot (consumed by this build, re-armed by the next pass).
-Context _appendRecoveryNote(Context context, ImagePayloadRecoveryState? rec) {
+Context appendRecoveryNote(Context context, ImagePayloadRecoveryState? rec) {
   final note = rec?.consumeNote();
   if (note == null) return context;
   return Context(

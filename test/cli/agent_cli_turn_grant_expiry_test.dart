@@ -15,7 +15,7 @@ library;
 /// leaks into the next run, and steering mid-run persists the active run's
 /// grants (the steered settle notice is the SAME run).
 ///
-/// AC2: grep guard — the shared `_startRun` funnel clears turn grants and
+/// AC2: grep guard — the shared `startRun` funnel clears turn grants and
 /// the only grant-carrying call site is the one that just armed them.
 ///
 /// Fake-host determinism: MemoryExecutionEnv + FakeCliIO, no PTY.
@@ -270,7 +270,7 @@ void main() {
       );
 
       // The skill run settled; the background job outlives it. Settle it
-      // while idle → _deliverJobNotice → the idle _startRun branch.
+      // while idle → _deliverJobNotice → the idle startRun branch.
       await waitForIt(() => !cli.isBusy, reason: 'skill run settles');
       expect(shell.jobs, hasLength(1));
       shell.jobs.single.finish(0);
@@ -435,17 +435,17 @@ void main() {
     });
   });
 
-  group('AC2 — grep guard: every _startRun entry point clears grants', () {
+  group('AC2 — grep guard: every startRun entry point clears grants', () {
     test('the shared funnel clears, and only armed runs carry grants', () {
       // 1. The shared funnel itself clears leftover grants at entry.
       final inputSrc = File(
         'lib/src/cli/agent_cli_input.dart',
       ).readAsStringSync();
-      final funnel = inputSrc.indexOf('void _startRun(');
+      final funnel = inputSrc.indexOf('void startRun(');
       expect(
         funnel,
         greaterThanOrEqualTo(0),
-        reason: '_startRun moved — update this guard',
+        reason: 'startRun moved — update this guard',
       );
       final rest = inputSrc.substring(funnel + 10);
       final nextMember = RegExp(
@@ -453,7 +453,7 @@ void main() {
       ).firstMatch(rest);
       final body = inputSrc.substring(
         funnel,
-        // _startRun may be the file's last member — clamp to EOF.
+        // startRun may be the file's last member — clamp to EOF.
         nextMember == null ? inputSrc.length : funnel + 10 + nextMember.start,
       );
       expect(
@@ -464,6 +464,10 @@ void main() {
 
       // 2. Enumerate the real call sites across the CLI part files.
       final codeLine = RegExp(r'^\s*(?://|\*|///)', multiLine: false);
+      // Boundary-safe: a bare `startRun(` call, never a suffix of
+      // `_restartRun(` / `restartRunForTest(` (the renamed-from
+      // `_startRun(` pin kept its exact reach).
+      final startRunCall = RegExp(r'(?:^|[^_a-zA-Z])startRun\(');
       var callSites = 0;
       var carrySites = 0;
       var grantSites = 0;
@@ -473,8 +477,8 @@ void main() {
         final src = entity.readAsStringSync();
         for (final line in src.split('\n')) {
           if (codeLine.hasMatch(line)) continue;
-          if (line.contains('void _startRun(')) continue; // definition
-          if (line.contains('_startRun(')) {
+          if (line.contains('void startRun(')) continue; // definition
+          if (startRunCall.hasMatch(line)) {
             callSites++;
             filesWithCalls.add(entity.path);
           }
@@ -507,7 +511,7 @@ void main() {
 
       // 3. The lockstep invariant: a run only carries grants when the very
       // same flow just armed them. One arm site ⇔ one carry site, and both
-      // live inside `_runSkillCommand` — the arm and the run it starts.
+      // live inside `runSkillCommand` — the arm and the run it starts.
       expect(
         grantSites,
         carrySites,
@@ -519,7 +523,7 @@ void main() {
       final skillSrc = File(
         'lib/src/cli/skill_commands.dart',
       ).readAsStringSync();
-      final methodStart = skillSrc.indexOf('Future<void> _runSkillCommand(');
+      final methodStart = skillSrc.indexOf('Future<void> runSkillCommand(');
       final methodEnd = RegExp(
         r'\n  [A-Za-z]',
       ).firstMatch(skillSrc.substring(methodStart + 30));
@@ -530,7 +534,7 @@ void main() {
       expect(
         methodBody,
         contains('grantForTurn('),
-        reason: 'the arm must stay inside _runSkillCommand',
+        reason: 'the arm must stay inside runSkillCommand',
       );
       expect(
         methodBody,

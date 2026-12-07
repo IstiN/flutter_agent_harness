@@ -26,12 +26,13 @@ import 'package:fa/ui/chats/networks_list_panel.dart';
 import 'package:fa/ui/network/device_roster_panel.dart';
 import 'package:fa/ui/network/devices_page.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa/ui/widgets/product_rail.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:fa_ui/fa_ui.dart'
     show FahColors, FaVisualDirection, buildFaTheme;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-// ignore: implementation_imports
-import 'package:flutter_agent_harness/src/network/connector/envelope.dart';
 import 'package:intl/date_symbol_data_local.dart';
 
 import '../network/fakes.dart';
@@ -332,6 +333,94 @@ void main() {
       selected: true,
       badges: true,
       name: 'rail_nav_selected_light',
+    );
+  });
+
+  Future<void> pumpBrandedRail(
+    WidgetTester tester, {
+    required Brightness brightness,
+    required String name,
+  }) async {
+    final product = FaProductConfig.fromJson(const {
+      'productId': 'host',
+      'displayName': 'Host',
+      'featureFlags': <Object?>[],
+    });
+    await pumpGolden(
+      tester,
+      ProductConfigScope(
+        productConfig: product,
+        child: MessengerNavRail(
+          leadingRows: [
+            const ProductRailBrandRow(),
+            MessengerNavRailItem(
+              destination: MessengerRailDestination(
+                rowKey: const ValueKey('productRailLink-0'),
+                icon: Icons.payments_outlined,
+                label: 'Pricing',
+                selected: false,
+                onTap: (_) {},
+              ),
+            ),
+            MessengerNavRailItem(
+              destination: MessengerRailDestination(
+                rowKey: const ValueKey('productRailLink-1'),
+                icon: Icons.menu_book_outlined,
+                label: 'Documentation',
+                selected: false,
+                onTap: (_) {},
+              ),
+            ),
+          ],
+          destinations: _railDestinations(selected: false, badges: false),
+          settingsLabel: 'Settings',
+          onSettingsTap: () {},
+        ),
+      ),
+      size: const Size(900, 800),
+      theme: buildFaTheme(
+        direction: FaVisualDirection.glass,
+        brightness: brightness,
+      ),
+      wrap: (child) => Scaffold(
+        body: Row(
+          children: [
+            child,
+            Expanded(
+              child: Builder(
+                builder: (context) => ColoredBox(
+                  color: FahColors.of(context).panel,
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey('productRailBrandRow')),
+      findsOneWidget,
+    );
+    await expectGolden(tester, name);
+  }
+
+  testWidgets('branded product rail: logo tile + custom links above the '
+      'stock filters (gh-2567, dark)', (tester) async {
+    await pumpBrandedRail(
+      tester,
+      brightness: Brightness.dark,
+      name: 'rail_product_branded_dark',
+    );
+  });
+
+  testWidgets('branded product rail keeps the rail light (gh-2567)', (
+    tester,
+  ) async {
+    await pumpBrandedRail(
+      tester,
+      brightness: Brightness.light,
+      name: 'rail_product_branded_light',
     );
   });
 

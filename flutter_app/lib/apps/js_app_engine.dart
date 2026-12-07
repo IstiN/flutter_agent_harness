@@ -29,10 +29,16 @@ import 'package:fa/services/notify_service.dart';
 import 'package:fa/services/video_service.dart';
 import 'package:fa/services/video_tool.dart';
 
+import 'js_app_panels_host.dart';
+export 'js_app_panels_host.dart' show FaPanelsHost;
 part 'js_app_engine_errors.dart';
 part 'js_app_engine_storage.dart';
 part 'js_app_engine_fa_calls.dart';
 part 'js_app_engine_bridges.dart';
+
+typedef FaArgs = ({String fa, Map<String, Object?> args});
+typedef StartEndAllDay = ({DateTime start, DateTime end, bool allDay});
+typedef NameReason = ({String name, String reason});
 
 /// One chat message for the `jsr.fa.llm.chat/stream` bridge calls; [role] is
 /// `user`, `assistant`, or `system`.
@@ -146,6 +152,7 @@ class JsAppEngine {
     required this.permissions,
     this.entryFile = defaultEntryFile,
     this.llmHandler,
+    this.panelsHost,
     this.platformHandler,
     this.calendar,
     this.contacts,
@@ -180,6 +187,7 @@ class JsAppEngine {
   /// ([JsTileWidgetInfo.entry]) when the engine powers a launcher live tile.
   final String entryFile;
   final FaLlmHandler? llmHandler;
+  final FaPanelsHost? panelsHost;
   final FaPlatformHandler? platformHandler;
 
   /// The `jsr.theme` map the app boots with (see `js_theme.dart`); later
@@ -774,7 +782,11 @@ class JsAppEngine {
     }
 
     await walk(dir);
-    files.sort((a, b) => a.$1.compareTo(b.$1));
+    files.sort((a, b) {
+      final (aPath, _) = a;
+      final (bPath, _) = b;
+      return aPath.compareTo(bPath);
+    });
     final buffer = StringBuffer('$dir/$entryFile\n');
     for (final (path, text) in files) {
       buffer.write('$path\n$text\n');
@@ -1011,7 +1023,8 @@ class JsAppEngine {
   // widget eval (bootstrap + app code in one script) on every
   // engine-capable host (macOS JSC, Linux/Windows QuickJS). No $
   // interpolation inside; raw is safe.
-  static const String _faBootstrapJs = r'''
+  static const String _faBootstrapJs =
+      r'''
 jsr.fa = {
   call: function(method, args) {
     return jsr.exec(JSON.stringify({fa: method, args: args || {}}));
@@ -1047,6 +1060,10 @@ jsr.fa.home = {
   setBrightness: function(args) { return jsr.fa.call('home.setBrightness', args); },
   setTemperature: function(args) { return jsr.fa.call('home.setTemperature', args); },
 };
+
+''' +
+      jsPanelsBootstrapJs +
+      r'''
 
 // Microphone capture + speech-to-text, gated on the `microphone` manifest
 // flag. record({seconds}) → {path, durationMs, sampleRate};
@@ -1275,7 +1292,7 @@ Object.defineProperty(jsr, 'onBack', {
   /// `{"fa": "<method>", "args": {...}}` — null for a plain shell command,
   /// malformed JSON, or JSON without a string `fa` field.
   @visibleForTesting
-  static ({String fa, Map<String, Object?> args})? parseFaEnvelope(String cmd) {
+  static FaArgs? parseFaEnvelope(String cmd) {
     if (!cmd.startsWith('{')) return null;
     try {
       final decoded = jsonDecode(cmd);
@@ -1462,9 +1479,7 @@ Object.defineProperty(jsr, 'onBack', {
   /// (issue #565 descent) — null when the args touch none of the three keys
   /// (a metadata-only update must not move the event in time).
   @visibleForTesting
-  static ({DateTime start, DateTime end, bool allDay})? calendarUpdateSlot(
-    Map<String, Object?> args,
-  ) {
+  static StartEndAllDay? calendarUpdateSlot(Map<String, Object?> args) {
     final hasSlot =
         args.containsKey('startHour') ||
         args.containsKey('endHour') ||
@@ -1690,7 +1705,7 @@ Object.defineProperty(jsr, 'onBack', {
   /// descent): the name is required; an absent/blank reason defaults to a
   /// sentence naming the asking app and the key.
   @visibleForTesting
-  static ({String name, String reason}) keysRequestArgs(
+  static NameReason keysRequestArgs(
     Map<String, Object?> args, {
     required String appName,
   }) {

@@ -1,0 +1,538 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:test/test.dart';
+
+import 'drive_sync_lazy_test.dart';
+
+/// gh-2618 T3/T4 — the HydratingEnv ExecutionEnv decorator: placeholders
+/// answer metadata calls with cloud size/mtime/mime and zero bytes (I2);
+/// content calls hydrate first (I1: a failed hydration is a typed FileError,
+/// never silent-empty); writes inside the mount scope are captured into the
+/// drive queue (T4); oversize files stay local-only as `tooLargeForDrive`;
+/// everything outside the mount (and the stock no-engine construction) is a
+/// pure passthrough.
+class TinyCapProvider extends LazyFakeProvider {
+  @override
+  DriveCapabilities get capabilities => const DriveCapabilities(
+    deltaCursors: true,
+    conditionalWrites: true,
+    revisions: true,
+    hashes: true,
+    move: false,
+    trash: true,
+    maxFileBytes: 8,
+  );
+}
+
+/// Test double: an ExecutionEnv whose `remove` always fails — used to make
+/// `DriveSyncEngine.enqueueDelete` throw mid-capture.
+class _FailingRemoveEnv extends ForwardingFs {
+  _FailingRemoveEnv(super.delegate);
+
+  @override
+  Future<Result<void, FileError>> remove(
+    String path, {
+    bool recursive = false,
+    bool force = false,
+  }) async =>
+      Err(FileError(FileErrorCode.unknown, 'remove failed (test)', path: path));
+}
+
+void main() {
+  const identity = CloudIdentity(
+    tenantId: 'tenant-a',
+    subject: 'subject-a',
+    deviceId: 'device-a',
+    authGeneration: 1,
+  );
+  final scope = DriveMountScope.forIdentity(
+    providerId: 'fake-drive',
+    connectionId: 'connection-a',
+    identity: identity,
+  );
+
+  Uint8List bytesOf(String text) => Uint8List.fromList(utf8.encode(text));
+
+  Future<(DriveSyncEngine, MemoryDriveSyncStore, MemoryExecutionEnv)> wired({
+    DriveSyncProvider? provider,
+  }) async {
+    final fake = provider ?? LazyFakeProvider();
+    final store = MemoryDriveSyncStore();
+    final inner = MemoryExecutionEnv();
+    final engine = DriveSyncEngine(
+      provider: fake,
+      store: store,
+      env: inner,
+      mode: DriveSyncMode.lazy,
+      operationId: () => 'op-env-0001-${store.hashCode}',
+    );
+    return (engine, store, inner);
+  }
+
+  HydratingEnv envFor(ExecutionEnv inner, DriveSyncEngine engine) =>
+      HydratingEnv(
+        inner: inner,
+        engine: engine,
+        scope: scope,
+        identity: identity,
+      );
+
+  /// Whole-sandbox mount (`sandboxRoot: '/'`) — the owner's scope decision:
+  /// `sessions/` + `apps/` + `memory/` + uploads all map into `/drive`.
+  HydratingEnv wholeSandboxEnvFor(ExecutionEnv inner, DriveSyncEngine engine) =>
+      HydratingEnv(
+        inner: inner,
+        engine: engine,
+        scope: scope,
+        identity: identity,
+        sandboxRoot: '/',
+      );
+
+  test(
+    'whole-sandbox mount: a memory/ write is captured (gh-2618 owner scope)',
+    () async {
+      final (engine, store, inner) = await wired();
+      final env = wholeSandboxEnvFor(inner, engine);
+
+      await env.writeFile('/memory/notes.md', 'remember this');
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.pending, hasLength(1));
+      expect(snapshot.pending.first.delete, isFalse);
+      expect(snapshot.pending.first.path.absolute, '/drive/memory/notes.md');
+      expect(utf8.decode(snapshot.pending.first.bytes), 'remember this');
+      await engine.flush(scope, identity);
+      final flushed = await store.load(scope.mountKey);
+      expect(flushed.pending, isEmpty);
+    },
+  );
+
+  test('whole-sandbox mount: a memory/ placeholder hydrates on read', () async {
+    final provider = LazyFakeProvider()
+      ..seed(DrivePath.parse('/drive/memory/long-term.md'), bytesOf('fact'));
+    final (engine, store, inner) = await wired(provider: provider);
+    final env = wholeSandboxEnvFor(inner, engine);
+    await engine.pull(scope, identity);
+    expect(provider.downloadCalls, 0, reason: 'pull records placeholders only');
+
+    final content = await env.readTextFile('/memory/long-term.md');
+    expect(content.getOrThrow(), 'fact');
+    expect(provider.downloadCalls, 1, reason: 'the read hydrated once');
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.files['/drive/memory/long-term.md']!.contentLocal, isTrue);
+  });
+
+  test('whole-sandbox mount: an apps/ write is captured too', () async {
+    final (engine, store, inner) = await wired();
+    final env = wholeSandboxEnvFor(inner, engine);
+
+    await env.writeFile('/apps/board/state.json', '{}');
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending.map((op) => op.path.absolute), [
+      '/drive/apps/board/state.json',
+    ]);
+  });
+
+  // gh-2631 R5.3: a remote DIRECTORY placeholder lists as a folder in the
+  // whole-sandbox namespace and a write under it is captured normally.
+  test('whole-sandbox mount: a remote directory lists as a directory and '
+      'writes under it are captured', () async {
+    final provider = LazyFakeProvider()
+      ..seedDir(DrivePath.parse('/drive/memory/projects'))
+      ..seed(
+        DrivePath.parse('/drive/memory/projects/todo.md'),
+        bytesOf('buy milk'),
+      );
+    final (engine, store, inner) = await wired(provider: provider);
+    final env = wholeSandboxEnvFor(inner, engine);
+    await engine.pull(scope, identity);
+
+    final root = await env.listDir('/memory');
+    final names = root.getOrThrow().map((info) => info.name).toSet();
+    expect(names, contains('projects'));
+    final dir = root.getOrThrow().firstWhere((info) => info.name == 'projects');
+    expect(dir.kind, FileKind.directory);
+
+    // The file placeholder hydrates on read (the folder itself never does).
+    final content = await env.readTextFile('/memory/projects/todo.md');
+    expect(content.getOrThrow(), 'buy milk');
+
+    // A write under the remote directory is captured like any other.
+    await env.writeFile('/memory/projects/ideas.md', 'more');
+    final snapshot = await store.load(scope.mountKey);
+    expect(
+      snapshot.pending.last.path.absolute,
+      '/drive/memory/projects/ideas.md',
+    );
+  });
+
+  test(
+    'metadata of a placeholder lists with cloud size/mtime, zero downloads',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(DrivePath.parse('/drive/report.md'), bytesOf('# report'));
+      final (engine, store, inner) = await wired(provider: provider);
+      await engine.pull(scope, identity);
+      final env = envFor(inner, engine);
+
+      final listing = (await env.listDir('/sessions')).getOrThrow();
+      expect(listing.map((e) => e.name), contains('report.md'));
+      final info = listing.firstWhere((e) => e.name == 'report.md');
+      expect(info.kind, FileKind.file);
+      expect(info.size, bytesOf('# report').length);
+      expect(info.mtimeMs, DateTime.utc(2026, 1, 1).millisecondsSinceEpoch);
+
+      final stat = (await env.fileInfo('/sessions/report.md')).getOrThrow();
+      expect(stat.size, bytesOf('# report').length);
+      expect(
+        (await env.exists('/sessions/report.md')).getOrThrow(),
+        isTrue,
+        reason: 'a placeholder exists as a cloud-only file',
+      );
+      expect(provider.downloadCalls, 0, reason: 'metadata never hydrates');
+    },
+  );
+
+  test(
+    'readTextFile of a placeholder hydrates exactly once, then hits local',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(DrivePath.parse('/drive/report.md'), bytesOf('# report'));
+      final (engine, store, inner) = await wired(provider: provider);
+      await engine.pull(scope, identity);
+      final env = envFor(inner, engine);
+
+      final content = (await env.readTextFile(
+        '/sessions/report.md',
+      )).getOrThrow();
+      expect(content, '# report');
+      expect(provider.downloadCalls, 1);
+      expect(
+        (await store.load(
+          scope.mountKey,
+        )).files['/drive/report.md']!.contentLocal,
+        isTrue,
+      );
+
+      final again = (await env.readTextFile(
+        '/sessions/report.md',
+      )).getOrThrow();
+      expect(again, '# report');
+      expect(
+        provider.downloadCalls,
+        1,
+        reason: 'second read hits the local copy',
+      );
+    },
+  );
+
+  test('readBinaryFile and readRange of a placeholder hydrate first', () async {
+    final provider = LazyFakeProvider()
+      ..seed(DrivePath.parse('/drive/blob.bin'), bytesOf('0123456789'));
+    final (engine, store, inner) = await wired(provider: provider);
+    await engine.pull(scope, identity);
+    final env = envFor(inner, engine);
+
+    final bytes = (await env.readBinaryFile('/sessions/blob.bin')).getOrThrow();
+    expect(utf8.decode(bytes), '0123456789');
+    final range = (await env.readRange(
+      '/sessions/blob.bin',
+      2,
+      5,
+    )).getOrThrow();
+    expect(utf8.decode(range), '234');
+    expect(provider.downloadCalls, 1);
+  });
+
+  test(
+    'I1: failed hydration is a typed FileError carrying the DriveProviderException',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(DrivePath.parse('/drive/a.txt'), bytesOf('a'))
+        ..downloadError = const DriveProviderException(
+          DriveErrorKind.providerReauthRequired,
+          'session expired',
+        );
+      final (engine, store, inner) = await wired(provider: provider);
+      await engine.pull(scope, identity);
+      final env = envFor(inner, engine);
+
+      final result = await env.readTextFile('/sessions/a.txt');
+      expect(result.isErr, isTrue);
+      final error = result.errorOrNull!;
+      expect(error.cause, isA<DriveProviderException>());
+      expect(
+        (error.cause! as DriveProviderException).kind,
+        DriveErrorKind.providerReauthRequired,
+      );
+      expect(error.path, '/sessions/a.txt');
+      // The env still shows the placeholder; no bytes ever materialized
+      // (the inner env holds the drive namespace — nothing was written).
+      expect((await inner.exists('/drive/a.txt')).getOrThrow(), isFalse);
+      // ...and the store records the typed failure state (AC3).
+      expect(
+        (await store.load(scope.mountKey)).files['/drive/a.txt']!.status,
+        DriveSyncStatus.providerReauthRequired,
+      );
+    },
+  );
+
+  test('writeFile inside the mount captures a pending upload (T4)', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+
+    await env.writeFile('/sessions/note.md', 'hello');
+    expect((await env.readTextFile('/sessions/note.md')).getOrThrow(), 'hello');
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(1));
+    expect(utf8.decode(snapshot.pending.first.bytes), 'hello');
+    expect(snapshot.files['/drive/note.md']!.dirty, isTrue);
+  });
+
+  test('appendFile captures the merged content, not just the delta', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+    await env.writeFile('/sessions/note.md', 'one');
+    await env.appendFile('/sessions/note.md', '-two');
+
+    final snapshot = await store.load(scope.mountKey);
+    final merged = snapshot.pending.last;
+    expect(utf8.decode(merged.bytes), 'one-two');
+  });
+
+  test(
+    'remove inside the mount captures a delete (E8: placeholders too)',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(DrivePath.parse('/drive/gone.md'), bytesOf('x'));
+      final (engine, store, inner) = await wired(provider: provider);
+      await engine.pull(scope, identity);
+      final env = envFor(inner, engine);
+
+      await env.remove('/sessions/gone.md', force: true);
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.pending.map((op) => op.delete), [true]);
+      expect(snapshot.files['/drive/gone.md']!.dirty, isTrue);
+
+      // And flushing it does not explode on the missing local bytes.
+      final flushed = await engine.flush(scope, identity);
+      expect(flushed.pending, isEmpty);
+    },
+  );
+
+  test(
+    'IT-CAP-1: oversize files stay local-only as tooLargeForDrive, nothing uploaded',
+    () async {
+      final provider = TinyCapProvider();
+      final (engine, store, inner) = await wired(provider: provider);
+      final env = envFor(inner, engine);
+
+      await env.writeFile('/sessions/big.txt', '123456789ABC');
+      final file = (await store.load(scope.mountKey)).files['/drive/big.txt']!;
+      expect(file.status, DriveSyncStatus.tooLargeForDrive);
+      expect(file.contentLocal, isTrue, reason: 'never dropped');
+      expect(file.dirty, isFalse);
+      expect(
+        (await env.readTextFile('/sessions/big.txt')).getOrThrow(),
+        '123456789ABC',
+        reason: 'the local file is intact',
+      );
+      // No upload ever leaves the device for the oversize file.
+      final flushed = await engine.flush(scope, identity);
+      expect(flushed.pending, isEmpty);
+      expect(provider.records.containsKey('/drive/big.txt'), isFalse);
+    },
+  );
+
+  test('sensitive paths stay local-only without drive state', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+
+    await env.writeFile('/sessions/saved_keys.pem', 'PRIVATE');
+    expect((await env.exists('/sessions/saved_keys.pem')).getOrThrow(), isTrue);
+    expect((await store.load(scope.mountKey)).files, isEmpty);
+  });
+
+  test(
+    'paths outside the mount are a pure passthrough (stock behaviour)',
+    () async {
+      final (engine, store, inner) = await wired();
+      final env = envFor(inner, engine);
+
+      await env.writeFile('/tmp/outside.txt', 'local');
+      expect(
+        (await env.readTextFile('/tmp/outside.txt')).getOrThrow(),
+        'local',
+      );
+      expect((await store.load(scope.mountKey)).files, isEmpty);
+      expect((await store.load(scope.mountKey)).pending, isEmpty);
+    },
+  );
+
+  test(
+    'stock construction (no engine) is a passthrough for everything',
+    () async {
+      final inner = MemoryExecutionEnv();
+      final env = HydratingEnv(inner: inner);
+
+      await env.writeFile('/sessions/plain.md', 'stock');
+      expect(
+        (await env.readTextFile('/sessions/plain.md')).getOrThrow(),
+        'stock',
+      );
+      expect((await inner.exists('/sessions/plain.md')).getOrThrow(), isTrue);
+    },
+  );
+
+  test(
+    'renamePath inside the mount captures upload+delete (move:false provider)',
+    () async {
+      final (engine, store, inner) = await wired();
+      final env = envFor(inner, engine);
+      await env.writeFile('/sessions/old-name.md', 'content');
+      await engine.flush(scope, identity);
+
+      await env.renamePath('/sessions/old-name.md', '/sessions/new-name.md');
+      expect(
+        (await env.readTextFile('/sessions/new-name.md')).getOrThrow(),
+        'content',
+      );
+      expect((await env.exists('/sessions/old-name.md')).getOrThrow(), isFalse);
+      final snapshot = await store.load(scope.mountKey);
+      final uploads = snapshot.pending.where((op) => !op.delete).toList();
+      final deletes = snapshot.pending.where((op) => op.delete).toList();
+      expect(uploads.map((op) => op.path.absolute), ['/drive/new-name.md']);
+      expect(utf8.decode(uploads.first.bytes), 'content');
+      expect(deletes.map((op) => op.path.absolute), ['/drive/old-name.md']);
+    },
+  );
+
+  test(
+    'renamePath INTO the mount from outside captures only the upload',
+    () async {
+      // The CRAP-gate decomposition arm: source outside /drive → no delete,
+      // destination inside → the moved bytes enqueue as an upload.
+      final (engine, store, inner) = await wired();
+      final env = envFor(inner, engine);
+      await inner.writeFile('/tmp/plain.md', 'moved bytes');
+
+      await env.renamePath('/tmp/plain.md', '/sessions/moved.md');
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.pending, hasLength(1));
+      expect(snapshot.pending.first.delete, isFalse);
+      expect(snapshot.pending.first.path.absolute, '/drive/moved.md');
+      expect(utf8.decode(snapshot.pending.first.bytes), 'moved bytes');
+    },
+  );
+
+  test('renamePath OUT of the mount captures only the delete', () async {
+    final (engine, store, inner) = await wired();
+    final env = envFor(inner, engine);
+    await env.writeFile('/sessions/gone.md', 'bye');
+    await engine.flush(scope, identity);
+
+    await env.renamePath('/sessions/gone.md', '/tmp/archived.md');
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(1));
+    expect(snapshot.pending.first.delete, isTrue);
+    expect(snapshot.pending.first.path.absolute, '/drive/gone.md');
+    expect((await inner.readTextFile('/tmp/archived.md')).getOrThrow(), 'bye');
+  });
+
+  test('UT-CAP-RENAME-FLUSH-1: a rename whose delete arm throws still flushes '
+      'the already-queued upload (digest, rework round 2)', () async {
+    // The engine's env.remove fails → enqueueDelete throws AFTER the
+    // upload arm queued the new bytes. The capture→flush bridge must
+    // still have fired for the upload, or the upload waits for the next
+    // unrelated trigger.
+    final (engine, store, inner) = await wired();
+    final brokenDeleteEngine = DriveSyncEngine(
+      provider: LazyFakeProvider(),
+      store: store,
+      env: _FailingRemoveEnv(inner),
+      mode: DriveSyncMode.lazy,
+      operationId: () => 'op-env-0002-${store.hashCode}',
+    );
+    final env = envFor(inner, brokenDeleteEngine);
+    var flushes = 0;
+    env.onCaptured = () => flushes++;
+    await env.writeFile('/sessions/gone.md', 'bye');
+    await brokenDeleteEngine.flush(scope, identity);
+    expect(flushes, 1); // the write capture fired once
+
+    // The delete arm throws (pre-existing shape: the typed error escapes
+    // renamePath) — but the upload arm had already queued the new bytes,
+    // so the flush trigger must have fired regardless.
+    await expectLater(
+      env.renamePath('/sessions/gone.md', '/sessions/renamed.md'),
+      throwsA(isA<FileError>()),
+    );
+    expect(flushes, 2); // pre-fix: the failing delete arm swallowed it
+  });
+
+  test(
+    'createFileExclusive without inner support reports notSupported',
+    () async {
+      final (engine, store, inner) = await wired();
+      final env = envFor(inner, engine);
+
+      final result = await env.createFileExclusive('/sessions/lockfile');
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull!.code, FileErrorCode.notSupported);
+    },
+  );
+
+  test(
+    'createFileExclusive inside the mount captures the file (gh-2618 review)',
+    () async {
+      // The exclusive-create seam is a write like any other: the created
+      // (empty) file must reach the queue, or it silently never syncs.
+      final (engine, store, inner) = await wired();
+      final env = envFor(_ExclusiveMemoryEnv(inner), engine);
+
+      final result = await env.createFileExclusive('/sessions/lockfile');
+      expect(result.isOk, isTrue);
+      final snapshot = await store.load(scope.mountKey);
+      final uploads = snapshot.pending.where((op) => !op.delete).toList();
+      expect(uploads, hasLength(1));
+      expect(uploads.first.path.absolute, '/drive/lockfile');
+      expect(utf8.decode(uploads.first.bytes), isEmpty);
+      expect(snapshot.files['/drive/lockfile'], isNotNull);
+    },
+  );
+
+  test(
+    'createDir is implicit — no drive call, no drive state (documented)',
+    () async {
+      final (engine, store, inner) = await wired();
+      final env = envFor(inner, engine);
+
+      final result = await env.createDir('/sessions/folder');
+      expect(result.isOk, isTrue);
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.pending, isEmpty, reason: 'dirs are implicit in drive');
+      expect(snapshot.files, isEmpty);
+      expect((await env.exists('/sessions/folder')).getOrThrow(), isTrue);
+    },
+  );
+}
+
+/// Memory inner + the exclusive-create capability the real sandbox envs
+/// (IoExecutionEnv) carry — enough to exercise the capture seam.
+class _ExclusiveMemoryEnv extends ForwardingFs
+    with
+        ForwardingRangedReadFs,
+        ForwardingRenamableFs,
+        ForwardingExclusiveCreateFs {
+  _ExclusiveMemoryEnv(super.inner);
+
+  @override
+  Future<Result<void, FileError>> createFileExclusive(String path) async {
+    final exists = await delegate.exists(path);
+    if (exists.getOrThrow()) {
+      return Err(FileError(FileErrorCode.exists, 'path exists', path: path));
+    }
+    return delegate.writeBinaryFile(path, Uint8List(0));
+  }
+}

@@ -136,10 +136,11 @@ final class LspClientManager {
   void _throwIfInBackoff(String key, LspServerConfig server) {
     final failure = _failures[key];
     if (failure != null) {
-      if (DateTime.now().difference(failure.$1) < initFailureBackoff) {
+      final (failureAt, failureMessage) = failure;
+      if (DateTime.now().difference(failureAt) < initFailureBackoff) {
         throw LspServerUnavailableException(
           'LSP server ${server.command} failed to initialize recently: '
-          '${failure.$2}',
+          '$failureMessage',
         );
       }
       _failures.remove(key);

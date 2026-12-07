@@ -26,7 +26,43 @@ String? desktopHomeDir([Map<String, String>? _]) => null;
 Future<ExecutionEnv> createFolderEnv(String cwd) async =>
     MemoryExecutionEnv(cwd: cwd);
 
+/// One shared platform env per process (gh-2573 review, thread 1): every
+/// live [PersistentWebExecutionEnv] instance persists its own full tree to
+/// the SAME snapshot records (the envelope + per-path session records), so
+/// a second instance overwrites the first one's post-restore writes —
+/// drive planes, agent files, chat sessions — last writer wins per save.
+/// The factory therefore hands out THE process env: call it as many times
+/// as you like, you get the same single writer. Callers that need an
+/// isolated instance (tests, an alternate snapshot store) pass explicit
+/// parameters.
+Future<ExecutionEnv>? _sharedPlatformEnv;
+
+/// Test isolation for the singleton above: resets the memo so the next
+/// createPlatformEnv() builds a fresh env (tests re-point the persistence
+/// home per test).
+@visibleForTesting
+void resetSharedPlatformEnvForTests() {
+  _sharedPlatformEnv = null;
+}
+
 Future<ExecutionEnv> createPlatformEnv({
+  http.Client? httpClient,
+  WebShellHttpRelay? webShellRelay,
+  FsSnapshotStore? snapshotStore,
+}) {
+  // Explicit parameters = a caller-managed instance; only the implicit
+  // app-wide call shares the singleton.
+  if (httpClient != null || webShellRelay != null || snapshotStore != null) {
+    return _createIsolatedPlatformEnv(
+      httpClient: httpClient,
+      webShellRelay: webShellRelay,
+      snapshotStore: snapshotStore,
+    );
+  }
+  return _sharedPlatformEnv ??= _createIsolatedPlatformEnv();
+}
+
+Future<ExecutionEnv> _createIsolatedPlatformEnv({
   http.Client? httpClient,
   WebShellHttpRelay? webShellRelay,
   FsSnapshotStore? snapshotStore,

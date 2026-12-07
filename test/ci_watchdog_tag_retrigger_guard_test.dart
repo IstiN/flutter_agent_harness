@@ -35,7 +35,14 @@
 ///       `failure` but froze the mid-flight step — and every trailing
 ///       step — at `conclusion: null` (nothing ever reported), so a
 ///       `cancelled`-step-only detector was blind to it and the release
-///       train sat red until a manual full rerun. The trip guard stays
+///       train sat red until a manual full rerun. gh-2674 pinned the
+///       same frozen-steps kill through the gh CLI's serialization: the
+///       v1.0.849 tag run (47757423070, job 146425249431) froze its
+///       unconcluded steps as the EMPTY STRING in `gh run view --json
+///       jobs` — the exact document the watchdog fetches — so the
+///       `null`-only clause was blind there too; `""` folds into the
+///       same unconcluded clause (a concluded step is never literally
+///       `""`). The trip guard stays
 ///       "NO `failed` step": a real test failure ends with a failed step
 ///       (runner death AFTER a real red freezes only the trailing
 ///       steps), and a fresh allocation cannot fix a defect — a skip, or a
@@ -52,7 +59,10 @@
 ///       release-dedupe is false for non-release events, so the dispatch
 ///       re-runs the full gate on the tag's exact tree), guarded to fire
 ///       ONCE per tag (a prior workflow_dispatch run for the tag ref
-///       suppresses re-firing — the loop-guard rule),
+///       suppresses re-firing — the loop-guard rule; gh-2675: the count
+///       is verdict-aware — a CANCELLED dispatch run, which the machine
+///       loop produces on every no-PR ref (tags never have PRs), is not
+///       a prior retrigger),
 ///  AC5  the retrigger needs `actions: write` on the job,
 ///  RG   the regression guard: the trip decision is fixture-self-tested
 ///       by scripts/watchdog_trip_selftest.sh (PATH-stubbed, no network,
@@ -362,6 +372,64 @@ void main() {
       );
     });
 
+    test('trips on the gh-2674 kill mode: unconcluded steps as gh-CLI '
+        'empty-string conclusions', () {
+      final out = _runScript(
+        _jobsJson([
+          _job('Hostile ambient env', 'cancelled', [
+            _step('Set up job', 'success'),
+            _step('Run actions/checkout', 'success'),
+            _step('dart test under hostile ambient env', ''),
+            _step('Post Native-assets hook cache', ''),
+            _step('Post Run actions/checkout', ''),
+          ]),
+        ]),
+      );
+      expect(
+        out.trip,
+        isTrue,
+        reason:
+            'gh-2674 (v1.0.849 tag run 47757423070, job 146425249431): '
+            'the Hostile ambient env job was killed mid-`dart test` at '
+            '20:00 wall (degraded allocation; zero failed steps, log '
+            'blob never uploaded) and the mid-flight + post steps froze '
+            'UNCONCLUDED — which `gh run view --json jobs` (the exact '
+            'document the ci.yml watchdog fetches) serializes as the '
+            'EMPTY STRING, not JSON null (the raw API returns null for '
+            'the same steps: 0 matches gh-CLI vs 1 match raw-API with '
+            'the pre-gh-2674 filter). The pre-gh-2674 predicate matched '
+            'nothing, tripped false, and the one-shot tag self-heal '
+            'never dispatched — Quality gate failed on the cancelled '
+            'leg and the vpinned marker failed downstream. A concluded '
+            'step is never literally "", so "" is always the gh-CLI '
+            'projection of an unconcluded step and must trip like its '
+            'null twin',
+      );
+    });
+
+    test('does NOT trip on a real red whose trailing steps froze at '
+        'gh-CLI empty strings (FC5: the widening must not hide a failed '
+        'step)', () {
+      final out = _runScript(
+        _jobsJson([
+          _job('Core tests (shard 1/4)', 'failure', [
+            _step('dart test', 'failure'),
+            _step('junit durations', ''),
+            _step('Post cache', ''),
+          ]),
+        ]),
+      );
+      expect(
+        out.trip,
+        isFalse,
+        reason:
+            'the gh-2674 empty-string widening folds "" into the '
+            'unconcluded-step clause; the FC4 real-red guarantee must '
+            'hold under the same serialization — a failed step is a '
+            'defect a fresh runner allocation cannot fix',
+      );
+    });
+
     test('trips on the gh-2538 zero-step death mode: failed job, EMPTY '
         'steps array (death before any step was reported)', () {
       final out = _runScript(
@@ -621,6 +689,91 @@ void main() {
     });
   });
 
+  group('gh-2606 — the jobs fetch survives transient GitHub API errors', () {
+    // The v1.0.825 tag run 47160488050: the trip step's single
+    // `gh run view --json jobs` fetch hit a transient `HTTP 502: Server
+    // Error`, `bash -e` killed the step on the spot, and the watchdog —
+    // the release gate's ONLY self-heal — reddened the run itself with
+    // zero genuine reds (55 success / 13 skipped / 1 failure = the
+    // watchdog). The same 502 class already bit this repo once (gh-1086,
+    // step-timings leg) and got the 3-attempt/10s retry there; the
+    // watchdog fetch never did.
+    test('the trip step retries the jobs fetch instead of dying on the '
+        'first 502', () {
+      final steps = _jobSteps(jobs, 'watchdog');
+      final tripStep = steps
+          .where(
+            (s) => (s['run']?.toString() ?? '').contains(
+              'scripts/watchdog_trip_check',
+            ),
+          )
+          .single;
+      final run = tripStep['run'].toString();
+
+      // A bounded retry loop wraps the fetch (the gh-1086/step-timings
+      // pattern), not an unguarded one-shot call.
+      final loop = RegExp(r'for attempt in [123]');
+      final loopMatch = loop.firstMatch(run);
+      expect(
+        loopMatch,
+        isNotNull,
+        reason:
+            'the jobs fetch must sit in a bounded retry loop — a '
+            'transient 502 from the GitHub API killed the whole '
+            'watchdog on run 47160488050 (gh-2606) and with it the '
+            'release gate self-heal',
+      );
+
+      // The fetch command itself is INSIDE the loop (after `for`, before
+      // the loop's `done`), so a failed attempt retries rather than
+      // falling through to `set -e`.
+      final fetch = run.indexOf('gh run view');
+      expect(
+        fetch,
+        greaterThan(loopMatch!.start),
+        reason: 'the gh run view fetch must be inside the retry loop',
+      );
+      final loopEnd = run.indexOf('done', loopMatch.start);
+      expect(
+        loopEnd,
+        greaterThan(fetch),
+        reason:
+            'the fetch must complete inside the loop body — a fetch '
+            'after `done` would run exactly once and retry nothing',
+      );
+
+      // Bounded: a persistent API outage still reds the step loudly
+      // (same semantics as the step-timings retry) instead of hanging or
+      // silently skipping the self-heal.
+      expect(
+        run,
+        contains('sleep 10'),
+        reason:
+            'the repo-standard 10s backoff between attempts '
+            '(gh-1086 pattern)',
+      );
+      expect(
+        run,
+        contains('::error::'),
+        reason:
+            'after the last attempt the step must fail LOUDLY — a '
+            'persistent API outage is a real red, not a silent '
+            'no-retrigger',
+      );
+
+      // The trip script still runs exactly once, AFTER a successful
+      // fetch (AC3 pins the count; this pins the order).
+      final trip = run.indexOf('bash scripts/watchdog_trip_check.sh');
+      expect(
+        trip,
+        greaterThan(loopEnd),
+        reason:
+            'the trip decision must consume the FETCHED document — it '
+            'cannot run before the retry loop resolved the file',
+      );
+    });
+  });
+
   group('AC4 — the tag arm retriggers once via a dispatch on the tag', () {
     test('a tag retrigger step dispatches ci.yml on the tag ref', () {
       final steps = _jobSteps(jobs, 'watchdog');
@@ -661,7 +814,73 @@ void main() {
             'tag ref — without it a stuck-pool day re-fires a dispatch '
             'chain (the watchdog doctrine: ONE retrigger max)',
       );
+      expect(
+        run,
+        contains('select(.conclusion != "cancelled")'),
+        reason:
+            'gh-2675: a CANCELLED dispatch run is never a verdict (the '
+            'machine loop cancelled the v1.0.849 retrigger, run '
+            '4770455597, two minutes in — a tag ref has no open PR). '
+            'Counting it would poison every future retrigger of the '
+            'tag; an in-flight one (conclusion null) still counts, '
+            'so a live retrigger is never double-fired. The filter MUST '
+            'use the API spelling `cancelled` (double L — ci.yml:6273, '
+            'watchdog_trip_check.sh, daily_publish_report.sh); a '
+            'single-L filter matches every real conclusion and the '
+            'guard silently stops working',
+      );
     });
+
+    test(
+      'gh-2675: the guard counts BEHAVIORALLY — run the actual jq program '
+      'from ci.yml against a fixture (the string assertion alone passed '
+      'green while the single-L spelling made the filter a no-op)',
+      () {
+        final steps = _jobSteps(jobs, 'watchdog');
+        final tagStep = steps
+            .where(
+              (s) =>
+                  (s['run']?.toString() ?? '').contains('gh workflow run'),
+            )
+            .single;
+        final run = tagStep['run'].toString();
+        final match = RegExp("--jq '([^']+)'").firstMatch(run);
+        expect(
+          match,
+          isNotNull,
+          reason: 'the one-shot guard must carry a jq program',
+        );
+        final program = match!.group(1)!;
+        // The v1.0.849 census shape: one factory-cancelled dispatch, one
+        // in-flight dispatch, one concluded-green dispatch, one
+        // concluded-red dispatch. A verdict-aware count is 3 (the
+        // cancelled one is not a verdict); the broken single-L filter
+        // counted 4 and suppressed the retrigger forever.
+        final fixture = File(
+          '${Directory.systemTemp.path}/gh2675_watchdog_guard_fixture.json',
+        )..writeAsStringSync(
+            '[{"conclusion":"cancelled"},{"conclusion":null},'
+            '{"conclusion":"success"},{"conclusion":"failure"}]',
+          );
+        try {
+          final result = Process.runSync('jq', ['-r', program, fixture.path]);
+          expect(
+            result.exitCode,
+            0,
+            reason: 'the jq program from ci.yml must parse: ${result.stderr}',
+          );
+          expect(
+            result.stdout.toString().trim(),
+            '3',
+            reason:
+                'the cancelled dispatch must NOT count; the in-flight '
+                '(null conclusion) and both concluded dispatches must',
+          );
+        } finally {
+          fixture.deleteSync();
+        }
+      },
+    );
 
     test('the PR arm keeps its empty-commit retrigger', () {
       final stepsText = ciText;

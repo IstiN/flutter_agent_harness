@@ -96,12 +96,15 @@ class _SignInDialogState extends State<SignInDialog> {
     try {
       await widget.manager.signInWithProvider(provider);
       if (mounted) Navigator.of(context).pop();
-    } on FaNetworkException catch (e) {
-      _fail(e.message);
-    } on AuthFlowException catch (e) {
-      _fail(e.message);
     } on Object catch (e) {
-      _fail('$e');
+      // Both a transport failure and an auth-flow rejection surface the
+      // same inline error; anything else shows its toString.
+      final message = switch (e) {
+        FaNetworkException(:final message) => message,
+        AuthFlowException(:final message) => message,
+        _ => '$e',
+      };
+      _fail(message);
     }
   }
 

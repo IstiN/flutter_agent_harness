@@ -1,6 +1,7 @@
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
+import 'package:fa/l10n/app_localizations.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -21,6 +22,13 @@ import 'package:fa/services/upload_picker_stub.dart'
     if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
     if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
 import 'package:fa_ui/fa_ui.dart' hide formatFileSize;
+
+typedef IntListPair = (int, List<String>);
+
+/// The drive-sync status badge: glyph + color role. Named fields by gate
+/// fiat — the quality gates reject positional record shapes and inline
+/// record types in signatures.
+typedef DriveStatusBadge = ({IconData icon, Color Function(FahColors) color});
 
 /// The default [ProjectFolderOps] per platform: security-scoped bookmarks
 /// on macOS/iOS, the plain file selector on Windows/Linux, else null.
@@ -52,6 +60,23 @@ const double kFileBrowserPanelWidth = 300;
 /// resolve against the sandbox root on every backend, whereas returned
 /// absolute paths are not portable across envs (e.g. the mobile sandbox maps
 /// `/`-rooted paths onto a host directory).
+/// gh-2618 review (CRAP descent): one entry per [DriveSyncStatus] — the
+/// label builders were a 10-arm switch (CC 11, CRAP 12.56 > 12.0); as
+/// data they cost CC 1.
+final _driveStatusLabel = <DriveSyncStatus, String Function(AppLocalizations)>{
+  DriveSyncStatus.localOnly: (l10n) => l10n.driveStatusLocalOnly,
+  DriveSyncStatus.syncing: (l10n) => l10n.driveStatusSyncing,
+  DriveSyncStatus.synced: (l10n) => l10n.driveStatusSynced,
+  DriveSyncStatus.cloudOnly: (l10n) => l10n.driveStatusCloudOnly,
+  DriveSyncStatus.tooLargeForDrive: (l10n) => l10n.driveStatusTooLarge,
+  DriveSyncStatus.conflict: (l10n) => l10n.driveStatusConflict,
+  DriveSyncStatus.planInactive: (l10n) => l10n.driveStatusPlanInactive,
+  DriveSyncStatus.quotaExceeded: (l10n) => l10n.driveStatusQuotaExceeded,
+  DriveSyncStatus.providerReauthRequired: (l10n) =>
+      l10n.driveStatusReauthRequired,
+  DriveSyncStatus.permanentError: (l10n) => l10n.driveStatusPermanentError,
+};
+
 class FileBrowser extends StatefulWidget {
   const FileBrowser({
     super.key,
@@ -62,6 +87,7 @@ class FileBrowser extends StatefulWidget {
     this.uploadPicker,
     this.iCloudSyncService,
     this.driveSyncController,
+    this.drivePathMapper,
     this.maxUploadBatchBytes = kMaxUploadBatchBytes,
     this.fsRevision,
     this.htmlPreviewBuilder,
@@ -113,6 +139,19 @@ class FileBrowser extends StatefulWidget {
 
   /// Optional product cloud state; null preserves stock local-only Files.
   final DriveSyncController? driveSyncController;
+
+  /// Maps an env path onto its drive-contract path (gh-2631): the host
+  /// owns the sandbox→drive mapping (the wiring mounts `sandboxRoot: '/'`,
+  /// so `/x` → `/drive/x`). Null (stock) renders no per-file badges.
+  final DrivePath? Function(String envPath)? drivePathMapper;
+
+  /// gh-2618 review (CRAP descent, `_connectionDisplayName` pattern): the
+  /// 10-arm switch collapsed into a status → label data table — the
+  /// method's cyclomatic complexity drops 11 → 1, under the 12.0 ratchet.
+  static String driveStatusLabel(
+    DriveSyncStatus status,
+    AppLocalizations l10n,
+  ) => _driveStatusLabel[status]!(l10n);
 
   /// Total-byte cap for one upload batch; oversized batches are refused
   /// with a message before anything is written.
@@ -181,7 +220,7 @@ class FileBrowser extends StatefulWidget {
   State<FileBrowser> createState() => _FileBrowserState();
 }
 
-class _FileBrowserState extends State<FileBrowser> {
+class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   /// Current directory as segments relative to the env root (`[]` = root).
   final List<String> _segments = [];
 
@@ -308,6 +347,9 @@ class _FileBrowserState extends State<FileBrowser> {
     super.initState();
     widget.fsRevision?.addListener(_onFsRevision);
     widget.driveSyncController?.addListener(_onDriveSync);
+    // gh-2631 R1 trigger arming: Files-visible starts the pull cadence
+    // (open + every interval while visible) — the controller's contract.
+    _armDriveSync(widget.driveSyncController);
     _search.addListener(_onFilterChanged);
     _searchFocus.addListener(_onSearchFocusChanged);
     _segments.addAll(_initialSegments(widget.initialPath));
@@ -321,6 +363,7 @@ class _FileBrowserState extends State<FileBrowser> {
     if (oldWidget.driveSyncController != widget.driveSyncController) {
       oldWidget.driveSyncController?.removeListener(_onDriveSync);
       widget.driveSyncController?.addListener(_onDriveSync);
+      _armDriveSync(widget.driveSyncController);
     }
     if (oldWidget.fsRevision != widget.fsRevision) {
       oldWidget.fsRevision?.removeListener(_onFsRevision);
@@ -343,6 +386,7 @@ class _FileBrowserState extends State<FileBrowser> {
 
   @override
   void dispose() {
+    _armDriveSync(null);
     widget.fsRevision?.removeListener(_onFsRevision);
     widget.driveSyncController?.removeListener(_onDriveSync);
     _search.removeListener(_onFilterChanged);
@@ -352,9 +396,39 @@ class _FileBrowserState extends State<FileBrowser> {
     super.dispose();
   }
 
+  /// gh-2631 R1: the controller whose Files-visible cadence this surface
+  /// currently arms (null = none). Re-arming stops the old cadence
+  /// synchronously — a swapped controller must never leave its timer
+  /// behind (widget-test pending-timer leak).
+  DriveSyncController? _driveSyncArmed;
+
+  void _armDriveSync(DriveSyncController? next) {
+    if (identical(_driveSyncArmed, next)) return;
+    final old = _driveSyncArmed;
+    if (old != null) {
+      old.stopPullCadence();
+      unawaited(old.notifyFilesVisible(false));
+      WidgetsBinding.instance.removeObserver(this);
+    }
+    _driveSyncArmed = next;
+    if (next != null) {
+      WidgetsBinding.instance.addObserver(this);
+      next.notifyFilesVisible(true);
+    }
+  }
+
   /// Host-side search capsule typed into — re-run the (cheap) name filter.
   void _onDriveSync() {
     if (mounted) setState(() {});
+  }
+
+  /// gh-2631 R1 trigger: window focus pulls (the controller debounces by
+  /// contract; the cadence timer arms only while Files is visible).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.driveSyncController?.notifyFocus();
+    }
   }
 
   void _onFilterChanged() {
@@ -766,7 +840,7 @@ class _FileBrowserState extends State<FileBrowser> {
     _showUploadSummary(written, failed);
   }
 
-  Future<(int, List<String>)> _writeUploadBatch(List<UploadFile> picked) async {
+  Future<IntListPair> _writeUploadBatch(List<UploadFile> picked) async {
     var written = 0;
     final failed = <String>[];
     final emptyName = context.l10n.filesEmptyFileName;
@@ -956,6 +1030,10 @@ class _FileBrowserState extends State<FileBrowser> {
     final state = controller.overallState;
     final colors = FahColors.of(context);
     final conflict = controller.firstConflict;
+    // gh-2631 R3/AC6: error bands name the provider detail — the quota
+    // band carries the actual limit, the re-auth band the stale-fence
+    // reason. Conflict rows keep their action buttons instead.
+    final detail = _driveBandDetail(state);
     final statusRow = SizedBox(
       height: 28,
       child: InkWell(
@@ -989,10 +1067,27 @@ class _FileBrowserState extends State<FileBrowser> {
     );
     return SizedBox(
       key: const ValueKey('fileBrowserDriveSyncStatus'),
-      height: _driveStatusHeight(conflict),
+      height: _driveStatusHeight(conflict, detail: detail != null),
       child: Column(
         children: [
           statusRow,
+          if (detail != null)
+            Padding(
+              key: const ValueKey('fileBrowserDriveSyncDetail'),
+              padding: const EdgeInsets.fromLTRB(34, 0, 12, 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: colors.text.withValues(alpha: .5),
+                  ),
+                ),
+              ),
+            ),
           if (conflict != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
@@ -1033,8 +1128,24 @@ class _FileBrowserState extends State<FileBrowser> {
       ? FaSemanticIcon.checkCircle
       : FaSemanticIcon.sync;
 
-  static double _driveStatusHeight(DrivePath? conflict) =>
-      conflict == null ? 28 : 76;
+  static double _driveStatusHeight(
+    DrivePath? conflict, {
+    bool detail = false,
+  }) => conflict == null ? (detail ? 50 : 28) : (detail ? 98 : 76);
+
+  /// The band's secondary line: the provider detail of the dominant error
+  /// status (the quota limit, the stale-fence reason, the permanent
+  /// failure). Null = no extra line (synced/syncing/localOnly/conflict).
+  static String? _driveBandDetail(DriveSyncState state) {
+    if (state.providerDetails == null) return null;
+    return switch (state.status) {
+      DriveSyncStatus.quotaExceeded ||
+      DriveSyncStatus.planInactive ||
+      DriveSyncStatus.providerReauthRequired ||
+      DriveSyncStatus.permanentError => state.providerDetails,
+      _ => null,
+    };
+  }
 
   Widget? _buildDrivePendingCount(DriveSyncController controller) {
     if (controller.pendingCount == 0) return null;
@@ -1081,17 +1192,11 @@ class _FileBrowserState extends State<FileBrowser> {
     }
   }
 
-  String _driveStatusText(DriveSyncStatus status) => switch (status) {
-    DriveSyncStatus.localOnly => context.l10n.driveStatusLocalOnly,
-    DriveSyncStatus.syncing => context.l10n.driveStatusSyncing,
-    DriveSyncStatus.synced => context.l10n.driveStatusSynced,
-    DriveSyncStatus.conflict => context.l10n.driveStatusConflict,
-    DriveSyncStatus.planInactive => context.l10n.driveStatusPlanInactive,
-    DriveSyncStatus.quotaExceeded => context.l10n.driveStatusQuotaExceeded,
-    DriveSyncStatus.providerReauthRequired =>
-      context.l10n.driveStatusReauthRequired,
-    DriveSyncStatus.permanentError => context.l10n.driveStatusPermanentError,
-  };
+  /// gh-2618 review (CRAP descent, `_connectionDisplayName` pattern): the
+  /// 10-arm switch collapsed into a status → label data table — the
+  /// method's cyclomatic complexity drops 11 → 1, under the 12.0 ratchet.
+  String _driveStatusText(DriveSyncStatus status) =>
+      FileBrowser.driveStatusLabel(status, context.l10n);
 
   /// Recent chat folders as quick-jump chips (owner call). Falls back to
   /// the legacy mounted-identity chip when the host supplies no recents.
@@ -1556,6 +1661,92 @@ class _FileBrowserState extends State<FileBrowser> {
     );
   }
 
+  /// gh-2631 R3: the per-file sync badge — trailing 16pt glyph keyed off
+  /// `controller.stateFor(path)`; cloud-only / synced / pending n /
+  /// conflict / local-only / too-large / offline map to icon + tooltip.
+  /// Null (stock, unmapped path) renders nothing.
+  Widget? _driveBadge(FahColors colors, FileInfo entry) {
+    final controller = widget.driveSyncController;
+    final mapper = widget.drivePathMapper;
+    if (controller == null || mapper == null) return null;
+    final drivePath = mapper(_childPath(entry.name));
+    if (drivePath == null) return null;
+    final state = controller.stateFor(drivePath);
+    final badge = _driveBadgeOf(state.status);
+    return Padding(
+      key: ValueKey('driveBadge-${entry.name}'),
+      padding: const EdgeInsetsDirectional.only(end: 4),
+      child: Tooltip(
+        message:
+            '${FileBrowser.driveStatusLabel(state.status, context.l10n)}'
+            '${state.providerDetails == null ? '' : '\n${state.providerDetails}'}',
+        child: Icon(badge.icon, size: 15, color: badge.color(colors)),
+      ),
+    );
+  }
+
+  /// Drive-sync status → badge glyph + color role. A lookup table, not a
+  /// switch: eleven constant arms count as cyclomatic complexity 11 in the
+  /// CRAP ratchet while their rows are exactly the ones the coverage runs
+  /// rarely exercise (gh-2631 CRAP gate). Completeness is enforced by the
+  /// `!` below — a status added without a badge entry fails its first
+  /// badge test immediately.
+  /// Drive-sync status → badge glyph + color role. A lookup table, not a
+  /// switch: eleven constant arms count as cyclomatic complexity 11 in the
+  /// CRAP ratchet while their rows are exactly the ones the coverage runs
+  /// rarely exercise (gh-2631 CRAP gate). Completeness is enforced by the
+  /// `!` below — a status added without a badge entry fails its first
+  /// badge test immediately.
+  static final Map<DriveSyncStatus, DriveStatusBadge> _driveBadges = {
+    DriveSyncStatus.synced: (
+      icon: Icons.check_circle_outline,
+      color: (colors) => colors.indigo,
+    ),
+    DriveSyncStatus.cloudOnly: (
+      icon: Icons.cloud_off_outlined,
+      color: (colors) => colors.dim,
+    ),
+    DriveSyncStatus.syncing: (
+      icon: Icons.sync,
+      color: (colors) => colors.indigo,
+    ),
+    DriveSyncStatus.conflict: (
+      icon: Icons.warning_amber_rounded,
+      color: (colors) => colors.indigo,
+    ),
+    // Dirty-but-syncing reads as a pending upload; local-only rows
+    // (signed out / never synced) get an explicit cloud_off badge — a
+    // MISSING badge would leave "never synced" indistinguishable from
+    // "synced" (gh-2631 review PRRT_…D29J; AC4: badges local-only).
+    DriveSyncStatus.localOnly: (
+      icon: Icons.cloud_off_outlined,
+      color: (colors) => colors.dim,
+    ),
+    DriveSyncStatus.tooLargeForDrive: (
+      icon: Icons.warning_amber_rounded,
+      color: (colors) => colors.dim,
+    ),
+    DriveSyncStatus.quotaExceeded: (
+      icon: Icons.error_outline,
+      color: (colors) => colors.indigo,
+    ),
+    DriveSyncStatus.planInactive: (
+      icon: Icons.error_outline,
+      color: (colors) => colors.indigo,
+    ),
+    DriveSyncStatus.permanentError: (
+      icon: Icons.error_outline,
+      color: (colors) => colors.indigo,
+    ),
+    DriveSyncStatus.providerReauthRequired: (
+      icon: Icons.wifi_off,
+      color: (colors) => colors.indigo,
+    ),
+  };
+
+  static DriveStatusBadge _driveBadgeOf(DriveSyncStatus status) =>
+      _driveBadges[status]!;
+
   /// One file row at chat-list density: a 12px-rounded transparent row
   /// (panelAlt on hover) with 10px content insets, instead of a ListTile
   /// inside a slab card.
@@ -1608,6 +1799,7 @@ class _FileBrowserState extends State<FileBrowser> {
                     ),
                   ),
                 ),
+                ?_driveBadge(colors, entry),
                 const SizedBox(width: 6),
                 if (isDir)
                   Icon(Icons.chevron_right, size: 18, color: colors.dim)

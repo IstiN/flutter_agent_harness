@@ -118,7 +118,11 @@ Future<void> main() async {
             .having((r) => r.ok, 'ok', isTrue),
       );
       expect(
-        routeExtHostMessage(const {'seq': 1, 'method': 'fs.read', 'args': {'a': 1}}),
+        routeExtHostMessage(const {
+          'seq': 1,
+          'method': 'fs.read',
+          'args': {'a': 1},
+        }),
         isA<ExtHostBridgeRequest>()
             .having((r) => r.seq, 'seq', 1)
             .having((r) => r.method, 'method', 'fs.read'),
@@ -144,8 +148,11 @@ Future<void> main() async {
 
       final args = extBridgeArgs(const {'a': 1});
       expect(args, {'a': 1});
-      expect(identical(args, const {'a': 1}), isFalse,
-          reason: 'args must be a copy the handler may mutate');
+      expect(
+        identical(args, const {'a': 1}),
+        isFalse,
+        reason: 'args must be a copy the handler may mutate',
+      );
       expect(extBridgeArgs('nope'), isEmpty);
       expect(extBridgeArgs(null), isEmpty);
     });
@@ -164,19 +171,24 @@ Future<void> main() async {
         {},
       );
       expect(failed.ok, isFalse);
-      expect(failed.error, contains('Bad state: nope'),
-          reason: 'the bridge reports the error instead of crashing the zone');
+      expect(
+        failed.error,
+        contains('Bad state: nope'),
+        reason: 'the bridge reports the error instead of crashing the zone',
+      );
     });
 
     test('extBridgeReply shapes ok and error transports by seq', () {
-      expect(
-        extBridgeReply(1, (ok: true, value: {'x': 1}, error: null)),
-        {'seq': 1, 'ok': true, 'value': {'x': 1}},
-      );
-      expect(
-        extBridgeReply(2, (ok: false, value: null, error: 'nope')),
-        {'seq': 2, 'ok': false, 'error': 'nope'},
-      );
+      expect(extBridgeReply(1, (ok: true, value: {'x': 1}, error: null)), {
+        'seq': 1,
+        'ok': true,
+        'value': {'x': 1},
+      });
+      expect(extBridgeReply(2, (ok: false, value: null, error: 'nope')), {
+        'seq': 2,
+        'ok': false,
+        'error': 'nope',
+      });
     });
 
     test('failPendingCompleters drains pending values as errors', () {
@@ -189,8 +201,11 @@ Future<void> main() async {
         pending,
         const ExtProtocolException('runtime disposed'),
       );
-      expect(pending.first.isCompleted, isTrue,
-          reason: 'completed completers are skipped, not double-completed');
+      expect(
+        pending.first.isCompleted,
+        isTrue,
+        reason: 'completed completers are skipped, not double-completed',
+      );
       expect(() => pending.last.future, throwsA(isA<ExtProtocolException>()));
     });
   });

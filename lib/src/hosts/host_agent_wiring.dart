@@ -112,6 +112,13 @@ import 'host_capability_profile.dart';
 import 'host_extension_api.dart';
 import 'host_wiring_builder.dart';
 
+typedef FabricFileFabricFileLayerMessagesRoot = ({
+  MessagingRepository fabric,
+  SwappableMessagingRepository? fileFabric,
+  FileMessagingRepository? fileLayer,
+  String? messagesRoot,
+});
+
 /// The sandbox facility a process-capable host provides: the builder
 /// wraps the base env in a [SandboxedExecutionEnv] (passthrough when
 /// [spec] is null — the wrapper itself is the capability wiring; the
@@ -259,6 +266,12 @@ final class SubagentServices {
   final Future<List<Map<String, dynamic>>> Function()?
   deliverableArtifactSource;
 
+  /// Per-turn child usage sink (gh-2632 rework): rides the task
+  /// executor's billing path so the host folds every child assistant
+  /// turn's raw usage into the leg's `token usage:` meter — the exit
+  /// line covers the whole run. Null = no sink.
+  final void Function(Usage usage)? onChildTurnUsage;
+
   /// Real JSONL child sessions, created at child COMPLETION (fast
   /// register keeps the steering race away; the transcript lands when the
   /// child finishes).
@@ -298,6 +311,7 @@ final class SubagentServices {
     this.replyAutoSpill,
     this.deliverableArtifactSink,
     this.deliverableArtifactSource,
+    this.onChildTurnUsage,
     this.childSessionFactory,
     this.resolveChildSessionPath,
     this.sessionIoRetry,
@@ -1046,13 +1060,7 @@ final class _WiredTaskSurface {
 /// service (a2a rides the subagent bundle's gateway, not a repository):
 /// hub-less + file-less then composes nothing — null is the honest
 /// answer, the a2a mail path rides the subagent complex directly.
-({
-  MessagingRepository fabric,
-  SwappableMessagingRepository? fileFabric,
-  FileMessagingRepository? fileLayer,
-  String? messagesRoot,
-})?
-_wireFabric({
+FabricFileFabricFileLayerMessagesRoot? _wireFabric({
   required HostWiringPlan plan,
   required AgentCoreServices services,
 }) {
@@ -1182,6 +1190,9 @@ _WiredTaskSurface? _wireTaskSurface({
     replyAutoSpill: bundle.replyAutoSpill,
     deliverableArtifactSink: bundle.deliverableArtifactSink,
     deliverableArtifactSource: bundle.deliverableArtifactSource,
+    // gh-2632 rework: every child assistant turn folds into the leg's
+    // `token usage:` meter — the exit line covers the whole run.
+    onChildTurnUsage: bundle.onChildTurnUsage,
     childSessionFactory: bundle.childSessionFactory,
     // Issue #222: the resume path reopens a child's JSONL session by
     // path so task_resume/task_send continue the child in the SAME file.

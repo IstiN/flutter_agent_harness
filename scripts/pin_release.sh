@@ -146,8 +146,18 @@ fi
 rm -rf "$tmp_dir"
 
 # ── 4. post-publish: the marker itself must now verify end-to-end ───────────
+# gh-2565 (v1.0.815 run 46612957501): the --clobber re-upload goes through a
+# GitHub release-asset propagation window where the download URL answers 404
+# AFTER the upload itself already succeeded (asset state `uploaded`, >31s of
+# 404s observed). The old 3×10s≈30s budget aborted fail-closed mid-window and
+# redded the whole tag train on a healthy marker. Walk an escalating schedule
+# instead (285s ≈ 5 min total — minutes inside the job's 10-minute timeout),
+# still failing closed if the gate never goes green.
 retried=false
-for attempt in 1 2 3; do
+attempt=0
+for delay in 0 10 20 30 45 60 60 60; do
+  if [ "$delay" -gt 0 ]; then sleep "$delay"; fi
+  attempt=$((attempt + 1))
   if FA_PIN_CONFIG="${FA_PIN_CONFIG:-$SCRIPT_DIR/../site/install-config.yaml}" \
      FA_PIN_INSTALLER="${FA_PIN_INSTALLER:-$SCRIPT_DIR/../site/install.sh}" \
      FA_PIN_RELEASE_BASE="$BASE_URL" \
@@ -155,8 +165,7 @@ for attempt in 1 2 3; do
     retried=true
     break
   fi
-  echo "pin_release: post-publish gate attempt $attempt failed — retrying in 10s (asset propagation?)"
-  sleep 10
+  echo "pin_release: post-publish gate attempt $attempt failed — retrying (asset propagation after --clobber?)"
 done
 $retried || { echo "::error::pin_release: marker does not verify after publish"; exit 1; }
 

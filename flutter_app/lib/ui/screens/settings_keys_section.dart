@@ -1,4 +1,22 @@
-part of 'settings.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:fa/services/settings_env.dart';
+import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa_ui/fa_ui.dart' as faui;
+
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/analytics.dart';
+import 'package:fa/services/github_account_store.dart';
+import 'package:fa/ui/app_theme.dart';
+import 'package:fa/services/media_models_store.dart';
+import 'package:fa/services/provider_registry.dart';
+import 'package:fa/services/session_keys_store.dart';
+import 'package:fa/ui/screens/settings_key_dialogs.dart';
+
+import 'settings.dart';
 
 /// The settings "Keys" section: lists the known key names
 /// ([knownKeyNames] plus anything saved) and every custom provider with a
@@ -226,7 +244,7 @@ class KeysSection extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: faui.FaDesignTokens.of(dialogContext).surface1,
         surfaceTintColor: Colors.transparent,
-        shape: _settingsDialogShape(dialogContext),
+        shape: settingsDialogShape(dialogContext),
         title: Text(context.l10n.keysDeleteTitle(name)),
         content: Text(context.l10n.keysDeleteBody),
         actions: [

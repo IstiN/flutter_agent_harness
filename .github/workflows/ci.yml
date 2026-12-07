@@ -78,8 +78,8 @@ concurrency:
 #   flutter-analyze → flutter_app analyze on ubuntu          (app/core/shared)
 #   flutter-tests → flutter_app tests sharded ×2 on ubuntu   (app/core/shared;
 #                   golden suite stays out — baselines are macOS-captured;
-#                   the nightly build-release macOS row guards goldens on
-#                   the pinned-font env, issue #1856 / #177 E5)
+#                   golden-regen.yml owns the pinned-font macOS verify and
+#                   self-healing commit-back, issue #1856 / gh-2642)
 #   flutter-app-exzone → JS-engine exclusion-zone tests on macOS (issue
 #               #1267 N1; PATH-TRIGGERED on pull_request events and SM
 #               validation dispatches alike — the changes classifier
@@ -2015,7 +2015,10 @@ jobs:
           # behaviour (severity: error, old excludes dropped).
           # gh-1738: >=0.15.0 — the similarity gate (file-level
           # near-duplicates over md+dart), wired into crap4dart.yaml.
-          dart pub global activate crap4dart ">=0.15.0 <0.16.0"
+          # #2546: >=0.32.0 — the aggregate loc lens (is_aggregate_parts)
+          # + 16 releases of new gates; the part-elimination transition
+          # tracks docs/agents/partless-transition/README.md.
+          dart pub global activate crap4dart ">=0.32.0 <0.33.0"
 
       - name: CRAP ratchet (threshold pinned in crap4dart.yaml)
         if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
@@ -2432,18 +2435,14 @@ jobs:
   # gate (platform class — it must block the merge, never the pure-Dart
   # publish, #1368).
   # ─────────────────────────────────────────────────────────────────────────
-  # Issue 2026-11-10 golden-drift leg: the golden suite was verified only
-  # by the nightly macOS row (main, post-merge) — a PR that changed
-  # rendering merged green and reddened the nightly hours later (the
-  # session_search_narrow_chats stale-baseline class: bottom-nav labels
-  # changed in a PR, the PNG regenerated only when the nightly went red).
-  # This leg closes that hole at PR time: path-triggered on flutter_app
-  # changes (app || shared, same filter as build-ios), macOS-hosted,
-  # pinned to the EXACT SDK the baselines were captured with (3.47.4,
-  # nightly #1856 parity) and running under the pinned-font contract
-  # (golden_test_helper.dart: every glyph from bundled faces — a diff is
-  # a real rendering regression, not a host substitution). Platform class
-  # in the Quality gate: reddens the merge check, never dart_ok (#1368).
+  # gh-2642: this path-triggered macOS leg now provides informational
+  # diagnostics and failure artifacts only. The pixel comparison below is
+  # continue-on-error, so rendering drift no longer reddens Quality gate;
+  # golden-regen.yml owns the authoritative verify-first + commit-back
+  # path — auto-armed by the golden-regen-arm job below, so drift is
+  # still repaired at PR time without a human.
+  # Keep the established job/quality-gate wiring for setup failures (still
+  # platform class, never dart_ok) and for the existing aggregate contract.
   flutter-app-goldens:
     name: Golden suite (macOS baselines)
     runs-on: [self-hosted, macos-m5]
@@ -2455,10 +2454,16 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    outputs:
+      # gh-2642 rework: the pixel verdict of THIS head, exposed for the
+      # golden-regen-arm job. steps.golden-reg is continue-on-error, so
+      # its outcome (not the job result) is the only drift signal; an
+      # empty value means the step never ran (setup failure / skip).
+      golden-reg: ${{ steps.golden-reg.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # EXACT patch — the golden baselines are pixel-sensitive to the
-      # engine's text stack; nightly renders them on the same 3.47.4.
+      # engine's text stack; capture and verification both pin 3.50.0.
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.50.0'
@@ -2475,9 +2480,17 @@ jobs:
           EOF
       - run: cp flutter_app/firebase_options.template.dart flutter_app/lib/firebase_options.dart
       - uses: ./.github/actions/flutter-pub-get
-      - name: flutter test/goldens (issue #1856 pinned-font env)
+      # gh-2642: this legacy comparison is INFORMATIONAL, never the merge
+      # gate. golden-regen.yml is the authoritative macOS verify-first +
+      # baseline commit-back path; Linux must never compare macOS-captured
+      # pixels. Keep this job id wired into quality-gate for its other setup
+      # failures and for the existing aggregate contract, but a pixel diff
+      # here cannot redden the run or masquerade as a silent pass there.
+      - name: Informational golden comparison (authoritative gate is golden-regen.yml)
+        id: golden-reg
         working-directory: flutter_app
         shell: bash
+        continue-on-error: true
         # TZ=UTC: the golden clock contract (golden_test_helper.dart) —
         # activity/session rows render fixed instants in the OS-local
         # zone; baselines embed UTC renderings, the runner's zone must
@@ -2491,7 +2504,7 @@ jobs:
       # instead of triangulated from percentages (the 2026-11-10
       # activity-golden red that passed locally).
       - name: Upload golden failure diffs
-        if: failure()
+        if: steps.golden-reg.outcome == 'failure'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden-failure-diffs
@@ -2499,6 +2512,91 @@ jobs:
           # dir (test/goldens/failures/), not the goldens/ dir.
           path: flutter_app/test/goldens/failures/
           if-no-files-found: ignore
+
+  # ─────────────────────────────────────────────────────────────────────────
+  # gh-2642: with the pixel comparison above informational, arming the
+  # authoritative golden-regen.yml path must be AUTOMATIC — otherwise the
+  # 2026-11-10 drift class re-opens (a rendering-changing PR merged green
+  # and reddened the nightly hours later; only a manually added label
+  # would ever heal the baselines). Reusing the changes classifier's
+  # app/shared outputs, add the `golden-regen` label to the validated PR,
+  # which fires golden-regen.yml's macOS verify-first + commit-back path.
+  #
+  # The arm MUST ride RELEASE_PAT: an event triggered by GITHUB_TOKEN does
+  # not create a workflow run, so a GITHUB_TOKEN label would fire the
+  # `labeled` event and golden-regen.yml would never start (the same
+  # reason the PR watchdog retrigger and the golden commit-back push ride
+  # the PAT). Fork PRs carry no secrets, so they keep the manual opt-in
+  # (their commit-back is fork-guarded anyway).
+  #
+  # gh-2642 rework (thread PRRT_kwDOTXdlLc7AL9oe): the arm is no longer
+  # one-shot per PR. It consumes the informational leg's pixel verdict
+  # (needs.flutter-app-goldens.outputs.golden-reg): a RED comparison on
+  # ANY validated head means the committed baselines no longer cover it —
+  # the arm removes and re-adds the label (the unlabeled event fires
+  # nothing; the re-add fires the one labeled event golden-regen.yml
+  # listens to), re-arming the authoritative repair path for that head.
+  # On a [golden-regen] auto-commit head whose comparison still fails,
+  # the re-added label starts a run that the check-head loop guard
+  # skips — no new head is created, so re-arming cannot loop. A green
+  # comparison keeps the idempotent add-when-absent arm: a present label
+  # fires no second labeled event, so every later green validation
+  # dispatch is inert.
+  # ─────────────────────────────────────────────────────────────────────────
+  golden-regen-arm:
+    name: Auto-arm golden-regen label (app/shared diffs)
+    runs-on: ubuntu-24.04-arm
+    needs: [release-pending, release-dedupe, changes, flutter-app-goldens]
+    if: >-
+      (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') &&
+      (needs.changes.outputs.app == 'true' || needs.changes.outputs.shared == 'true') &&
+      needs.release-pending.outputs.pending == 'true' && needs.release-dedupe.outputs.dedupe != 'true'
+    timeout-minutes: 5
+    permissions:
+      contents: read # GITHUB_TOKEN stays read-only — the arm rides the PAT
+    steps:
+      - name: Arm golden-regen on the validated PR (re-arm on drift)
+        env:
+          HAS_PAT: ${{ secrets.RELEASE_PAT != '' }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GOLDEN_REG: ${{ needs.flutter-app-goldens.outputs.golden-reg }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_PAT" != 'true' ]; then
+            echo '::notice::RELEASE_PAT not configured (fork PR) — golden-regen stays manually opt-in'
+            exit 0
+          fi
+          # SM validation dispatches carry NO pull_request context, so
+          # resolve the open PR from the validated head SHA (the #1267
+          # dispatch-arm model). A failed resolve stays soft: the next
+          # validation dispatch re-arms, and a red convenience job must not
+          # redden an otherwise-green validation run.
+          pr="$(gh api "repos/${GH_REPO}/commits/${HEAD_SHA}/pulls" \
+            --jq '[.[] | select(.state == "open")][0].number // empty' 2>/dev/null || true)"
+          if [ -z "$pr" ]; then
+            echo '::notice::no open PR for this head — nothing to arm'
+            exit 0
+          fi
+          # gh-2642 rework: a RED informational comparison on THIS head
+          # means the committed baselines no longer cover it — re-arm the
+          # repair path on every drifted head, not just the first. The
+          # unlabeled event fires nothing; the re-add fires the one
+          # labeled event golden-regen.yml listens to. On a [golden-regen]
+          # auto-commit head the check-head loop guard still skips the
+          # re-run, so this cannot loop.
+          if [ "$GOLDEN_REG" = 'failure' ]; then
+            echo '::warning::informational golden comparison failed on this head — re-arming golden-regen (label remove + re-add)'
+            gh pr edit "$pr" --remove-label golden-regen 2>/dev/null || true
+            gh pr edit "$pr" --add-label golden-regen
+            exit 0
+          fi
+          if gh pr view "$pr" --json labels --jq '.labels[].name' | grep -Fxq 'golden-regen'; then
+            echo '::notice::golden-regen already armed and the baselines verify green — nothing to re-arm'
+            exit 0
+          fi
+          gh pr edit "$pr" --add-label golden-regen
 
   flutter-app-lock-smoke:
     name: Lockfile smoke (${{ matrix.os }} release)
@@ -2841,9 +2939,11 @@ jobs:
           # flipped configs rely on.
           # gh-1738: >=0.15.0 — same bounded pin as the core job; the
           # root config's similarity gate runs under this version.
+          # #2546: >=0.32.0 — same bounded pin as the core job; the
+          # aggregate loc lens rides the same version everywhere.
           # coverage.run_tests: false in both configs — the merged shard
           # lcov above is the source; never re-run the suite here.
-          dart pub global activate crap4dart ">=0.15.0 <0.16.0"
+          dart pub global activate crap4dart ">=0.32.0 <0.33.0"
           cd flutter_app && dart pub global run crap4dart analyze --format json > crap_report.json
 
       # Issue #490 AC2: publish the ranked CRAP JSON even when the ratchet
@@ -4417,7 +4517,24 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
         run: |
-          gh run view "$RUN_ID" --repo "$REPO" --json jobs > watchdog-jobs.json
+          # gh-2606 (v1.0.825 run 47160488050): this fetch answered a
+          # transient `HTTP 502: Server Error` ONCE and `bash -e` killed
+          # the step — the watchdog reddened the release gate with zero
+          # genuine reds (55 success / 13 skipped) and took the only
+          # self-heal down with it. Same 3-attempt/10s pattern as the
+          # step-timings leg (gh-1086): transient API errors retry, a
+          # persistent outage still reds the step loudly.
+          for attempt in 1 2 3; do
+            if gh run view "$RUN_ID" --repo "$REPO" --json jobs > watchdog-jobs.json; then
+              break
+            fi
+            if [ "$attempt" = 3 ]; then
+              echo "::error::gh run view jobs fetch failed after 3 attempts — GitHub API is erroring (502-class)"
+              exit 1
+            fi
+            echo "::warning::watchdog jobs fetch failed (attempt $attempt/3) — retrying in 10s"
+            sleep 10
+          done
           bash scripts/watchdog_trip_check.sh watchdog-jobs.json
 
       # ── PR arm: empty-commit push (unchanged remedy) ──────────────────
@@ -4452,6 +4569,9 @@ jobs:
       # ONE retrigger max per tag (issue #194 loop-guard rule): a prior
       # workflow_dispatch run for this tag ref means the retrigger already
       # fired for this kill — never chain dispatches on a stuck pool.
+      # gh-2675: the count is verdict-aware — a CANCELLED dispatch (the
+      # machine loop cancels no-PR-ref runs; tags never have PRs) is not a
+      # prior retrigger and must not suppress the one shot.
       - name: Retrigger the tag gate (dispatch, fresh runner allocation)
         if: steps.trip.outputs.trip == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
@@ -4459,9 +4579,22 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REF: ${{ github.ref_name }}
         run: |
+          # gh-2675: a CANCELLED dispatch run is never a verdict — the
+          # machine loop cancels ci.yml runs on refs with no open PR (a v*
+          # tag never has one) and killed the v1.0.849 retrigger 2 minutes
+          # in (run 4770455597). ONLY a concluded dispatch (green/red, or
+          # one still in flight — conclusion null) counts toward the
+          # one-shot budget; a cancelled one must not poison every future
+          # retrigger of this tag. The filter uses the API spelling
+          # `cancelled` (double L — the same spelling the trip detector
+          # and the daily report already filter by); the single-L form
+          # matches every real conclusion and would silently re-break
+          # the guard.
           prior=$(gh run list --workflow ci.yml --branch "$REF" \
             --event workflow_dispatch \
-            --json databaseId --jq 'length' 2>/dev/null || echo 0)
+            --json databaseId,conclusion \
+            --jq '[.[] | select(.conclusion != "cancelled")] | length' \
+            2>/dev/null || echo 0)
           if [ "${prior:-0}" -gt 0 ]; then
             echo "::notice::a workflow_dispatch gate run already exists for $REF — not re-firing (one retrigger max per tag, gh-2290)"
             exit 0
@@ -4787,7 +4920,169 @@ jobs:
             arch: arm64
             archive: tar
     steps:
+      # ── Prepare persistent local git mirrors + mirror checkout (gh-2612) ───
+      # The RAW actions/checkout below is BANNED on the self-hosted macos-m5
+      # legs: its un-guarded, un-retried full-history `git fetch` stalled
+      # ~44m40s on BOTH v1.0.828 legs (run 47270068196: x64 on fa-m5-1
+      # 05:52:09→06:36:49, arm64 on fa-m5-2 06:15:54→07:00:33) until the 45m
+      # ceiling cancelled them — the missing fa-macos-*.tar.gz assets then
+      # fail-closed the train (gh-1832 provenance gate + vpinned marker).
+      # Same gh-1644/gh-2453 class build-macos.yml (desktop matrix +
+      # build-macos-cli) and build-mobile.yml (iOS legs) already fixed: the
+      # macOS legs update the persistent local mirrors FIRST (bootstrapped
+      # scripts/update_git_mirror.sh — commit-pinned raw URL, mirror copy as
+      # the no-network fallback) and check out mirror-seeded with the
+      # gh-1644 stall guard + bounded retries. Gated `matrix.os == 'macos'`
+      # — both macOS legs are self-hosted fa-m5; the hosted windows/linux
+      # legs have no mirror and keep the raw checkout below.
+      - name: Update local git mirrors
+        if: matrix.os == 'macos'
+        run: |
+          set -euo pipefail
+          MIRROR_BASE="$HOME/actions-runner-yoloit/mirror"
+          mkdir -p "$MIRROR_BASE"
+          MIRROR="$MIRROR_BASE/flutter_agent_harness.git"
+          SCRIPT="$RUNNER_TEMP/update_git_mirror.sh"
+          RAW="https://raw.githubusercontent.com/IstiN/flutter_agent_harness/${{ github.sha }}/scripts/update_git_mirror.sh"
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 "$RAW" -o "$SCRIPT" \
+             || [ ! -s "$SCRIPT" ]; then
+            echo "raw bootstrap failed — syncing the mirror and falling back to its copy" >&2
+            if [ -d "$MIRROR" ] && git -C "$MIRROR" rev-parse --git-dir >/dev/null 2>&1; then
+              git -C "$MIRROR" fetch origin || true
+            else
+              rm -rf "$MIRROR"
+              git clone --mirror https://github.com/IstiN/flutter_agent_harness.git "$MIRROR" || true
+            fi
+            BRANCH="$(git --git-dir="$MIRROR" symbolic-ref --short HEAD 2>/dev/null || echo main)"
+            git --git-dir="$MIRROR" show "$BRANCH:scripts/update_git_mirror.sh" > "$SCRIPT" \
+              || { echo "::error::could not bootstrap update_git_mirror.sh (raw URL unreachable and mirror lacks the script)" >&2; exit 1; }
+          fi
+          bash "$SCRIPT" \
+            https://github.com/IstiN/flutter_agent_harness.git \
+            "$MIRROR"
+
+      # gh-1644 stall-guarded + bounded-retried; gh-1600 workspace-tolerant
+      # (the persistent shared workspace may hold a previous job's tree).
+      # BLOBLESS FULL — deliberately NOT shallow: the lazy draft create
+      # (gh-1801 rework) builds the release body via
+      # scripts/release_notes.sh, which falls back to conventional commits
+      # since the previous tag (gh-1477: the notes read commit MESSAGES,
+      # never historical file blobs — --filter=blob:none keeps them out of
+      # the transfer, the mirror supplies all commits/tags locally, so the
+      # network phase is the tip blobs only). A stalled attempt aborts in
+      # ~60s (http.lowSpeedLimit/http.lowSpeedTime — the
+      # update_git_mirror.sh STALL_GUARD values) and engages the retries
+      # instead of holding the step to the 45m ceiling. INLINE like the
+      # build-macos.yml copies: local `uses: ./...` actions resolve against
+      # $GITHUB_WORKSPACE at step time — on this box that is the PREVIOUS
+      # run's tree, and this step IS the checkout.
+      - name: Checkout repository from local mirrors
+        if: matrix.os == 'macos'
+        run: |
+          set -euo pipefail
+
+          MIRROR="$HOME/actions-runner-yoloit/mirror/flutter_agent_harness.git"
+          URL="https://github.com/IstiN/flutter_agent_harness.git"
+          echo "MIRROR=$MIRROR"
+          echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
+
+          # gh-1600: tolerate stale unremovable paths in the persistent
+          # shared workspace — log-and-prune, never fail the checkout.
+          cd /tmp
+          rm -rf "${RUNNER_TEMP:-/tmp}"/stale-workspace-* 2>/dev/null || true
+          if ! rm -rf "$GITHUB_WORKSPACE" 2>/dev/null; then
+            echo "::warning::$GITHUB_WORKSPACE not fully removable — stale paths held by another process (gh-1600); pruning what is removable"
+            rm -rf "$GITHUB_WORKSPACE" || true
+          fi
+          if [ -d "$GITHUB_WORKSPACE" ] && [ -n "$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null)" ]; then
+            STALE="${RUNNER_TEMP:-/tmp}/stale-workspace-$(date +%Y%m%d-%H%M%S)"
+            echo "::warning::$GITHUB_WORKSPACE still non-empty after prune — moving the remainder to $STALE (gh-1600)"
+            mkdir -p "$(dirname "$STALE")" 2>/dev/null || true
+            if ! mv "$GITHUB_WORKSPACE" "$STALE" 2>/dev/null; then
+              echo "::warning::$GITHUB_WORKSPACE could not be moved aside either — cloning around the stub (gh-1600)"
+              rm -rf "$GITHUB_WORKSPACE" || true
+            fi
+          fi
+          mkdir -p "$GITHUB_WORKSPACE"
+
+          CLONE_TARGET="$GITHUB_WORKSPACE"
+          if [ -n "$(ls -A "$GITHUB_WORKSPACE" 2>/dev/null)" ]; then
+            CLONE_TARGET="$GITHUB_WORKSPACE.checkout"
+            rm -rf "$CLONE_TARGET"
+          fi
+
+          # gh-1644 STALL_GUARD: an attempt moving <1 KB/s for 60s is a
+          # dead connection — abort it and retry instead of hanging.
+          GUARD=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
+
+          rm -rf "$CLONE_TARGET"
+          clone_attempts=3
+          clone_ok=0
+          for ((attempt = 1; attempt <= clone_attempts; attempt++)); do
+            echo "clone attempt ${attempt}/${clone_attempts}"
+            if git "${GUARD[@]}" clone --no-checkout --filter=blob:none \
+                 --reference "$MIRROR" "$URL" "$CLONE_TARGET"; then
+              clone_ok=1
+              break
+            fi
+            rm -rf "$CLONE_TARGET"
+            if [ "$attempt" -lt "$clone_attempts" ]; then sleep 10; fi
+          done
+          if [ "$clone_ok" -ne 1 ]; then
+            echo "::error::mirror-seeded clone failed after ${clone_attempts} attempt(s) — mirror: $MIRROR (gh-2453)" >&2
+            exit 1
+          fi
+
+          # Materialize the working tree at the tag's commit: the blobless
+          # clone lazily fetches the tip blobs from origin (the mirror
+          # carries commits/trees only, gh-1477 precedent). Guarded
+          # + retried like the clone; already-fetched blobs persist across
+          # attempts (promisor cache), so a retry resumes instead of
+          # restarting the transfer.
+          checkout_attempts=3
+          checkout_ok=0
+          for ((attempt = 1; attempt <= checkout_attempts; attempt++)); do
+            echo "checkout attempt ${attempt}/${checkout_attempts}: $GITHUB_SHA"
+            if git "${GUARD[@]}" -C "$CLONE_TARGET" checkout --detach "$GITHUB_SHA"; then
+              checkout_ok=1
+              break
+            fi
+            if [ "$attempt" -lt "$checkout_attempts" ]; then sleep 10; fi
+          done
+          if [ "$checkout_ok" -ne 1 ]; then
+            echo "::error::checkout of $GITHUB_SHA failed after ${checkout_attempts} attempt(s) (gh-2453)" >&2
+            exit 1
+          fi
+
+          if [ "$CLONE_TARGET" != "$GITHUB_WORKSPACE" ]; then
+            while IFS= read -r entry; do
+              name="$(basename "$entry")"
+              if [ -e "$GITHUB_WORKSPACE/$name" ]; then
+                # gh-1600 rework: fresh content must win — park the stale
+                # stub in the same $STALE sidecar and move the fresh entry
+                # in. Skip-with-warning remains only as the last-resort
+                # fallback when even parking the stub fails.
+                STALE_DIR="${STALE:-${RUNNER_TEMP:-/tmp}/stale-workspace-sidecar}"
+                if mkdir -p "$STALE_DIR" 2>/dev/null && mv "$GITHUB_WORKSPACE/$name" "$STALE_DIR/" 2>/dev/null; then
+                  mv "$entry" "$GITHUB_WORKSPACE/"
+                else
+                  echo "::warning::stub collision on '$name' — left in $CLONE_TARGET (gh-1600)"
+                fi
+              else
+                mv "$entry" "$GITHUB_WORKSPACE/"
+              fi
+            done < <(find "$CLONE_TARGET" -mindepth 1 -maxdepth 1)
+            rm -rf "$CLONE_TARGET"
+          fi
+
+          echo "Checked out: $(git -C "$GITHUB_WORKSPACE" log -1 --oneline)"
+          cd "$GITHUB_WORKSPACE"
+
+      # Hosted legs only (gh-2612): no mirror exists on the windows/linux
+      # runners, so the raw actions/checkout stays — now gated OFF the
+      # self-hosted macOS legs, whose checkout is the mirror-based one above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.os != 'macos'
         with:
           # Blobless full history: the lazy draft create (gh-1801 rework)
           # builds the release body via scripts/release_notes.sh, whose
@@ -4795,7 +5090,8 @@ jobs:
           # previous tag — same reason release-macos fetches full
           # (gh-1477: blobless, never historical file blobs). Whichever
           # matrix leg wins the create race must be able to produce the
-          # full curated body.
+          # full curated body. The mirror-based checkout above preserves
+          # the same contract on the macOS legs.
           fetch-depth: 0
           filter: blob:none
 
@@ -5198,6 +5494,160 @@ jobs:
             echo 'The extension build job failed (continue-on-error: the gh-1832 gate strands the release without it). See the failed steps above.'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # gh-2637 (gh-2540 follow-up): the per-user Windows INSTALLER on EVERY
+  # release. Until now the installer had exactly one producer — the daily
+  # build-windows leg (45m Windows app build) — while every push-cut tag
+  # train (auto_release.sh, 2h-coalesced) published the CLI set only and
+  # still took the GitHub Latest badge. Result: on any day with a push
+  # after the daily, Latest carried no fa-setup-windows-x64.exe (v1.0.815
+  # through v1.0.834 all lacked it; the fa1.dev download page showed only
+  # the portable zip). Same incident class as gh-1832/gh-1847: a
+  # daily-only producer strands tag trains — so, like build-extension
+  # before it, the producer moves INTO the tag train.
+  #
+  # Mechanics: dispatch build-windows.yml (it has a `version` input —
+  # pass THIS tag so the installer's baked version matches the release,
+  # which check_install_pin.sh verifies) with create_release=false, wait
+  # for its artifacts, then attach zip+msix+cer+installer through the
+  # release_asset_gate (the same immutability contract as the CLI legs).
+  # The daily pre-stager race is handled by the skip check below: if the
+  # release already carries the exe (the daily leg derived the same
+  # next-tag first), this job is a no-op — one 45m Windows build per
+  # release, never two.
+  windows-app:
+    name: Build Windows installer
+    runs-on: ubuntu-latest
+    needs: [quality-gate]
+    timeout-minutes: 150
+    # Tag-only, same event shape as web-spa/binaries attach legs; NOT
+    # continue-on-error: the installer is in release_required_assets.txt,
+    # so a failure here must strand the release as a draft (the
+    # release-provenance assert below fails loud on the missing asset —
+    # fail-closed, the previous release stays latest).
+    if: >-
+      !cancelled() && needs.quality-gate.result == 'success' &&
+      ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      github.event_name == 'release')
+    permissions:
+      contents: write # attach assets + reclaim drafts (gh-282 lifecycle)
+      actions: write # dispatch build-windows.yml and read its artifacts
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The daily build-windows leg attaches its derived next-tag draft
+      # (RELEASE_GATE_PUBLISHED_SKIP pre-stager). If it won the race, the
+      # release already carries the installer — a second 45m Windows build
+      # of the same bytes helps nobody.
+      - name: Skip when the release already carries the installer
+        id: gate
+        run: |
+          set -euo pipefail
+          # One NAME PER LINE (.assets[].name, the assert_release_assets.sh
+          # form) — an array '[...]' emits one JSON line and grep -qxF
+          # (fixed-string, whole-line) would never match it. gh release
+          # view (not the REST tags endpoint) because at race time the
+          # daily's release is still a DRAFT and this call is the one the
+          # repo already relies on for draft visibility.
+          if ! assets="$(gh release view "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" --json assets \
+            --jq '.assets[].name' 2>/dev/null)"; then
+            echo "::warning::asset probe failed (transient API error?) — assuming the installer is absent and dispatching the build"
+            assets=''
+          fi
+          if grep -qxF 'fa-setup-windows-x64.exe' <<<"$assets"; then
+            echo "::notice::release ${GITHUB_REF_NAME} already carries fa-setup-windows-x64.exe (daily pre-stager won the race) — windows-app is a no-op"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Shared watcher (gh-1903 read-only wait): correlates OUR child run by
+      # its run name, waits within the child's own timeout bounds, and
+      # reports the run id for the artifact download below.
+      - name: Dispatch build-windows.yml (this tag, create_release=false) and watch
+        id: dispatch
+        if: steps.gate.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          rc=0
+          # Exact displayTitle correlation: the child's run-name is
+          # "build-windows (create_release=${{ inputs.create_release }})",
+          # so the watcher title MUST be the run-name template rendered
+          # with the inputs we dispatch — a custom title never matches
+          # and the watcher would poll out (gh-2638 round 1). The block
+          # stays OUTSIDE the continuation chain: a `#` line after a
+          # trailing `\` ends the logical line there and the rest leaks
+          # out as its own command (gh-2649, v1.0.840: --title/-f ran as
+          # the command `--title` → exit 127; the child dispatched with
+          # defaults, minted the stray v1.0.841 draft, and the parent
+          # never attached the installer → gh-1832 + pin gates went red).
+          bash scripts/dispatch_and_watch.sh build-windows.yml \
+            --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" \
+            --title 'build-windows (create_release=false)' \
+            -f version="${GITHUB_REF_NAME}" \
+            -f create_release=false \
+            --out-run-id run_id.txt || rc=$?
+          if [ -s run_id.txt ]; then
+            echo "run_id=$(cat run_id.txt)" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
+
+      - name: Download the windows app artifacts
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fa-app-windows-x64
+          path: app
+          run-id: ${{ steps.dispatch.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the MSIX artifacts
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fa-app-windows-x64-msix
+          path: msix-asset
+          run-id: ${{ steps.dispatch.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download the installer artifact
+        if: steps.gate.outputs.skip != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fa-app-windows-x64-setup
+          path: setup-asset
+          run-id: ${{ steps.dispatch.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Same attach contract as every CLI leg: lazy draft first (idempotent,
+      # twin-deduped), then the gh-2042 immutability gate — clobber last-wins
+      # on a draft, loud refusal on a published release. All four files in
+      # ONE call so the release either carries the full windows set or this
+      # job is red before the provenance assert can even look.
+      - name: Attach the windows app set to the release
+        if: steps.gate.outputs.skip != 'true'
+        env:
+          RELEASE_DRAFT_IDENTITY: run/${{ github.run_id }}/job/${{ github.job }}
+        run: |
+          set -euo pipefail
+          ls -la app/ msix-asset/ setup-asset/
+          bash scripts/release_lazy_draft.sh "${GITHUB_REF_NAME}"
+          bash scripts/release_asset_gate.sh "${GITHUB_REF_NAME}" \
+            app/fa-app-windows-x64.zip \
+            msix-asset/fa-app-windows-x64.msix \
+            msix-asset/fa-app-windows.cer \
+            setup-asset/fa-setup-windows-x64.exe
+
+      # Draft lifecycle invariant (issue #282): a failed/cancelled leg must
+      # not leave ITS draft behind — ownership-scoped deletion.
+      - name: Draft lifecycle guard (delete orphaned draft on failure)
+        if: always() && job.status != 'success'
+        env:
+          RELEASE_DRAFT_IDENTITY: run/${{ github.run_id }}/job/${{ github.job }}
+        run: bash scripts/release_draft_guard.sh "${GITHUB_REF_NAME}"
+
   # SEC-07 (#795): the installer's default trust path is SIGNED checksums.
   # This job aggregates every fa-* asset of the release into SHA256SUMS and
   # signs it with the FA_RELEASE_SIGNING_KEY repo secret (openssl RSA —
@@ -5206,16 +5656,19 @@ jobs:
   # the same compromised source as the binary cannot vouch for itself.
   # Fail-closed: without the secret the release publishes NO provenance and
   # this job goes red — install.sh aborts with E_PROVENANCE_MISSING on it.
-  # Needs web-spa (#1100, continue-on-error) and build-extension
-  # (gh-1847, continue-on-error) for ordering only: the web bundle and
-  # the extension zip cannot hold CLI provenance hostage. The ordering
-  # makes the fa-* sweep deterministic — web-spa/extension success ->
-  # zip signed, failure -> zip absent — never a half-updated manifest,
-  # and the gh-1832 gate below never races a slow attach.
+  # Needs web-spa (#1100, continue-on-error), build-extension (gh-1847,
+  # continue-on-error) and windows-app (gh-2637, REQUIRED) for ordering:
+  # the web bundle and the extension zip cannot hold CLI provenance
+  # hostage, while the windows installer can — it is in
+  # release_required_assets.txt, so the attach MUST land before this job's
+  # assert runs. The ordering makes the fa-* sweep deterministic — each
+  # producer's success -> asset signed, failure -> asset absent — never a
+  # half-updated manifest, and the gh-1832 gate below never races a slow
+  # attach.
   release-provenance:
     name: Sign release checksums
     runs-on: ubuntu-latest
-    needs: [binaries, web-spa, build-extension]
+    needs: [binaries, web-spa, build-extension, windows-app]
     timeout-minutes: 10
     # gh-2436 (v1.0.782): != 'skipped', NOT == 'success'. A CANCELLED or
     # FAILED binaries stage used to SKIP the publish point (run
@@ -5776,7 +6229,7 @@ jobs:
   # the guard — by test/ci_red_report_release_legs_guard_test.dart.
   ci-red-report:
     name: CI red → issue (ai-teammate)
-    needs: [quality-gate, binaries, integration, js-ext-integration, publish, watchdog, step-timings, faui-coverage, release-provenance, release-asset-smoke, installer-smoke, install-pin-bump, train-draft-guard]
+    needs: [quality-gate, binaries, integration, js-ext-integration, publish, watchdog, step-timings, faui-coverage, release-provenance, release-asset-smoke, installer-smoke, install-pin-bump, train-draft-guard, windows-app]
     if: >-
       always() &&
       github.event_name == 'push' &&
@@ -5806,7 +6259,9 @@ jobs:
         needs.install-pin-bump.result == 'failure' ||
         needs.install-pin-bump.result == 'cancelled' ||
         needs.train-draft-guard.result == 'failure' ||
-        needs.train-draft-guard.result == 'cancelled'
+        needs.train-draft-guard.result == 'cancelled' ||
+        needs.windows-app.result == 'failure' ||
+        needs.windows-app.result == 'cancelled'
       )
     permissions:
       issues: write

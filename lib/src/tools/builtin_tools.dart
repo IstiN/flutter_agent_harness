@@ -37,17 +37,8 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
-import 'dart:typed_data';
 
-import 'package:image/image.dart';
-
-import '../agent/agent_loop.dart';
 import '../agent/agent_tool.dart';
-import '../approval/approval.dart';
-import '../approval/bash_interceptor.dart';
-import '../approval/bash_shape_redaction.dart';
-import '../cancel_token.dart';
 import '../config/config_tool.dart';
 import '../config/config_service.dart';
 import '../cube/network_gate.dart';
@@ -56,24 +47,18 @@ import '../hashline/hashline.dart';
 import '../lsp/lsp_tool.dart';
 import '../mcp/mcp_manager.dart';
 import '../model.dart';
-import '../prompts/prompts.g.dart';
-import '../skills/builtin_skills.dart';
-import '../skills/skill_pointer.dart';
 import '../redact/redaction_types.dart';
 import '../types.dart';
 import '../web_search/web_search.dart';
-import '../agent/image_registry.dart' show imageRegistryConfig;
-import 'archive_reader.dart';
 import 'bash_auto_background.dart';
 import 'inspect_image.dart';
-import 'image_pipeline.dart';
-import 'job_id_resolution.dart';
-import 'misuse_policy.dart';
-import 'read_selector.dart';
 import 'password_prompt.dart';
 import 'shell_jobs.dart';
 import 'sqlite/sqlite_reader.dart';
-import 'tool_format.dart';
+import 'builtin_tools_ls.dart';
+import 'builtin_tools_write_edit.dart';
+import 'builtin_tools_read.dart';
+import 'builtin_tools_bash.dart';
 
 // gh-1985 C3: the inline-image ladder lives in `image_pipeline.dart` now;
 // these re-exports keep this library's public surface (and the existing
@@ -96,14 +81,24 @@ export 'image_pipeline.dart'
 
 export 'tool_format.dart' show formatToolSize;
 
-part 'builtin_tools_truncate.dart';
-part 'builtin_tools_image.dart';
-part 'builtin_tools_read.dart';
-part 'builtin_tools_read_archive.dart';
-part 'builtin_tools_read_sqlite.dart';
-part 'builtin_tools_write_edit.dart';
-part 'builtin_tools_ls.dart';
-part 'builtin_tools_bash.dart';
+// Partless transition (gh #2546): the former `part` files are real libraries
+// now; these exports keep this library's public surface (and the barrel's)
+// byte-identical — only the names the single library exposed before.
+export 'builtin_tools_read.dart' show defaultArchiveListLimit, readFileTool;
+export 'builtin_tools_write_edit.dart' show editFileTool, writeFileTool;
+export 'builtin_tools_ls.dart' show listDirTool;
+export 'builtin_tools_bash.dart'
+    show
+        bareForegroundSleepSeconds,
+        bashJobTool,
+        bashShellSyntaxHint,
+        bashTimeoutStatus,
+        foregroundSleepDenial,
+        maxForegroundSleepSeconds,
+        shellFlavorGuidance,
+        shellTool,
+        timeoutSecondsFromMessage;
+
 
 /// Default line limit for tool output truncation (pi's `DEFAULT_MAX_LINES`).
 const defaultToolMaxLines = 2000;
@@ -114,26 +109,11 @@ const defaultToolMaxBytes = 50 * 1024;
 /// Default entry cap for the `ls` tool (pi's `DEFAULT_LIMIT`).
 const defaultLsEntryLimit = 500;
 
-/// Maximum shell timeout: pi clamps at the int32 max milliseconds.
-const _maxTimeoutMs = 2147483647;
-
-/// "Unbounded" line cap for truncation helpers: 2^62 as a literal because
-/// dart2js shifts are 32-bit — `1 << 62` evaluates to 0 on web, which would
-/// truncate everything (issue #1074).
-const _unboundedMaxLines = 0x4000000000000000;
-
 /// Transient-failure retries for foreground bash runs: timeout-class
 /// failures (a hung transport, or the model's own per-call cap) are
 /// retried up to this many times — 3 attempts total — before the error
 /// surfaces. Aborts and real command failures never retry.
 const bashToolMaxRetries = 2;
-
-/// Backoff between bash retry attempts.
-const _bashRetryBackoff = Duration(seconds: 1);
-
-/// Output-silence window before a pending password-ask match fires the
-/// sheet (issue #367); parameterized for tests.
-const _bashPasswordQuiet = Duration(milliseconds: 250);
 
 /// Creates the four built-in tools ([readFileTool], [writeFileTool],
 /// [listDirTool], [shellTool]) bound to [env].

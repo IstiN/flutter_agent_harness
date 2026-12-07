@@ -22,6 +22,8 @@ import 'models.dart';
 import 'network_session.dart';
 import 'showcase_viewer.dart';
 
+typedef ItemsNextCursor = ({List<PublicNetworkInfo> items, String? nextCursor});
+
 /// Owns the [KeyWallet] and every live [NetworkSession] (issue #955):
 /// join, silent resume, leave. One manager per app run; the UI binds to it
 /// for the networks sidebar (memberships with live badges) and the chat.
@@ -77,6 +79,14 @@ final class NetworkSessionManager extends ChangeNotifier {
 
   String? _jwt;
   String? _sessionToken;
+
+  /// The live platform/session token (memory-only per the wire contract,
+  /// E7): the same first-party session the platform/member calls carry.
+  /// First-party features that must authenticate as the session — the
+  /// gh-2573 drive seam's [ConnectionCredentials] source, for one — read
+  /// this instead of reaching into any host-bridge key. Null while signed
+  /// out; consumers surface the provider's 401 as a re-auth prompt.
+  String? get sessionToken => _sessionToken;
 
   /// One token-only refresh shared by restore and every account-client
   /// request. No membership sync or live network session is involved.
@@ -315,6 +325,24 @@ final class NetworkSessionManager extends ChangeNotifier {
     await syncAccountNetworks();
   }
 
+  /// Adopts an externally-sourced account as this manager's own (gh-2657):
+  /// a host-only product's boot seeds the wallet with the HOST app's
+  /// persisted session (see `boot/host_session_adoption.dart`) — there is
+  /// no reachable in-app sign-in on host-only channels. A no-op when a
+  /// wallet account already exists: a real sign-in always wins. The
+  /// ordinary freshness cycle ([ensureFreshJwt]) then treats the adopted
+  /// account exactly like an OAuth one — a fresh token serves reads,
+  /// an expired one rotates through `POST {authBaseUrl}/api/auth/refresh`.
+  Future<void> adoptAccount(WalletAccount account) async {
+    if (_wallet.account != null) return;
+    await _wallet.saveAccount(account);
+    _jwt = account.accessToken;
+    _accountLogin = null;
+    _refreshRejectedAccount = null;
+    _sessionExpired = false;
+    notifyListeners();
+  }
+
   /// Returns a management client only when an account JWT is usable.
   ///
   /// Dev/injected JWTs work without a wallet account. A wallet access token
@@ -477,8 +505,7 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// The public-networks directory (`GET /api/networks/public`); null
   /// when the endpoint errors/rate-limits — the sidebar hides the
   /// section then.
-  Future<({List<PublicNetworkInfo> items, String? nextCursor})?>
-  listPublicNetworks({int? limit, String? cursor}) =>
+  Future<ItemsNextCursor?> listPublicNetworks({int? limit, String? cursor}) =>
       _newClient().listPublicNetworks(limit: limit, cursor: cursor);
 
   /// Re-reads wallet-driven UI after an out-of-band wallet mutation

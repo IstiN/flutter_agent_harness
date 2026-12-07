@@ -30,6 +30,8 @@ import 'key_rotation.dart';
 import 'provider_catalog.dart';
 import 'providers_queue.dart';
 
+typedef RefreshedCredential = (String, String);
+
 /// Cooldown applied to a quota death when the provider sent no
 /// `Retry-After` (issue #418 open question 1 — proposed 60s; flip to 30s
 /// here for snappier rotation).
@@ -190,6 +192,151 @@ final _timeoutPatterns = [
 /// that carries no verdict) are chained, and the render-ready warning
 /// lines are emitted to [warnings] when given — a host that ignores the
 /// channel lets the rider go silent (gh-1624 review r2).
+
+/// The per-entry resolution a queue chain entry needs before it can be
+/// built: the key env (null on a keyless entry), the refresh-token pair,
+/// the validated binding, and the entry's credential stack.
+typedef _QueueEntryHead = ({
+  String? keyEnv,
+  String refreshName,
+  String refreshValue,
+  ProviderModelBinding binding,
+  List<ApiKeyCredential> stack,
+});
+
+/// The key env a queue entry resolves its credential stack from: null on
+/// an explicitly keyless entry (gh-2660 — the empty credential serves);
+/// a `chatgpt-codex` entry without `apiKeyEnv` falls back to the saved
+/// Keychain slot name.
+String? _queueEntryKeyEnv(ProviderQueueEntry entry) => entry.keyless
+    ? null
+    : entry.apiKeyEnv ??
+          (entry.providerType == 'chatgpt-codex'
+              ? chatGptOAuthCredentialsEnvName
+              : null);
+
+/// Resolves one queue entry's credential head: the key env, the refresh
+/// pair, the validated binding (gh-1570: identity before the key check)
+/// with its gh-1624 warning emission, and the credential stack.
+_QueueEntryHead _resolveQueueEntry(
+  ProviderQueueEntry entry,
+  Map<String, String> secrets,
+  List<String>? warnings,
+) {
+  final (refreshName, refreshValue) = _chatGptRefreshCredential(entry, secrets);
+  final keyEnv = _queueEntryKeyEnv(entry);
+  if (keyEnv == null && !entry.keyless) {
+    throw ConfigException(
+      'queue entry ${entry.label} has no apiKeyEnv — keys never ride in '
+      'the queue blob; name the env var holding the key',
+    );
+  }
+  // gh-1570 (AC6/M5): every queue entry resolves through the binding —
+  // model id shape, wire⇄endpoint dialect, and the endpoint-shared
+  // kind's identity all validate BEFORE the key check. A name-less
+  // `openai-completions` entry has no identity (openai/openrouter/
+  // kimi/codemie share the wire) and is rejected — even keyless —
+  // instead of silently riding openrouter.ai once a key shows up.
+  final ProviderModelBinding binding;
+  try {
+    binding = ProviderModelBinding.resolve(
+      providerKind: entry.providerType,
+      modelId: entry.model,
+      baseUrl: entry.baseUrl,
+      keyEnvRef: keyEnv,
+      provenance: BindingProvenance.queue,
+    );
+  } on ConfigException catch (error) {
+    throw ConfigException('queue entry ${entry.label}: ${error.message}');
+  }
+  // gh-1624 review r2: the entry's binding can carry an unverified
+  // mismatch warning (private/router endpoint, foreign-dialect prefix).
+  // The queue lane replaces main-model resolution — its warnings say
+  // themselves on the same channel discipline as the skipped entries.
+  for (final warning in binding.warnings) {
+    warnings?.add('warning: binding — ${entry.label}: $warning');
+  }
+  final stack = keyEnv == null
+      ? const <ApiKeyCredential>[]
+      : collectKeyStack(secrets, keyEnv);
+  return (
+    keyEnv: keyEnv,
+    refreshName: refreshName,
+    refreshValue: refreshValue,
+    binding: binding,
+    stack: stack,
+  );
+}
+
+/// Builds the chain entry for a resolved head. A head with NO credential
+/// and NO refresh bootstrap is the keyless serve (gh-2660: the EMPTY
+/// credential, byte-parity with the resolver's gh-1570 keyless ring);
+/// a stack-less head rides the refresh-mint path (issue #1704); a keyed
+/// head bakes the first credential into an entry-bound adapter.
+ChainEntry _buildQueueChainEntry(
+  ProviderQueueEntry entry,
+  _QueueEntryHead head,
+  StreamFunction Function(String kind, String apiKey) factory,
+  Future<String> Function(String refreshToken) mintChatGptCredentials,
+) {
+  if (head.stack.isEmpty && head.refreshValue.isEmpty) {
+    final spec0 = catalogProvider(head.binding.catalogRecord)!;
+    return ChainEntry(
+      model: buildCatalogModel(
+        spec0.name,
+        entry.model,
+        baseUrl: entry.baseUrl,
+        contextWindow: entry.contextWindow,
+        maxTokens: entry.maxTokens,
+      ),
+      keyRing: ApiKeyRing(
+        baseName: '',
+        credentials: const [ApiKeyCredential('', '')],
+      ),
+      streamForKey: (_) => factory(spec0.kind, ''),
+      // gh-2661 (AC2/AC7): the explicit marker rides the chain entry —
+      // the failover stream treats it as a chain terminator.
+      selectionExplicit: entry.selectionExplicit,
+    );
+  }
+  final spec = catalogProvider(head.binding.catalogRecord)!;
+  final model = buildCatalogModel(
+    spec.name,
+    entry.model,
+    baseUrl: entry.baseUrl,
+    contextWindow: entry.contextWindow,
+    maxTokens: entry.maxTokens,
+  );
+  if (head.stack.isEmpty) {
+    // refreshTokenEnv-only entry (issue #1704): the ring carries the
+    // refresh token's env name (rotation/backoff bookkeeping); the
+    // adapter never sees the raw refresh token — the stream mints the
+    // initial access token on first activation.
+    return ChainEntry(
+      model: model,
+      keyRing: ApiKeyRing(
+        baseName: head.keyEnv ?? '',
+        credentials: [ApiKeyCredential(head.refreshName, head.refreshValue)],
+      ),
+      streamForKey: _mintingStreamForKey(
+        factory,
+        spec.kind,
+        head.refreshValue,
+        mintChatGptCredentials,
+      ),
+      selectionExplicit: entry.selectionExplicit,
+    );
+  }
+  final inner = factory(spec.kind, head.stack.first.value);
+  return ChainEntry(
+    model: model,
+    keyRing: ApiKeyRing(baseName: head.keyEnv ?? '', credentials: head.stack),
+    streamForKey: (apiKey) =>
+        inner, // single entry-bound adapter; the key is baked in
+    selectionExplicit: entry.selectionExplicit,
+  );
+}
+
 List<ChainEntry> buildProviderQueueChain(
   List<ProviderQueueEntry> entries, {
   required Map<String, String> secrets,
@@ -197,95 +344,37 @@ List<ChainEntry> buildProviderQueueChain(
   Future<String> Function(String refreshToken)? mintChatGptCredentials,
   List<String>? skipped,
   List<String>? warnings,
+  List<ProviderQueueEntry>? servingEntries,
 }) {
   final skipped_ = skipped ?? <String>[];
   final factory = streamFactory ?? providerStreamFunction;
+  final minter = mintChatGptCredentials ?? _defaultChatGptMint;
   final chain = <ChainEntry>[];
   for (final entry in entries) {
-    final (refreshName, refreshValue) = _chatGptRefreshCredential(
-      entry,
-      secrets,
-    );
-    final keyEnv =
-        entry.apiKeyEnv ??
-        (entry.providerType == 'chatgpt-codex'
-            ? chatGptOAuthCredentialsEnvName
-            : null);
-    if (keyEnv == null) {
-      throw ConfigException(
-        'queue entry ${entry.label} has no apiKeyEnv — keys never ride in '
-        'the queue blob; name the env var holding the key',
-      );
-    }
-    // gh-1570 (AC6/M5): every queue entry resolves through the binding —
-    // model id shape, wire⇄endpoint dialect, and the endpoint-shared
-    // kind's identity all validate BEFORE the key check. A name-less
-    // `openai-completions` entry has no identity (openai/openrouter/
-    // kimi/codemie share the wire) and is rejected — even keyless —
-    // instead of silently riding openrouter.ai once a key shows up.
-    final ProviderModelBinding binding;
-    try {
-      binding = ProviderModelBinding.resolve(
-        providerKind: entry.providerType,
-        modelId: entry.model,
-        baseUrl: entry.baseUrl,
-        keyEnvRef: keyEnv,
-        provenance: BindingProvenance.queue,
-      );
-    } on ConfigException catch (error) {
-      throw ConfigException('queue entry ${entry.label}: ${error.message}');
-    }
-    // gh-1624 review r2: the entry's binding can carry an unverified
-    // mismatch warning (private/router endpoint, foreign-dialect prefix).
-    // The queue lane replaces main-model resolution — its warnings say
-    // themselves on the same channel discipline as the skipped entries.
-    for (final warning in binding.warnings) {
-      warnings?.add('warning: binding — ${entry.label}: $warning');
-    }
-    final stack = collectKeyStack(secrets, keyEnv);
-    if (stack.isEmpty && refreshValue.isEmpty) {
-      skipped_.add(_queueSkipLine(entry, keyEnv, refreshName));
+    final head = _resolveQueueEntry(entry, secrets, warnings);
+    if (head.stack.isEmpty &&
+        head.refreshValue.isEmpty &&
+        head.keyEnv != null) {
+      // gh-2661 (AC2): an explicitly selected entry is NEVER skipped into
+      // a later keyed provider — serving another provider for the user's
+      // pick is exactly the wrong-provider fallback this card forbids.
+      // The selection fails here, before any entry serves (zero model
+      // requests under a substituted identity). Keyless entries
+      // (gh-2660: keyEnv == null) are legitimate providers that serve —
+      // the refusal applies only to entries that would be SKIPPED.
+      if (entry.selectionExplicit) {
+        throw ConfigException(
+          'queue entry ${entry.label} is explicitly selected but unusable: '
+          '${_queueSkipReason(entry, head.keyEnv!, head.refreshName)} — the '
+          'queue will not serve another provider for this selection; fix '
+          'the key or re-select',
+        );
+      }
+      skipped_.add(_queueSkipLine(entry, head.keyEnv!, head.refreshName));
       continue;
     }
-    final spec = catalogProvider(binding.catalogRecord)!;
-    final model = buildCatalogModel(
-      spec.name,
-      entry.model,
-      baseUrl: entry.baseUrl,
-      contextWindow: entry.contextWindow,
-      maxTokens: entry.maxTokens,
-    );
-    if (stack.isEmpty) {
-      // refreshTokenEnv-only entry (issue #1704): the ring carries the
-      // refresh token's env name (rotation/backoff bookkeeping); the
-      // adapter never sees the raw refresh token — the stream mints the
-      // initial access token on first activation.
-      chain.add(
-        ChainEntry(
-          model: model,
-          keyRing: ApiKeyRing(
-            baseName: keyEnv,
-            credentials: [ApiKeyCredential(refreshName, refreshValue)],
-          ),
-          streamForKey: _mintingStreamForKey(
-            factory,
-            spec.kind,
-            refreshValue,
-            mintChatGptCredentials ?? _defaultChatGptMint,
-          ),
-        ),
-      );
-      continue;
-    }
-    final inner = factory(spec.kind, stack.first.value);
-    chain.add(
-      ChainEntry(
-        model: model,
-        keyRing: ApiKeyRing(baseName: keyEnv, credentials: stack),
-        streamForKey: (apiKey) =>
-            inner, // single entry-bound adapter; the key is baked in
-      ),
-    );
+    servingEntries?.add(entry);
+    chain.add(_buildQueueChainEntry(entry, head, factory, minter));
   }
   if (chain.isEmpty) {
     throw ConfigException(
@@ -301,7 +390,7 @@ List<ChainEntry> buildProviderQueueChain(
 /// mean "no refresh bootstrap"). A `refreshTokenEnv` on a NON-chatgpt
 /// kind is a hard error: the mint path is chatgpt-codex-only (issue
 /// #1704).
-(String, String) _chatGptRefreshCredential(
+RefreshedCredential _chatGptRefreshCredential(
   ProviderQueueEntry entry,
   Map<String, String> secrets,
 ) {
@@ -316,24 +405,32 @@ List<ChainEntry> buildProviderQueueChain(
   return (refreshEnv, secrets[refreshEnv] ?? '');
 }
 
-/// The skip line for an entry with no resolvable credential: names the
-/// missing refresh env for a mint entry, the named key env for a plain
-/// entry, and the DEFAULT slot + login path for a chatgpt-codex entry
-/// that named no `apiKeyEnv` (what to set / where to log in) — never the
-/// secret value.
+/// The skip line for a legacy (non-explicit) entry with no resolvable
+/// credential: `label (reason)` — names the missing refresh env for a mint
+/// entry, the named key env for a plain entry, and the DEFAULT slot +
+/// login path for a chatgpt-codex entry that named no `apiKeyEnv` (what
+/// to set / where to log in) — never the secret value.
 String _queueSkipLine(
+  ProviderQueueEntry entry,
+  String keyEnv,
+  String refreshName,
+) => '${entry.label} (${_queueSkipReason(entry, keyEnv, refreshName)})';
+
+/// The missing-credential reason for [entry] — the same fix hint the
+/// legacy skip line carries. Shared with the explicit-selection failure
+/// (gh-2661) so both surfaces name the same repair.
+String _queueSkipReason(
   ProviderQueueEntry entry,
   String keyEnv,
   String refreshName,
 ) {
   if (refreshName.isNotEmpty) {
-    return '${entry.label} (missing refresh token: set $refreshName)';
+    return 'missing refresh token: set $refreshName';
   }
   if (keyEnv == entry.apiKeyEnv) {
-    return '${entry.label} (missing API key: set $keyEnv)';
+    return 'missing API key: set $keyEnv';
   }
-  return '${entry.label} (no ChatGPT login: set $keyEnv or run '
-      '`/provider chatgpt oauth`)';
+  return 'no ChatGPT login: set $keyEnv or run `/provider chatgpt oauth`';
 }
 
 /// The default refresh-token minter: the real OAuth refresh against
@@ -410,6 +507,7 @@ final class ProviderQueueRuntime {
   ProviderQueueRuntime._(
     this.resolution,
     this.entries,
+    this.servingEntries,
     this.state,
     this.streamFunction,
     this._noticeListeners,
@@ -443,6 +541,7 @@ final class ProviderQueueRuntime {
     // entry made survivable) ride the same channel — a boot that lost its
     // head entry to a missing key never rides silently (AC2).
     final skippedEntries = <String>[];
+    final servingEntries = <ProviderQueueEntry>[];
     final chain = buildProviderQueueChain(
       entries,
       secrets: secrets,
@@ -450,6 +549,7 @@ final class ProviderQueueRuntime {
       mintChatGptCredentials: mintChatGptCredentials,
       skipped: skippedEntries,
       warnings: bindingWarnings,
+      servingEntries: servingEntries,
     );
     // gh-1617 review r2: the boot-time [onNotice] is often absent — the
     // host wires the agent AFTER the runtime is built. Every notice is
@@ -481,6 +581,7 @@ final class ProviderQueueRuntime {
     return ProviderQueueRuntime._(
       resolution,
       entries,
+      servingEntries,
       state,
       streamFunction,
       noticeListeners,
@@ -492,6 +593,20 @@ final class ProviderQueueRuntime {
 
   /// The resolved (refs materialized) queue entries.
   final List<ProviderQueueEntry> entries;
+
+  /// The entries that made it into the chain, in chain order (gh-2582):
+  /// keyless skips leave [entries] while the chain advances without
+  /// them, so the state cursor must index THIS list.
+  final List<ProviderQueueEntry> servingEntries;
+
+  /// The entry serving requests right now (the sticky cursor's entry,
+  /// gh-2582) — the per-entry `compaction` block rides from here. Null
+  /// only for an empty queue (never a built runtime).
+  ProviderQueueEntry? get activeEntry {
+    final index = state.currentIndex;
+    if (index < 0 || index >= servingEntries.length) return null;
+    return servingEntries[index];
+  }
 
   /// The sticky cursor + per-entry health (never persisted).
   final ProviderQueueState state;
@@ -509,6 +624,94 @@ final class ProviderQueueRuntime {
   /// handler, in attach order.
   void addNoticeListener(void Function(FallbackNotice notice) handler) =>
       _noticeListeners.add(handler);
+
+  /// The queue entry serving [modelId] right now, or `null` when no
+  /// entry names it (an off-queue `/model` switch). The sticky cursor's
+  /// entry answers first — two entries may name the same model id with
+  /// different explicit limits, and the cursor says which one is live —
+  /// then the first SERVING entry naming the id (the cursor can lag its
+  /// `recordCurrentIndex` mirror momentarily during a failover). The
+  /// cursor indexes the CHAIN (serving entries, gh-2582), so the lookup
+  /// walks [servingEntries] for the cursor check — a skipped head sharing
+  /// the id never answers for a serving entry (gh-2598 E3). The id
+  /// fallback keeps the raw [entries] walk (a skipped-only id stays
+  /// answerable); [entryForModel] is the identity-exact sibling.
+  ProviderQueueEntry? entryForModelId(String modelId) {
+    if (entries.isEmpty) return null;
+    final index = state.currentIndex;
+    if (index >= 0 &&
+        index < servingEntries.length &&
+        servingEntries[index].model == modelId) {
+      return servingEntries[index];
+    }
+    for (final entry in entries) {
+      if (entry.model == modelId) return entry;
+    }
+    return null;
+  }
+
+  /// The queue entry serving [model] right now, or `null` when none does
+  /// (an off-queue `/model` switch). The serving entry whose model id AND
+  /// endpoint match the live model wins (gh-2598 AC5): the chain builds
+  /// each entry's model with the entry's own endpoint
+  /// ([ProviderQueueEntry.baseUrl] or the provider catalog default), so
+  /// same-id entries are disambiguated by the endpoint the model
+  /// actually rides. Endpoints compare through
+  /// [ProviderQueueRuntime._normalizeBaseUrl] — the same
+  /// trailing-slash folding [ModelWindowKey.of] applies to the registry
+  /// keys, so one endpoint spelled two ways stays one identity (gh-2598
+  /// review r2). An entry WITHOUT an explicit `baseUrl` resolves its
+  /// side of the match against the catalog default — the chain-built
+  /// model rides that endpoint, and a raw `entry.baseUrl == null`
+  /// compare never matched it (the review's default-endpoint repro).
+  ///
+  /// The sticky cursor's entry is checked FIRST — the cursor is the
+  /// truthful "who serves now" signal (`_failover` records `next` before
+  /// the notice fires), and when two entries share one endpoint identity
+  /// (same id, one endpoint spelled two ways) the URL match alone cannot
+  /// say which pin is live; the cursor can. Before that fix the cursor
+  /// could lag its mirror during a failover notice and lend the OLD
+  /// entry's pin to the NEW entry's model (the gh-2584 AC5 publish read
+  /// entry 1's 700k pin onto entry 2's 800k identity). No cursor or
+  /// exact match falls back to the normalized scan, then to
+  /// [entryForModelId] (hosts/tests with rewritten base URLs keep the
+  /// cursor semantics).
+  ProviderQueueEntry? entryForModel(Model model) {
+    final id = model.id.trim();
+    final url = _normalizeBaseUrl(model.baseUrl);
+    final index = state.currentIndex;
+    if (index >= 0 && index < servingEntries.length) {
+      final cursor = servingEntries[index];
+      if (cursor.model.trim() == id && _endpointOf(cursor) == url) {
+        return cursor;
+      }
+    }
+    for (final entry in servingEntries) {
+      if (entry.model.trim() == id && _endpointOf(entry) == url) {
+        return entry;
+      }
+    }
+    return entryForModelId(model.id);
+  }
+
+  /// The endpoint [entry]'s chain-built model rides: the entry's own
+  /// [ProviderQueueEntry.baseUrl], else the provider catalog default —
+  /// `buildCatalogModel` resolves a null endpoint to the spec default.
+  String? _endpointOf(ProviderQueueEntry entry) => _normalizeBaseUrl(
+    entry.baseUrl ?? catalogProvider(entry.providerType)?.defaultBaseUrl,
+  );
+
+  /// Registry-key URL discipline ([ModelWindowKey._normalizeBaseUrl]):
+  /// trailing slashes fold away — saved entries and pinned chains
+  /// disagree on the trailing slash routinely; they are the same
+  /// endpoint.
+  static String? _normalizeBaseUrl(String? url) {
+    var normalized = (url ?? '').trim();
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
+    }
+    return normalized.isEmpty ? null : normalized;
+  }
 }
 
 /// The queue editor's per-entry health rows — pure so tests pin the byte

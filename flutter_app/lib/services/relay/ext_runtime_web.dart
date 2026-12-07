@@ -16,6 +16,8 @@ import 'dart:js_interop';
 
 import 'package:fa_browser_agent/fa_browser_agent.dart';
 
+typedef StatusBody = ({int status, String body});
+
 /// Port name the SW's UI port server serves (`agent_main.dart` drops every
 /// other port) — pinned across packages; agent_main owns the private twin.
 const _uiPortName = 'fa-ui-v2';
@@ -103,7 +105,7 @@ Future<bool> extOpenTab(String url) async {
 /// makes the browser attach the cookie jar (setting a `Cookie` header
 /// itself is a forbidden-header no-op). Returns null outside an extension
 /// context.
-Future<({int status, String body})?> extFetchString(String url) async {
+Future<StatusBody?> extFetchString(String url) async {
   if (!isExtensionHost()) return null;
   final init = ({'credentials': 'include'}).jsify() as JSObject;
   final response = await _pageFetch(url.toJS, init).toDart;

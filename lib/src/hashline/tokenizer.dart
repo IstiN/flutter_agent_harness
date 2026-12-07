@@ -13,6 +13,12 @@ import 'format.dart';
 import 'messages.dart';
 import 'types.dart';
 
+typedef LineNextIndex = ({int line, int nextIndex});
+typedef RangeNextIndex = ({HashlineRange range, int nextIndex});
+typedef TargetNextIndex = ({HashlineTarget target, int nextIndex});
+typedef PathEndFileHash = ({int pathEnd, String fileHash});
+typedef PathFileHash = ({String path, String? fileHash});
+
 const _charLineFeed = 10;
 const _charCarriageReturn = 13;
 const _charZero = 48;
@@ -93,7 +99,7 @@ List<String> splitHashlineLines(String text) {
 }
 
 /// Scans a bare positive line number at [index]; `null` when absent.
-({int line, int nextIndex})? _scanLineNumber(String line, int index, int end) {
+LineNextIndex? _scanLineNumber(String line, int index, int end) {
   if (index >= end || !_isNonZeroDigitCode(line.codeUnitAt(index))) {
     return null;
   }
@@ -166,7 +172,7 @@ int? _scanRangeSeparator(String line, int index, int end) {
 }
 
 /// Scans an `A.=B` header range (or a bare `A` when [allowSingle]).
-({HashlineRange range, int nextIndex})? _scanHeaderRange(
+RangeNextIndex? _scanHeaderRange(
   String line, [
   int index = 0,
   int? end,
@@ -334,7 +340,7 @@ int _consumeReplaceColon(String line, int index, int end) {
 
 /// Scans one `INS` suffix of the form `<keyword> N:` (e.g. `PRE 5:`);
 /// [makeTarget] builds the before/after variant.
-({HashlineTarget target, int nextIndex})? _scanInsertAnchorTarget(
+TargetNextIndex? _scanInsertAnchorTarget(
   String line,
   int cursor,
   int end,
@@ -357,11 +363,7 @@ int _consumeReplaceColon(String line, int index, int end) {
 
 /// Scans the `INS` edge suffixes `HEAD:` (insert at file start) and `TAIL:`
 /// (insert at file end) — no anchor line.
-({HashlineTarget target, int nextIndex})? _scanInsertEdgeTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanInsertEdgeTarget(String line, int cursor, int end) {
   final headEnd = _scanKeyword(line, cursor, end, hlInsertHead);
   if (headEnd != null) {
     return (
@@ -381,11 +383,7 @@ int _consumeReplaceColon(String line, int index, int end) {
 
 /// Scans the `.PRE N` / `.POST N` / `.HEAD` / `.TAIL` suffix of an `INS`
 /// hunk header.
-({HashlineTarget target, int nextIndex})? _scanInsertTarget(
-  String line,
-  int index,
-  int end,
-) {
+TargetNextIndex? _scanInsertTarget(String line, int index, int end) {
   if (index >= end || line.codeUnitAt(index) != _charDot) return null;
   final cursor = _skipWhitespace(line, index + 1, end);
   return _scanInsertAnchorTarget(
@@ -454,11 +452,7 @@ String? _scanMoveDest(String line, int index, int end) {
 /// Scans any hunk-header target at [start]. Families are tried in turn;
 /// within each family the `.BLK` variant precedes the plain keyword (as in
 /// the original single-chain order).
-({HashlineTarget target, int nextIndex})? _scanHunkAnchor(
-  String line,
-  int start,
-  int end,
-) {
+TargetNextIndex? _scanHunkAnchor(String line, int start, int end) {
   final cursor = _skipWhitespace(line, start, end);
   return _scanFileHunkTarget(line, cursor, end) ??
       _scanReplaceHunkTarget(line, cursor, end) ??
@@ -467,11 +461,7 @@ String? _scanMoveDest(String line, int index, int end) {
 }
 
 /// Scans the file-level targets (`REM`, `MV <dest>`) at [cursor].
-({HashlineTarget target, int nextIndex})? _scanFileHunkTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanFileHunkTarget(String line, int cursor, int end) {
   final rem = _scanRemTarget(line, cursor, end);
   if (rem != null) return rem;
   return _scanMoveTarget(line, cursor, end);
@@ -479,33 +469,21 @@ String? _scanMoveDest(String line, int index, int end) {
 
 /// Scans the replace-family targets (`SWAP.BLK N:`, `SWAP N.=M:`) at
 /// [cursor].
-({HashlineTarget target, int nextIndex})? _scanReplaceHunkTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanReplaceHunkTarget(String line, int cursor, int end) {
   final replaceBlock = _scanReplaceBlockTarget(line, cursor, end);
   if (replaceBlock != null) return replaceBlock;
   return _scanReplaceTarget(line, cursor, end);
 }
 
 /// Scans the delete-family targets (`DEL.BLK N`, `DEL N.=M`) at [cursor].
-({HashlineTarget target, int nextIndex})? _scanDeleteHunkTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanDeleteHunkTarget(String line, int cursor, int end) {
   final deleteBlock = _scanDeleteBlockTarget(line, cursor, end);
   if (deleteBlock != null) return deleteBlock;
   return _scanDeleteTarget(line, cursor, end);
 }
 
 /// Scans the insert-family targets (`INS.BLK.POST N:`, `INS.*`) at [cursor].
-({HashlineTarget target, int nextIndex})? _scanInsertHunkTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanInsertHunkTarget(String line, int cursor, int end) {
   final insertAfterBlock = _scanInsertAfterBlockTarget(line, cursor, end);
   if (insertAfterBlock != null) return insertAfterBlock;
   final insertEnd = _scanKeyword(line, cursor, end, hlInsertKeyword);
@@ -514,11 +492,7 @@ String? _scanMoveDest(String line, int index, int end) {
 }
 
 /// Scans the `REM` (remove-file) target at [cursor].
-({HashlineTarget target, int nextIndex})? _scanRemTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanRemTarget(String line, int cursor, int end) {
   final remEnd = _scanKeyword(line, cursor, end, hlRemKeyword);
   if (remEnd == null) return null;
   final next = _skipWhitespace(line, remEnd, end);
@@ -527,11 +501,7 @@ String? _scanMoveDest(String line, int index, int end) {
 }
 
 /// Scans the `MV <dest>` target at [cursor].
-({HashlineTarget target, int nextIndex})? _scanMoveTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanMoveTarget(String line, int cursor, int end) {
   final moveEnd = _scanKeyword(line, cursor, end, hlMoveKeyword);
   if (moveEnd == null) return null;
   final dest = _scanMoveDest(line, moveEnd, end);
@@ -541,11 +511,7 @@ String? _scanMoveDest(String line, int index, int end) {
 
 /// Scans the `SWAP.BLK N:` target at [cursor]; N resolves to a tree-sitter
 /// block range at apply time.
-({HashlineTarget target, int nextIndex})? _scanReplaceBlockTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanReplaceBlockTarget(String line, int cursor, int end) {
   final replaceBlockEnd = _scanKeyword(
     line,
     cursor,
@@ -566,11 +532,7 @@ String? _scanMoveDest(String line, int index, int end) {
 }
 
 /// Scans the `SWAP N.=M:` target at [cursor].
-({HashlineTarget target, int nextIndex})? _scanReplaceTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanReplaceTarget(String line, int cursor, int end) {
   final replaceEnd = _scanKeyword(line, cursor, end, hlReplaceKeyword);
   if (replaceEnd == null) return null;
   final range = _scanHeaderRange(line, replaceEnd, end, true);
@@ -583,11 +545,7 @@ String? _scanMoveDest(String line, int index, int end) {
 
 /// Scans the `DEL.BLK N` target at [cursor] — like `DEL N.=M`, takes no
 /// body and no trailing colon.
-({HashlineTarget target, int nextIndex})? _scanDeleteBlockTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanDeleteBlockTarget(String line, int cursor, int end) {
   final deleteBlockEnd = _scanKeyword(line, cursor, end, hlDeleteBlockKeyword);
   if (deleteBlockEnd == null) return null;
   final anchor = _scanLineNumber(
@@ -607,11 +565,7 @@ String? _scanMoveDest(String line, int index, int end) {
 
 /// Scans the `DEL N.=M` target at [cursor] — takes no body and no trailing
 /// colon; a colon here falls through to contamination detection.
-({HashlineTarget target, int nextIndex})? _scanDeleteTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanDeleteTarget(String line, int cursor, int end) {
   final deleteEnd = _scanKeyword(line, cursor, end, hlDeleteKeyword);
   if (deleteEnd == null) return null;
   final range = _scanHeaderRange(line, deleteEnd, end, true);
@@ -623,11 +577,7 @@ String? _scanMoveDest(String line, int index, int end) {
 
 /// Scans the `INS.BLK.POST N:` target at [cursor] — insert after the last
 /// line of the block at N.
-({HashlineTarget target, int nextIndex})? _scanInsertAfterBlockTarget(
-  String line,
-  int cursor,
-  int end,
-) {
+TargetNextIndex? _scanInsertAfterBlockTarget(String line, int cursor, int end) {
   final insertAfterBlockEnd = _scanKeyword(
     line,
     cursor,
@@ -673,7 +623,7 @@ int? _headerBodyEnd(String line) {
 /// The trailing `#XXXX` snapshot tag inside the bracketed header, when
 /// present and all-hex. We detect it from the suffix so the path may
 /// legitimately contain whitespace.
-({int pathEnd, String fileHash})? _scanTrailingHash(String line, int bodyEnd) {
+PathEndFileHash? _scanTrailingHash(String line, int bodyEnd) {
   final trailingHashStart = bodyEnd - hlFileHashLength - 1;
   if (trailingHashStart < hlFilePrefix.length ||
       line.codeUnitAt(trailingHashStart) != _charHash) {
@@ -697,7 +647,7 @@ bool _pathBodyClean(String line, int pathEnd) {
 }
 
 /// Parses a `[PATH]` / `[PATH#TAG]` header line; `null` when malformed.
-({String path, String? fileHash})? tryParseHeader(String line) {
+PathFileHash? tryParseHeader(String line) {
   if (!line.startsWith(hlFilePrefix)) return null;
   final bodyEnd = _headerBodyEnd(line);
   if (bodyEnd == null) return null;

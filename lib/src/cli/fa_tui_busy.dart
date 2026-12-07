@@ -1,12 +1,20 @@
 // The busy-row run machinery's message dispatch (the busy↔idle bracket,
 // phase relabels, the wedge-watchdog tick and its kaomoji cadence), split
-// out of fa_tui.dart (gh-1232 2800-line gate) as a library part — the
-// same pattern as fa_tui_heartbeat.dart, so the members stay
-// library-private and no public API moves.
-part of 'fa_tui.dart';
+// out of fa_tui.dart (gh-1232 2800-line gate) as a standalone library —
+// the same pattern as fa_tui_heartbeat.dart; members shared across the
+// facade files are promoted @internal, nothing else moves.
+import 'dart:async';
+
+import 'package:dart_tui/dart_tui.dart' hide stripAnsi;
+import 'package:meta/meta.dart';
+
+
+import 'fa_tui.dart';
 
 extension FaTuiModelBusy on FaTuiModel {
-  UiUpdate _handleBusyMsg(BusyMsg msg) {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleBusyMsg(BusyMsg msg) {
     // An in-busy phase relabel (silent post-answer work like
     // auto-compaction or durable-memory extraction) takes priority.
     if (msg.busy && msg.phase != null) return _handlePhaseRelabel(msg);
@@ -20,7 +28,9 @@ extension FaTuiModelBusy on FaTuiModel {
   /// The wedge watchdog's liveness push (issue #514): flips the busy row's
   /// label to `Stalled…` (and back) without touching the elapsed window —
   /// the stall is a STATE, not a phase relabel.
-  UiUpdate _handleRunStalled(RunStalledMsg msg) =>
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleRunStalled(RunStalledMsg msg) =>
       (copyWith(runStalled: msg.stalled), null);
 
   /// A phase relabel on a BUSY model: swap the label over the SAME elapsed
@@ -93,7 +103,9 @@ extension FaTuiModelBusy on FaTuiModel {
     };
   }
 
-  UiUpdate _handleSpinnerTick() {
+  /// Internal: shared across the fa_tui facade files.
+  @internal
+  UiUpdate handleSpinnerTick() {
     if (!busy) return (this, null);
     final now = DateTime.now().millisecondsSinceEpoch;
     if (busyLastEventMs > 0 &&
@@ -124,7 +136,7 @@ extension FaTuiModelBusy on FaTuiModel {
     // animates (AC4). A FA_KAOMOJI_FACE pin freezes the face entirely —
     // deterministic frames for the visual fixtures.
     final frame = spinnerFrame + 1;
-    final face = frame % kKaomojiSwapTicks == 0 && _kaomojiFacePin() == null
+    final face = frame % kKaomojiSwapTicks == 0 && kaomojiFacePin() == null
         ? kaomojiNextFaceIndex(kaomojiPick, kaomojiFace)
         : kaomojiFace;
     return (

@@ -135,6 +135,21 @@ yoclip/assets/images/promo/promo_teacher_light.png
 !.fah/packages.yaml
 !.fah/bootstrap.yaml
 !.fah/dap.json
+# gh-2607 revision v1.1: the project memory store joins the whitelist —
+# the git file layer commits `.fah/memory/` as content-addressed per-note
+# Markdown (notes/answers/questions + deleted/ tombstones), so a fresh
+# checkout carries prior legs' memory with no backend. The store's own
+# .fah/memory/.gitignore (written by the package's MemoryRepoInit) keeps
+# the derived ledger/clock/index files out; the write-through cache and
+# the local sync machinery are re-ignored here (local state by design).
+!.fah/memory/
+!.fah/memory/**
+.fah/memory/note/
+.fah/memory/answer/
+.fah/memory/question/
+.fah/memory/sync/
+.fah/memory/revisit/
+.fah/memory/queue/
 
 # Rework/verification run logs (transient artifacts — never committed).
 # gh-2185: logs never belong in git at all — the whole dir is local-only

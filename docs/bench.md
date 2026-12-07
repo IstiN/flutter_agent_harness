@@ -132,6 +132,34 @@ substitute a CUDA sandbox. The workflow assigns them to a modal shard
 automatically (`bench/harbor_fa/split_tasks.py` reads each task's
 `task.toml` `gpus` declaration).
 
+### Leg token economics (gh-2632)
+
+Every `fa` run exit prints ONE grep-able leg-economics line on the run's
+diagnostics channel (stderr on headless hosts, right next to the
+`fa-tokens:` segment-close line):
+
+```text
+token usage: requests=1453 input=456000 inputCached=251000 output=89000 compactions=6 duration=4h12m
+```
+
+`requests` counts finished assistant turns — the parent loop's AND task
+children's (every child turn folds into the meter where the task
+executor bills the subagent registry, so a leg that spawns review/rework
+specialists reports their spend too); `input` is the uncached prompt
+tokens and `inputCached` the cache-read tokens (the split the
+cache-busting experiments price — `input` + `inputCached` + `output` is
+the leg's reported spend); `compactions` counts the `compacted:` /
+`auto-compacted:` marker events (the mid-run context relief the A/B
+experiments compare); `duration` reuses the compaction pass format
+(`4h12m`, `2m05s`, `45.0s`). Token sums cover ONLY provider-reported
+usage — a provider that reports nothing prints `input=unknown`
+`inputCached=unknown` `output=unknown` (never zeros-as-data), while
+`requests` / `compactions` / `duration` stay real counts. Grep the
+captured leg log with `^token usage:` (stable single line, fixed field
+order) — no session-JSONL archaeology for the window-size / compaction
+policy / prompt-change A/B rows; the compaction summarizer's own spend
+stays visible via `compactions` and the session's `fa-tokens:` ledger.
+
 ### Timeout policy (gh-1556)
 
 Progress-watch is the bench default on every shard: the workflow exports
@@ -163,6 +191,39 @@ margin) into the fa session, so fa can steer its own wrap-up (drain
 background jobs, land partial results) before the guillotine; the exact
 value is audited in the trial's `fa-timeout-metadata.json`. With no
 adapter cap the export is absent — fa never invents a clock.
+
+### Background-job waits: end the turn (gh-2494)
+
+The bench spends real money when an agent waits for background shell
+work by polling. The measured shape: factory run 46186528757 (gh-2479)
+started `dart test` in the background, then spent **81 minutes** in 201
+`sleep 55; echo tick` cycles plus 214 `bash_job output/status` calls —
+each distinct id/argument bought a new full-history model turn and the
+run died unfinished; the gh-2554 recurrence (logs 46473574971/46495274536)
+made **499 model requests / 660 tool calls, 472 of them shell** with
+varying `sleep 420; grep` / `sleep 300; grep` waits. The working control
+(`experiment/headless-probe`, run 46196474435) armed one background job,
+ended its turn, took the settle wake, read the log once, and finished in
+4 turns at $0.0026.
+
+- **Good pattern:** arm the work (`bash background: true`) → do other
+  work or **end your turn** → the headless drain holds the run alive and
+  the settle notice starts the reaction turn → read the result once →
+  finish. The one model-visible drain-entry notice names the live job ids
+  and the quiet-liveness configuration.
+- **Bad pattern:** `sleep N; echo tick` cycles, repeated
+  `bash_job status`/`output` probes, or any wait loop — each cycle is a
+  new full-history turn and pins the runner.
+- **Shell-side observation** (only when the watcher must stay in the
+  shell): arm ONE watcher job with its own break condition —
+  `bash background: true` with something like
+  `until grep -q 'BUILD_DONE' out.log; do sleep 15; done; grep 'BUILD_DONE' out.log`
+  — then end the agent turn. One job that exits when the condition hits
+  beats a model-driven metronome.
+
+The drain ceiling (`headless.shellJobDrainMs`, 30 min) and the 10-round
+cap stay the honest fallback: a job that never settles detaches with the
+detach summary — the run exits instead of hanging.
 
 ### Shard startup failures (gh-1658)
 

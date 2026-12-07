@@ -14,6 +14,9 @@ import 'package:image/image.dart';
 
 import 'media_reference_images.dart';
 
+typedef ShrinkStepPair = (int, int);
+typedef TargetWidthTargetHeight = ({int targetWidth, int targetHeight});
+
 /// Maximum width/height for inline images (pi's `maxWidth`/`maxHeight`).
 const defaultImageMaxDimension = 2000;
 
@@ -278,7 +281,7 @@ InlineImageResult? shrinkInlineImageToFit(
 
 /// One 0.75 shrink step of the inline-image shrink loop (a dimension already
 /// at 1 stays there).
-(int, int) nextShrinkStep(int width, int height) =>
+ShrinkStepPair nextShrinkStep(int width, int height) =>
     (width == 1 ? 1 : width * 3 ~/ 4, height == 1 ? 1 : height * 3 ~/ 4);
 
 /// The shrink loop's safety valves: the step stalls at 1x1 or when the 0.75
@@ -324,7 +327,7 @@ Image bakeExifOrientation(Image decoded) {
 /// The initial resize target: the original dimensions when already within
 /// [maxDimension], else the aspect-preserving clamp to it (pi's
 /// `targetWidth`/`targetHeight`).
-({int targetWidth, int targetHeight}) clampToMaxDimension(
+TargetWidthTargetHeight clampToMaxDimension(
   int width,
   int height,
   int maxDimension,

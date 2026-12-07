@@ -56,7 +56,10 @@ final class MediaSlot {
 /// secrets/session-keys stores and are resolved at call time.
 final class MediaSlotOverride {
   /// Creates an override. [providerKind], [baseUrl], and [modelId] should
-  /// all be non-empty for the override to be usable.
+  /// all be non-empty for the override to be usable. [keyless] records a
+  /// DELIBERATE no-credential selection (gh-2660): the slot is called with
+  /// the EMPTY key and no secret name is probed — never conflated with the
+  /// `apiKeyName == null` "inherit the main connection's key" case.
   const MediaSlotOverride({
     required this.providerKind,
     required this.baseUrl,
@@ -66,6 +69,7 @@ final class MediaSlotOverride {
     this.providerId,
     this.useMainConnection = false,
     this.unsupported = false,
+    this.keyless = false,
   });
 
   /// Restores an override from its JSON form (see [toJson]).
@@ -79,6 +83,7 @@ final class MediaSlotOverride {
         providerId: json['providerId']?.toString(),
         useMainConnection: json['useMainConnection'] == true,
         unsupported: json['unsupported'] == true,
+        keyless: json['keyless'] == true,
       );
 
   /// Provider adapter kind; the media tools speak the OpenAI-compatible
@@ -118,6 +123,11 @@ final class MediaSlotOverride {
   /// slot as a capability. Mutually exclusive with [useMainConnection].
   final bool unsupported;
 
+  /// DELIBERATE no-credential selection (gh-2660): the endpoint is called
+  /// with the EMPTY key. Legacy configs without the field keep the legacy
+  /// interpretation (a null [apiKeyName] inherits the main key).
+  final bool keyless;
+
   /// JSON form persisted in the store file; absent fields stay absent.
   Map<String, dynamic> toJson() => {
     'providerKind': providerKind,
@@ -128,6 +138,7 @@ final class MediaSlotOverride {
     'providerId': providerId,
     if (useMainConnection) 'useMainConnection': true,
     if (unsupported) 'unsupported': true,
+    if (keyless) 'keyless': true,
   };
 
   @override
@@ -137,7 +148,10 @@ final class MediaSlotOverride {
 /// The effective endpoint one media call should use — the resolved merge of
 /// a slot override (if any) and the main connection.
 final class MediaEndpoint {
-  /// Creates an endpoint descriptor.
+  /// Creates an endpoint descriptor. [keyless] marks a DELIBERATE
+  /// no-credential endpoint (gh-2660): the EMPTY [apiKey] is the intended
+  /// credential — a local server that takes no Authorization header —
+  /// and must not fail the usability gate.
   const MediaEndpoint({
     required this.providerKind,
     required this.baseUrl,
@@ -145,6 +159,7 @@ final class MediaEndpoint {
     required this.apiKey,
     required this.fromOverride,
     this.voice,
+    this.keyless = false,
   });
 
   /// Provider adapter kind (usable media endpoints are
@@ -160,12 +175,18 @@ final class MediaEndpoint {
 
   /// The resolved API key: the override's named key when it resolved, the
   /// main connection's session key otherwise. Empty means "no usable
-  /// credential" — the endpoint is not usable.
+  /// credential" — unless [keyless] marks the endpoint as deliberately
+  /// credential-free.
   final String apiKey;
 
   /// True when the endpoint came from a slot override rather than the main
   /// connection.
   final bool fromOverride;
+
+  /// DELIBERATE no-credential selection (gh-2660). The endpoint is called
+  /// with the EMPTY key — the usability gate must not refuse it and no
+  /// secret name may be probed for it.
+  final bool keyless;
 
   /// The slot override's default voice (TTS only); null when the override
   /// sets none or the endpoint came from the main connection.
@@ -342,10 +363,12 @@ class MediaModelsStore extends ChangeNotifier {
     }
     // A slot override is its own provider configuration: it NEVER inherits
     // the main connection key. Only the override's named key applies;
-    // without one the endpoint is unusable (no key is sent anywhere).
+    // without one the endpoint is unusable (no key is sent anywhere) —
+    // unless the override is DELIBERATELY keyless (gh-2660): the EMPTY key
+    // is the intended credential and no secret name is probed.
     var apiKey = '';
     final keyName = override.apiKeyName;
-    if (keyName != null && keyName.isNotEmpty) {
+    if (!override.keyless && keyName != null && keyName.isNotEmpty) {
       apiKey = (await resolveKey?.call(keyName)) ?? '';
     }
     return _usable(
@@ -356,6 +379,7 @@ class MediaModelsStore extends ChangeNotifier {
         apiKey: apiKey,
         fromOverride: true,
         voice: override.voice,
+        keyless: override.keyless,
       ),
     );
   }
@@ -371,7 +395,10 @@ class MediaModelsStore extends ChangeNotifier {
         endpoint.providerKind == 'openai-completions' ||
         endpoint.providerKind == 'minimax';
     if (!ok) return null;
-    if (endpoint.modelId.isEmpty || endpoint.apiKey.isEmpty) return null;
+    if (endpoint.modelId.isEmpty) return null;
+    // gh-2660: a keyless endpoint's EMPTY credential is intended — the
+    // gate refuses only an UNINTENDED empty key.
+    if (endpoint.apiKey.isEmpty && !endpoint.keyless) return null;
     return MediaEndpoint(
       providerKind: endpoint.providerKind,
       baseUrl: endpoint.baseUrl.isEmpty ? defaultBaseUrl : endpoint.baseUrl,
@@ -379,6 +406,7 @@ class MediaModelsStore extends ChangeNotifier {
       apiKey: endpoint.apiKey,
       fromOverride: endpoint.fromOverride,
       voice: endpoint.voice,
+      keyless: endpoint.keyless,
     );
   }
 

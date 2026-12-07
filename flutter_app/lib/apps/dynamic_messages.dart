@@ -15,6 +15,8 @@ import 'package:fa_ui/fa_ui.dart' show FaChatMessage;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
+typedef IntFaChatMessagePair = (int, FaChatMessage);
+
 /// Host side of interactive dynamic messages (issue #102): the session-
 /// scoped lifecycle around the agent's `dynamic_message` tool. Owns the
 /// widget definitions presented in the CURRENT session, their live JS
@@ -193,7 +195,7 @@ class DynamicMessagesService extends ChangeNotifier {
   /// `dynamic_widget` record — where insertIndex counts message records
   /// seen before the record on the chain (the marker lands right after the
   /// assistant reply that emitted it).
-  Future<List<(int, FaChatMessage)>> adoptBranch(
+  Future<List<IntFaChatMessagePair>> adoptBranch(
     List<SessionRecord> records,
   ) async {
     final sessionId = _sessionIdOf();

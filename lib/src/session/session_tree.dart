@@ -26,6 +26,25 @@ import 'session_record.dart';
 import 'session_storage.dart';
 import 'windowed_session_storage.dart';
 
+typedef DroppedByBudgetHasOlder = ({int droppedByBudget, bool hasOlder});
+typedef MessagesSeqMap = ({List<Message> messages, TranscriptSeqMap seqMap});
+typedef MessagesSeqsIndex = ({
+  List<Message> messages,
+  List<int?> seqs,
+  RecordSeqIndex index,
+});
+typedef ListListRecordSeqIndexTriple = (
+  List<ChatTranscriptRow>,
+  List<int?>,
+  RecordSeqIndex,
+);
+typedef ThinkingLevelModelActiveToolNames = ({
+  String thinkingLevel,
+  SessionModelPin? model,
+  List<String>? activeToolNames,
+});
+typedef CompactionTransformLists = (List<SessionRecord>, List<SessionRecord>);
+
 /// Prefix wrapping a compaction summary when it is projected into the model
 /// context. Ported from pi's `COMPACTION_SUMMARY_PREFIX`.
 const compactionSummaryPrefix =
@@ -342,7 +361,7 @@ final class Session {
   /// head); `hasOlder` reports records above the window — the loaded
   /// projection is a TAIL of the file either way. A full storage reports
   /// nothing dropped and nothing older.
-  ({int droppedByBudget, bool hasOlder}) resumeWalkReport() {
+  DroppedByBudgetHasOlder resumeWalkReport() {
     final storage = _storage;
     if (storage is! WindowedSessionStorage) {
       return (droppedByBudget: 0, hasOlder: false);
@@ -773,8 +792,7 @@ final class Session {
   /// of an explicit path with the file alias of every emitted message —
   /// the incremental twin of [buildTranscriptProjection] for hosts that
   /// grow an accumulated view (the windowed external-append watcher).
-  Future<({List<Message> messages, TranscriptSeqMap seqMap})>
-  projectPathWithSeqs(List<SessionRecord> path) async {
+  Future<MessagesSeqMap> projectPathWithSeqs(List<SessionRecord> path) async {
     final seqs = RecordSeqIndex(await getEntries());
     final messages = <Message>[];
     final aligned = <int?>[];
@@ -804,8 +822,7 @@ final class Session {
   /// [classicHidden] are the records a classic summary folded away; they
   /// ride the summary as a hidden-segments index (issue #266 F1a) so the
   /// agent can consult and reopen what it can no longer see.
-  Future<({List<Message> messages, List<int?> seqs, RecordSeqIndex index})>
-  _projectTranscript(
+  Future<MessagesSeqsIndex> _projectTranscript(
     List<SessionRecord> path, {
     List<SessionRecord> classicHidden = const [],
   }) async {
@@ -823,8 +840,7 @@ final class Session {
   /// [_projectTranscript] with the gh-2554 chat-presentation channel:
   /// every row carries the compaction-engine record kind that produced it
   /// (cards, expand controls, hidden markers), `null` for ordinary rows.
-  Future<(List<ChatTranscriptRow>, List<int?>, RecordSeqIndex)>
-  _projectTranscriptRows(
+  Future<ListListRecordSeqIndexTriple> _projectTranscriptRows(
     List<SessionRecord> path, {
     List<SessionRecord> classicHidden = const [],
   }) async {
@@ -1016,12 +1032,7 @@ final class Session {
     return [...messages, UserMessage.text(block)];
   }
 
-  ({
-    String thinkingLevel,
-    SessionModelPin? model,
-    List<String>? activeToolNames,
-  })
-  _deriveState(List<SessionRecord> path) {
+  ThinkingLevelModelActiveToolNames _deriveState(List<SessionRecord> path) {
     var thinkingLevel = 'off';
     SessionModelPin? model;
     List<String>? activeToolNames;
@@ -1144,9 +1155,7 @@ final class Session {
   /// `(kept, dropped)` — dropped is what the summary folded away
   /// (issue #266 F1a). A path with no classic compaction passes through
   /// unchanged.
-  (List<SessionRecord>, List<SessionRecord>) _applyCompactionTransform(
-    List<SessionRecord> path,
-  ) {
+  CompactionTransformLists _applyCompactionTransform(List<SessionRecord> path) {
     CompactionRecord? compaction;
     var compactionIndex = -1;
     for (var i = 0; i < path.length; i++) {

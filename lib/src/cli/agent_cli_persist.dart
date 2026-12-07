@@ -1,15 +1,37 @@
-part of 'agent_cli.dart';
+library;
+
+import 'dart:convert';
+
+import 'package:meta/meta.dart';
+
+import '../agent/agent_loop_events.dart' show AgentEvent, MessageEndEvent;
+import '../compaction/compaction.dart' show CompactionEngine;
+import '../session/session_chunk_reader.dart'
+    show heavyScanGuardLines, sessionSizeIfHeavy;
+import '../session/ledger_caps.dart';
+import '../session/obligations_ledger.dart';
+import '../session/session_repo.dart';
+import '../session/session_search.dart';
+import '../session/session_tree.dart' show Session;
+import '../ttsr/ttsr_controller.dart'
+    show ttsrInjectionCustomType, ttsrInjectionRecordType;
+import '../context.dart' show UserMessage;
+import '../types.dart';
+import '../user_text.dart' show userMessageText;
+import 'agent_cli.dart';
 
 // Session-persistence members of [AgentCli] — split out of `agent_cli.dart`
 // to keep it under the repo's 2800-line size gate. Same library (a `part
-// of`), so the extension sees the class's private fields (`_session`,
-// `_persistedCount`) with no visibility change.
+// of`), so the extension sees the class's private fields (`session`,
+// `persistedCount`) with no visibility change.
 
 extension AgentCliPersist on AgentCli {
   /// Persists a single message as soon as the agent adds it to the transcript.
-  /// Keeps [_persistedCount] aligned so [_afterRun] only writes anything the
+  /// Keeps [persistedCount] aligned so [_afterRun] only writes anything the
   /// listener may have missed (e.g. a crash between the append and the await).
-  Future<void> _persistIncremental(AgentEvent event) async {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> persistIncremental(AgentEvent event) async {
     if (event is! MessageEndEvent) return;
     final message = event.message;
     // Aborted assistant streams are incomplete; TTSR's discard mode prunes
@@ -21,28 +43,28 @@ extension AgentCliPersist on AgentCli {
         !config.persistAbortedPartials) {
       return;
     }
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     // Issue #437: a steered message merged at the step boundary carries
     // the SAME object the steering FIFO queued at accept — consume its
     // entry here (panel delivered + consumed marker), even if the append
     // below is skipped as already-counted.
-    if (message is UserMessage && _pendingSteering.isNotEmpty) {
-      final index = _pendingSteering.indexWhere(
+    if (message is UserMessage && pendingSteering.isNotEmpty) {
+      final index = pendingSteering.indexWhere(
         (entry) => identical(entry.message, message),
       );
       if (index >= 0) {
-        final entry = _pendingSteering.removeAt(index);
+        final entry = pendingSteering.removeAt(index);
         // Bounded persist re-attempt (issue #2249 AC1): a failed accept
         // append gets exactly one fresh append per delivery attempt.
-        final recordId = await _retrySteeringPersist(entry);
-        await _steeringDelivered(message, recordId, entry.panel);
+        final recordId = await retrySteeringPersist(entry);
+        await steeringDelivered(message, recordId, entry.panel);
       }
     }
-    final messages = _agent.state.messages;
-    if (_persistedCount >= messages.length) return;
+    final messages = agent.state.messages;
+    if (persistedCount >= messages.length) return;
     final recordId = await session.appendMessage(message);
-    _persistedCount++;
+    persistedCount++;
     if (message is UserMessage) {
       await _ingestObligations(message, recordId);
     }
@@ -58,12 +80,12 @@ extension AgentCliPersist on AgentCli {
   /// persistence, and the writer's cumulative state rides the next
   /// successful snapshot.
   Future<void> _ingestObligations(UserMessage message, String recordId) async {
-    if (_effectiveCompactionEngine() == CompactionEngine.classic) {
+    if (effectiveCompactionEngine() == CompactionEngine.classic) {
       return;
     }
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
-    final writer = await _obligationsWriterFor(session);
+    final writer = await obligationsWriterFor(session);
     final payload = writer.ingest(
       text: userMessageText(message.content),
       sourceRecordId: recordId,
@@ -105,9 +127,9 @@ extension AgentCliPersist on AgentCli {
   /// passive ingest above, failures are RETURNED — the agent must see
   /// that its close did not land.
   Future<String> closeObligation(String id, String status) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return 'no session is open — the ledger is empty';
-    final writer = await _obligationsWriterFor(session);
+    final writer = await obligationsWriterFor(session);
     if (id.isEmpty) return _obligationsListing(writer.ledger);
     final parsed = switch (status) {
       'done' => ObligationStatus.done,
@@ -140,16 +162,18 @@ extension AgentCliPersist on AgentCli {
   /// tail, and a resident-view rehydration would let the next snapshot
   /// silently erase every entry under it (#488 class, review-blocking on
   /// this slice). Rebuilt lazily when the session switches.
-  Future<ObligationsLedgerWriter> _obligationsWriterFor(Session session) async {
-    final existing = _obligationsWriter;
-    if (existing != null && identical(_obligationsWriterSession, session)) {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<ObligationsLedgerWriter> obligationsWriterFor(Session session) async {
+    final existing = obligationsWriter;
+    if (existing != null && identical(obligationsWriterSession, session)) {
       return existing;
     }
     // Session switch (gh-1590): land the previous session's coalesced
     // ingest into ITS file before the writer swaps — the entries belong
     // to that session's transcript (the deduper suppresses a no-op).
     if (existing != null) {
-      final previous = _obligationsWriterSession;
+      final previous = obligationsWriterSession;
       if (previous != null) {
         await _appendObligationsSnapshot(
           previous,
@@ -161,12 +185,12 @@ extension AgentCliPersist on AgentCli {
     // gh-1590: the persist window opens with the (re)hydrated writer —
     // a session switch never inherits the previous session's window or
     // dedupe state (the same reset `_rehydrateJobBoard` performs).
-    _obligationsPersistThrottle.reset();
-    _obligationsPersistDeduper.reset();
+    obligationsPersistThrottle.reset();
+    obligationsPersistDeduper.reset();
     final ledger = await _latestObligationsFromScan(session);
     final writer = ObligationsLedgerWriter(initial: ledger);
-    _obligationsWriterSession = session;
-    _obligationsWriter = writer;
+    obligationsWriterSession = session;
+    obligationsWriter = writer;
     // Issue #2384: the boot reconciliation pass — a resumed session's
     // zombies resolve HERE (fired waits auto-close, aged opens go
     // stale), not on the next explicit close. Forced: a reconciliation
@@ -178,7 +202,7 @@ extension AgentCliPersist on AgentCli {
   /// The latest snapshot payload over the session's full file chain (the
   /// repo's streamed, rotation-aware scan), or an empty ledger.
   Future<ObligationsLedger> _latestObligationsFromScan(Session session) async {
-    final repo = _repo;
+    final repo = this.repo;
     if (repo is! JsonlSessionRepo) return const ObligationsLedger([]);
     final records = await repo.readCustomRecordsOfType(
       await session.getMetadata(),
@@ -197,8 +221,8 @@ extension AgentCliPersist on AgentCli {
   Future<SessionSearchOutcome> searchSessionArchive(
     SessionSearchQuery query,
   ) async {
-    final session = _session;
-    final repo = _repo;
+    final session = this.session;
+    final repo = this.repo;
     if (session == null || repo is! JsonlSessionRepo) {
       return _unsearchableOutcome();
     }
@@ -227,7 +251,7 @@ extension AgentCliPersist on AgentCli {
   /// The heavy-file guard line for the searched session, or '' when the
   /// file is under the warn bound (issue #1882 AC3).
   Future<String> _searchSizeNote(String path) async {
-    final heavyScan = await sessionSizeIfHeavy(_env, path);
+    final heavyScan = await sessionSizeIfHeavy(env, path);
     if (heavyScan == null) return '';
     return heavyScanGuardLines(heavyScan, path).first;
   }
@@ -266,10 +290,10 @@ extension AgentCliPersist on AgentCli {
     required String resultText,
     required Map<String, dynamic> arguments,
   }) async {
-    if (_effectiveCompactionEngine() == CompactionEngine.classic) {
+    if (effectiveCompactionEngine() == CompactionEngine.classic) {
       return 'classic engine — no obligations ledger';
     }
-    final session = _session;
+    final session = this.session;
     if (session == null) return 'no session is open — no ledger';
     final scheduledId = RegExp(r'^scheduled (\S+) for ').firstMatch(resultText);
     if (scheduledId == null) {
@@ -277,7 +301,7 @@ extension AgentCliPersist on AgentCli {
           'pending-wait entry written';
     }
     final text = arguments['text'];
-    final writer = await _obligationsWriterFor(session);
+    final writer = await obligationsWriterFor(session);
     final payload = writer.ingestPendingWait(
       text: text is String ? text : '',
       sourceRecordId: scheduledId.group(1)!,
@@ -306,7 +330,7 @@ extension AgentCliPersist on AgentCli {
     ObligationsLedgerWriter writer, {
     bool force = false,
   }) async {
-    final fired = await _scheduledReceipts.deliveredIds();
+    final fired = await scheduledReceipts.deliveredIds();
     final payload = writer.reconcile(
       // The gh-1590 clock seam: reconciliation ages read the same pinned
       // clock the persist windows do, so tests stay deterministic.
@@ -314,7 +338,7 @@ extension AgentCliPersist on AgentCli {
       firedScheduledIds: fired,
     );
     if (payload == null) return;
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     await _appendObligationsSnapshot(session, payload, force: force);
   }
@@ -336,7 +360,7 @@ extension AgentCliPersist on AgentCli {
     // not append (every no-ledger session would grow one at teardown)
     // and must not stamp a persist window.
     if (payload.isEmpty) return false;
-    if (!force && !_obligationsPersistThrottle.shouldPersistNow()) {
+    if (!force && !obligationsPersistThrottle.shouldPersistNow()) {
       return false;
     }
     // Issue #2384 AC3 — the FILE wins for entries memory did not mutate
@@ -346,8 +370,8 @@ extension AgentCliPersist on AgentCli {
     // only what it mutated (a close the file has not taken yet). The
     // scan runs on the LANDING path only — the gate above already
     // decided this snapshot is worth writing.
-    final writer = _obligationsWriter;
-    if (writer != null && identical(_obligationsWriterSession, session)) {
+    final writer = obligationsWriter;
+    if (writer != null && identical(obligationsWriterSession, session)) {
       final merged = writer.mergeFromFile(
         await _latestObligationsFromScan(session),
       );
@@ -356,20 +380,20 @@ extension AgentCliPersist on AgentCli {
     // Serialize ONCE — the dedupe key must be the exact payload that
     // gets appended.
     final json = jsonEncode(payload);
-    if (!_obligationsPersistDeduper.shouldPersist(json)) return false;
+    if (!obligationsPersistDeduper.shouldPersist(json)) return false;
     try {
       await session.appendCustomEntry(
         customType: obligationsLedgerRecordType,
         data: payload,
       );
-      _obligationsPersistDeduper.confirmPersisted();
-      _obligationsPersistThrottle.confirmPersisted();
+      obligationsPersistDeduper.confirmPersisted();
+      obligationsPersistThrottle.confirmPersisted();
       return true;
     } on Object {
       // Swallowed deliberately (LedgerSnapshotDeduper protocol note): a
       // failed append must not poison every later write — roll the
       // deduper back so the retried identical snapshot is NOT skipped.
-      _obligationsPersistDeduper.revertFailedPersist();
+      obligationsPersistDeduper.revertFailedPersist();
       return false;
     }
   }
@@ -379,8 +403,10 @@ extension AgentCliPersist on AgentCli {
   /// elapsed, so the gate passes naturally. The reconciliation pass
   /// (issue #2384) rides every flush: it is the "next ledger pass" the
   /// fired-receipt auto-close and the stale age-out wait for.
-  Future<void> _flushCoalescedObligations() async {
-    if ((_session, _obligationsWriter) case (
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> flushCoalescedObligations() async {
+    if ((session, obligationsWriter) case (
       final Session session,
       final ObligationsLedgerWriter writer,
     )) {
@@ -395,10 +421,12 @@ extension AgentCliPersist on AgentCli {
   /// never hold the isolate at process exit. The reconciliation pass
   /// (issue #2384) runs first — the final state the flush lands is a
   /// reconciled one.
-  Future<void> _flushObligationsLedger() async {
-    _obligationsPersistThrottle.dispose();
-    final session = _session;
-    final writer = _obligationsWriter;
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> flushObligationsLedger() async {
+    obligationsPersistThrottle.dispose();
+    final session = this.session;
+    final writer = obligationsWriter;
     if (session == null || writer == null) return;
     await _reconcileObligationsLedger(writer, force: true);
     await _appendObligationsSnapshot(
@@ -411,14 +439,16 @@ extension AgentCliPersist on AgentCli {
   /// Handles a CodeMie auth-session expiry if [message] matches one. Returns
   /// `true` when the expiry was handled and the turn is finished.
 
-  Future<void> _persistMessages() async {
-    final session = _session;
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> persistMessages() async {
+    final session = this.session;
     if (session == null) return;
-    final messages = _agent.state.messages;
-    for (final message in messages.skip(_persistedCount)) {
+    final messages = agent.state.messages;
+    for (final message in messages.skip(persistedCount)) {
       await session.appendMessage(message);
     }
-    _persistedCount = messages.length;
+    persistedCount = messages.length;
   }
 
   /// Persists a stuck-call liveness record (`tool_heartbeat` /
@@ -430,11 +460,13 @@ extension AgentCliPersist on AgentCli {
   /// partial-output pointer) pass through the host's redaction pipeline
   /// first: the session JSONL is an audit surface and must not leak
   /// secrets the in-run hooks already mask elsewhere (gh-1054 review).
-  Future<void> _persistToolLivenessRecord(
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> persistToolLivenessRecord(
     String customType,
     Map<String, Object?> data,
   ) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     final pipeline = config.redactionPipeline;
     final safe = pipeline == null
@@ -451,7 +483,9 @@ extension AgentCliPersist on AgentCli {
   /// The args summary for a liveness record: the command for shell calls,
   /// otherwise the truncated JSON of the arguments — the record must name
   /// WHAT was stuck without bloating the ledger.
-  Object? _stuckArgsSummary(Map<String, dynamic> args) {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Object? stuckArgsSummary(Map<String, dynamic> args) {
     const cap = 500;
     final command = args['command'];
     if (command is String) {
@@ -463,13 +497,15 @@ extension AgentCliPersist on AgentCli {
   }
 
   /// Persists one in-memory [message] at the session leaf on demand (the
-  /// checkpoint/rewind controller's sink), keeping [_persistedCount] aligned
+  /// checkpoint/rewind controller's sink), keeping [persistedCount] aligned
   /// so the run-end batch persistence skips it. Returns the new record id.
-  Future<String> _persistOneMessage(Message message) async {
-    final session = _session;
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<String> persistOneMessage(Message message) async {
+    final session = this.session;
     if (session == null) return '';
     final id = await session.appendMessage(message);
-    _persistedCount++;
+    persistedCount++;
     return id;
   }
 
@@ -477,13 +513,15 @@ extension AgentCliPersist on AgentCli {
   /// sink): the reminder as a hidden `ttsr-injection` custom message (it
   /// projects into context as a user message and survives compaction) plus a
   /// `ttsr_injection` record of the rule names for session restore. Bumps
-  /// [_persistedCount] by one — the in-memory injection message then counts
+  /// [persistedCount] by one — the in-memory injection message then counts
   /// as persisted.
-  Future<void> _persistTtsrInjection(
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> persistTtsrInjection(
     String content,
     List<String> ruleNames,
   ) async {
-    final session = _session;
+    final session = this.session;
     if (session == null) return;
     await session.appendCustomMessageEntry(
       customType: ttsrInjectionCustomType,
@@ -495,7 +533,7 @@ extension AgentCliPersist on AgentCli {
       customType: ttsrInjectionRecordType,
       data: {'rules': ruleNames},
     );
-    _persistedCount++;
+    persistedCount++;
   }
 
   /// Composes the pending-wait watcher onto the agent's `afterToolCall`
@@ -507,9 +545,11 @@ extension AgentCliPersist on AgentCli {
   /// recording — a silently-dropped ledger note must stay discoverable
   /// (it used to be constructed and discarded, indistinguishable from
   /// success).
-  void _attachObligationPendingWaits() {
-    final priorAfter = _agent.afterToolCall;
-    _agent.afterToolCall = (context, cancelToken) async {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  void attachObligationPendingWaits() {
+    final priorAfter = agent.afterToolCall;
+    agent.afterToolCall = (context, cancelToken) async {
       if (!context.isError && context.toolCall.name == 'schedule_message') {
         try {
           final outcome = await recordPendingWait(

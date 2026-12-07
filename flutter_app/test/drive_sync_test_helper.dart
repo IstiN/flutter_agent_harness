@@ -68,14 +68,14 @@ Future<DriveSyncController> makeDriveStatusController({
       now: () => DateTime.utc(2026),
     ),
     scope: scope,
-    identity: testDriveIdentity,
+    initialIdentity: testDriveIdentity,
     autoLoad: false,
   );
   await controller.refresh();
   return controller;
 }
 
-final class NoopDriveProvider implements RemoteDriveProvider {
+final class NoopDriveProvider implements DriveSyncProvider {
   @override
   String get providerId => 'test-drive';
   @override

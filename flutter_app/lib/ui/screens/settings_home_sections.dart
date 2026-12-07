@@ -1,10 +1,39 @@
-part of 'settings.dart';
+import 'dart:async';
 
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa_ui/fa_ui.dart' as faui;
+
+import 'package:fa/services/agent_service.dart';
+import 'package:fa/apps/apps_store.dart';
+import 'package:fa/services/analytics.dart';
+import 'package:fa/services/app_log.dart';
+import 'package:fa/services/last_connection.dart';
+import 'package:fa/services/launcher_layout_store.dart';
+import 'package:fa/services/media_models_store.dart';
+import 'package:fa/services/provider_registry.dart';
+import 'package:fa/transformers_js/transformers_js_types.dart';
+import 'package:fa/services/mobile/mobile_services.dart';
+import 'package:fa/ui/screens/mobile_consent_screen.dart';
+import 'package:fa/ui/screens/models_settings_page.dart';
+import 'package:fa/ui/screens/onboarding_screen.dart';
+import 'package:fa/ui/screens/providers_section.dart';
+import 'package:fa/webllm/webllm_types.dart';
+
+import 'settings.dart';
+
+/// Internal: shared across the settings facade files.
 /// The settings "Models" row: opens the dedicated [ModelsSettingsPage]
 /// (presets, chat model, task roles, the provider queue, media slots) so
 /// the top level stays provider-focused.
-class _ModelsRow extends StatelessWidget {
-  const _ModelsRow({required this.onTap});
+class ModelsRow extends StatelessWidget {
+  const ModelsRow({super.key, required this.onTap});
 
   final VoidCallback onTap;
 
@@ -150,7 +179,7 @@ class ResetAppsSection extends StatelessWidget {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: faui.FaDesignTokens.of(dialogContext).surface1,
         surfaceTintColor: Colors.transparent,
-        shape: _settingsDialogShape(dialogContext),
+        shape: settingsDialogShape(dialogContext),
         icon: Icon(
           Icons.warning_amber_rounded,
           color: faui.FaDesignTokens.of(dialogContext).danger,
@@ -468,10 +497,11 @@ class DebugLogsSection extends StatelessWidget {
   }
 }
 
+/// Internal: shared across the settings facade files.
 /// The small "coder" chip shown next to WebLLM presets that are
 /// code-specialized ([WebLlmModelPreset.isCoder], the Qwen2.5-Coder family).
-class _CoderBadge extends StatelessWidget {
-  const _CoderBadge();
+class CoderBadge extends StatelessWidget {
+  const CoderBadge({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -490,11 +520,12 @@ class _CoderBadge extends StatelessWidget {
   }
 }
 
+/// Internal: shared across the settings facade files.
 /// The small "vision" chip shown next to transformers.js presets that load
 /// a vision encoder and accept image inputs
 /// ([TransformersJsModelPreset.supportsVision]).
-class _VisionBadge extends StatelessWidget {
-  const _VisionBadge();
+class VisionBadge extends StatelessWidget {
+  const VisionBadge({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -513,6 +544,7 @@ class _VisionBadge extends StatelessWidget {
   }
 }
 
+/// Internal: shared across the settings facade files.
 /// The provider-first entry point rendered at the top of [SettingsScreen]
 /// when there's no active service (the post-onboarding empty-manager
 /// home). Lists the available hosted providers + an Add provider row so
@@ -524,8 +556,8 @@ class _VisionBadge extends StatelessWidget {
 /// replay) is rendered below — only the service-dependent sections are
 /// gated. A provider-first CTA is enough: a full provider-picker form
 /// already lives one row down in [ProvidersSection].
-class _NoServiceSettings extends StatelessWidget {
-  const _NoServiceSettings({required this.onAddProvider});
+class NoServiceSettings extends StatelessWidget {
+  const NoServiceSettings({super.key, required this.onAddProvider});
 
   final Future<void> Function() onAddProvider;
   @override

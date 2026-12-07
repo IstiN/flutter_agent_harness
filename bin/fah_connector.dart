@@ -1,4 +1,15 @@
-part of 'fah.dart';
+import 'package:meta/meta.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:http/http.dart' as http; // the auto-update probe client
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/io.dart';
+// The ONLY place the core CLI imports the hub client package: downstream
+// forks that want a different or no hub client patch this import and the
+// 'hub' case in `builtInPlugin`.
+import 'fah_util.dart';
+import 'fah_network.dart';
+import 'fah_connector_log.dart';
 
 /// `fa connector run|status|stop` — single-per-machine Machine Connector daemon
 /// (`docs/fa_network_connector.md` §3 / §10).
@@ -6,7 +17,8 @@ part of 'fah.dart';
 /// One daemon owns the single upstream WebSocket to `fa_network` for this
 /// enrolled `deviceId` and multiplexes every local CLI session and desktop app
 /// process over loopback (`~/.fah/network/connector.json`).
-Future<int> _runConnectorCommand(List<String> args) async {
+@internal
+Future<int> runConnectorCommand(List<String> args) async {
   final verb = args.isEmpty ? 'status' : args.first;
   switch (verb) {
     case 'run':
@@ -28,7 +40,15 @@ Future<int> _runConnectorDaemon(List<String> args) async {
       port = int.tryParse(args[++i]) ?? 0;
     }
   }
-  final home = _homeDir();
+  final home = homeDir();
+  // docs/dm-tracing.md: every daemon diagnostic and `[dm-trace]` line lands
+  // in ~/.fah/logs/connector.log (append-only, best-effort — before this the
+  // daemon passed NO onLog and discarded them all). stderr mirroring is
+  // opt-in through FA_CONNECTOR_STDERR_LOGS.
+  final log = ConnectorFileLog(
+    logPath: '$home/.fah/logs/connector.log',
+    mirrorToStderr: envFlagOn(Platform.environment['FA_CONNECTOR_STDERR_LOGS']),
+  );
   final store = FileNetworkCredentialStore(home);
   final device = await store.readDevice();
   if (device == null) {
@@ -48,11 +68,30 @@ Future<int> _runConnectorDaemon(List<String> args) async {
     return 0;
   }
 
-  final baseUrl = _networkRelayBaseUrl();
+  final baseUrl = networkRelayBaseUrl();
   final httpClient = http.Client();
   final devices = DeviceEnrollmentClient(httpClient: httpClient);
   final env = LocalExecutionEnv(cwd: Directory.current.path);
-  final repo = JsonlSessionRepo(fs: env, sessionsRoot: _defaultSessionRoot());
+  final sessionRoot = defaultSessionRoot();
+  log.write('session catalog root: $sessionRoot');
+  // 2026-12-07: the launchd-managed daemon received EPERM merely listing
+  // the App Group sessions directory. Its silent two-session fallback was
+  // the reason every live roster row lost its catalog title. Make the
+  // operational requirement visible instead of misdiagnosing serialization.
+  if (Platform.isMacOS && sessionRoot.endsWith('.fah/sessions')) {
+    final container =
+        '${homeDir()}/Library/Group Containers/group.dev.fa1.shared';
+    if (Directory(container).existsSync()) {
+      log.write(
+        'WARNING: this process cannot read/write the App Group session '
+        'store (macOS privacy protection). The catalog is limited to '
+        '$sessionRoot, so stored sessions and roster titles are missing. '
+        'Grant Full Disk Access to the installed fa executable and restart '
+        'the connector daemon.',
+      );
+    }
+  }
+  final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   final host = MultiSessionConnectorHost(
     device: device,
     baseUrl: baseUrl,
@@ -70,6 +109,8 @@ Future<int> _runConnectorDaemon(List<String> args) async {
           sessionName: sessionName,
           wakeExecutable: wakeExecutable(),
         ),
+    traceSide: 'daemon',
+    onLog: log.write,
   );
   final done = Completer<void>();
   void requestShutdown() {
@@ -87,6 +128,10 @@ Future<int> _runConnectorDaemon(List<String> args) async {
     stdout.writeln(
       'fa connector listening on 127.0.0.1:${server.boundPort} '
       '(pid=$pid device=${device.deviceId})',
+    );
+    log.write(
+      'fa connector listening on 127.0.0.1:${server.boundPort} '
+      '(pid=$pid device=${_devicePrefix(device.deviceId)})',
     );
     final sigInt = ProcessSignal.sigint.watch().listen(
       (_) => requestShutdown(),
@@ -106,26 +151,37 @@ Future<int> _runConnectorDaemon(List<String> args) async {
       // Best-effort cleanup.
     }
     await lock.close().catchError((Object _) {});
+    await log.close();
   }
   return 0;
 }
 
+/// Routing-metadata-only device prefix for the daemon log (never the full
+/// id — same rule as the `[dm-trace]` lines).
+String _devicePrefix(String deviceId) =>
+    deviceId.length <= 8 ? deviceId : deviceId.substring(0, 8);
+
+/// `fa connector status`: pid/port from the state descriptor, the live
+/// link from `/healthz` (`up` / `down` / `conflict`) and, during a device
+/// identity conflict, the sentence that names the other machine's fix. A
+/// daemon in conflict is RUNNING — it stays up and keeps retrying — so
+/// the first line never says `stopped` for it.
 Future<int> _connectorDaemonStatus() async {
-  final stateFile = connectorDaemonStateFile(_homeDir());
+  final stateFile = connectorDaemonStateFile(homeDir());
   final state = await readConnectorDaemonState(stateFile);
-  if (state == null || !await probeConnectorDaemon(state)) {
+  final health = state == null ? null : await probeConnectorDaemonHealth(state);
+  if (state == null || health == null) {
     stdout.writeln('fa connector: stopped');
     return 1;
   }
-  stdout.writeln(
-    'fa connector: running (pid=${state.pid} port=${state.port} '
-    'device=${state.deviceId})',
-  );
+  for (final line in connectorDaemonStatusLines(state, health)) {
+    stdout.writeln(line);
+  }
   return 0;
 }
 
 Future<int> _stopConnectorDaemon() async {
-  final stateFile = connectorDaemonStateFile(_homeDir());
+  final stateFile = connectorDaemonStateFile(homeDir());
   final state = await readConnectorDaemonState(stateFile);
   if (state == null || !await probeConnectorDaemon(state)) {
     stdout.writeln('fa connector: already stopped');
@@ -137,39 +193,4 @@ Future<int> _stopConnectorDaemon() async {
   if (!graceful) Process.killPid(state.pid);
   stdout.writeln('fa connector: stopped (pid=${state.pid})');
   return 0;
-}
-
-/// Ensures the single per-machine `fa connector run` daemon is alive, spawning
-/// a detached background instance when none is running, and returns its state.
-Future<ConnectorDaemonState?> _ensureConnectorDaemonRunning({
-  required String homeDirectory,
-  required String deviceId,
-}) async {
-  final stateFile = connectorDaemonStateFile(homeDirectory);
-  final existing = await readConnectorDaemonState(stateFile);
-  if (existing != null &&
-      await probeConnectorDaemon(existing, expectedDeviceId: deviceId)) {
-    return existing;
-  }
-  final exe = wakeExecutable();
-  if (exe == null || exe.isEmpty) return null;
-  try {
-    await Process.start(exe, const [
-      'connector',
-      'run',
-    ], mode: ProcessStartMode.detached);
-  } on Object {
-    return null;
-  }
-  // Wait briefly for the spawned daemon to bind loopback and write its state.
-  final deadline = DateTime.now().add(const Duration(seconds: 5));
-  while (DateTime.now().isBefore(deadline)) {
-    await Future<void>.delayed(const Duration(milliseconds: 120));
-    final state = await readConnectorDaemonState(stateFile);
-    if (state != null &&
-        await probeConnectorDaemon(state, expectedDeviceId: deviceId)) {
-      return state;
-    }
-  }
-  return null;
 }

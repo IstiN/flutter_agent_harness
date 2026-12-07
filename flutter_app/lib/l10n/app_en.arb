@@ -119,6 +119,7 @@
   "chatRecent": "Recent",
   "chatNoConversationsTitle": "No chats yet",
   "chatNoConversationsBody": "Start a local chat. Network sign-in is optional.",
+  "chatNoProviderConnected": "No model provider is connected — sign in to a provider or pick a model in Settings → Default chat model.",
   "chatNoConversationsBodyHostOnly": "Start a local chat.",
   "modelPresetHostDescription": "Available after you sign in to {name}.",
   "@modelPresetHostDescription": {
@@ -299,6 +300,62 @@
   "driveStatusPermanentError": "Drive sync error",
   "driveConflictUseRemote": "Use remote",
   "driveConflictKeepLocal": "Keep local",
+  "drivePanelTitle": "Drive",
+  "drivePanelEmpty": "No files yet — upload the first one.",
+  "driveUploadAction": "Upload files",
+  "driveDownloadAction": "Download",
+  "driveDeleteAction": "Delete",
+  "driveOfflineBanner": "Drive is unreachable — showing the local state.",
+  "driveRetryAction": "Retry",
+  "driveUnauthenticatedBanner": "Drive session expired — sign in again.",
+  "driveSignInAction": "Sign in",
+  "driveSignInPrompt": "Files sync with Drive once you sign in.",
+  "driveSignInPromptAction": "Sign in to sync",
+  "driveQuotaLabel": "{used} of {limit} used",
+  "@driveQuotaLabel": {
+    "placeholders": {
+      "used": {},
+      "limit": {}
+    }
+  },
+  "driveQuotaExceededBanner": "Drive quota exceeded — free up space or change the plan.",
+  "driveStateUnsynced": "Unsynced",
+  "driveStateConflict": "Conflict",
+  "driveStateError": "Error",
+  "driveConflictBanner": "Both versions kept — local {localSize}, server revision {remoteRevision}.",
+  "@driveConflictBanner": {
+    "placeholders": {
+      "localSize": {},
+      "remoteRevision": {}
+    }
+  },
+  "driveConflictDeleteBanner": "Delete conflicts with server revision {remoteRevision} — keep local drops the delete.",
+  "@driveConflictDeleteBanner": {
+    "placeholders": {
+      "remoteRevision": {}
+    }
+  },
+  "driveGraceReadonlyBanner": "Billing grace period — Drive is read-only; uploads pause until the plan is restored.",
+  "driveSyncErrorBanner": "Drive sync problem: {error}",
+  "@driveSyncErrorBanner": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "driveFolderLabel": "Folder",
+  "driveDownloadSaved": "{name} saved.",
+  "@driveDownloadSaved": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "driveDownloadFailed": "Download failed.",
+  "driveNameInvalid": "Cannot upload {name}: invalid file name.",
+  "@driveNameInvalid": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "filesEmptyFileName": "(empty file name)",
   "filesEmptyFolder": "Empty folder",
   "filesFilesSection": "Files",
@@ -787,6 +844,7 @@
   "settingsRedaction": "Secret redaction",
   "settingsRedactionHint": "Mask API keys and secrets in everything Fa sends or stores. Applies immediately, no restart.",
   "toolsAvailabilityUnavailable": "Unavailable: {reason}",
+  "toolsAvailabilityRetry": "Retry",
   "githubAccountSection": "GitHub account",
   "githubAccountHint": "Connect GitHub to publish your widgets to the fa_widgets catalog.",
   "githubConnect": "Connect GitHub",
@@ -2538,5 +2596,11 @@
   "settingsContextCapWebNote": "Not configurable on this platform — there is no ~/.fah/config.yaml.",
   "@settingsContextCapWebNote": {
     "description": "Web-unsupported note (gh-2479)"
-  }
+  },
+  "panelCloseTooltip": "Close panel",
+  "panelCollapseTooltip": "Collapse panel",
+  "panelSwapDockTooltip": "Move panel to the other side",
+  "panelCrashedMessage": "This panel has crashed",
+  "driveStatusCloudOnly": "Cloud only",
+  "driveStatusTooLarge": "Too large for drive"
 }

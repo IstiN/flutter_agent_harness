@@ -19,7 +19,13 @@ import '../exceptions.dart';
 import '../model.dart';
 import '../model_roles/provider_catalog.dart';
 import '../providers/codemie_sso.dart' show codeMieProjectHeader;
+import '../providers/copilot_oauth.dart' show copilotEntryKeyNamePrefix;
 import '../providers/provider_tuning.dart' show parseProviderTimeoutMs;
+
+typedef EntriesNotes = ({
+  List<CustomProviderEntry> entries,
+  List<String> notes,
+});
 
 /// The api types a custom provider can take (the adapter dialect), mapping
 /// one-to-one to catalog specs. Includes OAuth/SSO-backed catalog providers
@@ -63,6 +69,12 @@ final class CustomProviderEntry {
   /// `x-api-key: <key>` instead of `Authorization: Bearer <key>`.
   /// [project] is the CodeMie project picked at connect time (issue #1809):
   /// sent as the `x-codemie-project` header on the entry's API requests.
+  /// [keyless] records a DELIBERATE no-credential save (gh-2660): the user
+  /// added this custom endpoint with an empty token, so roles-mode pins
+  /// serve the EMPTY credential and never probe the endpoint's
+  /// deterministic key slot. Absent (false) on legacy configs — those keep
+  /// the legacy interpretation (only a new explicit keyless selection
+  /// writes the marker). Mutually exclusive with [keyName].
   CustomProviderEntry({
     required this.name,
     required this.apiType,
@@ -75,7 +87,15 @@ final class CustomProviderEntry {
     this.streamIdleTimeout,
     this.keyNotPersisted = false,
     this.project,
-  });
+    this.keyless = false,
+  }) {
+    if (keyless && keyName != null) {
+      throw ConfigException(
+        'customProviders entry "$name": "keyless" and "keyName" are '
+        'mutually exclusive — a keyless endpoint takes no credential',
+      );
+    }
+  }
 
   /// Parses one yaml map from the `customProviders:` list. Throws
   /// [ConfigException] on bad shapes (bad config must surface, never
@@ -102,6 +122,13 @@ final class CustomProviderEntry {
       );
     }
     final keyName = node['keyName'];
+    final resolvedKeyName = keyName is String && keyName.isNotEmpty
+        ? keyName
+        : null;
+    // gh-2660: the explicit keyless marker. `keyless: true` + a keyName is
+    // a contradiction the constructor surfaces (bad config must surface,
+    // never silently vanish).
+    final keyless = node['keyless'];
     final authMethod = _parseAuthMethod(node['authMethod']);
     final name = requireString('name');
     final authHeader = parseAuthHeaderName(
@@ -118,7 +145,8 @@ final class CustomProviderEntry {
       apiType: apiType,
       baseUrl: requireString('baseUrl'),
       modelId: requireString('modelId'),
-      keyName: keyName is String && keyName.isNotEmpty ? keyName : null,
+      keyName: resolvedKeyName,
+      keyless: keyless == true,
       authMethod: authMethod,
       // Named error (issue #964 AC5): the entry owns the bad value, so the
       // message names the entry.
@@ -173,6 +201,15 @@ final class CustomProviderEntry {
   /// The secure-store/env name holding the API key, or null when keyless.
   String? keyName;
 
+  /// A DELIBERATE no-credential save (gh-2660): the entry was added with
+  /// an empty token, so roles-mode switches pin `keyless` (the EMPTY
+  /// credential — the endpoint's deterministic key slot is never probed,
+  /// not even when a stale value sits there). Legacy configs without the
+  /// marker keep the legacy interpretation; only an explicit keyless save
+  /// writes it. Never written to yaml when false (existing configs stay
+  /// byte-identical).
+  bool keyless;
+
   /// How this entry authenticates. Used to pick the right path when switching
   /// to saved SSO/JWT providers.
   CustomProviderAuthMethod authMethod;
@@ -215,6 +252,7 @@ final class CustomProviderEntry {
       'apiType': apiType,
       'baseUrl': baseUrl,
       'keyName': ?keyName,
+      'keyless': ?(keyless ? true : null),
       'authMethod': authMethod.name,
       'authHeader': ?authHeader,
       'connectTimeoutMs': ?connectTimeout?.inMilliseconds,
@@ -386,9 +424,8 @@ final class CustomProviderRegistry {
   CustomProviderRegistry(List<CustomProviderEntry> entries)
     : this._loaded(_mergeOnLoad(entries));
 
-  CustomProviderRegistry._loaded(
-    ({List<CustomProviderEntry> entries, List<String> notes}) loaded,
-  ) : entries = loaded.entries,
+  CustomProviderRegistry._loaded(EntriesNotes loaded)
+    : entries = loaded.entries,
       mergeNotes = loaded.notes;
 
   /// All saved entries, in insertion order.
@@ -444,9 +481,7 @@ final class CustomProviderRegistry {
   /// are ONE pass over the source, so every note names the record that
   /// actually survives — a ghost-first load keeps `chatgpt.com` and the
   /// note must say so, not the ghost it displaced.
-  static ({List<CustomProviderEntry> entries, List<String> notes}) _mergeOnLoad(
-    List<CustomProviderEntry> source,
-  ) {
+  static EntriesNotes _mergeOnLoad(List<CustomProviderEntry> source) {
     final survivors = <String, CustomProviderEntry>{};
     final order = <String>[];
     final notes = <String>[];
@@ -628,7 +663,7 @@ final class CustomProviderRegistry {
   /// different plans, hence different hosts — keep separate key slots, and
   /// so CI can supply `FA_KEY_COPILOT_<NAME>` (+ `_2`…) without a store.
   static String copilotEntryKeyName(String entryName) =>
-      'FA_KEY_COPILOT_${_sanitizeKeyHost(entryName)}';
+      '$copilotEntryKeyNamePrefix${_sanitizeKeyHost(entryName)}';
 
   /// The host part of [uri] (falling back to [baseUrl]), with a non-default
   /// port appended.

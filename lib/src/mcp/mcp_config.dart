@@ -250,7 +250,11 @@ final class McpHttpServerConfig extends McpServerConfig {
 }
 
 bool _sameStringList(List<String> a, List<String> b) =>
-    a.length == b.length && a.indexed.every((entry) => b[entry.$1] == entry.$2);
+    a.length == b.length &&
+    a.indexed.every((entry) {
+      final (index, value) = entry;
+      return b[index] == value;
+    });
 
 bool _sameStringMap(Map<String, String> a, Map<String, String> b) =>
     a.length == b.length &&

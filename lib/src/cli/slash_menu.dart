@@ -145,6 +145,7 @@ const builtinSlashCommands = <String, String>{
   '/exit': 'quit',
   '/reset': 'start a new session',
   '/compact': 'summarize history to free context',
+  '/compaction': 'show the effective compaction knobs and their source layer',
   '/handoff':
       'start a fresh session from an editable digest of this one + '
       'relevant files',
@@ -154,7 +155,9 @@ const builtinSlashCommands = <String, String>{
       '[expand all|none] — collapsed thinking rows: render or hide the '
       'persisted text (gh-1933)',
   '/queue': '[clear] — queued follow-up messages (strip above the input)',
-  '/memory': '[maintain] — memory stats or run consolidation',
+  '/memory':
+      '[maintain [--reap]] — memory stats or run consolidation; '
+      '--reap opt-in tombstones the revisit removal report',
   '/power': 'show sleep prevention (caffeinate) level and state',
   '/quota': '[refresh] — provider quota: used/limit, reset, updated',
   '/timer':

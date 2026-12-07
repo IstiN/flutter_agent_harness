@@ -178,7 +178,8 @@ void main() {
     // lives in the new `nameI18n`/`descriptionI18n` keys, which the
     // JSR core ignores as unknown.
     test('i18n manifests keep every legacy key type untouched', () {
-      final raw = jsonDecode('''
+      final raw =
+          jsonDecode('''
       {
         "id": "calc",
         "name": "Calculator",
@@ -193,7 +194,8 @@ void main() {
         "network": false,
         "allowedCommands": ["*"]
       }
-      ''') as Map<String, dynamic>;
+      ''')
+              as Map<String, dynamic>;
 
       // The exact casts the JSR runtime performs must not throw.
       expect(raw['name'] as String?, 'Calculator');
@@ -210,8 +212,10 @@ void main() {
       final name = LocalizedText.parse(raw['name'], raw['nameI18n']);
       expect(name.resolve('ru'), 'Калькулятор');
       expect(name.resolve('en'), 'Calculator');
-      final description =
-          LocalizedText.parse(raw['description'], raw['descriptionI18n']);
+      final description = LocalizedText.parse(
+        raw['description'],
+        raw['descriptionI18n'],
+      );
       expect(description.refPaths, {
         'i18n/description.en.md',
         'i18n/description.ru.md',
@@ -219,8 +223,9 @@ void main() {
     });
 
     test('a legacy scalar-only manifest parses identically to before', () {
-      final raw = jsonDecode('{"id":"a","name":"A","description":"d"}')
-          as Map<String, dynamic>;
+      final raw =
+          jsonDecode('{"id":"a","name":"A","description":"d"}')
+              as Map<String, dynamic>;
       final name = LocalizedText.parse(raw['name'], raw['nameI18n']);
       expect(name.resolve('ru'), 'A');
       expect(name.refPaths, isEmpty);

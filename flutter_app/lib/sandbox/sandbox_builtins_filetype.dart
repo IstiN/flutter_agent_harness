@@ -2,10 +2,7 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of sandbox_builtins.dart: file(1)-style magic-byte detection used by
-// the archive/text description builtins. Same library, private members resolve.
-
-part of 'sandbox_builtins.dart';
+import 'dart:convert';
 
 // ---------------------------------------------------------------------------
 // file(1) magic helpers
@@ -28,7 +25,7 @@ bool _hasMagicAt(List<int> bytes, int offset, List<int> magic) {
 /// `package:archive` XZ/bzip2 decoders fail silently on malformed input
 /// (their error reporting is commented out upstream), so decompression
 /// validates the signature itself before decoding.
-void _requireMagic(List<int> bytes, List<int> magic) {
+void requireMagic(List<int> bytes, List<int> magic) {
   if (!_hasPrefix(bytes, magic)) {
     throw const FormatException('unexpected file signature');
   }
@@ -120,7 +117,7 @@ String? _describeExecutableBytes(List<int> bytes) {
 /// Classifies [bytes] BSD-file style by magic-number matching; the subset
 /// covers the formats the sandbox can produce or consume. Falls back to
 /// text detection and finally `data`.
-String _describeBytes(List<int> bytes) {
+String describeBytes(List<int> bytes) {
   if (bytes.isEmpty) return 'empty';
   final compressed = _describeCompressedBytes(bytes);
   if (compressed != null) return compressed;

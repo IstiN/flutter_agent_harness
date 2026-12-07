@@ -349,7 +349,12 @@ providersQueue:
 ```
 
 `apiKeyEnv` names the ENV indirection — a key VALUE never lives in the
-yaml. CLI equivalent: `/providers queue list|add|remove|move|test`;
+yaml. Each entry's `provider_config` may also carry `contextWindow`,
+`maxTokens` and a `compaction` tuning block (`softRatio`, `triggerRatio`,
+`keepRecentTokens`, `reserveTokens`, `handOver.maxTokens`,
+`handOver.hysteresisTurns` — the model-adjacent knobs ride the entry, so
+a fallback switches the tuning with the model; gh-2582). CLI equivalent:
+`/providers queue list|add|remove|move|test`;
 edits persist to the winning scope's file and go live from the next
 turn. App Settings carries the same editor (env scope is read-only
 there).
@@ -479,6 +484,25 @@ Compaction (the app) or an explicit yaml/flag choice. Runtime override:
 `fa --compaction-engine classic`; resolution is
 flag > project > global > the structured default. Applies at
 the next compaction.
+
+### Trigger tuning keys + the env/queue channels (gh-2582)
+
+The same section carries the trigger tuning (`triggerRatio`,
+`reserveTokens`, `keepRecentTokens`, `softRatio`,
+`handOver.maxTokens`, `handOver.hysteresisTurns` — strict; see
+`docs/compaction.md` for the semantics). Layered sources, documented
+once: provider-queue entry `compaction` block (wholesale, follows the
+model) > `FA_COMPACTION__*` env (per knob: `FA_COMPACTION__SOFT_RATIO`,
+`…__TRIGGER_RATIO`, `…__RESERVE_TOKENS`, `…__KEEP_RECENT_TOKENS`,
+`…__HANDOVER__MAX_TOKENS`, `…__HANDOVER__HYSTERESIS_TURNS`) > project
+file > global file > the default `forWindow` curve. The env and
+queue-entry channels are CLI/host-only (apps have no process env and no
+queue-driven serving path — they honor the `compaction:` yaml section).
+`/compaction` prints the winning layer per knob;
+`fa config get compaction.<knob>` prints the bare value on stdout and
+the winning layer on stderr (`— source: env (FA_COMPACTION__SOFT_RATIO)`
+/ `queue` / `project` / `global` / `default`); a bad env
+value fails the boot naming the variable.
 
 ## Skills access
 

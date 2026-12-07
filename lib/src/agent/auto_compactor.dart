@@ -51,6 +51,21 @@ import 'tool_pairing.dart' show repairToolPairing;
 import '../exceptions.dart' show CompactionErrorCode, CompactionException;
 import '../session/session_record.dart' show CompactionRecord, MessageRecord;
 
+typedef DoneSuccess = ({bool done, bool success});
+typedef MessagesDropped = ({List<Message> messages, int dropped});
+typedef IntIntPair = (int, int);
+typedef SummariesMailPinned = ({
+  List<Message> summaries,
+  List<Message> mail,
+  List<Message> pinned,
+});
+typedef OkTimedOutErrorReason = ({
+  bool ok,
+  bool timedOut,
+  Object? error,
+  String? reason,
+});
+
 /// Per-pass outcome surfaced through [AutoCompactorHooks.onPass].
 final class AutoCompactorPass {
   const AutoCompactorPass({
@@ -489,7 +504,7 @@ final class AutoCompactor {
   /// Runs one compaction pass. Returns `done: true` when the loop should
   /// terminate (success or hard failure), `done: false` when another pass is
   /// needed.
-  Future<({bool done, bool success})> _runPass(
+  Future<DoneSuccess> _runPass(
     int pass, {
     required bool runFallback,
     required Stopwatch clock,
@@ -637,20 +652,19 @@ final class AutoCompactor {
   /// session file keeps every record; the next restart replays the full
   /// transcript and the pre-flight compaction retries the LLM path with a
   /// healthy endpoint. Returns null when there is nothing droppable (the
-  ({List<Message> messages, int dropped})? _localTrimFallback() =>
-      localTrimValve(
-        messages: state.messages,
-        reason: 'the summarizer endpoint was unavailable',
-        window: window,
-        settings: settings,
-        overheadTokens: estimateRequestTokens(
-          const [],
-          systemPrompt: state.systemPrompt,
-          tools: state.tools,
-          calibration: state.overheadCalibration,
-        ),
-        pinnedMessages: pinnedMessages,
-      );
+  MessagesDropped? _localTrimFallback() => localTrimValve(
+    messages: state.messages,
+    reason: 'the summarizer endpoint was unavailable',
+    window: window,
+    settings: settings,
+    overheadTokens: estimateRequestTokens(
+      const [],
+      systemPrompt: state.systemPrompt,
+      tools: state.tools,
+      calibration: state.overheadCalibration,
+    ),
+    pinnedMessages: pinnedMessages,
+  );
 
   /// Picks the summarizer for this pass: smol first, main as fallback when
   /// [runFallback] is true. Returns the outcome, the fallback label used and
@@ -915,7 +929,7 @@ final class AutoCompactor {
   /// Counts the records hidden behind [record]'s compaction boundary and
   /// the message records folded into its summary — one branch walk, ids
   /// only (never positions).
-  Future<(int, int)> _compactionCounts(CompactionRecord record) async {
+  Future<IntIntPair> _compactionCounts(CompactionRecord record) async {
     final path = await session.getBranch();
     final keptIndex = path.indexWhere((e) => e.id == record.firstKeptEntryId);
     final hidden = keptIndex <= 0 ? 0 : keptIndex;
@@ -999,8 +1013,7 @@ int _valveCut(List<Message> messages, int budget) {
 /// `carried`. Pins match by identity first, then by user text (the
 /// pinned records arrive as persisted copies whose content matches the
 /// live transcript).
-({List<Message> summaries, List<Message> mail, List<Message> pinned})
-_valveCaried(
+SummariesMailPinned _valveCaried(
   List<Message> messages,
   int cut, {
   required int turnIndex,
@@ -1039,7 +1052,7 @@ _valveCaried(
 /// an LM compaction pass there takes minutes on slow providers and blocks
 /// the whole boot — the goal_builder incident). Semantics are exactly
 /// [_localTrimFallback]'s; see there for the contract.
-({List<Message> messages, int dropped})? localTrimValve({
+MessagesDropped? localTrimValve({
   required List<Message> messages,
   required String reason,
   required int window,
@@ -1455,7 +1468,7 @@ class AutoCompactorFactory {
   /// valve for a budget kill.
   bool _finishMerged(
     _StructuredHooksAdapter adapter,
-    ({bool ok, bool timedOut, Object? error, String? reason}) outcome,
+    OkTimedOutErrorReason outcome,
   ) {
     if (outcome.timedOut) return _mergedTimedOut(adapter, outcome.error!);
     return _reportFailedRun(
@@ -1534,8 +1547,7 @@ class AutoCompactorFactory {
     return false;
   }
 
-  Future<({bool ok, bool timedOut, Object? error, String? reason})>
-  _runStructured({
+  Future<OkTimedOutErrorReason> _runStructured({
     _StructuredHooksAdapter? adapter,
     bool capTriggered = false,
     CompactionMode mode = CompactionMode.standalone,

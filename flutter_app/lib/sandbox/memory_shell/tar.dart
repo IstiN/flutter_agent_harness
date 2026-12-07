@@ -9,19 +9,33 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'paths.dart';
 
+typedef StringIntPair = (String, int);
+typedef StringIntStringTriple = (String?, int, String?);
+typedef StringListPair = (String?, List<String>);
+
 /// The error/exit pair a utility driver turns into a `_StageResult`.
 typedef CommandError = ({String message, int exitCode});
 
 /// The parsed `tar` command line: operation flags, archive, members.
-typedef TarInvocation = ({
-  bool create,
-  bool extract,
-  bool compressed,
-  String? archiveArg,
-  List<String> members,
-  String? changeDir,
-  CommandError? error,
-});
+final class TarInvocation {
+  const TarInvocation({
+    required this.create,
+    required this.extract,
+    required this.compressed,
+    required this.archiveArg,
+    required this.members,
+    required this.changeDir,
+    required this.error,
+  });
+
+  final bool create;
+  final bool extract;
+  final bool compressed;
+  final String? archiveArg;
+  final List<String> members;
+  final String? changeDir;
+  final CommandError? error;
+}
 
 /// Parses the `tar` argument list (pure): old-style `cf` bundling, `-f`,
 /// `-C`, and members.
@@ -42,7 +56,7 @@ TarInvocation parseTarArgs(List<String> args) {
   if (archiveArg == null) {
     return _tarError('tar: no archive file specified (use -f)\n');
   }
-  return (
+  return TarInvocation(
     create: create,
     extract: extract,
     compressed: compressed,
@@ -56,7 +70,7 @@ TarInvocation parseTarArgs(List<String> args) {
 /// Extracts the bundled flag cluster from the leading operand (dash form
 /// or old-style `cf` letters); returns the flags and whether the leading
 /// operand was consumed.
-(String, int) _tarLeadingFlags(List<String> args) {
+StringIntPair _tarLeadingFlags(List<String> args) {
   final first = args.first;
   if (first.startsWith('-')) {
     return (first.substring(1), 1);
@@ -71,7 +85,7 @@ TarInvocation parseTarArgs(List<String> args) {
 
 /// The `-f` archive operand, the next scan index, and the usage-error
 /// message when the flag's value is missing.
-(String?, int, String?) _tarArchiveArg(
+StringIntStringTriple _tarArchiveArg(
   List<String> args,
   int index,
   String flags,
@@ -84,7 +98,7 @@ TarInvocation parseTarArgs(List<String> args) {
 }
 
 /// Splits trailing operands into the `-C` change-dir and member paths.
-(String?, List<String>) _tarMembers(List<String> args, int index) {
+StringListPair _tarMembers(List<String> args, int index) {
   String? changeDir;
   final members = <String>[];
   for (; index < args.length; index++) {
@@ -99,7 +113,7 @@ TarInvocation parseTarArgs(List<String> args) {
   return (changeDir, members);
 }
 
-TarInvocation _tarError(String message) => (
+TarInvocation _tarError(String message) => TarInvocation(
   create: false,
   extract: false,
   compressed: false,

@@ -17,7 +17,7 @@ String fileToUri(String path) {
   // Windows drive: `C:\x` or `C:/x` → `/C:/x`.
   final drive = RegExp(r'^([a-zA-Z]):[\\/]').firstMatch(p);
   if (drive != null) {
-    p = '/${drive.group(1)!.toUpperCase()}:${p.substring(2).replaceAll(r'\', '/')}';
+    p = '/${drive.group(1)!.toUpperCase()}:${p.substring(2).replaceAll(r'\', '/')}'; // crap:ignore: replaceAll with the literal backslash char is intended (Windows path → URI); no RegExp involved
   }
   if (!p.startsWith('/')) p = '/$p';
   final buffer = StringBuffer('file://');

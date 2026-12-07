@@ -278,6 +278,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Start a local chat. Network sign-in is optional.';
 
   @override
+  String get chatNoProviderConnected =>
+      'No model provider is connected — sign in to a provider or pick a model in Settings → Default chat model.';
+
+  @override
   String get chatNoConversationsBodyHostOnly => 'Start a local chat.';
 
   @override
@@ -791,6 +795,94 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get driveConflictKeepLocal => 'Keep local';
+
+  @override
+  String get drivePanelTitle => 'Drive';
+
+  @override
+  String get drivePanelEmpty => 'No files yet — upload the first one.';
+
+  @override
+  String get driveUploadAction => 'Upload files';
+
+  @override
+  String get driveDownloadAction => 'Download';
+
+  @override
+  String get driveDeleteAction => 'Delete';
+
+  @override
+  String get driveOfflineBanner =>
+      'Drive is unreachable — showing the local state.';
+
+  @override
+  String get driveRetryAction => 'Retry';
+
+  @override
+  String get driveUnauthenticatedBanner =>
+      'Drive session expired — sign in again.';
+
+  @override
+  String get driveSignInAction => 'Sign in';
+
+  @override
+  String get driveSignInPrompt => 'Files sync with Drive once you sign in.';
+
+  @override
+  String get driveSignInPromptAction => 'Sign in to sync';
+
+  @override
+  String driveQuotaLabel(Object used, Object limit) {
+    return '$used of $limit used';
+  }
+
+  @override
+  String get driveQuotaExceededBanner =>
+      'Drive quota exceeded — free up space or change the plan.';
+
+  @override
+  String get driveStateUnsynced => 'Unsynced';
+
+  @override
+  String get driveStateConflict => 'Conflict';
+
+  @override
+  String get driveStateError => 'Error';
+
+  @override
+  String driveConflictBanner(Object localSize, Object remoteRevision) {
+    return 'Both versions kept — local $localSize, server revision $remoteRevision.';
+  }
+
+  @override
+  String driveConflictDeleteBanner(Object remoteRevision) {
+    return 'Delete conflicts with server revision $remoteRevision — keep local drops the delete.';
+  }
+
+  @override
+  String get driveGraceReadonlyBanner =>
+      'Billing grace period — Drive is read-only; uploads pause until the plan is restored.';
+
+  @override
+  String driveSyncErrorBanner(Object error) {
+    return 'Drive sync problem: $error';
+  }
+
+  @override
+  String get driveFolderLabel => 'Folder';
+
+  @override
+  String driveDownloadSaved(Object name) {
+    return '$name saved.';
+  }
+
+  @override
+  String get driveDownloadFailed => 'Download failed.';
+
+  @override
+  String driveNameInvalid(Object name) {
+    return 'Cannot upload $name: invalid file name.';
+  }
 
   @override
   String get filesEmptyFileName => '(empty file name)';
@@ -2136,6 +2228,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String toolsAvailabilityUnavailable(Object reason) {
     return 'Unavailable: $reason';
   }
+
+  @override
+  String get toolsAvailabilityRetry => 'Retry';
 
   @override
   String get githubAccountSection => 'GitHub account';
@@ -3633,4 +3728,22 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get settingsContextCapWebNote =>
       'Not configurable on this platform — there is no ~/.fah/config.yaml.';
+
+  @override
+  String get panelCloseTooltip => 'Close panel';
+
+  @override
+  String get panelCollapseTooltip => 'Collapse panel';
+
+  @override
+  String get panelSwapDockTooltip => 'Move panel to the other side';
+
+  @override
+  String get panelCrashedMessage => 'This panel has crashed';
+
+  @override
+  String get driveStatusCloudOnly => 'Cloud only';
+
+  @override
+  String get driveStatusTooLarge => 'Too large for drive';
 }

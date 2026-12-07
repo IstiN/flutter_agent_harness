@@ -18,6 +18,8 @@ import '../messaging/messaging_repository.dart';
 import 'a2a_client.dart';
 import 'a2a_manager.dart';
 
+typedef RemoteAddressParts = (String, String);
+
 /// The message-metadata key that marks an A2A `message/send` as fabric
 /// mail. Its value is [A2aMailEnvelope]'s JSON.
 const faMailMetadataKey = 'faMail';
@@ -92,7 +94,7 @@ final class A2aMailEnvelope {
 
 /// Splits a `name@machine` remote address at the `@`. Both halves must be
 /// non-empty; throws [StateError] otherwise.
-(String, String) parseRemoteAddress(String address) {
+RemoteAddressParts parseRemoteAddress(String address) {
   final at = address.indexOf('@');
   final name = at < 0 ? '' : address.substring(0, at).trim();
   final machine = at < 0 ? '' : address.substring(at + 1).trim();

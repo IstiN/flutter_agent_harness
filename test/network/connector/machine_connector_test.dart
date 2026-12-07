@@ -321,6 +321,68 @@ void main() {
   );
 
   test(
+    'presence frame carries the registry dmPub for every keyed agent '
+    '(the no-roster-dmPub phone failure, 2026-12-07)',
+    () async {
+      final connector = buildConnector();
+      await connector.start();
+      await _waitUntil(() => connector.isConnected);
+      connector.registry.registerAgent(
+        'goal_builder',
+        'macbook',
+        dmPub: 'PUBKEY-GB',
+      );
+      // A live lease is what puts the agent into the presence frame.
+      connector.presence.setAgentState(
+        'goal_builder@macbook',
+        AgentRunState.live,
+      );
+      final envelope = connector.presence.snapshot().toEnvelope();
+      final agents = (envelope.payload['agents']! as List)
+          .cast<Map<String, Object?>>();
+      final gb = agents.singleWhere(
+        (a) => a['address'] == 'goal_builder@macbook',
+      );
+      expect(gb['dmPub'], 'PUBKEY-GB');
+      await connector.stop();
+      connector.dispose();
+    },
+  );
+
+
+  test('gh-2570: redelivery after a transient sink failure is reprocessed '
+      'and acked (dedup must not swallow the retry)', () async {
+    var attempts = 0;
+    final connector = buildConnector();
+    connector.registerLocalSink(
+      network: 'personal-x',
+      channel: 'chan-1',
+      sink: (_) async {
+        attempts++;
+        if (attempts == 1) throw StateError('mailbox unavailable');
+      },
+    );
+    await connector.start();
+    await _waitUntil(() => connector.isConnected);
+    server.deliverTo(deviceId: 'macbook', mail: _mailFor('retry-1', 'chan-1'));
+    await _waitUntil(() => attempts >= 1);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(
+      server.received.where((f) => f.kind == NetworkEnvelopeKind.ack),
+      isEmpty,
+      reason: 'the first, failed attempt stays unacked',
+    );
+    // The server redelivers the same frame: the second attempt succeeds.
+    server.deliverTo(deviceId: 'macbook', mail: _mailFor('retry-1', 'chan-1'));
+    await _waitUntil(() => attempts >= 2);
+    await _waitUntil(
+      () => server.received.any((f) => f.kind == NetworkEnvelopeKind.ack),
+    );
+    await connector.stop();
+    connector.dispose();
+  });
+
+  test(
     'unrouted mail is answered with an error frame referencing the mail',
     () async {
       final connector = buildConnector();
@@ -560,6 +622,50 @@ void main() {
         isEmpty,
       );
       await sub.cancel();
+      await connector.stop();
+      connector.dispose();
+    },
+  );
+
+  test(
+    'gh-2570: redelivery after a transient decode failure is decoded again '
+    '(live incident 2026-12-05: mymac frame looped in the server backlog)',
+    () async {
+      var decodeAttempts = 0;
+      final written = <String>[];
+      final connector = buildConnector(
+        decodeMail: (envelope) {
+          decodeAttempts++;
+          if (decodeAttempts == 1) {
+            throw StateError('secure store temporarily unavailable');
+          }
+          return DecodedMail(payload: 'RECOVERED');
+        },
+      );
+      connector.registerLocalSink(
+        network: 'personal-x',
+        channel: 'chan-1',
+        sink: (mail) async => written.add(mail.text),
+      );
+      await connector.start();
+      await _waitUntil(() => connector.isConnected);
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('transient-2', 'chan-1'),
+      );
+      await _waitUntil(
+        () => logs.any((line) => line.contains('mail decode failed')),
+      );
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('transient-2', 'chan-1'),
+      );
+      await _waitUntil(() => decodeAttempts >= 2);
+      await _waitUntil(() => written.isNotEmpty);
+      expect(written, ['RECOVERED']);
+      await _waitUntil(
+        () => server.received.any((f) => f.kind == NetworkEnvelopeKind.ack),
+      );
       await connector.stop();
       connector.dispose();
     },
@@ -938,6 +1044,617 @@ void main() {
       await connector.stop();
       connector.dispose();
     });
+  });
+
+  group('[dm-trace] hop lines (docs/dm-tracing.md)', () {
+    const channel = 'dm:user:u1:goal_builder@macbook';
+    late List<String> written;
+    late MachineConnector connector;
+
+    setUp(() async {
+      server.seedDevice('macbook', networks: ['personal-x']);
+      written = <String>[];
+      connector = buildConnector();
+      connector.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (mail) async => written.add(mail.msgId),
+      );
+      await connector.start();
+      await _waitUntil(() => connector.isConnected);
+    });
+
+    tearDown(() async {
+      await connector.stop();
+      connector.dispose();
+    });
+
+    Iterable<String> hop(String name, [String? msgId]) => logs.where(
+      (line) =>
+          line.contains('hop=$name ') &&
+          (msgId == null || line.contains('msgId=$msgId ')),
+    );
+
+    bool acked(String msgId) => server.received.any(
+      (frame) => frame.kind == NetworkEnvelopeKind.ack && frame.refId == msgId,
+    );
+
+    test('ack while the link is down: ack_tx via=deferred (the server '
+        'redelivers; the offline branch of the ack trace is pinned)', () async {
+      // A dedicated connector with ONE gated sink: the group's connector
+      // already holds the device socket, so it steps aside first.
+      await connector.stop();
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      final offline = buildConnector();
+      addTearDown(offline.dispose);
+      offline.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (_) async {
+          if (!entered.isCompleted) entered.complete();
+          await gate.future;
+        },
+      );
+      await offline.start();
+      await _waitUntil(() => offline.isConnected);
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-off', channel, ciphertext: 'ciphertext-off'),
+      );
+      await entered.future;
+      server.failNextDials = 1000; // set first: the redial must not win
+      server.dropAll();
+      await _waitUntil(() => !offline.isConnected);
+      gate.complete();
+      await _waitUntil(() => hop('ack_tx', 'dm-off').isNotEmpty);
+      expect(
+        hop('ack_tx', 'dm-off').single,
+        allOf(contains('via=deferred'), contains('side=daemon')),
+      );
+      server.failNextDials = 0;
+      await offline.stop();
+    });
+
+    test('accepted DM: frame_rx (from/kind) → ack_tx via=live, side=daemon on '
+        'every line, never the payload', () async {
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-1', channel, ciphertext: 'secret-ciphertext-1'),
+      );
+      await _waitUntil(() => written.contains('dm-1'));
+      await _waitUntil(() => acked('dm-1'));
+      final rx = hop('frame_rx', 'dm-1').single;
+      expect(
+        rx,
+        matches(
+          RegExp(
+            r'^\[dm-trace\] \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z '
+            r'hop=frame_rx ',
+          ),
+        ),
+      );
+      expect(rx, contains('side=daemon'));
+      expect(rx, contains('from=user'), reason: 'user senders stay anonymous');
+      expect(rx, contains('kind=mail'));
+      expect(
+        hop('ack_tx', 'dm-1').single,
+        allOf(contains('via=live'), contains('side=daemon')),
+      );
+      expect(hop('echo_drop', 'dm-1'), isEmpty);
+      expect(hop('dedup_drop', 'dm-1'), isEmpty);
+      expect(logs.join('\n'), isNot(contains('secret-ciphertext-1')));
+    });
+
+    test('redelivery after a successful write: dedup_drop with firstSeen, '
+        'replacement ack — no second sink write (gh-2570 AC1)', () async {
+      server.deliverTo(deviceId: 'macbook', mail: _mailFor('dm-2', channel));
+      await _waitUntil(() => written.contains('dm-2'));
+      await _waitUntil(() => acked('dm-2'));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      server.deliverTo(deviceId: 'macbook', mail: _mailFor('dm-2', channel));
+      await _waitUntil(() => hop('dedup_drop', 'dm-2').isNotEmpty);
+      expect(hop('frame_rx', 'dm-2'), hasLength(2));
+      final drop = hop('dedup_drop', 'dm-2').single;
+      expect(
+        drop,
+        contains(
+          RegExp(r'firstSeen=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z'),
+        ),
+      );
+      expect(
+        drop,
+        contains('state=ackable'),
+        reason:
+            'the original '
+            'completed its ack-worthy terminal path; the duplicate may '
+            'repair a lost first ack',
+      );
+      expect(drop, contains('side=daemon'));
+      expect(written.where((id) => id == 'dm-2'), hasLength(1));
+      await _waitUntil(() => acked('dm-2'));
+      expect(
+        hop('ack_tx', 'dm-2'),
+        hasLength(2),
+        reason:
+            'gh-2570: the terminal duplicate re-acks — relay acks are '
+            'idempotent, so the replacement repairs a lost first ack',
+      );
+    });
+
+    test('ACL reject: acl_drop reason + ack_tx via=live; an agent sender is '
+        'traced by its DEVICE prefix', () async {
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: NetworkEnvelope(
+          kind: NetworkEnvelopeKind.mail,
+          msgId: 'rm-9',
+          network: 'personal-x',
+          channel: channel,
+          from: 'scout@device-other-1',
+          to: 'goal_builder@macbook',
+          ts: '2026-11-12T10:00:00.000Z',
+          ciphertext: '/approval secret-marker-xyz',
+        ),
+      );
+      await _waitUntil(() => hop('acl_drop', 'rm-9').isNotEmpty);
+      await _waitUntil(() => acked('rm-9'));
+      final drop = hop('acl_drop', 'rm-9').single;
+      expect(drop, contains('reason='));
+      expect(drop, contains('side=daemon'));
+      expect(drop, isNot(contains('secret-marker-xyz')));
+      expect(
+        logs,
+        anyElement(contains('ACL rejected mail rm-9: ')),
+        reason: 'the existing diagnostic stays',
+      );
+      expect(hop('frame_rx', 'rm-9').single, contains('from=device-o'));
+      expect(hop('ack_tx', 'rm-9').single, contains('via=live'));
+      expect(written, isEmpty);
+    });
+
+    test(
+      'own echo: echo_drop reason=own_echo, ack_tx via=live, no sink write',
+      () async {
+        final sentId = await connector.sendMail(
+          network: 'personal-x',
+          channel: channel,
+          from: 'goal_builder@macbook',
+          to: 'user:u1',
+          ciphertext: 'c-own',
+        );
+        await _waitUntil(
+          () => server.persistedMail.any((frame) => frame.msgId == sentId),
+        );
+        final echo = server.persistedMail
+            .where((frame) => frame.msgId == sentId)
+            .first;
+        server.deliverTo(deviceId: 'macbook', mail: echo);
+        await _waitUntil(() => hop('echo_drop', sentId).isNotEmpty);
+        await _waitUntil(() => acked(sentId));
+        final drop = hop('echo_drop', sentId).single;
+        expect(drop, contains('reason=own_echo'));
+        expect(drop, contains('side=daemon'));
+        expect(hop('ack_tx', sentId).single, contains('via=live'));
+        expect(written, isEmpty);
+      },
+    );
+
+    test('own echo redelivery: terminal duplicate re-acks, no repeated '
+        'echo_drop side effect (gh-2570 AC4)', () async {
+      final sentId = await connector.sendMail(
+        network: 'personal-x',
+        channel: channel,
+        from: 'goal_builder@macbook',
+        to: 'user:u1',
+        ciphertext: 'c-own2',
+      );
+      await _waitUntil(
+        () => server.persistedMail.any((frame) => frame.msgId == sentId),
+      );
+      final echo = server.persistedMail
+          .where((frame) => frame.msgId == sentId)
+          .first;
+      server.deliverTo(deviceId: 'macbook', mail: echo);
+      await _waitUntil(() => acked(sentId));
+      expect(hop('echo_drop', sentId), hasLength(1));
+      // The echo's ack is lost / the relay redelivers the echo frame.
+      server.deliverTo(deviceId: 'macbook', mail: echo);
+      await _waitUntil(() => hop('dedup_drop', sentId).isNotEmpty);
+      expect(
+        hop('echo_drop', sentId),
+        hasLength(1),
+        reason: 'the collapsed echo duplicate repeats nothing',
+      );
+      expect(hop('dedup_drop', sentId).single, contains('state=ackable'));
+      await _waitUntil(() => hop('ack_tx', sentId).length == 2);
+      expect(hop('ack_tx', sentId), hasLength(2));
+      expect(written, isEmpty);
+    });
+
+    test('outbox: outbox_enqueue reason=upstream_down while the link is down; '
+        'outbox_drain queued/ageMs/delivered on resume', () async {
+      server.dropAll();
+      server.failNextDials = 1000;
+      await _waitUntil(() => !connector.isConnected);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final id1 = await connector.sendMail(
+        network: 'personal-x',
+        channel: channel,
+        from: 'goal_builder@macbook',
+        to: 'user:u1',
+        ciphertext: 'q-1',
+      );
+      final id2 = await connector.sendMail(
+        network: 'personal-x',
+        channel: channel,
+        from: 'goal_builder@macbook',
+        to: 'user:u1',
+        ciphertext: 'q-2',
+      );
+      expect(
+        hop('outbox_enqueue', id1).single,
+        allOf(contains('reason=upstream_down'), contains('side=daemon')),
+      );
+      expect(hop('outbox_enqueue', id2), hasLength(1));
+      expect(hop('outbox_drain'), isEmpty, reason: 'nothing drains offline');
+
+      server.failNextDials = 0;
+      await _waitUntil(() => connector.isConnected);
+      await _waitUntil(() => server.persistedMail.length >= 2);
+      final drain = hop('outbox_drain').single;
+      expect(drain, contains('msgId=$id1'));
+      expect(drain, contains('queued=2'));
+      expect(drain, contains('delivered=2'));
+      expect(drain, contains(RegExp(r'ageMs=\d+')));
+      expect(drain, isNot(contains('reason=')));
+      expect(logs.join('\n'), isNot(contains('q-1')));
+    });
+  });
+
+  group('terminal-duplicate replacement ack (gh-2570 IT-1)', () {
+    const channel = 'dm:user:u1:goal_builder@macbook';
+    late List<String> written;
+    var decodes = 0;
+    late MachineConnector connector;
+
+    setUp(() async {
+      server.seedDevice('macbook', networks: ['personal-x']);
+      written = <String>[];
+      decodes = 0;
+      connector = buildConnector(
+        decodeMail: (envelope) {
+          decodes++;
+          return plainCiphertextDecoder(envelope);
+        },
+      );
+      connector.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (mail) async => written.add(mail.msgId),
+      );
+      await connector.start();
+      await _waitUntil(() => connector.isConnected);
+    });
+
+    tearDown(() async {
+      await connector.stop();
+      connector.dispose();
+    });
+
+    Iterable<String> hop(String name, [String? msgId]) => logs.where(
+      (line) =>
+          line.contains('hop=$name ') &&
+          (msgId == null || line.contains('msgId=$msgId ')),
+    );
+
+    List<NetworkEnvelope> acksFor(String msgId) => server.received
+        .where(
+          (frame) =>
+              frame.kind == NetworkEnvelopeKind.ack && frame.refId == msgId,
+        )
+        .toList();
+
+    test('lost first ack: one redelivery re-acks without a second '
+        'decode/ACL/sink run (AC1/E1)', () async {
+      server.ignoreNextAcks = 1;
+      final frame = _mailFor('dm-lost', channel, ciphertext: 'c-lost');
+      server.deliverTo(deviceId: 'macbook', mail: frame);
+      await _waitUntil(() => written.contains('dm-lost'));
+      await _waitUntil(() => acksFor('dm-lost').length == 1);
+      expect(
+        acksFor('dm-lost'),
+        hasLength(1),
+        reason:
+            'the first ack was SENT but the relay ignored it — the '
+            'mailbox write is done and the frame stays pending',
+      );
+      expect(hop('ack_tx', 'dm-lost'), hasLength(1));
+      // Relay redelivery: the byte-identical frame comes back.
+      server.deliverTo(deviceId: 'macbook', mail: frame);
+      await _waitUntil(() => acksFor('dm-lost').length == 2);
+      expect(decodes, 1, reason: 'a terminal duplicate must not re-decode');
+      expect(written.where((id) => id == 'dm-lost'), hasLength(1));
+      expect(hop('dedup_drop', 'dm-lost'), hasLength(1));
+      expect(hop('dedup_drop', 'dm-lost').single, contains('state=ackable'));
+      expect(
+        hop('ack_tx', 'dm-lost').every((line) => line.contains('via=live')),
+        isTrue,
+      );
+    });
+
+    test('duplicate while the original sink is gated: no early ack, FIFO '
+        'held; completing the sink acks once (AC2/E2)', () async {
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      final ordered = <String>[];
+      await connector.stop();
+      connector.dispose();
+      final gated = buildConnector();
+      addTearDown(gated.dispose);
+      gated.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (mail) async {
+          if (mail.msgId == 'dm-g') {
+            entered.complete();
+            await gate.future;
+          }
+          ordered.add(mail.msgId);
+        },
+      );
+      await gated.start();
+      await _waitUntil(() => gated.isConnected);
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-g', channel, ciphertext: 'c-g'),
+      );
+      await entered.future;
+      // The duplicate arrives while the original sink is parked in the
+      // gate: coalesced, unacked.
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-g', channel, ciphertext: 'c-g'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        acksFor('dm-g'),
+        isEmpty,
+        reason:
+            'the in-flight duplicate must not ack from a terminal '
+            'state that has not completed',
+      );
+      expect(hop('dedup_drop', 'dm-g').single, contains('state=in_flight'));
+      // A later same-route mail: the duplicate must not release or bypass
+      // the FIFO — dm-h runs only after dm-g completes.
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-h', channel, ciphertext: 'c-h'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        ordered,
+        isEmpty,
+        reason:
+            'dm-h is parked behind the gated dm-g — the duplicate '
+            'released nothing',
+      );
+      gate.complete();
+      await _waitUntil(() => acksFor('dm-g').isNotEmpty);
+      await _waitUntil(() => ordered.length == 2);
+      expect(ordered, ['dm-g', 'dm-h'], reason: 'per-route FIFO held');
+      expect(
+        acksFor('dm-g'),
+        hasLength(1),
+        reason:
+            'only the original completion acks — the earlier '
+            'in-flight duplicate stays collapsed and unacked',
+      );
+      await gated.stop();
+    });
+
+    test(
+      'transient sink failure after redeliveries: no duplicate-induced '
+      'ack; release permits full reprocess to one success (AC3/E3)',
+      () async {
+        var attempts = 0;
+        await connector.stop();
+        connector.dispose();
+        final flaky = buildConnector(
+          decodeMail: (envelope) {
+            decodes++;
+            return plainCiphertextDecoder(envelope);
+          },
+        );
+        addTearDown(flaky.dispose);
+        flaky.registerLocalSink(
+          network: 'personal-x',
+          channel: channel,
+          sink: (mail) async {
+            attempts++;
+            if (attempts <= 2) {
+              throw StateError('transient sink outage $attempts');
+            }
+            written.add(mail.msgId);
+          },
+        );
+        await flaky.start();
+        await _waitUntil(() => flaky.isConnected);
+        final frame = _mailFor('dm-t', channel, ciphertext: 'c-t');
+        // Attempt 1 fails transiently: released, unacked.
+        server.deliverTo(deviceId: 'macbook', mail: frame);
+        await _waitUntil(() => attempts == 1);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(acksFor('dm-t'), isEmpty);
+        expect(decodes, 1);
+        // Attempt 2 (relay redelivery) fails again — still unacked.
+        server.deliverTo(deviceId: 'macbook', mail: frame);
+        await _waitUntil(() => attempts == 2);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(acksFor('dm-t'), isEmpty);
+        expect(
+          decodes,
+          2,
+          reason:
+              'a released retry re-decodes — dedup must never bypass the '
+              'decode/ACL path for a retrying frame',
+        );
+        // Attempt 3 succeeds → exactly one ack, exactly one success.
+        server.deliverTo(deviceId: 'macbook', mail: frame);
+        await _waitUntil(() => acksFor('dm-t').isNotEmpty);
+        expect(attempts, 3);
+        expect(written.where((id) => id == 'dm-t'), hasLength(1));
+        expect(hop('ack_tx', 'dm-t'), hasLength(1));
+        await flaky.stop();
+      },
+    );
+
+    test('permanent decode rejection: duplicate re-acks without repeating '
+        'the rejection side effect (AC4)', () async {
+      var rejectionEvents = 0;
+      var rejects = 0;
+      await connector.stop();
+      connector.dispose();
+      final rejecting = buildConnector(
+        decodeMail: (envelope) {
+          rejects++;
+          throw const MailDecodeException('undecryptable-for-test');
+        },
+      );
+      addTearDown(rejecting.dispose);
+      rejecting.rejections.listen((_) => rejectionEvents++);
+      rejecting.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (mail) async => written.add(mail.msgId),
+      );
+      await rejecting.start();
+      await _waitUntil(() => rejecting.isConnected);
+      final frame = _mailFor('rm-perm', channel, ciphertext: 'c-perm');
+      server.deliverTo(deviceId: 'macbook', mail: frame);
+      await _waitUntil(() => acksFor('rm-perm').isNotEmpty);
+      expect(rejects, 1);
+      expect(rejectionEvents, 1);
+      // Redelivery: terminal duplicate — replacement ack, NO second
+      // rejection event, NO second decode.
+      server.deliverTo(deviceId: 'macbook', mail: frame);
+      await _waitUntil(() => acksFor('rm-perm').length == 2);
+      expect(
+        rejects,
+        1,
+        reason: 'the collapsed duplicate must not re-decode or re-reject',
+      );
+      expect(rejectionEvents, 1);
+      expect(hop('dedup_drop', 'rm-perm').single, contains('state=ackable'));
+      await rejecting.stop();
+    });
+
+    test('offline ack stays intent-only; a later online terminal duplicate '
+        'repairs the ack without a second write (AC5/E4)', () async {
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      await connector.stop();
+      connector.dispose();
+      final offline = buildConnector();
+      addTearDown(offline.dispose);
+      offline.registerLocalSink(
+        network: 'personal-x',
+        channel: channel,
+        sink: (mail) async {
+          if (mail.msgId == 'dm-rep') {
+            entered.complete();
+            await gate.future;
+          }
+          written.add(mail.msgId);
+        },
+      );
+      await offline.start();
+      await _waitUntil(() => offline.isConnected);
+      server.deliverTo(
+        deviceId: 'macbook',
+        mail: _mailFor('dm-rep', channel, ciphertext: 'c-rep'),
+      );
+      await entered.future;
+      server.failNextDials = 100; // set first: the redial must not win
+      server.dropAll();
+      await _waitUntil(() => !offline.isConnected);
+      gate.complete();
+      await _waitUntil(
+        () => hop(
+          'ack_tx',
+          'dm-rep',
+        ).any((line) => line.contains('via=deferred')),
+      );
+      expect(
+        acksFor('dm-rep'),
+        isEmpty,
+        reason:
+            'the deferred ack never reached the relay — intent/trace '
+            'only, never reported as relay success',
+      );
+      expect(written, ['dm-rep']);
+      // Resume: the relay redelivers the still-pending frame; the
+      // terminal duplicate repairs the ack live without a second
+      // mailbox write and without touching the envelope bytes/id.
+      server.failNextDials = 0;
+      await _waitUntil(() => offline.isConnected);
+      await _waitUntil(() => acksFor('dm-rep').isNotEmpty);
+      expect(written.where((id) => id == 'dm-rep'), hasLength(1));
+      expect(hop('dedup_drop', 'dm-rep').single, contains('state=ackable'));
+      expect(
+        hop('ack_tx', 'dm-rep').last.contains('via=live'),
+        isTrue,
+        reason: 'the repair ack rides the live link',
+      );
+      await offline.stop();
+    });
+
+    test(
+      'conflicting same-id content: never acked from the original '
+      'state; credential-free warning passes the byte-scan (AC7/E6)',
+      () async {
+        server.deliverTo(
+          deviceId: 'macbook',
+          mail: _mailFor('dm-c', channel, ciphertext: 'c-c'),
+        );
+        await _waitUntil(() => written.contains('dm-c'));
+        await _waitUntil(() => acksFor('dm-c').isNotEmpty);
+        final attacker = NetworkEnvelope(
+          kind: NetworkEnvelopeKind.mail,
+          msgId: 'dm-c',
+          network: 'personal-x',
+          channel: channel,
+          from: 'user:attacker',
+          to: 'goal_builder@macbook',
+          ts: '2026-11-12T10:00:00.000Z',
+          ciphertext: 'INJECTED-ATTACKER-PAYLOAD',
+        );
+        server.deliverTo(deviceId: 'macbook', mail: attacker);
+        await _waitUntil(() => hop('dedup_drop', 'dm-c').isNotEmpty);
+        expect(
+          hop('dedup_drop', 'dm-c').single,
+          contains('reason=id_conflict'),
+        );
+        expect(
+          logs.any(
+            (line) => line.contains('::warning') && line.contains('dm-c'),
+          ),
+          isTrue,
+          reason: 'a credential-free protocol warning names the diagnosis',
+        );
+        expect(
+          acksFor('dm-c'),
+          hasLength(1),
+          reason:
+              'the conflicting frame is never acked from the original '
+              'id state',
+        );
+        expect(written.where((id) => id == 'dm-c'), hasLength(1));
+        expect(decodes, 1);
+        // AC7 byte-scan: attacker ciphertext never reaches the logs.
+        expect(logs.join('\n'), isNot(contains('INJECTED-ATTACKER-PAYLOAD')));
+      },
+    );
   });
 }
 

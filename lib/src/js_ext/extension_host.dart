@@ -18,6 +18,8 @@ import '../agent/agent.dart';
 import '../agent/agent_loop.dart';
 import '../agent/agent_tool.dart';
 import '../approval/approval.dart';
+import '../drive/drive_provider.dart';
+import '../drive/jsr_drive_bridge.dart';
 import '../env/execution_env.dart';
 import '../plugins/plugin.dart';
 import '../types.dart';
@@ -28,6 +30,10 @@ import 'ext_protocol.dart';
 import 'extension_store.dart';
 import 'jsr_runtime.dart';
 import 'trust.dart';
+
+typedef LoadedExtExtHookDefPair = (_LoadedExt, ExtHookDef);
+typedef ListBoolPair = (List<ContentBlock>, bool);
+typedef StringDurationPair = (String, Duration?);
 
 /// A bridge call was refused by the host: the capability was never declared
 /// in the manifest (fs/keys), the exec allowlist rejected the command, or the
@@ -131,6 +137,7 @@ final class _LoadedExt {
   final List<AgentTool> tools;
   final Map<String, SlashCommand> slash;
   final Map<String, ExtFlowEntry> flows;
+  final List<ExtDriveDef> drives;
   final _FollowUps followUps = _FollowUps();
   bool enabled = true;
 
@@ -141,6 +148,7 @@ final class _LoadedExt {
     required this.tools,
     required this.slash,
     required this.flows,
+    this.drives = const [],
   });
 }
 
@@ -186,8 +194,10 @@ final class JsExtensionHost {
   /// exec runs).
   final ExecutionEnv env;
 
-  /// Store the extensions are loaded from.
-  final ExtensionStore store;
+  /// Store the extensions are loaded from (the read-only reader contract —
+  /// gh-2608: the filesystem [ExtensionStore] on CLI/desktop, the
+  /// asset-backed read-only store on product web builds).
+  final ExtStore store;
 
   /// Creates one engine per extension. Factories should report a missing
   /// engine by throwing [ExtEngineUnavailableException] (skip, not error).
@@ -199,6 +209,11 @@ final class JsExtensionHost {
   /// Engine bootstrap source (transport + core, concatenated by the caller
   /// from `ext_bootstrap_js.dart`); passed to every [JsrRuntime.start].
   final String bootstrapJs;
+
+  /// The harness-owned JSR drive-provider bridge (gh-2589): granted
+  /// extensions' `jsr.ext.drives` registrations land here. Nullable — the
+  /// drive seam is wired only where a consumer resolves providers (BR1/BR2).
+  final JsrDriveBridge? driveBridge;
 
   /// Diagnostic sink (hook failures, rejected results, ignored shapes).
   /// `null` drops log lines.
@@ -227,12 +242,16 @@ final class JsExtensionHost {
 
   /// Creates a host. [bootstrapJs] is the concatenated transport + core
   /// bootstrap the engines evaluate before the extension's `main.js`.
+  /// [driveBridge] receives the drive registrations of extensions granted
+  /// the `drive` capability (gh-2589); `null` → those registrations are
+  /// dropped with a logged reason and the rest of the extension works.
   JsExtensionHost({
     required this.env,
     required this.store,
     required this.runtimeFactory,
     required this.bootstrapJs,
     this.config = const ExtHostConfig(),
+    this.driveBridge,
   });
 
   /// Loads every trusted, platform-compatible extension from the store.
@@ -355,6 +374,7 @@ final class JsExtensionHost {
         for (final flow in commit.flows)
           'ext:${ext.name}:${flow.id}': _buildFlow(ext.name, runtime, flow),
       },
+      drives: commit.drives,
     );
     for (final tool in commit.tools) {
       _toolOwners[tool.name] = ext.name;
@@ -364,6 +384,83 @@ final class JsExtensionHost {
     }
     _loaded.add(record);
     loaded.add(ext.name);
+    _registerDrives(ext, runtime, commit.drives);
+  }
+
+  /// gh-2589 driveRegister step: the commit's buffered `jsr.ext.drives`
+  /// registrations. Gate order (every rejection logged, never fatal — the
+  /// extension keeps running without drives): drive capability granted →
+  /// host has a drive bridge → descriptor methods map names to integer
+  /// handles (a JS-path-only shape rule; everything else is the bridge's
+  /// single validation) → `JsrDriveBridge.registerProvider` with an invoke
+  /// closure that dispatches `__extInvoke(<handle>, args)`.
+  void _registerDrives(
+    StoredExtension ext,
+    JsrRuntime runtime,
+    List<ExtDriveDef> drives,
+  ) {
+    if (drives.isEmpty) return;
+    if (!ext.manifest.capabilities.drive) {
+      _log(
+        'jsr.ext.drives: extension "${ext.name}" rejected — '
+        'drive capability not granted',
+      );
+      return;
+    }
+    final bridge = driveBridge;
+    if (bridge == null) {
+      _log(
+        'jsr.ext.drives: extension "${ext.name}" rejected — '
+        'host has no drive bridge',
+      );
+      return;
+    }
+    for (final def in drives) {
+      final handles = _driveHandleTable(def.descriptor);
+      if (handles == null) {
+        _log(
+          'jsr.ext.drives: extension "${ext.name}" rejected — '
+          'descriptor methods must map method names to handles',
+        );
+        continue;
+      }
+      bridge.registerProvider(
+        extensionId: ext.name,
+        descriptor: def.descriptor,
+        invoke: (method, args) {
+          final handle = handles[method];
+          if (handle == null) {
+            // The adapter's upload rule (jsr_drive_bridge.dart, _call)
+            // allows uploadChunk/commitUpload/abortUpload whenever
+            // openUpload is bound, and descriptor validation does not
+            // require those names. Forwarding a null handle would surface
+            // a permanent provider gap as a retryable-looking transient
+            // mid-upload — fail typed host-side instead, mirroring the
+            // adapter's own wording (provider id, not extension id).
+            throw DriveInvalidResponseError(
+              'provider "${(def.descriptor as Map)['id']}" '
+              'does not implement "$method"',
+            );
+          }
+          return runtime.invoke(ExtJsGlobals.invoke, [handle, args]);
+        },
+      );
+    }
+  }
+
+  /// The `methods` map of a JS drive descriptor as `name → handle`; null
+  /// when the shape cannot carry an invocation (not a map, non-string
+  /// names, non-integer handles). Empty is fine — the bridge rejects it
+  /// with its own missing-required-method message.
+  static Map<String, int>? _driveHandleTable(Object? descriptor) {
+    final methods = descriptor is Map ? descriptor['methods'] : null;
+    if (methods is! Map) return null;
+    final handles = <String, int>{};
+    for (final entry in methods.entries) {
+      if (entry.key is! String || entry.value is! int) return null;
+      handles[entry.key as String] = entry.value as int;
+    }
+    return handles;
   }
 
   /// Whether at least one loaded extension is currently enabled.
@@ -506,7 +603,7 @@ final class JsExtensionHost {
 
   /// Every (extension, hook) pair for [event] across enabled extensions,
   /// in registration order.
-  Iterable<(_LoadedExt, ExtHookDef)> _hooksFor(ExtHookEvent event) sync* {
+  Iterable<LoadedExtExtHookDefPair> _hooksFor(ExtHookEvent event) sync* {
     for (final record in _enabledLoaded()) {
       for (final hook in record.commit.hooks) {
         if (hook.event == event) yield (record, hook);
@@ -518,7 +615,7 @@ final class JsExtensionHost {
   /// appending each returned `append` text (redacted) onto [content];
   /// anything else a hook returns is ignored with a log line. Returns the
   /// final content and whether anything was appended.
-  Future<(List<ContentBlock>, bool)> _runAfterHooks(
+  Future<ListBoolPair> _runAfterHooks(
     AfterToolCallContext context,
     String baseText,
     bool isError,
@@ -578,18 +675,21 @@ final class JsExtensionHost {
     final record = _require(name);
     if (!record.enabled) return;
     record.enabled = false;
+    driveBridge?.unregisterExtension(record.ext.name);
     _syncTools?.call(const [], [for (final tool in record.tools) tool.name]);
     _rebuildPrompt?.call();
   }
 
   /// Re-registers a previously disabled extension (E9): tools return to
   /// [tools] (the wiring adds them back via [setToolSyncCallbacks]), hooks,
-  /// slash commands, and flows attach again. Throws [ArgumentError] for a
-  /// name that never loaded.
+  /// slash commands, and flows attach again, and the drive registration
+  /// REPLAYS into the drive bridge (gh-2589: last-wins semantics make the
+  /// replay benign). Throws [ArgumentError] for a name that never loaded.
   Future<void> enable(String name) async {
     final record = _require(name);
     if (record.enabled) return;
     record.enabled = true;
+    _registerDrives(record.ext, record.runtime, record.drives);
     _syncTools?.call(List.unmodifiable(record.tools), const []);
     _rebuildPrompt?.call();
   }
@@ -607,6 +707,11 @@ final class JsExtensionHost {
   /// Disposes every engine and clears all registration state. Idempotent.
   Future<void> dispose() async {
     final runtimes = [for (final record in _loaded) record.runtime];
+    if (driveBridge != null) {
+      for (final record in _loaded) {
+        driveBridge!.unregisterExtension(record.ext.name);
+      }
+    }
     _loaded.clear();
     _toolOwners.clear();
     _slashOwners.clear();
@@ -614,6 +719,13 @@ final class JsExtensionHost {
       await _disposeQuietly(runtime);
     }
   }
+
+  /// App-shutdown teardown (gh-2608 AC9): unregisters every loaded
+  /// extension's drive providers and disposes every engine — after this a
+  /// drive factory resolution returns null with the usual BR1/BR2 reason.
+  /// Same contract as [dispose]; the distinct name marks the teardown
+  /// intent at call sites (unload, not engine GC). Idempotent.
+  Future<void> unloadAll() => dispose();
 
   // --- load pipeline helpers -----------------------------------------------
 
@@ -633,6 +745,12 @@ final class JsExtensionHost {
   /// Creates and starts the extension's engine. `null` (with a skip/error
   /// entry recorded) on any failure; a factory throwing
   /// [ExtEngineUnavailableException] is a skip, not an error (E1).
+  ///
+  /// gh-2589: extensions whose manifest declares `capabilities.drive` get
+  /// `globalThis.__extCaps = {drive: true}` composed BEFORE the core
+  /// bootstrap, so the `jsr.ext.drives` namespace exists only for granted
+  /// extensions (trust was already established above). The host-side gate
+  /// in [_registerDrives] re-checks the capability regardless.
   Future<JsrRuntime?> _startRuntime(
     StoredExtension ext,
     Map<String, String> skipped,
@@ -643,7 +761,7 @@ final class JsExtensionHost {
       runtime = runtimeFactory(ext);
       await runtime
           .start(
-            bootstrapJs: bootstrapJs,
+            bootstrapJs: _bootstrapFor(ext, runtime),
             mainJs: ext.mainJs,
             bridges: _bridgeHandler(ext),
           )
@@ -658,6 +776,23 @@ final class JsExtensionHost {
     }
     if (runtime != null) await _disposeQuietly(runtime);
     return null;
+  }
+
+  /// The bootstrap source for [ext] on [runtime]: engines that own their
+  /// transport ([ExtRuntimeBootstrap] — gh-2615: the web worker needs the
+  /// post-message composition, not this host's configured default) supply it
+  /// themselves; every other engine evaluates the host's `bootstrapJs`.
+  /// Either source is prefixed with the drive capability snapshot when (and
+  /// only when) the manifest declares `capabilities.drive` — the core reads
+  /// `g.__extCaps` while it builds the `jsr.ext` surface.
+  String _bootstrapFor(StoredExtension ext, JsrRuntime runtime) {
+    final base = switch (runtime) {
+      ExtRuntimeBootstrap owner => owner.extBootstrapJs,
+      _ => bootstrapJs,
+    };
+    return ext.manifest.capabilities.drive
+        ? 'globalThis.__extCaps = { drive: true };\n$base'
+        : base;
   }
 
   Future<ExtCommit?> _fetchCommit(
@@ -1040,7 +1175,7 @@ final class JsExtensionHost {
   /// The shell line and optional budget for one `exec.run`: extra
   /// arguments append to the command, a positive `timeoutMs` becomes a
   /// [Duration].
-  (String, Duration?) _execRequest(String command, Map<String, dynamic> args) {
+  StringDurationPair _execRequest(String command, Map<String, dynamic> args) {
     final extra = [
       for (final argument in (args['args'] as List? ?? const []))
         if (argument != null) '$argument',
@@ -1082,6 +1217,7 @@ final class JsExtensionHost {
     'fs' => caps.fs,
     'tools' => caps.tools,
     'menus' => caps.menus,
+    'drive' => caps.drive,
     _ => false,
   };
 

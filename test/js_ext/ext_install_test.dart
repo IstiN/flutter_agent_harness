@@ -229,6 +229,65 @@ void main() {
   });
 
   group('applyInstall', () {
+    test('legacy grant without the drive key: hash-only update stays silent '
+        '(gh-2589 rework)', () async {
+      final (_, store) = rig();
+      // A trust snapshot granted BEFORE the gh-2589 schema growth: no
+      // `drive` key at all, and caps normalized exactly as the manifest
+      // below parses them. The re-planned manifest now serializes
+      // `drive: false` (parser default) — the grant is unchanged, so the
+      // update must take the hash-only silent re-grant path, never the
+      // capability-diff refusal.
+      const legacyManifest =
+          '{"name":"sample","kind":"cli-extension","version":"1.0.0",'
+          '"capabilities":{"tools":true}}';
+      await store.write(
+        'sample',
+        files: {'manifest.json': legacyManifest, 'main.js': '// v1'},
+        trust: TrustRecord(
+          source: ExtTrustSource.github,
+          sourceRef: 'o/r@abc123',
+          contentSha256: 'legacy-hash',
+          capabilities: const {
+            'network': false,
+            'allowedCommands': <String>[],
+            'keys': false,
+            'fs': false,
+            'tools': true,
+            'menus': false,
+            'hooks': <String>[],
+          },
+          grantedAt: DateTime.utc(2026, 1, 1),
+        ),
+      );
+      var prompted = false;
+      final updated = await planGithubInstall(
+        'o/r',
+        githubServer(
+          archive: zipOf({
+            'repo-main/manifest.json': legacyManifest,
+            'repo-main/main.js': 'export default 2;',
+          }),
+        ),
+      );
+      final outcome = await applyInstall(
+        updated,
+        store,
+        prompt: (_) async {
+          prompted = true;
+          return true;
+        },
+      );
+
+      expect(outcome.installed, isTrue, reason: '${outcome.reason}');
+      expect(outcome.rePrompted, isFalse);
+      expect(prompted, isFalse);
+      final after = (await store.find('sample'))!.trust!;
+      expect(after.contentSha256, extContentHash(updated.files));
+      // The re-grant carries the current-schema snapshot (drive: false).
+      expect(after.capabilities['drive'], isFalse);
+    });
+
     test('TOFU deny: null prompt writes nothing', () async {
       final (_, store) = rig();
       final plan = await planGithubInstall('o/r', githubServer());

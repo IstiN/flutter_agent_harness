@@ -58,6 +58,34 @@ import 'subagent_tools.dart';
 import 'steering_pins.dart';
 import 'task_types.dart';
 
+typedef ModelStream = ({Model model, StreamFunction stream});
+typedef PromptTextSince = ({String promptText, DateTime? since});
+typedef OkAttemptedErrorHiddenRecords = ({
+  bool ok,
+  bool attempted,
+  String? error,
+  int hiddenRecords,
+});
+typedef SubagentManagerSubagentHandlePair = (SubagentManager, SubagentHandle);
+typedef AgentStreamSubscriptionModelStreamTriple = (
+  Agent,
+  StreamSubscription<SubagentEvent>,
+  ({Model model, StreamFunction stream}),
+);
+typedef AgentStreamSubscriptionPair = (
+  Agent,
+  StreamSubscription<SubagentEvent>?,
+);
+typedef StringStructuredTaskOutputPair = (String, StructuredTaskOutput?);
+typedef TokensRequests = ({int tokens, int requests});
+typedef StructuredOutputContent = ({
+  StructuredTaskOutput structured,
+  String outputContent,
+});
+typedef DataErrors = ({Object? data, List<String> errors});
+typedef CappedOutput = (String, bool);
+typedef ReleasePin = ({List<String> release, List<String> pin});
+
 /// Lifecycle phases reported through [TaskSpawnProgressCallback].
 enum TaskSpawnPhase { running, completed, failed, aborted }
 
@@ -103,6 +131,7 @@ final class TaskExecutor {
     this.replyAutoSpill,
     this.deliverableArtifactSink,
     this.deliverableArtifactSource,
+    this.onChildTurnUsage,
   });
 
   /// Publishes a resumed child's settled result through the session's
@@ -128,6 +157,16 @@ final class TaskExecutor {
   /// host before the first post-resume delivery.
   final Future<List<Map<String, dynamic>>> Function()?
   deliverableArtifactSource;
+
+  /// Per-turn child usage sink (gh-2632 rework): every child assistant
+  /// turn reaches it exactly once, with the raw per-turn usage record
+  /// (the uncached/cache-read/output split the registry row folds away),
+  /// where the turn is already observed for registry billing
+  /// (`_billChildUsage`). The host folds this into the leg's
+  /// `token usage:` meter so the exit line covers the WHOLE run — task
+  /// children's turns are assistant turns of the run. Null = no sink
+  /// (bare executor constructions keep today's behavior).
+  final void Function(Usage usage)? onChildTurnUsage;
 
   /// Pre-persistence redaction gate for deliverable artifacts (issue
   /// #1829, I3): the same pipeline tool results pass. Null = the host runs
@@ -228,6 +267,12 @@ final class TaskExecutor {
   /// children's `CompactionSettings.forWindow` curve — the same policy
   /// the host's main agent rides (the CLI passes its parsed section;
   /// null keeps the children byte-identically on the gh-1742 curve).
+  /// This is a SNAPSHOT: the CLI wiring evaluates
+  /// `effectiveCompactionTuning` once at construction (gh-2582 review
+  /// r2), so a child spawned after a mid-session queue failover keeps
+  /// the tuning of the entry active then — the main session's consumers
+  /// read the getter live; children accept the stale window as the
+  /// cost of a plain value field.
   final CompactionTuning? compactionTuning;
 
   /// Runs one batch item to completion. Never throws: cancellation and
@@ -729,7 +774,7 @@ final class TaskExecutor {
   Future<AgentLoopTurnUpdate?> _compactChildAtBoundary(
     String id,
     Agent child,
-    ({Model model, StreamFunction stream}) wiring,
+    ModelStream wiring,
     NextTurnContext nextTurn,
   ) async {
     // gh-2423 C3: a notice rides the child's next request — there is one
@@ -782,7 +827,7 @@ final class TaskExecutor {
   Future<bool> _compactChildIfNeeded(
     String id,
     Agent child, {
-    required ({Model model, StreamFunction stream}) wiring,
+    required ModelStream wiring,
     int incomingTokens = 0,
     bool probe = false,
     bool continues = true,
@@ -948,7 +993,7 @@ final class TaskExecutor {
   /// The resumed child's first prompt and its wake stamp (issue #647 warm
   /// wake): the drained mail attributed per sender, or the parent's own
   /// [fallback] message when the inbox was empty.
-  ({String promptText, DateTime? since}) _resumePrompt(
+  PromptTextSince _resumePrompt(
     List<SubagentMessage> mail, {
     required String fallback,
   }) {
@@ -1029,7 +1074,7 @@ final class TaskExecutor {
   Future<void> _postRunChildCompaction(
     String id,
     Agent child, {
-    required ({Model model, StreamFunction stream}) wiring,
+    required ModelStream wiring,
   }) async {
     if (!_childPostRunCompaction.remove(id)) return;
     await _compactChildIfNeeded(id, child, wiring: wiring, continues: false);
@@ -1159,14 +1204,13 @@ final class TaskExecutor {
   /// `(ok: false, error: …)` and nothing changes; `attempted` reports
   /// whether the engine actually attempted a pass (issue #1924 review
   /// round 1) — a gate-declined no-op is a healthy non-attempt.
-  Future<({bool ok, bool attempted, String? error, int hiddenRecords})>
-  _runChildCompactionPass({
+  Future<OkAttemptedErrorHiddenRecords> _runChildCompactionPass({
     required String id,
     required Session session,
     required Agent child,
     required int window,
     required CompactionSettings settings,
-    required ({Model model, StreamFunction stream}) wiring,
+    required ModelStream wiring,
     required bool runForced,
   }) async {
     final hooks = _SilentCompactionHooks();
@@ -1292,7 +1336,7 @@ final class TaskExecutor {
   /// Resume guards (E4 + a2a): everything resumable must be a local,
   /// non-running, non-aborted child; violations throw named errors so the
   /// CLI surface can explain the refusal.
-  (SubagentManager, SubagentHandle) _assertResumable(
+  SubagentManagerSubagentHandlePair _assertResumable(
     String id,
     SubagentManager? manager,
     SubagentHandle? handle,
@@ -1353,12 +1397,7 @@ final class TaskExecutor {
   /// and attaches its inbox wake subscription (the event-poked fast half
   /// of the #647 delivery SLO). Extracted from [resumeChild] to keep its
   /// CRAP in budget.
-  (
-    Agent,
-    StreamSubscription<SubagentEvent>,
-    ({Model model, StreamFunction stream}),
-  )
-  _buildResumeChild({
+  AgentStreamSubscriptionModelStreamTriple _buildResumeChild({
     required String id,
     required SubagentHandle handle,
     required SubagentManager manager,
@@ -1531,7 +1570,7 @@ final class TaskExecutor {
     required int index,
     required String id,
     required String agentName,
-    required ({Model model, StreamFunction stream}) wiring,
+    required ModelStream wiring,
     required ToolRegistry childRegistry,
     required Stopwatch stopwatch,
     required TaskSpawnProgressCallback? onProgress,
@@ -1554,11 +1593,12 @@ final class TaskExecutor {
     // the spawn result instead of letting it sit in the registry. The
     // warning text is single-sourced in the shared helper so both child
     // -result paths can't drift.
-    store.put(id, capped.$1);
+    final (cappedContent, cappedOutputTruncated) = capped;
+    store.put(id, cappedContent);
     _surfaceDuplicateRegistrationNotes(
       childRegistry.duplicateNotes,
       id,
-      existingOutput: capped.$1,
+      existingOutput: cappedContent,
     );
     // The stored artifact IS the source of truth for the result output:
     // base content, or base + the single-sourced warning. The duplicate
@@ -1619,7 +1659,7 @@ final class TaskExecutor {
       task: item.task,
       status: failed ? TaskSpawnStatus.failed : TaskSpawnStatus.completed,
       output: output,
-      truncated: capped.$2,
+      truncated: cappedOutputTruncated,
       duration: stopwatch.elapsed,
       tokens: usage.tokens,
       requests: usage.requests,
@@ -1661,11 +1701,11 @@ final class TaskExecutor {
   /// the #647 delivery SLO, the steering probe is the cross-process
   /// fallback), the liveness touch (#383), boundary compaction (#439) and
   /// cancel propagation. Extracted from [_run] to keep its CRAP in budget.
-  (Agent, StreamSubscription<SubagentEvent>?) _buildChild({
+  AgentStreamSubscriptionPair _buildChild({
     required String id,
     required String systemPrompt,
     required ToolRegistry toolRegistry,
-    required ({Model model, StreamFunction stream}) wiring,
+    required ModelStream wiring,
     required CancelToken? cancelToken,
   }) {
     final retained = subagentManager;
@@ -1840,7 +1880,8 @@ final class TaskExecutor {
     final failed = settled.state == A2aTaskState.failed;
     final aborted = settled.state == A2aTaskState.canceled;
     final capped = _capOutput(A2aManager.renderArtifacts(settled));
-    store.put(id, capped.$1);
+    final (cappedOutput, cappedTruncated) = capped;
+    store.put(id, cappedOutput);
     onProgress?.call(
       index,
       id,
@@ -1858,8 +1899,8 @@ final class TaskExecutor {
       agent: 'a2a:$serverName',
       task: item.task,
       status: _a2aSpawnStatus(settled.state),
-      output: capped.$1,
-      truncated: capped.$2,
+      output: cappedOutput,
+      truncated: cappedTruncated,
       duration: stopwatch.elapsed,
       tokens: 0,
       requests: 1,
@@ -1901,7 +1942,7 @@ final class TaskExecutor {
   /// Schema validation when the item carries an `outputSchema`: the content
   /// to store plus the structured output (both pass-through when the item
   /// has no schema). Extracted from [_run] to keep its CRAP in budget.
-  Future<(String, StructuredTaskOutput?)> _applyOutputSchema(
+  Future<StringStructuredTaskOutputPair> _applyOutputSchema(
     Agent child,
     TaskItem item,
     String finalText,
@@ -1972,9 +2013,7 @@ final class TaskExecutor {
   /// `contextWindowCap`), so both bases clamp through
   /// [effectiveContextWindow] by construction — a registry raise cannot
   /// fork the guard from compaction.
-  ({Model model, StreamFunction stream}) _resolveChildWiring(
-    TaskAgentDefinition definition,
-  ) {
+  ModelStream _resolveChildWiring(TaskAgentDefinition definition) {
     final rolesResolver = this.rolesResolver;
     if (rolesResolver == null) {
       return (
@@ -2116,7 +2155,7 @@ final class TaskExecutor {
   /// seeded prior transcript on a resume (its usage is already on the
   /// handle). Returns the unsubscribe function, or null when no manager.
   void Function()? _trackChildUsage(String id, Agent child, {int from = 0}) {
-    if (subagentManager == null) return null;
+    if (subagentManager == null && onChildTurnUsage == null) return null;
     _usageCursors[id] = from;
     return child.subscribe((event, _) {
       if (event is TurnEndEvent) _billChildUsage(id, child);
@@ -2146,13 +2185,26 @@ final class TaskExecutor {
   }
 
   /// Adds the child's usage BEYOND the per-id cursor onto its registry
-  /// row. Idempotent: a second call without new turns bills nothing.
+  /// row, and hands each new child assistant turn's raw usage to
+  /// [onChildTurnUsage] (gh-2632 rework — the leg meter's child fold).
+  /// Idempotent: a second call without new turns bills nothing.
   void _billChildUsage(String id, Agent child) {
     final manager = subagentManager;
+    if (manager == null && onChildTurnUsage == null) return;
+    final from = _usageCursors[id] ?? 0;
+    var billed = 0;
+    final messages = child.state.messages;
+    for (var i = from; i < messages.length; i++) {
+      final message = messages[i];
+      if (message is AssistantMessage) {
+        billed++;
+        onChildTurnUsage?.call(message.usage);
+      }
+    }
+    if (billed == 0) return;
+    _usageCursors[id] = messages.length;
     if (manager == null) return;
-    final usage = _usageStats(child, from: _usageCursors[id] ?? 0);
-    if (usage.requests == 0) return;
-    _usageCursors[id] = child.state.messages.length;
+    final usage = _usageStats(child, from: from);
     unawaited(
       manager.update(id, tokens: usage.tokens, requests: usage.requests),
     );
@@ -2161,7 +2213,7 @@ final class TaskExecutor {
   /// Token/request totals across the child's assistant messages — from
   /// [from] on (index into the message list), so a resumed child reports
   /// only its NEW usage instead of re-counting the seeded transcript.
-  static ({int tokens, int requests}) _usageStats(Agent child, {int from = 0}) {
+  static TokensRequests _usageStats(Agent child, {int from = 0}) {
     var tokens = 0;
     var requests = 0;
     final messages = child.state.messages;
@@ -2182,8 +2234,7 @@ final class TaskExecutor {
   /// [outputSchema]. On failure the child gets exactly ONE fix retry with
   /// the full issue list (omp gives the model every problem at once), then
   /// the outcome is terminal (card §3).
-  Future<({StructuredTaskOutput structured, String outputContent})>
-  _validateStructured({
+  Future<StructuredOutputContent> _validateStructured({
     required Agent child,
     required Object outputSchema,
     required String finalText,
@@ -2234,8 +2285,10 @@ final class TaskExecutor {
   /// Rejects schemas that are neither a JSON Schema object nor `true`
   /// (`false` rejects every output, anything else is unsupported). Returns
   /// the terminal outcome, or `null` when the schema is usable.
-  static ({StructuredTaskOutput structured, String outputContent})?
-  _rejectUnusableSchema(Object outputSchema, String finalText) {
+  static StructuredOutputContent? _rejectUnusableSchema(
+    Object outputSchema,
+    String finalText,
+  ) {
     if (outputSchema is! Map && outputSchema != true) {
       if (outputSchema == false) {
         return (
@@ -2260,10 +2313,7 @@ final class TaskExecutor {
   }
 
   /// One parse + validate pass over [text] (omp's per-attempt validation).
-  static ({Object? data, List<String> errors}) _validateOnce(
-    String text,
-    Object outputSchema,
-  ) {
+  static DataErrors _validateOnce(String text, Object outputSchema) {
     final data = _extractJsonValue(text);
     if (data == null) {
       return (
@@ -2357,7 +2407,7 @@ final class TaskExecutor {
   /// Caps raw output at [maxTaskOutputLines] / [maxTaskOutputBytes] (omp's
   /// per-subagent truncation; omp writes the uncapped output to disk, our
   /// in-memory store keeps the capped form).
-  static (String, bool) _capOutput(String content) {
+  static CappedOutput _capOutput(String content) {
     var result = content;
     var truncated = false;
     final lines = result.split('\n');
@@ -2403,9 +2453,9 @@ final class TaskExecutor {
   /// The first parseable JSON document spanning the outermost `{…}` or
   /// `[…]` of [trimmed].
   static Object? _jsonFromOutermostSpan(String trimmed) {
-    for (final pair in const [('{', '}'), ('[', ']')]) {
-      final start = trimmed.indexOf(pair.$1);
-      final end = trimmed.lastIndexOf(pair.$2);
+    for (final (open, close) in const [('{', '}'), ('[', ']')]) {
+      final start = trimmed.indexOf(open);
+      final end = trimmed.lastIndexOf(close);
       if (start >= 0 && end > start) {
         final value = _tryParseJson(trimmed.substring(start, end + 1));
         if (value != null) return value;
@@ -2653,7 +2703,7 @@ final class _ChildSteeringPinState {
   /// flush calls after BOTH appends landed — a failed append leaves
   /// everything pending, so the next flush genuinely retries and the
   /// resolved ids are never consumed by a failed cycle.
-  ({List<String> release, List<String> pin}) takeForFlush() {
+  ReleasePin takeForFlush() {
     // Copy: the caller's result must not alias the live lists (they keep
     // growing until commitFlush clears them).
     final steeringPin = List.of(_pinOnSteering.recordIds);

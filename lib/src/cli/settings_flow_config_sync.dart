@@ -1,8 +1,13 @@
 /// The settings-hub user-config re-sync hook of [AgentCli] (gh-1572
 /// rework). Split out of `settings_flow.dart` for the repo's 2800-line
-/// size gate — same library (a `part of`), so the extension sees the
-/// class's private members.
-part of 'agent_cli.dart';
+/// size gate. A facade library importing `agent_cli.dart`, so the
+/// extension reaches the class's public/@internal surface with no other
+/// change.
+library;
+
+import 'package:meta/meta.dart';
+
+import 'agent_cli.dart';
 
 extension SettingsConfigSyncFlow on AgentCli {
   /// Fires [AgentCliConfig.onUserConfigFileChanged] — a sanctioned direct
@@ -17,13 +22,15 @@ extension SettingsConfigSyncFlow on AgentCli {
   ///
   /// The complete writer roster (every direct USER-config write in the
   /// settings hub fires this next to its success line):
-  /// `_upsertConfigYaml` (user-scope wins), `_clearContextCap`,
-  /// `_dropAutoUpdateKey`, `_removeCapabilityYaml`, `_writeTtsrSection`,
-  /// `_writeMcpSection`. Project-scope writes touch the project file the
+  /// `upsertConfigYaml` (user-scope wins), `_clearContextCap`,
+  /// `_dropAutoUpdateKey`, `_removeCapabilityYaml`, `writeTtsrSection`,
+  /// `writeMcpSection`. Project-scope writes touch the project file the
   /// snapshot does not track — they do not fire it. A NEW settings flow
   /// that writes the user config directly MUST fire this next to its
   /// write, or the next persist resurrects the pre-write values.
-  Future<void> _notifyUserConfigFileChanged() async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> notifyUserConfigFileChanged() async {
     final hook = config.onUserConfigFileChanged;
     if (hook != null) await hook();
   }

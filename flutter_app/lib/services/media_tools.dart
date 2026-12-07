@@ -20,6 +20,10 @@ import 'package:fa_ui/fa_ui.dart'
 export 'package:fa_ui/fa_ui.dart'
     show generateImageToolName, speakToolName, generateMusicToolName;
 
+typedef IntStringPair = (int?, String?);
+typedef StringStringPair = (String, String);
+typedef IntIntPair = (int, int);
+
 /// Directory (relative to the env's working directory) generated media
 /// files are saved into so the agent (and JS apps) can reference them with
 /// the regular file tools.
@@ -196,7 +200,7 @@ final class MediaGateway {
       response = await client.post(
         Uri.parse('${endpoint.baseUrl}/audio/speech'),
         headers: {
-          'authorization': 'Bearer ${endpoint.apiKey}',
+          ..._authHeaders(endpoint),
           'content-type': 'application/json',
         },
         body: jsonEncode({
@@ -379,11 +383,10 @@ final class MediaGateway {
   /// Normalizes optional video options: `seconds` must be positive and
   /// `size` non-blank — otherwise both fall back to provider defaults
   /// (null = omit from the request).
-  static (int?, String?) _normalizedVideoOptions(int? seconds, String? size) =>
-      (
-        seconds != null && seconds > 0 ? seconds : null,
-        size != null && size.trim().isNotEmpty ? size.trim() : null,
-      );
+  static IntStringPair _normalizedVideoOptions(int? seconds, String? size) => (
+    seconds != null && seconds > 0 ? seconds : null,
+    size != null && size.trim().isNotEmpty ? size.trim() : null,
+  );
 
   /// Job id from a video-creation response; errors when absent since the
   /// poll loop cannot run without it.
@@ -466,13 +469,21 @@ final class MediaGateway {
   String _trimSlash(String url) =>
       url.endsWith('/') ? url.substring(0, url.length - 1) : url;
 
+  /// gh-2660 empty-credential boundary: a keyless endpoint's EMPTY key
+  /// sends NO Authorization header — never the malformed `Bearer ` value a
+  /// strict no-auth local server may reject.
+  Map<String, String> _authHeaders(MediaEndpoint endpoint) => {
+    if (endpoint.apiKey.isNotEmpty)
+      'authorization': 'Bearer ${endpoint.apiKey}',
+  };
+
   Map<String, String> _minimaxHeaders(MediaEndpoint endpoint) => {
     'Content-Type': 'application/json',
     if (endpoint.apiKey.isNotEmpty)
       'Authorization': 'Bearer ${endpoint.apiKey}',
   };
 
-  (String, String) _minimaxVideoSize(String? size) =>
+  StringStringPair _minimaxVideoSize(String? size) =>
       minimaxVideoSizeRequest(size) ?? ('2K', '16:9');
 
   Future<http.Response> _minimaxVideoCreate(
@@ -662,7 +673,7 @@ final class MediaGateway {
     try {
       response = await client.get(
         uri,
-        headers: sendAuth
+        headers: sendAuth && endpoint.apiKey.isNotEmpty
             ? {'authorization': 'Bearer ${endpoint.apiKey}'}
             : null,
       );
@@ -687,10 +698,7 @@ final class MediaGateway {
     final client = _httpClient ?? http.Client();
     final http.Response response;
     try {
-      response = await client.get(
-        uri,
-        headers: {'authorization': 'Bearer ${endpoint.apiKey}'},
-      );
+      response = await client.get(uri, headers: _authHeaders(endpoint));
     } finally {
       if (_httpClient == null) client.close();
     }
@@ -764,10 +772,7 @@ final class MediaGateway {
                 'x-goog-api-key': endpoint.apiKey,
                 'content-type': 'application/json',
               }
-            : {
-                'authorization': 'Bearer ${endpoint.apiKey}',
-                'content-type': 'application/json',
-              },
+            : {..._authHeaders(endpoint), 'content-type': 'application/json'},
         body: jsonEncode(body),
       );
     } finally {
@@ -1216,18 +1221,19 @@ String _errorText(Object error) =>
 /// pair; null when [size] is not a usable `WxH` pair (the caller falls
 /// back to the provider default `2K`, `16:9`).
 @visibleForTesting
-(String, String)? minimaxVideoSizeRequest(String? size) {
+StringStringPair? minimaxVideoSizeRequest(String? size) {
   final dims = minimaxVideoDims(size);
   if (dims == null) return null;
-  final g = _minimaxGcd(dims.$1, dims.$2);
-  return (dims.$1 >= 1920 ? '2K' : '1080P', '${dims.$1 ~/ g}:${dims.$2 ~/ g}');
+  final (width, height) = dims;
+  final g = _minimaxGcd(width, height);
+  return (width >= 1920 ? '2K' : '1080P', '${width ~/ g}:${height ~/ g}');
 }
 
 /// Parses a `WIDTHxHEIGHT` string (case-insensitive) into positive
 /// dimensions; null when [size] is missing, not exactly `WxH`, or not
 /// two positive integers.
 @visibleForTesting
-(int, int)? minimaxVideoDims(String? size) {
+IntIntPair? minimaxVideoDims(String? size) {
   if (size == null || size.trim().isEmpty) return null;
   final parts = size.toLowerCase().split('x');
   if (parts.length != 2) return null;

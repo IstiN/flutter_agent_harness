@@ -1,10 +1,49 @@
 /// The settings-hub flows of [AgentCli]: the two-level "provider → model"
 /// pick (the Flutter app's settings pattern — pick the provider first, then
-/// a model from its endpoint) driving the chat model and the media slots.
+/// a model from its endpoint) driving the chat model and the media slots,
+/// plus the ttsr/dap-hub/memory/compaction/resilience/load-mode sections.
 /// Split out of `agent_cli.dart` to keep that file under the repo's
-/// 2800-line size gate. Same library (a `part of`), so the extension sees
-/// the class's private members.
-part of 'agent_cli.dart';
+/// 2800-line size gate. A facade library importing `agent_cli.dart`, so
+/// the extension reaches the class's public/@internal surface with no
+/// other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../approval/approval.dart';
+import '../compaction/compaction.dart';
+import '../env/execution_env.dart';
+import '../mcp/mcp_manager.dart';
+import '../model_roles/model_roles.dart';
+import '../model_roles/vision_models.dart';
+import '../providers/copilot_oauth.dart' show copilotChainProviderKind;
+import '../providers/provider_common.dart';
+import '../config/config_service.dart';
+import 'cli_config.dart';
+import 'custom_providers.dart';
+import 'provider_flow.dart';
+import '../tools/load_modes.dart';
+import '../memory_config.dart';
+import '../ttsr/ttsr.dart';
+// The interactive dart_tui REPL is VM-only (raw terminal + FFI); web builds
+// of the root library get a no-op stub with the same host-facing API.
+// Pasteboard reads are VM-only (fa-clip/xclip/PowerShell); web builds get
+// a stub that always reports unavailable.
+// Pasteboard writes (`/provider export`, gh-1606) are VM-only
+// (pbcopy/xclip/wl-copy/clip); web builds get a stub that always reports
+// unavailable.
+
+// The one-provider transfer container codec (issue #2090) and its `.fahx`
+// envelope crypto — pure, shared with the headless export.
+import 'tui_repl.dart';
+import 'tui_theme.dart';
+
+import 'agent_cli.dart';
+
+typedef EntrySpecStringTriple = (CustomProviderEntry?, ProviderSpec, String);
 
 /// A completed provider → model pick: the endpoint, the wire spec, the
 /// chosen model id, and the saved registry entry when the provider is a
@@ -66,7 +105,7 @@ extension SettingsFlow on AgentCli {
       title,
       spec,
       baseUrl,
-      entry?.modelId ?? _agent.state.model.id,
+      entry?.modelId ?? agent.state.model.id,
       token: entryToken,
       mediaSlot: mediaSlot,
     );
@@ -84,12 +123,12 @@ extension SettingsFlow on AgentCli {
   /// Step 1 of [runProviderModelFlow]: pick the provider (saved custom
   /// entries first, then the catalog). Returns null when the pick is
   /// cancelled.
-  Future<(CustomProviderEntry?, ProviderSpec, String)?> _pickProviderStep(
+  Future<EntrySpecStringTriple?> _pickProviderStep(
     String title, {
     required bool openAiCompatibleOnly,
   }) async {
     final saved = config.customProviders?.entries ?? const [];
-    final picked = await _pickOption(
+    final picked = await pickOption(
       '$title — provider',
       _providerFlowOptions(saved, openAiCompatibleOnly: openAiCompatibleOnly),
     );
@@ -126,7 +165,11 @@ extension SettingsFlow on AgentCli {
           (
             'saved:${entry.name}',
             entry.name,
-            '${entry.baseUrl} · ${entry.modelId}',
+            // gh-2602: the candidate NAMES the provider kind the pick
+            // writes — a Copilot credential must never surprise the user
+            // with a generic-OpenAI chain entry again.
+            '${entry.baseUrl} · ${entry.modelId}'
+                ' · ${resolveCliProviderSpec(entry.apiType)?.kind ?? 'openai'}',
           ),
       for (final spec in enabledProviders())
         if (mediaOk(spec))
@@ -137,7 +180,7 @@ extension SettingsFlow on AgentCli {
   /// Step 2 of [runProviderModelFlow]: pick a model from the provider's
   /// endpoint. Model-listing endpoints (OpenAI-compatible, DIAL
   /// deployments, CodeMie `/llm_models` — the dispatch lives in
-  /// `_fetchModelsForFlow`) offer their list with a "+ enter manually"
+  /// `fetchModelsForFlow`) offer their list with a "+ enter manually"
   /// escape; anything else — an empty list included — falls back to manual
   /// entry. Returns null when any prompt is cancelled.
   Future<String?> _pickModelStep(
@@ -150,14 +193,14 @@ extension SettingsFlow on AgentCli {
   }) async {
     // The declared wire decides the fetch: every openai-completions spec
     // (shared kind, minimax/zai/aiin own kinds, copilot's OAuth dialect —
-    // dispatched per provider inside _fetchProviderModelIds) offers its
+    // dispatched per provider inside fetchProviderModelIds) offers its
     // real `/models` list; DIAL rides the same check (its api is the
     // completions wire and its deployments dispatch is name-keyed there).
     // The old kind-keyed check hid aiin/zai behind manual entry (issue
     // #2068).
-    if (spec.api == _factoryProviderKind) {
+    if (spec.api == factoryProviderKind) {
       io.writeln('fetching models from $baseUrl ...');
-      final models = await _fetchModelsForFlow(
+      final models = await fetchModelsForFlow(
         spec,
         baseUrl,
         token: token,
@@ -179,7 +222,7 @@ extension SettingsFlow on AgentCli {
     List<String> models,
     String currentModelId,
   ) {
-    return _pickOption('$title — model', [
+    return pickOption('$title — model', [
       for (final id in models) (id, id, visionMarker(id)),
       ('', '+ enter manually', ''),
     ], initialKey: models.contains(currentModelId) ? currentModelId : null);
@@ -188,13 +231,13 @@ extension SettingsFlow on AgentCli {
   /// The manual-entry fallback of [_pickModelStep]: an empty answer keeps
   /// [currentModelId]; null = cancelled.
   Future<String?> _askModelIdManually(String currentModelId) async {
-    final manual = await _askLine("model id (empty keeps '$currentModelId'): ");
+    final manual = await askLine("model id (empty keeps '$currentModelId'): ");
     if (manual == null) return null;
     return manual.trim().isEmpty ? currentModelId : manual.trim();
   }
 
   /// Settings → Chat model: provider → model, then switch the connection.
-  /// Mirrors `_switchToSavedProvider` for saved entries (secure-store key
+  /// Mirrors `switchToSavedProvider` for saved entries (secure-store key
   /// resolution included) but applies the picked model instead of the
   /// entry's last-used one.
   Future<void> startChatModelFlow() {
@@ -207,7 +250,7 @@ extension SettingsFlow on AgentCli {
           final token = keyName != null
               ? config.secureKeys?.read(keyName)
               : null;
-          await _switchProvider(
+          await switchProvider(
             entry.spec,
             entry.baseUrl,
             choice.modelId,
@@ -220,12 +263,14 @@ extension SettingsFlow on AgentCli {
             // The switch WRITES the pin: the saved entry binds the gate
             // (issue #1921) and stays the active custom name after it.
             customName: entry.name,
+            // gh-2660: a deliberate no-credential save pins keyless.
+            keyless: entry.keyless,
           );
           // Keep the entry's last-used model in sync (the flow bypasses
-          // _switchModel, which normally records it).
-          await _recordCustomModel(choice.modelId);
+          // switchModel, which normally records it).
+          await recordCustomModel(choice.modelId);
         } else {
-          await _switchProvider(choice.spec, choice.baseUrl, choice.modelId);
+          await switchProvider(choice.spec, choice.baseUrl, choice.modelId);
         }
       },
     );
@@ -238,7 +283,7 @@ extension SettingsFlow on AgentCli {
   /// cleared back to the main model (the chain is dropped, the role
   /// inherits `default`).
   Future<void> startAgentModelFlow() async {
-    final role = await _pickOption('agent models — role', [
+    final role = await pickOption('agent models — role', [
       for (final roleId in const [smolModelRole, subagentModelRole])
         (
           'role:$roleId',
@@ -249,7 +294,7 @@ extension SettingsFlow on AgentCli {
     if (role == null) return;
     final roleId = role.substring(5);
     final action =
-        await _pickOption('agent models — ${_agentRoleLabel(roleId)}', [
+        await pickOption('agent models — ${_agentRoleLabel(roleId)}', [
           ('set', 'Pick a model', 'provider → model list'),
           ('clear', 'Use the main model', 'drop the override'),
         ]);
@@ -268,7 +313,16 @@ extension SettingsFlow on AgentCli {
       apply: (choice) async {
         final entry = choice.savedEntry;
         final ref = ModelRef(
-          provider: choice.spec.name,
+          // gh-2602: the chain carries the CREDENTIAL's kind, never a
+          // generic spec name — a saved entry on a Copilot host / key slot
+          // writes `copilot` (its ghu_ token authenticates only through
+          // the token exchange); every other candidate keeps today's
+          // spelling byte-identical.
+          provider: copilotChainProviderKind(
+            choice.spec.name,
+            baseUrl: choice.baseUrl,
+            apiKeyName: entry?.keyName,
+          ),
           modelId: choice.modelId,
           // The catalog default URL is implicit; a saved custom entry (or a
           // non-default endpoint) pins its URL explicitly.
@@ -280,7 +334,16 @@ extension SettingsFlow on AgentCli {
           // project must ride it (issue #1941) or role traffic bills the
           // user's DEFAULT project.
           project: entry?.project,
+          // gh-2660: a deliberate no-credential save persists a keyless
+          // role ref — the resolver serves the EMPTY credential instead of
+          // skipping the entry for a missing key.
+          keyless: entry?.keyless ?? false,
         );
+        // NOTE (gh-2661): deliberately NOT setRoleChainAtomically — this
+        // flow's key material can resolve from the secure store at stream
+        // time rather than the resolver's boot snapshot, so a pick-time
+        // resolution would reject pins whose keys are present. The write
+        // stays eager; an unusable pin fails loudly at the next run.
         _ensureRolesResolver().setRoleChain(roleId, [ref]);
         config.onModelsConfigChanged?.call();
         io.writeln('role $roleId → ${choice.modelId} @ ${choice.baseUrl}');
@@ -334,10 +397,10 @@ extension SettingsFlow on AgentCli {
   Future<void> startDapHubFlow() async {
     await _refreshDapHubSnapshot();
     for (;;) {
-      final snapshot = _dapHubSnapshot;
-      final picked = await _pickOption('dap / hub', [
+      final snapshot = dapHubSnapshot;
+      final picked = await pickOption('dap / hub', [
         ('view', 'View current config', 'url, agent name, connection state'),
-        ('url', 'Set hub URL', snapshot?.url ?? _notConfiguredLabel),
+        ('url', 'Set hub URL', snapshot?.url ?? notConfiguredLabel),
         ('name', 'Set agent name', snapshot?.name ?? 'not set'),
         (
           'test',
@@ -351,7 +414,7 @@ extension SettingsFlow on AgentCli {
           'Opt out of the hub plugin',
           'writes hub: false to .fah/packages.yaml',
         ),
-        (_menuDoneKey, _menuDoneLabel, ''),
+        (menuDoneKey, menuDoneLabel, ''),
       ]);
       switch (picked) {
         case null:
@@ -374,7 +437,7 @@ extension SettingsFlow on AgentCli {
 
   /// Settings → Tools: pick a tool, flip it, choose the scope to persist
   /// in (project default). Loops until cancelled or `done`.
-  Future<void> startToolsFlow() => _toolsSettingsFlow();
+  Future<void> startToolsFlow() => toolsSettingsFlow();
 
   /// Settings → Compaction: pick the engine (classic | structured), pick
   /// the scope to persist in (session = live only), and apply. The yaml
@@ -409,10 +472,10 @@ extension SettingsFlow on AgentCli {
   /// Step 1 of [startCompactionEngineFlow]: pick the engine (the current
   /// effective one preselected); null on cancel.
   Future<CompactionEngine?> _pickCompactionEngine() async {
-    final picked = await _pickOption(
+    final picked = await pickOption(
       'compaction engine',
       _compactionEngineOptions(),
-      initialKey: _effectiveCompactionEngine().value,
+      initialKey: effectiveCompactionEngine().value,
     );
     return picked == null
         ? null
@@ -422,10 +485,10 @@ extension SettingsFlow on AgentCli {
   /// Step 2 of [startCompactionEngineFlow]: pick the scope the engine
   /// applies in (session = live only); null on cancel.
   Future<String?> _pickCompactionScope() =>
-      _pickOption('compaction engine — scope', [
+      pickOption('compaction engine — scope', [
         ('session', 'Session', 'this session only (no file change)'),
-        ('project', 'Project', '${_env.cwd}/.fah/config.yaml'),
-        ('global', 'Global', _userConfigPath() ?? 'unavailable on this host'),
+        ('project', 'Project', '${env.cwd}/.fah/config.yaml'),
+        ('global', 'Global', userConfigPath() ?? 'unavailable on this host'),
       ]);
 
   /// Step 3 of [startCompactionEngineFlow]: apply [engine] in [scope] —
@@ -445,7 +508,7 @@ extension SettingsFlow on AgentCli {
       return;
     }
     final projectScope = scope == 'project';
-    if (!projectScope && _userConfigPath() == null) {
+    if (!projectScope && userConfigPath() == null) {
       io.writeln('compaction: no user config on this host — not saved');
       return;
     }
@@ -460,7 +523,7 @@ extension SettingsFlow on AgentCli {
   Future<bool> _writeCompactionEngineYaml(
     CompactionEngine engine, {
     required bool projectScope,
-  }) => _upsertConfigYaml(
+  }) => upsertConfigYaml(
     const ['compaction', 'engine'],
     engine.value,
     projectScope: projectScope,
@@ -470,16 +533,18 @@ extension SettingsFlow on AgentCli {
 
   /// The engine the next compaction pass will use (live override wins;
   /// structured is the resolved default since #287/#295).
-  CompactionEngine _effectiveCompactionEngine() =>
+  CompactionEngine effectiveCompactionEngine() =>
       config.liveCompactionEngine ??
       config.compactionEngine ??
       CompactionEngine.structured;
 
   /// The settings-hub row and `/settings` summary label for the engine.
-  String _compactionStatusLabel() => _effectiveCompactionEngine().value;
+  String _compactionStatusLabel() => effectiveCompactionEngine().value;
 
   /// The user config path, or null on hosts without a home directory.
-  String? _userConfigPath() =>
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String? userConfigPath() =>
       config.homeDir == null ? null : '${config.homeDir}/.fah/config.yaml';
 
   /// Settings → Memory: edit the long-term memory store locations
@@ -489,24 +554,24 @@ extension SettingsFlow on AgentCli {
   /// the real [MemoryConfig] parser first. Applies live — the memory
   /// controller re-reads the section before every memory operation.
   Future<void> startMemoryStoresFlow() async {
-    final picked = await _pickOption('memory stores', [
+    final picked = await pickOption('memory stores', [
       ('projectPath', 'Project memory', _memoryPathLabel(project: true)),
       ('userPath', 'User memory', _memoryPathLabel(project: false)),
     ]);
     if (picked == null) return;
     final isProject = picked == 'projectPath';
-    if (!isProject && _userConfigPath() == null) {
+    if (!isProject && userConfigPath() == null) {
       io.writeln('memory: no user config on this host — not saved');
       return;
     }
-    final answer = await _askLine(
+    final answer = await askLine(
       "${isProject ? 'project' : 'user'} memory path (empty keeps "
       "'${_memoryPathLabel(project: isProject)}'): ",
     );
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
-    await _upsertConfigYaml(
+    await upsertConfigYaml(
       ['memory', picked],
       value,
       projectScope: isProject,
@@ -518,7 +583,7 @@ extension SettingsFlow on AgentCli {
   String _memoryPathLabel({required bool project}) {
     final section = config.memoryConfig;
     if (project) {
-      return section?.resolveProjectPath(_env.cwd) ?? '${_env.cwd}/.fah/memory';
+      return section?.resolveProjectPath(env.cwd) ?? '${env.cwd}/.fah/memory';
     }
     final home = config.homeDir;
     if (home == null) return '(no home directory on this host)';
@@ -538,7 +603,7 @@ extension SettingsFlow on AgentCli {
   /// restart); otherwise the flow says the change lands at next boot
   /// (AC3). Loops until cancelled or done.
   Future<void> startTtsrRulesFlow() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) {
       io.writeln('ttsr: no user config on this host — not saved');
       return;
@@ -546,13 +611,13 @@ extension SettingsFlow on AgentCli {
     for (;;) {
       final current = await _readTtsrSection(path);
       if (current == null) return; // malformed/unreadable — reported
-      final picked = await _pickOption('stream rules (ttsr) — $path', [
+      final picked = await pickOption('stream rules (ttsr) — $path', [
         for (final rule in current.rules)
           ('rule:${rule.name}', rule.name, _ttsrRuleDescription(rule)),
         ('add', 'Add a rule', 'name, pattern, body, scope'),
-        (_menuDoneKey, _menuDoneLabel, ''),
+        (menuDoneKey, menuDoneLabel, ''),
       ]);
-      if (picked == null || picked == _menuDoneKey) return;
+      if (picked == null || picked == menuDoneKey) return;
       if (picked == 'add') {
         await _ttsrAddAction(path);
         continue;
@@ -568,7 +633,7 @@ extension SettingsFlow on AgentCli {
     if (rule == null) return;
     final fresh = await _readTtsrSection(path);
     if (fresh == null) return;
-    await _writeTtsrSection(
+    await writeTtsrSection(
       path,
       TtsrConfig(settings: fresh.settings, rules: [...fresh.rules, rule]),
       before: fresh.rules,
@@ -581,16 +646,16 @@ extension SettingsFlow on AgentCli {
     final current = await _readTtsrSection(path);
     final rule = _ttsrFindRule(current?.rules, name);
     if (rule == null) return;
-    final action = await _pickOption('rule ${rule.name}', [
+    final action = await pickOption('rule ${rule.name}', [
       (
-        _ttsrRuleActionToggle,
+        ttsrRuleActionToggle,
         rule.enabled ? 'Disable' : 'Enable',
         'persists and applies ${ttsr == null ? 'at next boot' : 'live'}',
       ),
-      (_ttsrRuleActionDelete, 'Delete', 'remove from the section'),
+      (ttsrRuleActionDelete, 'Delete', 'remove from the section'),
       ('back', 'Back', ''),
     ]);
-    if (action != _ttsrRuleActionToggle && action != _ttsrRuleActionDelete) {
+    if (action != ttsrRuleActionToggle && action != ttsrRuleActionDelete) {
       return;
     }
     final fresh = await _readTtsrSection(path);
@@ -600,7 +665,7 @@ extension SettingsFlow on AgentCli {
       io.writeln('ttsr: rule "$name" is gone from $path — not saved');
       return;
     }
-    if (action == _ttsrRuleActionToggle) {
+    if (action == ttsrRuleActionToggle) {
       await _ttsrToggleRule(path, fresh, target);
     } else {
       await _ttsrDeleteRule(path, fresh, name);
@@ -622,7 +687,7 @@ extension SettingsFlow on AgentCli {
       scope: target.scope,
     );
     final flippedName = flipped.name;
-    await _writeTtsrSection(
+    await writeTtsrSection(
       path,
       TtsrConfig(
         settings: fresh.settings,
@@ -641,7 +706,7 @@ extension SettingsFlow on AgentCli {
     TtsrConfig fresh,
     String name,
   ) async {
-    await _writeTtsrSection(
+    await writeTtsrSection(
       path,
       TtsrConfig(
         settings: fresh.settings,
@@ -671,7 +736,7 @@ extension SettingsFlow on AgentCli {
   /// from a half-parsed section and never writes over one (AC4).
   Future<TtsrConfig?> _readTtsrSection(String path) async {
     final String source;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         source = value;
       case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -697,14 +762,14 @@ extension SettingsFlow on AgentCli {
   /// (empty answer = the default text+tool scope). Cancelling any prompt
   /// aborts the add.
   Future<TtsrRule?> _promptTtsrRule() async {
-    final name = (await _askLine('rule name: '))?.trim() ?? '';
+    final name = (await askLine('rule name: '))?.trim() ?? '';
     if (name.isEmpty) return null;
-    final pattern = (await _askLine('pattern (regex): '))?.trim() ?? '';
+    final pattern = (await askLine('pattern (regex): '))?.trim() ?? '';
     if (pattern.isEmpty) return null;
-    final body = (await _askLine('body: '))?.trim() ?? '';
+    final body = (await askLine('body: '))?.trim() ?? '';
     if (body.isEmpty) return null;
     final scopeAnswer =
-        (await _askLine('scope (empty = text + tool): '))?.trim() ?? '';
+        (await askLine('scope (empty = text + tool): '))?.trim() ?? '';
     final warnings = <String>[];
     final scope = TtsrScope.parse(
       scopeAnswer.isEmpty ? null : scopeAnswer.split(','),
@@ -720,7 +785,7 @@ extension SettingsFlow on AgentCli {
   /// The current file source, `''` when the file doesn't exist yet;
   /// `null` = unreadable (the caller reports and aborts).
   Future<String?> _readTtsrSource(String path) async {
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         return value;
       case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -749,7 +814,9 @@ extension SettingsFlow on AgentCli {
   /// [path] (absent block appends), validated with the real parser BEFORE
   /// the write, then the same diff applied to the live rule engine when
   /// one is running. Returns true when written.
-  Future<bool> _writeTtsrSection(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> writeTtsrSection(
     String path,
     TtsrConfig next, {
     required List<TtsrRule> before,
@@ -765,10 +832,10 @@ extension SettingsFlow on AgentCli {
     );
     final source = await _readTtsrSource(path);
     if (source == null) return false;
-    final edited = _replaceTopLevelYamlBlock(source, 'ttsr', section.toYaml());
+    final edited = replaceTopLevelYamlBlock(source, 'ttsr', section.toYaml());
     // Never persist a file the next boot would reject.
     if (!_validateTtsrEdit(path, edited)) return false;
-    if (await _env.writeFile(path, edited) is Err) {
+    if (await env.writeFile(path, edited) is Err) {
       io.writeln('ttsr: could not write $path');
       return false;
     }
@@ -777,7 +844,7 @@ extension SettingsFlow on AgentCli {
     // the stale boot snapshot (gh-1572 rework; the boot snapshot carries
     // `ttsr:` with no live overlay, so without the re-sync a rule
     // add/toggle/delete was re-rendered over at the next persist).
-    if (path == _userConfigPath()) await _notifyUserConfigFileChanged();
+    if (path == userConfigPath()) await notifyUserConfigFileChanged();
     final live = _syncLiveTtsrRules(before, section);
     io.writeln(
       'ttsr saved → $path '
@@ -886,7 +953,7 @@ extension SettingsFlow on AgentCli {
       return '$count rule${count == 1 ? '' : 's'} · live';
     }
     final section = config.ttsr;
-    if (section == null) return _notConfiguredLabel;
+    if (section == null) return notConfiguredLabel;
     if (!section.settings.enabled) return 'disabled';
     return 'inactive this session';
   }
@@ -894,7 +961,9 @@ extension SettingsFlow on AgentCli {
   /// Removes the top-level `[key]:` block from [source] — the key line
   /// plus every following blank/indented line. Everything else survives
   /// byte-for-byte; an absent key is a no-op.
-  String _dropTopLevelBlock(String source, String key) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String dropTopLevelBlock(String source, String key) {
     final lines = source.split('\n');
     final start = lines.indexWhere((line) => line.startsWith('$key:'));
     if (start < 0) return source;
@@ -930,8 +999,8 @@ extension SettingsFlow on AgentCli {
   /// is cancelled or `done`.
   Future<void> startResilienceFlow() async {
     for (;;) {
-      final picked = await _pickOption('resilience', _resilienceMenuOptions());
-      if (picked == null || picked == _menuDoneKey) return;
+      final picked = await pickOption('resilience', _resilienceMenuOptions());
+      if (picked == null || picked == menuDoneKey) return;
       await _applyResiliencePick(picked);
     }
   }
@@ -1011,7 +1080,7 @@ extension SettingsFlow on AgentCli {
         'Key cooldown',
         '${retry.keyBackoff.inMilliseconds}ms (${inherit(retry.keyBackoff.inMilliseconds, defaults.keyBackoff.inMilliseconds)})',
       ),
-      (_menuDoneKey, _menuDoneLabel, ''),
+      (menuDoneKey, menuDoneLabel, ''),
     ];
   }
 
@@ -1019,7 +1088,7 @@ extension SettingsFlow on AgentCli {
   /// answer through the validated upsert (AC4: a bad value shows the
   /// parser's verbatim message and writes nothing).
   Future<void> _askResilienceMs(String key, String label) async {
-    final answer = await _askLine(
+    final answer = await askLine(
       '$label in ms (empty keeps the current value): ',
     );
     if (answer == null) return;
@@ -1041,7 +1110,7 @@ extension SettingsFlow on AgentCli {
       'maxWaitForLastEntryMs' => '${retry.maxWaitForLastEntry.inMilliseconds}',
       _ => '${retry.keyBackoff.inMilliseconds}',
     };
-    final answer = await _askLine('$key (empty keeps $current): ');
+    final answer = await askLine('$key (empty keeps $current): ');
     if (answer == null) return;
     final value = answer.trim();
     if (value.isEmpty) return;
@@ -1053,11 +1122,11 @@ extension SettingsFlow on AgentCli {
   /// (AC4), then the re-publish that installs the saved section on the
   /// process-wide override (AC3/E3).
   Future<void> _writeProviderTimeout(String key, String value) async {
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('resilience: no user config on this host — not saved');
       return;
     }
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       ['providerTimeouts', key],
       value,
       projectScope: false,
@@ -1074,9 +1143,9 @@ extension SettingsFlow on AgentCli {
   /// process-wide override, so a concurrent editor's values survive and
   /// the menu re-renders the fresh state.
   Future<void> _publishProviderTimeouts() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) return;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         final doc = loadYaml(value);
         providerTimeoutsOverride = parseProviderTimeouts(
@@ -1095,11 +1164,11 @@ extension SettingsFlow on AgentCli {
   /// with the parser's verbatim message), then the reload that installs
   /// the saved policy on the running resolver when one exists.
   Future<void> _writeRetryKey(String key, String value) async {
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('resilience: no user config on this host — not saved');
       return;
     }
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       ['retry', key],
       value,
       projectScope: false,
@@ -1122,9 +1191,9 @@ extension SettingsFlow on AgentCli {
   /// editor's values survive and the menu re-renders the fresh state.
   Future<void> _reloadRetryPolicy() async {
     final resolver = config.modelRolesResolver;
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (resolver == null || path == null) return;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         final doc = loadYaml(value);
         if (doc is! YamlMap) return;
@@ -1139,12 +1208,12 @@ extension SettingsFlow on AgentCli {
   /// Reads the config file [path] for a surgical yaml edit: the current
   /// source text — an empty string when the file does not exist yet — or
   /// null when the read failed (already reported "not saved"; the caller
-  /// writes nothing). Split out of [_upsertConfigYaml] to stay under the
+  /// writes nothing). Split out of [upsertConfigYaml] to stay under the
   /// repo's CRAP ratchet (crap4dart threshold 12 — the gh-1787 parse
   /// guard pushed the body over it), the established
   /// split-into-a-helper pattern of this library.
   Future<String?> _readConfigSource(String path) async {
-    final read = await _env.readTextFile(path);
+    final read = await env.readTextFile(path);
     switch (read) {
       case Ok(:final value):
         return value;
@@ -1166,7 +1235,9 @@ extension SettingsFlow on AgentCli {
   /// overrides the liveness note printed on success (default:
   /// [applicationNote] for the section). Returns true when written;
   /// failures print and leave the file untouched.
-  Future<bool> _upsertConfigYaml(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<bool> upsertConfigYaml(
     List<String> segments,
     String value, {
     required bool projectScope,
@@ -1175,8 +1246,8 @@ extension SettingsFlow on AgentCli {
     String? note,
   }) async {
     final path = projectScope
-        ? '${_env.cwd}/.fah/config.yaml'
-        : _userConfigPath()!;
+        ? '${env.cwd}/.fah/config.yaml'
+        : userConfigPath()!;
     final source = await _readConfigSource(path);
     if (source == null) return false;
     final edited = upsertYamlPath(
@@ -1204,7 +1275,7 @@ extension SettingsFlow on AgentCli {
       io.writeln('not saved: $error');
       return false;
     }
-    if (await _env.writeFile(path, edited) is Err) {
+    if (await env.writeFile(path, edited) is Err) {
       io.writeln('could not write $path');
       return false;
     }
@@ -1212,7 +1283,7 @@ extension SettingsFlow on AgentCli {
     // the re-sync hook so the next persist renders this write instead of
     // the stale boot snapshot (gh-1572 rework). Project writes touch a
     // different file; the snapshot tracks the user one only.
-    if (!projectScope) await _notifyUserConfigFileChanged();
+    if (!projectScope) await notifyUserConfigFileChanged();
     io.writeln(
       '${segments.join('.')} = $value → $path '
       '(${note ?? applicationNote(segments.first)})',
@@ -1228,7 +1299,7 @@ extension SettingsFlow on AgentCli {
     final fetch = config.dapHubState;
     if (fetch == null) return;
     try {
-      _dapHubSnapshot = await fetch();
+      dapHubSnapshot = await fetch();
     } on Object {
       // Keep the last snapshot (or null) — the next render retries.
     }
@@ -1236,12 +1307,12 @@ extension SettingsFlow on AgentCli {
 
   /// The settings-hub row and `/settings` summary label: the resolved hub
   /// url, or the unconfigured note when no snapshot exists.
-  String _dapHubStatusLabel() => _dapHubSnapshot?.url ?? _notConfiguredLabel;
+  String _dapHubStatusLabel() => dapHubSnapshot?.url ?? notConfiguredLabel;
 
   /// The flow's "view" action: the resolved hub url, the agent name, and
   /// the live connection state.
   void _printDapHubConfig() {
-    final snapshot = _dapHubSnapshot;
+    final snapshot = dapHubSnapshot;
     if (snapshot == null) {
       io.writeln('dap: hub state unavailable on this host');
       return;
@@ -1261,7 +1332,7 @@ extension SettingsFlow on AgentCli {
   /// The flow's "test" action report: one honest line about the live
   /// plugin's connection state.
   void _printDapHubConnection() {
-    final snapshot = _dapHubSnapshot;
+    final snapshot = dapHubSnapshot;
     if (snapshot == null) {
       io.writeln('dap: hub state unavailable on this host');
     } else if (snapshot.connected ?? false) {
@@ -1284,10 +1355,10 @@ extension SettingsFlow on AgentCli {
       io.writeln('dap: no hub config hook on this host — not saved');
       return;
     }
-    final current = isUrl ? _dapHubSnapshot?.url : _dapHubSnapshot?.name;
+    final current = isUrl ? dapHubSnapshot?.url : dapHubSnapshot?.name;
     final fallback =
-        current ?? (isUrl ? _notConfiguredLabel : 'hostname default');
-    final answer = await _askLine(
+        current ?? (isUrl ? notConfiguredLabel : 'hostname default');
+    final answer = await askLine(
       "${isUrl ? 'hub url' : 'agent name'} (empty keeps '$fallback'): ",
     );
     final value = answer?.trim() ?? '';
@@ -1304,7 +1375,7 @@ extension SettingsFlow on AgentCli {
   /// persisted value until they clear — say so instead of letting the menu
   /// silently show another value.
   void _warnDapHubValueShadowed({required bool isUrl, required String value}) {
-    final effective = isUrl ? _dapHubSnapshot?.url : _dapHubSnapshot?.name;
+    final effective = isUrl ? dapHubSnapshot?.url : dapHubSnapshot?.name;
     if (effective != null && effective != value) {
       io.writeln(
         'dap: effective stays $effective (env / hub: section / live '
@@ -1317,9 +1388,9 @@ extension SettingsFlow on AgentCli {
   /// — the file the plugin loader reads at startup — preserving every other
   /// section byte-for-byte (see [_withHubOptOut]).
   Future<void> _writeDapHubOptOut() async {
-    final path = '${_env.cwd}/.fah/packages.yaml';
+    final path = '${env.cwd}/.fah/packages.yaml';
     final String updated;
-    switch (await _env.readTextFile(path)) {
+    switch (await env.readTextFile(path)) {
       case Ok(:final value):
         updated = _withHubOptOut(value);
       case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -1328,7 +1399,7 @@ extension SettingsFlow on AgentCli {
         io.writeln('dap: cannot read $path — opt-out not written');
         return;
     }
-    if (await _env.writeFile(path, updated) is Err) {
+    if (await env.writeFile(path, updated) is Err) {
       io.writeln('dap: could not write $path');
       return;
     }
@@ -1337,9 +1408,10 @@ extension SettingsFlow on AgentCli {
 
   /// `/settings`: a bare command opens the TUI settings hub; anything else
   /// (and line mode) prints the current settings summary.
-  Future<void> _settingsSlash(String rest) async {
+  @internal
+  Future<void> settingsSlash(String rest) async {
     await _refreshDapHubSnapshot();
-    if (rest.isEmpty && _useTui && _tuiController != null) {
+    if (rest.isEmpty && useTui && tuiController != null) {
       _openSettingsPicker();
     } else {
       _printSettingsSummary();
@@ -1351,14 +1423,14 @@ extension SettingsFlow on AgentCli {
   /// would. Pure builder so tests can assert the hub carries every area
   /// without a TUI controller.
   List<MenuItem> settingsHubItems() {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     return [
       MenuItem(key: 'provider', label: 'Provider', description: model.provider),
       MenuItem(key: 'model', label: 'Chat model', description: model.id),
       MenuItem(
         key: 'model-caps',
         label: 'Model capabilities',
-        description: _modelCapsStatusLabel(),
+        description: modelCapsStatusLabel(),
       ),
       const MenuItem(
         key: 'media',
@@ -1373,17 +1445,13 @@ extension SettingsFlow on AgentCli {
       MenuItem(
         key: 'approval',
         label: 'Approval mode',
-        description: _approval.mode.label,
+        description: approval.mode.label,
       ),
-      MenuItem(
-        key: 'mode',
-        label: 'Agent mode',
-        description: _currentMode.name,
-      ),
+      MenuItem(key: 'mode', label: 'Agent mode', description: currentMode.name),
       MenuItem(
         key: 'cube',
         label: 'Cube sandbox',
-        description: _cubeStatusLabel(),
+        description: cubeStatusLabel(),
       ),
       MenuItem(
         key: 'dap',
@@ -1395,11 +1463,11 @@ extension SettingsFlow on AgentCli {
         label: 'API keys',
         description: 'set or inspect stored keys',
       ),
-      MenuItem(key: 'tools', label: 'Tools', description: _toolsStatusLabel()),
+      MenuItem(key: 'tools', label: 'Tools', description: toolsStatusLabel()),
       MenuItem(
         key: 'skills',
         label: 'Skills',
-        description: _skillsStatusLabel(),
+        description: skillsStatusLabel(),
       ),
       MenuItem(
         key: 'compaction',
@@ -1422,24 +1490,24 @@ extension SettingsFlow on AgentCli {
         description: _resilienceStatusLabel(),
       ),
       MenuItem(
-        key: _redactSectionKey,
+        key: redactSectionKey,
         label: 'Redaction',
-        description: _redactionStatusLabel(),
+        description: redactionStatusLabel(),
       ),
       MenuItem(
         key: 'providers-queue',
         label: 'Provider queue',
-        description: _providersQueueStatusLabel(),
+        description: providersQueueStatusLabel(),
       ),
       MenuItem(
         key: 'context-cap',
         label: 'Context cap',
-        description: _contextCapStatusLabel(),
+        description: contextCapStatusLabel(),
       ),
       MenuItem(
         key: 'harness-mode',
         label: 'Harness mode',
-        description: _harnessModeStatusLabel(),
+        description: harnessModeStatusLabel(),
       ),
       MenuItem(
         key: 'load-mode',
@@ -1447,31 +1515,27 @@ extension SettingsFlow on AgentCli {
         description: _loadModeStatusLabel(),
       ),
       MenuItem(
-        key: _imagesSectionKey,
+        key: imagesSectionKey,
         label: 'Images',
-        description: _imagesStatusLabel(),
+        description: imagesStatusLabel(),
       ),
       MenuItem(
-        key: _powerSectionKey,
+        key: powerSectionKey,
         label: 'Power',
-        description: _powerStatusLabel(),
+        description: powerStatusLabel(),
       ),
-      MenuItem(
-        key: 'mcp',
-        label: 'MCP servers',
-        description: _mcpStatusLabel(),
-      ),
+      MenuItem(key: 'mcp', label: 'MCP servers', description: mcpStatusLabel()),
       MenuItem(
         key: 'auto-update',
         label: 'Auto update',
-        description: _autoUpdateStatusLabel(),
+        description: autoUpdateStatusLabel(),
       ),
     ];
   }
 
   /// The settings hub picker: opens the [settingsHubItems] list.
   void _openSettingsPicker() {
-    _tuiController?.openPicker('settings', 'Settings', settingsHubItems());
+    tuiController?.openPicker('settings', 'Settings', settingsHubItems());
   }
 
   @visibleForTesting
@@ -1482,19 +1546,21 @@ extension SettingsFlow on AgentCli {
       _settingsPickerHandlers.keys.toSet();
 
   @visibleForTesting
-  Future<void> pickSettingForTest(String key) => _tuiPickSetting(key);
+  Future<void> pickSettingForTest(String key) => tuiPickSetting(key);
 
   /// The live MCP manager when one runs this session (the flow tests
   /// assert real reconnect behavior through it).
   @visibleForTesting
-  McpManager? get mcpManagerForTest => _mcp.manager;
+  McpManager? get mcpManagerForTest => mcp.manager;
 
   /// A settings-hub selection launches the same flow its dedicated slash
   /// command would open — CONTAINED like the composer submit boundary
   /// (gh-1787 rework): the hub is the flows' primary entry, its dispatch
   /// future is consumed by dart_tui's `runCmd` (a raw stack on stderr),
   /// so a throwing flow renders the clean one-line error panel here.
-  Future<void> _tuiPickSetting(String key) async {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> tuiPickSetting(String key) async {
     final handler = _settingsPickerHandlers[key];
     if (handler == null) return;
     await runContainedSubmit(
@@ -1505,22 +1571,22 @@ extension SettingsFlow on AgentCli {
 
   /// Settings-hub key → the flow its dedicated slash command would open.
   Map<String, Future<void> Function()> get _settingsPickerHandlers => {
-    'provider': () async => _openProviderPicker(),
+    'provider': () async => openProviderPicker(),
     'model': startChatModelFlow,
-    'approval': () async => _openApprovalPicker(),
-    'mode': () async => _openModePicker(),
+    'approval': () async => openApprovalPicker(),
+    'mode': () async => openModePicker(),
     'model-caps': startModelCapsFlow,
     'media': startMediaSlotFlow,
     'agent-models': startAgentModelFlow,
-    'tools': _toolsSettingsFlow,
-    'skills': _skillsSettingsFlow,
+    'tools': toolsSettingsFlow,
+    'skills': skillsSettingsFlow,
     'compaction': startCompactionEngineFlow,
     'ttsr': startTtsrRulesFlow,
-    'keys': () => _handleKeyCommand(''),
+    'keys': () => handleKeyCommand(''),
     'dap': startDapHubFlow,
     'cube': startCubeSandboxFlow,
     'resilience': startResilienceFlow,
-    'providers-queue': () async => _providersSlash(''),
+    'providers-queue': () async => providersSlash(''),
     'redact': startRedactionFlow,
     'context-cap': startContextCapFlow,
     'harness-mode': startHarnessModeFlow,
@@ -1534,26 +1600,26 @@ extension SettingsFlow on AgentCli {
 
   /// The line-mode `/settings` summary (the TUI opens the hub instead).
   void _printSettingsSummary() {
-    final model = _agent.state.model;
+    final model = agent.state.model;
     io.writeln('provider: ${model.provider}');
     io.writeln('model: ${model.id}');
-    io.writeln('approval: ${_approval.mode.label}');
-    io.writeln('mode: ${_currentMode.name}');
-    io.writeln('cube: ${_cubeStatusLabel()}');
+    io.writeln('approval: ${approval.mode.label}');
+    io.writeln('mode: ${currentMode.name}');
+    io.writeln('cube: ${cubeStatusLabel()}');
     io.writeln('resilience: ${_resilienceStatusLabel()}');
     io.writeln('dap: ${_dapHubStatusLabel()}');
-    io.writeln('tools: ${_toolsStatusLabel()}');
-    io.writeln('skills: ${_skillsStatusLabel()}');
+    io.writeln('tools: ${toolsStatusLabel()}');
+    io.writeln('skills: ${skillsStatusLabel()}');
     io.writeln('compaction: ${_compactionStatusLabel()}');
     io.writeln('ttsr: ${_ttsrStatusLabel()}');
-    io.writeln('redact: ${_redactionStatusLabel()}');
-    io.writeln('ctx cap: ${_contextCapStatusLabel()}');
-    io.writeln('harness: ${_harnessModeStatusLabel()}');
+    io.writeln('redact: ${redactionStatusLabel()}');
+    io.writeln('ctx cap: ${contextCapStatusLabel()}');
+    io.writeln('harness: ${harnessModeStatusLabel()}');
     io.writeln('load mode: ${_loadModeStatusLabel()}');
-    io.writeln('queue: ${_providersQueueStatusLabel()}');
-    io.writeln('images: ${_imagesStatusLabel()}');
-    io.writeln('power: ${_powerStatusLabel()}');
-    io.writeln('mcp: ${_mcpStatusLabel()}');
+    io.writeln('queue: ${providersQueueStatusLabel()}');
+    io.writeln('images: ${imagesStatusLabel()}');
+    io.writeln('power: ${powerStatusLabel()}');
+    io.writeln('mcp: ${mcpStatusLabel()}');
     io.writeln(
       'change via /provider, /model, /approval, /mode, /key, /mcp, /cube, '
       '/tools, /skills (agent models: the /settings hub)',
@@ -1562,7 +1628,7 @@ extension SettingsFlow on AgentCli {
 
   /// The settings-hub status line for the load mode (issue #680): the
   /// live preset's label.
-  String _loadModeStatusLabel() => _liveLoadMode.label;
+  String _loadModeStatusLabel() => liveLoadMode.label;
 
   /// The load-mode flow (issue #680): pick `default` / `pi` / `omp`, which
   /// upserts `agent.mode` (validated by [validateAgentSection] — a bad
@@ -1572,11 +1638,11 @@ extension SettingsFlow on AgentCli {
   /// its boot-time mode if the pick is cancelled.
   Future<void> startLoadModeFlow() async {
     for (;;) {
-      final picked = await _pickOption(
+      final picked = await pickOption(
         'Load mode (tool schema preset)',
         _loadModeMenuOptions(),
       );
-      if (picked == null || picked == _menuDoneKey) return;
+      if (picked == null || picked == menuDoneKey) return;
       await _applyLoadModePick(picked);
     }
   }
@@ -1584,8 +1650,8 @@ extension SettingsFlow on AgentCli {
   /// The main menu of [startLoadModeFlow]. Pure builder.
   List<FlowOption> _loadModeMenuOptions() => [
     for (final mode in AgentLoadMode.values)
-      (mode.label, mode.label, mode == _liveLoadMode ? 'current' : ''),
-    (_menuDoneKey, _menuDoneLabel, ''),
+      (mode.label, mode.label, mode == liveLoadMode ? 'current' : ''),
+    (menuDoneKey, menuDoneLabel, ''),
   ];
 
   /// Dispatches one [startLoadModeFlow] menu pick: a mode pick upserts
@@ -1595,7 +1661,7 @@ extension SettingsFlow on AgentCli {
   Future<void> _applyLoadModePick(String picked) async {
     final mode = agentLoadModeFromLabel(picked);
     if (mode == null) return;
-    final wrote = await _upsertConfigYaml(
+    final wrote = await upsertConfigYaml(
       const ['agent', 'mode'],
       picked,
       projectScope: false,
@@ -1609,7 +1675,7 @@ extension SettingsFlow on AgentCli {
   /// meta tool and recomposes the prompt), so the next request's
   /// schema reflects the switch without a restart.
   void _applyLoadModeLive(AgentLoadMode mode) {
-    _liveLoadMode = mode;
+    liveLoadMode = mode;
     AgentCliTools(this).rebuildToolAvailability();
   }
 }
@@ -1620,4 +1686,4 @@ extension SettingsFlow on AgentCli {
 /// else survives byte-for-byte and the result stays parseable yaml (the
 /// plugin loader reads the same shape it always did).
 String _withHubOptOut(String source) =>
-    _replaceTopLevelYamlBlock(source, 'hub', 'hub: false');
+    replaceTopLevelYamlBlock(source, 'hub', 'hub: false');

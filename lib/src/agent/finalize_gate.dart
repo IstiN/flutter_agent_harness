@@ -30,6 +30,9 @@
 /// snapshot builder folds them.
 library;
 
+typedef LedgerStrippedText = ({TaskLedger ledger, String strippedText});
+typedef SpanItems = ({_LedgerSpan span, List<TaskLedgerItem> items});
+
 /// The `custom` record type of the TaskLedger session record.
 const String taskLedgerRecordType = 'task_ledger';
 
@@ -179,7 +182,7 @@ String stripTaskLedger(String text) =>
 /// `MessageEndEvent` interceptor and the end-of-run fold both derive
 /// their payloads from a single call here — pairing the event with the
 /// stripped answer never re-parses the text.
-({TaskLedger ledger, String strippedText})? resolveTaskLedger(String text) {
+LedgerStrippedText? resolveTaskLedger(String text) {
   final hit = _lastParseableLedgerSpan(text);
   if (hit == null) return null;
   return (
@@ -219,9 +222,7 @@ final class _LedgerSpan {
 /// re-parsed). Candidates are tried newest-first so a revised (fenced)
 /// ledger still wins over an earlier near-miss — the "last block decides"
 /// rule of gh-1412, widened to both shapes (gh-1516).
-({_LedgerSpan span, List<TaskLedgerItem> items})? _lastParseableLedgerSpan(
-  String text,
-) {
+SpanItems? _lastParseableLedgerSpan(String text) {
   final spans = _ledgerSpans(text);
   for (final span in spans.reversed) {
     final items = _parseLedgerItems(span.body);

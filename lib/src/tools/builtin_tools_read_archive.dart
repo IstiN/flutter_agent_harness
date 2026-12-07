@@ -1,5 +1,25 @@
-/// Archive inner-path reads for the `read` tool (omp's `#readArchive` / `#readArchiveDirectory`): candidate probing, member resolution with the root-selector fallback, entry text rendering, and directory listings. Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// Archive inner-path reads for the `read` tool (omp's `#readArchive` / `#readArchiveDirectory`): candidate probing, member resolution with the root-selector fallback, entry text rendering, and directory listings. Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import 'dart:typed_data';
+
+import '../agent/agent_loop.dart';
+import '../cancel_token.dart';
+import '../env/execution_env.dart';
+
+import 'package:meta/meta.dart';
+
+import 'archive_reader.dart';
+import 'builtin_tools.dart';
+import 'builtin_tools_read.dart';
+import 'builtin_tools_truncate.dart';
+import 'read_selector.dart';
+
+typedef NodeArchiveSubPathSel = ({
+  ArchiveNode node,
+  String archiveSubPath,
+  ReadSelector sel,
+});
 
 // ---------------------------------------------------------------------------
 // read: archive inner paths (omp's #readArchive / #readArchiveDirectory)
@@ -9,7 +29,10 @@ part of 'builtin_tools.dart';
 /// `.tar.gz`/`.tgz`) and reads the member or listing when a candidate names
 /// an existing archive file. Returns null when no candidate resolves — the
 /// caller falls through to a plain file read.
-Future<ToolExecutionResult?> _tryReadArchive(
+///
+/// Internal: shared across the builtin_tools facade files.
+@internal
+Future<ToolExecutionResult?> tryReadArchive(
   ExecutionEnv env,
   String rawPath,
   CancelToken? cancelToken,
@@ -52,7 +75,7 @@ Future<ToolExecutionResult> _readArchiveCandidate(
         'directory listings.',
       );
     }
-    final (:offset, :limit) = _selToOffsetLimit(sel);
+    final (:offset, :limit) = selToOffsetLimit(sel);
     return _readArchiveDirectory(archive, archiveSubPath, offset, limit);
   }
 
@@ -67,8 +90,11 @@ Future<ToolExecutionResult> _readArchiveCandidate(
 /// whole subPath as a selector on the archive root when no member matches.
 /// Member names take precedence over the root-selector interpretation.
 /// Throws when the member (or root) does not exist.
-({ArchiveNode node, String archiveSubPath, ReadSelector sel})
-_resolveArchiveMember(ArchiveReader archive, String rawPath, String subPath) {
+NodeArchiveSubPathSel _resolveArchiveMember(
+  ArchiveReader archive,
+  String rawPath,
+  String subPath,
+) {
   // `archive.zip:inner.txt:50-60`: peel the selector off the member path.
   final subSplit = splitPathAndSel(subPath);
   var sel = parseSel(subSplit.sel);
@@ -114,7 +140,7 @@ ToolExecutionResult _readArchiveEntryText(
   if (sel is ReadSelectorLines) {
     if (sel.ranges.length > 1) {
       return ToolExecutionResult.text(
-        _formatMultiRange(
+        formatMultiRange(
           allLines: entryLines,
           ranges: sel.ranges,
           raw: raw,
@@ -132,7 +158,7 @@ ToolExecutionResult _readArchiveEntryText(
       );
     }
     return ToolExecutionResult.text(
-      _selectAndTruncate(
+      selectAndTruncate(
         allLines: entryLines,
         entityLabel: 'archive entry',
         offset: range.startLine,
@@ -144,7 +170,7 @@ ToolExecutionResult _readArchiveEntryText(
     );
   }
   return ToolExecutionResult.text(
-    _selectAndTruncate(
+    selectAndTruncate(
       allLines: entryLines,
       entityLabel: 'archive entry',
       raw: raw,
@@ -187,6 +213,6 @@ ToolExecutionResult _readArchiveDirectory(
   // Byte truncation only; the entry count is already capped above (omp sets
   // the list-limit metadata without a text notice).
   return ToolExecutionResult.text(
-    _truncateHead(output, maxLines: _unboundedMaxLines).content,
+    truncateHead(output, maxLines: unboundedMaxLines).content,
   );
 }

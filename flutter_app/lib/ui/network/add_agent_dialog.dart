@@ -17,6 +17,8 @@ import 'package:fa/network/key_wallet.dart';
 import 'package:fa/network/models.dart';
 import 'package:fa/network/network_session_manager.dart';
 
+typedef ChannelStringPair = (Channel, String);
+
 /// What the invited agent gets access to (issue #955 steering): the ONE
 /// channel (chankey E2E in the fragment) or the WHOLE network (join
 /// link + password — a full member seeing every channel).
@@ -189,7 +191,7 @@ class _AddAgentDialogState extends State<AddAgentDialog> {
   /// chankey in the fragment when the wallet holds it; public channels
   /// get a keyless invite. Channels the wallet can produce no invite for
   /// are skipped — the invited agent sees those only after a key invite.
-  List<(Channel, String)> get _channelInvites {
+  List<ChannelStringPair> get _channelInvites {
     final channels =
         widget.manager.sessions[widget.networkId]?.channels ??
         const <Channel>[];

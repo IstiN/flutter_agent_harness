@@ -32,6 +32,8 @@ import 'agent_cli.dart';
 import 'cli_args.dart';
 import 'ext_engine_process.dart';
 
+typedef FutureBoolPair = (Future<ExtInstallPlan>, bool);
+
 /// One queued install: a label for error lines, the plan thunk, and whether
 /// it came from `--bundled` (first-party content, auto-trusted).
 typedef _ExtInstallItem = ({
@@ -255,7 +257,7 @@ Future<ExtInstallPlan> _planFromSource(
 
 /// The plan for [src] and whether it touches the network (and so deserves
 /// the network timeout).
-(Future<ExtInstallPlan>, bool) _planSourceKind(
+FutureBoolPair _planSourceKind(
   String src,
   ExecutionEnv env,
   http.Client client,
@@ -467,6 +469,15 @@ Future<ExtInstallPlan> _replan(
   ),
   ExtTrustSource.bundled => Future<ExtInstallPlan>.value(
     planBundledInstall(ext.name),
+  ),
+  // gh-2608: a product-trusted extension is authored by the product build
+  // (the staged trust.json is the manifest capability snapshot) — there is
+  // nothing to re-install or re-grant from the CLI; a staged dir goes
+  // through `--local` + the normal prompt instead.
+  ExtTrustSource.product => throw ArgumentError(
+    'extension "${ext.name}" is trusted by the product build '
+    '(ExtTrustSource.product); the CLI manages user-installed extensions '
+    'only',
   ),
 };
 

@@ -9,6 +9,8 @@ library;
 
 import '../model.dart';
 import '../model_roles/provider_catalog.dart';
+import '../providers/copilot_oauth.dart'
+    show copilotChainProviderKind, isCopilotHostMismatchMessage;
 import '../secrets/secure_key_store.dart';
 import 'custom_providers.dart';
 import 'provider_error_text.dart';
@@ -226,8 +228,24 @@ final class KeyStatusRenderer {
     String? provider,
     String? model,
   }) {
+    // The coherence refusals (gh-1788/gh-2493) are the harness's own
+    // E6-contracted single-line text — problem, mismatched fields, and
+    // the exact repair. The provider-blob clamp below would cut the
+    // repair clause off mid-word (the headless FA_PROVIDER_CONFIG JSON
+    // remedy), leaving a remedy the user cannot run.
+    if (message.startsWith('model coherence refusal: ')) {
+      return red('error: $message');
+    }
     final compact = compactProviderError(message);
     if (isAuthError(compact)) {
+      // gh-2600 (I2): the named Copilot host-mismatch terminal means the
+      // token exchange SUCCEEDED — the key is valid and the message
+      // already carries both hosts and the fix. The key-provenance
+      // suffix («verify it is valid …») would send the user to re-issue
+      // a working credential; non-Copilot providers keep the suffix.
+      if (isCopilotHostMismatchMessage(compact)) {
+        return red('error: $compact');
+      }
       return red('error: $compact${authHintForAttempt(message, baseUrl)}');
     }
     if (compact.toLowerCase().contains('connection refused')) {
@@ -327,12 +345,18 @@ final class KeyStatusRenderer {
     String baseUrl, {
     bool consultActiveEntry = true,
   }) {
-    if (rolesDriven) {
-      final customHint = customEndpointAuthHint(baseUrl);
-      if (customHint != null) return customHint;
-      return ' — roles mode reads keys from the environment only; check '
-          'the chain env vars in ~/.fah/config.yaml';
-    }
+    // gh-2602 AC5: a chain serving a Copilot credential under a
+    // non-copilot kind CANNOT authenticate — the kind is the fault, never
+    // the key; name it BEFORE any «verify it is valid» wording can blame
+    // the valid credential (the Copilot-kind mismatch hint lives in
+    // _copilotKindMismatchHint below).
+    final kindMismatch = _copilotKindMismatchHint(
+      kind,
+      baseUrl,
+      consultActiveEntry: consultActiveEntry,
+    );
+    if (kindMismatch != null) return kindMismatch;
+    if (rolesDriven) return _rolesDrivenAuthHint(baseUrl);
     final spec = resolveCliProviderSpec(kind, honorBuildFilter: true);
     if (spec == null || spec.apiKeyEnvNames.isEmpty) {
       return ' — check the credentials for $baseUrl';
@@ -364,6 +388,47 @@ final class KeyStatusRenderer {
       if (legacy != null) return storeHintMessage(legacy, baseUrl);
     }
     return noKeyHint(entryKey, baseUrl, spec, scopedName, names);
+  }
+
+  /// The roles-mode auth hint (gh-1740 shape): roles chains read keys
+  /// from the environment only, so a custom-endpoint auth hint (when the
+  /// baseUrl names one) or the chain-env-vars wording — never a
+  /// secure-store suggestion.
+  String _rolesDrivenAuthHint(String baseUrl) {
+    final customHint = customEndpointAuthHint(baseUrl);
+    if (customHint != null) return customHint;
+    return ' — roles mode reads keys from the environment only; check '
+        'the chain env vars in ~/.fah/config.yaml';
+  }
+
+  /// The gh-2602 AC5 hint for a chain serving a Copilot credential under
+  /// a non-copilot kind: the `ghu_` OAuth token rides the plain-OpenAI
+  /// adapter as a static Bearer (no token exchange, no `proxy-ep` host),
+  /// so the kind is the fault, never the key — name it BEFORE any
+  /// «verify it is valid» wording can blame the valid credential. Null
+  /// when the pair is not a Copilot credential (or already kinded
+  /// `copilot`) — a correct copilot chain never enters the mismatch arm,
+  /// and its dead-GitHub-token 401 keeps the CopilotAuthException
+  /// re-issue hint (attempted-provider path, gh-1226 AC2).
+  String? _copilotKindMismatchHint(
+    String kind,
+    String baseUrl, {
+    required bool consultActiveEntry,
+  }) {
+    final entryKeyName = consultActiveEntry
+        ? _entryForEndpoint(baseUrl)?.keyName
+        : null;
+    if (copilotChainProviderKind(
+          kind,
+          baseUrl: baseUrl,
+          apiKeyName: entryKeyName,
+        ) ==
+        kind) {
+      return null;
+    }
+    return ' — Copilot credential with provider $kind: the entry kind '
+        'must be copilot (token exchange required); /model to re-pin '
+        'as copilot';
   }
 
   /// The hint naming a secure-store key as the source.

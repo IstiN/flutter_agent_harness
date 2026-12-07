@@ -6,6 +6,8 @@ import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../product/fa_product_config.dart';
 
+export 'drive_sync_mode.dart';
+
 /// Provider/account-scoped mount identity. Cache cursors and idempotency keys
 /// MUST be partitioned by [mountKey], never shared across tenants/providers.
 final class DriveMountScope {
@@ -55,9 +57,6 @@ final class DriveMountScope {
       if (value.isEmpty || value.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
         throw const FormatException('invalid drive mount scope');
       }
-    }
-    if (subject.contains('@')) {
-      throw const FormatException('drive scope subject must not be email');
     }
   }
 }
@@ -219,6 +218,7 @@ final class RemoteDriveItem {
     this.isDirectory = false,
     this.deleted = false,
     this.etag,
+    this.mime,
   });
 
   final DrivePath path;
@@ -229,6 +229,10 @@ final class RemoteDriveItem {
   final bool isDirectory;
   final bool deleted;
   final String? etag;
+
+  /// Provider-reported media type (gh-2618 placeholders list it without
+  /// downloading the bytes). Null when the provider does not expose one.
+  final String? mime;
 }
 
 final class RemoteDriveDownload {
@@ -319,10 +323,19 @@ final class DriveChangesPage {
     required this.items,
     this.nextCursor,
     this.hasMore = false,
+    this.fullListing = false,
   });
   final List<RemoteDriveItem> items;
   final String? nextCursor;
   final bool hasMore;
+
+  /// Thread PRRT_…6NPw: true when the page is not a delta but the FULL live
+  /// namespace listing (the no-`changes` fallback of the JSR adapter — the
+  /// `list` seam has no deleted-rows channel). The engine sweeps rows synced
+  /// from the drive but absent from such a page through the same deleted
+  /// fence as feed items, so remote deletions surface until the extension
+  /// ships `changes` (ain #217).
+  final bool fullListing;
 }
 
 enum DriveErrorKind {
@@ -337,6 +350,11 @@ enum DriveErrorKind {
   invalidResponse,
   notFound,
   permanent,
+
+  /// The platform rejected the payload as over-cap (the size ceiling, not
+  /// the account storage quota) — the sync seam fences the entry
+  /// `tooLargeForDrive` and never retries it (owner major 4b, gh-2631).
+  tooLarge,
 }
 
 final class DriveProviderException implements Exception {
@@ -371,11 +389,14 @@ final class DriveResult<T> {
   final T? value;
   final DriveProviderException? error;
   bool get isOk => error == null;
+
+  /// Mirrors the [Result] naming used across the harness seam.
+  T? get valueOrNull => value;
 }
 
 /// Transport seam for external products. No stock implementation is selected
 /// implicitly; hosts register providers explicitly against their own account.
-abstract interface class RemoteDriveProvider {
+abstract interface class DriveSyncProvider {
   String get providerId;
   DriveCapabilities get capabilities;
 
@@ -402,6 +423,13 @@ enum DriveSyncStatus {
   quotaExceeded,
   providerReauthRequired,
   permanentError,
+
+  /// gh-2618 lazy mode: the cloud entry is known but the bytes are not local.
+  cloudOnly,
+
+  /// gh-2618 write capture: the file exceeds the provider size cap and stays
+  /// local-only — never uploaded, never deleted.
+  tooLargeForDrive,
 }
 
 /// Serializable state suitable for the existing Files/Recent Surfaces model.
@@ -412,8 +440,14 @@ const _errorStatuses = <DriveErrorKind, DriveSyncStatus>{
   DriveErrorKind.providerReauthRequired: DriveSyncStatus.providerReauthRequired,
   DriveErrorKind.preconditionFailed: DriveSyncStatus.conflict,
   DriveErrorKind.permanent: DriveSyncStatus.permanentError,
+  DriveErrorKind.tooLarge: DriveSyncStatus.tooLargeForDrive,
   DriveErrorKind.invalidResponse: DriveSyncStatus.permanentError,
   DriveErrorKind.operationFingerprintMismatch: DriveSyncStatus.permanentError,
+  // Retryable kinds keep the syncing state so a later flush/hydrate retries
+  // them (identical to the historical dirty-file fallback; gh-2618 extends
+  // the mapping to non-dirty placeholders).
+  DriveErrorKind.transient: DriveSyncStatus.syncing,
+  DriveErrorKind.rateLimited: DriveSyncStatus.syncing,
 };
 
 final class DriveSyncState {

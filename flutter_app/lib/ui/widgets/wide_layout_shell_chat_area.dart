@@ -2,28 +2,44 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-// Part of wide_layout_shell.dart: the center chat surface — the adaptive
-// chat area with its opening indicator, quick-apps header toggle, active
-// chat screen and empty placeholder — lives here so the main file stays
-// under the 2800-line guard. Same library, so private members resolve.
+// Library for the center chat surface of wide_layout_shell.dart — the
+// adaptive chat area with its opening indicator, quick-apps header toggle,
+// active chat screen and empty placeholder — split out so the main file
+// stays under the 2800-line guard.
 
-part of 'wide_layout_shell.dart';
+import 'dart:async';
 
+
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa/services/flutter_session_manager.dart';
+
+import 'package:fa/ui/screens/chat_screen.dart';
+import 'package:fa/ui/widgets/quick_model_chip.dart';
+import 'package:fa/ui/widgets/subagent_chat_badge.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_networks.dart';
+import 'wide_layout_shell_narrow.dart';
+import 'wide_layout_shell_session_info.dart';
+import 'wide_layout_shell_presentation_surface.dart';
 /// The chat area family: header/opening chrome around the selected
 /// transcript plus the no-session placeholder.
-extension _WideLayoutShellChatArea on _WideLayoutShellState {
+extension WideLayoutShellChatArea on WideLayoutShellState {
   // ---------------------------------------------------------------------------
   // Chat (center)
   // ---------------------------------------------------------------------------
 
-  Widget _buildChatArea(
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildChatArea(
     FahColors colors, {
     bool narrowRoute = false,
     BuildContext? narrowChatContext,
   }) {
     final active = widget.manager.active;
-    final networkEntry = _activeNetworkEntry;
-    final pendingOpen = _pendingOpenId;
+    final networkEntry = activeNetworkEntry;
+    final pendingOpen = pendingOpenId;
     if (pendingOpen != null &&
         pendingOpen != active?.id &&
         networkEntry == null &&
@@ -47,7 +63,7 @@ extension _WideLayoutShellChatArea on _WideLayoutShellState {
       //
       // iOS KEYBOARD CONTRACT: this override must track the AMBIENT
       // MediaQuery of where the chat actually renders. The narrow chat
-      // route ([_pushNarrowChat]) builds this widget inside a pushed
+      // route ([pushNarrowChat]) builds this widget inside a pushed
       // route; resolving [MediaQuery] from the shell's own context there
       // reads the covered route below, which only re-evaluates when the
       // SHELL rebuilds — the route's copy froze viewInsets at the
@@ -59,7 +75,7 @@ extension _WideLayoutShellChatArea on _WideLayoutShellState {
         padding: MediaQuery.paddingOf(chatMedia) + _chatAreaTopInset(narrowRoute),
       ),
       child: networkEntry != null
-          ? _buildNetworkChatArea(networkEntry)
+          ? buildNetworkChatArea(networkEntry)
           : _buildChatScreen(colors, active!),
     );
   }
@@ -81,7 +97,7 @@ extension _WideLayoutShellChatArea on _WideLayoutShellState {
   /// chat route insets the header by the same top padding the session row
   /// used.
   EdgeInsets _chatAreaTopInset(bool narrowRoute) {
-    return EdgeInsets.only(top: _WideLayoutShellState._isMacOS && narrowRoute ? 28 : 0);
+    return EdgeInsets.only(top: WideLayoutShellState.isMacOS && narrowRoute ? 28 : 0);
   }
 
   /// The active local session's chat screen with the wide shell's project
@@ -89,16 +105,16 @@ extension _WideLayoutShellChatArea on _WideLayoutShellState {
   Widget _buildChatScreen(FahColors colors, FlutterManagedSession active) {
     return ChatScreen(
       manager: widget.manager,
-      sessionTitle: _sessionDisplayTitle(),
+      sessionTitle: sessionDisplayTitle(),
       inputHeader: SubagentChatBadge(
         // The subagent badge above the composer (subagent sessions
         // owner pass): one compact icon with the running count;
         // tapping it opens the anchored picker popover. Rows run
         // the SAME open flow a chat list row uses, and mark the
         // row read.
-        controller: _chatController,
+        controller: chatController,
         sessionId: active.id,
-        onOpen: _openLocalEntry,
+        onOpen: openLocalEntry,
       ),
       registry: widget.registry,
       lastConnectionStore: widget.lastConnectionStore,
@@ -108,19 +124,19 @@ extension _WideLayoutShellChatArea on _WideLayoutShellState {
       audioControllerFactory: widget.audioControllerFactory,
       videoControllerFactory: widget.videoControllerFactory,
       projectIcon: Icons.folder_outlined,
-      projectIconColor: _sessionHasFolder ? colors.indigo : colors.dim,
-      projectLabel: _sessionFolderLabel(),
-      onProjectTap: _openSessionInfoDialog,
+      projectIconColor: sessionHasFolder ? colors.indigo : colors.dim,
+      projectLabel: sessionFolderLabel(),
+      onProjectTap: openSessionInfoDialog,
       modelChip: QuickModelChip(
         key: const ValueKey('wideModelChip'),
         modelId: active.service.modelId,
         providerBaseUrl: active.service.activeBaseUrl,
         tooltip: context.l10n.chatModelSwitchTooltip,
         maxWidth: 240,
-        onTap: () => _openModelPicker(active),
-        onLongPress: () => unawaited(_openModelSettings(active.service)),
+        onTap: () => openModelPicker(active),
+        onLongPress: () => unawaited(openModelSettings(active.service)),
       ),
-      onModelChipTap: () => _openModelPicker(active),
+      onModelChipTap: () => openModelPicker(active),
       chipMenuLabel: active.service.modelId,
       onAppsToggle: _quickAppsToggle(),
     );
@@ -129,8 +145,8 @@ extension _WideLayoutShellChatArea on _WideLayoutShellState {
   /// The quick-apps toggle only rides the header while the vertical Duo
   /// rail is active AND apps are actually running.
   VoidCallback? _quickAppsToggle() {
-    return FaDuoControlRail.isActive(context) && _runningApps.isNotEmpty
-        ? () => unawaited(_showQuickApps())
+    return FaDuoControlRail.isActive(context) && runningApps.isNotEmpty
+        ? () => unawaited(showQuickApps())
         : null;
   }
 

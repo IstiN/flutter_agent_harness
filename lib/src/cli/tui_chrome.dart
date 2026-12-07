@@ -31,6 +31,9 @@ import 'ansi_markdown.dart' show AnsiMarkdown;
 import 'tui_text_width.dart';
 import 'tui_theme.dart';
 
+typedef StringStringPair = (String, String);
+typedef StringStringStringStringQuad = (String, String, String, String);
+
 /// Master switch for the omp transcript chrome (issue #807). Flipping this
 /// off restores the legacy transcript bytes (`tui.classic` kill switch,
 /// umbrella decision D1 — the config key lands with the config-story
@@ -159,7 +162,7 @@ String tuiToolCardHeader(ToolCardSegments s, TuiCardPhase phase, int width) {
 
 /// The width-fitted head: the glyph plus the title ellipsized to the
 /// remaining budget (empty title when even the glyph can't fit).
-(String, String) _fitCardHead(String title, String glyph, int width) {
+StringStringPair _fitCardHead(String title, String glyph, int width) {
   final titleBudget = width - tuiTextWidth(glyph) - 1;
   if (titleBudget < 1) return (tuiFitWidth(glyph, width), '');
   if (tuiTextWidth(title) > titleBudget) {
@@ -171,10 +174,7 @@ String tuiToolCardHeader(ToolCardSegments s, TuiCardPhase phase, int width) {
 /// The fitted tail segments, decided on RAW widths. Squeeze drops from
 /// the tail — meta first, then the diffstat, then the badge, then the
 /// description ellipsizes.
-(String, String, String, String) _squeezeCardTail(
-  ToolCardSegments s,
-  int remain,
-) {
+StringStringStringStringQuad _squeezeCardTail(ToolCardSegments s, int remain) {
   final descRaw = s.description.isEmpty ? '' : ': ${s.description}';
   final badgeRaw = s.badge.isEmpty ? '' : ' [${s.badge}]';
   final meta = s.meta.where((m) => m.trim().isNotEmpty).toList();
@@ -203,7 +203,7 @@ String tuiToolCardHeader(ToolCardSegments s, TuiCardPhase phase, int width) {
 String _paintCardTail(
   FaThemeController c,
   TuiCardPhase phase,
-  (String, String, String, String) tail,
+  StringStringStringStringQuad tail,
   String Function(String, String Function(String)) paint,
 ) {
   final (desc, badge, meta, diff) = tail;

@@ -4,9 +4,12 @@ library;
 
 import 'package:yaml/yaml.dart';
 
+typedef FrontmatterBody = (Map<String, String> frontmatter, String body);
+typedef TypedFrontmatterBody = (Map<String, Object?> frontmatter, String body);
+
 /// Parses the `---`-fenced YAML frontmatter block, returning
 /// `(key→value map, remaining body)`.
-(Map<String, String> frontmatter, String body) parseFrontmatter(String text) {
+FrontmatterBody parseFrontmatter(String text) {
   final (typed, body) = parseFrontmatterTyped(text);
   final frontmatter = <String, String>{};
   for (final entry in typed.entries) {
@@ -24,9 +27,7 @@ import 'package:yaml/yaml.dart';
 final _frontmatterCache = <String, Map<String, Object?>>{};
 const _frontmatterCacheCapacity = 512;
 
-(Map<String, Object?> frontmatter, String body) parseFrontmatterTyped(
-  String text,
-) {
+TypedFrontmatterBody parseFrontmatterTyped(String text) {
   var body = text;
   if (text.startsWith('---')) {
     final end = text.indexOf('\n---', 3);

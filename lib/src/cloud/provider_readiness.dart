@@ -186,7 +186,7 @@ final class CloudProviderErrorMapper {
 
 /// Explicit no-backend provider for host wiring/tests. It performs no network
 /// and always reports featureDenied instead of pretending to synchronize.
-final class StubRemoteDriveProvider implements RemoteDriveProvider {
+final class StubRemoteDriveProvider implements DriveSyncProvider {
   const StubRemoteDriveProvider(this.providerId);
 
   @override

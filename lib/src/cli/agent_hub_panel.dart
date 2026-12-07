@@ -7,6 +7,9 @@ import 'tool_rows.dart' show shellJobCommandPreview;
 import 'tui_text_width.dart';
 import 'tui_theme.dart';
 
+typedef SavedUnsavedFirstError = ({int saved, int unsaved, Object? firstError});
+typedef RecordIdPersistError = ({String? recordId, Object? persistError});
+
 /// Deferred-message panels (btw-style) and background-task blocks for the
 /// agents hub surface (issue #277).
 ///
@@ -104,8 +107,8 @@ String steeringSaveClause({
 /// persist error ([firstError]). Pure — the ONE feed both the stall
 /// banner and the watchdog warning derive their [steeringSaveClause]
 /// inputs from, so the counting lives in exactly one place.
-({int saved, int unsaved, Object? firstError}) steeringSaveCounts(
-  Iterable<({String? recordId, Object? persistError})> entries,
+SavedUnsavedFirstError steeringSaveCounts(
+  Iterable<RecordIdPersistError> entries,
 ) {
   var saved = 0;
   var unsaved = 0;
@@ -617,11 +620,16 @@ String _tailKeep(String text, int width) {
   final budget = width - ellipsisCells;
   var kept = 0;
   var i = cells.length;
-  while (i > 0 && kept + cells[i - 1].$2 <= budget) {
-    kept += cells[i - 1].$2;
+  while (i > 0) {
+    final (_, graphemeCells) = cells[i - 1];
+    if (kept + graphemeCells > budget) break;
+    kept += graphemeCells;
     i--;
   }
-  final tail = cells.skip(i).map((c) => c.$1).join();
+  final tail = cells.skip(i).map((c) {
+    final (grapheme, _) = c;
+    return grapheme;
+  }).join();
   return i == 0 ? tail : '…$tail';
 }
 

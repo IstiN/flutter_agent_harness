@@ -3,8 +3,10 @@ import 'dart:developer' as developer;
 
 import 'package:crypto/crypto.dart';
 
+import '../drive/drive_config.dart';
 import '../model_roles/media_model_slots.dart' show mediaModelSlotIds;
 import '../model_roles/roles_config.dart' show modelRoleIds;
+import 'fa_product_svg_icon.dart';
 
 /// One validated, build-time action rendered after the product brand.
 final class FaProductHeaderLink {
@@ -19,6 +21,201 @@ final class FaProductHeaderLink {
 
   /// The only declarative icon currently supported is `open_in_new`.
   final String? icon;
+}
+
+/// The declarative rail-link icon names (gh-2567): snake_case Material
+/// icon ids the shell can render. `flutter_app` maps each name to its
+/// `Icons.*` constant; names outside this set drop the entry with a build
+/// warning, exactly like the other malformed rail entries.
+const Set<String> faProductRailIconNames = {
+  'article',
+  'bolt',
+  'book',
+  'build',
+  'calendar_month',
+  'chat',
+  'code',
+  'description',
+  'extension',
+  'favorite',
+  'folder',
+  'forum',
+  'group',
+  'help',
+  'home',
+  'info',
+  'language',
+  'link',
+  'mail',
+  'menu_book',
+  'open_in_new',
+  'payments',
+  'person',
+  'public',
+  'rocket_launch',
+  'school',
+  'science',
+  'sell',
+  'settings',
+  'shopping_cart',
+  'star',
+  'storefront',
+  'support_agent',
+  'terminal',
+  'work',
+};
+
+/// What tapping the product logo does (gh-2567 `brand.logoClick`):
+/// `chat` (default — reveal/open the chat interface, today's behavior),
+/// an external `url`, or nothing (`none`).
+enum FaProductLogoClickKind { chat, url, none }
+
+/// The parsed `brand.logoClick` profile value. [chat] is the stock default;
+/// [url] carries the HTTPS target opened like the header links.
+final class FaProductLogoClick {
+  const FaProductLogoClick._(this.kind, this.url);
+
+  static const chat = FaProductLogoClick._(FaProductLogoClickKind.chat, null);
+  static const none = FaProductLogoClick._(FaProductLogoClickKind.none, null);
+
+  final FaProductLogoClickKind kind;
+  final Uri? url;
+
+  bool get isChat => kind == FaProductLogoClickKind.chat;
+}
+
+/// One ordered entry of the product rail (gh-2567 `rail`). Unknown or
+/// malformed entries are dropped with a build warning; the rest renders.
+sealed class FaProductRailEntry {
+  const FaProductRailEntry();
+}
+
+/// The product logo tile (moved out of the chat header); its tap honours
+/// the profile's `brand.logoClick`.
+final class FaProductRailBrand extends FaProductRailEntry {
+  const FaProductRailBrand();
+}
+
+/// A custom icon+label entry opening an external HTTP(S) URL.
+final class FaProductRailLink extends FaProductRailEntry {
+  const FaProductRailLink({required this.label, required this.url, this.icon});
+
+  final String label;
+  final Uri url;
+
+  /// One of [faProductRailIconNames]; null renders icon-less.
+  final String? icon;
+}
+
+/// The stock session-filter group (All/Unread/Local/Networks/Channels/
+/// Activity/Apps semantics — whatever the shell offers today). Absent from
+/// the profile's `rail` list only when the host wants a product-only rail.
+final class FaProductRailSessionFilters extends FaProductRailEntry {
+  const FaProductRailSessionFilters();
+}
+
+/// Which dock a rail `app` entry targets (gh-2620). `auto` lets the shell
+/// pick (left on wide windows); `single` panel mode collapses both docks
+/// into one (I2).
+enum FaProductPanelDock { left, right, auto }
+
+/// The product panel mode (gh-2620 `panels`): `auto` (default) keeps both
+/// docks above the wide-layout threshold; `single` forces ONE dock (I2) —
+/// a right-docked open replaces the left content, left wins visually.
+enum FaProductPanelMode { auto, single }
+
+/// A rail icon value (gh-2620): a Material name from
+/// [faProductRailIconNames] or a build-validated SVG source (I4 — the
+/// sanitized bytes are all that may ever reach the runtime).
+sealed class FaProductRailIcon {
+  const FaProductRailIcon();
+}
+
+/// `_parseRailIcon` result: the parsed icon (null = absent/invalid) and
+/// whether the entry survives (`false` = declared but invalid — the
+/// caller drops the whole entry).
+typedef FaProductRailIconParse = ({FaProductRailIcon? icon, bool valid});
+
+/// A Material icon name (gh-2567 rail contract, unchanged).
+final class FaProductMaterialIcon extends FaProductRailIcon {
+  const FaProductMaterialIcon(this.name);
+
+  final String name;
+}
+
+/// A build-validated, sanitized SVG source ready for `flutter_svg`.
+final class FaProductSvgIconRef extends FaProductRailIcon {
+  const FaProductSvgIconRef(this.source);
+
+  final String source;
+}
+
+/// One `{"type":"app", ...}` rail entry (gh-2620): tapping opens/toggles
+/// the app (`id` — a JSR app id or a `flutterApps` id) in [dock].
+final class FaProductRailApp extends FaProductRailEntry {
+  const FaProductRailApp({
+    required this.appId,
+    this.dock = FaProductPanelDock.auto,
+    this.icon,
+  });
+
+  final String appId;
+
+  /// [FaProductPanelDock.auto] (the shell picks the dock on wide windows)
+  /// is also the value for an omitted `dock` field.
+  final FaProductPanelDock dock;
+
+  /// Null renders icon-less (like rail links).
+  final FaProductRailIcon? icon;
+}
+
+/// One declarative embedded Flutter module (gh-2620 `flutterApps`): the
+/// contract ships in core; the module package is wired by the product
+/// build (AIN drives the first consumers). `entry` names a build-registered
+/// `WidgetBuilder` symbol the product build must provide — a
+/// [FaProductFlutterApp] can never be installed at runtime (I3).
+final class FaProductFlutterApp {
+  const FaProductFlutterApp({
+    required this.id,
+    required this.entry,
+    required this.title,
+    this.icon,
+    this.docks = const [FaProductPanelDock.left, FaProductPanelDock.right],
+    this.permissions = const [],
+    this.acceptsFrom = const [],
+  });
+
+  final String id;
+
+  /// The build-registered `WidgetBuilder` symbol (validated as an
+  /// identifier here; symbol existence is the product build's check).
+  final String entry;
+
+  final String title;
+
+  /// Material name or sanitized SVG (same rules as rail icons).
+  final FaProductRailIcon? icon;
+
+  /// The docks the panel API may target; defaults to both. Enforced at
+  /// the open seams (the rail entry, the `open_app` dock arg, and the
+  /// app's own `jsr.fa.panels.open/dock` — a declared dock restriction
+  /// is never bypassed by any of them).
+  final List<FaProductPanelDock> docks;
+
+  /// Declared bridge permission names (default denied, like every JSR
+  /// manifest permission; the runtime maps known names to its gates).
+  /// For an EMBEDDED module this declaration is itself the grant: the
+  /// module is in-process product code (I3) that never rides the JS
+  /// bridge, so there is no runtime prompt — the names gate which
+  /// shell APIs the module may call (today: `panels` behind
+  /// [PanelMessaging]).
+  final List<String> permissions;
+
+  /// The app ids whose panel messages this module accepts
+  /// (gh-2620 I7): an undeclared sender is dropped with a host log,
+  /// never delivered. Empty accepts NOTHING (deny-by-default, like
+  /// every manifest gate).
+  final List<String> acceptsFrom;
 }
 
 /// Immutable, host-supplied product identity for a branded Fa workspace.
@@ -46,6 +243,10 @@ final class FaProductConfig {
     this.localeStorageKey,
     this.legalLinks = const {},
     this.headerLinks = const <FaProductHeaderLink>[],
+    this.logoClick = FaProductLogoClick.chat,
+    this.rail,
+    this.flutterApps = const <FaProductFlutterApp>[],
+    this.panelMode = FaProductPanelMode.auto,
     this.featureFlags = const {},
     this.driveAliases = const {},
     this.storageSchemaVersion = 1,
@@ -54,6 +255,8 @@ final class FaProductConfig {
     this.signInUrl,
     this.channels,
     this.themePicker,
+    this.driveConfig,
+    this.driveSyncConfig,
   }) : _stock = false;
 
   const FaProductConfig._stock()
@@ -74,6 +277,10 @@ final class FaProductConfig {
       localeStorageKey = null,
       legalLinks = const {},
       headerLinks = const <FaProductHeaderLink>[],
+      logoClick = FaProductLogoClick.chat,
+      rail = null,
+      flutterApps = const <FaProductFlutterApp>[],
+      panelMode = FaProductPanelMode.auto,
       featureFlags = const {},
       driveAliases = const {},
       storageSchemaVersion = 1,
@@ -82,6 +289,8 @@ final class FaProductConfig {
       signInUrl = null,
       channels = null,
       themePicker = null,
+      driveConfig = null,
+      driveSyncConfig = null,
       _stock = true;
 
   /// Default Fa identity. No profile file is required to retain this behavior.
@@ -122,7 +331,51 @@ final class FaProductConfig {
   final Map<String, Uri> legalLinks;
 
   /// Static actions emitted by `product.json`, preserved in declaration order.
+  ///
+  /// Deprecated when [rail] is defined (gh-2567): the rail is the one source
+  /// of truth for the WIDE-layout product navigation, so the wide header
+  /// ignores these links and parsing emits a deprecation warning. The rail
+  /// is a wide-only surface (ticket E3 — the narrow dock has no product
+  /// slots), so NARROW form factors keep today's header contract and render
+  /// these links.
   final List<FaProductHeaderLink> headerLinks;
+
+  /// What tapping the product logo does; `chat` (the default) keeps
+  /// today's reveal-active-chat behavior. Parsed from `brand.logoClick`.
+  final FaProductLogoClick logoClick;
+
+  /// The ordered product rail entries (gh-2567): `brand` tiles, custom
+  /// `link` rows and the stock `sessionFilters` group. Null (absent) keeps
+  /// stock behavior byte-identically — the rail renders only the stock
+  /// filters and the header keeps its brand + links.
+  final List<FaProductRailEntry>? rail;
+
+  /// Whether the profile defines its own rail (the WIDE-layout header then
+  /// drops the brand tile and the header links — the rail renders them;
+  /// narrow form factors keep the header brand + headerLinks, ticket E3).
+  bool get hasRail => rail != null;
+
+  /// Whether the rail renders the product logo tile.
+  bool get railHasBrand =>
+      rail?.any((entry) => entry is FaProductRailBrand) ?? false;
+
+  /// Whether the rail renders the stock session-filter group.
+  bool get railHasSessionFilters =>
+      rail?.any((entry) => entry is FaProductRailSessionFilters) ?? false;
+
+  /// The embedded Flutter modules (gh-2620 `flutterApps`): empty on stock
+  /// and undeclared profiles — the block is build-time only (I3).
+  final List<FaProductFlutterApp> flutterApps;
+
+  /// The panel mode (gh-2620 `panels`): stock and undeclared = [FaProductPanelMode.auto].
+  final FaProductPanelMode panelMode;
+
+  /// The rail's custom link entries in declaration order.
+  List<FaProductRailLink> get railLinks => [
+    for (final entry in rail ?? const <FaProductRailEntry>[])
+      if (entry is FaProductRailLink) entry,
+  ];
+
   final Set<String> featureFlags;
   final Set<String> driveAliases;
   final int storageSchemaVersion;
@@ -177,6 +430,36 @@ final class FaProductConfig {
   bool get onDeviceModelsEnabled =>
       _stock || featureFlags.contains('onDeviceModels');
 
+  /// The drive-provider reference (gh-2573 v4), parsed from the profile's
+  /// `drive:` block: `{ provider: "jsr", extensionId, cacheBudgetBytes }` —
+  /// the JSR extension owns every endpoint contract; the harness resolves
+  /// [FaDriveConfig.extensionId] through the JSR drive bridge. Null when
+  /// absent or dropped as malformed (parse warnings per the gh-2567
+  /// conventions).
+  final FaDriveConfig? driveConfig;
+
+  /// The gh-2618 `driveSync:` block (Files = Drive lazy cross-device sync
+  /// over the AIN platform routes). Null when absent or dropped as
+  /// malformed (parse warnings per the gh-2567 conventions).
+  final FaDriveSyncConfig? driveSyncConfig;
+
+  /// Files = Drive sync is active only when the profile BOTH declares a
+  /// usable `driveSync:` block AND opts in with the `driveSync` feature
+  /// flag. Stock Fa (no profile) never syncs and never makes a drive call.
+  bool get driveSyncEnabled =>
+      !_stock && driveSyncConfig != null && featureFlags.contains('driveSync');
+
+  /// The drive UI slot is visible only when the profile BOTH declares a
+  /// usable `drive:` block AND opts in with the `drive` feature flag — and
+  /// NOT when driveSync owns the surface (gh-2618 invariant I7: products
+  /// that enable driveSync MUST NOT render the legacy Drive rail section).
+  /// Stock Fa (no profile) never renders it and never makes a drive call.
+  bool get driveEnabled =>
+      !_stock &&
+      !driveSyncEnabled &&
+      driveConfig != null &&
+      featureFlags.contains('drive');
+
   final bool _stock;
 
   bool get isStock => _stock;
@@ -228,11 +511,39 @@ final class FaProductConfig {
     Map<String, Object?> json, {
     void Function(String message)? onWarning,
   }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
     _rejectSecretFields(json);
+    final rail = _parseRail(json['rail'], onWarning: onWarning);
+    final flutterApps = _parseFlutterApps(
+      json['flutterApps'],
+      onWarning: onWarning,
+    );
+    final panelMode = _parsePanelMode(json['panels'], onWarning: onWarning);
     final headerLinks = _parseHeaderLinks(
       json['headerLinks'],
       onWarning: onWarning,
     );
+    // gh-2567 AC6 (+ review fix): a profile defining its own rail owns the
+    // WIDE-layout navigation — headerLinks are the deprecated second source
+    // of truth there. The rail is a wide-only surface (the narrow dock has
+    // no product slots, ticket E3), so narrow form factors keep today's
+    // header contract: the header brand tile + these links.
+    if (rail != null && headerLinks.isNotEmpty) {
+      warn(
+        'product headerLinks is deprecated when rail is defined; the rail '
+        'owns the wide-layout navigation — move the links into rail link '
+        'entries. headerLinks still render in the narrow-form-factor header '
+        'until a narrow product surface ships',
+      );
+    }
+    final logoClick = _parseBrand(json['brand'], onWarning: onWarning);
     final productId = _id(json['productId'], 'productId');
     final displayName = _text(json['displayName'], 'displayName');
     final description = json['description'] == null
@@ -403,6 +714,10 @@ final class FaProductConfig {
           : _id(json['localeStorageKey'], 'localeStorageKey'),
       legalLinks: Map.unmodifiable(legal),
       headerLinks: headerLinks,
+      logoClick: logoClick,
+      rail: rail,
+      flutterApps: flutterApps,
+      panelMode: panelMode,
       featureFlags: Set.unmodifiable(flags),
       driveAliases: Set.unmodifiable(aliases),
       storageSchemaVersion: schema,
@@ -410,6 +725,11 @@ final class FaProductConfig {
       providerCatalog: providerCatalog,
       channels: channels,
       themePicker: themePicker,
+      driveConfig: FaDriveConfig.fromJson(json['drive'], onWarning: warn),
+      driveSyncConfig: FaDriveSyncConfig.fromJson(
+        json['driveSync'],
+        onWarning: warn,
+      ),
       signInUrl: signInUrl,
     );
     if (config.oauthCallback != null && config.authEndpoint == null) {
@@ -480,6 +800,401 @@ final class FaProductConfig {
         !RegExp(r'\s').hasMatch(text) &&
         (scheme == 'http' || scheme == 'https');
     return valid ? uri : null;
+  }
+
+  /// The product rail (gh-2567): null = absent (stock behavior). A
+  /// malformed container is ignored with a warning, never a rejection —
+  /// the same philosophy as `headerLinks`.
+  static List<FaProductRailEntry>? _parseRail(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return null;
+    if (raw is! List) {
+      warn('product rail must be a list; ignoring it');
+      return null;
+    }
+    final entries = <FaProductRailEntry>[];
+    final seenAppIds = <String>{};
+    for (var index = 0; index < raw.length; index++) {
+      final entry = raw[index];
+      if (entry is! Map) {
+        warn('product rail[$index] dropped: expected an object');
+        continue;
+      }
+      final parsed = _parseRailEntry(
+        entry,
+        index: index,
+        seenAppIds: seenAppIds,
+        warn: warn,
+      );
+      if (parsed != null) entries.add(parsed);
+    }
+    return List<FaProductRailEntry>.unmodifiable(entries);
+  }
+
+  /// One rail entry by `type` (brand/sessionFilters/link/app); unknown
+  /// types warn and drop. Split out of [_parseRail] for the CRAP ratchet.
+  static FaProductRailEntry? _parseRailEntry(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required Set<String> seenAppIds,
+    required void Function(String message) warn,
+  }) {
+    switch (entry['type']) {
+      case 'brand':
+        return const FaProductRailBrand();
+      case 'sessionFilters':
+        return const FaProductRailSessionFilters();
+      case 'link':
+        return _parseRailLink(entry, index: index, warn: warn);
+      case 'app':
+        return _parseUniqueRailApp(
+          entry,
+          index: index,
+          seenAppIds: seenAppIds,
+          warn: warn,
+        );
+      default:
+        warn(
+          'product rail[$index] dropped: unknown type '
+          '"${entry['type']}" (expected brand, app, link, or '
+          'sessionFilters)',
+        );
+        return null;
+    }
+  }
+
+  /// One `app` rail entry + the E4 single-instance rule: the FIRST rail
+  /// entry for an id wins; later duplicates drop with a warning. Split
+  /// out of [_parseRail] for the CRAP ratchet (CC ≤ 12).
+  static FaProductRailApp? _parseUniqueRailApp(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required Set<String> seenAppIds,
+    required void Function(String message) warn,
+  }) {
+    final app = _parseRailApp(entry, index: index, warn: warn);
+    if (app == null) return null;
+    if (!seenAppIds.add(app.appId)) {
+      warn(
+        'product rail[$index] app dropped: app id "${app.appId}" is '
+        'already on the rail (first entry wins)',
+      );
+      return null;
+    }
+    return app;
+  }
+
+  static FaProductRailApp? _parseRailApp(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawId = entry['id'];
+    final id = rawId is String ? rawId.trim() : '';
+    if (id.isEmpty || RegExp(r'\s').hasMatch(id)) {
+      warn(
+        'product rail[$index] app dropped: expected a non-empty id '
+        '(a JSR app id or a flutterApps id)',
+      );
+      return null;
+    }
+    final dock = _parseRailDock(entry['dock'], index: index, warn: warn);
+    final (:icon, valid: iconOk) = _parseRailIcon(
+      entry['icon'],
+      warn: warn,
+      where: 'rail[$index] app',
+    );
+    if (!iconOk) return null;
+    return FaProductRailApp(appId: id, dock: dock, icon: icon);
+  }
+
+  /// The rail-app `dock` field: "left"/"right"/"auto" (default auto);
+  /// anything else warns and falls back to auto.
+  static FaProductPanelDock _parseRailDock(
+    Object? raw, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final declaredDock = switch (raw) {
+      null => FaProductPanelDock.auto,
+      'left' => FaProductPanelDock.left,
+      'right' => FaProductPanelDock.right,
+      'auto' => FaProductPanelDock.auto,
+      _ => null,
+    };
+    if (declaredDock != null) return declaredDock;
+    warn(
+      'product rail[$index] app dock must be "left", "right", or "auto" '
+      '— falling back to auto',
+    );
+    return FaProductPanelDock.auto;
+  }
+
+  /// `_parseRailIcon` result — see [FaProductRailIconParse].
+  static FaProductRailIconParse _parseRailIcon(
+    Object? icon, {
+    required void Function(String message) warn,
+    required String where,
+  }) {
+    if (icon == null) return (icon: null, valid: true);
+    if (icon is String) {
+      if (!faProductRailIconNames.contains(icon)) {
+        warn(
+          'product $where icon dropped: "$icon" is not in '
+          'faProductRailIconNames',
+        );
+        return (icon: null, valid: false);
+      }
+      return (icon: FaProductMaterialIcon(icon), valid: true);
+    }
+    if (icon is Map && icon['svg'] is String) {
+      final source = (icon['svg'] as String).trim();
+      try {
+        // The runtime only ever sees build-staged sanitized sources (I4);
+        // this re-validation is defense in depth at the 64 KiB budget.
+        final sanitized = FaProductSvgIcon.sanitize(source, inline: false);
+        return (icon: FaProductSvgIconRef(sanitized), valid: true);
+      } on FaProductSvgIconException catch (error) {
+        warn('product $where svg icon rejected: ${error.reason}');
+        return (icon: null, valid: false);
+      }
+    }
+    warn(
+      'product $where icon must be a Material name from '
+      'faProductRailIconNames or a {"svg": …} map',
+    );
+    return (icon: null, valid: false);
+  }
+
+  /// The embedded Flutter modules (gh-2620 `flutterApps`). Malformed
+  /// entries drop with warnings; absent keeps stock (empty list, no
+  /// warnings).
+  static List<FaProductFlutterApp> _parseFlutterApps(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return const [];
+    if (raw is! List) {
+      warn('product flutterApps must be a list; ignoring it');
+      return const [];
+    }
+    final apps = <FaProductFlutterApp>[];
+    final seenIds = <String>{};
+    for (var index = 0; index < raw.length; index++) {
+      final entry = raw[index];
+      if (entry is! Map) {
+        warn('product flutterApps[$index] dropped: expected an object');
+        continue;
+      }
+      final app = _parseFlutterAppEntry(
+        entry,
+        index: index,
+        seenIds: seenIds,
+        warn: warn,
+      );
+      if (app != null) apps.add(app);
+    }
+    return List<FaProductFlutterApp>.unmodifiable(apps);
+  }
+
+  /// One `flutterApps` entry. Malformed entries drop with a warning;
+  /// duplicate ids drop (first declaration wins). Split out of
+  /// [_parseFlutterApps] for the CRAP ratchet (CC ≤ 12).
+  static FaProductFlutterApp? _parseFlutterAppEntry(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required Set<String> seenIds,
+    required void Function(String message) warn,
+  }) {
+    final id = entry['id'] is String ? (entry['id'] as String).trim() : '';
+    final entrySymbol = entry['entry'] is String
+        ? (entry['entry'] as String).trim()
+        : '';
+    final title = entry['title'] is String
+        ? (entry['title'] as String).trim()
+        : '';
+    final idOk = id.isNotEmpty && !RegExp(r'\s').hasMatch(id);
+    final entryOk = RegExp(r'^[A-Za-z_$][A-Za-z0-9_$]*$').hasMatch(entrySymbol);
+    final titleOk = title.isNotEmpty;
+    if (!idOk || !entryOk || !titleOk) {
+      warn(
+        'product flutterApps[$index] dropped: expected a non-empty id, '
+        'a build-registered WidgetBuilder symbol, and a non-empty title',
+      );
+      return null;
+    }
+    if (!seenIds.add(id)) {
+      warn(
+        'product flutterApps[$index] dropped: id "$id" is already '
+        'declared (first declaration wins)',
+      );
+      return null;
+    }
+    final (:icon, valid: iconOk) = _parseRailIcon(
+      entry['icon'],
+      warn: warn,
+      where: 'flutterApps[$index]',
+    );
+    if (!iconOk) return null;
+    final docks = _parseFlutterDocks(entry['docks'], warn: warn, index: index);
+    return FaProductFlutterApp(
+      id: id,
+      entry: entrySymbol,
+      title: title,
+      icon: icon,
+      docks: docks,
+      permissions: _parseStringList(entry['permissions']),
+      acceptsFrom: _parseStringList(entry['acceptsFrom']),
+    );
+  }
+
+  /// A manifest list of trimmed non-empty strings; non-string items and
+  /// blanks drop silently (the field is an allowlist, a bad item never
+  /// poisons the entry).
+  static List<String> _parseStringList(Object? raw) => List.unmodifiable([
+    for (final item in (raw as List?) ?? const <Object?>[])
+      if (item is String && item.trim().isNotEmpty) item.trim(),
+  ]);
+
+  static List<FaProductPanelDock> _parseFlutterDocks(
+    Object? raw, {
+    required void Function(String message) warn,
+    required int index,
+  }) {
+    const both = [FaProductPanelDock.left, FaProductPanelDock.right];
+    final values = switch (raw) {
+      null => const <Object?>[],
+      String single => [single],
+      List list => list,
+      _ => null,
+    };
+    if (values == null) {
+      warn(
+        'product flutterApps[$index] docks must be a string or a list — '
+        'keeping both docks',
+      );
+      return both;
+    }
+    final docks = <FaProductPanelDock>[];
+    for (final value in values) {
+      final dock = _parsePanelDockValue(value);
+      if (dock == null) {
+        warn(
+          'product flutterApps[$index] docks must contain only "left" and '
+          '"right" — keeping both docks',
+        );
+        return both;
+      }
+      if (!docks.contains(dock)) docks.add(dock);
+    }
+    if (docks.isEmpty) return both;
+    return List.unmodifiable(docks);
+  }
+
+  /// One declared dock value: "left"/"right", anything else null.
+  static FaProductPanelDock? _parsePanelDockValue(Object? value) =>
+      switch (value) {
+        'left' => FaProductPanelDock.left,
+        'right' => FaProductPanelDock.right,
+        _ => null,
+      };
+
+  /// The product panel mode (gh-2620 `panels`): `"single"` forces one
+  /// dock (I2); anything else warns and stays auto.
+  static FaProductPanelMode _parsePanelMode(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return FaProductPanelMode.auto;
+    if (raw == 'single') return FaProductPanelMode.single;
+    warn('product panels must be "single" or omitted — keeping auto mode');
+    return FaProductPanelMode.auto;
+  }
+
+  static FaProductRailLink? _parseRailLink(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawLabel = entry['label'];
+    final rawUrl = entry['url'];
+    final icon = entry['icon'];
+    final label = rawLabel is String ? rawLabel.trim() : '';
+    final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
+    final validIcon =
+        icon == null ||
+        (icon is String && faProductRailIconNames.contains(icon));
+    if (label.isEmpty || uri == null || !validIcon) {
+      warn(
+        'product rail[$index] link dropped: expected a non-empty label, '
+        'an absolute http(s) URL, and an icon from faProductRailIconNames',
+      );
+      return null;
+    }
+    return FaProductRailLink(label: label, url: uri, icon: icon as String?);
+  }
+
+  /// The `brand` section (gh-2567): today only `logoClick`. Anything
+  /// malformed warns and falls back to the stock `chat` behavior.
+  static FaProductLogoClick _parseBrand(
+    Object? raw, {
+    void Function(String message)? onWarning,
+  }) {
+    void warn(String message) {
+      if (onWarning != null) {
+        onWarning(message);
+      } else {
+        developer.log(message, name: 'fa.product', level: 900);
+      }
+    }
+
+    if (raw == null) return FaProductLogoClick.chat;
+    if (raw is! Map) {
+      warn('product brand must be a map; ignoring it');
+      return FaProductLogoClick.chat;
+    }
+    final value = raw['logoClick'];
+    if (value == null) return FaProductLogoClick.chat;
+    if (value == 'chat') return FaProductLogoClick.chat;
+    if (value == 'none') return FaProductLogoClick.none;
+    if (value is Map) {
+      final urlText = value['url'];
+      final uri = _headerLinkUri(urlText is String ? urlText.trim() : '');
+      if (uri != null) {
+        return FaProductLogoClick._(FaProductLogoClickKind.url, uri);
+      }
+    }
+    warn(
+      'product brand.logoClick must be "chat", "none", or '
+      '{"url": "https://..."}; using "chat"',
+    );
+    return FaProductLogoClick.chat;
   }
 
   /// Shared single-value catalog-policy validator (gh-2391 addendum 5):
@@ -700,7 +1415,10 @@ final class CloudIdentity {
 
   final String tenantId;
 
-  /// Immutable issuer subject, never an email address or display name.
+  /// Opaque issuer subject (gh-2657 R1: any non-empty string without
+  /// control characters — Auth0/Firebase/AIN-style issuers sign
+  /// `sub = <email>`, and the platform drive API keys tenancy on that raw
+  /// subject), never a display name.
   final String subject;
   final String deviceId;
   final int authGeneration;
@@ -714,9 +1432,6 @@ final class CloudIdentity {
       if (value.isEmpty || value.contains(RegExp(r'[\x00-\x1f\x7f]'))) {
         throw FormatException('$name is invalid');
       }
-    }
-    if (subject.contains('@')) {
-      throw const FormatException('subject must be immutable, never email');
     }
     if (authGeneration < 1) {
       throw ArgumentError.value(authGeneration, 'authGeneration');
@@ -791,6 +1506,7 @@ final class HostConnectionConfig {
     required this.name,
     required this.baseUrl,
     required this.sessionBridge,
+    this.sessionAdopt,
     required this.defaultModel,
     required this.modelRoles,
     required this.mediaSlots,
@@ -833,6 +1549,7 @@ final class HostConnectionConfig {
         'sessionBridge.key must be 1..64 chars of [A-Za-z0-9._-]',
       );
     }
+    final sessionAdopt = _sessionAdopt(json['sessionAdopt']);
     final defaultModel = _modelId(json['defaultModel'], 'defaultModel');
     final rawRoles = json['modelRoles'];
     final roles = <String, String>{};
@@ -912,10 +1629,44 @@ final class HostConnectionConfig {
         storage: storage as String,
         key: key,
       ),
+      sessionAdopt: sessionAdopt,
       defaultModel: defaultModel,
       modelRoles: Map.unmodifiable(roles),
       mediaSlots: Map.unmodifiable(slots),
       quota: quota,
+    );
+  }
+
+  /// Parses the optional `sessionAdopt` section (gh-2657). Validation
+  /// mirrors `sessionBridge`: the storage kind is `localStorage` only and
+  /// the key names are strict — they name a location, never a credential.
+  static HostSessionAdoptConfig? _sessionAdopt(Object? value) {
+    if (value == null) return null;
+    if (value is! Map) {
+      throw const FormatException('sessionAdopt map');
+    }
+    final storage = value['storage'];
+    if (storage != 'localStorage') {
+      throw const FormatException(
+        'sessionAdopt.storage must be "localStorage"',
+      );
+    }
+    final accessKey = value['accessKey'];
+    final refreshKey = value['refreshKey'];
+    const keyPattern = r'^[A-Za-z0-9._-]{1,64}$';
+    if (accessKey is! String ||
+        !RegExp(keyPattern).hasMatch(accessKey) ||
+        refreshKey is! String ||
+        !RegExp(keyPattern).hasMatch(refreshKey)) {
+      throw const FormatException(
+        'sessionAdopt accessKey/refreshKey must be 1..64 chars of '
+        '[A-Za-z0-9._-]',
+      );
+    }
+    return HostSessionAdoptConfig._(
+      storage: storage as String,
+      accessKey: accessKey,
+      refreshKey: refreshKey,
     );
   }
 
@@ -929,6 +1680,12 @@ final class HostConnectionConfig {
 
   /// Where the host page publishes the scoped key (issue #2391).
   final HostSessionBridgeConfig sessionBridge;
+
+  /// The host-session adoption contract (gh-2657): when declared, a
+  /// host-only product boots by adopting the host app's own persisted
+  /// session (the two same-origin storage keys) as the network account.
+  /// Null (every existing profile) = stock sign-in behavior, untouched.
+  final HostSessionAdoptConfig? sessionAdopt;
 
   /// The product's default model for new sessions.
   final String defaultModel;
@@ -1021,4 +1778,25 @@ final class HostSessionBridgeConfig {
 
   /// The same-origin storage key name the host page writes.
   final String key;
+}
+
+/// The `hostConnection.sessionAdopt` section (gh-2657): names the
+/// same-origin storage keys where the host app persists its OWN session
+/// (the AIN Flutter client's shared_preferences pair). Names only — the
+/// recursive secret rejection keeps credential values out of the profile.
+final class HostSessionAdoptConfig {
+  const HostSessionAdoptConfig._({
+    required this.storage,
+    required this.accessKey,
+    required this.refreshKey,
+  });
+
+  /// The storage kind: `localStorage` only in this card.
+  final String storage;
+
+  /// The host app's persisted access-token key.
+  final String accessKey;
+
+  /// The host app's persisted refresh-token key.
+  final String refreshKey;
 }

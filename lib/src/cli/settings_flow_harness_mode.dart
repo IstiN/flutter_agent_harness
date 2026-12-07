@@ -2,16 +2,26 @@
 /// `agent.mode` preset picker (`default` | pi benchmark) writing the user
 /// config through the validated surgical upsert; the pick lands at the
 /// next boot. Split out of `settings_flow.dart` to keep that file under
-/// the repo's 2800-line size gate. Same library (a `part of`), so the
-/// extension sees the class's private members.
-part of 'agent_cli.dart';
+/// the repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../config/config_service.dart';
+
+import 'agent_cli.dart';
+import 'provider_flow.dart';
 
 /// Harness-mode settings members of [AgentCli] (issue #679).
 extension HarnessModeSettings on AgentCli {
   /// The `/settings` summary label and hub-row description for the
   /// harness benchmark mode (issue #679): the resolved boot mode
   /// (flag > env > config, AC3).
-  String _harnessModeStatusLabel() => config.agentMode ?? 'default';
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String harnessModeStatusLabel() => config.agentMode ?? 'default';
 
   /// Settings → Harness mode: the `agent.mode` preset (issue #679,
   /// AC3's settings surface) — `default` or the pi benchmark shape (the
@@ -22,7 +32,7 @@ extension HarnessModeSettings on AgentCli {
   /// flag > env > config ladder re-resolves it.
   Future<void> startHarnessModeFlow() async {
     for (;;) {
-      final picked = await _pickOption(
+      final picked = await pickOption(
         'harness mode',
         _harnessModeMenuOptions(),
       );
@@ -54,11 +64,11 @@ extension HarnessModeSettings on AgentCli {
   /// parser boot uses) rejects a bad section BEFORE the write.
   Future<void> _applyHarnessModePick(String picked) async {
     if (picked != 'default' && picked != 'pi') return;
-    if (_userConfigPath() == null) {
+    if (userConfigPath() == null) {
       io.writeln('harness mode: no user config on this host — not saved');
       return;
     }
-    await _upsertConfigYaml(
+    await upsertConfigYaml(
       const ['agent', 'mode'],
       picked,
       projectScope: false,

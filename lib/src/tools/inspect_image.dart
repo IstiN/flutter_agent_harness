@@ -22,8 +22,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
-import 'package:image/image.dart' show ImageFormat;
-
 import '../agent/agent_loop.dart' show ToolExecutionResult;
 import '../agent/agent_tool.dart';
 import '../agent/image_registry.dart' show imageRegistryConfig;
@@ -41,7 +39,10 @@ import '../providers/openai_completions.dart';
 import '../providers/provider_common.dart' show textOnlyImageDropNotice;
 import '../types.dart';
 import 'image_pipeline.dart';
+import 'image_pipeline_executor.dart';
 import 'inspect_image_stitch.dart';
+
+typedef PathsRequestedCount = ({List<String> paths, int requestedCount});
 
 /// The named refusal for the Codex kind (gh-760): the Responses adapter
 /// has no vision wire. One constant so the two refuse sites (default
@@ -325,6 +326,9 @@ AgentTool inspectImageTool(
     name: 'inspect_image',
     label: 'inspect_image',
     tier: ApprovalTier.read,
+    // gh-2645 ask 3: media decode budget — parallel inspect calls queue
+    // at 2 on a phone instead of stampeding the pixel pipeline.
+    maxConcurrent: 2,
     description:
         'Analyze local image file(s) using a dedicated vision-capable model. '
         'Returns a text description; the image(s) do not enter the main chat '
@@ -456,9 +460,7 @@ AgentTool inspectImageTool(
 /// The resolved argument shape: exactly one of `path`/`paths`, capped at
 /// [inspectImageMaxPaths] (`requestedCount` carries the pre-cap count for
 /// the cap notice). A violation throws the schema-error type.
-({List<String> paths, int requestedCount}) _resolveInspectPaths(
-  Map<String, dynamic> arguments,
-) {
+PathsRequestedCount _resolveInspectPaths(Map<String, dynamic> arguments) {
   final path = arguments['path'] as String?;
   final paths = arguments['paths'];
   if (path != null && paths != null) {
@@ -548,29 +550,16 @@ Future<ToolExecutionResult> _stitchedInspectResult(
         ? 'Describe each tile, citing its letter.'
         : 'Answer the question, citing tile letters.\nQuestion: $prompt',
   );
-  final tiles = [
-    for (final image in media.images)
-      decodeImageOriented(base64Decode(image.data)),
-  ];
-  final compositeBytes = stitchTiles(tiles);
-  // The composite rides the budget ladder like any single image (a huge
-  // stitch shrinks before the call).
   final budget = imageRegistryConfig.maxBytesPerRequest;
-  final payload = base64Length(compositeBytes) >= budget
-      ? processImage(compositeBytes, ImageFormat.png, maxBase64Bytes: budget)
-      : null;
-  final String base64;
-  final String mimeType;
-  if (payload != null) {
-    base64 = payload.base64;
-    mimeType = payload.mimeType;
-  } else {
-    base64 = base64Encode(compositeBytes);
-    mimeType = 'image/png';
-  }
+  final payload = await imagePipelineExecutor.run(
+    StitchTilesJob(
+      tiles: [for (final image in media.images) image.data],
+      maxBase64Bytes: budget,
+    ),
+  );
   final description = await describeMediaWithVisionModel(
     config,
-    [ImageContent(data: base64, mimeType: mimeType)],
+    [ImageContent(data: payload.base64, mimeType: payload.mimeType)],
     userPrompt.toString(),
     cancelToken: cancelToken,
     onUsage: onUsage,
@@ -676,9 +665,20 @@ Future<InlineImageResult> _readAndProcessInspectImage(
   if (format == null || !supportedImageFormats.contains(format)) {
     throw StateError('Unsupported image format or not an image: $path');
   }
-  return keepOriginal
-      ? keepOriginalImage(bytes, format, maxBase64Bytes: budget)
-      : processImage(bytes, format, maxBase64Bytes: budget);
+  return imagePipelineExecutor.run(
+    keepOriginal
+        ? KeepOriginalImageJob(
+            bytes: bytes,
+            format: format,
+            maxBase64Bytes: budget,
+          )
+        : ProcessImageJob(
+            bytes: bytes,
+            format: format,
+            maxDimension: defaultImageMaxDimension,
+            maxBase64Bytes: budget,
+          ),
+  );
 }
 
 /// The cap notice for an 8+ paths call.

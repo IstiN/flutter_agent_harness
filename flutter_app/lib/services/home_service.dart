@@ -28,18 +28,31 @@ typedef HomeServiceInfo = ({
 /// matching characteristic: [isOn] (power state), [brightness] (0–100),
 /// [targetTemperature] (°C). [services] is the full service/characteristic
 /// breakdown (values read for reachable accessories).
-typedef HomeAccessory = ({
-  String id,
-  String name,
-  String room,
-  String homeName,
-  String category,
-  bool reachable,
-  bool? isOn,
-  int? brightness,
-  double? targetTemperature,
-  List<HomeServiceInfo> services,
-});
+final class HomeAccessory {
+  const HomeAccessory({
+    required this.id,
+    required this.name,
+    required this.room,
+    required this.homeName,
+    required this.category,
+    required this.reachable,
+    required this.isOn,
+    required this.brightness,
+    required this.targetTemperature,
+    required this.services,
+  });
+
+  final String id;
+  final String name;
+  final String room;
+  final String homeName;
+  final String category;
+  final bool reachable;
+  final bool? isOn;
+  final int? brightness;
+  final double? targetTemperature;
+  final List<HomeServiceInfo> services;
+}
 
 /// One HomeKit home.
 typedef HomeInfo = ({

@@ -27,6 +27,8 @@ import 'package:flutter_agent_harness/src/env/execution_env.dart';
 import 'envelope_codec.dart';
 import 'models.dart';
 
+typedef PubPriv = ({String pub, String priv});
+
 /// Storage abstraction for [KeyWallet]: one JSON document in, one out.
 abstract interface class WalletBackend {
   /// The stored wallet JSON, or `null` when nothing was stored yet.
@@ -678,10 +680,7 @@ final class KeyWallet {
   }
 
   /// The stored keys for `<networkId>/<channel>`, or null.
-  ({String pub, String priv})? channelKeysFor(
-    String networkId,
-    String channel,
-  ) {
+  PubPriv? channelKeysFor(String networkId, String channel) {
     final keys = _channels['$networkId/$channel'];
     return keys == null ? null : (pub: keys.pub, priv: keys.priv);
   }

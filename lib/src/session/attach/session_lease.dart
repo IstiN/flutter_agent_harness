@@ -21,6 +21,9 @@ import 'dart:math';
 
 import '../../env/execution_env.dart';
 
+typedef SessionLeaseLeaseBeatPair = (SessionLease?, LeaseBeat?);
+typedef SessionLeaseFileErrorPair = (SessionLease?, FileError?);
+
 /// One ownership lease: who drives a session, since when, last seen when.
 final class SessionLease {
   /// Parses strictness: [fromJson] throws [FormatException] on a missing
@@ -466,7 +469,7 @@ final class FileSessionLeaseStore {
   /// rival may acquire at any moment), a persistent read failure is an
   /// IO hiccup (ownership kept). A torn/corrupt body retries inside the
   /// bound; a readable record returns early.
-  Future<(SessionLease?, LeaseBeat?)> _readForBeat(String path) async {
+  Future<SessionLeaseLeaseBeatPair> _readForBeat(String path) async {
     SessionLease? lease;
     FileError? readError;
     for (var attempt = 0; attempt < _heartbeatReadAttempts; attempt++) {
@@ -557,7 +560,7 @@ final class FileSessionLeaseStore {
 
   /// One sidecar read for beat classification: the parsed lease, or the
   /// raw read error (null when the body was torn/corrupt).
-  Future<(SessionLease?, FileError?)> _readBeat(String path) async {
+  Future<SessionLeaseFileErrorPair> _readBeat(String path) async {
     final raw = await _env.readTextFile(path);
     return switch (raw) {
       Ok(:final value) => (_parseLease(value), null),

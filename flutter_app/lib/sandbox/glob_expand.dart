@@ -18,6 +18,8 @@
 /// (never a silent divergence).
 library;
 
+typedef IntBoolPair = (int, bool);
+
 /// One directory entry handed to the walker by the shell's fs.
 final class GlobEntry {
   /// Creates an entry.
@@ -235,7 +237,7 @@ final class _BracketClass {
 
 /// Whether the bracket expression opening at [i] starts with a `!`/`^`
 /// negation; returns the index of the first member and the flag.
-(int, bool) _bracketNegation(String segment, int i) {
+IntBoolPair _bracketNegation(String segment, int i) {
   if (i < segment.length && (segment[i] == '!' || segment[i] == '^')) {
     return (i + 1, true);
   }

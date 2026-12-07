@@ -1,0 +1,563 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import '../env/delegating_execution_env.dart';
+import '../env/execution_env.dart';
+import '../product/fa_product_config.dart';
+import 'drive_contract.dart';
+import 'drive_sync_engine.dart';
+import 'drive_sync_store.dart';
+
+/// gh-2618: `ExecutionEnv` decorator that makes the sandbox "Files = Drive".
+///
+/// Metadata calls ([listDir], [fileInfo], [exists]) answer from the inner
+/// env or from drive placeholders — a placeholder lists/stats with its cloud
+/// size/modifiedAt/mime and `contentLocal=false`, and no bytes are ever
+/// downloaded for metadata. Content calls ([readTextFile], [readTextLines],
+/// [readBinaryFile], [readRange]) on a placeholder hydrate through
+/// [DriveSyncEngine.hydrate] first (I1: a failed hydration surfaces as a
+/// typed [FileError] carrying the [DriveProviderException] — never silent
+/// empty content). Every successful write inside the mount scope is captured
+/// into the drive queue (upload/delete); files above the provider size cap
+/// stay local-only as `tooLargeForDrive` — never dropped, never uploaded.
+///
+/// Paths under [sandboxRoot] (default `/sessions`) map onto [driveRoot]
+/// (default `/drive`) in the drive namespace; everything outside the mount
+/// is a pure passthrough. Constructed with no [engine] (stock Fa) the
+/// decorator is byte-identical to its inner env and makes zero drive calls.
+final class HydratingEnv extends ForwardingFs
+    with
+        ForwardingRangedReadFs,
+        ForwardingRenamableFs,
+        ForwardingExclusiveCreateFs {
+  HydratingEnv({
+    required ExecutionEnv inner,
+    this.engine,
+    this.scope,
+    this.identity,
+    this.sandboxRoot = '/sessions',
+    this.driveRoot = '/drive',
+  }) : super(inner);
+
+  /// Null until [wire] (or construction) attaches the sync stack — stock Fa
+  /// and the not-yet-signed-in product window are pure passthroughs. The
+  /// gh-2631 product bootstrap constructs the decorator at boot (before the
+  /// extension registration and the account identity exist) and wires it
+  /// once both land, so captures/hydration start only against the real
+  /// stack.
+  DriveSyncEngine? engine;
+
+  /// The mount scope of the wired identity; null until [wire]. Must change
+  /// together with [engine] and [identity] (account switch re-scopes the
+  /// mount key).
+  DriveMountScope? scope;
+
+  /// The account fence captures/hydrations run under; null while signed
+  /// out (pure passthrough). Mutable: the bootstrap updates it on
+  /// sign-in/sign-out/account switch.
+  CloudIdentity? identity;
+
+  /// Wires the decorator onto a ready sync stack (gh-2631). [identity] is
+  /// the account whose fence captures/hydrations run under; it may be
+  /// updated later via [updateIdentity] (sign-out passes null, which makes
+  /// the decorator a pure passthrough again).
+  void wire({
+    required DriveSyncEngine engine,
+    required DriveMountScope scope,
+    CloudIdentity? identity,
+  }) {
+    this.engine = engine;
+    this.scope = scope;
+    this.identity = identity;
+  }
+
+  /// Invoked after every successful capture (an upload or delete enqueued
+  /// into the engine queue). The product wiring forwards this to
+  /// `DriveSyncController.scheduleFlush` so a captured write reaches the
+  /// provider through the flush debounce — without the bridge, only the
+  /// pull triggers exist and captured writes sit pending forever
+  /// (gh-2631 review PRRT_…D21P: the core cycle never closes).
+  void Function()? onCaptured;
+
+  void _notifyCaptured() {
+    onCaptured?.call();
+  }
+
+  /// Detaches the account fence (sign-out): captures/hydrations stop, the
+  /// decorator degrades to a pure passthrough until the next [wire].
+  void unwireIdentity() {
+    identity = null;
+  }
+
+  final String sandboxRoot;
+  final String driveRoot;
+
+  bool get _driveWired => engine != null && scope != null && identity != null;
+
+  /// Whether [path] is inside the mounted sandbox tree. The default mount
+  /// root is `/sessions`; `sandboxRoot: '/'` mounts the WHOLE sandbox
+  /// (`sessions/` + `apps/` + `memory/` + uploads — the owner's whole-sandbox
+  /// scope decision) into the single `/drive` namespace.
+  bool _inMount(String path) {
+    if (!_driveWired) return false;
+    if (sandboxRoot == '/') return path.startsWith('/');
+    return path == sandboxRoot || path.startsWith('$sandboxRoot/');
+  }
+
+  /// The mounted path relative to [sandboxRoot]: `/sessions/a/b.md` →
+  /// `a/b.md`; root-mounted `/sessions/a/b.md` → `sessions/a/b.md`.
+  String _relativeOf(String path) {
+    if (path == sandboxRoot) return '';
+    final rest = sandboxRoot == '/' ? path : path.substring(sandboxRoot.length);
+    return rest.startsWith('/') ? rest.substring(1) : rest;
+  }
+
+  /// `<mountRoot>/a/b.md` → `/drive/<relative>` (null when outside the mount
+  /// or not a valid drive path — sensitive names, escapes, control
+  /// characters).
+  DrivePath? _drivePath(String path) {
+    final eng = engine;
+    final sc = scope;
+    if (!_inMount(path) || eng == null || sc == null) return null;
+    final relative = _relativeOf(path);
+    try {
+      return relative.isEmpty
+          ? DrivePath.parse(driveRoot)
+          : DrivePath.parse('$driveRoot/$relative');
+    } on FormatException {
+      // DrivePath's portable-name rules (escapes, device names, sensitive
+      // names) keep such files local-only: capture and hydration skip them.
+      return null;
+    }
+  }
+
+  String _sandboxPath(DrivePath path) {
+    if (path.isRoot) return sandboxRoot;
+    final relative = path.relativePath;
+    return sandboxRoot.endsWith('/')
+        ? '$sandboxRoot$relative'
+        : '$sandboxRoot/$relative';
+  }
+
+  /// Presents the sandbox view: inner env content lives under the drive
+  /// namespace (`$driveRoot/...`), callers see `$sandboxRoot/...`.
+  @override
+  String mapPath(String path) {
+    if (!_inMount(path)) return path;
+    if (path == sandboxRoot) return driveRoot;
+    final rest = sandboxRoot == '/' ? path : path.substring(sandboxRoot.length);
+    return rest.startsWith('/') ? '$driveRoot$rest' : '$driveRoot/$rest';
+  }
+
+  /// Loads the drive snapshot, or null when drive is not wired.
+  Future<DriveWorkspaceSnapshot?> _snapshot() async {
+    final eng = engine;
+    final sc = scope;
+    if (!_driveWired || eng == null || sc == null) return null;
+    return eng.store.load(sc.mountKey);
+  }
+
+  Future<DriveFileState?> _stateFor(DrivePath path) async {
+    final snapshot = await _snapshot();
+    return snapshot?.files[path.absolute];
+  }
+
+  /// True when the path is a placeholder: known to the drive, bytes absent.
+  Future<bool> _isPlaceholder(DrivePath path) async {
+    final state = await _stateFor(path);
+    return state != null && !state.contentLocal;
+  }
+
+  /// Hydrates a placeholder through the engine before content is read (I1).
+  /// Directory placeholders have no bytes — reads never hydrate them (a
+  /// directory "read" is a listing, answered from metadata).
+  Future<Result<void, FileError>> _hydrateBeforeRead(DrivePath path) async {
+    final eng = engine!;
+    final sc = scope!;
+    final state = await _stateFor(path);
+    if (state == null || state.contentLocal || state.isDirectory) {
+      // Local content (hydrated or written here) — nothing to fetch.
+      return const Ok(null);
+    }
+    try {
+      await eng.hydrate(sc, identity!, path);
+      return const Ok(null);
+    } on DriveProviderException catch (error) {
+      return Err(
+        FileError(
+          FileErrorCode.unknown,
+          'drive hydration failed: ${error.kind.name} — ${error.message}',
+          path: _sandboxPath(path),
+          cause: error,
+        ),
+      );
+    }
+  }
+
+  // ── metadata: placeholders answer without bytes ──
+
+  @override
+  Future<Result<bool, FileError>> exists(String path) async {
+    final drivePath = _drivePath(path);
+    if (drivePath != null && await _isPlaceholder(drivePath)) {
+      return const Ok(true);
+    }
+    return delegate.exists(mapPath(path));
+  }
+
+  @override
+  Future<Result<FileInfo, FileError>> fileInfo(String path) async {
+    final drivePath = _drivePath(path);
+    if (drivePath != null) {
+      final inner = await delegate.fileInfo(mapPath(path));
+      if (inner.isOk) return inner;
+      final state = await _stateFor(drivePath);
+      if (state != null && !state.contentLocal) {
+        return Ok(_placeholderInfo(path, state));
+      }
+      return inner;
+    }
+    return delegate.fileInfo(path);
+  }
+
+  @override
+  Future<Result<List<FileInfo>, FileError>> listDir(String path) async {
+    final drivePath = _drivePath(path);
+    if (drivePath == null) return delegate.listDir(mapPath(path));
+    final snapshot = await _snapshot();
+    if (snapshot == null) return delegate.listDir(mapPath(path));
+    final inner = await delegate.listDir(mapPath(path));
+    final children = <String, FileInfo>{
+      if (inner.isOk)
+        for (final info in inner.valueOrNull!) info.name: info,
+    };
+    final prefix = '${drivePath.absolute}/';
+    for (final entry in snapshot.files.entries) {
+      final state = entry.value;
+      if (state.contentLocal) continue; // hydrated rows: inner env lists them
+      if (!entry.key.startsWith(prefix)) continue;
+      final relative = entry.key.substring(prefix.length);
+      if (relative.isEmpty || relative.contains('/')) continue;
+      children[relative] = _placeholderInfo('$path/$relative', state);
+    }
+    if (children.isNotEmpty) {
+      final infos = children.values.toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
+      return Ok(infos);
+    }
+    return inner;
+  }
+
+  /// gh-2631 R5.3: a directory placeholder presents as a directory — the
+  /// Files row renders a folder, never a zero-byte file.
+  FileInfo _placeholderInfo(String sandboxPath, DriveFileState state) =>
+      FileInfo(
+        name: sandboxPath.split('/').last,
+        path: sandboxPath,
+        kind: state.isDirectory ? FileKind.directory : FileKind.file,
+        size: state.size ?? 0,
+        mtimeMs:
+            state.modifiedAt?.millisecondsSinceEpoch ??
+            state.lastSyncedAt?.millisecondsSinceEpoch ??
+            0,
+      );
+
+  // ── content: hydrate placeholders first (I1) ──
+
+  @override
+  Future<Result<String, FileError>> readTextFile(String path) =>
+      _readThen(() => delegate.readTextFile(mapPath(path)), path);
+
+  @override
+  Future<Result<List<String>, FileError>> readTextLines(
+    String path, {
+    int? maxLines,
+  }) => _readThen(
+    () => delegate.readTextLines(mapPath(path), maxLines: maxLines),
+    path,
+  );
+
+  @override
+  Future<Result<Uint8List, FileError>> readBinaryFile(String path) =>
+      _readThen(() => delegate.readBinaryFile(mapPath(path)), path);
+
+  @override
+  Future<Result<Uint8List, FileError>> readRange(
+    String path,
+    int start,
+    int end,
+  ) => _readThen(
+    () => switch (delegate) {
+      final RangedReadFileSystem ranged => ranged.readRange(
+        mapPath(path),
+        start,
+        end,
+      ),
+      _ => Future.value(
+        Err(
+          FileError(
+            FileErrorCode.notSupported,
+            'readRange not supported by $delegate',
+            path: path,
+          ),
+        ),
+      ),
+    },
+    path,
+  );
+
+  Future<Result<T, FileError>> _readThen<T>(
+    Future<Result<T, FileError>> Function() read,
+    String path,
+  ) async {
+    final drivePath = _drivePath(path);
+    if (drivePath != null) {
+      final hydrated = await _hydrateBeforeRead(drivePath);
+      if (hydrated.isErr) return Err(hydrated.errorOrNull!);
+    }
+    return read();
+  }
+
+  // ── write capture (T4) ──
+
+  @override
+  Future<Result<void, FileError>> writeFile(String path, String content) =>
+      _captureWrite(path, () => delegate.writeFile(mapPath(path), content));
+
+  @override
+  Future<Result<void, FileError>> appendFile(String path, String content) =>
+      _captureWrite(path, () => delegate.appendFile(mapPath(path), content));
+
+  @override
+  Future<Result<void, FileError>> writeBinaryFile(
+    String path,
+    Uint8List content,
+  ) => _captureWrite(
+    path,
+    () => delegate.writeBinaryFile(mapPath(path), content),
+  );
+
+  /// Forwards the write, then captures the resulting file content into the
+  /// drive queue. Capture failures surface as [FileError] with the typed
+  /// cause — the local write itself stays (never dropped).
+  Future<Result<void, FileError>> _captureWrite(
+    String path,
+    Future<Result<void, FileError>> Function() write,
+  ) async {
+    final result = await write();
+    if (!result.isOk) return result;
+    final capture = await _captureUpload(path);
+    if (capture != null) return Err(capture);
+    return result;
+  }
+
+  Future<FileError?> _captureUpload(String sandboxPath) async {
+    final eng = engine;
+    final sc = scope;
+    final drivePath = _drivePath(sandboxPath);
+    if (!_driveWired || eng == null || sc == null || drivePath == null) {
+      return null;
+    }
+    try {
+      return await _captureUploadBytes(eng, sc, sandboxPath, drivePath);
+    } on DriveProviderException catch (error) {
+      return _captureFailure(
+        sandboxPath,
+        '${error.kind.name} — ${error.message}',
+        cause: error,
+      );
+    } on FormatException catch (error) {
+      return _captureFailure(sandboxPath, error.message, cause: error);
+    }
+  }
+
+  Future<FileError?> _captureUploadBytes(
+    DriveSyncEngine eng,
+    DriveMountScope sc,
+    String sandboxPath,
+    DrivePath drivePath,
+  ) async {
+    final content = await delegate.readBinaryFile(mapPath(sandboxPath));
+    if (!content.isOk) return null; // vanished between write and capture
+    final bytes = content.valueOrNull!;
+    if (bytes.length > eng.provider.capabilities.maxFileBytes) {
+      await eng.markTooLarge(sc, identity!, drivePath, bytes.length);
+      return null;
+    }
+    await eng.enqueueUpload(sc, identity!, drivePath, bytes);
+    _notifyCaptured();
+    return null;
+  }
+
+  FileError _captureFailure(
+    String sandboxPath,
+    String detail, {
+    Object? cause,
+  }) => FileError(
+    FileErrorCode.unknown,
+    'drive capture failed: $detail',
+    path: sandboxPath,
+    cause: cause,
+  );
+
+  @override
+  Future<Result<void, FileError>> remove(
+    String path, {
+    bool recursive = false,
+    bool force = false,
+  }) async {
+    final result = await delegate.remove(
+      mapPath(path),
+      recursive: recursive,
+      force: force,
+    );
+    if (!result.isOk) return result;
+    final eng = engine;
+    final sc = scope;
+    final drivePath = _drivePath(path);
+    if (!_driveWired || eng == null || sc == null || drivePath == null) {
+      return result;
+    }
+    try {
+      await eng.enqueueDelete(sc, identity!, drivePath);
+      _notifyCaptured();
+    } on DriveProviderException catch (error) {
+      return Err(
+        FileError(
+          FileErrorCode.unknown,
+          'drive delete capture failed: ${error.kind.name} — ${error.message}',
+          path: path,
+          cause: error,
+        ),
+      );
+    }
+    return result;
+  }
+
+  /// Captured as upload(new) + delete(old) — the platform provider declares
+  /// `move: false`, so the queue never needs a dedicated move verb (the
+  /// engine has no move operation and the interface keeps its shape).
+  @override
+  Future<Result<void, FileError>> renamePath(String from, String to) async {
+    final result = await _delegateRename(from, to);
+    if (!result.isOk) return result;
+    final failure = await _captureRename(from, to);
+    if (failure != null) return Err(failure);
+    return result;
+  }
+
+  Future<Result<void, FileError>> _delegateRename(String from, String to) {
+    return switch (delegate) {
+      final RenamableFileSystem renamable => renamable.renamePath(
+        mapPath(from),
+        mapPath(to),
+      ),
+      _ => Future.value(
+        Err(
+          FileError(
+            FileErrorCode.notSupported,
+            'renamePath not supported by $delegate',
+            path: from,
+          ),
+        ),
+      ),
+    };
+  }
+
+  /// `null` → nothing to capture (unwired or both sides outside the mount);
+  /// a [FileError] replaces the passthrough result.
+  Future<FileError?> _captureRename(String from, String to) async {
+    final eng = engine;
+    final sc = scope;
+    if (!_driveWired || eng == null || sc == null) return null;
+    final fromPath = _drivePath(from);
+    final toPath = _drivePath(to);
+    if (fromPath == null && toPath == null) return null;
+    try {
+      return await _captureRenameArms(eng, sc, from, to, fromPath, toPath);
+    } on DriveProviderException catch (error) {
+      return FileError(
+        FileErrorCode.unknown,
+        'drive rename capture failed: ${error.kind.name} — ${error.message}',
+        path: from,
+        cause: error,
+      );
+    }
+  }
+
+  /// At least one side is inside the mount: capture what applies.
+  Future<FileError?> _captureRenameArms(
+    DriveSyncEngine eng,
+    DriveMountScope sc,
+    String from,
+    String to,
+    DrivePath? fromPath,
+    DrivePath? toPath,
+  ) async {
+    final content = await delegate.readBinaryFile(mapPath(to));
+    if (!content.isOk) return null; // vanished between rename and capture
+    final bytes = content.valueOrNull!;
+    if (toPath != null) {
+      await _enqueueOrMark(eng, sc, toPath, bytes);
+    }
+    // Notify BEFORE the delete arm: once the upload is queued its flush
+    // must not depend on the delete succeeding — a throwing delete (engine
+    // env remove failure) would otherwise swallow the trigger and the
+    // upload waits for the next unrelated flush (digest, rework round 2).
+    _notifyCaptured();
+    if (fromPath != null) {
+      await eng.enqueueDelete(sc, identity!, fromPath);
+    }
+    return null;
+  }
+
+  Future<void> _enqueueOrMark(
+    DriveSyncEngine eng,
+    DriveMountScope sc,
+    DrivePath path,
+    Uint8List bytes,
+  ) async {
+    if (bytes.length > eng.provider.capabilities.maxFileBytes) {
+      await eng.markTooLarge(sc, identity!, path, bytes.length);
+      return;
+    }
+    await eng.enqueueUpload(sc, identity!, path, bytes);
+  }
+
+  /// gh-2618 review (write capture): the exclusive-create seam is a write
+  /// like any other — the created (empty) file is captured as an upload so
+  /// it reaches the user's other devices. The one in-repo caller is the
+  /// CLI manifest lock (outside the sessions mount), which stays a pure
+  /// passthrough via [_inMount]; anything created INSIDE the mount syncs.
+  @override
+  Future<Result<void, FileError>> createFileExclusive(String path) async {
+    final result = await switch (delegate) {
+      final ExclusiveCreateFileSystem exclusive =>
+        exclusive.createFileExclusive(mapPath(path)),
+      _ => Future<Result<void, FileError>>.value(
+        Err(
+          FileError(
+            FileErrorCode.notSupported,
+            'createFileExclusive not supported by $delegate',
+            path: path,
+          ),
+        ),
+      ),
+    };
+    if (!result.isOk) return result;
+    if (_drivePath(path) == null) return result;
+    return _captureWrite(path, () async => result);
+  }
+
+  /// Directories are created but NOT captured: the platform namespace has
+  /// no folder items — a folder exists implicitly once its first file
+  /// lands (ticket wording: "createDir → provider folder item **or
+  /// implicit**"). Documented decision (gh-2618 review), not an omission:
+  /// the listing still shows the folder locally, and the first file
+  /// written inside it syncs the whole path chain.
+  @override
+  Future<Result<void, FileError>> createDir(
+    String path, {
+    bool recursive = true,
+  }) => delegate.createDir(mapPath(path), recursive: recursive);
+}

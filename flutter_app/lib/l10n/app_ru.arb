@@ -99,6 +99,7 @@
   "chatNoConversationsTitle": "Чатов пока нет",
   "chatNoConversationsBody": "Начните локальный чат. Вход в сеть необязателен.",
   "chatNoConversationsBodyHostOnly": "Начните локальный чат.",
+  "chatNoProviderConnected": "Провайдер моделей не подключён — войдите в провайдера или выберите модель в разделе «Настройки → Модель чата по умолчанию».",
   "modelPresetHostDescription": "Доступно после входа в {name}.",
   "@modelPresetHostDescription": {
     "placeholders": {
@@ -278,6 +279,62 @@
   "driveStatusPermanentError": "Ошибка синхронизации Drive",
   "driveConflictUseRemote": "Взять удалённую",
   "driveConflictKeepLocal": "Оставить локальную",
+  "drivePanelTitle": "Диск",
+  "drivePanelEmpty": "Пока нет файлов — загрузите первый.",
+  "driveUploadAction": "Загрузить файлы",
+  "driveDownloadAction": "Скачать",
+  "driveDeleteAction": "Удалить",
+  "driveOfflineBanner": "Диск недоступен — показано локальное состояние.",
+  "driveRetryAction": "Повторить",
+  "driveUnauthenticatedBanner": "Сессия Диска истекла — войдите снова.",
+  "driveSignInAction": "Войти",
+  "driveSignInPrompt": "Файлы синхронизируются с Диском после входа.",
+  "driveSignInPromptAction": "Войти для синхронизации",
+  "driveQuotaLabel": "Использовано {used} из {limit}",
+  "@driveQuotaLabel": {
+    "placeholders": {
+      "used": {},
+      "limit": {}
+    }
+  },
+  "driveQuotaExceededBanner": "Квота Диска исчерпана — освободите место или смените тариф.",
+  "driveStateUnsynced": "Не синхронизировано",
+  "driveStateConflict": "Конфликт",
+  "driveStateError": "Ошибка",
+  "driveConflictBanner": "Сохранены обе версии — локальная {localSize}, версия сервера {remoteRevision}.",
+  "@driveConflictBanner": {
+    "placeholders": {
+      "localSize": {},
+      "remoteRevision": {}
+    }
+  },
+  "driveConflictDeleteBanner": "Удаление конфликтует с версией сервера {remoteRevision} — «Оставить локально» отменит удаление.",
+  "@driveConflictDeleteBanner": {
+    "placeholders": {
+      "remoteRevision": {}
+    }
+  },
+  "driveGraceReadonlyBanner": "Грейс-период тарифа — Диск только для чтения; загрузки приостановлены до восстановления плана.",
+  "driveSyncErrorBanner": "Проблема синхронизации Диска: {error}",
+  "@driveSyncErrorBanner": {
+    "placeholders": {
+      "error": {}
+    }
+  },
+  "driveFolderLabel": "Папка",
+  "driveDownloadSaved": "{name} сохранён.",
+  "@driveDownloadSaved": {
+    "placeholders": {
+      "name": {}
+    }
+  },
+  "driveDownloadFailed": "Не удалось скачать.",
+  "driveNameInvalid": "Нельзя загрузить {name}: недопустимое имя файла.",
+  "@driveNameInvalid": {
+    "placeholders": {
+      "name": {}
+    }
+  },
   "filesEmptyFileName": "(пустое имя файла)",
   "filesEmptyFolder": "Пустая папка",
   "filesFilesSection": "Файлы",
@@ -766,6 +823,7 @@
   "settingsRedaction": "Скрытие секретов",
   "settingsRedactionHint": "Маскирует API-ключи и секреты во всём, что Fa отправляет или сохраняет. Применяется сразу, без перезапуска.",
   "toolsAvailabilityUnavailable": "Недоступно: {reason}",
+  "toolsAvailabilityRetry": "Повторить",
   "githubAccountSection": "GitHub-аккаунт",
   "githubAccountHint": "Подключите GitHub, чтобы публиковать виджеты в каталог fa_widgets.",
   "githubConnect": "Подключить GitHub",
@@ -1679,5 +1737,11 @@
   "settingsContextCapWebNote": "Недоступно на этой платформе — нет ~/.fah/config.yaml.",
   "@settingsContextCapWebNote": {
     "description": "Web-unsupported note (gh-2479)"
-  }
+  },
+  "panelCloseTooltip": "Закрыть панель",
+  "panelCollapseTooltip": "Свернуть панель",
+  "panelSwapDockTooltip": "Перенести панель на другую сторону",
+  "panelCrashedMessage": "Панель аварийно завершилась",
+  "driveStatusCloudOnly": "Только в облаке",
+  "driveStatusTooLarge": "Слишком велик для диска"
 }

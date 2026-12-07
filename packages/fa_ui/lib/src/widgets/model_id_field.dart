@@ -26,6 +26,7 @@ class ModelIdAutocompleteField extends StatelessWidget {
     required this.loading,
     this.fromBundledCatalog = false,
     this.emptyReason,
+    this.provenanceNote,
   });
 
   /// The model id being edited (also receives the picked option).
@@ -46,8 +47,16 @@ class ModelIdAutocompleteField extends StatelessWidget {
 
   /// Why the endpoint answered no models (gh-1990) — the named failure
   /// branch from the fetch report. Rendered under the field when the
-  /// quick-select is empty because the endpoint said why it has nothing.
+  /// quick-select is empty because the endpoint said why it has nothing
+  /// — or when a KEPT stale list rides a later named failure (E1).
   final String? emptyReason;
+
+  /// A SUCCESS provenance note (gh-2597): «via the stored credential ·
+  /// models: N» — where the listing credential came from when the fetch
+  /// authorized with the entry's resolved secure-store credential (the
+  /// key field stays empty). Rendered as a muted row like the bundled
+  /// note.
+  final String? provenanceNote;
 
   @override
   Widget build(BuildContext context) {
@@ -129,7 +138,9 @@ class ModelIdAutocompleteField extends StatelessWidget {
         );
       },
     );
-    if (!fromBundledCatalog && (emptyReason == null || models.isNotEmpty)) {
+    if (!fromBundledCatalog &&
+        (emptyReason == null || models.isNotEmpty) &&
+        provenanceNote == null) {
       return field;
     }
     final theme = Theme.of(context);
@@ -139,7 +150,7 @@ class ModelIdAutocompleteField extends StatelessWidget {
       children: [
         field,
         const SizedBox(height: 4),
-        if (emptyReason != null && models.isEmpty)
+        if (emptyReason != null && (models.isEmpty || provenanceNote == null))
           Text(
             emptyReason!,
             style: theme.textTheme.bodySmall?.copyWith(
@@ -149,6 +160,13 @@ class ModelIdAutocompleteField extends StatelessWidget {
         if (fromBundledCatalog)
           Text(
             strings.modelPickerBundledCatalogNote,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+            ),
+          ),
+        if (provenanceNote != null)
+          Text(
+            provenanceNote!,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.outline,
             ),

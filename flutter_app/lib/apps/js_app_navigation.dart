@@ -16,7 +16,13 @@ import 'package:fa/services/flutter_session_manager.dart';
 import 'package:fa_ui/fa_ui.dart'
     show FaChatHost, FaWindowClass, faWindowClassForWidth;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
-    show FileErrorCode;
+    show FaProductPanelDock, FileErrorCode;
+
+typedef AgentServiceAppBindingResolutionPair = (
+  AgentService?,
+  _AppBindingResolution,
+);
+typedef StringAppBindingResolutionPair = (String?, _AppBindingResolution?);
 
 /// App-open navigation shared by the session sidebar's Apps section and the
 /// agent's `open_app` tool (see `open_app_tool.dart`): both push the same
@@ -35,13 +41,29 @@ typedef JsAppPanelPresenter =
 
 JsAppPanelPresenter? jsAppPanelPresenter;
 
+/// gh-2620: the wide shell's dock seam behind the `open_app` `dock`
+/// argument — the shell installs it while a panel-capable wide layout is
+/// mounted; null (or a false return, e.g. a shell without free docks on a
+/// too-narrow window) falls back to the classic center push.
+typedef JsAppDockPresenter =
+    Future<bool> Function({
+      required BuildContext context,
+      required JsAppInfo app,
+      required FaProductPanelDock dock,
+    });
+
+JsAppDockPresenter? jsAppDockPresenter;
+
 /// Resolves the session bound to [appId] (`apps/<id>/session.json`),
 /// switching [manager] to it. Returns null when no (valid) binding exists —
 /// the caller then uses the active session or creates one.
 Future<AgentService?> resolveAppBoundSession(
   FlutterSessionManager manager,
   String appId,
-) async => (await _resolveAppBinding(manager, appId)).$1;
+) async {
+  final (service, _) = await _resolveAppBinding(manager, appId);
+  return service;
+}
 
 /// How [_resolveAppBinding] ended (issue #864): the distinction decides
 /// whether the caller may MINT. `firstContact` covers "no binding yet" AND
@@ -53,7 +75,7 @@ Future<AgentService?> resolveAppBoundSession(
 /// active session instead and keep the binding for a later repair.
 enum _AppBindingResolution { bound, firstContact, unopenable }
 
-Future<(AgentService?, _AppBindingResolution)> _resolveAppBinding(
+Future<AgentServiceAppBindingResolutionPair> _resolveAppBinding(
   FlutterSessionManager manager,
   String appId,
 ) async {
@@ -70,7 +92,7 @@ Future<(AgentService?, _AppBindingResolution)> _resolveAppBinding(
 /// `(boundId, null)` on a usable binding, or `(null, resolution)` when
 /// resolution is already decided (gh-1848 split — the resolver was CC7 at
 /// 24.89 and its covering tests are native-gated on CI).
-Future<(String?, _AppBindingResolution?)> _readBoundId(
+Future<StringAppBindingResolutionPair> _readBoundId(
   AgentService active,
   String appId,
 ) async {
@@ -97,7 +119,7 @@ Future<(String?, _AppBindingResolution?)> _readBoundId(
 /// minting here would rewrite a binding we could not even read — the
 /// per-message proliferation the owner flagged. Keep the binding; run on
 /// the active session (issue #864). Absence is the only first contact.
-(String?, _AppBindingResolution?) _bindingReadFailure(
+StringAppBindingResolutionPair _bindingReadFailure(
   FileErrorCode code,
   String appId,
 ) {
@@ -147,7 +169,7 @@ AgentConfig _cloneConfig(AgentService active) =>
 /// Opens the bound session from disk. A failure here is NOT first contact
 /// — the binding is real — so it must never route into a re-mint
 /// (issue #864).
-Future<(AgentService?, _AppBindingResolution)> _openBoundSession(
+Future<AgentServiceAppBindingResolutionPair> _openBoundSession(
   FlutterSessionManager manager,
   AgentService active,
   String appId,

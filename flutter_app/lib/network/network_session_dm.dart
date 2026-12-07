@@ -9,6 +9,12 @@
 
 part of 'network_session.dart';
 
+typedef TextSessionIdReplyTo = ({
+  String text,
+  String? sessionId,
+  String? replyTo,
+});
+
 /// The parsed `dm:user:<uid>:<agent>@<device>` virtual channel id.
 typedef DmChannelParts = ({String userId, String agentName, String deviceId});
 
@@ -83,6 +89,36 @@ extension NetworkSessionDm on NetworkSession {
     _dmConnector = connector;
     unawaited(_dmSubscription?.cancel());
     _dmSubscription = connector.dmMail.listen(_onDmMail);
+    // Channels opened before the attach keep their stores: observe them now.
+    for (final entry in channelStates.entries) {
+      if (isDmChannel(entry.key)) _dmStatusObserved(entry.value);
+    }
+  }
+
+  /// Attaches the `status`-hop observer (docs/dm-tracing.md) to a DM
+  /// channel store — idempotent, so every add path may call it.
+  ChannelState _dmStatusObserved(ChannelState state) {
+    state.onDmReceipt ??= _traceDmReceipt;
+    return state;
+  }
+
+  /// One `[dm-trace]` `status` line per model-level transition of an
+  /// outbound DM bubble, through the connector's `onLog` seam (never a
+  /// second logger): `queued` from the send until the peer CLI's receipt,
+  /// `accepted` once its `accepted, awaiting steering` receipt lands.
+  void _traceDmReceipt(
+    ChannelMessage own,
+    String status,
+    ChannelMessage receipt, {
+    required bool correlated,
+  }) {
+    _dmConnector?.traceDmStatus(
+      msgId: own.envelopeId,
+      status: status,
+      sentAt: own.createdAt,
+      receipt: receipt.text == deviceDmAcceptedReceipt ? 'accepted' : 'queued',
+      correlated: correlated,
+    );
   }
 
   /// Synthetic channel metadata. DM history rides
@@ -158,6 +194,7 @@ extension NetworkSessionDm on NetworkSession {
 
   Future<void> _pollDmChannel(String channelId, ChannelState state) async {
     final revision = state._revision;
+    _dmStatusObserved(state);
     final page = await _listHistoryPage(channelId, state, latest: true);
     var changed = false;
     for (final envelope in page.items) {
@@ -193,7 +230,10 @@ extension NetworkSessionDm on NetworkSession {
     );
     _dmOwnText[msgId] = text;
     _dmOwnSessionIds[msgId] = sessionId;
-    final state = channelStates.putIfAbsent(channelId, ChannelState.new);
+    final sentAt = DateTime.now().toUtc();
+    final state = _dmStatusObserved(
+      channelStates.putIfAbsent(channelId, ChannelState.new),
+    );
     state.add(
       ChannelMessage(
         envelopeId: msgId,
@@ -201,10 +241,13 @@ extension NetworkSessionDm on NetworkSession {
         senderPub: _wallet.identityPub ?? '',
         text: text,
         isOwn: true,
-        createdAt: DateTime.now().toUtc(),
+        createdAt: sentAt,
         sessionId: sessionId,
       ),
     );
+    // The bubble appears with the pending clock: `queued` until the peer
+    // CLI's receipt lands (docs/dm-tracing.md `status` hop).
+    connector.traceDmStatus(msgId: msgId, status: 'queued', sentAt: sentAt);
     notifyDmChanged();
     _ensureDmPolling();
   }
@@ -370,9 +413,7 @@ extension NetworkSessionDm on NetworkSession {
   /// Thread-aware DM plaintext is `{"text": …, "sessionId"?}` in both
   /// directions. Legacy raw assistant text and malformed wrappers pass
   /// through unchanged and therefore land in the device-general bucket.
-  ({String text, String? sessionId, String? replyTo}) _unwrapDmText(
-    String plaintext,
-  ) {
+  TextSessionIdReplyTo _unwrapDmText(String plaintext) {
     final decoded = unwrapDeviceDmText(plaintext);
     return (
       text: decoded.text,
@@ -390,6 +431,7 @@ extension NetworkSessionDm on NetworkSession {
     // would make the decoded append a no-op. A contains-check only
     // short-circuits the common redelivery case.
     if (state == null || state.seen.contains(envelope.msgId)) return;
+    _dmStatusObserved(state);
     final ts = DateTime.tryParse(envelope.ts);
     unawaited(
       decodeDmEnvelope(

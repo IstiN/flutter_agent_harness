@@ -34,6 +34,9 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+typedef PubPriv = ({String pub, String priv});
+typedef SenderPubPlaintext = ({String senderPub, String plaintext});
+
 /// Thrown when an envelope payload cannot be decrypted — wrong channel key,
 /// tampered ciphertext/tag, AAD mismatch, or malformed input. Callers must
 /// catch this and render a placeholder; it must never crash the UI.
@@ -70,7 +73,7 @@ final class EnvelopeCodec {
 
   /// Generates a fresh X25519 keypair, returning base64-encoded
   /// `(pub, priv)` (32 bytes each decoded).
-  static Future<({String pub, String priv})> newX25519KeyPair() async {
+  static Future<PubPriv> newX25519KeyPair() async {
     final keyPair = await _x25519.newKeyPair();
     final data = await keyPair.extract();
     return (
@@ -132,7 +135,7 @@ final class EnvelopeCodec {
   ///
   /// Returns the sender's base64 X25519 pubkey and the plaintext.
   /// Throws [EnvelopeCryptoException] on any failure.
-  Future<({String senderPub, String plaintext})> decrypt({
+  Future<SenderPubPlaintext> decrypt({
     required SimpleKeyPair channelKeyPair,
     required String frameId,
     required String aadTarget,
@@ -157,7 +160,7 @@ final class EnvelopeCodec {
     }
   }
 
-  Future<({String senderPub, String plaintext})> _decryptWithAad({
+  Future<SenderPubPlaintext> _decryptWithAad({
     required SimpleKeyPair channelKeyPair,
     required String frameId,
     required String aadTarget,

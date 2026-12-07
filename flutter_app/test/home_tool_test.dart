@@ -29,7 +29,7 @@ final class FakeHomeApi implements HomeApi {
       <({String id, String type, Object value, String? name, String? room})>[];
 
   static const _defaultAccessories = <HomeAccessory>[
-    (
+    HomeAccessory(
       id: 'a-light',
       name: 'Ceiling Light',
       room: 'Living Room',
@@ -41,7 +41,7 @@ final class FakeHomeApi implements HomeApi {
       targetTemperature: null,
       services: [],
     ),
-    (
+    HomeAccessory(
       id: 'a-thermo',
       name: 'Thermostat',
       room: 'Hallway',
@@ -53,7 +53,7 @@ final class FakeHomeApi implements HomeApi {
       targetTemperature: 21.5,
       services: [],
     ),
-    (
+    HomeAccessory(
       id: 'a-switch',
       name: 'Porch Switch',
       room: 'Entry',
@@ -193,7 +193,7 @@ void main() {
       final tool = homeDevicesTool(
         FakeHomeApi(
           accessories: const [
-            (
+            HomeAccessory(
               id: 'E5A6B7C8-1234-5678-9ABC-DEF012345678',
               name: 'Свет',
               room: 'Прихожая',
@@ -287,7 +287,7 @@ void main() {
       final home = FakeHomeApi(
         accessories: [
           FakeHomeApi._defaultAccessories[0],
-          (
+          HomeAccessory(
             id: 'a-lamp',
             name: 'Ceiling Lamp',
             room: 'Bedroom',
@@ -317,7 +317,7 @@ void main() {
       final home = FakeHomeApi(
         accessories: [
           FakeHomeApi._defaultAccessories[0],
-          (
+          HomeAccessory(
             id: 'a-light-2',
             name: 'Ceiling Light',
             room: 'Bedroom',
@@ -358,7 +358,7 @@ void main() {
     });
 
     test('a duplicate bridge id is narrowed by room', () async {
-      HomeAccessory light(String room) => (
+      HomeAccessory light(String room) => HomeAccessory(
         id: 'bridge-id',
         name: 'Свет',
         room: room,

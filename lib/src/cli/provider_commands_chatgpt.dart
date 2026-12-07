@@ -1,4 +1,23 @@
-part of 'agent_cli.dart';
+/// The ChatGPT/Codex provider branch of `/provider`: the PKCE OAuth flow
+/// (Codex CLI client id), the headless OAuth variant, and the model pick.
+/// A facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+
+import 'dart:async';
+
+import 'package:meta/meta.dart';
+
+import '../model_roles/provider_catalog.dart';
+import '../providers/chatgpt_codex_models.dart';
+import '../providers/chatgpt_oauth.dart';
+
+import 'chatgpt_oauth_server.dart';
+import 'custom_providers.dart';
+import 'openrouter_oauth_server.dart';
+
+import '../exceptions.dart' show ConfigException;
+import 'agent_cli.dart';
 
 extension ProviderChatGptAuth on AgentCli {
   /// The `/provider chatgpt oauth [headless] [--no-browser]` and
@@ -11,7 +30,9 @@ extension ProviderChatGptAuth on AgentCli {
   /// Returns true when the command targeted either flow.
   /// [noBrowser] skips the interactive flow's automatic browser launch —
   /// the URL prints prominently instead (gh-1450).
-  bool _startChatGptOAuthArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startChatGptOAuthArg(List<String> args) {
     if (args.first != 'chatgpt') return false;
     if (args.length < 2 || (args[1] != 'oauth' && args[1] != 'import')) {
       return false;
@@ -23,7 +44,7 @@ extension ProviderChatGptAuth on AgentCli {
         return true;
       }
       unawaited(
-        _handleChatGptImportCommand(operands.isEmpty ? null : operands.first),
+        handleChatGptImportCommand(operands.isEmpty ? null : operands.first),
       );
       return true;
     }
@@ -35,23 +56,25 @@ extension ProviderChatGptAuth on AgentCli {
       return true;
     }
     unawaited(
-      _handleChatGptOAuthCommand(headless: headless, noBrowser: noBrowser),
+      handleChatGptOAuthCommand(headless: headless, noBrowser: noBrowser),
     );
     return true;
   }
 
   /// Runs the ChatGPT OAuth flow and saves the resulting credentials.
-  Future<void> _handleChatGptOAuthCommand({
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleChatGptOAuthCommand({
     required bool headless,
     bool noBrowser = false,
   }) async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await _runChatGptOAuthCommand(headless: headless, noBrowser: noBrowser);
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
@@ -74,7 +97,7 @@ extension ProviderChatGptAuth on AgentCli {
           if (entry.apiType == spec.name) entry,
       ];
       if (accounts.isNotEmpty) {
-        final choice = await _pickOption('ChatGPT account', [
+        final choice = await pickOption('ChatGPT account', [
           for (final entry in accounts)
             (entry.name, entry.name, '${entry.baseUrl} · ${entry.modelId}'),
           ('add', 'sign in again (re-auth)', 're-run the OAuth sign-in'),
@@ -84,7 +107,7 @@ extension ProviderChatGptAuth on AgentCli {
           return;
         }
         if (choice != 'add') {
-          await _switchToSavedProvider(registry!.find(choice)!);
+          await switchToSavedProvider(registry!.find(choice)!);
           return;
         }
       }
@@ -106,7 +129,7 @@ extension ProviderChatGptAuth on AgentCli {
 
     if (credentials == null) return;
 
-    await _applyChatGptOAuthCredentials(spec, credentials);
+    await applyChatGptOAuthCredentials(spec, credentials);
   }
 
   Future<ChatGptOAuthCredentials> _defaultChatGptExchange({
@@ -146,7 +169,7 @@ extension ProviderChatGptAuth on AgentCli {
     );
     io.writeln(authUrl.toString());
 
-    final pasted = await _askLine('redirect URL: ');
+    final pasted = await askLine('redirect URL: ');
     if (pasted == null || pasted.trim().isEmpty) {
       io.writeln('ChatGPT OAuth cancelled');
       return null;
@@ -186,7 +209,9 @@ extension ProviderChatGptAuth on AgentCli {
   /// custom-named twin of the chatgpt record; the renamed entry's
   /// credentials live in its own name-scoped key slot, so a refresh-token
   /// rotation never writes a slot another record reads.
-  Future<void> _applyChatGptOAuthCredentials(
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> applyChatGptOAuthCredentials(
     ProviderSpec spec,
     ChatGptOAuthCredentials credentials,
   ) async {
@@ -201,21 +226,21 @@ extension ProviderChatGptAuth on AgentCli {
     // identities both marked current; a same-named entry on another
     // backend (proxy) is NOT this domain and never receives the blob.
     final existing = registry != null
-        ? (_entryForBaseUrl(registry, spec.defaultBaseUrl) ??
-              _entryForCanonicalName(
+        ? (entryForBaseUrl(registry, spec.defaultBaseUrl) ??
+              entryForCanonicalName(
                 registry,
                 spec.name,
                 apiType: spec.name,
                 baseUrl: spec.defaultBaseUrl,
               ))
         : null;
-    final fallback = existing?.name ?? _codeMieHostName(spec.defaultBaseUrl);
+    final fallback = existing?.name ?? codeMieHostName(spec.defaultBaseUrl);
     // A cancel keeps the fallback — the OAuth credentials are already
     // minted and stored.
     final name =
         (registry == null
             ? fallback
-            : (await _askConnectProviderName(
+            : (await askConnectProviderName(
                 fallback,
                 sameBaseUrl: spec.defaultBaseUrl,
                 // The alias-resolved record of the same domain may carry
@@ -239,7 +264,7 @@ extension ProviderChatGptAuth on AgentCli {
           spec.defaultBaseUrl,
           providerName: name,
         );
-    await _storeProviderToken(
+    await storeProviderToken(
       spec,
       spec.defaultBaseUrl,
       encoded,
@@ -277,10 +302,10 @@ extension ProviderChatGptAuth on AgentCli {
           ..modelId = modelId
           ..keyName = keyName;
       }
-      _activeCustomName = name;
+      activeCustomName = name;
       io.writeln('saved provider $name (listed first in /provider)');
     }
-    await _switchProvider(
+    await switchProvider(
       spec,
       spec.defaultBaseUrl,
       modelId,
@@ -299,12 +324,12 @@ extension ProviderChatGptAuth on AgentCli {
       final fetch = config.modelsFetcher;
       ids = fetch != null
           ? await fetch(spec.defaultBaseUrl, apiKey: key)
-          : await _fetchProviderModelIds(spec.name, spec.defaultBaseUrl, key);
+          : await fetchProviderModelIds(spec.name, spec.defaultBaseUrl, key);
     } on Object {
       return null;
     }
     if (ids.isEmpty) return null;
-    return _pickOption('ChatGPT model', [for (final id in ids) (id, id, '')]);
+    return pickOption('ChatGPT model', [for (final id in ids) (id, id, '')]);
   }
 
   /// Persists refreshed ChatGPT OAuth credentials: the access token rotates
@@ -313,16 +338,18 @@ extension ProviderChatGptAuth on AgentCli {
   /// The write lands in the ACTIVE account's own key slot: with several
   /// ChatGPT entries on one endpoint, a shared legacy slot would let
   /// account A's refresh clobber account B's blob.
-  Future<void> _persistChatGptCredentials(String encoded) async {
-    _apiKey = encoded;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> persistChatGptCredentials(String encoded) async {
+    apiKey = encoded;
     final spec = providerCatalog['chatgpt']!;
-    final active = _activeCustomName;
+    final active = activeCustomName;
     final keyName =
         (active == null
             ? null
             : config.customProviders?.find(active)?.keyName) ??
         spec.apiKeyEnvNames.first;
-    await _storeProviderToken(
+    await storeProviderToken(
       spec,
       spec.defaultBaseUrl,
       encoded,

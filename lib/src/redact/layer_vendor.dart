@@ -39,6 +39,10 @@ final List<(RegExp, String)> _patterns = [
   (RegExp(r'\bgh[psour]_[A-Za-z0-9]{36}\b'), githubTokenLabel),
   (RegExp(r'\bgithub_pat_[A-Za-z0-9_]{40,}\b'), githubTokenLabel),
   (RegExp(r'\bAKIA[0-9A-Z]{16}\b'), awsAccessKeyLabel),
+  // gh-2607 AC6: the modern project-scoped OpenAI key shapes carry
+  // hyphens (`sk-proj-…`), which the legacy `[A-Za-z0-9]{20,}` pattern
+  // cannot cross — memory notes carrying one stayed unmasked.
+  (RegExp(r'\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}\b'), openAIKeyLabel),
   (RegExp(r'\bsk-[A-Za-z0-9]{20,}\b'), openAIKeyLabel),
   (RegExp(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*\b'), jwtLabel),
   (RegExp(r'\bglpat-[A-Za-z0-9_-]{20,}\b'), gitLabTokenLabel),

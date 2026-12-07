@@ -79,12 +79,15 @@ class _NetworkCenterPaneState extends State<NetworkCenterPane> {
   Future<void> _ensureSession() async {
     try {
       await ensureNetworkSession(widget.controller, widget.manager);
-    } on StateError catch (e) {
-      if (mounted) showFahErrorSnack(context, e.message);
-    } on FaNetworkException catch (e) {
-      if (mounted) showFahErrorSnack(context, e.message);
     } on Object catch (e) {
-      if (mounted) showFahErrorSnack(context, '$e');
+      // Both a session StateError and a transport FaNetworkException
+      // surface the same snack; anything else shows its toString.
+      final message = switch (e) {
+        StateError(:final message) => message,
+        FaNetworkException(:final message) => message,
+        _ => '$e',
+      };
+      if (mounted) showFahErrorSnack(context, message);
     }
   }
 

@@ -21,6 +21,8 @@ import 'search_types.dart';
 import 'web_fetch_tool.dart' show renderWebPageForHost;
 import 'web_search_tool.dart';
 
+typedef DurationBoolPair = (Duration?, bool);
+
 const _hostRetryAfterCap = Duration(hours: 24);
 
 /// A safe, typed failure returned by a product-profile host web endpoint.
@@ -52,6 +54,7 @@ final class HostWebToolError extends StateError {
     final safeType = _safeHostText(errorType, 64);
     final safeMessage = _safeHostText(serverMessage, 200);
     final capped = _capHostRetryAfter(retryAfter);
+    final (cappedRetryAfter, retryAfterWasCapped) = capped;
     final message = statusCode == 401
         ? 'Host session expired (HTTP 401) — sign in again to use web tools'
         : _hostErrorSummary(safeOperation, statusCode, safeType, safeMessage);
@@ -60,8 +63,8 @@ final class HostWebToolError extends StateError {
       statusCode: statusCode,
       errorType: safeType,
       serverMessage: safeMessage,
-      retryAfter: capped.$1,
-      retryAfterCapped: retryAfterCapped || capped.$2,
+      retryAfter: cappedRetryAfter,
+      retryAfterCapped: retryAfterCapped || retryAfterWasCapped,
       message: message,
     );
   }
@@ -155,13 +158,14 @@ final class HostWebToolErrorDecoder {
       retryAfter = _parseNestedRetryAfter(nestedRetry);
     }
     final capped = _capHostRetryAfter(retryAfter);
+    final (cappedRetryAfter, retryAfterWasCapped) = capped;
     return HostWebToolError(
       operation: operation,
       statusCode: response.statusCode,
       errorType: _redactSensitiveHostText(errorType, _sensitiveValues),
       serverMessage: _redactSensitiveHostText(serverMessage, _sensitiveValues),
-      retryAfter: capped.$1,
-      retryAfterCapped: capped.$2,
+      retryAfter: cappedRetryAfter,
+      retryAfterCapped: retryAfterWasCapped,
     );
   }
 }
@@ -249,7 +253,7 @@ String _formatHostRetryAfter(Duration duration) {
   return '$seconds second${seconds == 1 ? '' : 's'}';
 }
 
-(Duration?, bool) _capHostRetryAfter(Duration? value) {
+DurationBoolPair _capHostRetryAfter(Duration? value) {
   if (value == null) return (null, false);
   if (value.isNegative) return (Duration.zero, false);
   if (value > _hostRetryAfterCap) return (_hostRetryAfterCap, true);

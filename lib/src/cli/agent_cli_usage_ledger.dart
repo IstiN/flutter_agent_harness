@@ -1,4 +1,13 @@
-part of 'agent_cli.dart';
+library;
+
+import 'package:meta/meta.dart';
+
+import '../usage/usage_chain.dart';
+import '../usage/usage_ledger.dart';
+import '../usage/usage_log_line.dart' show usageTokensLogLine;
+import '../usage/usage_ledger_io.dart';
+import 'agent_cli.dart';
+import 'pi_mode.dart';
 
 // The gh-1241 usage-ledger members of [AgentCli]: the segment-start marker
 // (`usage_segment_start` custom record appended after the ownership lease
@@ -18,22 +27,24 @@ extension AgentCliUsageLedger on AgentCli {
   /// drives, and its drive bypasses [_runPrompt]). A VIEWER must never
   /// append to the owner's chain. Failures are swallowed — the ledger is
   /// a best-effort artifact, never a boot blocker.
-  Future<void> _markUsageSegmentStart() async {
-    if (_viewer != null) return;
-    final session = _session;
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> markUsageSegmentStart() async {
+    if (viewer != null) return;
+    final session = this.session;
     if (session == null) return;
     // Per-session idempotency: identical() holds across turns of one
     // process; a `/sessions` switch installs a fresh instance, so the new
     // session re-marks on its first drive.
-    if (identical(_usageSegmentMarkedFor, session)) return;
+    if (identical(usageSegmentMarkedFor, session)) return;
     try {
       await session.appendCustomEntry(
         customType: usageSegmentStartCustomType,
         data: {'at': DateTime.now().toIso8601String()},
       );
-      _usageSegmentMarkedFor = session;
+      usageSegmentMarkedFor = session;
     } on Object catch (error) {
-      _logDiagnostic('usage ledger segment marker failed: $error');
+      logDiagnostic('usage ledger segment marker failed: $error');
     }
   }
 
@@ -52,20 +63,22 @@ extension AgentCliUsageLedger on AgentCli {
   /// (issue #774 AC3). The REPL exit/switch paths keep the default
   /// false: interactive transcripts (and PTY screen assertions) stay
   /// clean.
-  Future<void> _flushUsageLedger({
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> flushUsageLedger({
     bool mirrorTokensLineToRunLog = false,
   }) async {
-    if (_viewer != null) return;
-    final session = _session;
+    if (viewer != null) return;
+    final session = this.session;
     if (session == null) return;
     try {
       final metadata = await session.getMetadata();
       if (metadata.id.isEmpty || metadata.path.isEmpty) return;
-      final read = await _env.readTextLines(metadata.path);
+      final read = await env.readTextLines(metadata.path);
       if (read.isErr) return; // deleted/empty session: nothing to fold
       final traceEnabled =
           isTruthyEnvValue(environment['FA_USAGE_TRACE']) &&
-          identical(_usageSegmentMarkedFor, session);
+          identical(usageSegmentMarkedFor, session);
       final scan = UsageChainScanner(
         captureTrace: traceEnabled,
         redactToolName: config.redactionPipeline?.redact,
@@ -88,7 +101,7 @@ extension AgentCliUsageLedger on AgentCli {
         mirrorToRunLog: mirrorTokensLineToRunLog,
       );
     } on Object catch (error) {
-      _logDiagnostic('usage ledger flush failed: $error');
+      logDiagnostic('usage ledger flush failed: $error');
     }
   }
 
@@ -104,14 +117,14 @@ extension AgentCliUsageLedger on AgentCli {
     if (traceEnabled && !scan.emptyTrailingSegment) {
       for (final entry in scan.segments.last.traceLines) {
         final line = 'sid=$sessionId $entry';
-        _logDiagnostic(line);
-        if (mirrorToRunLog && !_useTui) {
+        logDiagnostic(line);
+        if (mirrorToRunLog && !useTui) {
           io.writeln(config.redactionPipeline?.redact(line) ?? line);
         }
       }
     }
     final line = usageTokensLogLine(sessionId: sessionId, segment: closed);
-    _logDiagnostic(line);
+    logDiagnostic(line);
     // gh-1292: mirror the segment-close line onto the CLI diagnostics
     // channel ([CliIO.writeln] — stderr on headless hosts) so the
     // ephemeral runner's captured run log sees it. It must NOT ride
@@ -122,14 +135,14 @@ extension AgentCliUsageLedger on AgentCli {
     // structured modes (HEP/stream-json) forward writeln to the
     // host's diagnostics channel via [HepEventsIO] — their NDJSON
     // wires stay pure by construction.
-    if (mirrorToRunLog && !_useTui) io.writeln(line);
+    if (mirrorToRunLog && !useTui) io.writeln(line);
   }
 
   /// E3: rewrite the fold only when the on-disk artifact is
   /// missing/stale/corrupt — an already-valid artifact means a
   /// concurrent writer landed the same fold (E2).
   Future<void> _persistFoldIfStale(String dir, UsageLedger ledger) async {
-    final writer = UsageLedgerWriter(_env);
+    final writer = UsageLedgerWriter(env);
     final existing = await writer.readIfValid(
       dir,
       expectedRecords: ledger.chainRecords,
@@ -156,8 +169,10 @@ extension AgentCliUsageLedger on AgentCli {
   /// The `/usage` command: `rebuild` re-folds the active session's chain
   /// onto disk (the rebuild-from-chain command path the IT suite drives),
   /// a bare `/usage` prints the current ledger.
-  Future<void> _handleUsageCommand(String rest) async {
-    final session = _session;
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> handleUsageCommand(String rest) async {
+    final session = this.session;
     if (session == null) {
       io.writeln('no active session');
       return;
@@ -174,7 +189,7 @@ extension AgentCliUsageLedger on AgentCli {
       sessionId: metadata.id,
     );
     if (rest.trim() == 'rebuild') {
-      final read = await _env.readTextLines(metadata.path);
+      final read = await env.readTextLines(metadata.path);
       if (read.isErr) {
         io.writeln('usage: cannot read session chain (${read.errorOrNull})');
         return;
@@ -183,7 +198,7 @@ extension AgentCliUsageLedger on AgentCli {
         sessionId: metadata.id,
         lines: read.valueOrNull!,
       );
-      await UsageLedgerWriter(_env).write(
+      await UsageLedgerWriter(env).write(
         dir,
         ledger,
         tmpSuffix: config.processId?.toString(),
@@ -198,7 +213,7 @@ extension AgentCliUsageLedger on AgentCli {
       );
       return;
     }
-    final existing = await UsageLedgerWriter(_env).read(dir);
+    final existing = await UsageLedgerWriter(env).read(dir);
     if (existing == null) {
       io.writeln(
         'usage: no usage.json for this session yet — run a turn, then '
@@ -219,6 +234,6 @@ extension AgentCliUsageLedger on AgentCli {
   /// merged secrets) plus runtime grants.
   List<String> _usageLedgerForbiddenSecrets() => [
     ...?config.redactionPipeline?.registeredSecrets,
-    ..._runtimeSecrets.values,
+    ...runtimeSecrets.values,
   ];
 }

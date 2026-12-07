@@ -1,6 +1,75 @@
 /// Static configuration for an [AgentCli] session — extracted from
-/// `agent_cli.dart` to keep it under the 2800-line gate.
-part of 'agent_cli.dart';
+/// `agent_cli.dart` to keep it under the 2800-line gate. A plain data
+/// library: the class references no library-private members, so it
+/// carries its own import block and no facade import.
+library;
+
+import 'package:http/http.dart' as http;
+
+import '../a2a/a2a_config.dart';
+import '../agent/agent_loop.dart';
+import '../agent/foreground_call_budget.dart';
+import '../agent/stuck_tool.dart';
+import '../approval/approval.dart';
+import '../browser/browser_tools.dart';
+import '../compaction/compaction.dart';
+import '../compaction/overhead_calibration.dart';
+import '../compaction/tuning.dart';
+import '../cube/cube.dart';
+import '../dap/dap_hub_snapshot.dart';
+import '../env/execution_env.dart';
+import '../env/session_parse_executor.dart';
+import '../js_ext/ext_bootstrap_js.dart';
+import '../js_ext/extension_store.dart';
+import '../js_ext/jsr_runtime.dart';
+import '../logging/log_settings.dart';
+import '../lsp/lsp_tool.dart';
+import '../memory/git_mirror.dart';
+import '../memory_config.dart';
+import '../messaging/messaging_config.dart';
+import '../messaging/messaging_repository.dart';
+import '../model.dart';
+import '../model_roles/model_roles.dart';
+import '../mcp/mcp_manager.dart';
+import '../plugins/plugin.dart';
+import '../power_config.dart';
+import '../power_runner.dart';
+import '../prompts/prompt_overrides.dart';
+import '../prompts/project_context.dart';
+import '../redact/redaction_pipeline.dart';
+import '../providers/aiin_auth.dart';
+import '../providers/chatgpt_oauth.dart';
+import '../providers/codemie_sso.dart';
+import '../providers/openrouter_oauth.dart';
+import '../providers/proxy_connector.dart';
+import '../secrets/secure_key_store.dart';
+import '../session/attach/session_lease.dart';
+import '../session/attach/session_presence.dart';
+import '../session_deadline.dart';
+import '../session_io_retry.dart';
+import '../session_retention.dart';
+import '../skills/skills_access.dart';
+import '../spill/spill.dart';
+import '../task/subagent_heartbeat.dart';
+import '../tools/availability.dart';
+import '../tools/inspect_image.dart';
+import '../tools/load_modes.dart';
+import '../tools/sqlite/sqlite_reader.dart';
+import '../tools/transcribe_audio.dart';
+import '../ttsr/ttsr_config.dart';
+import '../types.dart';
+import '../web_search/web_search_tool.dart';
+
+import 'browser_bridge_commands.dart';
+import 'cli_config.dart';
+import 'custom_providers.dart';
+import 'headless_config.dart';
+import 'network_presence.dart';
+import 'paste_image.dart';
+import 'termios_guard.dart';
+import 'tui_repl.dart';
+import 'tui_status_line.dart';
+import 'waiting_heartbeat.dart';
 
 /// One DAP/1 hub snapshot shared with the app (`DapHubSnapshot` in
 /// `src/dap/dap_hub_snapshot.dart`): the live probe outcome (`connected`,
@@ -25,7 +94,7 @@ final class AgentCliConfig {
     this.activeCustomName,
     // Test-only seam (never set by bin/fah.dart): a restore re-bind or a
     // live /provider switch rebuilds the stream through
-    // [_catalogStreamFunction]; hosts that injected a scripted stream for
+    // [catalogStreamFunction]; hosts that injected a scripted stream for
     // hermetic tests set this so the rebuilt stream stays scripted and
     // records the model a restored turn would serve (gh-1226 AC1).
     this.catalogStreamOverride,
@@ -84,6 +153,7 @@ final class AgentCliConfig {
     this.providerQueueEnv,
     this.ttsr,
     this.memoryConfig,
+    this.memoryGitMirror,
     this.redactionPipeline,
     this.jobLogDir,
     this.spills,
@@ -141,7 +211,7 @@ final class AgentCliConfig {
     this.emptyHiccupRetries = 3,
     this.emptyHiccupBaseDelay = const Duration(milliseconds: 500),
     this.emptyHiccupMaxBackoff = const Duration(milliseconds: 8000),
-    // The inbox watcher tick (agent_cli_lifecycle _startInboxWatcher):
+    // The inbox watcher tick (agent_cli_lifecycle startInboxWatcher):
     // drives the mail wake-ups, the fabric presence touch, and the
     // every-other-tick lease heartbeat (~4s cadence inside the 15s
     // staleness window). Tests compress that cadence — the #2257
@@ -291,6 +361,17 @@ final class AgentCliConfig {
   /// [mergeCompactionTuning] (global < project, deepest key wins).
   final CompactionTuning? compactionTuning;
 
+  /// The session's LIVE tuning (gh-2582): the active provider-queue
+  /// entry's own `compaction` block when it carries one — the tuning
+  /// follows the model, so a fallback switches it — else
+  /// [compactionTuning] (env > project > global). Every tuning consumer
+  /// reads THIS, never the raw field.
+  CompactionTuning? get effectiveCompactionTuning =>
+      resolveEffectiveCompactionTuning(
+        queueEntry: providersQueueRuntime?.activeEntry?.compaction,
+        base: compactionTuning,
+      );
+
   /// The effective compaction engine (issue #148), resolved by the host
   /// (global < project < `--compaction-engine` runtime flag). `null` keeps
   /// the structured engine — the default everywhere since issue #287
@@ -344,7 +425,7 @@ final class AgentCliConfig {
   /// gh-1577: cap on the exponential empty-hiccup backoff.
   final Duration emptyHiccupMaxBackoff;
 
-  /// The inbox watcher tick interval (`_startInboxWatcher`): mail
+  /// The inbox watcher tick interval (`startInboxWatcher`): mail
   /// wake-ups, the fabric presence touch, and the every-other-tick
   /// lease heartbeat (~4s cadence, inside the 15s staleness window).
   /// Tests compress the cadence by passing a small interval; the
@@ -434,7 +515,7 @@ final class AgentCliConfig {
   /// whole-file save: the surgical validated-yaml upserts (user-scope
   /// wins), the drop-key / clear-key edits, the ttsr block replace and
   /// the mcp block replace (the roster lives on
-  /// `SettingsConfigSyncFlow._notifyUserConfigFileChanged`). Hosts
+  /// `SettingsConfigSyncFlow.notifyUserConfigFileChanged`). Hosts
   /// holding a boot-time snapshot of the user config re-read it here so
   /// their next whole-file save renders the freshest on-disk truth
   /// instead of re-rendering the stale boot values OVER the flow's write
@@ -654,6 +735,17 @@ final class AgentCliConfig {
   /// historical `.fah/memory` layout.
   final MemoryConfig? memoryConfig;
 
+  /// The git file layer of the project memory store (gh-2607 revision
+  /// v1.1, AC8/AC10-12): the io host binds the package's Directory-based
+  /// `MemoryFileMirror` over the resolved store dir. The controller boot
+  /// imports the checkout before the first memory use (a fresh runner leg
+  /// sees prior legs' notes with no hosted backend) and runs a mirror
+  /// pass after every project-scope mutation + sync round, so the
+  /// committed `.fah/memory/` tree always mirrors the store's winners.
+  /// Null = no git layer (plain local cache + hosted sync only) — the
+  /// default for embedders that never opted in.
+  final MemoryGitMirror? memoryGitMirror;
+
   /// The resolved `spills:` section (issue #678) — project yaml wins over
   /// the user one, wholesale. Null or inactive (`enabled: false` /
   /// `threshold: 0`) = no spill hooks attached, byte-identical legacy.
@@ -868,7 +960,6 @@ final class AgentCliConfig {
   /// count FROM the envelope, so low-iteration containers exercise the
   /// exact same encrypt/decrypt/AEAD/failure paths (the golden-vector
   /// compat suite already pins low-iteration vectors).
-  @visibleForTesting
   final int? providerExportIterationsOverride;
 
   /// Live-session presence heartbeats: the running CLI registers its

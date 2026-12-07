@@ -21,7 +21,16 @@ import 'dart:convert';
 import 'package:yaml/yaml.dart';
 
 import '../exceptions.dart';
+import '../compaction/tuning.dart' show CompactionTuning;
 import '../providers/provider_tuning.dart' show parseProviderTimeoutMs;
+
+typedef KindBaseUrlModelKeyName = ({
+  String kind,
+  String? baseUrl,
+  String model,
+  String? keyName,
+  bool keyless,
+});
 
 /// The default cooldown when a 429 carries no `Retry-After` (issue #418
 /// open question 1: 60s proposed; one-line change if the owner prefers 30s).
@@ -66,9 +75,12 @@ final class ProviderQueueEntry {
     this.refreshTokenEnv,
     this.contextWindow,
     this.maxTokens,
+    this.compaction,
     this.ref,
     this.connectTimeout,
     this.streamIdleTimeout,
+    this.selectionExplicit = false,
+    this.keyless = false,
   }) {
     if (!providerQueueKinds.contains(providerType)) {
       throw ArgumentError.value(
@@ -95,6 +107,13 @@ final class ProviderQueueEntry {
   /// provider's key name (ref entries) — keys never ride in the blob.
   final String? apiKeyEnv;
 
+  /// DELIBERATE no-credential entry (gh-2660): the entry SERVES with the
+  /// EMPTY key instead of being skipped for a missing credential. A
+  /// queue built from explicitly keyless entries stays usable (E5) — the
+  /// old all-missing-key skip semantics only apply to entries that are
+  /// MEANT to carry a key. Mutually exclusive with [apiKeyEnv].
+  final bool keyless;
+
   /// Env var NAME holding a ChatGPT refresh token (`chatgpt-codex` entries,
   /// issue #1704): when the slot is selected the runtime mints the initial
   /// access token via OAuth refresh on the fly — headless runners/CI where
@@ -106,6 +125,15 @@ final class ProviderQueueEntry {
 
   /// Max-output-token override (tokens).
   final int? maxTokens;
+
+  /// Per-entry compaction tuning (gh-2582): the model-adjacent trigger/
+  /// keep-recent/soft/hand-over knobs ride the entry the same way the
+  /// context window does — a fallback to the next entry switches the
+  /// tuning with the model. Parsed STRICT through the same
+  /// [CompactionTuning.fromSection] the yaml `compaction:` section uses:
+  /// a typo is a boot [ConfigException], never a silent default. Null →
+  /// the session-wide resolution (env > project > global) stands.
+  final CompactionTuning? compaction;
 
   /// only — the resolved fields are materialized at parse time).
   final String? ref;
@@ -119,6 +147,16 @@ final class ProviderQueueEntry {
   /// (`provider_config.streamIdleTimeoutMs`, issue #1398). Null keeps the
   /// global value, then the 300 s default.
   final Duration? streamIdleTimeout;
+
+  /// gh-2661 (AC2): the entry was written by an explicit provider/model
+  /// SELECTION (the picker flow), not authored as a resilience-queue
+  /// member. An explicit entry whose credential does not resolve FAILS the
+  /// queue build (`ConfigException`) — it is never skipped into a later
+  /// keyed provider, because serving another provider for the user's pick
+  /// is the wrong-provider fallback gh-2661 forbids. Absent/false keeps
+  /// the documented legacy skip+warn behavior (gh-1781) — no config
+  /// migration.
+  final bool selectionExplicit;
 
   /// Parses one entry from a decoded JSON map (the env / `@file` form).
   /// Throws [ConfigException] with the 1-based [position] (entry index)
@@ -151,6 +189,13 @@ final class ProviderQueueEntry {
         '(needs at least {"model": "..."})',
       );
     }
+    if (warnings != null) {
+      _warnUnknownCompactionKeys(
+        config['compaction'],
+        warnings,
+        '$where provider_config',
+      );
+    }
     final model = config['model'];
     if (model is! String || model.trim().isEmpty) {
       throw ConfigException('$where: provider_config needs a "model" string');
@@ -171,11 +216,14 @@ final class ProviderQueueEntry {
               'model',
               'baseUrl',
               'apiKeyEnv',
+              'keyless',
               'refreshTokenEnv',
               'contextWindow',
               'maxTokens',
+              'compaction',
               'connectTimeoutMs',
               'streamIdleTimeoutMs',
+              'selection',
             ].contains(key))
           key,
     ];
@@ -185,17 +233,65 @@ final class ProviderQueueEntry {
         '${unknown.map((k) => '"$k"').join(', ')} — carried as params',
       );
     }
+    final apiKeyEnv = _optionalString(config, 'apiKeyEnv', where);
+    final refreshTokenEnv = _optionalString(config, 'refreshTokenEnv', where);
+    final keyless = config['keyless'] == true;
+    if (keyless && (apiKeyEnv != null || refreshTokenEnv != null)) {
+      throw ConfigException(
+        '$where: "keyless" and "${apiKeyEnv != null ? 'apiKeyEnv' : 'refreshTokenEnv'}" '
+        'are mutually exclusive — a keyless entry takes no credential',
+      );
+    }
     return ProviderQueueEntry(
       providerType: providerType,
       model: model.trim(),
       baseUrl: _optionalString(config, 'baseUrl', where),
-      apiKeyEnv: _optionalString(config, 'apiKeyEnv', where),
-      refreshTokenEnv: _optionalString(config, 'refreshTokenEnv', where),
+      apiKeyEnv: apiKeyEnv,
+      refreshTokenEnv: refreshTokenEnv,
+      keyless: keyless,
       contextWindow: _optionalInt(config, 'contextWindow', where),
       maxTokens: _optionalInt(config, 'maxTokens', where),
+      compaction: CompactionTuning.fromSection(
+        config['compaction'],
+        label: '$where provider_config.compaction',
+      ),
       connectTimeout: _optionalTimeout(config, 'connectTimeoutMs', where),
       streamIdleTimeout: _optionalTimeout(config, 'streamIdleTimeoutMs', where),
+      selectionExplicit: _selectionExplicit(config['selection'], where),
     );
+  }
+
+  /// The inline `provider_config` string override, trimmed; null when the
+  /// key is absent, not a String, or blank (the referenced value wins).
+  static String? _trimmedOverride(
+    Map<Object?, Object?>? overrides,
+    String key,
+  ) {
+    final raw = overrides?[key];
+    return raw is String && raw.trim().isNotEmpty ? raw.trim() : null;
+  }
+
+  /// gh-2660: a keyless queue entry takes NO credential channel — neither
+  /// `apiKeyEnv` nor `refreshTokenEnv` (the refresh contradiction used to
+  /// parse fine and drop the marker depending on the environment).
+  static void _assertKeylessTakesNoCredential({
+    required bool keyless,
+    required String? apiKeyEnv,
+    required String? refreshTokenEnv,
+    required String where,
+  }) {
+    if (!keyless) return;
+    for (final (key, value) in [
+      ('apiKeyEnv', apiKeyEnv),
+      ('refreshTokenEnv', refreshTokenEnv),
+    ]) {
+      if (value != null) {
+        throw ConfigException(
+          '$where: "keyless" and "$key" are mutually exclusive — '
+          'a keyless entry takes no credential',
+        );
+      }
+    }
   }
 
   /// Parses a `{"ref": name}` entry: fields resolve through the saved
@@ -205,9 +301,7 @@ final class ProviderQueueEntry {
   static ProviderQueueEntry resolvedRef({
     required String name,
     required int position,
-    required ({String kind, String? baseUrl, String model, String? keyName})?
-    Function(String name)
-    resolveRef,
+    required KindBaseUrlModelKeyName? Function(String name) resolveRef,
     Map<Object?, Object?>? overrides,
   }) {
     final where = 'queue entry #$position';
@@ -217,29 +311,37 @@ final class ProviderQueueEntry {
         '$where: ref "$name" matches no customProviders entry',
       );
     }
-    final model = overrides?['model'] as String?;
-    final baseUrl = overrides?['baseUrl'] as String?;
-    final apiKeyEnv = overrides?['apiKeyEnv'] as String?;
-    final contextWindow = _optionalInt(
-      overrides ?? const {},
-      'contextWindow',
-      where,
+    final model = _trimmedOverride(overrides, 'model') ?? resolved.model;
+    final baseUrl = _trimmedOverride(overrides, 'baseUrl') ?? resolved.baseUrl;
+    final apiKeyEnv = _trimmedOverride(overrides, 'apiKeyEnv');
+    final refreshTokenEnv = _trimmedOverride(overrides, 'refreshTokenEnv');
+    final keyless = overrides?['keyless'] == true || resolved.keyless;
+    _assertKeylessTakesNoCredential(
+      keyless: keyless,
+      apiKeyEnv: apiKeyEnv,
+      refreshTokenEnv: refreshTokenEnv,
+      where: where,
     );
-    final maxTokens = _optionalInt(overrides ?? const {}, 'maxTokens', where);
     return ProviderQueueEntry(
       providerType: resolved.kind,
-      model: (model != null && model.trim().isNotEmpty)
-          ? model.trim()
-          : resolved.model,
-      baseUrl: (baseUrl != null && baseUrl.trim().isNotEmpty)
-          ? baseUrl.trim()
-          : resolved.baseUrl,
-      apiKeyEnv: (apiKeyEnv != null && apiKeyEnv.trim().isNotEmpty)
-          ? apiKeyEnv.trim()
-          : resolved.keyName,
-      contextWindow: contextWindow,
-      maxTokens: maxTokens,
+      model: model,
+      baseUrl: baseUrl,
+      // gh-2660: a keyless referenced entry carries NO key name — the
+      // endpoint-scoped slot would never resolve and must never be probed.
+      apiKeyEnv: keyless ? null : (apiKeyEnv ?? resolved.keyName),
+      keyless: keyless,
+      contextWindow: _optionalInt(
+        overrides ?? const {},
+        'contextWindow',
+        where,
+      ),
+      maxTokens: _optionalInt(overrides ?? const {}, 'maxTokens', where),
+      compaction: CompactionTuning.fromSection(
+        overrides?['compaction'],
+        label: '$where provider_config.compaction',
+      ),
       ref: name,
+      selectionExplicit: _selectionExplicit(overrides?['selection'], where),
     );
   }
 
@@ -250,13 +352,18 @@ final class ProviderQueueEntry {
       'model': model,
       if (baseUrl != null) 'baseUrl': baseUrl,
       if (apiKeyEnv != null) 'apiKeyEnv': apiKeyEnv,
+      if (keyless) 'keyless': true,
       if (refreshTokenEnv != null) 'refreshTokenEnv': refreshTokenEnv,
       if (contextWindow != null) 'contextWindow': contextWindow,
       if (maxTokens != null) 'maxTokens': maxTokens,
+      if (compaction != null) 'compaction': compaction!.toMap(),
       if (connectTimeout != null)
         'connectTimeoutMs': connectTimeout!.inMilliseconds,
       if (streamIdleTimeout != null)
         'streamIdleTimeoutMs': streamIdleTimeout!.inMilliseconds,
+      // Legacy configs carry no marker (no migration); only an explicit
+      // selection writes the key back.
+      if (selectionExplicit) 'selection': 'explicit',
     },
   };
 
@@ -282,6 +389,68 @@ Duration? _optionalTimeout(
   String where,
 ) => parseProviderTimeoutMs(map[key], key, where);
 
+/// gh-2661: parses `provider_config.selection` — the explicit-selection
+/// marker. Only the literal `explicit` sets it; any other value is a hard
+/// parse error (a typo must not silently degrade an explicit selection to
+/// the legacy skip behavior — that degradation IS the kimi_ira symptom).
+bool _selectionExplicit(Object? value, String where) {
+  if (value == null) return false;
+  if (value is String && value.trim() == 'explicit') return true;
+  throw ConfigException(
+    '$where: provider_config."selection" must be "explicit" '
+    '(got "$value") — the marker flags an entry written by an explicit '
+    'provider/model pick',
+  );
+}
+
+/// The tuning keys a queue entry's `compaction:` block may carry
+/// (gh-2582). Sibling yaml-section keys with their own parsers
+/// (`engine`, `judgeBudgetSeconds`) are NOT tunable per queue entry —
+/// they warn there like any other unknown key.
+const providerQueueCompactionKeys = [
+  'triggerRatio',
+  'reserveTokens',
+  'keepRecentTokens',
+  'softRatio',
+  'handOver',
+];
+
+const _providerQueueHandOverKeys = ['maxTokens', 'hysteresisTurns'];
+
+/// Warns (never throws) on unknown keys inside a queue entry's
+/// `compaction:` block — the queue channel's discipline for unknown
+/// provider_config keys, applied one level down: a misspelled tuning key
+/// must not silently run the default policy.
+void _warnUnknownCompactionKeys(
+  Object? node,
+  List<String> warnings,
+  String where,
+) {
+  if (node is! Map) return;
+  final unknown = [
+    for (final key in node.keys)
+      if (key is String && !providerQueueCompactionKeys.contains(key)) key,
+  ];
+  if (unknown.isNotEmpty) {
+    warnings.add(
+      '$where: unknown compaction key(s) '
+      '${unknown.map((k) => '"$k"').join(', ')} — ignored',
+    );
+  }
+  final handOver = node['handOver'];
+  if (handOver is! Map) return;
+  final unknownHandOver = [
+    for (final key in handOver.keys)
+      if (key is String && !_providerQueueHandOverKeys.contains(key)) key,
+  ];
+  if (unknownHandOver.isNotEmpty) {
+    warnings.add(
+      '$where: unknown compaction.handOver key(s) '
+      '${unknownHandOver.map((k) => '"$k"').join(', ')} — ignored',
+    );
+  }
+}
+
 /// One parsed queue source: the entries plus whatever the parser wants the
 /// boot log to say (unknown-key warnings, dedup notes).
 final class ParsedProviderQueue {
@@ -304,10 +473,7 @@ final class ParsedProviderQueue {
 ParsedProviderQueue parseProviderQueueEntries(
   Object? node, {
   required String source,
-  ({String kind, String? baseUrl, String model, String? keyName})? Function(
-    String name,
-  )?
-  resolveRef,
+  KindBaseUrlModelKeyName? Function(String name)? resolveRef,
 }) {
   if (node is! List) {
     throw ConfigException(
@@ -348,6 +514,13 @@ ParsedProviderQueue parseProviderQueueEntries(
             ? (item['provider_config'] as Map).cast<Object?, Object?>()
             : null,
       );
+      if (item['provider_config'] is Map) {
+        _warnUnknownCompactionKeys(
+          (item['provider_config'] as Map)['compaction'],
+          warnings,
+          'queue entry #${i + 1} provider_config',
+        );
+      }
     } else {
       entry = ProviderQueueEntry.fromJsonMap(
         item,
@@ -427,10 +600,7 @@ ParsedProviderQueue parseProviderQueueJsonText(
 ParsedProviderQueue parseProviderQueueYaml(
   Object? node, {
   required String source,
-  ({String kind, String? baseUrl, String model, String? keyName})? Function(
-    String name,
-  )?
-  resolveRef,
+  KindBaseUrlModelKeyName? Function(String name)? resolveRef,
 }) {
   // YAML maps flow values through YamlMap; a yaml list of maps arrives as
   // YamlList which IS a List — normalize scalar wrappers away so the
@@ -629,11 +799,29 @@ String providersQueueYamlBody(List<ProviderQueueEntry> entries) {
     if (entry.refreshTokenEnv != null) {
       buffer.writeln('    refreshTokenEnv: ${entry.refreshTokenEnv}');
     }
+    // gh-2661: the explicit-selection marker rides the emitted config
+    // exactly like toJson — only when true, never for legacy entries
+    // (a writer adopting this helper must not silently drop the marker
+    // into legacy skip semantics).
+    if (entry.selectionExplicit) {
+      buffer.writeln('    selection: explicit');
+    }
     if (entry.contextWindow != null) {
       buffer.writeln('    contextWindow: ${entry.contextWindow}');
     }
     if (entry.maxTokens != null) {
       buffer.writeln('    maxTokens: ${entry.maxTokens}');
+    }
+    if (entry.compaction != null) {
+      buffer.writeln('    compaction:');
+      entry.compaction!.toMap().forEach((key, value) {
+        if (value is Map) {
+          buffer.writeln('      $key:');
+          value.forEach((k, v) => buffer.writeln('        $k: $v'));
+        } else {
+          buffer.writeln('      $key: $value');
+        }
+      });
     }
   }
   return buffer.toString().trimRight();

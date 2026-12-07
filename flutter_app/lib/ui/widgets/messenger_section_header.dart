@@ -18,6 +18,12 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show ProgressiveBlur, ProgressiveBlurDirection;
 import 'package:url_launcher/url_launcher.dart';
 
+typedef GlassFrameInsetContentHeightTitlebarHeight = ({
+  double glassFrameInset,
+  double contentHeight,
+  double titlebarHeight,
+});
+
 /// The approved messenger glass underlay, shared by every sidebar section
 /// and Files. Parent supplies only the height and clips it to the panel:
 /// no top gap, 2pt left / 3pt right inset, 14pt top radii, and a steep
@@ -589,8 +595,10 @@ final class MessengerSectionHeader extends StatelessWidget {
     );
   }
 
-  ({double glassFrameInset, double contentHeight, double titlebarHeight})
-  _geometry(FaDesignTokens tokens, bool isMac) {
+  GlassFrameInsetContentHeightTitlebarHeight _geometry(
+    FaDesignTokens tokens,
+    bool isMac,
+  ) {
     // Real glass insets its child by its 1pt border; opaque frames do not.
     final glassFrameInset = tokens.direction == FaVisualDirection.glass
         ? 1.0
@@ -607,7 +615,23 @@ final class MessengerSectionHeader extends StatelessWidget {
     );
   }
 
+  /// The Fa 2.0 form-factor contract: the product rail renders only on
+  /// medium/large windows; a small window gets the bottom dock instead
+  /// (no product slots) — the header then keeps the brand + links.
+  bool _narrowFormFactor(BuildContext context) =>
+      faWindowClassForWidth(MediaQuery.sizeOf(context).width) ==
+      FaWindowClass.small;
+
   Widget _brand(BuildContext context) {
+    // gh-2567: a profile defining its own rail owns the brand on the WIDE
+    // layout — the logo tile moves to the rail and the header keeps only
+    // the session title + actions. The rail is a wide-only surface (the
+    // narrow dock has no product slots, ticket E3), so narrow form factors
+    // keep today's header brand. Stock (no rail) is unchanged everywhere.
+    final product = ProductConfigScope.of(context);
+    if (product.hasRail && !_narrowFormFactor(context)) {
+      return const SizedBox.shrink();
+    }
     const brandSize = 30.0;
     return Semantics(
       button: onBrandTap != null || onProfile != null,
@@ -635,8 +659,7 @@ final class MessengerSectionHeader extends StatelessWidget {
     FahColors colors,
     FaDesignTokens tokens,
     bool showSearch,
-    ({double glassFrameInset, double contentHeight, double titlebarHeight})
-    geometry,
+    GlassFrameInsetContentHeightTitlebarHeight geometry,
   ) {
     return SizedBox(
       height: geometry.contentHeight,
@@ -704,7 +727,13 @@ final class MessengerSectionHeader extends StatelessWidget {
     double maxWidth,
     bool showSearch,
   ) {
-    final links = ProductConfigScope.of(context).headerLinks;
+    // gh-2567/E3: the rail owns product navigation on the WIDE layout only;
+    // narrow form factors keep today's header links (the dock has no
+    // product slots).
+    final product = ProductConfigScope.of(context);
+    final links = product.hasRail && !_narrowFormFactor(context)
+        ? const <FaProductHeaderLink>[]
+        : product.headerLinks;
     final custom = FaUiHost.headerActionsBuilder?.call(context) ?? const [];
     final total = links.length + custom.length;
     if (total == 0) {

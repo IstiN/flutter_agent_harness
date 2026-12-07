@@ -8,16 +8,27 @@
 // machinery; every existing operand stays on the byte-safe builtin path
 // (the coreutils.wasm applet was binary-safe and must not regress).
 
-part of 'wasm_shell.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
-extension _WasiShellCat on WasiSandboxShell {
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'package:fa/sandbox/shell_parser.dart';
+import 'package:fa/sandbox/wasm_shell_builtins.dart';
+import 'wasm_shell.dart';
+import 'wasm_shell_cmds.dart';
+import 'wasm_shell_paths.dart';
+
+/// Internal: shared across the wasm_shell facade files.
+extension WasiShellCat on WasiSandboxShell {
   /// True when a `cat` invocation touches pointer semantics (gh-1444 C1):
   /// a `builtin://skills/...` operand, or a missing operand whose
   /// `<path>.pointer` sibling resolves (the seam rule: an existing file
   /// always wins). Plain cats stay on the coreutils.wasm applet path so
   /// the host-cwd argument projection (gh-1274, issue #1335) keeps
   /// applying byte-identically.
-  Future<bool> _catNeedsPointerSeam(
+  Future<bool> catNeedsPointerSeam(
     List<String> args,
     ShellExecOptions? options,
     String? inputSource,
@@ -26,17 +37,17 @@ extension _WasiShellCat on WasiSandboxShell {
     if (parsed.error != null) return false;
     final files = [...parsed.files];
     if (files.isEmpty && inputSource != null) files.add(inputSource);
-    final cwd = _effectiveCwd(options);
+    final cwd = effectiveCwd(options);
     for (final file in files) {
       if (file == '-') continue;
       if (file.startsWith(builtinSkillPathPrefix)) return true;
-      final path = _resolveSandboxPath(file, cwd);
+      final path = resolveSandboxPath(file, cwd);
       // Existence probe only: an existing operand always wins and the
       // coreutils applet is binary-safe, so the seam must never read bytes
       // through a UTF-8 text API (gh-1444 review: cat of a downloaded
       // tarball/PNG threw a FileSystemException out of exec()).
-      if (await _hostFile(path).exists()) continue;
-      final followed = await followSkillPointer(path, _readSandboxText);
+      if (await hostFile(path).exists()) continue;
+      final followed = await followSkillPointer(path, readSandboxText);
       if (followed is! SkillPointerAbsent) return true;
     }
     return false;
@@ -51,7 +62,7 @@ extension _WasiShellCat on WasiSandboxShell {
   }
 
   /// The `cat` builtin (gh-1444 C1): reads operands through the shell's
-  Future<Result<StageResult, ExecutionError>> _catBuiltin(
+  Future<Result<StageResult, ExecutionError>> catBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
@@ -67,8 +78,8 @@ extension _WasiShellCat on WasiSandboxShell {
       );
     }
     final files = _catOperands(parsed, inputSource);
-    final cwd = _effectiveCwd(options);
-    final stdinText = await _stdinFromSource(stage, inputSource);
+    final cwd = effectiveCwd(options);
+    final stdinText = await stdinFromSource(stage, inputSource);
     final out = BytesBuilder(copy: false);
     final err = StringBuffer();
     var exitCode = 0;
@@ -112,7 +123,7 @@ extension _WasiShellCat on WasiSandboxShell {
       out.add(utf8.encode(_catNumbered(embedded, parsed)));
       return null;
     }
-    return _catPath(file, _resolveSandboxPath(file, cwd), parsed, out);
+    return _catPath(file, resolveSandboxPath(file, cwd), parsed, out);
   }
 
   /// Reads one filesystem operand: byte-first when it exists (the
@@ -125,7 +136,7 @@ extension _WasiShellCat on WasiSandboxShell {
     CatInvocation parsed,
     BytesBuilder out,
   ) async {
-    final bytes = await _readSandboxBytes(path);
+    final bytes = await readSandboxBytes(path);
     if (bytes != null) {
       _catNumberedBytes(bytes, parsed, out);
       return null;
@@ -164,7 +175,7 @@ extension _WasiShellCat on WasiSandboxShell {
     CatInvocation parsed,
     BytesBuilder out,
   ) async {
-    final followed = await followSkillPointer(path, _readSandboxText);
+    final followed = await followSkillPointer(path, readSandboxText);
     switch (followed) {
       case SkillPointerResolved(:final text):
         out.add(utf8.encode(_catNumbered(text, parsed)));

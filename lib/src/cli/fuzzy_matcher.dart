@@ -11,6 +11,8 @@ library;
 
 import '../utils/list_equals.dart';
 
+typedef ListIntPair = (List<int>, int);
+
 /// One scored candidate: [score], the matched [indices] into the haystack
 /// (ascending), and the haystack [text] itself.
 class FuzzyMatch implements Comparable<FuzzyMatch> {
@@ -62,7 +64,7 @@ bool _isBoundary(String prev, String ch) {
 /// null when the folded needle is not a subsequence of the folded
 /// haystack. [haystack] is the original-case string (boundary checks and
 /// the carried prev-char read the real casing).
-(List<int>, int)? _matchSubsequence(String haystack, String h, String n) {
+ListIntPair? _matchSubsequence(String haystack, String h, String n) {
   var hi = 0;
   final indices = <int>[];
   var score = 0;

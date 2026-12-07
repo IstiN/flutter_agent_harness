@@ -6,10 +6,17 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show protected;
+// `package:meta`'s `@protected`, NOT flutter's foundation re-export: this
+// file must stay compilable by plain dart2js (no flutter SDK) so the chrome
+// drive E2E harness (test/browser_ext/drive_web_e2e_test.dart) can compile
+// the REAL web sandbox persistence layer for the browser. The annotation is
+// the identical meta class foundation re-exports.
+import 'package:meta/meta.dart' show protected;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/sandbox/fs_persistence.dart';
+
+typedef ListListPair = (List<String>, List<(String, Uint8List)>);
 
 /// An [ExecutionEnv] wrapper that mirrors the delegate's filesystem into an
 /// [FsSnapshotStore] so the web sandbox (an in-memory FS) survives page
@@ -206,7 +213,7 @@ base class PersistentWebExecutionEnv extends ForwardingFs
   /// delegates go through [FsSnapshotExporter.exportSnapshot] — a
   /// synchronous deep copy with no yield points (#201); anything else
   /// keeps the historical async walk.
-  Future<(List<String>, List<(String, Uint8List)>)> _exportTree() async {
+  Future<ListListPair> _exportTree() async {
     if (delegate case final FsSnapshotExporter exporter) {
       final snapshot = exporter.exportSnapshot();
       return (

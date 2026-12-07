@@ -27,6 +27,10 @@ import '../../types.dart';
 import '../../session/chat_transcript.dart';
 import '../../session/session_record.dart';
 
+typedef HiddenLedgerTriple = (SessionRecord?, Message, ChatRowPresentation?);
+typedef MessageChatRowPresentationPair = (Message, ChatRowPresentation?);
+typedef MessageChatRowPresentationPair2 = (Message, ChatRowPresentation);
+
 /// The typed emission channel of the structured projection: every wire
 /// message reports the record it projects FROM plus the chat presentation
 /// it renders as (gh-2554) — `null` presentation = an ordinary row.
@@ -376,14 +380,15 @@ List<Message> renderStructuredMessages({
 /// the second away). Checkpoint markers and tool_result pair markers are
 /// out of the budget (they are content, not ledger).
 void _applyHiddenLedgerBudget(
-  List<(SessionRecord?, Message, ChatRowPresentation?)> emissions, {
+  List<HiddenLedgerTriple> emissions, {
   required StructuredViewState state,
   required Map<String, SessionRecord> byId,
   required RecordSeqIndex seqs,
 }) {
   final refs = <LedgerMarkerRef>[];
   for (var i = 0; i < emissions.length; i++) {
-    final ref = ledgerMarkerRef(i, emissions[i].$2);
+    final (_, emissionSeq, _) = emissions[i];
+    final ref = ledgerMarkerRef(i, emissionSeq);
     if (ref != null) refs.add(ref);
   }
   if (refs.length < 2) return;
@@ -409,13 +414,16 @@ void _applyHiddenLedgerBudget(
       // merged span's facts ride the presentation channel (gh-2554): the
       // chat renders it as an expand control over the whole span.
       final span = plan.mergedSpans[i];
-      result.add((
-        emissions[i].$1,
-        replacement,
-        span == null
-            ? null
-            : expandPointerPresentation(fromSeq: span.$1, toSeq: span.$2),
-      ));
+      final (emissionRecord, _, _) = emissions[i];
+      ChatRowPresentation? spanPresentation;
+      if (span != null) {
+        final (spanFrom, spanTo) = span;
+        spanPresentation = expandPointerPresentation(
+          fromSeq: spanFrom,
+          toSeq: spanTo,
+        );
+      }
+      result.add((emissionRecord, replacement, spanPresentation));
       continue;
     }
     result.add(emissions[i]);
@@ -701,7 +709,7 @@ bool _consolidatedAt(
 /// must never silently vanish on a structured branch — hidden customs
 /// render as notice markers, visible ones project through the classic
 /// per-record projection.
-List<(Message, ChatRowPresentation?)> _customAt(
+List<MessageChatRowPresentationPair> _customAt(
   CustomMessageRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -730,7 +738,7 @@ List<(Message, ChatRowPresentation?)> _customAt(
 
 /// A [MessageRecord] to its wire message: hidden and orphaned records
 /// become markers, everything else passes through untouched.
-(Message, ChatRowPresentation?) _messageAt(
+MessageChatRowPresentationPair _messageAt(
   MessageRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -760,7 +768,7 @@ List<(Message, ChatRowPresentation?)> _customAt(
 
 /// A classic compaction or branch-summary record: hidden → marker,
 /// visible → the classic projection plus its card presentation.
-List<(Message, ChatRowPresentation?)> _legacyAt(
+List<MessageChatRowPresentationPair> _legacyAt(
   SessionRecord record, {
   required StructuredViewState state,
   required RecordSeqIndex seqs,
@@ -806,7 +814,7 @@ ChatRowPresentation? _legacyPresentation(SessionRecord record) =>
       _ => null,
     };
 
-(Message, ChatRowPresentation) _checkpointMessage(
+MessageChatRowPresentationPair2 _checkpointMessage(
   CompactCheckpointRecord record, {
   required StructuredViewState state,
   required Map<String, SessionRecord> byId,

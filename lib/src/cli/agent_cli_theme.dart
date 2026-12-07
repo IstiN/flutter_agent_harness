@@ -1,17 +1,27 @@
 // `/theme` — runtime theme switching (issue #279). Split from
-// agent_cli_commands.dart to keep files under the 2800-line gate: the
-// listing/picker, the switch + persist flow, and the boot-time apply.
-part of 'agent_cli.dart';
+// agent_cli_commands.dart to keep files under the 2800-line gate (a
+// facade library importing `agent_cli.dart`): the listing/picker, the
+// switch + persist flow, and the boot-time apply.
+library;
+
+import 'package:meta/meta.dart';
+
+import '../config/config_service.dart';
+import '../exceptions.dart';
+import 'agent_cli.dart';
+import 'tui_theme.dart';
 
 /// Theme management on [AgentCli] (issue #279).
 extension ThemeCommands on AgentCli {
   /// The `/theme` arm: bare opens the picker (TUI) or prints the table
   /// (line mode); `<name>` switches + persists `tui.theme`; `reset` returns
   /// to the default. Unknown names are a named error listing what exists.
-  Future<void> _themeSlash(String rest) async {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> themeSlash(String rest) async {
     final name = rest.trim();
     if (name.isEmpty) {
-      if (_useTui && _tuiController != null) {
+      if (useTui && tuiController != null) {
         _openThemePicker();
       } else {
         for (final line in themeTableLines(
@@ -24,7 +34,7 @@ extension ThemeCommands on AgentCli {
     }
     await _reloadUserThemes();
     final resolved = name == 'reset' ? kDefaultTuiTheme.name : name;
-    await _applyThemeChoice(resolved, persist: true);
+    await applyThemeChoice(resolved, persist: true);
   }
 
   /// Opens the theme picker with live swatch previews; the current theme is
@@ -32,7 +42,7 @@ extension ThemeCommands on AgentCli {
   /// every row, the marker is readable text in every palette).
   void _openThemePicker() {
     final controller = FaThemeController.instance;
-    _tuiController?.openPicker(
+    tuiController?.openPicker(
       'theme',
       'Select theme',
       themePickerItems(current: controller.currentName),
@@ -43,7 +53,9 @@ extension ThemeCommands on AgentCli {
   /// Switches the session theme to [name] and (optionally) persists it to
   /// `tui.theme`; confirms with the swatch line. The TUI repaints on the
   /// next frame boundary (E1 — never a torn frame).
-  Future<void> _applyThemeChoice(String name, {required bool persist}) async {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> applyThemeChoice(String name, {required bool persist}) async {
     final controller = FaThemeController.instance;
     if (!controller.switchTo(name)) {
       io.writeln(
@@ -52,11 +64,11 @@ extension ThemeCommands on AgentCli {
       );
       return;
     }
-    _tuiController?.sendThemeChanged();
+    tuiController?.sendThemeChanged();
     if (persist) {
       try {
         final result = await ConfigService(
-          env: _env,
+          env: env,
           homeDir: config.homeDir,
         ).set('tui.theme', controller.currentName);
         io.writeln(
@@ -76,9 +88,9 @@ extension ThemeCommands on AgentCli {
   }
 
   /// Test seam: runs the async half of the boot theme application — the
-  /// constructor fires [_applyBootTheme] unawaited; tests await this.
+  /// constructor fires [applyBootTheme] unawaited; tests await this.
   @visibleForTesting
-  Future<void> bootThemeForTest() => _applyBootTheme();
+  Future<void> bootThemeForTest() => applyBootTheme();
 
   /// Applies the persisted `tui.theme` at boot: user themes load first so
   /// a persisted user theme resolves end to end (AC4). With NO explicit
@@ -86,7 +98,9 @@ extension ThemeCommands on AgentCli {
   /// COLORFGBG decides here — the TUI's OSC 11 reply re-resolves later
   /// via [FaThemeController.reapplyAutoLightDark]. No persist
   /// round-trip.
-  Future<void> _applyBootTheme() async {
+    /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> applyBootTheme() async {
     // Arm the auto tier BEFORE the async user-theme IO (review k6LHR): the
     // first frame must already carry the tier-resolved palette — no
     // dark-first-then-flash window.
@@ -97,7 +111,7 @@ extension ThemeCommands on AgentCli {
       // COLORFGBG-light sessions keep today's palette). Dark resolves to
       // the default palette (dark-terminal sessions keep today's bytes),
       // light to ohmypi-light.
-      if (_useTui) {
+      if (useTui) {
         FaThemeController.instance.armAutoLightDark(
           colorfgbg: environment['COLORFGBG'],
         );
@@ -121,7 +135,7 @@ extension ThemeCommands on AgentCli {
     final home = config.homeDir;
     if (home == null || home.isEmpty) return;
     final dir = '$home/.fah/themes';
-    final listed = await _env.listDir(dir);
+    final listed = await env.listDir(dir);
     final names =
         (listed.valueOrNull ?? const [])
             .map((entry) => entry.name)
@@ -133,7 +147,7 @@ extension ThemeCommands on AgentCli {
     final readable = <String, String>{};
     for (final name in names) {
       final path = '$dir/$name';
-      final text = (await _env.readTextFile(path)).valueOrNull;
+      final text = (await env.readTextFile(path)).valueOrNull;
       if (text != null) readable[path] = text;
     }
     final loaded = loadUserThemes(

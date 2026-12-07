@@ -16,6 +16,18 @@ import '../env/execution_env.dart';
 import 'foreign_session.dart';
 import 'harness_adapter.dart';
 
+typedef ListStringStringPairIntTriple = (
+  List<TreeShell>,
+  (String, String),
+  int,
+);
+typedef IdCwdTitleTitleSource = ({
+  String id,
+  String cwd,
+  String title,
+  String titleSource,
+});
+
 /// Reads sessions from the omp store, read-only.
 final class OmpAdapter implements HarnessAdapter {
   @override
@@ -136,12 +148,13 @@ final class OmpAdapter implements HarnessAdapter {
     final branch = activeBranchIds(shells);
     counters.skippedRecords += branch.skippedOffPath;
     final records = <ForeignRecord>[];
-    if (slotTitle.$1.isNotEmpty) {
+    final (slotTitleText, slotTitleSource) = slotTitle;
+    if (slotTitleText.isNotEmpty) {
       records.add(
         ForeignTitleSlot(
           lineNumber: 1,
-          title: slotTitle.$1,
-          source: slotTitle.$2,
+          title: slotTitleText,
+          source: slotTitleSource,
         ),
       );
     }
@@ -172,7 +185,7 @@ final class OmpAdapter implements HarnessAdapter {
   /// Streams the session file once: builds the tree-shell skeleton,
   /// captures the physical title-slot pair and the header line number,
   /// and counts undecodable/id-less lines skipped on [counters].
-  Future<(List<TreeShell>, (String, String), int)> _classifyOmpLines(
+  Future<ListStringStringPairIntTriple> _classifyOmpLines(
     FileSystem fs,
     String path,
     ImportLimits limits,
@@ -265,8 +278,11 @@ final class OmpAdapter implements HarnessAdapter {
     return sawHeader;
   }
 
-  Future<({String id, String cwd, String title, String titleSource})?>
-  _readHeader(FileSystem fs, String path, {required int maxFileBytes}) async {
+  Future<IdCwdTitleTitleSource?> _readHeader(
+    FileSystem fs,
+    String path, {
+    required int maxFileBytes,
+  }) async {
     // The header sits in the first bytes (optional 256-byte title slot,
     // then the header line): a bounded prefix read keeps discovery cheap
     // on marathon files and lets oversized files still be DISCOVERED —
@@ -293,14 +309,16 @@ final class OmpAdapter implements HarnessAdapter {
           if (id is! String || id.isEmpty) return null;
           final inlineTitle = json['title'] as String? ?? '';
           final inlineSource = json['titleSource'] as String? ?? 'auto';
-          final title = slotTitle.$1.isNotEmpty
+          final (slotTitleText, slotTitleSource) = slotTitle;
+          final title = slotTitleText.isNotEmpty
               ? slotTitle
               : (inlineTitle, inlineSource);
+          final (resolvedTitle, resolvedTitleSource) = title;
           return (
             id: id,
             cwd: json['cwd'] as String? ?? '',
-            title: title.$1,
-            titleSource: title.$2,
+            title: resolvedTitle,
+            titleSource: resolvedTitleSource,
           );
       }
     }

@@ -25,6 +25,13 @@ import 'package:yaml/yaml.dart';
 
 import '../exceptions.dart';
 
+typedef ToolScopeToolsConfigPair = (ToolScope, ToolsConfig);
+typedef DiscoverableIdsDiscoverableNames = ({
+  Set<String> discoverableIds,
+  Set<String> discoverableNames,
+});
+typedef ToolsTokenParse = (String, bool);
+
 /// Where a tool decision can come from: the scope stack, ordered from the
 /// shallowest (broadest) to the harness's platform default.
 ///
@@ -469,7 +476,7 @@ final class ToolAvailabilityResolution {
 /// else.
 ToolAvailabilityResolution resolveToolAvailability({
   required Map<String, ToolCapability> capabilities,
-  required List<(ToolScope, ToolsConfig)> scopes,
+  required List<ToolScopeToolsConfigPair> scopes,
   Set<String>? essentialToolIds,
   Set<String>? essentialNames,
   Set<String> conditionalNames = const {},
@@ -525,8 +532,7 @@ void _applyMcpKillSwitch(
 /// or capability-absent tool is in neither the schema nor the discovery
 /// listing (`off` beats demotion, #2416 I3). No preset at all → nothing
 /// demotes (the defaultMode default is byte-identical pre-#680).
-({Set<String> discoverableIds, Set<String> discoverableNames})
-_resolveLoadModeDemotion({
+DiscoverableIdsDiscoverableNames _resolveLoadModeDemotion({
   required Map<String, ResolvedToolAvailability> byId,
   required Map<String, bool> intent,
   required Map<String, bool> mcpServers,
@@ -666,7 +672,7 @@ typedef _ToolIntents = ({
 
 /// Flattens the scope stack (shallow→deep; the deepest mention wins) into
 /// per-tool intents, separating MCP server overrides and unknown ids.
-_ToolIntents _collectToolIntents(List<(ToolScope, ToolsConfig)> scopes) {
+_ToolIntents _collectToolIntents(List<ToolScopeToolsConfigPair> scopes) {
   final intent = <String, bool>{};
   final intentScope = <String, ToolScope>{};
   final unknownIds = <String>{};
@@ -739,7 +745,7 @@ ToolsConfig parseToolsSpec(String csv) {
 
 /// Parses one `id=value` token; throws [ConfigException] naming [token]
 /// when the id or the value is malformed.
-(String, bool) _parseToolsToken(String token) {
+ToolsTokenParse _parseToolsToken(String token) {
   final separator = token.indexOf('=');
   final id = separator < 0 ? '' : token.substring(0, separator).trim();
   final value = separator < 0

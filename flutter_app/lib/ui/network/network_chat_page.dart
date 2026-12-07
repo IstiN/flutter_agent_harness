@@ -25,6 +25,8 @@ import 'add_agent_dialog.dart';
 import 'channel_key_import_dialog.dart';
 import 'channel_rail.dart';
 
+typedef ChangedState = ({bool changed, AgentRunState? state});
+
 /// The channel chat surface (issue #955): the shared [FaChatScreen] over a
 /// [ChannelChatService] with `FaChatFeatures.minimal()` — plain text
 /// in/text out. Owns the service lifecycle: created when the selected
@@ -130,16 +132,17 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
     _chat = null;
     _chatFor = null;
     if (wanted != null) {
+      final (boundSession, boundChannelId, boundDmSessionId) = wanted;
       _chat = ChannelChatService(
-        session: wanted.$1,
-        channelId: wanted.$2,
-        dmSessionId: wanted.$3,
+        session: boundSession,
+        channelId: boundChannelId,
+        dmSessionId: boundDmSessionId,
         dmUndecryptablePlaceholder: () =>
             context.l10n.networkDmEncryptedOnAnotherDevice,
         dmEncryptedHistoryDivider: () => context.l10n.networkDmEarlierEncrypted,
       );
       _chatFor = wanted;
-      unawaited(wanted.$1.openChannel(wanted.$2));
+      unawaited(boundSession.openChannel(boundChannelId));
     }
     return true;
   }
@@ -363,13 +366,14 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
     if (chat == null || chatFor == null) {
       return Center(child: Text(context.l10n.networkSelectChannel));
     }
-    final session = chatFor.$1;
+    final (chatSession, chatChannelId, chatDmSessionId) = chatFor;
+    final session = chatSession;
     return ListenableBuilder(
       listenable: session,
       builder: (context, _) {
-        final channel = _channel(session, chatFor.$2);
-        final label = _channelLabel(session, chatFor.$2);
-        final busyPeer = _whileBusy(_peerRunFor(session, chatFor.$2));
+        final channel = _channel(chatSession, chatChannelId);
+        final label = _channelLabel(chatSession, chatChannelId);
+        final busyPeer = _whileBusy(_peerRunFor(chatSession, chatChannelId));
         return Column(
           children: [
             if (widget.showChannelHeader)
@@ -385,9 +389,9 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                 ),
                 child: FaChatScreen(
                   key: ValueKey(
-                    chatFor.$3 == null
-                        ? 'channelChat:${chatFor.$2}'
-                        : 'channelChat:${chatFor.$2}:${chatFor.$3}',
+                    chatDmSessionId == null
+                        ? 'channelChat:$chatChannelId'
+                        : 'channelChat:$chatChannelId:$chatDmSessionId',
                   ),
                   service: chat,
                   features: const FaChatFeatures(
@@ -406,9 +410,7 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                   showAppBar: widget.showAppBar,
                   // The shared notice slot floats over the transcript, so
                   // reconnecting never changes the chat's layout geometry.
-                  noticeBanner: session.networkOffline
-                      ? _OfflineBanner(session: session)
-                      : null,
+                  noticeBanner: _DelayedOfflineBanner(session: session),
                   // The DM peer's run rides the SAME standard status row a
                   // local run does (the visually-last transcript entry,
                   // right above the composer): mounted only while the
@@ -429,7 +431,7 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                   projectIcon: widget.showAppBar
                       ? (channel?.isPublic == true ? Icons.public : Icons.tag)
                       : null,
-                  projectLabel: isDmChannel(chatFor.$2)
+                  projectLabel: isDmChannel(chatChannelId)
                       ? null
                       : widget.projectLabel,
                   dynamicWidgetTileBuilder: _dynamicTile,
@@ -439,15 +441,15 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                   // Writable channels use the SAME shared composer as local
                   // sessions. Only a read-only showcase or a missing E2E key
                   // replaces it with the corresponding explanation.
-                  composerBuilder: _isReadOnlyShowcase(session, chatFor.$2)
+                  composerBuilder: _isReadOnlyShowcase(session, chatChannelId)
                       ? (context, service, drop) =>
                             const _ShowcaseReadOnlyNote()
-                      : _isMissingPrivateKey(session, chatFor.$2)
+                      : _isMissingPrivateKey(session, chatChannelId)
                       ? (context, service, drop) => _MissingChannelKeyComposer(
                           manager: widget.manager,
                           session: session,
                           networkId: widget.controller.networkId!,
-                          channelId: chatFor.$2,
+                          channelId: chatChannelId,
                           // A successful import swaps this composer for
                           // the real one; rebuild deterministically from
                           // the dialog result instead of relying on the
@@ -557,6 +559,72 @@ class _InvitePersonDialog extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Grace gate for the offline banner: opening a DM chat creates a fresh
+/// session that starts offline for the first connect (~1 s), so an
+/// ungated banner flashed 'Reconnecting' on EVERY chat open even with a
+/// healthy link (owner report 2026-12-07). The banner now appears only
+/// after 3 s of CONTINUOUS offline — a genuine drop — and never when the
+/// link recovers inside the grace window.
+class _DelayedOfflineBanner extends StatefulWidget {
+  const _DelayedOfflineBanner({required this.session});
+
+  final NetworkSession session;
+
+  @override
+  State<_DelayedOfflineBanner> createState() => _DelayedOfflineBannerState();
+}
+
+class _DelayedOfflineBannerState extends State<_DelayedOfflineBanner> {
+  static const _grace = Duration(seconds: 3);
+
+  Timer? _timer;
+  var _visible = false;
+
+  void _sync() {
+    if (!mounted) return;
+    if (widget.session.networkOffline) {
+      _timer ??= Timer(_grace, () {
+        if (mounted && widget.session.networkOffline) {
+          setState(() => _visible = true);
+        }
+      });
+    } else {
+      _timer?.cancel();
+      _timer = null;
+      if (_visible) setState(() => _visible = false);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_sync);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DelayedOfflineBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      oldWidget.session.removeListener(_sync);
+      widget.session.addListener(_sync);
+    }
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    widget.session.removeListener(_sync);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _visible
+      ? _OfflineBanner(session: widget.session)
+      : const SizedBox.shrink();
 }
 
 /// The offline banner: the socket queues while the relay is unreachable
@@ -780,7 +848,7 @@ class _ChannelHeader extends StatelessWidget {
 /// gone" — a peer disappearing from the roster while busy has to CLEAR
 /// the status, so the result is `changed` + the (nullable) next state.
 @visibleForTesting
-({bool changed, AgentRunState? state}) dmRefreshedAgentRunState({
+ChangedState dmRefreshedAgentRunState({
   required DeviceConnectorService? connector,
   required String? address,
   required String? networkId,

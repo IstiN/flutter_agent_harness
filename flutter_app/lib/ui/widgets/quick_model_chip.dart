@@ -13,6 +13,7 @@ import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa_ui/fa_ui.dart'
     show
         FahColors,
+        MediaSlotOverride,
         FaChatModelConfig,
         FaIcon,
         FaSemanticIcon,
@@ -218,25 +219,52 @@ Future<void> openQuickModelPicker(
       : await pushFaPage<MediaSlotEditorResult>(context, page);
   if (result == null || result.cleared) return;
   if (!context.mounted) return;
-  final override = result.override!;
-  String? resolvedKey;
-  if (override.apiKeyName != null && override.apiKeyName!.isNotEmpty) {
-    resolvedKey = registry.keyValueForName(override.apiKeyName!) ?? '';
-    if (resolvedKey.isEmpty) {
-      resolvedKey = FaUiHost.resolveKey(override.apiKeyName!, () => '');
-    }
-  }
+  // CC extraction (CRAP gate): key resolution and the apply path live in
+  // small focused helpers.
+  await _applyQuickModelChoice(
+    context,
+    service: service,
+    registry: registry,
+    override: result.override!,
+    lastConnectionStore: lastConnectionStore,
+  );
+}
+
+/// The override's credential: the named key from the registry, falling
+/// back to the live host chain when the registry row has none; '' when
+/// the override names no key (a keyless override serves the empty
+/// credential).
+String _resolveOverrideKey(
+  ProviderRegistry registry,
+  MediaSlotOverride override,
+) {
+  final name = override.apiKeyName;
+  if (name == null || name.isEmpty) return '';
+  final stored = registry.keyValueForName(name) ?? '';
+  if (stored.isNotEmpty) return stored;
+  return FaUiHost.resolveKey(name, () => '');
+}
+
+/// Applies the picker choice to [service] — key resolution,
+/// [AgentService.reconfigure], last-connection persist. Issue #327: a
+/// connection assembling model and auth from different registry rows (or
+/// a keyless hosted/CodeMie endpoint) is refused — surface the row-naming
+/// hint instead of dying in the gesture handler.
+Future<void> _applyQuickModelChoice(
+  BuildContext context, {
+  required AgentService service,
+  required ProviderRegistry registry,
+  required MediaSlotOverride override,
+  LastConnectionStore? lastConnectionStore,
+}) async {
   final config = FaChatModelConfig(
     providerKind: override.providerKind,
     modelId: override.modelId,
     baseUrl: override.baseUrl,
-    apiKey: resolvedKey ?? '',
+    apiKey: _resolveOverrideKey(registry, override),
     providerId: override.providerId,
   );
   final agentConfig = agentConfigFrom(config);
-  // Issue #327: a connection assembling model and auth from different
-  // registry rows (or a keyless hosted/CodeMie endpoint) is refused —
-  // surface the row-naming hint instead of dying in the gesture handler.
   try {
     await service.reconfigure(agentConfig);
   } on ProviderConnectionException catch (error) {

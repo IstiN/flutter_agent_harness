@@ -148,9 +148,11 @@ class DroppedPin {
 class SkillOperativePins {
   const SkillOperativePins._(this.pins, this.dropped);
 
+  const SkillOperativePins._empty() : pins = const [], dropped = const [];
+
   /// The empty registry (no kept pins, no drops) — the all-skills-gone
   /// baseline for the P4 lifecycle diff (round 3: the empty-list corner).
-  static const SkillOperativePins empty = SkillOperativePins._([], []);
+  static const SkillOperativePins empty = SkillOperativePins._empty();
 
   /// The kept pins, ordered: current-session reads first (P6 priority),
   /// then first-declared order.

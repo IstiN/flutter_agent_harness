@@ -64,6 +64,22 @@ String networkDmMailboxMessageId(NetworkEnvelope envelope) {
   return 'network-dm_$prefix${order.toString().padLeft(20, '0')}_$encodedId';
 }
 
+/// The wire `msgId` behind a fabric message, read off its SENDER id:
+/// network DMs are enqueued with their durable reply route
+/// (`network-dm:v1:…`, [deviceDmReplyAddressPrefix]) as `fromId`, and the
+/// route keeps the original envelope id as `replyTo`. Null for any other
+/// sender — how the CLI inbox's `[dm-trace]` lines (docs/dm-tracing.md:
+/// `inbox_pickup`, `run_deliver`) recognise network DMs among drained mail
+/// without the fabric message carrying the wire id itself.
+String? networkDmMsgIdOfSender(String fromId) {
+  if (!fromId.startsWith(deviceDmReplyAddressPrefix)) return null;
+  try {
+    return DeviceDmReplyRoute.parse(fromId).replyTo;
+  } on FormatException {
+    return null;
+  }
+}
+
 /// Ack-owning current-session delivery callback. A throw leaves the original
 /// network mail unacked and suppresses its accepted receipt.
 typedef CliNetworkDmSink = Future<void> Function(CliNetworkDm dm);
@@ -173,6 +189,7 @@ final class NetworkPresenceController
     this.catalogPollInterval = const Duration(seconds: 30),
     this.catalogPollTimerFactory,
     this.idFactory = defaultIdFactory,
+    this.traceSide,
     this.onLog,
     DeviceDmKeyStore? dmKeyStore,
   }) : _dmKeys = DeviceDmKeyProvider(dmKeyStore ?? MemoryDeviceDmKeyStore()),
@@ -183,6 +200,7 @@ final class NetworkPresenceController
          client: rosterClient,
          debounce: rosterDebounce,
          minInterval: rosterMinInterval,
+         traceSide: traceSide ?? 'cli',
          onLog: onLog,
        );
 
@@ -197,6 +215,18 @@ final class NetworkPresenceController
 
   /// Injectable frame ids for tests.
   final IdFactory idFactory;
+
+  /// Why this controller dials, as its `upstream_open` trace line's
+  /// `reason` (null = a session's own link). Set before [start]: the
+  /// one-shot roster read ([readNetworkDeviceRoster]) marks its throwaway
+  /// link `one_shot_fallback` so a hello+resume from a device whose daemon
+  /// is stopped is attributable in the log.
+  String? dialReason;
+
+  /// The `side=` label of every `[dm-trace]` line this controller's
+  /// connector stack emits (docs/dm-tracing.md): a CLI process's own
+  /// presence — `cli` by default, whatever a caller passes otherwise.
+  String? traceSide;
 
   /// IO transport, or a hermetic fake in tests.
   final ConnectorTransport? transport;
@@ -271,7 +301,7 @@ final class NetworkPresenceController
     _ensureBuilt();
     _rosterActive = _session != null;
     await _connector!.start();
-    _queueLiveRoster(fullSnapshot: true);
+    _queueLiveRoster();
     if (catalogStore != null) {
       (_catalogPoller ??= CatalogPoller(
         run: () => refreshSessionCatalog(),
@@ -352,27 +382,10 @@ final class NetworkPresenceController
       fullSnapshot: fullSnapshot,
     );
     _catalogEntries = projection.entries;
-    if (fullSnapshot) {
-      _queueLiveRoster(fullSnapshot: true);
-      // Full roster PATCHes are additive on fa_network. Explicitly retract
-      // child rows left by pre-filter clients instead of merely omitting them.
-      if (projection.retractedIds.isNotEmpty) {
-        _queueRosterEntries(
-          sessions: [
-            for (final id in projection.retractedIds)
-              DeviceRosterSession(id: id, state: 'offline', networks: const []),
-          ],
-        );
-      }
-    } else {
-      _queueRosterEntries(
-        sessions: [
-          for (final row in projection.upserts) _catalogRosterRow(row),
-          for (final id in projection.retractedIds)
-            DeviceRosterSession(id: id, state: 'offline', networks: const []),
-        ],
-      );
-    }
+    // The catalog feeds ONLY this session's own title/snippet. Other
+    // sessions' rows (and their retractions) belong to the connector
+    // daemon, the single catalog owner — see _queueLiveRoster.
+    _queueLiveRoster();
     _connector?.presence.publishNow();
   }
 
@@ -494,6 +507,7 @@ final class NetworkPresenceController
       if (catalogStore == null) {
         _queueRosterRetraction(session);
       } else {
+        final catalog = normalizeSessionCatalog(_catalogEntries);
         _queueRosterEntries(
           agents: [
             DeviceRosterAgent(
@@ -503,9 +517,13 @@ final class NetworkPresenceController
               dmPub: _dmPubs[_agentAddress],
             ),
           ],
+          // Only our own session goes offline — never the whole catalog.
           sessions: [
-            for (final row in normalizeSessionCatalog(_catalogEntries))
-              _catalogRosterRow(row, state: 'offline'),
+            for (final row in catalog)
+              if (row.id == session.sessionId)
+                _catalogRosterRow(row, state: 'offline'),
+            if (catalog.every((row) => row.id != session.sessionId))
+              _liveRosterRow(session, state: 'offline'),
           ],
         );
       }
@@ -515,18 +533,22 @@ final class NetworkPresenceController
 
   /// The live session's roster row, carrying its friendly title/cwd even
   /// when the catalog has no entry yet (owner: `CLI · <uuid>` fallback).
-  DeviceRosterSession _liveRosterRow() {
-    final session = _session!;
+  DeviceRosterSession _liveRosterRow(
+    CliNetworkSession session, {
+    String state = 'live',
+  }) {
     return DeviceRosterSession(
       id: session.sessionId,
-      state: 'live',
+      state: state,
       networks: _sessionNetworks,
-      title: session.displayName,
+      title: (session.displayName?.trim().isNotEmpty ?? false)
+          ? session.displayName
+          : sessionCatalogCwdSlug(session.cwd ?? ''),
       path: session.cwd,
     );
   }
 
-  void _queueLiveRoster({bool fullSnapshot = false}) {
+  void _queueLiveRoster() {
     final session = _session;
     if (!_rosterActive ||
         _phase != ConnectorLinkState.connected ||
@@ -546,19 +568,18 @@ final class NetworkPresenceController
           dmPub: _dmPubs[_agentAddress],
         ),
       ],
-      sessions: catalogStore == null
-          ? [_liveRosterRow()]
-          : fullSnapshot
-          ? [
-              for (final row in catalog) _catalogRosterRow(row),
-              if (current == null) _liveRosterRow(),
-            ]
-          : [
-              if (current != null)
-                _catalogRosterRow(current)
-              else
-                _liveRosterRow(),
-            ],
+      // OWNERSHIP (2026-12-07): a standalone single-session presence must
+      // only ever write ITS OWN session row. Publishing the whole catalog
+      // (or retractions) raced the connector daemon — last-write-wins on
+      // the server let one CLI exit mark ~800 sessions offline and delete
+      // the daemon's live rows, which the daemon's no-op filter then never
+      // restored (names/live states vanished from every phone).
+      sessions: [
+        if (catalogStore != null && current != null)
+          _catalogRosterRow(current)
+        else
+          _liveRosterRow(session),
+      ],
     );
   }
 
@@ -630,7 +651,7 @@ final class NetworkPresenceController
   void _handleUpstreamState(ConnectorLinkState state) {
     _setPhase(state);
     if (state == ConnectorLinkState.connected) {
-      _queueLiveRoster(fullSnapshot: true);
+      _queueLiveRoster();
     }
   }
 
@@ -654,6 +675,8 @@ final class NetworkPresenceController
       deviceId: device.deviceId,
       deviceToken: device.deviceToken,
       idFactory: idFactory,
+      dialReason: dialReason,
+      traceSide: traceSide ?? 'cli',
       onLog: onLog,
     );
     final dmCodec = DeviceDmCodec(keys: _dmKeys, deviceId: device.deviceId);
@@ -664,22 +687,25 @@ final class NetworkPresenceController
       leases: () async => {if (_session case final session?) session.sessionId},
       decodeMail: _decodeDmMail,
       idFactory: idFactory,
+      traceSide: traceSide ?? 'cli',
       onLog: onLog,
     );
     // Presence metadata is published even WITHOUT a catalog store: the
     // live overlay below is the only title source for unlisted sessions.
     connector.presence.sessionMetadata = _presenceSessionMetadata;
-    if (catalogStore != null) {
-      // REST patches and heartbeat presence share the SAME complete catalog;
-      // a heartbeat can therefore never clobber sleepers back to live-only.
-      connector.presence.exposedSessions = () => <String>{
-        for (final row in _catalogEntries) row.id,
-        if (_session case final session?) session.sessionId,
-      };
-      connector.presence.liveLeases = () => <String>{
-        if (_session case final session?) session.sessionId,
-      };
-    }
+    // Every heartbeat's session rows carry their network memberships —
+    // without them the server's last-write-wins stored networks=[] and the
+    // Roster() read filter hid the sessions from every network.
+    connector.presence.sessionNetworks = () => _sessionNetworks;
+    // A standalone CLI owns exactly ONE session on both transports. Letting
+    // heartbeats iterate the whole catalog overwrote daemon-owned state even
+    // after REST PATCH ownership was narrowed (review #2684).
+    connector.presence.exposedSessions = () => <String>{
+      if (_session case final session?) session.sessionId,
+    };
+    connector.presence.liveLeases = () => <String>{
+      if (_session case final session?) session.sessionId,
+    };
     _registry = registry;
     _connector = connector;
     _dmCodec = dmCodec;
@@ -768,7 +794,11 @@ final class NetworkPresenceController
 
   /// Catalog metadata plus the LIVE overlay for the current session: a
   /// new/unlisted named session still publishes its friendly title and cwd
-  /// instead of degrading to the app's raw-UUID row (owner issue B).
+  /// instead of degrading to the app's raw-UUID row (owner issue B). Only
+  /// the fields the phone renders from presence are built (title, path/cwd,
+  /// lastActivity): the first-prompt snippet never reaches the wire (the
+  /// engine drops it; a catalog row's cwd always outranks it as the app's
+  /// title fallback), and the engine budgets the rows per frame.
   Map<String, ConnectorSessionMetadata> _presenceSessionMetadata() {
     final catalog = normalizeSessionCatalog(_catalogEntries);
     final session = _session;
@@ -779,7 +809,6 @@ final class NetworkPresenceController
       for (final row in catalog)
         row.id: ConnectorSessionMetadata(
           title: row.displayName,
-          snippet: row.snippet,
           path: row.cwd,
           cwd: row.cwdSlug,
           lastActivity: row.lastActiveAt,
@@ -789,7 +818,6 @@ final class NetworkPresenceController
           title: (session.displayName?.isNotEmpty ?? false)
               ? session.displayName
               : current?.displayName,
-          snippet: current?.snippet,
           path: session.cwd ?? current?.cwd,
           cwd: current?.cwdSlug,
           lastActivity: current?.lastActiveAt,
@@ -938,6 +966,10 @@ Future<List<NetworkDeviceRow>> readNetworkDeviceRoster(
     if (!firstRoster.isCompleted) firstRoster.complete();
   });
   try {
+    // This controller dials once, reads the snapshot and goes away: a
+    // hello+resume the relay attributes to a device whose daemon may be
+    // stopped — named in the `upstream_open` trace line.
+    controller.dialReason = 'one_shot_fallback';
     await controller.start();
     await firstRoster.future.timeout(timeout);
     if (settleTime > Duration.zero) await Future<void>.delayed(settleTime);

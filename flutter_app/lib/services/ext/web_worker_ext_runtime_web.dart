@@ -11,6 +11,7 @@ library;
 
 import 'dart:async';
 
+import 'package:flutter_agent_harness/src/js_ext/ext_bootstrap_js.dart';
 import 'package:flutter_agent_harness/src/js_ext/ext_protocol.dart';
 import 'package:flutter_agent_harness/src/js_ext/jsr_runtime.dart';
 // ignore: deprecated_member_use
@@ -20,9 +21,17 @@ import 'dart:html' as html;
 /// `bootstrapJs` (post-message transport + shared core) followed by the
 /// extension `mainJs` in a try/catch that reports top-level throws as
 /// `{fatal}` messages.
-final class WebWorkerExtRuntime implements JsrRuntime {
+final class WebWorkerExtRuntime implements JsrRuntime, ExtRuntimeBootstrap {
   @override
   String get engineId => 'web-worker';
+
+  /// The engine-owned bootstrap (gh-2615): this engine needs the
+  /// POST-MESSAGE transport — a browser `Worker` has no flutter_js
+  /// `sendMessage` global, and the send-message composition the host is
+  /// configured with by default throws during script evaluation, killing
+  /// every product extension before `__extCommit` could ever run.
+  @override
+  String get extBootstrapJs => kExtBootstrapWebWorkerJs;
 
   html.Worker? _worker;
   String? _objectUrl;

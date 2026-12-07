@@ -57,17 +57,25 @@ import 'provider_catalog.dart';
 
 /// Where a binding was authored — the audit trail every report carries.
 enum BindingProvenance {
-  env,
-  flag,
-  restore,
-  command,
-  queue,
-  media,
-  app;
+  env('env'),
+  flag('flag'),
+  restore('restore'),
+  command('command'),
+  queue('queue'),
+  media('media'),
+  app('app');
 
-  /// The label reports render — the enum name itself (issue #1713; the
-  /// former switch duplicated it arm for arm).
-  String get label => name;
+  const BindingProvenance(this.value);
+
+  /// The persisted/wire keyword. Contract on [value], never `.name`, so a
+  /// rename cannot shift persisted binding state or report labels — the
+  /// strings are pinned byte-identical to the historical `.name` output
+  /// (test/model_roles/provider_model_binding_test.dart).
+  final String value;
+
+  /// The label reports render — the persisted value itself (issue #1713;
+  /// the former switch duplicated it arm for arm).
+  String get label => value;
 }
 
 /// The complete identity of one provider+model choice: the catalog

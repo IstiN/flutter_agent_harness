@@ -1,11 +1,29 @@
-part of 'wasm_shell.dart';
 
-extension _WasiShellCmds on WasiSandboxShell {
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:path/path.dart' as p;
+
+import 'package:fa/services/app_log.dart';
+import 'package:fa/sandbox/sandbox_builtins.dart';
+import 'package:fa/sandbox/shell_parser.dart';
+import 'package:fa/sandbox/wasm_shell_builtins.dart';
+import 'package:fa/sandbox/wasm_shell_ssh.dart';
+import 'wasm_shell.dart';
+import 'wasm_shell_paths.dart';
+import 'wasm_shell_stages.dart';
+
+/// Internal: shared across the wasm_shell facade files.
+extension WasiShellCmds on WasiSandboxShell {
   // ---------------------------------------------------------------------------
   // Builtin command implementations
   // ---------------------------------------------------------------------------
 
-  Future<Result<StageResult, ExecutionError>> _testBuiltin(Stage stage) async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> testBuiltin(Stage stage) async {
     final rawArgs = stage.args.toList();
     final error = validateTestInvocation(stage.command, rawArgs);
     if (error != null) {
@@ -23,7 +41,7 @@ extension _WasiShellCmds on WasiSandboxShell {
         fileExists: (path) async {
           try {
             return await io.File(
-              _hostFile(_resolveSandboxPath(path, _currentDir)).path,
+              hostFile(resolveSandboxPath(path, currentDir)).path,
             ).exists();
           } on Object {
             return false;
@@ -32,7 +50,7 @@ extension _WasiShellCmds on WasiSandboxShell {
         dirExists: (path) async {
           try {
             return await io.Directory(
-              _hostFile(_resolveSandboxPath(path, _currentDir)).path,
+              hostFile(resolveSandboxPath(path, currentDir)).path,
             ).exists();
           } on Object {
             return false;
@@ -41,7 +59,7 @@ extension _WasiShellCmds on WasiSandboxShell {
         fileSize: (path) async {
           try {
             return await io.File(
-              _hostFile(_resolveSandboxPath(path, _currentDir)).path,
+              hostFile(resolveSandboxPath(path, currentDir)).path,
             ).length();
           } on Object {
             return 0;
@@ -74,7 +92,8 @@ extension _WasiShellCmds on WasiSandboxShell {
     }
   }
 
-  Future<Result<StageResult, ExecutionError>> _whichBuiltin(Stage stage) async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> whichBuiltin(Stage stage) async {
     if (stage.args.isEmpty) {
       return Ok(
         StageResult(
@@ -85,7 +104,7 @@ extension _WasiShellCmds on WasiSandboxShell {
       );
     }
     final name = stage.args.first;
-    if (_isCommandAvailable(name)) {
+    if (isCommandAvailable(name)) {
       return Ok(
         StageResult(
           stdout: utf8.encode('/bin/$name\n'),
@@ -103,7 +122,8 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _commandBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> commandBuiltin(
     Stage stage,
   ) async {
     if (stage.args.length >= 2 && stage.args[0] == '-v') {
@@ -121,7 +141,7 @@ extension _WasiShellCmds on WasiSandboxShell {
   /// The `command -v <name>` arm (gh-1848 split): `/bin/<name>` when the
   /// command is available, a `not found` line with exit 1 otherwise.
   Future<StageResult> _commandNameResult(String name) async {
-    if (_isCommandAvailable(name)) {
+    if (isCommandAvailable(name)) {
       return StageResult(
         stdout: utf8.encode('/bin/$name\n'),
         stderr: const [],
@@ -135,11 +155,12 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _envBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> envBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
-    final env = _effectiveEnv(options);
+    final env = effectiveEnv(options);
     final (:assignments, :remaining) = splitEnvArgs(stage.args);
 
     if (remaining.isNotEmpty) {
@@ -171,42 +192,42 @@ extension _WasiShellCmds on WasiSandboxShell {
   /// ([_systemDnsQuery], [_tcpWhois]).
   SandboxBuiltins _sandboxBuiltins(String cwd, {Duration? timeout}) {
     return SandboxBuiltins(
-      httpClient: _httpClient,
+      httpClient: httpClient,
       dnsQuery: _systemDnsQuery,
       whoisConnector: (query, server) =>
           _tcpWhois(query, server, timeout: timeout),
       // gh-1444 AC3: curl/wget transport failures land in app.log with a
       // `[bridge]` line, not just in the tool result.
       logFailure: (line) => AppLog.i('bridge', line),
-      readTextFile: (path) => _readSandboxText(_resolveSandboxPath(path, cwd)),
+      readTextFile: (path) => readSandboxText(resolveSandboxPath(path, cwd)),
       writeBinaryFile: (path, bytes) =>
-          _writeSandboxBytes(_resolveSandboxPath(path, cwd), bytes),
+          _writeSandboxBytes(resolveSandboxPath(path, cwd), bytes),
       readBinaryFile: (path) =>
-          _readSandboxBytes(_resolveSandboxPath(path, cwd)),
-      listDirectory: (path) => _listSandboxDir(_resolveSandboxPath(path, cwd)),
-      removeFile: (path) => _removeSandboxFile(_resolveSandboxPath(path, cwd)),
+          readSandboxBytes(resolveSandboxPath(path, cwd)),
+      listDirectory: (path) => _listSandboxDir(resolveSandboxPath(path, cwd)),
+      removeFile: (path) => _removeSandboxFile(resolveSandboxPath(path, cwd)),
     );
   }
 
   /// Host read for the sandbox file at sandbox-absolute [path], `null` when
   /// it does not exist.
-  Future<String?> _readSandboxText(String path) async {
-    final file = _hostFile(path);
+  Future<String?> readSandboxText(String path) async {
+    final file = hostFile(path);
     if (!await file.exists()) return null;
     return file.readAsString();
   }
 
   /// Host write for the sandbox file at sandbox-absolute [path].
   Future<void> _writeSandboxBytes(String path, List<int> bytes) async {
-    final file = _hostFile(path);
+    final file = hostFile(path);
     await file.parent.create(recursive: true);
     await file.writeAsBytes(bytes);
   }
 
   /// Host binary read for the sandbox file at sandbox-absolute [path],
   /// `null` when it does not exist.
-  Future<List<int>?> _readSandboxBytes(String path) async {
-    final file = _hostFile(path);
+  Future<List<int>?> readSandboxBytes(String path) async {
+    final file = hostFile(path);
     if (!await file.exists()) return null;
     return file.readAsBytes();
   }
@@ -214,7 +235,7 @@ extension _WasiShellCmds on WasiSandboxShell {
   /// Host listing of the sandbox directory at sandbox-absolute [path]:
   /// `null` when it is not a directory, empty when unreadable.
   Future<List<SandboxDirEntry>?> _listSandboxDir(String path) async {
-    final host = _hostPath(path);
+    final host = hostPath(path);
     if (io.FileSystemEntity.typeSync(host) !=
         io.FileSystemEntityType.directory) {
       return null;
@@ -236,7 +257,7 @@ extension _WasiShellCmds on WasiSandboxShell {
   /// Host delete of the sandbox file at sandbox-absolute [path], no-op when
   /// it does not exist.
   Future<void> _removeSandboxFile(String path) async {
-    final file = _hostFile(path);
+    final file = hostFile(path);
     if (await file.exists()) await file.delete();
   }
 
@@ -250,7 +271,7 @@ extension _WasiShellCmds on WasiSandboxShell {
       case 'PTR':
         return _systemPtrQuery(name);
       default:
-        return SandboxBuiltins.dohQuery(_httpClient, name, type);
+        return SandboxBuiltins.dohQuery(httpClient, name, type);
     }
   }
 
@@ -312,7 +333,8 @@ extension _WasiShellCmds on WasiSandboxShell {
     }
   }
 
-  Ok<StageResult, ExecutionError> _builtinOk(SandboxBuiltinResult result) {
+/// Internal: shared across the wasm_shell facade files.
+  Ok<StageResult, ExecutionError> builtinOk(SandboxBuiltinResult result) {
     return Ok(
       StageResult(
         stdout: result.stdout,
@@ -322,7 +344,8 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _curlBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> curlBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
@@ -332,204 +355,219 @@ extension _WasiShellCmds on WasiSandboxShell {
     // Result contract and abort the pipeline - issue #337 review).
     final stdinBytes = await _inputBytes(inputSource);
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).curl(stage.args, stdinBytes: stdinBytes, timeout: options?.timeout);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _jqBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> jqBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
-    ).jq(stage.args, stdin: await _stdinFromSource(stage, inputSource));
-    return _builtinOk(result);
+      effectiveCwd(options),
+    ).jq(stage.args, stdin: await stdinFromSource(stage, inputSource));
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _yqBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> yqBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
-    ).yq(stage.args, stdin: await _stdinFromSource(stage, inputSource));
-    return _builtinOk(result);
+      effectiveCwd(options),
+    ).yq(stage.args, stdin: await stdinFromSource(stage, inputSource));
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _treeBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> treeBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).tree(stage.args);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _fileBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> fileBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).file(stage.args);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _xzBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> xzBuiltin(
     Stage stage,
     ShellExecOptions? options, {
     required bool decompress,
   }) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).xz(stage.args, decompress: decompress);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _bzip2Builtin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> bzip2Builtin(
     Stage stage,
     ShellExecOptions? options, {
     required bool decompress,
   }) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).bzip2(stage.args, decompress: decompress);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _diffBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> diffBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
   ) async {
-    final builtins = _sandboxBuiltins(_effectiveCwd(options));
+    final builtins = _sandboxBuiltins(effectiveCwd(options));
     // Only a `-` operand reads the piped/redirected input; plain
     // `diff a b` ignores stdin like GNU diff.
     final stdin = stage.args.contains('-') && inputSource != null
         ? await builtins.readTextFile(inputSource)
         : null;
     final result = await builtins.diff(stage.args, stdin: stdin);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _patchBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> patchBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
   ) async {
-    final builtins = _sandboxBuiltins(_effectiveCwd(options));
+    final builtins = _sandboxBuiltins(effectiveCwd(options));
     final stdin = inputSource != null
         ? await builtins.readTextFile(inputSource)
         : null;
     final result = await builtins.patch(stage.args, stdin: stdin);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _nslookupBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> nslookupBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).nslookup(stage.args, timeout: options?.timeout);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _digBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> digBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).dig(stage.args, timeout: options?.timeout);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _whoisBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> whoisBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
       timeout: options?.timeout,
     ).whois(stage.args, timeout: options?.timeout);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _sshBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> sshBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
   ) async {
     final result = await WasmSshCommands(this)
-        .builtinsFor(_effectiveCwd(options))
+        .builtinsFor(effectiveCwd(options))
         .ssh(
           stage.args,
           stdin: await _inputBytes(inputSource),
-          env: _effectiveEnv(options),
+          env: effectiveEnv(options),
           timeout: options?.timeout,
         );
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _scpBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> scpBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final result = await WasmSshCommands(this)
-        .builtinsFor(_effectiveCwd(options))
+        .builtinsFor(effectiveCwd(options))
         .scp(
           stage.args,
-          env: _effectiveEnv(options),
+          env: effectiveEnv(options),
           timeout: options?.timeout,
         );
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _sftpBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> sftpBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
   ) async {
-    final cwd = _effectiveCwd(options);
+    final cwd = effectiveCwd(options);
     final result = await WasmSshCommands(this)
         .builtinsFor(cwd)
         .sftp(
           stage.args,
           stdin: await _inputBytes(inputSource),
-          env: _effectiveEnv(options),
+          env: effectiveEnv(options),
           cwd: cwd,
           timeout: options?.timeout,
         );
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
   /// Reads the piped/redirected input as raw bytes; [inputSource] is an
   /// absolute sandbox path (pipe temp file).
   Future<List<int>?> _inputBytes(String? inputSource) async {
     if (inputSource == null) return null;
-    final file = _hostFile(_resolveSandboxPath(inputSource, _currentDir));
+    final file = hostFile(resolveSandboxPath(inputSource, currentDir));
     if (!await file.exists()) return null;
     return file.readAsBytes();
   }
 
   /// Reads the piped/redirected input for jq/yq when no file argument is
   /// given; [inputSource] is an absolute sandbox path (pipe temp file).
-  Future<String?> _stdinFromSource(Stage stage, String? inputSource) async {
+  Future<String?> stdinFromSource(Stage stage, String? inputSource) async {
     // Builtins decide themselves whether a positional argument is an input
     // file (`jq FILTER file`) or something else (`curl -d @-`); the piped
     // stage input is always available to them.
     if (inputSource == null) return null;
-    final file = _hostFile(_resolveSandboxPath(inputSource, _currentDir));
+    final file = hostFile(resolveSandboxPath(inputSource, currentDir));
     if (!await file.exists()) return null;
     return file.readAsString();
   }
 
-  Future<Result<StageResult, ExecutionError>> _whoamiBuiltin() async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> whoamiBuiltin() async {
     final user =
         io.Platform.environment['USER'] ??
         io.Platform.environment['USERNAME'] ??
@@ -543,15 +581,16 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _cdBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> cdBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final target = stage.args.isEmpty ? '/' : stage.args.first;
-    final cwd = _effectiveCwd(options);
-    final resolved = _resolveSandboxPath(target, cwd);
+    final cwd = effectiveCwd(options);
+    final resolved = resolveSandboxPath(target, cwd);
     try {
-      final dir = io.Directory(_hostPath(resolved));
+      final dir = io.Directory(hostPath(resolved));
       if (!dir.existsSync()) {
         return Ok(
           StageResult(
@@ -561,7 +600,7 @@ extension _WasiShellCmds on WasiSandboxShell {
           ),
         );
       }
-      _currentDir = resolved;
+      currentDir = resolved;
       return Ok(const StageResult(stdout: [], stderr: [], exitCode: 0));
     } on Object catch (e) {
       return Ok(
@@ -574,51 +613,55 @@ extension _WasiShellCmds on WasiSandboxShell {
     }
   }
 
-  Future<Result<StageResult, ExecutionError>> _pwdBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> pwdBuiltin(
     ShellExecOptions? options,
   ) async {
-    final cwd = _effectiveCwd(options);
+    final cwd = effectiveCwd(options);
     return Ok(
       StageResult(stdout: utf8.encode('$cwd\n'), stderr: const [], exitCode: 0),
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _exportBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> exportBuiltin(
     Stage stage,
   ) async {
     if (stage.args.isEmpty) {
       return Ok(
         StageResult(
-          stdout: utf8.encode(formatExportListings(_shellEnv)),
+          stdout: utf8.encode(formatExportListings(shellEnv)),
           stderr: const [],
           exitCode: 0,
         ),
       );
     }
-    applyExportArgs(_shellEnv, stage.args);
+    applyExportArgs(shellEnv, stage.args);
     return Ok(const StageResult(stdout: [], stderr: [], exitCode: 0));
   }
 
-  Future<Result<StageResult, ExecutionError>> _wgetBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> wgetBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final result = await _sandboxBuiltins(
-      _effectiveCwd(options),
+      effectiveCwd(options),
     ).wget(stage.args, timeout: options?.timeout);
-    return _builtinOk(result);
+    return builtinOk(result);
   }
 
-  Future<Result<StageResult, ExecutionError>> _duBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> duBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
     final parsed = parseDuArgs(stage.args);
-    final cwd = _effectiveCwd(options);
+    final cwd = effectiveCwd(options);
     final lines = <String>[];
     for (final path in parsed.paths) {
-      final resolved = _resolveSandboxPath(path, cwd);
-      final host = _hostPath(resolved);
+      final resolved = resolveSandboxPath(path, cwd);
+      final host = hostPath(resolved);
       if (io.FileSystemEntity.typeSync(host) ==
           io.FileSystemEntityType.notFound) {
         return Ok(
@@ -670,12 +713,13 @@ extension _WasiShellCmds on WasiSandboxShell {
     return total;
   }
 
-  Future<Result<StageResult, ExecutionError>> _tacBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> tacBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
   ) async {
-    final cwd = _effectiveCwd(options);
+    final cwd = effectiveCwd(options);
     final files = scanFlags(stage.args, const FlagSpec()).positional;
     if (files.isEmpty && inputSource != null) files.add(inputSource);
     if (files.isEmpty) {
@@ -683,7 +727,7 @@ extension _WasiShellCmds on WasiSandboxShell {
     }
     final out = StringBuffer();
     for (final file in files) {
-      final hostFile = io.File(_hostPath(_resolveSandboxPath(file, cwd)));
+      final hostFile = io.File(hostPath(resolveSandboxPath(file, cwd)));
       if (!hostFile.existsSync()) {
         return Ok(
           StageResult(
@@ -704,7 +748,8 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _exprBuiltin(Stage stage) async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> exprBuiltin(Stage stage) async {
     try {
       final value = _evalExpr(stage.args);
       // GNU expr: exit status is 1 when the result is 0 or the empty string.
@@ -731,7 +776,7 @@ extension _WasiShellCmds on WasiSandboxShell {
     if (args.isEmpty) throw const FormatException('missing operand');
     final stringFn = _evalStringFn(args);
     if (stringFn != null) return stringFn;
-    return _ExprEvaluator(args).evaluate();
+    return ExprEvaluator(args).evaluate();
   }
 
   /// String functions handled before integer parsing: `length`, `substr`.
@@ -758,7 +803,8 @@ extension _WasiShellCmds on WasiSandboxShell {
     return str.substring(start, end);
   }
 
-  Future<Result<StageResult, ExecutionError>> _idBuiltin(Stage stage) async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> idBuiltin(Stage stage) async {
     return Ok(
       StageResult(
         stdout: utf8.encode(idOutput(stage.args)),
@@ -768,14 +814,16 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _unsetBuiltin(Stage stage) async {
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> unsetBuiltin(Stage stage) async {
     for (final arg in stage.args) {
-      _shellEnv.remove(arg);
+      shellEnv.remove(arg);
     }
     return Ok(const StageResult(stdout: [], stderr: [], exitCode: 0));
   }
 
-  Future<Result<StageResult, ExecutionError>> _relpathBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> relpathBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
@@ -789,9 +837,9 @@ extension _WasiShellCmds on WasiSandboxShell {
         ),
       );
     }
-    final cwd = _effectiveCwd(options);
-    final from = _resolveSandboxPath(paths[0], cwd);
-    final start = paths.length > 1 ? _resolveSandboxPath(paths[1], cwd) : cwd;
+    final cwd = effectiveCwd(options);
+    final from = resolveSandboxPath(paths[0], cwd);
+    final start = paths.length > 1 ? resolveSandboxPath(paths[1], cwd) : cwd;
     final relative = sandboxRelativePath(from, start);
     return Ok(
       StageResult(
@@ -802,14 +850,15 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _trBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> trBuiltin(
     Stage stage,
     String? inputSource,
   ) async {
     if (inputSource == null) {
       return Ok(const StageResult(stdout: [], stderr: [], exitCode: 0));
     }
-    final file = _hostFile(inputSource);
+    final file = hostFile(inputSource);
     if (!await file.exists()) {
       return Ok(const StageResult(stdout: [], stderr: [], exitCode: 0));
     }
@@ -830,7 +879,8 @@ extension _WasiShellCmds on WasiSandboxShell {
     );
   }
 
-  Future<Result<StageResult, ExecutionError>> _xargsBuiltin(
+/// Internal: shared across the wasm_shell facade files.
+  Future<Result<StageResult, ExecutionError>> xargsBuiltin(
     Stage stage,
     ShellExecOptions? options,
     String? inputSource,
@@ -838,7 +888,7 @@ extension _WasiShellCmds on WasiSandboxShell {
     if (inputSource == null) {
       return Ok(const StageResult(stdout: [], stderr: [], exitCode: 0));
     }
-    final file = _hostFile(inputSource);
+    final file = hostFile(inputSource);
     if (!await file.exists()) {
       return Ok(const StageResult(stdout: [], stderr: [], exitCode: 0));
     }
@@ -863,7 +913,7 @@ extension _WasiShellCmds on WasiSandboxShell {
     final stderr = <int>[];
     var exitCode = 0;
     for (final args in invocations) {
-      final result = await _runCommand(
+      final result = await runCommand(
         command: command,
         args: args,
         options: options,

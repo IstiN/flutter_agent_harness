@@ -16,11 +16,16 @@ class MessengerRailDestination {
     required this.onTap,
     this.badge,
     this.badgeMuted = false,
+    this.iconWidget,
   });
 
   /// Stable row identity (tests + menu anchoring).
   final Key rowKey;
   final IconData icon;
+
+  /// Overrides [icon] when set (gh-2620: product SVG rail icons render
+  /// their own artwork; the tint pipeline below only applies to [icon]).
+  final Widget? iconWidget;
 
   /// The single-line label centered below the pictogram.
   final String label;
@@ -56,6 +61,7 @@ class MessengerNavRail extends StatelessWidget {
     required this.onSettingsTap,
     this.settingsSelected = false,
     this.bottomPadding = 10,
+    this.leadingRows = const <Widget>[],
   });
 
   /// Full-bled rail width; the content column starts after [seam].
@@ -73,6 +79,11 @@ class MessengerNavRail extends StatelessWidget {
   static const double glassRadius = 18;
 
   final List<MessengerRailDestination> destinations;
+
+  /// Product rail rows (gh-2567) rendered ABOVE [destinations], inside the
+  /// same scroll view — the branded brand tile + custom link rows. Each
+  /// row owns its full width/height; the rail surface is unchanged.
+  final List<Widget> leadingRows;
   final String settingsLabel;
   final VoidCallback onSettingsTap;
   final bool settingsSelected;
@@ -117,6 +128,7 @@ class MessengerNavRail extends StatelessWidget {
                 child: ListView(
                   padding: EdgeInsets.zero,
                   children: [
+                    ...leadingRows,
                     for (final destination in destinations)
                       MessengerNavRailItem(destination: destination),
                   ],
@@ -171,11 +183,12 @@ class MessengerNavRailItem extends StatelessWidget {
                 Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    Icon(
-                      destination.icon,
-                      size: MessengerNavRail.iconSize,
-                      color: color,
-                    ),
+                    destination.iconWidget ??
+                        Icon(
+                          destination.icon,
+                          size: MessengerNavRail.iconSize,
+                          color: color,
+                        ),
                     if (destination.badge case final count? when count > 0)
                       Positioned(
                         top: -3,

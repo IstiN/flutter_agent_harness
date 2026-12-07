@@ -11,10 +11,11 @@ import 'package:fa/network/network_mode.dart';
 import 'package:fa/network/slugify.dart';
 import 'package:fa/network/network_session_manager.dart';
 
+typedef NamePasswordIsPublic = ({String name, String password, bool isPublic});
+
 /// Opens the create-network dialog; returns the name + password +
 /// public-directory flag, or null when cancelled.
-Future<({String name, String password, bool isPublic})?>
-showCreateNetworkDialog(BuildContext context) =>
+Future<NamePasswordIsPublic?> showCreateNetworkDialog(BuildContext context) =>
     showDialog<({String name, String password, bool isPublic})>(
       context: context,
       builder: (_) => const CreateNetworkDialog(),

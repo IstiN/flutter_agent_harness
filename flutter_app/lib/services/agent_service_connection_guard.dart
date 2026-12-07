@@ -1,4 +1,22 @@
-part of 'agent_service.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:fa/boot/host_connection_resolver.dart';
+import 'package:fa/l10n/l10n_ext.dart' show processL10n;
+import 'package:fa_ui/fa_ui.dart'
+    show
+        ProviderPreset,
+        hostedProviderKeyName,
+        hostedProviderPresets,
+        providerForBaseUrl,
+        providerKindForEntry;
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'relay/ext_runtime.dart';
+
+import 'package:fa/services/provider_registry.dart';
+
+import 'agent_service.dart';
 
 // Part of agent_service (issue #327): the provider connection guard -
 // model/auth must resolve from the SAME registry row - plus the auth
@@ -38,7 +56,7 @@ String _presetDisplayName(ProviderPreset preset) =>
 
 /// The display name of the row serving [baseUrl]: the custom registry
 /// entry, else the built-in hosted preset (name capitalized), else null.
-String? _connectionDisplayName(ProviderRegistry? registry, String baseUrl) {
+String? connectionDisplayName(ProviderRegistry? registry, String baseUrl) {
   final provider = providerForBaseUrl(baseUrl, registry);
   if (provider == null) return null;
   return switch (provider) {
@@ -56,9 +74,53 @@ String? providerConnectionProblem(
   AgentConfig config, {
   bool extensionHost = false,
 }) {
-  if (AgentService._isOnDeviceKind(config.providerKind)) return null;
+  if (AgentService.isOnDeviceKind(config.providerKind)) return null;
+  // gh-2640 AC3: the placeholder boot shape is the registry's
+  // NON-RUNNABLE entry — no flow may APPLY it as a connection
+  // (reconfigure throws, boot restore refuses, relay refuses). It never
+  // produces a request; the chat waits for a real provider.
+  if (isPlaceholderConnection(config)) return noProviderConnectedMessage();
   return _modelRowMismatch(registry, config) ??
       _missingCredential(registry, config, extensionHost: extensionHost);
+}
+
+/// The model id of the placeholder boot session (main.dart's
+/// `_EmptyManagerHome.placeholderConfig`): the default chat model when no
+/// provider is connected. The registry marks this shape NON-RUNNABLE
+/// (gh-2640 AC3) — [isPlaceholderConnection] is the marker, and every
+/// send/apply/boot path refuses it before any request is built.
+const String placeholderModelId = 'placeholder';
+
+/// True when [config] is the placeholder boot shape (gh-2640): the
+/// placeholder model id on a NETWORK kind with no endpoint and no key —
+/// the post-onboarding / office-taskpane default chat that cannot serve
+/// any request. On-device kinds (webllm/transformers_js) legitimately
+/// run keyless and endpoint-less, so they are never "the placeholder".
+bool isPlaceholderConnection(AgentConfig config) {
+  if (AgentService.isOnDeviceKind(config.providerKind)) return false;
+  return config.modelId == placeholderModelId &&
+      config.baseUrl.isEmpty &&
+      config.apiKey.isEmpty;
+}
+
+/// The user-facing refusal for a run with no connected provider
+/// (gh-2640 AC1): localized via the process locale decision (the same
+/// resolution as the widget tree), English in no-binding contexts.
+String noProviderConnectedMessage() => processL10n().chatNoProviderConnected;
+
+/// The live connection as an [AgentConfig] — the request-time shape every
+/// send-path guard checks ([AgentServiceSendGuard.liveConnectionRowProblem]
+/// and `AgentServiceRuns.completeOnce`): the live provider kind + the model
+/// actually selected + the active endpoint/key. ONE construction so a new
+/// live-config field strengthens every guard together instead of the two
+/// guards drifting apart (gh-2640 rework, review digest note).
+AgentConfig liveConnectionConfig(AgentService service) {
+  return AgentConfig(
+    providerKind: service.providerKindValue,
+    modelId: service.agent.state.model.id,
+    baseUrl: service.activeBaseUrlValue,
+    apiKey: service.activeApiKey,
+  );
 }
 
 /// The registry-row half of the guard only (issue #327 review MAJOR 2):
@@ -90,7 +152,7 @@ String? _modelRowMismatch(ProviderRegistry? registry, AgentConfig config) {
   final host = _hostOf(config.baseUrl);
   if (owners.every((e) => _hostOf(e.baseUrl) == host)) return null;
   final servingName =
-      _connectionDisplayName(registry, config.baseUrl) ?? config.baseUrl;
+      connectionDisplayName(registry, config.baseUrl) ?? config.baseUrl;
   final ownerNames = owners.map((e) => e.name).toSet().join("', '");
   // When the endpoint has no registry row the display name IS the url -
   // appending it again reads "url (url)" (issue #327 relay-path guard).
@@ -125,13 +187,13 @@ String? _missingCredential(
     // fetch attaches the shared browser jar, a bearer key never exists.
     // A keyless CodeMie row is the DESIGNED state there, not a 401.
     if (extensionHost) return null;
-    final name = _connectionDisplayName(registry, baseUrl) ?? 'CodeMie';
+    final name = connectionDisplayName(registry, baseUrl) ?? 'CodeMie';
     return '$name: no sign-in on this surface — sign in here or sync the '
         'account from a surface that has it.';
   }
   for (final preset in hostedProviderPresets) {
     if (preset.baseUrl != null && preset.baseUrl == baseUrl) {
-      final name = _connectionDisplayName(registry, baseUrl) ?? preset.name;
+      final name = connectionDisplayName(registry, baseUrl) ?? preset.name;
       final keyName = hostedProviderKeyName(preset) ?? 'API key';
       return '$name: no API key on this surface — add $keyName here or '
           'sync it from a surface that has it.';
@@ -200,7 +262,7 @@ StreamFunction decorateAuthErrors(
 
 /// Send-path guard members: same library, extension keeps the
 /// unqualified call sites inside [AgentService] untouched.
-extension _AgentServiceSendGuard on AgentService {
+extension AgentServiceSendGuard on AgentService {
   /// Issue #327 review MAJOR 2: a boot-restored connection never runs
   /// [reconfigure], so the registry-row half of the guard runs here — at
   /// request time. The session boots (transcript visible), but a request
@@ -208,21 +270,21 @@ extension _AgentServiceSendGuard on AgentService {
   /// 401-ing through the wrong provider. (The credential half stays in
   /// reconfigure/boot: the service cannot see surface-stored keys to
   /// re-check them per request.)
-  String? _liveConnectionRowProblem() {
-    final registry = _providerRegistry;
-    if (AgentService._isOnDeviceKind(_providerKind)) return null;
-    final config = AgentConfig(
-      providerKind: _providerKind,
-      modelId: _agent.state.model.id,
-      baseUrl: _activeBaseUrl,
-      apiKey: _activeApiKey,
-    );
+  String? liveConnectionRowProblem() {
+    final registry = bootProviderRegistry;
+    if (AgentService.isOnDeviceKind(providerKindValue)) return null;
+    final config = liveConnectionConfig(this);
     // Issue #633 AC2: the live trajectory shows a send dispatched with
     // model: "" — an unresolved model must fail fast BY NAME before any
     if (config.modelId.isEmpty) {
       return 'no model selected — pick a model from a provider row '
           'before sending';
     }
+    // gh-2640 AC1: the placeholder boot shape (pre-sign-in web/office
+    // default) must never produce a network request — the turn stops here
+    // with the localized "no provider connected" message instead of
+    // shipping a doomed request that dumps provider HTML into the chat.
+    if (isPlaceholderConnection(config)) return noProviderConnectedMessage();
     // Issue #327 review MAJOR 2: the registry-row half at request time.
     // Issue #633 AC2: the credential half joins it — a hosted preset or
     // CodeMie endpoint without a key on THIS surface is a guaranteed 401,
@@ -237,7 +299,7 @@ extension _AgentServiceSendGuard on AgentService {
 /// key, minted by a sign-in) after boot never reached the live chat — the
 /// registry mutated, the chat stayed dead, and the first turn died on a
 /// raw upstream error.
-extension _ProviderLinkage on AgentService {
+extension ProviderLinkage on AgentService {
   /// Applies an unambiguous usable provider to a live chat still running
   /// the placeholder boot config. Runs on every registry notify and once
   /// at boot ([AgentService._withEnv]): a keyed registry row + placeholder
@@ -247,14 +309,14 @@ extension _ProviderLinkage on AgentService {
   /// add-flow latch defers mid-flow notifies (the flow's own
   /// `fromProviderAddFlow` reconfigure applies the provider); a streaming
   /// turn is never interrupted — the next notify picks the change up.
-  Future<void> _applyLinkedProvider() async {
-    final registry = _providerRegistry;
+  Future<void> applyLinkedProvider() async {
+    final registry = bootProviderRegistry;
     if (registry == null ||
-        _disposed ||
+        disposed ||
         !_isPlaceholderConnection ||
         isStreaming ||
         reconfigureRefusedByAddFlow(false) ||
-        _providerLinkageBusy) {
+        providerLinkageBusy) {
       return;
     }
     final usable = _usableLinkedProviders(registry);
@@ -269,12 +331,18 @@ extension _ProviderLinkage on AgentService {
   /// the only state the linkage may replace (a chosen connection is never
   /// hijacked; on-device engines serve fine without a baseUrl).
   bool get _isPlaceholderConnection {
-    final config = _config;
+    final config = this.config;
     if (config == null) return false;
-    return config.modelId == 'placeholder' &&
-        config.baseUrl.isEmpty &&
-        config.apiKey.isEmpty &&
-        !AgentService._isOnDeviceKind(_providerKind);
+    // The shared non-runnable marker (gh-2640 AC3) — the kind check rides
+    // on the service's live provider kind, not the restored config's.
+    return isPlaceholderConnection(
+      AgentConfig(
+        providerKind: providerKindValue,
+        modelId: config.modelId,
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+      ),
+    );
   }
 
   /// Registry providers that can serve the chat on this surface: a real
@@ -312,7 +380,7 @@ extension _ProviderLinkage on AgentService {
       baseUrl: provider.baseUrl,
       apiKey: registry.keyFor(provider.id) ?? '',
     );
-    _providerLinkageBusy = true;
+    providerLinkageBusy = true;
     try {
       await reconfigure(linked);
       debugPrint(
@@ -321,7 +389,7 @@ extension _ProviderLinkage on AgentService {
     } on Object catch (error) {
       debugPrint('[Fa] provider linkage refused: $error');
     } finally {
-      _providerLinkageBusy = false;
+      providerLinkageBusy = false;
     }
   }
 }

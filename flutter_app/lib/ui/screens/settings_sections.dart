@@ -2,7 +2,38 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
-part of 'settings.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa/l10n/app_localizations.dart';
+import 'package:fa/l10n/l10n_ext.dart';
+import 'package:fa_ui/fa_ui.dart' as faui;
+
+import 'package:fa/services/analytics.dart';
+import 'package:fa/services/chat_text_store.dart';
+import 'package:fa/services/image_preview_store.dart';
+import 'package:fa/services/media_models_store.dart';
+import 'package:fa/services/compaction_engine_loader.dart';
+import 'package:fa/services/providers_queue_loader.dart';
+import 'package:fa/services/provider_registry.dart';
+import 'package:fa/ui/screens/settings_tiles.dart';
+import 'package:fa/services/theme_controller.dart';
+import 'package:fa/services/theme_pack_store.dart';
+import 'package:fa/services/upload.dart';
+import 'package:fa/services/theme_packs.dart';
+import 'package:fa/services/upload_picker_stub.dart'
+    if (dart.library.io) 'package:fa/services/upload_picker_io.dart'
+    if (dart.library.html) 'package:fa/services/upload_picker_web.dart';
+import 'package:fa/ui/screens/media_slot_picker_page.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+typedef SpecReasonsWarnings = ({
+  ThemePackSpec? spec,
+  List<String> reasons,
+  List<String> warnings,
+});
 
 /// One aligned label for a control inside a grouped settings card.
 class _SettingsControlLabel extends StatelessWidget {
@@ -329,7 +360,7 @@ class ThemePacksSection extends StatelessWidget {
   /// warnings are appended below it; a failed spec parse lists the
   /// reasons. Static and pure so the message contract is unit-testable.
   static String _importMessage(
-    ({ThemePackSpec? spec, List<String> reasons, List<String> warnings}) result,
+    SpecReasonsWarnings result,
     AppLocalizations l10n,
   ) {
     if (result.spec == null) {
@@ -968,6 +999,10 @@ class _ProviderQueueSectionState extends State<ProviderQueueSection> {
                 baseUrl: initial.baseUrl ?? '',
                 modelId: initial.model,
                 apiKeyName: initial.apiKeyEnv,
+                // gh-2660: re-picking a keyless entry keeps the marker —
+                // the edit must not silently turn it into a legacy entry
+                // meant to carry a key.
+                keyless: initial.keyless,
               ),
         registry: widget.registry,
         modelsFetcher: widget.modelsFetcher,
@@ -987,6 +1022,14 @@ class _ProviderQueueSectionState extends State<ProviderQueueSection> {
         model: override.modelId,
         baseUrl: override.baseUrl.isEmpty ? null : override.baseUrl,
         apiKeyEnv: override.apiKeyName,
+        // gh-2661: a picker-created entry is an EXPLICIT selection — the
+        // queue must serve exactly this entry or fail the selection; it
+        // never inherits the legacy skip-into-the-keyed-sibling semantics.
+        selectionExplicit: true,
+        // gh-2660: the picker's keyless-by-design marker rides along —
+        // without it the entry would parse as a legacy entry MEANT to
+        // carry a key and be skipped for the missing credential.
+        keyless: override.keyless,
         // Overrides the picker does not touch ride along; a re-picked
         // entry is explicit from here on (a ref entry's ref is dropped).
         contextWindow: initial?.contextWindow,
@@ -1170,12 +1213,13 @@ class _QueueEntryTile extends StatelessWidget {
   }
 }
 
+/// Internal: shared across the settings facade files.
 /// The small "tools via prompt" chip shown next to every preset in the
 /// on-device (WebLLM) model picker: tool calling works for all presets
 /// through the harness's prompt-tools wrapper (fenced `tool_call` blocks),
 /// not the engine's native function calling.
-class _ToolsBadge extends StatelessWidget {
-  const _ToolsBadge();
+class ToolsBadge extends StatelessWidget {
+  const ToolsBadge({super.key});
 
   @override
   Widget build(BuildContext context) {

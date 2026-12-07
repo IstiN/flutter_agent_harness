@@ -676,7 +676,7 @@ async function main() {
   //   AC3/AC5 /dl/macos/       → location.replace to the resolved asset
   //                              (success), the releases page (rate-limit),
   //                              and the static fallback link without JS.
-  console.log('gh-2209 + gh-2502 - direct-download resolvers (macOS DMG + Windows app)');
+  console.log('gh-2209 + gh-2502 + gh-2637 - direct-download resolvers (DMG + Windows app + installer)');
   {
     const ASSET_BASE = 'https://github.com/IstiN/flutter_agent_harness/releases/download';
     const rel = (tag, names, draft = false) => ({
@@ -695,6 +695,7 @@ async function main() {
         'fa-linux-x64.tar.gz',
         `fa-macos-nosandbox-arm64-${v}.dmg`,
         'fa-app-windows-x64.zip',
+        'fa-setup-windows-x64.exe',
         `fa-macos-nosandbox-x86_64-${v}.dmg`,
         ...extra,
       ]);
@@ -743,6 +744,11 @@ async function main() {
 
     const waitWinResolved = (page) => page.waitForFunction(
       () => document.getElementById('windows-app-dl-sub')?.hidden === false,
+      { timeout: 5000 },
+    );
+
+    const waitInstResolved = (page) => page.waitForFunction(
+      () => document.getElementById('windows-installer-dl-sub')?.hidden === false,
       { timeout: 5000 },
     );
 
@@ -835,6 +841,18 @@ async function main() {
         const winSub = await page.locator('#windows-app-dl-sub').innerText();
         ok('gh-2502 Windows subtitle renders version + arch',
           winSub.includes('v1.0.731') && winSub.includes('x64'), winSub);
+        // gh-2637: the INSTALLER button resolves on the SAME landing view
+        // (the default Windows answer) - stable exe URL + version subtitle.
+        await waitInstResolved(page);
+        const instBtn = page.locator('#windows-installer-download');
+        ok('gh-2637 landing installer button resolves to the stable exe',
+          (await instBtn.getAttribute('href')) ===
+          `${ASSET_BASE}/v1.0.731/fa-setup-windows-x64.exe`,
+          (await instBtn.getAttribute('href')) || 'null');
+        const instSub = await page
+          .locator('#windows-installer-dl-sub').innerText();
+        ok('gh-2637 installer subtitle renders version + arch',
+          instSub.includes('v1.0.731') && instSub.includes('x64'), instSub);
       });
 
     // gh-2502 border: ONE shared list-releases GET resolves macOS AND
@@ -891,17 +909,19 @@ async function main() {
       await ctxN.close();
     }
 
-    // gh-2502: /dl/windows/ - the README-facing twin: resolve to the
-    // portable zip, rate-limit falls back, no-JS keeps the manual link.
+    // gh-2502 + gh-2637: /dl/windows/ - the README-facing twin: resolve to
+    // the INSTALLER (the default Windows answer since gh-2535 - the
+    // portable zip keeps its own landing button), rate-limit falls back,
+    // no-JS keeps the manual link.
     await withApi([cliOnly('v1.0.734'), appRelease('v1.0.731', '1.0.731')],
       async (page) => {
         await page.route(`${ASSET_BASE}/**`, (r) =>
-          r.fulfill({ status: 200, body: 'zip' }));
+          r.fulfill({ status: 200, body: 'exe' }));
         await page.goto(`${BASE}/dl/windows/`, { waitUntil: 'load' });
         await page.waitForURL(
-          `${ASSET_BASE}/v1.0.731/fa-app-windows-x64.zip`,
+          `${ASSET_BASE}/v1.0.731/fa-setup-windows-x64.exe`,
           { timeout: 5000 });
-        ok('AC3/AC5 /dl/windows/ redirects to the resolved zip', true);
+        ok('AC3/AC5 /dl/windows/ redirects to the resolved installer', true);
       });
 
     {

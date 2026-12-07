@@ -32,6 +32,9 @@ import '../model_roles/models_config.dart';
 import '../types.dart';
 import 'media_reference_images.dart';
 
+typedef PathBytesDetail = ({String path, Uint8List bytes, String detail});
+typedef ExtBytes = ({String ext, Uint8List bytes});
+
 final Random _mediaNameRandom = Random.secure();
 
 /// The `generate_image` tool name.
@@ -175,7 +178,7 @@ abstract final class ImageDialect {
   bool get supportsReferenceImages => false;
 
   /// Generates an image on the given endpoint.
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required MediaEndpoint endpoint,
     required String prompt,
@@ -211,7 +214,7 @@ final class OpenRouterImageDialect extends ImageDialect {
   bool get supportsReferenceImages => true;
 
   @override
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required MediaEndpoint endpoint,
     required String prompt,
@@ -254,7 +257,7 @@ final class OpenRouterImageDialect extends ImageDialect {
   /// `{data: [...]}` response body: `b64_json` inline bytes, or a `url`
   /// download (extracted from [generate] to keep its complexity in the
   /// CRAP budget — gh-1844).
-  Future<({String ext, Uint8List bytes})> _decodeImageResult(
+  Future<ExtBytes> _decodeImageResult(
     Map<String, dynamic> data,
     http.Client client,
   ) async {
@@ -310,7 +313,7 @@ final class DialImageDialect extends ImageDialect {
   }
 
   @override
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required MediaEndpoint endpoint,
     required String prompt,
@@ -426,7 +429,7 @@ final class OpenAiImageDialect extends ImageDialect {
   bool matches(MediaEndpoint endpoint) => true; // fallback
 
   @override
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required MediaEndpoint endpoint,
     required String prompt,
@@ -495,7 +498,7 @@ final class MiniMaxImageDialect extends ImageDialect {
   }
 
   @override
-  Future<({String path, Uint8List bytes, String detail})> generate({
+  Future<PathBytesDetail> generate({
     required ExecutionEnv env,
     required MediaEndpoint endpoint,
     required String prompt,
@@ -590,7 +593,7 @@ int _gcd(int a, int b) {
 ///
 /// Dispatches to the first dialect in [imageGenerationDialects] whose
 /// `matches(endpoint)` returns true.
-Future<({String path, Uint8List bytes, String detail})> generateImageBytes({
+Future<PathBytesDetail> generateImageBytes({
   required ExecutionEnv env,
   required MediaEndpoint endpoint,
   required String prompt,

@@ -14,6 +14,12 @@ import '../types.dart';
 import 'trajectory_preview.dart';
 import 'trajectory_record.dart';
 
+typedef ResultIsErrorTimeSeconds = ({
+  String result,
+  bool isError,
+  Duration? timeSeconds,
+});
+
 /// Own-duration seconds from two stamps; null when either side is unknown.
 ///
 /// Ported from the TS `durationSeconds`: negative gaps clamp to zero.
@@ -235,7 +241,7 @@ TrajectoryCompactedRecord projectCompactedRecord({
 }
 
 /// Projects a tool result into the settled fields of its tool row.
-({String result, bool isError, Duration? timeSeconds}) projectToolResult({
+ResultIsErrorTimeSeconds projectToolResult({
   required ToolResultMessage result,
   DateTime? callTime,
 }) {

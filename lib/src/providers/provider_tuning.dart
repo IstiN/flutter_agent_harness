@@ -38,6 +38,9 @@ import 'provider_common.dart'
         providerStreamIdleTimeout,
         providerTimeoutsOverride;
 
+typedef SourceName = ({ProviderTimeoutSource source, String? name});
+typedef DurationStringPair = (Duration, String);
+
 // ── Config plumbing ───────────────────────────────────────────────────────
 
 /// Parses one `connectTimeoutMs`/`streamIdleTimeoutMs` field from a
@@ -269,10 +272,12 @@ final class ProviderTuningRegistry {
           (_baseDepth(_entries[i].baseUrl), i, _entries[i]),
     ];
     matches.sort((a, b) {
-      final byDepth = b.$1.compareTo(a.$1);
-      return byDepth != 0 ? byDepth : b.$2.compareTo(a.$2);
+      final (aDepth, aIndex, _) = a;
+      final (bDepth, bIndex, _) = b;
+      final byDepth = bDepth.compareTo(aDepth);
+      return byDepth != 0 ? byDepth : bIndex.compareTo(aIndex);
     });
-    return [for (final m in matches) m.$3];
+    return [for (final (_, _, entry) in matches) entry];
   }
 
   /// The entry registered under an exact name (the AC1 startup log and the
@@ -361,7 +366,7 @@ ResolvedProviderTimeouts resolveProviderTimeouts({Uri? url, String? name}) {
     return globalPick(global) ?? fallback;
   }
 
-  ({ProviderTimeoutSource source, String? name}) source(
+  SourceName source(
     Duration? Function(ProviderTuningEntry) pick,
     Duration? Function(ProviderTimeoutsOverride) globalPick,
   ) {
@@ -434,7 +439,7 @@ Duration providerStreamIdleTimeoutForUrl(Uri url) {
 /// Returns `(window, source)` where `source` is the rendered precedence
 /// label (`role <role> override` / `provider:<name>` / `global`) the
 /// stall surfaces name (AC5).
-(Duration, String)? explicitStreamIdleForModel(Model model) {
+DurationStringPair? explicitStreamIdleForModel(Model model) {
   final scoped = model.streamIdleTimeout;
   if (scoped != null) {
     return (scoped, model.timeoutScopeLabel ?? 'model override');
@@ -451,7 +456,7 @@ Duration providerStreamIdleTimeoutForUrl(Uri url) {
 /// budget: it would bind every run (it sits below most idle windows),
 /// and only a user-declared `connectTimeoutMs` may clamp the zero-byte
 /// replay patience (AC3).
-(Duration, String)? explicitConnectForModel(Model model) {
+DurationStringPair? explicitConnectForModel(Model model) {
   final scoped = model.connectTimeout;
   if (scoped != null) {
     return (scoped, model.timeoutScopeLabel ?? 'model override');

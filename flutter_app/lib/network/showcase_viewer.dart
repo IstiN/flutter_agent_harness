@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'fa_network_client.dart';
 import 'models.dart';
 
+typedef NameId = ({String name, String id});
+
 /// Public-channel payload codec (fa_network showcase contract): a public
 /// channel has NO chankey — the payload is `base64(raw message)`. The app
 /// convention wraps the text as JSON `{"text": …}`; foreign producers may
@@ -40,7 +42,7 @@ String encodePublicChannelText(
 /// The sender block of a channel payload: the author's display name (and
 /// member id when the producer carried one). Null when the payload has no
 /// sender or names no one (legacy/raw producers).
-({String name, String id})? decodePublicChannelSender(String payloadB64) {
+NameId? decodePublicChannelSender(String payloadB64) {
   final String raw;
   try {
     raw = utf8.decode(base64Decode(payloadB64));

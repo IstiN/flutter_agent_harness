@@ -11,6 +11,8 @@ import 'fa_tui.dart';
 import 'tui_repl.dart' show MenuItem;
 import 'tui_theme.dart' show tuiAccent2Soft;
 
+typedef IntStringPair = (int, String);
+
 /// Same indigo accent as fa_tui's `_accent2Plain` - session theme (issue
 /// #279): the completion overlay repaints with the palette.
 String _accent2Plain(String s) => tuiAccent2Soft(s);
@@ -68,11 +70,12 @@ FaTuiModel updateMenuForInput(FaTuiModel model, FaTuiCallbacks callbacks) {
   // (issue #275 AC1): fuzzy-ranked, spliced back into place on accept.
   final token = completionToken(text, model.cursor);
   if (token != null) {
-    final candidates = callbacks.pathCandidates?.call(token.$2) ?? const [];
+    final (tokenStart, tokenText) = token;
+    final candidates = callbacks.pathCandidates?.call(tokenText) ?? const [];
     final items = fuzzyMenu([
       for (final path in candidates)
         MenuItem(key: path, label: path, group: 'paths'),
-    ], token.$2);
+    ], tokenText);
     if (items.isEmpty) {
       return model.copyWith(menuOpen: false, menuTokenStart: -1);
     }
@@ -81,7 +84,7 @@ FaTuiModel updateMenuForInput(FaTuiModel model, FaTuiCallbacks callbacks) {
       menuModelMode: false,
       menuItems: items,
       menuSelected: 0,
-      menuTokenStart: token.$1,
+      menuTokenStart: tokenStart,
     );
   }
   return model.copyWith(menuOpen: false, menuTokenStart: -1);
@@ -93,7 +96,7 @@ bool _isSpace(String ch) => ch == ' ' || ch == '\t' || ch == '\n';
 /// The trailing shell word of a `!` line ending at [cursor]:
 /// (tokenStart, fragment) or null when nothing completes here. `start`
 /// stays >= 1: the leading '!' is never part of the completed token.
-(int, String)? _shellWordToken(String text, String before, int cursor) {
+IntStringPair? _shellWordToken(String text, String before, int cursor) {
   if (text.startsWith('!') && cursor >= 1 && !_isSpace(before[cursor - 1])) {
     var start = cursor;
     while (start > 1 && !_isSpace(before[start - 1])) {
@@ -109,7 +112,7 @@ bool _isSpace(String ch) => ch == ' ' || ch == '\t' || ch == '\n';
 /// start or after whitespace; the fragment may be empty → browse-all) or
 /// the trailing shell word of a `!` line. Returns (tokenStart, fragment)
 /// or null when nothing completes here.
-(int, String)? completionToken(String text, int cursor) {
+IntStringPair? completionToken(String text, int cursor) {
   if (cursor > text.length) cursor = text.length;
   final before = text.substring(0, cursor);
   final at = before.lastIndexOf('@');
@@ -136,7 +139,11 @@ List<MenuItem> fuzzyMenu(
     final match = scoreFuzzy(item.label, needle);
     if (match != null) scored.add((match, item));
   }
-  scored.sort((a, b) => a.$1.compareTo(b.$1));
+  scored.sort((a, b) {
+    final (aScore, _) = a;
+    final (bScore, _) = b;
+    return aScore.compareTo(bScore);
+  });
   return [
     for (final (match, item) in scored.take(limit))
       MenuItem(

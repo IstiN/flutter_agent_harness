@@ -11,6 +11,13 @@ import 'package:http/http.dart' as http;
 
 import 'bridge_errors.dart';
 
+typedef MethodTargetHeadersBody = ({
+  String method,
+  String target,
+  Map<String, String> headers,
+  List<int> body,
+});
+
 /// Host side of the python HTTP bridge.
 ///
 /// The bundled CPython-WASI build has no socket support and no `ssl` module,
@@ -158,8 +165,7 @@ final class FaHttpBridge {
 
   /// Splits a bridged raw HTTP/1.1 request into its request line,
   /// headers (names lower-cased), and body.
-  ({String method, String target, Map<String, String> headers, List<int> body})
-  _parseBridgedRequest(List<int> raw) {
+  MethodTargetHeadersBody _parseBridgedRequest(List<int> raw) {
     final separator = _headerBodySeparator(raw);
     final lines = latin1.decode(raw.sublist(0, separator)).split('\r\n');
     final requestLine = lines.first.split(' ');

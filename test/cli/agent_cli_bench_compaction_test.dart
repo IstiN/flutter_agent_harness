@@ -556,4 +556,87 @@ void main() {
       expect(settings.keepRecentTokens, defaults.keepRecentTokens);
     });
   });
+
+  group('the active queue entry block rides the live tuning (gh-2582 AC1)', () {
+    AgentCli agent(ProviderQueueRuntime runtime) => AgentCli(
+      config: AgentCliConfig(
+        model: _model,
+        apiKey: 'test-key-head',
+        env: MemoryExecutionEnv(cwd: '/work', shell: FakeShell()),
+        sessionRoot: '/sessions',
+        sessionName: 'queue-tuning-target',
+        providerKind: 'openai-completions',
+        skillsAccess: SkillsAccess.granted,
+        compactionTuning: const CompactionTuning(softRatio: 0.8),
+        providersQueueRuntime: runtime,
+      ),
+      io: io,
+      streamFunction: FakeStreamFunction([textTurn('ok')]).call,
+    );
+
+    ProviderQueueRuntime runtimeWithEntries(
+      List<ProviderQueueEntry> entries, {
+      Map<String, String> secrets = const {'K_API_KEY': 'k', 'K2_API_KEY': 'k2'},
+    }) => ProviderQueueRuntime.build(
+      ProviderQueueResolution(
+        scope: ProviderQueueScope.env,
+        entries: entries,
+        notices: const [],
+      ),
+      secrets: secrets,
+    );
+
+    test('the active entry block wins over the session tuning', () {
+      final cli = agent(
+        runtimeWithEntries([
+          ProviderQueueEntry(
+            providerType: 'anthropic',
+            model: 'm-1',
+            apiKeyEnv: 'K_API_KEY',
+            compaction: const CompactionTuning(softRatio: 0.3),
+          ),
+          ProviderQueueEntry(
+            providerType: 'anthropic',
+            model: 'm-2',
+            apiKeyEnv: 'K2_API_KEY',
+            compaction: const CompactionTuning(softRatio: 0.6),
+          ),
+        ]),
+      );
+      expect(cli.config.effectiveCompactionTuning?.softRatio, 0.3);
+    });
+
+    test('a fallback switches the tuning with the model', () {
+      final runtime = runtimeWithEntries([
+        ProviderQueueEntry(
+          providerType: 'anthropic',
+          model: 'm-1',
+          apiKeyEnv: 'K_API_KEY',
+          compaction: const CompactionTuning(softRatio: 0.3),
+        ),
+        ProviderQueueEntry(
+          providerType: 'anthropic',
+          model: 'm-2',
+          apiKeyEnv: 'K2_API_KEY',
+          compaction: const CompactionTuning(softRatio: 0.6),
+        ),
+      ]);
+      runtime.state.recordCurrentIndex(1);
+      expect(
+        agent(runtime).config.effectiveCompactionTuning?.softRatio,
+        0.6,
+      );
+    });
+
+    test('an entry without a block falls through to the session tuning', () {
+      final runtime = runtimeWithEntries([
+        ProviderQueueEntry(
+          providerType: 'anthropic',
+          model: 'm-1',
+          apiKeyEnv: 'K_API_KEY',
+        ),
+      ]);
+      expect(agent(runtime).config.effectiveCompactionTuning?.softRatio, 0.8);
+    });
+  });
 }

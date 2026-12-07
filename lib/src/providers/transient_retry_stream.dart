@@ -891,10 +891,11 @@ Future<bool> _afterTransientFailure(
       lastOutboundEstimateBytes,
     );
   }
+  final (storyConnectBudget, _) = windowStory.connectBudget ?? (null, null);
   final zeroByteBudget = zeroByteAttemptBudget(
     ladderBound: maxZeroByteWatchdogAttempts,
     idleWindow: windowStory.window,
-    connectBudget: windowStory.connectBudget?.$1,
+    connectBudget: storyConnectBudget,
   );
   if (state.zeroByteKills >= zeroByteBudget) {
     _pushTerminal(
@@ -1154,10 +1155,11 @@ final class _ZeroByteWindowStory {
 /// callers whose cancel reason carries no duration.
 _ZeroByteWindowStory _zeroByteWindowStory(Model model, Duration? fireWindow) {
   final explicit = explicitStreamIdleForModel(model);
-  final window = fireWindow ?? explicit?.$1 ?? providerStreamIdleTimeout;
+  final (explicitIdle, explicitSource) = explicit ?? (null, null);
+  final window = fireWindow ?? explicitIdle ?? providerStreamIdleTimeout;
   return _ZeroByteWindowStory(
     window: window,
-    source: explicit?.$2 ?? 'default',
+    source: explicitSource ?? 'default',
     connectBudget: explicitConnectForModel(model),
   );
 }
@@ -1221,9 +1223,10 @@ AssistantMessage _zeroByteStallMessage(
   // gh-1617 AC4: a connect budget below the window stopped the replay —
   // both values are named so the config conflict is readable at a glance.
   final connect = windowStory.connectBudget;
-  final windowNote = connect != null && connect.$1 < windowStory.window
+  final (connectBudget, connectSource) = connect ?? (null, null);
+  final windowNote = connectBudget != null && connectBudget < windowStory.window
       ? '$head; the configured connectTimeoutMs '
-            '${formatProviderTimeout(connect.$1)} (${connect.$2}) stopped the '
+            '${formatProviderTimeout(connectBudget)} ($connectSource) stopped the '
             'replay budget at ${attemptLog.length} attempt(s).'
       : '$head.';
   return _terminalStory(

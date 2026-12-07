@@ -1,5 +1,19 @@
-/// The `ls` tool ([listDirTool], pi's `tools/ls.ts`): the sorted, capped directory listing with entry-limit and byte-limit notices. Split out of `builtin_tools.dart` to keep that file under the repo line gate; same library (a `part of`), so the privates stay visible.
-part of 'builtin_tools.dart';
+/// The `ls` tool ([listDirTool], pi's `tools/ls.ts`): the sorted, capped directory listing with entry-limit and byte-limit notices. Split out of `builtin_tools.dart` to keep that file under the repo line gate; now a standalone library in the same facade family (cross-file privates promoted with `@internal`).
+library;
+
+import '../agent/agent_loop.dart';
+import '../agent/agent_tool.dart';
+import '../approval/approval.dart';
+import '../cancel_token.dart';
+import '../env/execution_env.dart';
+
+import 'builtin_tools.dart';
+import 'builtin_tools_truncate.dart';
+
+typedef ResultsEntryLimitReached = ({
+  List<String> results,
+  bool entryLimitReached,
+});
 
 // ---------------------------------------------------------------------------
 // ls (ported from pi's tools/ls.ts)
@@ -89,10 +103,7 @@ Future<String?> _fileListingName(ExecutionEnv env, String path) async {
 
 /// Renders up to [limit] entry names (directories suffixed with `/`),
 /// reporting when the cap stopped the walk.
-({List<String> results, bool entryLimitReached}) _cappedEntryNames(
-  List<FileInfo> entries,
-  int limit,
-) {
+ResultsEntryLimitReached _cappedEntryNames(List<FileInfo> entries, int limit) {
   final results = <String>[];
   var entryLimitReached = false;
   for (final entry in entries) {
@@ -113,9 +124,9 @@ ToolExecutionResult _listingOutput(
   int limit,
   bool entryLimitReached,
 ) {
-  final truncation = _truncateHead(
+  final truncation = truncateHead(
     results.join('\n'),
-    maxLines: _unboundedMaxLines,
+    maxLines: unboundedMaxLines,
   );
   var output = truncation.content;
   final notices = <String>[];

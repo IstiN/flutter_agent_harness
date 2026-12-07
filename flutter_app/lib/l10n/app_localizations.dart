@@ -78,8 +78,7 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
-  /// and GlobalWidgetsLocalizations.delegate.
+  /// GlobalMaterialLocalizations.delegates.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -87,9 +86,7 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        GlobalMaterialLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -595,6 +592,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Start a local chat. Network sign-in is optional.'**
   String get chatNoConversationsBody;
+
+  /// No description provided for @chatNoProviderConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'No model provider is connected — sign in to a provider or pick a model in Settings → Default chat model.'**
+  String get chatNoProviderConnected;
 
   /// No description provided for @chatNoConversationsBodyHostOnly.
   ///
@@ -1507,6 +1510,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Keep local'**
   String get driveConflictKeepLocal;
+
+  /// No description provided for @drivePanelTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive'**
+  String get drivePanelTitle;
+
+  /// No description provided for @drivePanelEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No files yet — upload the first one.'**
+  String get drivePanelEmpty;
+
+  /// No description provided for @driveUploadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload files'**
+  String get driveUploadAction;
+
+  /// No description provided for @driveDownloadAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get driveDownloadAction;
+
+  /// No description provided for @driveDeleteAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get driveDeleteAction;
+
+  /// No description provided for @driveOfflineBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive is unreachable — showing the local state.'**
+  String get driveOfflineBanner;
+
+  /// No description provided for @driveRetryAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get driveRetryAction;
+
+  /// No description provided for @driveUnauthenticatedBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive session expired — sign in again.'**
+  String get driveUnauthenticatedBanner;
+
+  /// No description provided for @driveSignInAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in'**
+  String get driveSignInAction;
+
+  /// No description provided for @driveSignInPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Files sync with Drive once you sign in.'**
+  String get driveSignInPrompt;
+
+  /// No description provided for @driveSignInPromptAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to sync'**
+  String get driveSignInPromptAction;
+
+  /// No description provided for @driveQuotaLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'{used} of {limit} used'**
+  String driveQuotaLabel(Object used, Object limit);
+
+  /// No description provided for @driveQuotaExceededBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive quota exceeded — free up space or change the plan.'**
+  String get driveQuotaExceededBanner;
+
+  /// No description provided for @driveStateUnsynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsynced'**
+  String get driveStateUnsynced;
+
+  /// No description provided for @driveStateConflict.
+  ///
+  /// In en, this message translates to:
+  /// **'Conflict'**
+  String get driveStateConflict;
+
+  /// No description provided for @driveStateError.
+  ///
+  /// In en, this message translates to:
+  /// **'Error'**
+  String get driveStateError;
+
+  /// No description provided for @driveConflictBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Both versions kept — local {localSize}, server revision {remoteRevision}.'**
+  String driveConflictBanner(Object localSize, Object remoteRevision);
+
+  /// No description provided for @driveConflictDeleteBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete conflicts with server revision {remoteRevision} — keep local drops the delete.'**
+  String driveConflictDeleteBanner(Object remoteRevision);
+
+  /// No description provided for @driveGraceReadonlyBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Billing grace period — Drive is read-only; uploads pause until the plan is restored.'**
+  String get driveGraceReadonlyBanner;
+
+  /// No description provided for @driveSyncErrorBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Drive sync problem: {error}'**
+  String driveSyncErrorBanner(Object error);
+
+  /// No description provided for @driveFolderLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Folder'**
+  String get driveFolderLabel;
+
+  /// No description provided for @driveDownloadSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} saved.'**
+  String driveDownloadSaved(Object name);
+
+  /// No description provided for @driveDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Download failed.'**
+  String get driveDownloadFailed;
+
+  /// No description provided for @driveNameInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Cannot upload {name}: invalid file name.'**
+  String driveNameInvalid(Object name);
 
   /// No description provided for @filesEmptyFileName.
   ///
@@ -3877,6 +4024,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unavailable: {reason}'**
   String toolsAvailabilityUnavailable(Object reason);
+
+  /// No description provided for @toolsAvailabilityRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get toolsAvailabilityRetry;
 
   /// No description provided for @githubAccountSection.
   ///
@@ -6421,6 +6574,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not configurable on this platform — there is no ~/.fah/config.yaml.'**
   String get settingsContextCapWebNote;
+
+  /// No description provided for @panelCloseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Close panel'**
+  String get panelCloseTooltip;
+
+  /// No description provided for @panelCollapseTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse panel'**
+  String get panelCollapseTooltip;
+
+  /// No description provided for @panelSwapDockTooltip.
+  ///
+  /// In en, this message translates to:
+  /// **'Move panel to the other side'**
+  String get panelSwapDockTooltip;
+
+  /// No description provided for @panelCrashedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This panel has crashed'**
+  String get panelCrashedMessage;
+
+  /// No description provided for @driveStatusCloudOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud only'**
+  String get driveStatusCloudOnly;
+
+  /// No description provided for @driveStatusTooLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'Too large for drive'**
+  String get driveStatusTooLarge;
 }
 
 class _AppLocalizationsDelegate

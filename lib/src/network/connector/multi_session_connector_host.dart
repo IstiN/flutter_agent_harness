@@ -29,6 +29,7 @@ import 'device_dm.dart';
 import 'dm_wake_target.dart';
 import 'device_dm_keys.dart';
 import 'device_registry.dart';
+import 'dm_trace.dart';
 import 'envelope.dart';
 import 'machine_connector.dart';
 import 'offline_outbox.dart';
@@ -65,6 +66,7 @@ final class MultiSessionConnectorHost {
     this.catalogPollTimerFactory,
     this.idFactory = defaultIdFactory,
     this.wakeLauncher,
+    this.traceSide,
     this.onLog,
     DeviceDmKeyStore? dmKeyStore,
     this.outbox,
@@ -76,6 +78,7 @@ final class MultiSessionConnectorHost {
          client: rosterClient,
          debounce: rosterDebounce,
          minInterval: rosterMinInterval,
+         traceSide: traceSide,
          onLog: onLog,
        );
 
@@ -99,9 +102,18 @@ final class MultiSessionConnectorHost {
   final PeriodicTimerFactory? catalogPollTimerFactory;
   final IdFactory idFactory;
   CliNetworkSessionWakeLauncher? wakeLauncher;
+
+  /// The `side=` label of every `[dm-trace]` line this host and the
+  /// connector stack it builds emit (docs/dm-tracing.md): the daemon sets
+  /// `daemon` once here; null = `daemon`.
+  final String? traceSide;
   final void Function(String line)? onLog;
   final DeviceDmKeyProvider _dmKeys;
   final OutboxStore? outbox;
+
+  /// The component's `[dm-trace]` formatter (docs/dm-tracing.md): one
+  /// instance, every host-level hop line goes through it.
+  final _trace = DmTrace();
 
   MachineConnector? _connector;
   DeviceRegistry? _registry;
@@ -232,12 +244,26 @@ final class MultiSessionConnectorHost {
     if (text.trim().isEmpty) {
       throw StateError('network DM reply text must not be empty');
     }
-    return sendDeviceDmReply(
+    final watch = Stopwatch()..start();
+    final msgId = await sendDeviceDmReply(
       connector: connector,
       keys: _dmKeys,
       route: route,
       reply: text,
     );
+    // The `send_rpc` trace line (msgId, recipient device prefix, session,
+    // seal + enqueue ms) — the outbound hop where the msgId is minted;
+    // frame_tx / outbox_* then follow under the same id (docs/dm-tracing.md).
+    _traceLine(
+      DmHop.sendRpc,
+      msgId: msgId,
+      fields: {
+        'addr': dmTraceAddressPrefix(route.replyRecipient, length: 12),
+        'session': callerSessionId ?? route.sessionId,
+        'ms': watch.elapsedMilliseconds,
+      },
+    );
+    return msgId;
   }
 
   /// Reloads the local session catalog and publishes either a full snapshot
@@ -285,8 +311,10 @@ final class MultiSessionConnectorHost {
     if (projection.upserts.isEmpty && retractions.isEmpty) return;
     _queueRosterEntries(
       sessions: [
-        for (final row in projection.upserts) _catalogRosterRow(row),
+        for (final row in projection.upserts)
+          if (!row.isSubagent) _catalogRosterRow(row),
         ...retractions,
+        ..._subagentRetractions,
       ],
     );
   }
@@ -298,6 +326,7 @@ final class MultiSessionConnectorHost {
     _catalogPoller?.stop();
     _catalogPoller?.setActive(false);
     if (_sessions.isNotEmpty) {
+      final catalog = _rosterCatalog;
       _queueRosterEntries(
         agents: [
           for (final entry in _sessions.values)
@@ -309,8 +338,10 @@ final class MultiSessionConnectorHost {
             ),
         ],
         sessions: [
-          for (final row in normalizeSessionCatalog(_catalogEntries))
-            _catalogRosterRow(row, state: 'offline'),
+          for (final row in catalog) _catalogRosterRow(row, state: 'offline'),
+          for (final entry in _sessions.values)
+            if (catalog.every((row) => row.id != entry.session.sessionId))
+              _liveRosterRow(entry.session, state: 'offline'),
         ],
       );
       await _flushRoster();
@@ -396,9 +427,24 @@ final class MultiSessionConnectorHost {
 
   List<String> get _sessionNetworks => [?device.personalNetworkId];
 
+  /// The roster catalog WITHOUT subagent sessions (owner 2026-12-07:
+  /// subagents must not appear in the phone's session/agent list).
+  List<SessionCatalogEntry> get _rosterCatalog => normalizeSessionCatalog(
+    _catalogEntries,
+  ).where((row) => !row.isSubagent).toList();
+
+  /// Authoritative retractions for subagent rows published before the
+  /// filter: the daemon owns the catalog, so deleting them is safe and
+  /// cleans the server's stored projection (offline + networks=[]).
+  List<DeviceRosterSession> get _subagentRetractions => [
+    for (final row in _catalogEntries)
+      if (row.isSubagent)
+        DeviceRosterSession(id: row.id, state: 'offline', networks: const []),
+  ];
+
   void _queueLiveRoster({bool fullSnapshot = false}) {
     if (!_started || _phase != ConnectorLinkState.connected) return;
-    final catalog = normalizeSessionCatalog(_catalogEntries);
+    final catalog = _rosterCatalog;
     final catalogById = {for (final row in catalog) row.id: row};
     final agents = <DeviceRosterAgent>[
       for (final entry in _sessions.values)
@@ -410,8 +456,10 @@ final class MultiSessionConnectorHost {
         ),
     ];
     final sessions = <DeviceRosterSession>[
-      if (fullSnapshot)
+      if (fullSnapshot) ...[
         for (final row in catalog) _catalogRosterRow(row),
+        ..._subagentRetractions,
+      ],
       for (final entry in _sessions.values)
         if (!fullSnapshot || !catalogById.containsKey(entry.session.sessionId))
           catalogById[entry.session.sessionId] != null
@@ -421,14 +469,18 @@ final class MultiSessionConnectorHost {
     _queueRosterEntries(agents: agents, sessions: sessions);
   }
 
-  DeviceRosterSession _liveRosterRow(CliNetworkSession session) =>
-      DeviceRosterSession(
-        id: session.sessionId,
-        state: 'live',
-        networks: _sessionNetworks,
-        title: session.displayName,
-        path: session.cwd,
-      );
+  DeviceRosterSession _liveRosterRow(
+    CliNetworkSession session, {
+    String state = 'live',
+  }) => DeviceRosterSession(
+    id: session.sessionId,
+    state: state,
+    networks: _sessionNetworks,
+    title: (session.displayName?.trim().isNotEmpty ?? false)
+        ? session.displayName
+        : sessionCatalogCwdSlug(session.cwd ?? ''),
+    path: session.cwd,
+  );
 
   DeviceRosterSession _catalogRosterRow(
     SessionCatalogEntry row, {
@@ -512,6 +564,7 @@ final class MultiSessionConnectorHost {
       deviceId: device.deviceId,
       deviceToken: device.deviceToken,
       idFactory: idFactory,
+      traceSide: traceSide,
       onLog: onLog,
     );
     final dmCodec = DeviceDmCodec(keys: _dmKeys, deviceId: device.deviceId);
@@ -521,9 +574,14 @@ final class MultiSessionConnectorHost {
       outbox: outbox ?? MemoryOutboxStore(),
       decodeMail: _decodeDmMail,
       idFactory: idFactory,
+      traceSide: traceSide,
       onLog: onLog,
     );
     connector.presence.sessionMetadata = _presenceSessionMetadata;
+    // Every heartbeat's session rows carry their network memberships —
+    // without them the server's last-write-wins stored networks=[] and the
+    // Roster() read filter hid the sessions from every network.
+    connector.presence.sessionNetworks = () => _sessionNetworks;
     connector.presence.exposedSessions = () => <String>{
       for (final row in _catalogEntries) row.id,
       ..._sessions.keys,
@@ -563,16 +621,27 @@ final class MultiSessionConnectorHost {
 
   Future<DecodedMail> _decodeDmMail(NetworkEnvelope envelope) async {
     final parts = parseDeviceDmChannelId(envelope.channel ?? '');
-    if (parts == null || parts.deviceId != device.deviceId) {
+    if (parts == null) {
       throw StateError('non-local DM route left unacked');
     }
     final addressedAgent = agentAddress(parts.agentName, parts.deviceId);
-    if (envelope.from == addressedAgent && envelope.to != addressedAgent) {
-      return const DecodedMail(payload: '', ownEcho: true);
+    if (parts.deviceId == device.deviceId) {
+      // A LOCAL route: a same-device agent writing on its own channel —
+      // the own-reply-echo shape and the recipient guard apply here only.
+      if (envelope.from == addressedAgent && envelope.to != addressedAgent) {
+        return const DecodedMail(payload: '', ownEcho: true);
+      }
+      if (envelope.to != addressedAgent) {
+        throw StateError('DM channel/recipient mismatch left unacked');
+      }
     }
-    if (envelope.to != addressedAgent) {
-      throw StateError('DM channel/recipient mismatch left unacked');
-    }
+    // gh-2570: the server fans a DM out on the SENDER's dm channel, so on
+    // every remote recipient the route names a FOREIGN device — the normal
+    // inbound shape, not a misroute. The codec resolves the local key by
+    // `envelope.to` and produces typed permanent outcomes. The StateError
+    // that used to fire here was non-typed → handled as transient → the
+    // frame stayed unacked and looped in the server backlog (live incident
+    // 2026-12-05: mymac frame 3bc31bff redelivered for 30+ minutes).
     return _dmCodec!.decode(envelope);
   }
 
@@ -607,18 +676,23 @@ final class MultiSessionConnectorHost {
     final connector = _connector;
     final envelope = mail.envelope;
     final parts = parseDeviceDmChannelId(envelope.channel ?? '');
-    final addressedAgent = parts == null
+    final localRoute = parts != null && parts.deviceId == device.deviceId;
+    final channelAgent = parts == null
         ? null
         : agentAddress(parts.agentName, parts.deviceId);
+    // gh-2570: a fanout DM arrives on the SENDER's channel — the local
+    // recipient is `envelope.to`, and the reply route must be addressed
+    // FROM that local agent, not from the (remote) channel owner.
+    final addressedAgent = localRoute ? channelAgent : envelope.to;
     if (connector == null ||
         parts == null ||
-        parts.deviceId != device.deviceId ||
-        envelope.to != addressedAgent) {
+        addressedAgent == null ||
+        (localRoute && envelope.to != channelAgent)) {
       throw StateError('non-local DM write refused; original left unacked');
     }
     final route = DeviceDmReplyRoute.fromMail(
       mail,
-      currentAgentAddress: addressedAgent!,
+      currentAgentAddress: addressedAgent,
     );
     final target = _resolveTargetSession(mail, envelope);
     if (target == null) {
@@ -633,12 +707,25 @@ final class MultiSessionConnectorHost {
       );
       throw StateError('network DM queued / not listening; left unacked');
     }
+    final watch = Stopwatch()..start();
     await target.session.dmSink!(
       CliNetworkDm(
         mail: mail,
         senderLabel: _senderLabel(envelope.from ?? ''),
         replyAddress: route.toAddress(),
       ),
+    );
+    // The `inbox_write` trace line (session, sink ms) — the session
+    // confirmed its mailbox write (the daemon's dmSink is the loopback round
+    // trip to the CLI session, bounded by its delivery-ack wait); the ack
+    // follows.
+    _traceLine(
+      DmHop.inboxWrite,
+      msgId: mail.msgId,
+      fields: {
+        'session': target.session.sessionId,
+        'ms': watch.elapsedMilliseconds,
+      },
     );
     await sendDeviceDmReply(
       connector: connector,
@@ -658,7 +745,7 @@ final class MultiSessionConnectorHost {
     );
     final launcher = wakeLauncher;
     if (target == null || launcher == null) return false;
-    await _launchWakeOnce(launcher, target);
+    await _launchWakeOnce(launcher, target, msgId: mail.msgId);
     await sendDeviceDmReply(
       connector: _connector!,
       keys: _dmKeys,
@@ -685,16 +772,56 @@ final class MultiSessionConnectorHost {
 
   Future<void> _launchWakeOnce(
     CliNetworkSessionWakeLauncher launcher,
-    SessionCatalogEntry target,
-  ) async {
+    SessionCatalogEntry target, {
+    required String msgId,
+  }) async {
     if (!_wakingSessions.add(target.id)) return;
     try {
-      await launcher(cwd: target.cwd, sessionId: target.id);
+      final error = await launcher(cwd: target.cwd, sessionId: target.id);
+      // The `wake_launch` trace line (`target` = the woken session id,
+      // `rc` 0 ok / 1 refused, plus the failure class — the launcher's
+      // message may carry a path, so only its class is traced).
+      _traceLine(
+        DmHop.wakeLaunch,
+        msgId: msgId,
+        fields: {
+          'target': target.id,
+          'rc': error == null ? 0 : 1,
+          if (error != null) 'reason': _wakeFailureClass(error),
+        },
+      );
     } on Object {
       onLog?.call('shared connector wake launcher failed for ${target.id}');
+      _traceLine(
+        DmHop.wakeLaunch,
+        msgId: msgId,
+        fields: {'target': target.id, 'rc': 1, 'reason': 'threw'},
+      );
     } finally {
       _wakingSessions.remove(target.id);
     }
+  }
+
+  /// One `[dm-trace]` line through the `onLog` seam, tagged with the
+  /// host's [traceSide] (docs/dm-tracing.md).
+  void _traceLine(
+    DmHop hop, {
+    String msgId = '',
+    Map<String, Object?> fields = const {},
+  }) {
+    onLog?.call(
+      _trace.line(
+        hop,
+        msgId: msgId,
+        fields: {'side': traceSide ?? 'daemon', ...fields},
+      ),
+    );
+  }
+
+  static String _wakeFailureClass(String error) {
+    if (error.startsWith('working directory')) return 'cwd_missing';
+    if (error.startsWith('shell exec failed')) return 'exec_failed';
+    return 'error';
   }
 
   Map<String, ConnectorSessionMetadata> _presenceSessionMetadata() {

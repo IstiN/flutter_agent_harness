@@ -11,6 +11,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:http/http.dart' as http;
 
+typedef StringStringPair = (String, String);
+typedef DateTimeListPair = (DateTime, List<CatalogEntry>);
+
 /// Base URL of the fa_widgets rolling release. Asset names from
 /// `catalog.json` (`zip.file`, `icon` gallery copy) join against it.
 const String kDefaultWidgetsBaseUrl =
@@ -281,9 +284,10 @@ class CatalogService {
     if (!force) {
       final cached = await _readCache();
       if (cached != null) {
-        final age = _clock().difference(cached.$1);
+        final (cachedAt, cachedEntries) = cached;
+        final age = _clock().difference(cachedAt);
         if (age < kCatalogCacheTtl) {
-          return CatalogFetchResult(entries: cached.$2, stale: false);
+          return CatalogFetchResult(entries: cachedEntries, stale: false);
         }
       }
     }
@@ -304,8 +308,9 @@ class CatalogService {
     } on CatalogError catch (error) {
       final cached = await _readCache();
       if (cached != null) {
+        final (cachedAt, cachedEntries) = cached;
         return CatalogFetchResult(
-          entries: cached.$2,
+          entries: cachedEntries,
           stale: true,
           error: error,
         );
@@ -315,8 +320,9 @@ class CatalogService {
       // Transport-level failure (offline, DNS, timeout…).
       final cached = await _readCache();
       if (cached != null) {
+        final (cachedAt, cachedEntries) = cached;
         return CatalogFetchResult(
-          entries: cached.$2,
+          entries: cachedEntries,
           stale: true,
           error: error,
         );
@@ -635,7 +641,7 @@ class CatalogService {
     CatalogEntry entry,
     Map<String, Uint8List> files,
     Set<String> fetched,
-    List<(String, String)> pending,
+    List<StringStringPair> pending,
     String ref,
     String sourceDir, {
     required Uri entryDir,
@@ -731,7 +737,7 @@ class CatalogService {
     return entries;
   }
 
-  Future<(DateTime, List<CatalogEntry>)?> _readCache() async {
+  Future<DateTimeListPair?> _readCache() async {
     final text = (await _env.readTextFile(cacheFile)).valueOrNull;
     if (text == null) return null;
     try {

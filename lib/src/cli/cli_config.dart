@@ -9,11 +9,13 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:meta/meta.dart';
 import 'package:yaml/yaml.dart';
 
 import '../a2a/a2a_config.dart';
 import '../compaction/compaction_engine.dart';
 import '../compaction/tuning.dart';
+import '../compaction/tuning_env.dart' show parseCompactionEnvOverrides;
 import '../exceptions.dart';
 import '../mcp/mcp_config.dart';
 import '../model_roles/model_roles.dart';
@@ -46,7 +48,10 @@ import 'links_config.dart';
 import 'output_config.dart';
 import 'tui_status_line.dart';
 
-part 'config_save_merge.dart';
+import 'config_save_merge.dart';
+
+typedef BoolIntIntMapBoolQuint = (bool?, int?, int?, Map<String, int>?, bool?);
+typedef CapSource = ({int? cap, String? source});
 
 /// Parses the `logging:` section (issue #2117): console/file levels plus
 /// the optional line pattern and time format. Strict — a bad schema
@@ -607,9 +612,7 @@ ImageRegistryConfig? parseImagesSection(Object? node) {
 
 /// The five optional images knobs parsed from [node]; unset keys stay
 /// null (gh-1713 split of [parseImagesSection]).
-(bool?, int?, int?, Map<String, int>?, bool?) _parseImagesEntries(
-  YamlMap node,
-) {
+BoolIntIntMapBoolQuint _parseImagesEntries(YamlMap node) {
   bool? registry;
   int? maxPerRequest;
   int? maxBytesPerRequest;
@@ -2168,6 +2171,16 @@ LoggingConfig? loadProjectLoggingSection(String projectDir) {
   }
 }
 
+/// The `FA_COMPACTION__*` env channel for THIS process (gh-2582): the
+/// CLI/serve hosts read the process environment the same way the queue
+/// env scope does. Pure — [env] is injected (bin passes
+/// `Platform.environment`); hosts without an environment pass an empty
+/// map and the channel stays silent. Strict: a bad value or an unknown
+/// `FA_COMPACTION__*` name throws [ConfigException] — the boot fails
+/// loud, never silently runs the default policy.
+CompactionTuning? compactionTuningEnvOverride(Map<String, String> env) =>
+    parseCompactionEnvOverrides(env);
+
 /// Loads the PROJECT-level `compaction:` trigger tuning keys from
 /// `<projectDir>/.fah/config.yaml` (gh-2098) — the trigger policy
 /// travels with the repo the same way the engine choice does. Null when
@@ -2230,7 +2243,7 @@ bool? loadProjectWireDump(String projectDir) =>
 /// the more specific intent (the app already loads it through
 /// [loadProjectContextWindowCap]; the CLI used to ignore it: a tester's
 /// `25000` was silently dropped). `source` is `null` when no cap applies.
-({int? cap, String? source}) resolveContextWindowCap({
+CapSource resolveContextWindowCap({
   required int? userCap,
   required int? projectCap,
 }) => switch (projectCap) {
@@ -2319,7 +2332,8 @@ final Map<String, Future<void>> _configWriteOps = <String, Future<void>>{};
 
 /// Runs [op] after every previously queued write on [filePath] completes.
 /// A failure never poisons the chain for later callers.
-Future<T> _serializedConfigWrite<T>(String filePath, Future<T> Function() op) {
+@internal
+Future<T> serializedConfigWrite<T>(String filePath, Future<T> Function() op) {
   final result = (_configWriteOps[filePath] ?? Future<void>.value()).then(
     (_) => op(),
   );
@@ -2352,7 +2366,7 @@ int _configTmpCounter = 0;
 /// whole render wins, exactly as before this parameter existed.
 ///
 /// Project targeting on [projectDir]: a changed project-capable section
-/// ([_projectSaveSections]) that LIVES in `<projectDir>/.fah/config.yaml`
+/// ([projectSaveSections]) that LIVES in `<projectDir>/.fah/config.yaml`
 /// is written THERE — the project scope wins at boot wholesale, so that
 /// is where an edit must land — and the global file keeps its bytes.
 /// `tools:` is never targeted (its project scope is per-key stacked live;
@@ -2384,22 +2398,22 @@ Future<void> saveCliConfig(
   // independent destination anyway.
   final targeted = (projectDir == null || forceGlobal)
       ? const <String>{}
-      : await _saveChangedProjectSections(
+      : await saveChangedProjectSections(
           projectDir: projectDir,
           config: config,
           base: base,
           globalConfigPath: file.path,
         );
-  await _serializedConfigWrite(file.path, () async {
+  await serializedConfigWrite(file.path, () async {
     final diskText = file.existsSync() ? file.readAsStringSync() : '';
-    final merged = _mergeWithOnDisk(file, config, diskText);
-    final (:emitted, :removed) = _threeWayEmit(merged, base);
+    final merged = mergeWithOnDisk(file, config, diskText);
+    final (:emitted, :removed) = threeWayEmit(merged, base);
     // The sections the project write took over are dropped from the
     // global emit (their global copy stays byte-identical — shadowed,
     // never re-rendered).
     final finalText = _preserveDiskSections(
       diskText,
-      _dropTopLevelBlocks(emitted, targeted),
+      dropTopLevelBlocks(emitted, targeted),
       threeWay: base != null,
       removedKeys: removed,
     );
@@ -2407,7 +2421,7 @@ Future<void> saveCliConfig(
     // must not touch the file (no mtime churn, no canonicalizing rewrite
     // when the emitter already matches the disk, no writer race noise).
     if (finalText == diskText) return;
-    await _atomicConfigWrite(file, finalText);
+    await atomicConfigWrite(file, finalText);
   });
 }
 
@@ -2415,7 +2429,8 @@ Future<void> saveCliConfig(
 /// concurrent reader never observes a torn document and a crash mid-write
 /// leaves the previous content intact. Shared by the global and the
 /// project config writes.
-Future<void> _atomicConfigWrite(File file, String text) async {
+@internal
+Future<void> atomicConfigWrite(File file, String text) async {
   final tmp = File('${file.path}.tmp.$pid.${_configTmpCounter++}');
   await tmp.writeAsString(text);
   try {
@@ -2515,8 +2530,8 @@ String _preserveDiskSections(
   var result = emitted;
   if (diskText.trim().isEmpty) return result;
   for (final key in _diskPreservedSections) {
-    if (_topLevelYamlBlock(result, key) != null) continue;
-    final block = _topLevelYamlBlock(diskText, key);
+    if (topLevelYamlBlock(result, key) != null) continue;
+    final block = topLevelYamlBlock(diskText, key);
     if (block != null && !removedKeys.contains(key)) result = '$result$block';
   }
   if (!threeWay) return result;
@@ -2531,9 +2546,9 @@ String _reattachUnlistedDiskBlocks(
   String diskText,
   Set<String> removedKeys,
 ) {
-  for (final entry in _topLevelYamlBlocks(diskText).entries) {
+  for (final entry in topLevelYamlBlocks(diskText).entries) {
     if (removedKeys.contains(entry.key)) continue;
-    if (_topLevelYamlBlock(result, entry.key) != null) continue;
+    if (topLevelYamlBlock(result, entry.key) != null) continue;
     result = '$result${entry.value}';
   }
   return result;
@@ -2543,7 +2558,8 @@ String _reattachUnlistedDiskBlocks(
 /// [config]'s intended save (name-keyed union, see [saveCliConfig]).
 /// A missing or empty file merges nothing; an unparseable one throws
 /// [ConfigException] — never merge onto (and thereby persist) defaults.
-CliConfig _mergeWithOnDisk(File file, CliConfig config, String diskText) {
+@internal
+CliConfig mergeWithOnDisk(File file, CliConfig config, String diskText) {
   if (!file.existsSync()) return config;
   final content = diskText;
   if (content.trim().isEmpty) return config;

@@ -312,11 +312,22 @@ void main() {
       },
     );
 
-    test('email is never accepted as the immutable subject', () {
+    test('an email-shaped sub is a valid opaque subject (gh-2657 R1)', () {
+      // Auth0/Firebase/AIN-style issuers sign `sub = <email>`; the subject
+      // is opaque — emptiness and control characters stay invalid.
+      const CloudIdentity(
+        tenantId: 'tenant',
+        subject: 'user\u0040example.com',
+        deviceId: 'device',
+        authGeneration: 1,
+      ).validate();
+    });
+
+    test('a subject with control characters is rejected', () {
       expect(
         () => const CloudIdentity(
           tenantId: 'tenant',
-          subject: 'user\u0040example.com',
+          subject: 'bad\u0007subject',
           deviceId: 'device',
           authGeneration: 1,
         ).validate(),
@@ -462,6 +473,110 @@ void main() {
         ),
       );
       expect(ok.hostConnection!.sessionBridge.key, 'A.z_9-X');
+    });
+
+    group('sessionAdopt (gh-2657)', () {
+      test('parses the declared section', () {
+        final config = FaProductConfig.fromJson(
+          _valid(
+            featureFlags: <Object?>[],
+            hostConnection: _hostConnection(
+              sessionAdopt: {
+                'storage': 'localStorage',
+                'accessKey': 'flutter.ainAccess',
+                'refreshKey': 'flutter.ainRefresh',
+              },
+            ),
+          ),
+        );
+        final adopt = config.hostConnection!.sessionAdopt;
+        expect(adopt, isNotNull);
+        expect(adopt!.storage, 'localStorage');
+        expect(adopt.accessKey, 'flutter.ainAccess');
+        expect(adopt.refreshKey, 'flutter.ainRefresh');
+      });
+
+      test('absent section reads null (stock behavior byte-identical)', () {
+        expect(
+          FaProductConfig.fromJson(
+            _valid(
+              featureFlags: <Object?>[],
+              hostConnection: _hostConnection(),
+            ),
+          ).hostConnection!.sessionAdopt,
+          isNull,
+        );
+        expect(FaProductConfig.stock.hostConnection, isNull);
+      });
+
+      test('storage is localStorage only and keys are strict', () {
+        for (final bad in [
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'cookie',
+              'accessKey': 'a',
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': '',
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': 'bad key!',
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': 'x' * 65,
+              'refreshKey': 'r',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {
+              'storage': 'localStorage',
+              'accessKey': 'a',
+              'refreshKey': '',
+            },
+          ),
+          _hostConnection(
+            sessionAdopt: {'storage': 'localStorage', 'refreshKey': 'r'},
+          ),
+          _hostConnection(
+            sessionAdopt: {'storage': 'localStorage', 'accessKey': 'a'},
+          ),
+          _hostConnection(sessionAdopt: {'accessKey': 'a', 'refreshKey': 'r'}),
+          _hostConnection(sessionAdopt: 'localStorage'),
+        ]) {
+          expect(
+            () => FaProductConfig.fromJson(
+              _valid(featureFlags: <Object?>[], hostConnection: bad),
+            ),
+            throwsFormatException,
+            reason: 'sessionAdopt case: $bad',
+          );
+        }
+        final ok = FaProductConfig.fromJson(
+          _valid(
+            featureFlags: <Object?>[],
+            hostConnection: _hostConnection(
+              sessionAdopt: {
+                'storage': 'localStorage',
+                'accessKey': 'A.z_9-X',
+                'refreshKey': 'r.2',
+              },
+            ),
+          ),
+        );
+        expect(ok.hostConnection!.sessionAdopt!.accessKey, 'A.z_9-X');
+      });
     });
 
     test('defaultModel is required opaque text 1..200 chars', () {
@@ -943,6 +1058,573 @@ void main() {
       expect(warnings.single, contains('headerLinks'));
     });
   });
+
+  group('product left rail (gh-2567)', () {
+    test('stock has no rail and the chat logo click', () {
+      expect(FaProductConfig.stock.rail, isNull);
+      expect(FaProductConfig.stock.hasRail, isFalse);
+      expect(FaProductConfig.stock.logoClick.isChat, isTrue);
+    });
+
+    test('absent rail and brand keep stock behavior without warnings', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson(
+        _valid(),
+        onWarning: warnings.add,
+      );
+      expect(config.rail, isNull);
+      expect(config.hasRail, isFalse);
+      expect(config.logoClick.isChat, isTrue);
+      expect(warnings, isEmpty);
+    });
+
+    test('parses brand, link, and sessionFilters entries in order', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'brand': {
+          'logoClick': {'url': 'https://host.example/home'},
+        },
+        'rail': [
+          {'type': 'brand'},
+          {
+            'type': 'link',
+            'label': ' Pricing ',
+            'url': '  https://example.com/pricing  ',
+            'icon': 'payments',
+          },
+          {
+            'type': 'link',
+            'label': 'Docs',
+            'url': 'http://localhost:8080/docs',
+          },
+          {'type': 'sessionFilters'},
+        ],
+      });
+
+      expect(config.hasRail, isTrue);
+      final rail = config.rail!;
+      expect(rail, hasLength(4));
+      expect(rail[0], isA<FaProductRailBrand>());
+      final link0 = rail[1] as FaProductRailLink;
+      expect(link0.label, 'Pricing');
+      expect(link0.url, Uri.parse('https://example.com/pricing'));
+      expect(link0.icon, 'payments');
+      final link1 = rail[2] as FaProductRailLink;
+      expect(link1.label, 'Docs');
+      expect(link1.icon, isNull);
+      expect(rail[3], isA<FaProductRailSessionFilters>());
+      expect(config.railHasBrand, isTrue);
+      expect(config.railHasSessionFilters, isTrue);
+      expect(config.railLinks.map((link) => link.label), ['Pricing', 'Docs']);
+      expect(config.logoClick.url, Uri.parse('https://host.example/home'));
+      expect(config.logoClick.isChat, isFalse);
+      expect(
+        () => config.rail!.add(const FaProductRailBrand()),
+        throwsUnsupportedError,
+      );
+    });
+
+    test(
+      'rail links drop malformed entries with warnings, keeping the rest',
+      () {
+        final warnings = <String>[];
+        final config = FaProductConfig.fromJson({
+          ..._valid(),
+          'rail': [
+            {'type': 'link', 'label': 'Before', 'url': 'https://example.com/a'},
+            {'type': 'link', 'label': 'JS', 'url': 'javascript:alert(1)'},
+            {'type': 'link', 'label': '', 'url': 'https://example.com/b'},
+            {'type': 'link', 'label': 'No url'},
+            {
+              'type': 'link',
+              'label': 'Bad icon',
+              'url': 'https://example.com/c',
+              'icon': 'not_an_icon',
+            },
+            'not-an-entry',
+            {'type': 'teleport'},
+            {'label': 'No type', 'url': 'https://example.com/d'},
+            {'type': 'link', 'label': 'After', 'url': 'https://example.com/e'},
+            {'type': 'sessionFilters'},
+          ],
+        }, onWarning: warnings.add);
+
+        final rail = config.rail!;
+        expect(rail, hasLength(3));
+        expect((rail[0] as FaProductRailLink).label, 'Before');
+        expect((rail[1] as FaProductRailLink).label, 'After');
+        expect(rail[2], isA<FaProductRailSessionFilters>());
+        expect(warnings, hasLength(7));
+        expect(warnings.join('\n'), contains('rail[5]'));
+        expect(warnings.join('\n'), contains('rail[6]'));
+      },
+    );
+
+    test('a malformed rail container is ignored with a warning', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': 'not-a-list',
+      }, onWarning: warnings.add);
+      expect(config.rail, isNull);
+      expect(warnings.single, contains('rail'));
+    });
+
+    test('logoClick variants parse to chat, url, and none', () {
+      expect(
+        FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': {'logoClick': 'chat'},
+        }).logoClick.isChat,
+        isTrue,
+      );
+      final none = FaProductConfig.fromJson({
+        ..._valid(),
+        'brand': {'logoClick': 'none'},
+      }).logoClick;
+      expect(none.isChat, isFalse);
+      expect(none.url, isNull);
+
+      final url = FaProductConfig.fromJson({
+        ..._valid(),
+        'brand': {
+          'logoClick': {'url': 'https://host.example/landing'},
+        },
+      }).logoClick;
+      expect(url.url, Uri.parse('https://host.example/landing'));
+    });
+
+    test('an absent brand section defaults logoClick to chat', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {'type': 'sessionFilters'},
+        ],
+      });
+      expect(config.logoClick.isChat, isTrue);
+    });
+
+    test(
+      'a malformed brand section or logoClick warns and falls back to chat',
+      () {
+        final warnings = <String>[];
+        final config = FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': 'nope',
+          'rail': [
+            {'type': 'brand'},
+          ],
+        }, onWarning: warnings.add);
+        expect(config.logoClick.isChat, isTrue);
+
+        final badValue = FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': {'logoClick': 'teleport'},
+        }, onWarning: warnings.add);
+        expect(badValue.logoClick.isChat, isTrue);
+
+        final badUrl = FaProductConfig.fromJson({
+          ..._valid(),
+          'brand': {
+            'logoClick': {'url': 'javascript:alert(1)'},
+          },
+        }, onWarning: warnings.add);
+        expect(badUrl.logoClick.isChat, isTrue);
+        expect(warnings, hasLength(3));
+        expect(warnings.join('\n'), contains('logoClick'));
+      },
+    );
+
+    test('rail presence deprecates headerLinks: wide rail owns navigation, '
+        'narrow keeps the links', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': [
+          {'label': 'Pricing', 'url': 'https://example.com/p'},
+        ],
+        'rail': [
+          {'type': 'link', 'label': 'Pricing', 'url': 'https://example.com/p'},
+          {'type': 'sessionFilters'},
+        ],
+      }, onWarning: warnings.add);
+      // The rail is a wide-only surface (ticket E3): parsing keeps the
+      // declared links as the narrow-form-factor header fallback while
+      // warning that the wide navigation moved into the rail.
+      expect(config.headerLinks, hasLength(1));
+      expect(config.railLinks, hasLength(1));
+      expect(warnings.join('\n'), contains('headerLinks'));
+      expect(warnings.join('\n'), contains('deprecated'));
+      expect(warnings.join('\n'), contains('narrow'));
+    });
+
+    test('headerLinks without rail keep working with no deprecation', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'headerLinks': [
+          {'label': 'Pricing', 'url': 'https://example.com/p'},
+        ],
+      }, onWarning: warnings.add);
+      expect(config.headerLinks, hasLength(1));
+      expect(warnings, isEmpty);
+    });
+
+    test('every declarative rail icon name is a stable snake_case id', () {
+      for (final name in faProductRailIconNames) {
+        expect(
+          RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(name),
+          isTrue,
+          reason: 'icon name "$name" must be snake_case',
+        );
+      }
+      expect(faProductRailIconNames, contains('open_in_new'));
+      expect(faProductRailIconNames, contains('payments'));
+      expect(faProductRailIconNames, isNot(contains('not_an_icon')));
+    });
+  });
+
+  group('product rail app entries, flutterApps and panel mode (gh-2620)', () {
+    test(
+      'stock has no app rail entries, no flutterApps and auto panel mode',
+      () {
+        final config = FaProductConfig.fromJson({
+          'productId': 'p',
+          'displayName': 'Test',
+        });
+        expect(config.rail, isNull);
+        expect(config.flutterApps, isEmpty);
+        expect(config.panelMode, FaProductPanelMode.auto);
+      },
+    );
+
+    test('an app rail entry parses id, dock and material icon', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app', 'id': 'pricing', 'dock': 'left', 'icon': 'payments'},
+        ],
+      });
+      final app = config.rail!.single as FaProductRailApp;
+      expect(app.appId, 'pricing');
+      expect(app.dock, FaProductPanelDock.left);
+      expect(app.icon, isA<FaProductMaterialIcon>());
+      expect((app.icon as FaProductMaterialIcon).name, 'payments');
+    });
+
+    test('dock defaults to auto and may be omitted with the icon', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app', 'id': 'pricing'},
+        ],
+      });
+      final app = config.rail!.single as FaProductRailApp;
+      expect(app.dock, FaProductPanelDock.auto);
+      expect(app.icon, isNull);
+    });
+
+    test('an svg rail icon carries the sanitized source', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'icon': {
+              'svg':
+                  '<svg xmlns="http://www.w3.org/2000/svg" '
+                  'viewBox="0 0 24 24"><path d="M1 1h4v4H1z"/></svg>',
+            },
+          },
+        ],
+      });
+      final app = config.rail!.single as FaProductRailApp;
+      final svg = app.icon! as FaProductSvgIconRef;
+      expect(svg.source, contains('<path'));
+    });
+
+    test('a dangerous svg icon drops the entry with a warning', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'icon': {
+              'svg':
+                  '<svg viewBox="0 0 24 24">'
+                  '<script>alert(1)</script></svg>',
+            },
+          },
+          {'type': 'brand'},
+        ],
+      }, onWarning: warnings.add);
+      expect(warnings, isNotEmpty);
+      expect(config.rail!.single, isA<FaProductRailBrand>());
+    });
+
+    test('app entries drop malformed ids with warnings', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app'},
+          {'type': 'app', 'id': '   '},
+          {'type': 'app', 'id': 'ok', 'dock': 'diagonal'},
+          {'type': 'app', 'id': 'ok2', 'icon': 'not_a_material_name'},
+        ],
+      }, onWarning: warnings.add);
+      // The invalid icon drops its whole entry (same rule as rail links).
+      expect(config.rail, hasLength(1));
+      expect(warnings, hasLength(4));
+      expect(
+        (config.rail![0] as FaProductRailApp).dock,
+        FaProductPanelDock.auto,
+      );
+    });
+
+    test('duplicate app ids keep the first entry and warn (E4)', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'rail': [
+          {'type': 'app', 'id': 'pricing', 'dock': 'left'},
+          {'type': 'app', 'id': 'pricing', 'dock': 'right'},
+        ],
+      }, onWarning: warnings.add);
+      final apps = config.rail!.whereType<FaProductRailApp>().toList();
+      expect(apps, hasLength(1));
+      expect(apps.single.dock, FaProductPanelDock.left);
+      expect(warnings.join(' '), contains('pricing'));
+    });
+
+    test('flutterApps parse ids, entries, docks and permissions', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'flutterApps': [
+          {
+            'id': 'clock',
+            'entry': 'clockPanelEntry',
+            'title': 'Clock',
+            'docks': ['left', 'right'],
+            'permissions': ['storage'],
+          },
+          {'id': 'crm', 'entry': 'crmPanelEntry', 'title': 'CRM'},
+        ],
+      });
+      expect(config.flutterApps, hasLength(2));
+      final clock = config.flutterApps.first;
+      expect(clock.id, 'clock');
+      expect(clock.entry, 'clockPanelEntry');
+      expect(clock.title, 'Clock');
+      expect(clock.docks, [FaProductPanelDock.left, FaProductPanelDock.right]);
+      expect(clock.permissions, ['storage']);
+      final crm = config.flutterApps.last;
+      expect(crm.docks, [FaProductPanelDock.left, FaProductPanelDock.right]);
+      expect(crm.permissions, isEmpty);
+    });
+
+    test('flutterApps drop malformed entries with warnings', () {
+      final warnings = <String>[];
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'flutterApps': [
+          {'id': '', 'entry': 'a', 'title': 'x'},
+          {'id': 'b', 'entry': '', 'title': 'x'},
+          {'id': 'c', 'entry': 'ok entry', 'title': 'x'},
+          {'id': 'ok', 'entry': 'okEntry', 'title': 'y'},
+          {'id': 'ok', 'entry': 'dupEntry', 'title': 'z'},
+        ],
+      }, onWarning: warnings.add);
+      expect(config.flutterApps, hasLength(1));
+      expect(config.flutterApps.single.entry, 'okEntry');
+      expect(warnings, hasLength(4));
+    });
+
+    test('flutterApps icon accepts material names and svg', () {
+      final config = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'flutterApps': [
+          {
+            'id': 'clock',
+            'entry': 'clockPanelEntry',
+            'title': 'Clock',
+            'icon': 'work',
+          },
+          {
+            'id': 'crm',
+            'entry': 'crmPanelEntry',
+            'title': 'CRM',
+            'icon': {
+              'svg':
+                  '<svg xmlns="http://www.w3.org/2000/svg" '
+                  'viewBox="0 0 24 24"><rect width="8" height="8"/></svg>',
+            },
+          },
+        ],
+      });
+      expect(config.flutterApps[0].icon, isA<FaProductMaterialIcon>());
+      expect(config.flutterApps[1].icon, isA<FaProductSvgIconRef>());
+    });
+
+    test('panels: single parses; unknown values fall back with a warning', () {
+      final single = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'panels': 'single',
+      });
+      expect(single.panelMode, FaProductPanelMode.single);
+      final warnings = <String>[];
+      final fallback = FaProductConfig.fromJson({
+        'productId': 'p',
+        'displayName': 'Test',
+        'panels': 'triple',
+      }, onWarning: warnings.add);
+      expect(fallback.panelMode, FaProductPanelMode.auto);
+      expect(warnings, isNotEmpty);
+    });
+
+    test(
+      'flutterApps stay absent from stock profiles and stock stays byte-stable',
+      () {
+        final warnings = <String>[];
+        final config = FaProductConfig.fromJson({
+          'productId': 'p',
+          'displayName': 'Test',
+        }, onWarning: warnings.add);
+        expect(config.flutterApps, isEmpty);
+        expect(warnings, isEmpty);
+      },
+    );
+  });
+  group('driveSync profile block (gh-2618)', () {
+    test('parses mode/endpoint/budgets; lazy is the default mode', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(
+          mode: 'eager',
+          cacheBudgetBytes: 1024,
+          maxFileBytes: 2048,
+        ),
+      });
+      expect(config.driveSyncConfig, isNotNull);
+      expect(config.driveSyncConfig!.mode, DriveSyncMode.eager);
+      expect(
+        config.driveSyncConfig!.endpoint,
+        Uri.parse('https://platform.example/v1'),
+      );
+      expect(config.driveSyncConfig!.cacheBudgetBytes, 1024);
+      expect(config.driveSyncConfig!.maxFileBytes, 2048);
+      expect(config.driveSyncEnabled, isTrue);
+
+      final defaults = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(),
+      });
+      expect(
+        defaults.driveSyncConfig!.mode,
+        DriveSyncMode.lazy,
+        reason: 'lazy is the profile default',
+      );
+      expect(
+        defaults.driveSyncConfig!.cacheBudgetBytes,
+        FaDriveSyncConfig.defaultCacheBudgetBytes,
+      );
+      expect(
+        defaults.driveSyncConfig!.maxFileBytes,
+        FaDriveSyncConfig.defaultMaxFileBytes,
+      );
+    });
+
+    test('flag-gated: config without the driveSync flag is not enabled', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'driveSync': _validDriveSync(),
+      });
+      expect(config.driveSyncConfig, isNotNull);
+      expect(config.driveSyncEnabled, isFalse);
+      expect(FaProductConfig.stock.driveSyncEnabled, isFalse);
+    });
+
+    test('I7: enabling driveSync suppresses the legacy Drive rail slot', () {
+      final driveSyncProduct = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'drive', 'driveSync'],
+        'drive': {'provider': 'jsr', 'extensionId': 'ext-1'},
+        'driveSync': _validDriveSync(),
+      });
+      expect(
+        driveSyncProduct.driveEnabled,
+        isFalse,
+        reason: 'products with driveSync MUST NOT render the Drive section',
+      );
+
+      final jsrOnlyProduct = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'drive'],
+        'drive': {'provider': 'jsr', 'extensionId': 'ext-1'},
+      });
+      expect(
+        jsrOnlyProduct.driveEnabled,
+        isTrue,
+        reason: 'legacy jsr browser products keep the slot',
+      );
+    });
+
+    test('malformed blocks drop the feature with a warning, not a crash', () {
+      String? warning;
+      final dropped = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(endpoint: 'http://insecure.example/v1'),
+      }, onWarning: (message) => warning = message);
+      expect(
+        dropped.driveSyncConfig,
+        isNull,
+        reason: 'non-HTTPS endpoint drops the block (exfiltration gate)',
+      );
+      expect(warning, isNotNull);
+
+      final notAMap = FaProductConfig.fromJson({
+        ..._valid(),
+        'driveSync': 'lazy',
+      }, onWarning: (message) => warning = message);
+      expect(notAMap.driveSyncConfig, isNull);
+      expect(warning, isNotNull);
+
+      final noEndpoint = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(endpoint: null),
+      }, onWarning: (message) => warning = message);
+      expect(noEndpoint.driveSyncConfig, isNull);
+
+      final badMode = FaProductConfig.fromJson({
+        ..._valid(),
+        'featureFlags': const ['cloudSync', 'driveSync'],
+        'driveSync': _validDriveSync(mode: 'turbo'),
+      });
+      expect(badMode.driveSyncConfig, isNotNull);
+      expect(
+        badMode.driveSyncConfig!.mode,
+        DriveSyncMode.lazy,
+        reason: 'unknown mode falls back to the lazy default',
+      );
+    });
+  });
 }
 
 /// The hostConnection section under test, with every field overridable.
@@ -968,6 +1650,7 @@ Map<String, Object?> _hostConnection({
     'errorCode': 'limit_reached',
     'url': 'https://app.example/',
   },
+  Object? sessionAdopt,
   Object? apiKeyValue,
 }) {
   final json = <String, Object?>{
@@ -978,6 +1661,7 @@ Map<String, Object?> _hostConnection({
     'modelRoles': ?modelRoles,
     'mediaSlots': ?mediaSlots,
     'quota': ?quota,
+    'sessionAdopt': ?sessionAdopt,
   };
   // Placed at the TOP level of the section object (never a URL field) so
   // the recursive secret rejection is what fires.
@@ -1028,3 +1712,15 @@ Map<String, Object?> _valid({
   if (extension case final value?) json['extension'] = value;
   return json;
 }
+
+Map<String, Object?> _validDriveSync({
+  Object? mode,
+  Object? endpoint = 'https://platform.example/v1',
+  Object? cacheBudgetBytes,
+  Object? maxFileBytes,
+}) => {
+  'mode': ?mode,
+  'endpoint': ?endpoint,
+  'cacheBudgetBytes': ?cacheBudgetBytes,
+  'maxFileBytes': ?maxFileBytes,
+};

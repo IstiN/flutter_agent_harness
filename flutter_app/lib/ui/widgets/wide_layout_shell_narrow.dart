@@ -1,40 +1,58 @@
-part of 'wide_layout_shell.dart';
+import 'dart:async';
+import 'dart:math' as math;
 
-extension _WideLayoutShellNarrow on _WideLayoutShellState {
+
+import 'package:fa/l10n/l10n_ext.dart';
+
+import 'package:fa/ui/widgets/fa_mark.dart';
+import 'package:fa/ui/chats/chat_list_entry.dart';
+import 'package:fa/ui/chats/chat_list_panel.dart';
+import 'package:fa/ui/widgets/sidebar_sessions_list.dart';
+import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter/material.dart';
+
+import 'wide_layout_shell.dart';
+import 'wide_layout_shell_session_lifecycle.dart';
+import 'wide_layout_shell_settings.dart';
+import 'wide_layout_shell_presentation.dart';
+/// Internal: shared across the wide_layout_shell facade files.
+extension WideLayoutShellNarrow on WideLayoutShellState {
   /// Opens a Local-section row through the existing open flow (live via
   /// the relay/switch, persisted via the clone path), then clears the
   /// row's unread count the same way the chat list does.
-  Future<void> _openLocalEntry(ChatListEntry entry) async {
+  Future<void> openLocalEntry(ChatListEntry entry) async {
     if (entry.kind != ChatListEntryKind.localAgent) return;
-    await _openCollapsedChatEntry(entry);
+    await openCollapsedChatEntry(entry);
   }
 
-  Future<void> _openCollapsedChatEntry(ChatListEntry entry) async {
-    await _openChatEntry(entry);
-    await _chatController.markOpened(entry);
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openCollapsedChatEntry(ChatListEntry entry) async {
+    await openChatEntry(entry);
+    await chatController.markOpened(entry);
   }
 
-  Future<void> _openChatEntry(ChatListEntry entry) async {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openChatEntry(ChatListEntry entry) async {
     if (entry.kind == ChatListEntryKind.localAgent) {
       final live = widget.manager.sessions
           .where((session) => session.id == entry.id.value)
           .firstOrNull;
       if (live != null) {
-        if (_isNarrow) {
-          await _openNarrowLiveSession(entry.id.value);
+        if (isNarrow) {
+          await openNarrowLiveSession(entry.id.value);
         } else {
-          _openLiveSession(entry.id.value);
+          openLiveSession(entry.id.value);
         }
         return;
       }
-      final persisted = _persistedSessions
+      final persisted = persistedSessions
           .where((session) => session.id == entry.id.value)
           .firstOrNull;
       if (persisted != null) {
-        if (_isNarrow) {
-          await _openNarrowPersistedSession(persisted);
+        if (isNarrow) {
+          await openNarrowPersistedSession(persisted);
         } else {
-          await _openPersistedSession(persisted);
+          await openPersistedSession(persisted);
         }
       }
       return;
@@ -46,7 +64,7 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
     if (entry.kind == ChatListEntryKind.networkChannel &&
         mode != null &&
         networkId != null) {
-      await _openNetworkChannel(entry, manager, mode);
+      await openNetworkChannel(entry, manager, mode);
       return;
     }
     // Network-agent detail is separate; management remains a secondary
@@ -54,19 +72,20 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
     await showChatNetworksDialog(context, manager: manager, networkMode: mode);
   }
 
-  Future<void> _showChatEntryMenu(ChatListEntry entry, Rect anchor) async {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> showChatEntryMenu(ChatListEntry entry, Rect anchor) async {
     if (entry.kind != ChatListEntryKind.localAgent) return;
     final live = widget.manager.sessions
         .where((session) => session.id == entry.id.value)
         .firstOrNull;
-    final persisted = _persistedSessions
+    final persisted = persistedSessions
         .where((session) => session.id == entry.id.value)
         .firstOrNull;
     if (live == null && persisted == null) return;
     await showSessionActionsMenu(
       context,
       manager: widget.manager,
-      namesStore: widget.sessionNamesStore ?? _namesStore,
+      namesStore: widget.sessionNamesStore ?? namesStore,
       live: live,
       persisted: persisted,
       anchor: anchor,
@@ -74,15 +93,16 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
       createdAt:
           entry.lastActivity ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-      onDeleted: _reloadPersistedSessions,
+      onDeleted: reloadPersistedSessions,
     );
   }
 
-  // Per-section surface switch, extracted from [_buildNarrowBody] so the
+  // Per-section surface switch, extracted from [buildNarrowBody] so the
   // shared top-inset wrap stays a straight line (the CRAP ladder counts
   // the switch arms against this method's coverage).
-  Widget _buildNarrowBody(FahColors colors) {
-    final base = _narrowSectionSurface(colors);
+  /// Internal: shared across the wide_layout_shell facade files.
+  Widget buildNarrowBody(FahColors colors) {
+    final base = narrowSectionSurface(colors);
     // One shared titlebar inset for every narrow section (the wide sidebar
     // panels are flush with the window edge and clear it themselves —
     // ChatListPanel adds the same inset when not compact).
@@ -95,7 +115,7 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
     // gap). padding.top is 0 on desktop, so this is a no-op there.
     final positioned = Padding(
       padding: EdgeInsets.only(top: inset),
-      child: _section == _WideShellSection.apps
+      child: section == WideShellSection.apps
           ? MediaQuery.removePadding(
               context: context,
               removeTop: true,
@@ -104,21 +124,21 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
           : base,
     );
     final showPresentation =
-        _presentationMounted || _presentationReveal.value > 0;
+        presentationMounted || presentationReveal.value > 0;
     // The presented surface (app or Files) fades in/out over the section.
-    final surface = showPresentation ? _buildPresentedSurface() : null;
+    final surface = showPresentation ? buildPresentedSurface() : null;
     return Stack(
       children: [
         positioned,
-        if (_appPresentation == null && _runningApps.isNotEmpty)
-          Positioned.fill(child: Offstage(child: _buildRunningAppsStack())),
+        if (appPresentation == null && runningApps.isNotEmpty)
+          Positioned.fill(child: Offstage(child: buildRunningAppsStack())),
         if (surface != null)
           Positioned.fill(
             child: AnimatedBuilder(
-              animation: _presentationReveal,
+              animation: presentationReveal,
               builder: (context, _) {
                 final t = Curves.easeInOutCubic.transform(
-                  _presentationReveal.value,
+                  presentationReveal.value,
                 );
                 return IgnorePointer(
                   ignoring: t < .02,
@@ -127,18 +147,19 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
               },
             ),
           ),
-        if (_runningApps.isNotEmpty)
+        if (runningApps.isNotEmpty)
           Positioned(
             right: 0,
             top: 88,
             bottom: 88,
-            child: Center(child: _buildRunningAppsDock()),
+            child: Center(child: buildRunningAppsDock()),
           ),
       ],
     );
   }
 
-  Future<void> _openNarrowProfile() async {
+  /// Internal: shared across the wide_layout_shell facade files.
+  Future<void> openNarrowProfile() async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (routeContext) => Scaffold(
@@ -157,7 +178,7 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
                     child: FaBrandTile(size: 64),
                   ),
                 ),
-                if (widget.networkSessions != null && _networksVisible)
+                if (widget.networkSessions != null && networksVisible)
                   ListTile(
                     key: const ValueKey('narrowProfileNetworks'),
                     leading: const Icon(Icons.hub_outlined),
@@ -175,14 +196,14 @@ extension _WideLayoutShellNarrow on _WideLayoutShellState {
                   leading: const Icon(Icons.folder_outlined),
                   title: Text(context.l10n.chatFilesTooltip),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => unawaited(_openFiles()),
+                  onTap: () => unawaited(openFiles()),
                 ),
                 ListTile(
                   key: const ValueKey('narrowProfileSettings'),
                   leading: const Icon(Icons.settings_outlined),
                   title: Text(context.l10n.settingsTitle),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => unawaited(_openSettings()),
+                  onTap: () => unawaited(openSettings()),
                 ),
               ],
             ),

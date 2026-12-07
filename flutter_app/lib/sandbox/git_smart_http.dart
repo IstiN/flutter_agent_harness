@@ -16,6 +16,10 @@ import 'package:dart_git/utils/file_mode.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:http/http.dart' as http;
 
+typedef TypeData = ({int type, Uint8List data});
+typedef ErrorNotSideBand = ({String? error, bool notSideBand});
+typedef DataConsumed = ({Uint8List data, int consumed});
+
 /// Wire transport for the git smart protocol: ref advertisements and RPC
 /// bodies (upload-pack / receive-pack).
 abstract class GitTransport {
@@ -396,7 +400,7 @@ final class GitSmartHttp {
 
   /// Walks the object graph from [from] to (but excluding) [stopAt] and
   /// returns every commit, tree, and blob that must be sent to the remote.
-  List<({int type, Uint8List data})> _collectObjects(
+  List<TypeData> _collectObjects(
     GitRepository repo, {
     required GitHash from,
     GitHash? stopAt,
@@ -455,7 +459,7 @@ final class GitSmartHttp {
 
   /// Serializes objects into a packfile (no deltas: every object is stored
   /// in full, zlib-deflated).
-  Uint8List _buildPack(List<({int type, Uint8List data})> objects) {
+  Uint8List _buildPack(List<TypeData> objects) {
     final out = BytesBuilder(copy: false)..add(ascii.encode('PACK'));
     final meta = ByteData(8)
       ..setUint32(0, 2)
@@ -664,10 +668,7 @@ final class GitSmartHttp {
   /// NAK/ACK keep-lines are skipped, channel 1 carries packfile data, 2 is
   /// progress (ignored — no-progress was requested), 3 an error message.
   /// `notSideBand` marks a payload that is not a side-band stream at all.
-  ({String? error, bool notSideBand}) _sideBandChunk(
-    Uint8List payload,
-    BytesBuilder packData,
-  ) {
+  ErrorNotSideBand _sideBandChunk(Uint8List payload, BytesBuilder packData) {
     if (_startsWithAscii(payload, 'NAK') || _startsWithAscii(payload, 'ACK')) {
       return (error: null, notSideBand: false);
     }
@@ -930,7 +931,7 @@ final class _PackImporter {
     );
   }
 
-  ({int type, Uint8List data})? _tryResolve(_RawPackObject raw) {
+  TypeData? _tryResolve(_RawPackObject raw) {
     final cached = _resolvedByOffset[raw.offset];
     if (cached != null) return cached;
 
@@ -974,11 +975,7 @@ final class _PackImporter {
   /// Uses the pure-Dart [Inflate] from package:archive, whose [InputStream]
   /// reports the exact end of the deflate stream — dart:io's zlib decoder
   /// cannot report how many input bytes were consumed.
-  ({Uint8List data, int consumed}) _inflate(
-    Uint8List buf,
-    int start,
-    int size,
-  ) {
+  DataConsumed _inflate(Uint8List buf, int start, int size) {
     final input = InputMemoryStream(buf, offset: start + 2);
     final inflate = Inflate.stream(input, uncompressedSize: size);
     final out = Uint8List.fromList(inflate.getBytes());

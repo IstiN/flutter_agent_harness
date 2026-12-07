@@ -20,6 +20,9 @@ import '../env/execution_env.dart';
 import '../tools/archive_reader.dart' show decodeUtf8Text;
 import 'ext_manifest.dart';
 
+typedef MapObjectPair = (Map<String, dynamic>?, Object?);
+typedef DateTimeMapPair = (DateTime, Map<String, dynamic>);
+
 /// Default release-asset base URL the catalog and its zips are served from.
 const String kExtCatalogBaseUrl =
     'https://github.com/IstiN/fa_widgets/releases/latest/download/';
@@ -202,11 +205,12 @@ Future<ExtCatalog> fetchExtCatalog(
 /// The parsed cached document when it exists and is inside the TTL.
 Future<ExtCatalog?> _freshCatalog(String cachePath, ExecutionEnv env) async {
   final cached = await readExtCatalogCache(cachePath, env);
-  if (cached == null ||
-      DateTime.now().toUtc().difference(cached.$1) >= kExtCatalogCacheTtl) {
+  if (cached == null) return null;
+  final (cachedAt, cachedDoc) = cached;
+  if (DateTime.now().toUtc().difference(cachedAt) >= kExtCatalogCacheTtl) {
     return null;
   }
-  return parseExtCatalog(cached.$2);
+  return parseExtCatalog(cachedDoc);
 }
 
 /// The parsed cached document regardless of age (stale-on-error fallback).
@@ -214,15 +218,13 @@ Future<ExtCatalog?> _cachedCatalog(String? cachePath, ExecutionEnv? env) async {
   if (cachePath == null || env == null) return null;
   final cached = await readExtCatalogCache(cachePath, env);
   if (cached == null) return null;
-  return parseExtCatalog(cached.$2);
+  final (_, cachedDoc) = cached;
+  return parseExtCatalog(cachedDoc);
 }
 
 /// The raw catalog document over the network; failures are returned, not
 /// thrown, so the caller can fall back to the cache.
-Future<(Map<String, dynamic>?, Object?)> _fetchCatalogJson(
-  String url,
-  http.Client client,
-) async {
+Future<MapObjectPair> _fetchCatalogJson(String url, http.Client client) async {
   try {
     final response = await client.get(Uri.parse(url));
     if (response.statusCode != 200) {
@@ -236,7 +238,7 @@ Future<(Map<String, dynamic>?, Object?)> _fetchCatalogJson(
   }
 }
 
-(Map<String, dynamic>?, Object?) _decodeCatalog(Uint8List body) {
+MapObjectPair _decodeCatalog(Uint8List body) {
   final Object? decoded;
   try {
     decoded = jsonDecode(utf8.decode(body));
@@ -271,7 +273,7 @@ Future<void> _writeCache(
 
 /// Reads the `{fetchedAt, catalog}` cache file; corrupt/torn caches behave
 /// like "no cache".
-Future<(DateTime, Map<String, dynamic>)?> readExtCatalogCache(
+Future<DateTimeMapPair?> readExtCatalogCache(
   String cachePath,
   ExecutionEnv env,
 ) async {

@@ -46,6 +46,8 @@ import 'stuck_tool.dart';
 import 'foreground_call_budget.dart';
 import 'tool_registry.dart';
 
+typedef WindowSourceRaised = ({Duration window, String source, bool raised});
+
 /// Thrown (as [ArgumentError]) when neither a tool executor nor a tool
 /// registry is provided to [Agent.new].
 Never _missingToolExecutor() {
@@ -293,8 +295,16 @@ class Agent {
          messages: messages ?? const [],
        ),
        _steeringQueue = _PendingMessageQueue(steeringMode),
-       _followUpQueue = _PendingMessageQueue(followUpMode) {
+       _followUpQueue = _PendingMessageQueue(followUpMode),
+       _systemNoticeQueue = _PendingMessageQueue(QueueMode.all) {
     _steeringQueue.onEnqueue = () {
+      if (!_steeringArrived.isClosed) _steeringArrived.add(null);
+    };
+    // gh-2623: an exempt notice enqueue wakes the same listeners (the
+    // tool-phase soft-yield and the provider-phase steering watch) so a
+    // job completion still interrupts an unproductive wait — it just
+    // never burns the steering budget when delivered.
+    _systemNoticeQueue.onEnqueue = () {
       if (!_steeringArrived.isClosed) _steeringArrived.add(null);
     };
   }
@@ -303,6 +313,12 @@ class Agent {
   final _listeners = <AgentListener>{};
   final _PendingMessageQueue _steeringQueue;
   final _PendingMessageQueue _followUpQueue;
+
+  /// gh-2623: cap-exempt system notices (local background shell-job
+  /// lifecycle records). Drained as ONE batch at every steering poll —
+  /// before/outside the `maxSteeringTurns` anti-chatter cap, never
+  /// counting toward `steeringExtensions`.
+  final _PendingMessageQueue _systemNoticeQueue;
   final _steeringArrived = StreamController<void>.broadcast(sync: true);
   _ActiveRun? _activeRun;
   Timer? _runWatchdogTimer;
@@ -625,6 +641,25 @@ class Agent {
   /// Queue a message to be injected after the current assistant turn
   /// finishes.
   void steer(Message message) => _steeringQueue.enqueue(message);
+
+  /// gh-2623: queue a cap-EXEMPT system notice — a machine-generated
+  /// lifecycle record (local background shell-job exited/adopted/liveness,
+  /// `lib/src/cli/agent_cli_waiting.dart`) the model must see without the
+  /// record consuming the run's anti-chatter `maxSteeringTurns` budget.
+  /// Delivered like steering (at the next boundary, or via the
+  /// unproductive-stream interrupt it wakes through [steeringArrived]),
+  /// but drained as a batch from its own lane that never counts toward
+  /// `steeringExtensions`. Not for user input — user mail rides [steer].
+  void steerNotice(Message message) => _systemNoticeQueue.enqueue(message);
+
+  /// Whether a cap-exempt system notice is pending (non-draining probe;
+  /// keeps the provider/tool-phase interrupts armed while the steering
+  /// budget is exhausted — a notice is still deliverable).
+  bool get hasPendingNotices => _systemNoticeQueue.hasItems();
+
+  /// Drains all pending cap-exempt system notices as one batch (the loop
+  /// polls through its config; hosts/tests use this for inspection).
+  List<Message> drainSystemNotices() => _systemNoticeQueue.drain();
 
   /// Queue a message to run only after the agent would otherwise stop.
   void followUp(Message message) => _followUpQueue.enqueue(message);
@@ -997,6 +1032,10 @@ class Agent {
         return _guardIncomingUserMessages(_followUpQueue.drain());
       },
       steeringNotifications: _steeringArrived.stream,
+      // gh-2623: the cap-exempt system-notice lane (shell-job lifecycle
+      // records) — drained at every poll outside the steering cap.
+      getPendingSystemNotices: () => _systemNoticeQueue.drain(),
+      hasPendingSystemNotices: () => _systemNoticeQueue.hasItems(),
       // Issue #1923 AC1: the mid-stream steering stall window rides the
       // SAME window the run-idle watchdog uses, margin'd 30s below it so
       // the steering interrupt (drain + inject + resubmit) always wins
@@ -1206,11 +1245,12 @@ class Agent {
   /// and starving it produced the submit livelock. Capped at 2x; no
   /// request build yet (or a text-sized request) keeps the window
   /// byte-for-byte.
-  ({Duration window, String source, bool raised}) get runIdleWindow {
+  WindowSourceRaised get runIdleWindow {
     final explicit = explicitStreamIdleForModel(_state.model);
+    final (explicitIdle, explicitSource) = explicit ?? (null, null);
     final resolved = runIdleWatchdogWindow(
       floor: runIdleTimeout,
-      explicitIdle: explicit?.$1,
+      explicitIdle: explicitIdle,
     );
     final scale = payloadStallScaleFor(lastOutboundEstimateBytes);
     final window = Duration(
@@ -1222,7 +1262,7 @@ class Agent {
         : '';
     return (
       window: window,
-      source: '${explicit?.$2 ?? 'default'}$payloadNote',
+      source: '${explicitSource ?? 'default'}$payloadNote',
       raised: window > runIdleTimeout,
     );
   }

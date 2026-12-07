@@ -42,6 +42,8 @@ import 'package:flutter_agent_harness/src/network/connector/device_api.dart';
 import 'package:flutter_agent_harness/src/network/network_account_client.dart';
 import 'package:http/http.dart' as http;
 
+import 'fah_connector_log.dart';
+
 import 'fah_dap_command.dart' show DapHubController, resolveDapLocalHubUrl;
 import 'fah_dap_scoped.dart';
 import 'package:flutter_agent_harness/src/hub/dap_membership.dart';
@@ -55,6 +57,8 @@ import 'package:flutter_agent_harness/src/hub/dap_secret_redaction.dart';
 export 'package:flutter_agent_harness/src/cli/dap_menu_options.dart'
     show dapMenuOptions;
 import 'package:flutter_agent_harness/src/cli/dap_menu_options.dart';
+
+typedef HostNameChannel = ({String host, String? name, String? channel});
 
 /// Plugin name used by `--plugin hub` and `.fah/packages.yaml`.
 const _pluginName = 'hub';
@@ -964,6 +968,7 @@ final class HubPluginHost implements FahPlugin {
     List<String> args,
   ) async {
     final httpClient = http.Client();
+    ConnectorFileLog? connectorLog;
     try {
       final home =
           _home ??
@@ -973,6 +978,10 @@ final class HubPluginHost implements FahPlugin {
         throw StateError('cannot locate the home credential store');
       }
       final store = FileNetworkCredentialStore(home);
+      // Same connector.log the daemon writes: the one-shot roster fallback
+      // names its own upstream dial there (`upstream_open …
+      // reason=one_shot_fallback`, docs/dm-tracing.md).
+      connectorLog = ConnectorFileLog(logPath: '$home/.fah/logs/connector.log');
       final relay = _networkEnvironmentValue(
         'FA_NETWORK_BASE_URL',
         networkRelayProductionUrl,
@@ -1003,6 +1012,7 @@ final class HubPluginHost implements FahPlugin {
           devices: devices,
           baseUrl: relay,
           stateFile: connectorDaemonStateFile(home),
+          onLog: connectorLog?.write,
         ),
         prompt: context.askLine,
         out: context.io.writeln,
@@ -1014,6 +1024,7 @@ final class HubPluginHost implements FahPlugin {
       return 1;
     } finally {
       httpClient.close();
+      await connectorLog?.close();
     }
   }
 
@@ -1805,9 +1816,7 @@ final class HubPluginHost implements FahPlugin {
     await _connectMenuInput(context, input);
   }
 
-  Future<({String host, String? name, String? channel})?> _promptMenuConnection(
-    PluginContext context,
-  ) async {
+  Future<HostNameChannel?> _promptMenuConnection(PluginContext context) async {
     final ask = context.askLine!;
     // Pre-fill the current hub url: reconnecting is an Enter away, and a
     // stale port is easy to edit in place.
@@ -1860,7 +1869,7 @@ final class HubPluginHost implements FahPlugin {
 
   Future<void> _connectMenuInput(
     PluginContext context,
-    ({String host, String? name, String? channel}) input,
+    HostNameChannel input,
   ) async {
     try {
       final connection = await _hub.connectTo(

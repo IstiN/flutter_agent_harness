@@ -25,6 +25,15 @@ import 'dart:convert';
 
 import 'task_types.dart';
 
+typedef NestedIdSegments = ({String? nestedId, List<String> segments});
+typedef OutputIdUrlPathQuery = ({
+  String outputId,
+  String urlPath,
+  String? query,
+});
+typedef OutputIdUrlPath = ({String outputId, String urlPath});
+typedef IdContent = ({String id, String content});
+
 /// Manages agent output id allocation to ensure uniqueness (port of omp's
 /// `AgentOutputManager`).
 final class AgentOutputManager {
@@ -230,10 +239,7 @@ AgentUrlResolution resolveAgentUrl(String url, AgentOutputStore store) {
 /// first tried as a hierarchy separator. Only when no such nested output
 /// exists does the path fall back to dot-path JSON extraction (omp
 /// semantics); a segment containing a dot is never a hierarchy hop.
-({String? nestedId, List<String> segments}) _resolveUrlPath(
-  String outputId,
-  String urlPath,
-) {
+NestedIdSegments _resolveUrlPath(String outputId, String urlPath) {
   final segments = [
     for (final raw in urlPath.split('/'))
       if (raw.isNotEmpty) Uri.decodeComponent(raw),
@@ -248,7 +254,7 @@ AgentUrlResolution resolveAgentUrl(String url, AgentOutputStore store) {
 /// Splits an `agent://` [url] into its output id, slash path, and `?q=`
 /// query (normalized to `null` when absent or empty), enforcing the scheme
 /// and output-id rules of the protocol.
-({String outputId, String urlPath, String? query}) _splitAgentUrl(String url) {
+OutputIdUrlPathQuery _splitAgentUrl(String url) {
   const prefix = '$agentUrlScheme://';
   if (!url.startsWith(prefix)) {
     throw AgentUrlException('Not an $agentUrlScheme:// URL: $url');
@@ -268,7 +274,7 @@ AgentUrlResolution resolveAgentUrl(String url, AgentOutputStore store) {
 
 /// Splits [pathPart] at the first slash into the output id and the
 /// remaining slash path; the output id must not be empty.
-({String outputId, String urlPath}) _splitPathPart(String pathPart) {
+OutputIdUrlPath _splitPathPart(String pathPart) {
   final slashIndex = pathPart.indexOf('/');
   final outputId = slashIndex >= 0
       ? pathPart.substring(0, slashIndex)
@@ -296,7 +302,7 @@ String? _parseQueryParam(String? queryPart) {
 /// Fetches the raw stored content for [outputId], preferring the
 /// dot-qualified [nestedId] when the URL hopped the output hierarchy and
 /// such a nested output exists (omp semantics).
-({String id, String content}) _resolveRawContent(
+IdContent _resolveRawContent(
   AgentOutputStore store,
   String outputId,
   String? nestedId,
@@ -319,7 +325,7 @@ String? _parseQueryParam(String? queryPart) {
 /// [pathQuery] when no explicit `?q=` was given) from it; an empty query
 /// re-prints the whole document.
 AgentUrlResolution _extractJsonContent(
-  ({String id, String content}) resolved,
+  IdContent resolved,
   String? queryParam,
   String pathQuery,
 ) {

@@ -36,6 +36,8 @@ import '../config/fs_policy.dart';
 import '../../env/execution_env.dart';
 import 'policy_engine.dart';
 
+typedef NoteCause = ({String note, Object? cause});
+
 /// The user-level staging directory for kernel sandbox profiles: under the
 /// host user's home, never under the workspace/cwd. The staged profile
 /// itself grants workspace writes, so anything under the workspace is
@@ -434,7 +436,7 @@ final class SandboxedShell implements Shell {
 /// namespaces, a rejected SBPL profile); the payload never ran in either.
 /// A payload failure keeps its own output: the wrapper never prefixes a
 /// payload's stderr. Returns the note and its cause, or `null`.
-({String note, Object? cause})? _wrapperFailureNote(
+NoteCause? _wrapperFailureNote(
   String wrapped,
   Result<ShellExecResult, ExecutionError> result,
 ) {

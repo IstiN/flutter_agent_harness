@@ -1,4 +1,13 @@
-part of 'agent_loop.dart';
+
+import '../context.dart';
+import '../types.dart';
+import '../trajectory/trajectory_blobs.dart';
+import '../trajectory/trajectory_record.dart';
+import 'finalize_gate.dart';
+import 'stuck_tool.dart';
+import 'foreground_call_budget.dart';
+import 'tool_pairing.dart';
+import 'agent_loop.dart';
 
 /// Events emitted by the agent loop.
 ///
@@ -307,4 +316,130 @@ final class ToolCallStuckEvent extends AgentEvent {
 
   /// When the action fired.
   final DateTime timestamp;
+}
+
+
+/// Emitted when the outbound request context needed tool-pairing surgery
+/// (issue #85): orphaned tool results dropped, missing results synthesized,
+/// or duplicate ids renamed. Repairs are never silent — [report] carries
+/// the counts and affected ids, and [providerError] is set when the pass
+/// ran in response to a provider pairing error (the self-healing retry).
+final class ToolPairingRepairEvent extends AgentEvent {
+  const ToolPairingRepairEvent({required this.report, this.providerError});
+
+  /// What the repair changed (empty report = detection only).
+  final ToolPairingRepairReport report;
+
+  /// Raw provider error that triggered this pass, when it ran on the
+  /// retry path; null for the pre-request repair.
+  final String? providerError;
+}
+/// Emitted when the gh-1680 message-cap self-heal ran: the provider refused
+/// the request because the message ARRAY exceeded its per-request cap
+/// (`array length N exceeds limit M`). The cap was learned per model, the
+/// outbound payload was coalesced (outbound-only — the session JSONL is
+/// byte-identical), and — when the host configured [MessageCapRelief] — a
+/// compaction pass ran before the single retry. Repairs are never silent.
+final class MessageCapRepairEvent extends AgentEvent {
+  const MessageCapRepairEvent({
+    required this.messageCount,
+    this.learnedCap,
+    this.compacted = false,
+    this.providerError,
+  });
+
+  /// The message count that rode the refused request — the number the
+  /// provider's cap refused.
+  final int messageCount;
+
+  /// The cap learned from the refusal text; null when the refusal carried
+  /// no parseable limit (cap-unknown, edge E1).
+  final int? learnedCap;
+
+  /// Whether a host compaction pass ran over the live transcript before
+  /// the retry (the [MessageCapRelief] answered non-null).
+  final bool compacted;
+
+  /// The raw provider error that triggered the heal.
+  final String? providerError;
+}
+/// A budget-ladder action (issue #1786): an offer surfaced, a call moved to
+/// the background, or a call aborted with partial output — every rung lands
+/// here, session-visible, so no escalation is ever silent (AC6).
+final class ToolCallBudgetEvent extends AgentEvent {
+  const ToolCallBudgetEvent({
+    required this.toolCallId,
+    required this.toolName,
+    required this.args,
+    required this.rung,
+    required this.action,
+    required this.elapsed,
+    required this.steeringCount,
+    this.detail = '',
+    required this.timestamp,
+  });
+
+  /// The [ToolCall.id] the ladder acted on.
+  final String toolCallId;
+
+  /// The tool's name.
+  final String toolName;
+
+  /// The parsed tool call arguments.
+  final Map<String, dynamic> args;
+
+  /// Which rung fired (1 = offer/auto, 2 = force, 3 = watchdog).
+  final ForegroundBudgetRung rung;
+
+  /// What the supervisor did (or is offering to do).
+  final ForegroundBudgetAction action;
+
+  /// How long the call had run when the rung fired.
+  final Duration elapsed;
+
+  /// Steering messages queued at fire time (the count the escalation
+  /// delivers into the next turn through the existing boundary drain).
+  final int steeringCount;
+
+  /// The deterministic announcement line (the REG-1 byte-scan target).
+  final String detail;
+
+  /// When the rung fired.
+  final DateTime timestamp;
+}
+/// Emitted when the gh-1934 recovery ladder ran: the request was refused
+/// for SIZE and a pass rebuilt the payload through the registry (pass
+/// events carry the real dropped/stripped counts the rebuilt request
+/// rode), or the ladder exhausted ([failed] — the single actionable
+/// exhaustion event, its counts describing the last refused build, after
+/// which nothing more could be shed). Repairs are never silent: per-pass
+/// counts also ride the host notice seam.
+///
+/// Mirrors `ImageRecoveryEvent` (the notice-seam type in
+/// `image_recovery.dart` — kept loop-layer-free), which is converted
+/// into this type at each emission site; keep the five fields in sync.
+final class ImagePayloadRecoveryEvent extends AgentEvent {
+  const ImagePayloadRecoveryEvent({
+    required this.pass,
+    required this.dropped,
+    required this.stripped,
+    this.failed = false,
+    this.providerError,
+  });
+
+  /// The ladder pass that ran (1 = budget drop, 2 = strip-all).
+  final int pass;
+
+  /// Images dropped by the halved adaptive budget.
+  final int dropped;
+
+  /// Image blocks stripped to `[image dropped: …]` placeholders.
+  final int stripped;
+
+  /// Whether the ladder exhausted (the provider still refuses): fired
+  /// once, then the error surfaces as before.
+  final bool failed;
+
+  /// The raw provider error behind a [failed] event.
+  final String? providerError;
 }

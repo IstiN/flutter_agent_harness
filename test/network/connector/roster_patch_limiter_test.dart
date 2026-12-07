@@ -40,7 +40,11 @@ final _ok = http.Response('{"patched":"dev-1"}', 200);
 
 /// A limiter over a fake clock and a recording fake roster endpoint.
 final class Harness {
-  Harness({http.Response Function(Patch)? respond, double Function()? jitter}) {
+  Harness({
+    http.Response Function(Patch)? respond,
+    double Function()? jitter,
+    String? traceSide,
+  }) {
     client = DeviceEnrollmentClient(
       httpClient: MockClient((request) async {
         final patch = (
@@ -59,12 +63,17 @@ final class Harness {
       jitterFraction: jitter,
       clock: clock,
       timers: timers,
+      traceSide: traceSide,
+      onLog: logs.add,
     );
   }
 
   final clock = FakeConnectorClock();
   late final timers = FakeConnectorTimers(clock);
   final patches = <Patch>[];
+
+  /// Diagnostics + `[dm-trace]` lines through the limiter's `onLog`.
+  final logs = <String>[];
   late final DeviceEnrollmentClient client;
   late final RosterPatchLimiter limiter;
 
@@ -76,6 +85,7 @@ final class Harness {
 }
 
 void main() {
+  fingerprintStability();
   group('parseRetryAfter', () {
     final now = DateTime.utc(2026, 11, 24, 12, 0, 0);
 
@@ -176,7 +186,9 @@ void main() {
       h.limiter.enqueue(agents: [agent('alpha', i.isEven ? 'busy' : 'live')]);
       await h.timers.elapse(const Duration(milliseconds: 600));
     }
-    expect(h.patches.length, inInclusiveRange(28, 30));
+    // Net-zero flips between two paced flushes are dropped as no-ops
+    // (stable-projection filter), so the count is only bounded from above.
+    expect(h.patches.length, lessThanOrEqualTo(30));
     for (var i = 1; i < h.patches.length; i++) {
       expect(
         h.gapBetween(i - 1, i),
@@ -418,5 +430,178 @@ void main() {
     expect(h.timers.pending, isEmpty);
     await h.timers.elapse(const Duration(minutes: 5));
     expect(h.patches, hasLength(1));
+  });
+
+  group('[dm-trace] roster_publish (docs/dm-tracing.md)', () {
+    test('one line per PATCH the server accepted: seq, counts, fingerprint, '
+        'side', () async {
+      final h = Harness();
+      h.limiter.enqueue(
+        agents: [agent('alpha', 'live')],
+        sessions: [session('s-1', 'live'), session('s-2', 'wake_on_dm')],
+      );
+      await h.timers.elapse(rosterPatchDebounce);
+      expect(h.patches, hasLength(1));
+      final line = h.logs.single;
+      expect(
+        line,
+        matches(
+          RegExp(
+            r'^\[dm-trace\] 2026-11-24T12:00:00\.\d{3}Z hop=roster_publish ',
+          ),
+        ),
+        reason: 'the limiter clock stamps the line (ms precision)',
+      );
+      expect(line, contains('side=daemon'));
+      expect(line, contains('seq=1'));
+      expect(line, contains('sessions=2'));
+      expect(line, contains('agents=1'));
+      expect(
+        line,
+        contains(
+          'fp=${rosterSnapshotFingerprint([session('s-1', 'live'), session('s-2', 'wake_on_dm')], agents: [agent('alpha', 'live')])}',
+        ),
+        reason: 'the stable-projection fingerprint, independent of row order',
+      );
+      expect(line, isNot(contains('s-1')), reason: 'never the ids themselves');
+    });
+
+    test('a refused PATCH leaves no line and a seq gap', () async {
+      var refused = true;
+      final h = Harness(
+        respond: (_) => refused ? throttled(retryAfter: '30') : _ok,
+      );
+      h.limiter.enqueue(sessions: [session('s-1', 'live')]);
+      await h.timers.elapse(rosterPatchDebounce);
+      expect(h.patches, hasLength(1));
+      expect(
+        h.logs.where((line) => line.contains('hop=roster_publish')),
+        isEmpty,
+      );
+      refused = false;
+      await h.timers.elapse(const Duration(seconds: 31));
+      expect(h.patches, hasLength(2));
+      final line = h.logs.singleWhere(
+        (line) => line.contains('hop=roster_publish'),
+      );
+      expect(
+        line,
+        contains('seq=2'),
+        reason: 'the refused PATCH kept its number',
+      );
+    });
+
+    test('the owning host\'s side label rides the line', () async {
+      final h = Harness(traceSide: 'cli');
+      h.limiter.enqueue(sessions: [session('s-1', 'live')]);
+      await h.timers.elapse(rosterPatchDebounce);
+      expect(
+        h.logs.singleWhere((line) => line.contains('hop=roster_publish')),
+        contains('side=cli'),
+      );
+    });
+  });
+
+  group('rosterFingerprint', () {
+    test('order-insensitive, 8 hex chars, differs per set', () {
+      expect(rosterFingerprint(['a', 'b']), rosterFingerprint(['b', 'a']));
+      expect(rosterFingerprint(['a', 'b']), matches(RegExp(r'^[0-9a-f]{8}$')));
+      expect(rosterFingerprint(['a', 'b']), isNot(rosterFingerprint(['a'])));
+      expect(
+        rosterFingerprint(['a', 'b']),
+        isNot(rosterFingerprint(['a', 'c'])),
+      );
+      expect(rosterFingerprint(['a']), isNot(rosterFingerprint(['a', 'a'])));
+      expect(rosterFingerprint(const []), rosterFingerprint(const []));
+    });
+  });
+}
+
+// gh-2592: the daemon logged a different `fp=` every ~2 s for an unchanged
+// roster (PATCH churn → 429 on the shared IP). The fingerprint is a digest
+// of the STABLE projection: order and `lastActivity` drift are invisible,
+// real changes are not.
+void fingerprintStability() {
+  group('rosterSnapshotFingerprint / no-op filter (gh-2592)', () {
+    test(
+      'same rows in another order → same fp; lastActivity drift → same fp',
+      () {
+        final a = DeviceRosterSession(
+          id: 's-1',
+          state: 'live',
+          networks: const ['net-1'],
+          lastActivity: '2026-12-03T11:00:00.000Z',
+        );
+        final aLater = DeviceRosterSession(
+          id: 's-1',
+          state: 'live',
+          networks: const ['net-1'],
+          lastActivity: '2026-12-03T12:00:00.000Z',
+        );
+        final b = session('s-2', 'wake_on_dm');
+        final fp = rosterSnapshotFingerprint([a, b]);
+        expect(rosterSnapshotFingerprint([b, aLater]), fp);
+      },
+    );
+
+    test('rename, state flip, add and remove each change the fp', () {
+      final base = rosterSnapshotFingerprint([
+        session('s-1', 'live'),
+        session('s-2', 'wake_on_dm'),
+      ]);
+      expect(
+        rosterSnapshotFingerprint([
+          session('s-1', 'wake_on_dm'),
+          session('s-2', 'wake_on_dm'),
+        ]),
+        isNot(base),
+        reason: 'state flip',
+      );
+      expect(
+        rosterSnapshotFingerprint([session('s-1', 'live')]),
+        isNot(base),
+        reason: 'remove',
+      );
+      expect(
+        rosterSnapshotFingerprint([
+          session('s-1', 'live'),
+          session('s-3', 'wake_on_dm'),
+        ]),
+        isNot(base),
+        reason: 'add',
+      );
+    });
+
+    test('an unchanged snapshot enqueued again costs zero PATCHes', () async {
+      final h = Harness();
+      addTearDown(h.limiter.close);
+      final rows = [session('s-1', 'live'), session('s-2', 'wake_on_dm')];
+      h.limiter.enqueue(sessions: rows);
+      await h.timers.elapse(rosterPatchDebounce);
+      expect(h.patches, hasLength(1));
+      // Same rows, fresh lastActivity: the catalog poll re-enqueues them.
+      h.limiter.enqueue(
+        sessions: [
+          for (final row in rows)
+            DeviceRosterSession(
+              id: row.id,
+              state: row.state,
+              networks: row.networks,
+              lastActivity: '2026-12-03T12:00:00.000Z',
+            ),
+        ],
+      );
+      await h.timers.elapse(rosterPatchDebounce);
+      await h.timers.elapse(rosterPatchMinInterval);
+      expect(h.patches, hasLength(1), reason: 'no-op, not re-patched');
+      expect(h.logs.any((l) => l.contains('device roster no-op:')), isTrue);
+      // A rename is a real change.
+      h.limiter.enqueue(
+        sessions: [session('s-1', 'live'), session('s-2', 'live')],
+      );
+      await h.timers.elapse(rosterPatchDebounce);
+      await h.timers.elapse(rosterPatchMinInterval);
+      expect(h.patches, hasLength(2));
+    });
   });
 }

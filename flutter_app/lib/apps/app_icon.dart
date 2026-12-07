@@ -174,9 +174,19 @@ abstract final class AppIconArtwork {
     'animation-showcase': (_animationShowcase, Color(0xFF6B4F8E)),
   };
 
-  static String? svgFor(String appId) => _entries[appId]?.$1;
+  static String? svgFor(String appId) {
+    final entry = _entries[appId];
+    if (entry == null) return null;
+    final (svg, _) = entry;
+    return svg;
+  }
 
-  static Color? accentFor(String appId) => _entries[appId]?.$2;
+  static Color? accentFor(String appId) {
+    final entry = _entries[appId];
+    if (entry == null) return null;
+    final (_, accent) = entry;
+    return accent;
+  }
 
   static const _settings = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">

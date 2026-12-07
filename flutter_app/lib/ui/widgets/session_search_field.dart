@@ -8,6 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+typedef TitleIdCwdUpdatedAt = ({
+  String title,
+  String id,
+  String? cwd,
+  DateTime updatedAt,
+});
+
 /// How long typing waits before the filter re-runs — live enough to feel
 /// instant, coarse enough to keep big lists smooth while typing.
 const _searchDebounce = Duration(milliseconds: 150);
@@ -80,8 +87,7 @@ String _timestampHaystack(DateTime updated) {
 List<T> rankSessionEntries<T>(
   List<T> entries,
   String query,
-  ({String title, String id, String? cwd, DateTime updatedAt}) Function(T)
-  fields,
+  TitleIdCwdUpdatedAt Function(T) fields,
 ) {
   final q = query.trim();
   if (q.isEmpty) return entries;

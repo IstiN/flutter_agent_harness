@@ -1,4 +1,14 @@
-part of 'agent_cli.dart';
+/// The per-provider proxy gate on [AgentCli] — split out of
+/// `agent_cli.dart` to keep it under the repo's 2800-line size gate. A
+/// facade library importing `agent_cli.dart`, so the extension reaches
+/// the class's public/@internal surface with no other change.
+library;
+
+import 'package:http/http.dart' as http;
+
+import '../providers/proxy_connector_io.dart';
+
+import 'agent_cli.dart';
 
 /// Per-provider proxied HTTP clients (issue #1921).
 ///

@@ -1,10 +1,30 @@
 // Tier-4 CRAP sweep helpers for WasiSandboxShell (gh-1848): the pieces
-// carved out of `_resolve`, `startShellJob`, `_runPipelineStage`, and
-// `_statBuiltin` moved here verbatim so the primary file stays under the
+// carved out of `_resolve`, `startShellJob`, `runPipelineStage`, and
+// `statBuiltin` moved here verbatim so the primary file stays under the
 // 2800-line guard (gh-1232) — the wasm_shell_stages.dart pattern; same
 // library scope, so the private shell members stay reachable.
 
-part of 'wasm_shell.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+// dart:io side (host VMs only; the web build never imports this file —
+// wasm_run pulls dart:ffi): the low-disk probe for the job log ceiling.
+import 'package:flutter_agent_harness/io.dart' show diskFreeBytes;
+import 'package:wasm_run/wasm_run.dart';
+
+import 'package:fa/sandbox/glob_expand.dart';
+import 'package:fa/sandbox/shell_parser.dart';
+import 'package:fa/sandbox/shell_script.dart';
+import 'package:fa/sandbox/wasm_shell_builtins.dart';
+import 'wasm_shell.dart';
+import 'wasm_shell_paths.dart';
+import 'wasm_shell_stage_io.dart';
+import 'wasm_shell_stages.dart';
+
+typedef CeilingLogFile = ({JobLogCeiling ceiling, io.RandomAccessFile logFile});
+typedef ModuleArgv = ({WasmModule? module, List<String> argv});
 
 /// Parsed `stat` argv under construction: the `-c`/`--format` template
 /// and the file operands.
@@ -25,9 +45,10 @@ final class _StatInvocation {
   final List<String> files;
 }
 
-extension _WasiShellTier4 on WasiSandboxShell {
+/// Internal: shared across the wasm_shell facade files.
+extension WasiShellTier4 on WasiSandboxShell {
   /// The shared aborted-shell error for a cancelled token (startShellJob).
-  ExecutionError? _cancelledJobError(CancelToken? token) =>
+  ExecutionError? cancelledJobError(CancelToken? token) =>
       token != null && token.isCancelled
       ? const ExecutionError(ExecutionErrorCode.aborted, 'aborted')
       : null;
@@ -42,7 +63,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
   /// Builds the job-log ceiling for one background job, degrading a bad
   /// `jobLogMaxBytes` to a plain Err. Issue #919 (review round 3): built
   /// BEFORE the eager log open — a bad ceiling used to throw out of
-  /// _wireJob after the open succeeded, leaking the RAF fd (no job existed
+  /// wireJob after the open succeeded, leaking the RAF fd (no job existed
   /// to run closeLog).
   Result<JobLogCeiling, ExecutionError> _jobLogCeiling(
     String id,
@@ -71,34 +92,32 @@ extension _WasiShellTier4 on WasiSandboxShell {
 
   /// Builds the log ceiling, then eagerly opens the log file — in that
   /// order, so a ceiling error can never leak an opened fd (issue #919).
-  Future<
-    Result<
-      ({JobLogCeiling ceiling, io.RandomAccessFile logFile}),
-      ExecutionError
-    >
-  >
-  _buildJobLog(String id, String logPath, ShellExecOptions? options) async {
+  Future<Result<CeilingLogFile, ExecutionError>> buildJobLog(
+    String id,
+    String logPath,
+    ShellExecOptions? options,
+  ) async {
     final ceiling = _jobLogCeiling(id, logPath, options);
     if (ceiling.isErr) return Err(ceiling.errorOrNull!);
-    final logOpen = await _openJobLog(logPath);
+    final logOpen = await openJobLog(logPath);
     if (logOpen.isErr) return Err(logOpen.errorOrNull!);
     return Ok((ceiling: ceiling.valueOrNull!, logFile: logOpen.valueOrNull!));
   }
 
   /// Expands a pipeline stage's words: `$VAR`/`$(...)` substitution plus
   /// sandbox-fs glob expansion (gh-1393 WS-1).
-  Future<Result<Stage, ExecutionError>> _expandStage(
+  Future<Result<Stage, ExecutionError>> expandStage(
     Stage stage,
     ShellExecOptions? options,
     int depth,
   ) {
-    final stageEnv = _effectiveEnv(options);
-    final cwd = _effectiveCwd(options);
+    final stageEnv = effectiveEnv(options);
+    final cwd = effectiveCwd(options);
     return expandShellStage(
       stage,
       stageEnv,
-      (source) => _scriptRunner.substitute(source, options, depth),
-      expandGlobs: (word) => expandGlobPattern(word, cwd, _globListDir),
+      (source) => scriptRunner.substitute(source, options, depth),
+      expandGlobs: (word) => expandGlobPattern(word, cwd, globListDir),
     );
   }
 
@@ -109,7 +128,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
   /// `< /dev/null` (gh-1393 WS-1) is an empty stream, not a file: since
   /// the null sink no longer materializes `/dev/null`, an empty pipe file
   /// stands in (EOF, never ENOENT, never inherited pipe input).
-  Future<String?> _stageInputSource(
+  Future<String?> stageInputSource(
     StageRedirects redirects,
     String? inputSource,
     int index,
@@ -118,7 +137,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
     String pipeDir,
   ) async {
     if (redirects.stdinBody != null) {
-      await _writePipeFile(
+      await writePipeFile(
         utf8.encode(redirects.stdinBody!),
         'heredoc_$index',
         tempFiles,
@@ -128,9 +147,9 @@ extension _WasiShellTier4 on WasiSandboxShell {
     }
     final stdinFile = redirects.stdinFile;
     if (stdinFile == null) return inputSource;
-    final resolved = _resolveSandboxPath(stdinFile, _effectiveCwd(options));
+    final resolved = resolveSandboxPath(stdinFile, effectiveCwd(options));
     if (isNullDevicePath(resolved)) {
-      await _writePipeFile(const [], 'devnull_$index', tempFiles, pipeDir);
+      await writePipeFile(const [], 'devnull_$index', tempFiles, pipeDir);
       return '$pipeDir/pipe_devnull_$index';
     }
     return resolved;
@@ -150,7 +169,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
   /// accumulator, or the execution's pipe file. An unwritable redirect
   /// target is a normal failed command (issue #1156 E2: clean
   /// sandbox-path stderr + exit 1), never a raw throw.
-  Future<Result<StageResult, ExecutionError>> _finishStage({
+  Future<Result<StageResult, ExecutionError>> finishStage({
     required StageResult data,
     required StageRedirects redirects,
     required int index,
@@ -175,7 +194,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
     }
 
     try {
-      await _writeStageStdout(
+      await writeStageStdout(
         outBytes,
         errBytes,
         redirects,
@@ -189,7 +208,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
       // carries no information the caller can act on, so translate it out.
       // Only the bare `<tool>: stdout: Broken pipe` shape is stripped - a
       // python `BrokenPipeError: [Errno 32] Broken pipe` traceback stays.
-      await _storeStageStderr(
+      await storeStageStderr(
         errBytes,
         outBytes,
         redirects,
@@ -203,9 +222,9 @@ extension _WasiShellTier4 on WasiSandboxShell {
           exitCode: data.exitCode,
         ),
       );
-    } on _RedirectWriteError catch (error) {
-      _lastStageExitCode = 1;
-      _lastStderr = (_lastStderr ?? '') + error.message;
+    } on RedirectWriteError catch (error) {
+      lastStageExitCode = 1;
+      lastStderr = (lastStderr ?? '') + error.message;
       return Ok(
         StageResult(
           stdout: const [],
@@ -218,49 +237,42 @@ extension _WasiShellTier4 on WasiSandboxShell {
 
   /// The module+argv for a command backed by an eagerly compiled single
   /// binary, or null.
-  ({WasmModule? module, List<String> argv})? _resolveSingle(String command) =>
-      switch (command) {
-        'rg' => (module: rg, argv: const ['rg']),
-        'find' => (module: find, argv: const ['find']),
-        'sed' => (module: sed, argv: const ['sed']),
-        'awk' => (module: awk, argv: const ['awk']),
-        _ => null,
-      };
+  ModuleArgv? _resolveSingle(String command) => switch (command) {
+    'rg' => (module: rg, argv: const ['rg']),
+    'find' => (module: find, argv: const ['find']),
+    'sed' => (module: sed, argv: const ['sed']),
+    'awk' => (module: awk, argv: const ['awk']),
+    _ => null,
+  };
 
   /// The module+argv for an archive tool (`zip` serves both `zip` and
   /// `unzip` through the multicall binary), or null.
-  ({WasmModule? module, List<String> argv})? _resolveArchive(String command) =>
-      switch (command) {
-        'tar' => (module: tar, argv: const ['tar']),
-        'gzip' => (module: gzip, argv: const ['gzip']),
-        'zip' => (module: zip, argv: const ['zip']),
-        'unzip' => (module: zip, argv: const ['zip_util']),
-        _ => null,
-      };
+  ModuleArgv? _resolveArchive(String command) => switch (command) {
+    'tar' => (module: tar, argv: const ['tar']),
+    'gzip' => (module: gzip, argv: const ['gzip']),
+    'zip' => (module: zip, argv: const ['zip']),
+    'unzip' => (module: zip, argv: const ['zip_util']),
+    _ => null,
+  };
 
   /// The module+argv for a heavy interpreter that compiles lazily on
   /// first use (issue #640), or null.
-  ({WasmModule? module, List<String> argv})? _resolveInterpreter(
-    String command,
-  ) => switch (command) {
+  ModuleArgv? _resolveInterpreter(String command) => switch (command) {
     'python' || 'python3' => (module: python, argv: const ['python']),
     'qjs' || 'js' => (module: qjs, argv: const ['qjs']),
     _ => null,
   };
 
   /// The module+argv for a lazily compiled engine, or null.
-  ({WasmModule? module, List<String> argv})? _resolveEngine(String command) =>
-      switch (command) {
-        'sqlite3' => (module: sqlite3, argv: const ['sqlite3']),
-        'lua' => (module: lua, argv: const ['lua']),
-        _ => null,
-      };
+  ModuleArgv? _resolveEngine(String command) => switch (command) {
+    'sqlite3' => (module: sqlite3, argv: const ['sqlite3']),
+    'lua' => (module: lua, argv: const ['lua']),
+    _ => null,
+  };
 
   /// The registered module+argv for [command], or null when it is not a
   /// known WASM command (the caller falls back to the coreutils applet).
-  ({WasmModule? module, List<String> argv})? _resolveRegistered(
-    String command,
-  ) =>
+  ModuleArgv? resolveRegistered(String command) =>
       _resolveSingle(command) ??
       _resolveArchive(command) ??
       _resolveInterpreter(command) ??
@@ -362,10 +374,10 @@ extension _WasiShellTier4 on WasiSandboxShell {
     String cwd,
     StringBuffer out,
   ) async {
-    final resolved = _resolveSandboxPath(file, cwd);
+    final resolved = resolveSandboxPath(file, cwd);
     io.FileStat stat;
     try {
-      stat = await io.FileStat.stat(_hostPath(resolved));
+      stat = await io.FileStat.stat(hostPath(resolved));
     } on Object {
       return 'stat: cannot stat \'$file\': No such file or directory\n';
     }
@@ -382,7 +394,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
 
   /// The `stat` builtin: optional `-c`/`--format` template, then one
   /// rendered block per operand.
-  Future<Result<StageResult, ExecutionError>> _statBuiltin(
+  Future<Result<StageResult, ExecutionError>> statBuiltin(
     Stage stage,
     ShellExecOptions? options,
   ) async {
@@ -396,7 +408,7 @@ extension _WasiShellTier4 on WasiSandboxShell {
         ),
       );
     }
-    final cwd = _effectiveCwd(options);
+    final cwd = effectiveCwd(options);
     final out = StringBuffer();
     for (final file in parsed.files) {
       final error = await _statOne(file, parsed.format, cwd, out);

@@ -35,6 +35,9 @@ import 'conn_trace_bench.dart';
 import 'stream_trace.dart';
 import 'transient_retry_stream.dart';
 
+typedef MediaPlaceholderSwap = (List<ContentBlock>, bool replaced);
+typedef IntFuturePair = (int, Future<http.StreamedResponse>);
+
 /// Placeholder substituted for user-message images when the target model has
 /// no `image` input (pi's `NON_VISION_USER_IMAGE_PLACEHOLDER`).
 const nonVisionUserImagePlaceholder =
@@ -85,7 +88,7 @@ TextOnlyImageDropNotice? textOnlyImageDropNotice;
 /// list content unchanged (identical instance) when nothing was replaced —
 /// the zero-cost pass-through image-only sessions pay (gh-2007 review
 /// thread 4).
-(List<ContentBlock>, bool replaced) _replaceMediaWithPlaceholder(
+MediaPlaceholderSwap _replaceMediaWithPlaceholder(
   List<ContentBlock> content,
   String? userImagePlaceholder,
   String? userVideoPlaceholder, {
@@ -392,27 +395,7 @@ final class ProviderHttpError implements Exception {
 /// Simplified port of pi's `formatProviderError(normalizeProviderError(e))`:
 /// there is no SDK whose error shapes need probing here.
 String formatProviderError(Object error) {
-  if (error is ProviderHttpError) {
-    if (error.answeredHtml) return _formatHtmlAnswer(error);
-    if (error.answeredJson) return _formatJsonAnswer(error);
-    final redirect = _formatAuthRedirect(error);
-    if (redirect != null) return redirect;
-
-    // Issue #867: a structured 429 renders the human message — plan,
-    // server-derived reset, next step. The raw payload stays on
-    // [RateLimitInfo.rawBody] and never reaches the transcript.
-    if (error.rateLimit case final rateLimit?) {
-      return '${error.statusCode}: ${formatRateLimitMessage(rateLimit)}';
-    }
-
-    final body = error.body.trim();
-    if (body.isEmpty) {
-      return 'Request failed with status ${error.statusCode}';
-    }
-    // gh-2476: the non-200 body rides the retry path bounded (≤2KB) and
-    // redacted — it is the provider's own diagnosis, but untrusted text.
-    return '${error.statusCode}: ${redactProviderPayload(body)}';
-  }
+  if (error is ProviderHttpError) return _formatHttpError(error);
   if (error is http.ClientException) {
     return error.message;
   }
@@ -432,6 +415,47 @@ String formatProviderError(Object error) {
     return error.message;
   }
   return error.toString();
+}
+
+/// The [ProviderHttpError] half of [formatProviderError] — the body-shape
+/// dispatch (HTML answer, JSON answer, auth redirect, rate limit, then the
+/// raw-body diagnosis). Its own function so the CRAP ratchet
+/// (crap4dart.yaml, threshold 12.0) holds: the dispatch chain is long, and
+/// inlining it in [formatProviderError] pushed CC past the gate (gh-2640
+/// rework, CI "CRAP + duplication").
+String _formatHttpError(ProviderHttpError error) {
+  if (error.answeredHtml) return _formatHtmlAnswer(error);
+  if (error.answeredJson) return _formatJsonAnswer(error);
+  final redirect = _formatAuthRedirect(error);
+  if (redirect != null) return redirect;
+
+  // Issue #867: a structured 429 renders the human message — plan,
+  // server-derived reset, next step. The raw payload stays on
+  // [RateLimitInfo.rawBody] and never reaches the transcript.
+  if (error.rateLimit case final rateLimit?) {
+    return '${error.statusCode}: ${formatRateLimitMessage(rateLimit)}';
+  }
+
+  final body = error.body.trim();
+  if (body.isEmpty) {
+    return 'Request failed with status ${error.statusCode}';
+  }
+  if (!looksLikeJsonPayload(body)) return _formatUnreadableBody(error, body);
+  // gh-2476: the non-200 body rides the retry path bounded (≤2KB) and
+  // redacted — it is the provider's own diagnosis, but untrusted text.
+  return '${error.statusCode}: ${redactProviderPayload(body)}';
+}
+
+/// gh-2640 AC2: a non-JSON body is never a readable provider diagnosis —
+/// an HTML page (nginx 405, a login portal) or a gateway one-liner dumped
+/// raw into the transcript is transcript junk the user cannot act on.
+/// Summarize with the status and the endpoint instead; JSON bodies keep
+/// the classic format — they ARE the provider's own diagnosis
+/// (pinned by provider_common_test.dart), bounded and redacted (gh-2476).
+String _formatUnreadableBody(ProviderHttpError error, String body) {
+  final kind = looksLikeMarkupPayload(body) ? 'HTML' : 'non-JSON';
+  return '${error.statusCode}: ${_endpointName(error)} answered with a '
+      '$kind response instead of a provider error';
 }
 
 /// Marker used by UIs to detect an "auth session expired" provider error
@@ -518,6 +542,30 @@ String _formatJsonAnswer(ProviderHttpError error) {
   return 'The endpoint answered 200 with a JSON body instead of an event '
       'stream — the gateway rejected the request without a proper status '
       'code: $preview';
+}
+
+/// True when [body] carries a JSON payload (`{…}` object or `[…]` array).
+/// Only the SHAPE is probed — JSON error objects are the provider's own
+/// diagnosis and stay surfaceable; everything else is summarized (gh-2640).
+bool looksLikeJsonPayload(String body) {
+  final trimmed = body.trimLeft();
+  return trimmed.startsWith('{') || trimmed.startsWith('[');
+}
+
+/// True when [body] looks like a markup page (HTML/XHTML) rather than a
+/// data payload: a doctype, an `<html>`/`<body>` element, or any leading
+/// tag. Markup pages (nginx 405s, login portals) are transcript junk.
+bool looksLikeMarkupPayload(String body) {
+  final lowered = body.trimLeft().toLowerCase();
+  return lowered.startsWith('<');
+}
+
+/// The endpoint a failed request went to: the host when the URL is known
+/// ("the provider name the user can recognize"), else the generic
+/// "the endpoint" (gh-2640 AC2 — summaries name their source).
+String _endpointName(ProviderHttpError error) {
+  final host = error.requestUrl?.host;
+  return (host == null || host.isEmpty) ? 'the endpoint' : host;
 }
 
 /// Produces a friendly explanation for an HTTP redirect (3xx). These are
@@ -779,10 +827,7 @@ Future<http.StreamedResponse> sendWatchedProviderRequest(
 /// generation; issue #921: late failures land in the janitor's own
 /// handler, never the zone). [phase] names why adoption is no longer
 /// possible (`exhausted` / `superseded` / `cancelled`).
-void _detachAbandoned(
-  List<(int, Future<http.StreamedResponse>)> abandoned,
-  String phase,
-) {
+void _detachAbandoned(List<IntFuturePair> abandoned, String phase) {
   for (final (attempt, late) in List.of(abandoned)) {
     abandoned.remove((attempt, late));
     unawaited(
@@ -831,7 +876,7 @@ String _shortLateError(Object error) {
 /// [_detachAbandoned] when no gap remains). A cancelled wait detaches
 /// everything and propagates the abort.
 Future<http.StreamedResponse?> _adoptAbandonedResponse(
-  List<(int, Future<http.StreamedResponse>)> abandoned,
+  List<IntFuturePair> abandoned,
   Duration delay,
   CancelToken? cancelToken,
 ) async {

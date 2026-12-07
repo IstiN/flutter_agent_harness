@@ -98,6 +98,10 @@ const _coverage = <String, String>{
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/apps/messenger_app_panel.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
+  // gh-2620 panel subsystem: docked panel host + contract surfaces.
+  'lib/panels/panel_host.dart': 'test/goldens/panels_golden_test.dart',
+  'lib/panels/panel_app.dart': 'test/goldens/panels_golden_test.dart',
+  'lib/panels/flutter_panel_app.dart': 'test/goldens/panels_golden_test.dart',
   'lib/ui/apps/presentation_panel_card.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/apps/running_apps_dock.dart':
@@ -106,6 +110,13 @@ const _coverage = <String, String>{
       'test/goldens/wide_layout_shell_golden_test.dart',
   'lib/ui/widgets/messenger_section_header.dart':
       'test/goldens/wide_layout_shell_golden_test.dart',
+  'lib/ui/widgets/product_rail.dart':
+      // gh-2567: the 3 product-rail baselines (rail_product_branded_dark/
+      // light, wide_layout_shell_product_rail_desktop) are macOS-captured —
+      // re-recorded from the enforcement host's own render (pinned-font
+      // env, run 46752676620 golden-failure-diffs artifact) after the
+      // original Linux capture drifted there.
+      'test/goldens/rail_golden_test.dart',
   'lib/ui/widgets/rename_session_dialog.dart':
       'test/goldens/dialogs_golden_test.dart',
   'lib/ui/widgets/file_browser.dart': 'test/goldens/files_golden_test.dart',
@@ -226,6 +237,10 @@ const _exempt = <String, String>{
   'lib/ui/screens/app_launcher_screen.dart':
       'test/goldens/launcher_golden_test.dart',
   'lib/ui/widgets/apps_panel.dart': 'test/goldens/apps_panel_golden_test.dart',
+  'lib/ui/widgets/drive_panel.dart':
+      'test/goldens/drive_panel_golden_test.dart',
+  'lib/ui/widgets/drive_sign_in_prompt.dart':
+      'test/goldens/drive_sign_in_prompt_golden_test.dart',
   'lib/ui/widgets/provider_selection_list.dart':
       'list-based provider picker; rendered inside AgentSettingsForm (covered by settings goldens)',
   'lib/ui/screens/codemie_sso_webview.dart':
@@ -242,6 +257,10 @@ const _exempt = <String, String>{
       'dialog needs the live SSO flow context to render meaningfully',
   'lib/services/chatgpt_oauth_flow.dart':
       'OAuth flow orchestrator; no widget of its own',
+  'lib/services/cloud/drive_sync_wiring.dart':
+      'drive-sync wiring: boots the sync stack and exposes the scope seam '
+      '(no widget of its own); the Files chrome it feeds is covered by '
+      'test/goldens/files_golden_test.dart',
   // #2481 settings split: part files of settings.dart — no test imports
   // them, their widgets render through the parent library and are covered
   // by the parent's golden (settings_golden_test.dart).

@@ -280,6 +280,10 @@ class AppLocalizationsRu extends AppLocalizations {
       'Начните локальный чат. Вход в сеть необязателен.';
 
   @override
+  String get chatNoProviderConnected =>
+      'Провайдер моделей не подключён — войдите в провайдера или выберите модель в разделе «Настройки → Модель чата по умолчанию».';
+
+  @override
   String get chatNoConversationsBodyHostOnly => 'Начните локальный чат.';
 
   @override
@@ -793,6 +797,95 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get driveConflictKeepLocal => 'Оставить локальную';
+
+  @override
+  String get drivePanelTitle => 'Диск';
+
+  @override
+  String get drivePanelEmpty => 'Пока нет файлов — загрузите первый.';
+
+  @override
+  String get driveUploadAction => 'Загрузить файлы';
+
+  @override
+  String get driveDownloadAction => 'Скачать';
+
+  @override
+  String get driveDeleteAction => 'Удалить';
+
+  @override
+  String get driveOfflineBanner =>
+      'Диск недоступен — показано локальное состояние.';
+
+  @override
+  String get driveRetryAction => 'Повторить';
+
+  @override
+  String get driveUnauthenticatedBanner =>
+      'Сессия Диска истекла — войдите снова.';
+
+  @override
+  String get driveSignInAction => 'Войти';
+
+  @override
+  String get driveSignInPrompt =>
+      'Файлы синхронизируются с Диском после входа.';
+
+  @override
+  String get driveSignInPromptAction => 'Войти для синхронизации';
+
+  @override
+  String driveQuotaLabel(Object used, Object limit) {
+    return 'Использовано $used из $limit';
+  }
+
+  @override
+  String get driveQuotaExceededBanner =>
+      'Квота Диска исчерпана — освободите место или смените тариф.';
+
+  @override
+  String get driveStateUnsynced => 'Не синхронизировано';
+
+  @override
+  String get driveStateConflict => 'Конфликт';
+
+  @override
+  String get driveStateError => 'Ошибка';
+
+  @override
+  String driveConflictBanner(Object localSize, Object remoteRevision) {
+    return 'Сохранены обе версии — локальная $localSize, версия сервера $remoteRevision.';
+  }
+
+  @override
+  String driveConflictDeleteBanner(Object remoteRevision) {
+    return 'Удаление конфликтует с версией сервера $remoteRevision — «Оставить локально» отменит удаление.';
+  }
+
+  @override
+  String get driveGraceReadonlyBanner =>
+      'Грейс-период тарифа — Диск только для чтения; загрузки приостановлены до восстановления плана.';
+
+  @override
+  String driveSyncErrorBanner(Object error) {
+    return 'Проблема синхронизации Диска: $error';
+  }
+
+  @override
+  String get driveFolderLabel => 'Папка';
+
+  @override
+  String driveDownloadSaved(Object name) {
+    return '$name сохранён.';
+  }
+
+  @override
+  String get driveDownloadFailed => 'Не удалось скачать.';
+
+  @override
+  String driveNameInvalid(Object name) {
+    return 'Нельзя загрузить $name: недопустимое имя файла.';
+  }
 
   @override
   String get filesEmptyFileName => '(пустое имя файла)';
@@ -2154,6 +2247,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String toolsAvailabilityUnavailable(Object reason) {
     return 'Недоступно: $reason';
   }
+
+  @override
+  String get toolsAvailabilityRetry => 'Повторить';
 
   @override
   String get githubAccountSection => 'GitHub-аккаунт';
@@ -3674,4 +3770,22 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get settingsContextCapWebNote =>
       'Недоступно на этой платформе — нет ~/.fah/config.yaml.';
+
+  @override
+  String get panelCloseTooltip => 'Закрыть панель';
+
+  @override
+  String get panelCollapseTooltip => 'Свернуть панель';
+
+  @override
+  String get panelSwapDockTooltip => 'Перенести панель на другую сторону';
+
+  @override
+  String get panelCrashedMessage => 'Панель аварийно завершилась';
+
+  @override
+  String get driveStatusCloudOnly => 'Только в облаке';
+
+  @override
+  String get driveStatusTooLarge => 'Слишком велик для диска';
 }

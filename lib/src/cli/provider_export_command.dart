@@ -14,9 +14,52 @@
 ///   path carries any provider type, current provider only).
 ///
 /// Split from `provider_commands.dart` to keep that file under the
-/// 2800-line gate. Same library (a `part of`), so the extension sees the
-/// class's private members.
-part of 'agent_cli.dart';
+/// 2800-line gate. A facade library importing `agent_cli.dart`, so the
+/// extension reaches the class's public/@internal surface with no other
+/// change.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:meta/meta.dart';
+
+import '../env/execution_env.dart';
+import '../exceptions.dart' show ConfigException;
+import '../model.dart';
+import '../model_roles/provider_catalog.dart';
+import '../providers/chatgpt_oauth.dart';
+import '../providers/codemie_sso.dart';
+import '../providers/fahx_codec.dart';
+
+import 'clipboard_reader.dart';
+import 'clipboard_writer.dart';
+import 'custom_providers.dart';
+import 'paste_image.dart';
+import 'provider_transfer_payload.dart';
+
+import 'agent_cli.dart';
+
+typedef OperandsFlags = ({List<String> operands, Set<String> flags});
+typedef SpecEntryBaseUrl = ({
+  ProviderSpec spec,
+  CustomProviderEntry? entry,
+  String baseUrl,
+});
+typedef KindSlotValue = ({
+  ProviderTransferKeyKind kind,
+  String slot,
+  String value,
+});
+typedef StringStringStringTriple = (String, String, String?);
+typedef YesStdoutDestinationOperands = ({
+  bool yes,
+  bool stdout,
+  String destination,
+  List<String> operands,
+});
+typedef TransferSubjectTransferKeyPair = (_TransferSubject, _TransferKey);
+typedef StringStringIntTriple = (String, String, int);
 
 /// The current-provider identity the transfer commands export.
 typedef _TransferSubject = ({
@@ -32,10 +75,15 @@ typedef _TransferKey = ({
   String value,
 });
 
-extension on AgentCli {
+/// The `/provider export`/`import` commands and CodeMie helpers (naming
+/// only: an unnamed extension is library-private and cannot cross the
+/// partless boundary).
+extension AgentCliProviderExport on AgentCli {
   /// The `/provider export ...` branch: usage + dispatch into the UC1/UC2
   /// flows. Returns true when the command targeted the export family.
-  bool _startProviderExportArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startProviderExportArg(List<String> args) {
     if (args.first != 'export') return false;
     final rest = args.sublist(1);
     if (rest.isNotEmpty &&
@@ -66,7 +114,9 @@ extension on AgentCli {
 
   /// The `/provider import [--force | <path>]` branch (UC2). Returns true
   /// when the command targeted the import.
-  bool _startProviderImportArg(List<String> args) {
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  bool startProviderImportArg(List<String> args) {
     if (args.first != 'import') return false;
     final parsed = _splitTransferArgs(args.sublist(1));
     if (parsed.operands.length > 1 ||
@@ -88,24 +138,22 @@ extension on AgentCli {
 
   /// The shared provider-flow gate: export/import need the REPL answering
   /// lines (passphrase prompts, gates), and must never interleave with a
-  /// connect wizard (the established `_providerFlowActive` refusal).
+  /// connect wizard (the established `providerFlowActive` refusal).
   Future<void> _handleProviderTransferCommand(
     Future<void> Function() run,
   ) async {
-    if (_providerFlowActive) return;
-    _providerFlowActive = true;
+    if (providerFlowActive) return;
+    providerFlowActive = true;
     try {
       await run();
     } finally {
-      _providerFlowActive = false;
-      _promptLineBuffer.clear();
+      providerFlowActive = false;
+      promptLineBuffer.clear();
     }
   }
 
   /// Splits flow operands (paths) from `--flag` tokens.
-  ({List<String> operands, Set<String> flags}) _splitTransferArgs(
-    List<String> args,
-  ) {
+  OperandsFlags _splitTransferArgs(List<String> args) {
     final operands = <String>[];
     final flags = <String>{};
     for (final arg in args) {
@@ -119,14 +167,13 @@ extension on AgentCli {
   }
 
   /// The CURRENT provider (AC8): the entry pinned by the live model when
-  /// one is active, else the catalog spec behind `_agent.state.model`'s
+  /// one is active, else the catalog spec behind `agent.state.model`'s
   /// provider. Null when neither resolves (`fake:` and other non-exportable
   /// providers) — both export commands refuse.
-  ({ProviderSpec spec, CustomProviderEntry? entry, String baseUrl})?
-  _transferSubject() {
-    final active = _activeCustomName;
+  SpecEntryBaseUrl? _transferSubject() {
+    final active = activeCustomName;
     final entry = active == null ? null : config.customProviders?.find(active);
-    final model = _agent.state.model;
+    final model = agent.state.model;
     final spec = entry?.spec ?? catalogProvider(model.provider);
     if (spec == null) return null;
     return (
@@ -156,7 +203,7 @@ extension on AgentCli {
   /// an explicit `jwt` keeps the plain-secret kind. A JWT-shaped resolved
   /// credential ([resolvedValue]) is the RULE-P shape tie-breaker: it
   /// rides the Bearer path exactly like an explicit `jwt` entry — the
-  /// same rule `_switchToSavedCodeMieProvider` and `_findCodeMieSsoEntry`
+  /// same rule `switchToSavedCodeMieProvider` and `findCodeMieSsoEntry`
   /// apply. ChatGPT/Copilot are OAuth blobs, everything else is a plain
   /// api-key/JWT secret.
   ProviderTransferKeyKind _transferKeyKind(
@@ -182,16 +229,16 @@ extension on AgentCli {
   }
 
   /// The credential of the CURRENT provider through the EXISTING key
-  /// resolution (`_providerKeyFor` — env → endpoint-scoped store → entry
+  /// resolution (`providerKeyFor` — env → endpoint-scoped store → entry
   /// slot → legacy), plus the slot name a fresh machine can resolve it
   /// under (an env-readable store key name). Null when no credential is
   /// stored — the exports refuse rather than emit an empty placeholder.
-  ({ProviderTransferKeyKind kind, String slot, String value})? _transferKeyFor(
+  KindSlotValue? _transferKeyFor(
     ProviderSpec spec,
     CustomProviderEntry? entry,
     String baseUrl,
   ) {
-    final value = _providerKeyFor(spec, baseUrl);
+    final value = providerKeyFor(spec, baseUrl);
     if (value == null || value.isEmpty) return null;
     final slot =
         entry?.keyName ??
@@ -219,7 +266,7 @@ extension on AgentCli {
   void _printNonExportableRefusal() {
     io.writeln(
       'nothing to export: the current provider '
-      '("${_agent.state.model.provider}") is not an exportable provider',
+      '("${agent.state.model.provider}") is not an exportable provider',
     );
   }
 
@@ -236,7 +283,7 @@ extension on AgentCli {
     final (subject, key) = resolved;
     final (what, content, slotComment) = authOnly
         ? _cicdSecretPresentation(key)
-        : _cicdJsonContent(subject, key, _agent.state.model);
+        : _cicdJsonContent(subject, key, agent.state.model);
     if (!await _confirmTransferGate(
       '${subject.spec.name}: $what',
       parsed.destination,
@@ -257,7 +304,7 @@ extension on AgentCli {
   /// store — `SLOT=<value>` for an api key, the raw blob otherwise. The
   /// third field names the secret's slot for the transcript comment
   /// (blob arms only).
-  (String, String, String?) _cicdSecretPresentation(_TransferKey key) {
+  StringStringStringTriple _cicdSecretPresentation(_TransferKey key) {
     if (key.kind == ProviderTransferKeyKind.apiKey) {
       return ('${key.slot}=<value>', '${key.slot}=${key.value}', null);
     }
@@ -266,7 +313,7 @@ extension on AgentCli {
 
   /// The full `cicd` JSON: the current provider's config with the
   /// embedded secret under `auth`.
-  (String, String, String?) _cicdJsonContent(
+  StringStringStringTriple _cicdJsonContent(
     _TransferSubject subject,
     _TransferKey key,
     Model model,
@@ -288,8 +335,10 @@ extension on AgentCli {
   /// Parses the cicd args: `--yes` skips the gate, `--stdout` (auth arm
   /// only) prints instead of copying, at most one path operand. Null =
   /// usage was printed.
-  ({bool yes, bool stdout, String destination, List<String> operands})?
-  _parseCicdArgs({required bool authOnly, required List<String> args}) {
+  YesStdoutDestinationOperands? _parseCicdArgs({
+    required bool authOnly,
+    required List<String> args,
+  }) {
     final parsed = _splitTransferArgs(args);
     final yes = parsed.flags.remove('--yes');
     final stdout = authOnly && parsed.flags.remove('--stdout');
@@ -384,7 +433,7 @@ extension on AgentCli {
 
   /// The UC2 subject + credential, with the loud refusals printed. Null
   /// when the current provider is not exportable or has no credential.
-  (_TransferSubject, _TransferKey)? _resolveExportSubject() {
+  TransferSubjectTransferKeyPair? _resolveExportSubject() {
     final subject = _transferSubject();
     if (subject == null) {
       _printNonExportableRefusal();
@@ -402,12 +451,12 @@ extension on AgentCli {
   /// The export double prompt: empty or mismatched pair cancels loudly.
   /// Null = cancelled, nothing written.
   Future<String?> _readExportPassphrases() async {
-    final passphrase = await _askLine('export passphrase: ', secret: true);
+    final passphrase = await askLine('export passphrase: ', secret: true);
     if (passphrase == null || passphrase.isEmpty) {
       io.writeln('export cancelled — nothing written');
       return null;
     }
-    final confirm = await _askLine('confirm passphrase: ', secret: true);
+    final confirm = await askLine('confirm passphrase: ', secret: true);
     if (confirm != passphrase) {
       io.writeln('passphrases do not match — export cancelled');
       return null;
@@ -418,7 +467,7 @@ extension on AgentCli {
   /// Encrypts the current provider's transfer bundle into the clipboard
   /// container; returns the container text, the subject label, and the
   /// byte size the transcript may quote (never the secret).
-  (String, String, int) _buildTransferContainer({
+  StringStringIntTriple _buildTransferContainer({
     required _TransferSubject subject,
     required _TransferKey key,
     required String passphrase,
@@ -427,7 +476,7 @@ extension on AgentCli {
       entry: subject.entry,
       catalog: subject.entry == null ? subject.spec.name : null,
       baseUrl: subject.entry == null ? subject.baseUrl : null,
-      modelId: _agent.state.model.id,
+      modelId: agent.state.model.id,
       key: ProviderTransferKey(
         name: key.slot,
         kind: key.kind,
@@ -513,7 +562,7 @@ extension on AgentCli {
     if (container == null) return;
     final envelope = _decodeTransferEnvelope(container);
     if (envelope == null) return;
-    final passphrase = await _askLine('container passphrase: ', secret: true);
+    final passphrase = await askLine('container passphrase: ', secret: true);
     if (passphrase == null || passphrase.isEmpty) {
       io.writeln('import cancelled — nothing written');
       return;
@@ -545,7 +594,7 @@ extension on AgentCli {
   Future<String?> _readTransferContainer({required String? path}) async {
     if (path != null) {
       final home = config.homeDir ?? config.env.cwd;
-      switch (await config.env.readTextFile(_expandHomePath(path, home))) {
+      switch (await config.env.readTextFile(expandHomePath(path, home))) {
         case Ok(:final value):
           return value;
         case Err(:final error) when error.code == FileErrorCode.notFound:
@@ -641,7 +690,7 @@ extension on AgentCli {
       final sameShape =
           existing.apiType == entry.apiType &&
           sameEndpoint(existing.baseUrl, entry.baseUrl);
-      final choice = await _pickOption(
+      final choice = await pickOption(
         'provider "${entry.name}" already exists'
         '${sameShape ? '' : ' (a DIFFERENT provider kind — taking the '
                   'bundle replaces it, never merges)'}',
@@ -677,9 +726,9 @@ extension on AgentCli {
     // customProviders: config section on this callback): a declined
     // switch must not LOSE the import on quit while its keychain slot
     // survives. The pin/active state is NOT touched here.
-    await config.onProviderChanged?.call(_providerKind, _apiKey);
+    await config.onProviderChanged?.call(providerKind, apiKey);
     if (key != null) {
-      await _storeProviderToken(
+      await storeProviderToken(
         spec,
         entry.baseUrl,
         key.value,
@@ -695,7 +744,7 @@ extension on AgentCli {
     );
     await _offerImportedSwitch(
       label: entry.name,
-      switchFn: () => _switchToSavedProvider(entry),
+      switchFn: () => switchToSavedProvider(entry),
     );
   }
 
@@ -721,7 +770,7 @@ extension on AgentCli {
       final slot = baseUrl == spec.defaultBaseUrl
           ? spec.apiKeyEnvNames.first
           : key.name;
-      await _storeProviderToken(spec, baseUrl, key.value, keyName: slot);
+      await storeProviderToken(spec, baseUrl, key.value, keyName: slot);
     }
     io.writeln(
       'imported catalog provider ${spec.name} '
@@ -729,7 +778,7 @@ extension on AgentCli {
     );
     await _offerImportedSwitch(
       label: spec.name,
-      switchFn: () => _switchProvider(spec, baseUrl, bundle.modelId),
+      switchFn: () => switchProvider(spec, baseUrl, bundle.modelId),
     );
   }
 
@@ -739,7 +788,7 @@ extension on AgentCli {
     required String label,
     required Future<void> Function() switchFn,
   }) async {
-    final answer = await _askLine('switch to $label now? [Y/n] ');
+    final answer = await askLine('switch to $label now? [Y/n] ');
     if (answer != null) {
       final normalized = answer.trim().toLowerCase();
       if (normalized.isNotEmpty && normalized != 'y' && normalized != 'yes') {
@@ -805,7 +854,7 @@ extension on AgentCli {
     required bool yes,
   }) async {
     if (yes) return true;
-    final answer = await _askLine('export $what to $destination? [y/N] ');
+    final answer = await askLine('export $what to $destination? [y/N] ');
     if (answer == null) return false;
     final normalized = answer.trim().toLowerCase();
     return normalized == 'y' || normalized == 'yes';
@@ -814,9 +863,7 @@ extension on AgentCli {
   /// The expired-OAuth-blob warning (border case): export proceeds with a
   /// visible "expired — re-auth" note when the ChatGPT blob's access token
   /// is at/past its expiry skew.
-  void _warnExpiredOAuthBlob(
-    ({ProviderTransferKeyKind kind, String slot, String value}) key,
-  ) {
+  void _warnExpiredOAuthBlob(KindSlotValue key) {
     if (key.kind != ProviderTransferKeyKind.oauth) return;
     final credentials = tryDecodeChatGptCredentials(key.value);
     if (credentials == null) return;

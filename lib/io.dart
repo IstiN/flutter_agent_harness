@@ -5,7 +5,14 @@
 /// that is allowed to touch `dart:io`.
 library;
 
-export 'src/cli/cli_config.dart';
+export 'src/cli/cli_config.dart'
+        // #2546 W1-1: promoted save-merge helpers (@internal, used by the
+        // now-separate config_save_merge.dart library) must not leak into
+        // this barrel's public API.
+        hide
+        atomicConfigWrite,
+        mergeWithOnDisk,
+        serializedConfigWrite;
 export 'src/cli/aiin_connect_server.dart';
 export 'src/cli/chatgpt_oauth_server.dart';
 export 'src/cli/codemie_sso_server.dart';
@@ -24,12 +31,14 @@ export 'src/cli/prompt_overrides_io.dart';
 export 'src/cli/ext_engine_process.dart';
 export 'src/env/isolate_session_parse_executor.dart';
 export 'src/env/session_parse_executor.dart';
+export 'src/tools/isolate_image_pipeline_executor.dart';
 export 'src/env/free_space_io.dart';
 export 'src/env/fd_limit_stub.dart'
     if (dart.library.ffi) 'src/env/fd_limit_io.dart';
 export 'src/env/bash_guard_io.dart';
 export 'src/env/shell_identity_io.dart';
 export 'src/env/io_execution_env.dart';
+export 'src/memory/git_mirror_io.dart';
 export 'src/hub/local_hub.dart';
 export 'src/messaging/hub_transport.dart';
 export 'src/messaging/io_hub_transport.dart';
@@ -50,3 +59,11 @@ export 'src/tools/sqlite/sqlite3_engine_stub.dart'
 // never enters lib/flutter_agent_harness.dart.
 export 'src/network/connector/device_transport_io.dart';
 export 'src/network/connector/connector_daemon_io.dart';
+// gh-2605 rework: `ensureConnectorDaemonRunning` is @internal (bin/-layer
+// composition boundary) — the #2546 W1-1 rule hides promoted internal
+// helpers from the barrel's public API; `bin/fah_network.dart` and the
+// recovery tests import the library directly.
+export 'src/network/connector/connector_daemon_recovery_io.dart'
+    hide ensureConnectorDaemonRunning;
+export 'src/network/connector/connector_autostart_io.dart';
+export 'src/network/connector/connector_autostart_backfill_io.dart';

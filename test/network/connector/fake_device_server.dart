@@ -51,6 +51,12 @@ final class FakeDeviceServer {
   /// Fails the next dial attempts by this count (outage injection, AC5).
   int failNextDials = 0;
 
+  /// Test hook (gh-2570): drops the next N ack frames server-side — the
+  /// field trigger of the lost-ack redelivery loop (a mailbox write whose
+  /// ack never reached the relay). The dropped ack still appears in
+  /// [received]; the mail stays pending for redelivery.
+  int ignoreNextAcks = 0;
+
   /// Frames received from clients, in arrival order (assertion surface).
   List<NetworkEnvelope> get received => List.unmodifiable(_receivedFrames);
 
@@ -175,6 +181,11 @@ final class FakeDeviceServer {
       case NetworkEnvelopeKind.mail:
         await _onClientMail(connection, envelope);
       case NetworkEnvelopeKind.ack:
+        if (ignoreNextAcks > 0) {
+          ignoreNextAcks--;
+          onLog?.call('ack ignored (simulated loss): ${envelope.refId}');
+          return;
+        }
         connection.record?.pending.remove(envelope.refId);
       case NetworkEnvelopeKind.ping:
         final record = connection.record;

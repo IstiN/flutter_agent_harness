@@ -1,9 +1,17 @@
 /// The settings-hub Auto update flow of [AgentCli] (issue #1377): the
 /// notify → on → off policy toggle. Split out of `settings_flow.dart`
-/// for the repo's 2800-line size gate — same library (a `part of`), so
-/// the extension sees the class's private members and the shared config
-/// helpers.
-part of 'agent_cli.dart';
+/// for the repo's 2800-line size gate. A facade library importing
+/// `agent_cli.dart`, so the extension reaches the class's public/@internal
+/// surface with no other change.
+library;
+
+import 'package:meta/meta.dart';
+import 'package:yaml/yaml.dart';
+
+import '../env/execution_env.dart';
+
+import 'agent_cli.dart';
+import 'cli_config.dart';
 
 extension SettingsAutoUpdateFlow on AgentCli {
   /// Settings → Auto update (issue #1377): one pick cycles the policy
@@ -24,11 +32,13 @@ extension SettingsAutoUpdateFlow on AgentCli {
   }
 
   /// The settings-hub row and `/settings` summary label for the policy.
-  String _autoUpdateStatusLabel() => config.autoUpdate.name;
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  String autoUpdateStatusLabel() => config.autoUpdate.name;
 
   /// The confirm/write step: the surgical `auto_update` upsert, validated
   /// with the real parser before the file is written.
-  Future<bool> _writeAutoUpdateYaml(AutoUpdateMode mode) => _upsertConfigYaml(
+  Future<bool> _writeAutoUpdateYaml(AutoUpdateMode mode) => upsertConfigYaml(
     const ['auto_update'],
     mode.yamlValue,
     projectScope: false,
@@ -38,12 +48,12 @@ extension SettingsAutoUpdateFlow on AgentCli {
   /// The notify-default step: the key line is removed (defaults are never
   /// written), everything else survives byte-for-byte.
   Future<bool> _dropAutoUpdateKey() async {
-    final path = _userConfigPath();
+    final path = userConfigPath();
     if (path == null) {
       io.writeln('auto update: no user config on this host — not saved');
       return false;
     }
-    final read = await _env.readTextFile(path);
+    final read = await env.readTextFile(path);
     final String source;
     switch (read) {
       case Ok(:final value):
@@ -52,7 +62,7 @@ extension SettingsAutoUpdateFlow on AgentCli {
         io.writeln('cannot read $path: $error — not saved');
         return false;
     }
-    final edited = _dropTopLevelBlock(source, 'auto_update');
+    final edited = dropTopLevelBlock(source, 'auto_update');
     // Never persist a file the next boot would reject.
     try {
       loadYaml(edited);
@@ -60,11 +70,11 @@ extension SettingsAutoUpdateFlow on AgentCli {
       io.writeln('not saved: $error');
       return false;
     }
-    if (await _env.writeFile(path, edited) is Err) {
+    if (await env.writeFile(path, edited) is Err) {
       io.writeln('could not write $path');
       return false;
     }
-    await _notifyUserConfigFileChanged();
+    await notifyUserConfigFileChanged();
     io.writeln('auto_update removed → $path (notify is the default)');
     return true;
   }

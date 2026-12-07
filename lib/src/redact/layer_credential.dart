@@ -10,6 +10,8 @@ library;
 
 import 'redaction_types.dart';
 
+typedef IntIntPair = (int, int);
+
 /// Marker label used for credential field values.
 const String credentialLabel = 'credential';
 
@@ -60,7 +62,8 @@ List<RedactionMatch> layerCredential(String text, RedactionConfig config) {
   for (final tag in _inputTag.allMatches(text)) {
     final span = _credentialValueSpan(tag.group(0)!);
     if (span == null) continue;
-    add(tag.start + span.$1, tag.start + span.$2);
+    final (spanStart, spanEnd) = span;
+    add(tag.start + spanStart, tag.start + spanEnd);
   }
   for (final m in _jsonCred.allMatches(text)) {
     final value = m.group(1)!;
@@ -74,7 +77,7 @@ List<RedactionMatch> layerCredential(String text, RedactionConfig config) {
 /// The in-tag span of the `value` attribute when [tag] is a credential
 /// field, else `null`. A duplicate `value` attribute: first wins (like
 /// browsers).
-(int, int)? _credentialValueSpan(String tag) {
+IntIntPair? _credentialValueSpan(String tag) {
   final attrs = <String, String>{};
   (int, String)? value;
   for (final m in _attr.allMatches(tag)) {
