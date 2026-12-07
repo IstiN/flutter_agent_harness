@@ -502,9 +502,27 @@ Future<void> _restoreNetworkAccountAtBoot(
       'adopted the host app session as the network account '
           '(${adopted.login})',
     );
-    await networkSessions.adoptAccount(adopted);
+    // gh-2683: persist every rotated pair back to the host session keys
+    // (the same bridge storage the pair was adopted from), so the host's
+    // own refresh never sees a stale refresh token. Only the adopted
+    // account carries this sink — stock/no-adoption flows never write.
+    final adopt = productConfig.hostConnection?.sessionAdopt;
+    final storage = hostSessionBridge ?? platformHostSessionBridge;
+    await networkSessions.adoptAccount(
+      adopted,
+      onRotated: adopt == null
+          ? null
+          : (access, refresh) => storage.write(
+              accessKey: adopt.accessKey,
+              refreshKey: adopt.refreshKey,
+              access: access,
+              refresh: refresh,
+            ),
+    );
     // Fresh-token check + best-effort membership sync, exactly like the
-    // ordinary wallet restore above.
+    // ordinary wallet restore above. An adopted EXPIRED access token
+    // (gh-2683) takes the ordinary refresh path right here — exactly one
+    // rotation, whose result the write-back above persists to the host.
     await networkSessions.restoreAccount();
   } on Object catch (e) {
     AppLog.i('fa_network', 'host-session adoption skipped: $e');

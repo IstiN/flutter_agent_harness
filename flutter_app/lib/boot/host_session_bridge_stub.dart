@@ -4,7 +4,8 @@
 
 /// Non-web platform bridge: the product shell's host-session bridge is a
 /// same-origin browser surface, so native hosts simply have no session
-/// (issue #2391) — reads resolve to null and the stock flow applies.
+/// (issue #2391) — reads resolve to null, the default write is a no-op,
+/// and the stock flow applies.
 library;
 
 import 'host_session_bridge.dart';
@@ -17,4 +18,14 @@ final class _NoBridge implements HostSessionBridge {
 
   @override
   String? read(String key) => null;
+
+  // The default interface write is already a no-op; declared explicitly so
+  // the "native hosts never write" guarantee is visible at the call site.
+  @override
+  void write({
+    required String accessKey,
+    required String refreshKey,
+    required String access,
+    required String refresh,
+  }) {}
 }

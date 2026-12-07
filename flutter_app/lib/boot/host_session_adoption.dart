@@ -27,18 +27,23 @@ import '../network/network_session_manager.dart';
 ///   stock behavior, byte-identical (no bridge read, no wallet write).
 /// - The wallet is seeded only when the manager has no identity at all
 ///   (no account, no JWT) — an existing sign-in always wins.
-/// - The tokens must decode as a usable JWT pair (unexpired `exp`, a
-///   drive-usable `sub`) — garbage or expired pairs adopt nothing.
-/// - The refresh cycle then works unchanged (`POST
+/// - The access token must decode with a drive-usable `sub` and a numeric
+///   `exp` (gh-2683: the `exp` may be PAST — the adopted account carries
+///   its past `accessExpiresAt` and the ordinary refresh cycle owns it
+///   from there). The refresh token must decode AND be unexpired —
+///   garbage or expired pairs adopt nothing.
+/// - Every adopted-account refresh writes the rotated pair back to the
+///   host session keys (`HostSessionBridge.write`), so the host and the
+///   agent never split-brain on refresh-token rotation.
+/// - The refresh cycle itself works unchanged (`POST
 ///   {authEndpoint}/api/auth/refresh` returns the same `TokenBundle`
 ///   shape the OAuth sign-in persists).
-
+///
 /// Parses the adopted host session into a [WalletAccount]. Null unless
-/// BOTH tokens decode as JWTs, the access token carries an unexpired
-/// `exp` claim and a drive-usable `sub` claim (opaque non-empty string
-/// without control characters — email-shaped subs are valid, gh-2657
-/// R1). Tolerates the JSON quoting shared_preferences
-/// applies on web (`"eyJ…"` stored raw).
+/// BOTH tokens decode as JWTs, the access token carries a drive-usable
+/// `sub` and a numeric `exp` claim (fresh or expired — gh-2683) and the
+/// refresh token is still unexpired. Tolerates the JSON quoting
+/// shared_preferences applies on web (`"eyJ…"` stored raw).
 WalletAccount? adoptedHostAccount({
   required String? access,
   required String? refresh,
@@ -49,23 +54,29 @@ WalletAccount? adoptedHostAccount({
   if (accessToken == null || refreshToken == null) return null;
   final claims = jwtClaims(accessToken);
   if (claims == null) return null;
-  if (!_usableAccessClaims(claims, clock)) return null;
-  // The documented contract: BOTH tokens decode. A pair with a corrupt
-  // refresh token would only die at the first rotation (terminal refresh
-  // rejection -> the dead-end unauthenticated banner), so it adopts
-  // nothing up front. Decode only - the refresh token legitimately
-  // outlives the access token, so no `exp` freshness is required here.
-  if (jwtClaims(refreshToken) == null) return null;
+  if (!_adoptableAccessClaims(claims)) return null;
+  // The refresh token must decode AND still be unexpired: an expired or
+  // corrupt refresh would die terminally at the first rotation (the
+  // dead-end unauthenticated banner), so the pair adopts nothing.
+  final refreshClaims = jwtClaims(refreshToken);
+  if (refreshClaims == null || !_unexpired(refreshClaims, clock)) {
+    return null;
+  }
   return _accountFromClaims(claims, accessToken, refreshToken);
 }
 
-/// The access token's claims must carry a drive-usable `sub` and an
-/// unexpired `exp`. Small single-purpose helpers - a CC-17 monolith
-/// fails the app CRAP ratchet even at 100% coverage (CRAP = CC there).
-bool _usableAccessClaims(
-  Map<String, Object?> claims,
-  DateTime Function()? clock,
-) => _driveUsableSubject(claims) && _unexpired(claims, clock);
+/// The access token's claims must carry a drive-usable `sub` and a
+/// numeric `exp` — freshness is NOT required here (gh-2683): the past
+/// expiry seeds the wallet and `restoreAccount()` takes the ordinary
+/// refresh path immediately. Small single-purpose helpers - a CC-17
+/// monolith fails the app CRAP ratchet even at 100% coverage
+/// (CRAP = CC there).
+bool _adoptableAccessClaims(Map<String, Object?> claims) =>
+    _driveUsableSubject(claims) && _hasNumericExp(claims);
+
+/// The `exp` claim must be a numeric epoch-seconds stamp (past or
+/// future) — its value seeds the adopted account's `accessExpiresAt`.
+bool _hasNumericExp(Map<String, Object?> claims) => claims['exp'] is num;
 
 /// The `sub` claim must be a non-empty opaque string with no control
 /// characters (gh-2657 R1: email-shaped subs are valid — Auth0/Firebase/

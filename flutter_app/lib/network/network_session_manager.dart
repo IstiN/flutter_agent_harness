@@ -97,6 +97,13 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// prevents Devices/background reconnect loops from hammering /refresh.
   WalletAccount? _refreshRejectedAccount;
 
+  /// gh-2683: the adopted host session's write-back sink. Set only by
+  /// [adoptAccount] (a no-op adoption never sets it), cleared whenever a
+  /// real OAuth sign-in or [signOut] replaces the identity — so the
+  /// rotated pair is persisted to the host keys after every refresh of
+  /// the ADOPTED account only, never for stock or re-signed-in sessions.
+  void Function(String access, String refresh)? _adoptedSessionWriter;
+
   /// The live sessions by network id.
   final Map<String, NetworkSession> sessions = {};
 
@@ -298,6 +305,9 @@ final class NetworkSessionManager extends ChangeNotifier {
         refreshExpiresAt: tokens.refreshExpiresAt,
       ),
     );
+    // A real OAuth credential replaces the adopted host session as the
+    // identity — its rotated tokens must no longer reach the host keys.
+    _adoptedSessionWriter = null;
     _jwt = tokens.accessToken;
     _accountLogin = null;
     _refreshRejectedAccount = null;
@@ -333,9 +343,19 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// ordinary freshness cycle ([ensureFreshJwt]) then treats the adopted
   /// account exactly like an OAuth one — a fresh token serves reads,
   /// an expired one rotates through `POST {authBaseUrl}/api/auth/refresh`.
-  Future<void> adoptAccount(WalletAccount account) async {
+  ///
+  /// [onRotated] (gh-2683) is the optional host-session write-back sink:
+  /// invoked with the rotated pair after every refresh of the adopted
+  /// account, so the host's persisted session keys stay in lockstep with
+  /// the wallet across refresh-token rotation. Stock/no-adoption flows
+  /// never set it, so no bridge write ever occurs there.
+  Future<void> adoptAccount(
+    WalletAccount account, {
+    void Function(String access, String refresh)? onRotated,
+  }) async {
     if (_wallet.account != null) return;
     await _wallet.saveAccount(account);
+    _adoptedSessionWriter = onRotated;
     _jwt = account.accessToken;
     _accountLogin = null;
     _refreshRejectedAccount = null;
@@ -423,6 +443,11 @@ final class NetworkSessionManager extends ChangeNotifier {
         now: _clock(),
       );
       await _wallet.saveAccount(account.withTokens(tokens));
+      // gh-2683: an adopted host session receives the rotated pair back,
+      // so the host's own refresh never sees a stale (already-rotated)
+      // refresh token. Best-effort by contract — the wallet already owns
+      // the rotation.
+      _adoptedSessionWriter?.call(tokens.accessToken, tokens.refreshToken);
       _jwt = tokens.accessToken;
       _refreshRejectedAccount = null;
       _sessionExpired = false;
@@ -498,6 +523,7 @@ final class NetworkSessionManager extends ChangeNotifier {
     _accountLogin = null;
     _refreshRejectedAccount = null;
     _sessionExpired = false;
+    _adoptedSessionWriter = null;
     await _wallet.clearAccount();
     notifyListeners();
   }
