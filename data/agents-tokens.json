@@ -28,36 +28,12 @@
   "pr-2380": [
     {
       "leg": "review",
-      "at": "2026-11-23T12:48:45Z",
-      "prompt": 78003,
-      "completion": 30119,
-      "total": 108122,
-      "cacheRead": 3608448,
-      "requests": 57,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-23T18:20:29Z",
       "prompt": 60966,
       "completion": 17342,
       "total": 78308,
       "cacheRead": 2779776,
       "requests": 45,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    }
-  ],
-  "pr-2379": [
-    {
-      "leg": "review",
-      "at": "2026-11-23T13:03:12Z",
-      "prompt": 87186,
-      "completion": 33695,
-      "total": 120881,
-      "cacheRead": 1387200,
-      "requests": 25,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
@@ -7376,6 +7352,17 @@
       "total": 60946,
       "cacheRead": 1342220,
       "requests": 30,
+      "source": "reported",
+      "model": "kimi-for-coding"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-07T13:08:50Z",
+      "prompt": 198793,
+      "completion": 7089,
+      "total": 205882,
+      "cacheRead": 712014,
+      "requests": 13,
       "source": "reported",
       "model": "kimi-for-coding"
     }
