@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06T23:21:36.765Z",
+  "ticketKey": "pr-2669",
+  "headSha": "e743a176c76ab9a35095f0683d4984c2e2c1ca69",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:53b1409c1043b518",
+      "size": 12303
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:a00720cb93affe17",
+      "size": 17347
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1800f50ea92d7334",
+      "size": 7996
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:2fc5929d6b24f57a",
+      "size": 476
+    },
+    "request.md": {
+      "hash": "fnv1a64:09ef1d09412f0bf2",
+      "size": 138
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:081ea44e1cd96d0c",
+      "size": 1085
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:97cdee3dc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:0cc6df4a76f8cb38",
+      "size": 191
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:09ef1d09412f0bf2",
+      "size": 138
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AZvyt",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "packages/fa_ui/lib/src/chat/fa_chat_screen_sync.dart:123",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: a malformed initial snapshot wedges the transcript permanently — the handshake path has no recovery**\n\n`_startDeltaSync` fires the handshake with `unawaited(_completeDeltaHandshake(service))` and `_completeDeltaHandshake` has **no error handling** around its snapshot install:\n\n```dart\nawait sync.initialize(snapshot, revision: revision);   // fa_chat_screen_sync.dart:123\n```\n\n`initialize` → `replaceAll` → `InMemoryChatController.setMessages`, which **throws on duplicate message ids** — the PR's own IT-04b test proves this throw exists (`InMemoryChatController found duplicate message ID: d-0 during set`). Post-handshake deltas are protected: `_applyDelta` catches the throw and recovers through a fresh snapshot. The handshake path is not: an initial host snapshot with duplicate/stale ids throws **out of `unawaited(...)` as an uncaught async exception**, `_handshakeComplete` stays `false` forever, every subsequent delta queues into `_handshakeQueue` (unbounded), and the transcript stays empty.\n\n**Verified on this branch** (scratch widget test, deleted after verification): a host whose snapshot has a duplicate id → uncaught `ArgumentError` during the handshake; then the host fixes its snapshot (`revision 1`) and emits fresh deltas → **nothing ever renders** (`after-handshake visible: false, fixed snapshot visible: false`). The PR contract — \"a malformed structural delta takes the snapshot-recovery path in `FaChatTranscriptSynchronizer`\" — is violated for the initial snapshot, the one input the host cannot re-send via the delta stream.\n\nFix: wrap the handshake body in the same `try/on Object catch → sync.recover() / bounded fallback` shape `_applyDelta` uses (plus a queue drain cap), so a malformed initial snapshot degrades to the bounded-recovery path instead of wedging the screen."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7AZv0B",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "packages/fa_ui/lib/src/chat/fa_chat_screen_sync.dart:152",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: delta application is unserialized — correctness silently depends on controller ops never suspending across turns**\n\nAfter the handshake, `_onDelta` applies each broadcast event directly with no serialization (the legacy path guards re-entrancy with `_isSyncing`; the delta path dropped that guard):\n\n```dart\nawait _applyDelta(delta);   // fa_chat_screen_sync.dart:152 — no queue, no in-flight guard\n```\n\n`FaChatTranscriptSynchronizer.apply` is not re-entrant-safe: `_messages`/`_rows`/`_indexById` mutate across `await` points and `_baseline` advances only in the **post-await epilogue** (`_baseline = delta.revision;`, fa_chat_transcript_synchronizer.dart:281/320/357). Dart broadcast streams deliver burst events as separate callbacks — a second delta's `apply` prologue (the revision gate!) runs while the first delta is still suspended at its controller `await`.\n\n**Verified on this branch** (scratch reducer test with a controller op that defers one event-loop turn — deleted after verification): two appends emitted in one host turn (revisions 1, 2 over baseline 0) produced\n- a **spurious `gap` recovery** (the second prologue read the stale baseline: rev 2 > 0+1) — a full `setMessages` reload mid-burst, the exact O(n) work gh-2668 exists to eliminate;\n- a **baseline rewind**: the suspended first delta's epilogue later set `_baseline = 1` below the recovery's baseline, so the next fresh delta gaps again (cascading reloads);\n- a **ghost row**: the controller ended with `(u-1, a-2, n-1)` while `sync.messages` was `(u-1, a-2)` — the interleaved `_replaceRange` loop inserted a row the recovery snapshot had already superseded, and nothing detects or repairs it until the next delta-triggered recovery.\n\nToday's shipped wiring happens to be safe: `FaChatScreen` hard-wires `InMemoryChatController`, whose ops complete synchronously (no internal awaits), so suspensions never span an event turn — verified burst-clean with that controller. But that invariant is undocumented and unenforced: any future controller whose ops genuinely suspend (animated wrapper, platform-backed controller, `flutter_chat_core` change) turns every delta burst into spurious recoveries and, on a quiet session, a persistent ghost row. The parity/synchronizer tests never catch it because they `await` each `apply` sequentially — burst delivery is untested.\n\nFix (small): serialize applies — drain deltas through a queue/future-chain (reusing the `_handshakeQueue` shape post-handshake), or reserve the revision optimistically in the prologue before the first `await`. Then add a burst test (two deltas, one turn, suspending fake controller) pinning `recoveries == 0` and `controller.messages == sync.messages`."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7AZv1I",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "packages/fa_ui/lib/src/chat/fa_chat_transcript_synchronizer.dart:213",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `FaChatDeltaReset` bypasses the revision gate — but the repo's own tests model non-monotonic reset revisions**\n\n`apply` gates every shape by revision (replay-drop, gap-recovery) — except reset, which installs unconditionally (`case FaChatDeltaReset(): await initialize(...)`, line 213, \"applies at any revision\" per its doc). That is correct for live session-switch resets **only if revisions are monotonic** — but the two contracts in this PR disagree about that:\n\n- `FaChatDeltaSource.deltas` requires \"monotonically increasing host revision\";\n- this PR's own E3/E4 test applies a reset with `revision: 0` **under** baseline `9` (\"a reset applies at any revision and re-baselines\") — i.e. a host that **rebases** revisions across a session switch.\n\nWith a rebasing host, a reset emitted while a screen's handshake snapshot-read is in flight drains through `_completeDeltaHandshake` **after** a newer snapshot landed, rolls the transcript back to the reset's older messages, regresses `_baseline`, and the queued follow-up deltas replay-drop — stale content persists until the next delta triggers a gap recovery (indefinitely on a quiet session). The window is one handshake, and a strictly monotonic host can't hit it — but the package's own test suite legitimizes the rebasing pattern.\n\nSuggest one of: (a) in `_completeDeltaHandshake`'s drain, drop queued deltas with `revision <= snapshotRevision` (including resets — the snapshot already covers them), or (b) document on `FaChatDeltaReset`/`FaChatDeltaSource` that revisions never rebase across a reset and fix the E3/E4 test to model that contract."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7AZv2R",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "packages/fa_ui/test/fa_chat_delta_screen_test.dart:354",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: file is not `dart format`-clean**\n\n`dart format --output=none --set-exit-if-changed test/fa_chat_delta_screen_test.dart` flags this file — line 354 puts two statements on one line:\n\n```dart\nclass LegacyHostService extends FakeChatService {  List<FaChatMessage> msgs = const [];\n```\n\nThe pre-commit hook self-heals staged files, but this landed unformatted on the branch (AGENTS.md invariant: \"analyze + format clean\"; CI's gate doesn't re-check format). Run `dart format test/fa_chat_delta_screen_test.dart`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:b1588089",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: a malformed initial snapshot wedges the transcript permanently — the handshake path has no recovery**\n\n`_startDeltaSync` fires the handshake with `unawaited(_completeDeltaHandshake(service))` and `_completeDeltaHandshake` has **no error handling** around its snapshot install:\n\n```dart\nawait sync.initialize(snapshot, revision: revision);   // fa_chat_screen_sync.dart:123\n```\n\n`initialize` → `replaceAll` → `InMemoryChatController.setMessages`, which **throws on duplicate message ids** — the PR's own IT-04b test proves this throw exists (`InMemoryChatController found duplicate message ID: d-0 during set`). Post-handshake deltas are protected: `_applyDelta` catches the throw and recovers through a fresh snapshot. The handshake path is not: an initial host snapshot with duplicate/stale ids throws **out of `unawaited(...)` as an uncaught async exception**, `_handshakeComplete` stays `false` forever, every subsequent delta queues into `_handshakeQueue` (unbounded), and the transcript stays empty.\n\n**Verified on this branch** (scratch widget test, deleted after verification): a host whose snapshot has a duplicate id → uncaught `ArgumentError` during the handshake; then the host fixes its snapshot (`revision 1`) and emits fresh deltas → **nothing ever renders** (`after-handshake visible: false, fixed snapshot visible: false`). The PR contract — \"a malformed structural delta takes the snapshot-recovery path in `FaChatTranscriptSynchronizer`\" — is violated for the initial snapshot, the one input the host cannot re-send via the delta stream.\n\nFix: wrap the handshake body in the same `try/on Object catch → sync.recover() / bounded fallback` shape `_applyDelta` uses (plus a queue drain cap), so a malformed initial snapshot degrades to the bounded-recovery path instead of wedging the screen."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:ba0f2240",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: delta application is unserialized — correctness silently depends on controller ops never suspending across turns**\n\nAfter the handshake, `_onDelta` applies each broadcast event directly with no serialization (the legacy path guards re-entrancy with `_isSyncing`; the delta path dropped that guard):\n\n```dart\nawait _applyDelta(delta);   // fa_chat_screen_sync.dart:152 — no queue, no in-flight guard\n```\n\n`FaChatTranscriptSynchronizer.apply` is not re-entrant-safe: `_messages`/`_rows`/`_indexById` mutate across `await` points and `_baseline` advances only in the **post-await epilogue** (`_baseline = delta.revision;`, fa_chat_transcript_synchronizer.dart:281/320/357). Dart broadcast streams deliver burst events as separate callbacks — a second delta's `apply` prologue (the revision gate!) runs while the first delta is still suspended at its controller `await`.\n\n**Verified on this branch** (scratch reducer test with a controller op that defers one event-loop turn — deleted after verification): two appends emitted in one host turn (revisions 1, 2 over baseline 0) produced\n- a **spurious `gap` recovery** (the second prologue read the stale baseline: rev 2 > 0+1) — a full `setMessages` reload mid-burst, the exact O(n) work gh-2668 exists to eliminate;\n- a **baseline rewind**: the suspended first delta's epilogue later set `_baseline = 1` below the recovery's baseline, so the next fresh delta gaps again (cascading reloads);\n- a **ghost row**: the controller ended with `(u-1, a-2, n-1)` while `sync.messages` was `(u-1, a-2)` — the interleaved `_replaceRange` loop inserted a row the recovery snapshot had already superseded, and nothing detects or repairs it until the next delta-triggered recovery.\n\nToday's shipped wiring happens to be safe: `FaChatScreen` hard-wires `InMemoryChatController`, whose ops complete synchronously (no internal awaits), so suspensions never span an event turn — verified burst-clean with that controller. But that invariant is undocumented and unenforced: any future controller whose ops genuinely suspend (animated wrapper, platform-backed controller, `flutter_chat_core` change) turns every delta burst into spurious recoveries and, on a quiet session, a persistent ghost row. The parity/synchronizer tests never catch it because they `await` each `apply` sequentially — burst delivery is untested.\n\nFix (small): serialize applies — drain deltas through a queue/future-chain (reusing the `_handshakeQueue` shape post-handshake), or reserve the revision optimistically in the prologue before the first `await`. Then add a burst test (two deltas, one turn, suspending fake controller) pinning `recoveries == 0` and `controller.messages == sync.messages`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:c1910028",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `FaChatDeltaReset` bypasses the revision gate — but the repo's own tests model non-monotonic reset revisions**\n\n`apply` gates every shape by revision (replay-drop, gap-recovery) — except reset, which installs unconditionally (`case FaChatDeltaReset(): await initialize(...)`, line 213, \"applies at any revision\" per its doc). That is correct for live session-switch resets **only if revisions are monotonic** — but the two contracts in this PR disagree about that:\n\n- `FaChatDeltaSource.deltas` requires \"monotonically increasing host revision\";\n- this PR's own E3/E4 test applies a reset with `revision: 0` **under** baseline `9` (\"a reset applies at any revision and re-baselines\") — i.e. a host that **rebases** revisions across a session switch.\n\nWith a rebasing host, a reset emitted while a screen's handshake snapshot-read is in flight drains through `_completeDeltaHandshake` **after** a newer snapshot landed, rolls the transcript back to the reset's older messages, regresses `_baseline`, and the queued follow-up deltas replay-drop — stale content persists until the next delta triggers a gap recovery (indefinitely on a quiet session). The window is one handshake, and a strictly monotonic host can't hit it — but the package's own test suite legitimizes the rebasing pattern.\n\nSuggest one of: (a) in `_completeDeltaHandshake`'s drain, drop queued deltas with `revision <= snapshotRevision` (including resets — the snapshot already covers them), or (b) document on `FaChatDeltaReset`/`FaChatDeltaSource` that revisions never rebase across a reset and fix the E3/E4 test to model that contract."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:e8cf8254",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: file is not `dart format`-clean**\n\n`dart format --output=none --set-exit-if-changed test/fa_chat_delta_screen_test.dart` flags this file — line 354 puts two statements on one line:\n\n```dart\nclass LegacyHostService extends FakeChatService {  List<FaChatMessage> msgs = const [];\n```\n\nThe pre-commit hook self-heals staged files, but this landed unformatted on the branch (AGENTS.md invariant: \"analyze + format clean\"; CI's gate doesn't re-check format). Run `dart format test/fa_chat_delta_screen_test.dart`."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:a0c991af",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-2668 delta protocol itself is well-shaped (typed deltas, revision handshake, bounded recovery, seeded parity tests — 52 new tests green, analyzer/format clean apart from one file), but two concurrency defects on the new path must be fixed before merge: the snapshot handshake has no error handling (a malformed initial snapshot wedges the transcript permanently — probe-verified), and delta application is unserialized (burst delivery can fire spurious gap-recoveries, rewind the baseline and leave a ghost row whenever a controller op suspends across a turn).\n\n**Key Issues**:\n- 🚨 `fa_chat_screen_sync.dart:123` — handshake `initialize` runs under `unawaited(...)` with no try/catch; `InMemoryChatController.setMessages` throws on duplicate ids, the exception escapes uncaught, `_handshakeComplete` stays false and the transcript never renders again (verified: even after the host fixes its snapshot and emits fresh deltas, nothing appears). Post-handshake deltas recover via `_applyDelta`; the handshake must too.\n- ⚠️ `fa_chat_screen_sync.dart:152` — `_onDelta` applies burst-delivered deltas without serialization; `_baseline` advances only post-await, so an interleaved prologue misreads rev N+1 as a gap. With the shipped `InMemoryChatController` (sync-completing ops) this is latent; with any genuinely-async controller op it produces repeated whole-list reloads and a ghost row (probe-verified). Serialize applies or reserve the revision pre-await; add a burst test with a suspending fake controller.\n- 💡 `fa_chat_transcript_synchronizer.dart:213` — reset bypasses the revision gate while the repo's own E3/E4 test models rebased (non-monotonic) reset revisions; a rebasing host + handshake drain can roll the transcript back. Gate queued resets `<=` snapshot revision or document the monotonicity contract.\n- 🪶 `fa_chat_delta_screen_test.dart:354` — not `dart format`-clean (two statements on one line).\n\n**Next Steps**:\n1. Wrap `_completeDeltaHandshake` in the same bounded-recovery shape `_applyDelta` uses.\n2. Serialize delta application (queue/future-chain) or reserve the revision in the `apply` prologue; pin it with a burst-delivery test.\n3. Align the reset revision contract (gate stale queued resets, or document \"never rebase\" and fix E3/E4).\n4. `dart format test/fa_chat_delta_screen_test.dart`.\n\nDigest (real but below thread threshold — no rework required): `fa_chat_screen.dart` `_finishDeltaSync` aliases the live mutating `rowsView` into `_lastSynced`; `_resyncAfterRecovery`'s single `Duration.zero` wait can fire before a genuinely-async recovery lands; `remove` deltas neither prune `_itemKeys` jump anchors (structural-only prune) nor rebuild the widget chip shell; a `FaChatDeltaReset` diagnostic reports as `init` (reset/init indistinguishable); `_scrollToMessage` treats any host id matching `msg-<n>` as positional."
+    }
+  ]
+}
