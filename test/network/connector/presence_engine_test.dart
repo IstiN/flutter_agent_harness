@@ -568,6 +568,37 @@ void main() {
       bare.dispose();
     });
 
+    test('every session row carries its network memberships; without the '
+        'delegate the legacy stripped form is unchanged', () {
+      final engine2 = PresenceEngine(
+        clock: clock,
+        timers: timers,
+        exposedSessions: () => const {'sess-1', 'sess-2'},
+        idFactory: () => 'nets-id',
+      );
+      engine2.sessionNetworks = () => const ['net-personal'];
+      expect(engine2.snapshot().toEnvelope().payload['sessions'], [
+        {
+          'id': 'sess-1',
+          'state': 'offline',
+          'networks': ['net-personal'],
+        },
+        {
+          'id': 'sess-2',
+          'state': 'offline',
+          'networks': ['net-personal'],
+        },
+      ]);
+
+      // An empty/absent delegate keeps the legacy `{id,state}`-only row.
+      engine2.sessionNetworks = () => const [];
+      expect(engine2.snapshot().toEnvelope().payload['sessions'], [
+        {'id': 'sess-1', 'state': 'offline'},
+        {'id': 'sess-2', 'state': 'offline'},
+      ]);
+      engine2.dispose();
+    });
+
     test('only phone-rendered fields ride the wire: no snippet, '
         'subagent filter kept, snippet-only rows skipped', () {
       final engine2 = budgeted(

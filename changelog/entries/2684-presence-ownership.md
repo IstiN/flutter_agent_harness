@@ -19,3 +19,13 @@ scope: network
   upsert and authoritatively retracts rows published before the filter
   (offline + networks=[] deletes them server-side), so the phone's
   session/agent list shows real sessions only.
+
+- fix(network): presence heartbeat frames now stamp each session row's
+  `networks` (daemon and standalone CLI). Before, EVERY heartbeat wrote
+  `{id,state}`-only rows with networks=[] and the server's last-write-wins
+  apply hid the sessions from every network on read — the second publisher
+  behind the invisible live sessions was the daemon's OWN WS presence
+  (fa_network trace 2026-12-07). Server-side merge (fa_network 2bbdb00)
+  preserves stored fields on empty input; this client fix makes the wire
+  itself honest so new sessions are visible even before the first rich
+  roster PATCH.

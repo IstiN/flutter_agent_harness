@@ -292,6 +292,7 @@ final class PresenceFrame {
     this.agents = const {},
     this.sessions = const {},
     this.sessionMetadata = const {},
+    this.sessionNetworks = const {},
   });
 
   /// The frame id (also the dedup key).
@@ -313,6 +314,13 @@ final class PresenceFrame {
   /// than [sessions]; legacy peers simply leave it empty, and the engine
   /// caps it at [PresenceEngine.presenceMetadataBudgetBytes] newest-first.
   final Map<String, ConnectorSessionMetadata> sessionMetadata;
+
+  /// Network memberships keyed by exposed session id. WITHOUT this every
+  /// heartbeat wrote `{id,state}`-only rows and the server's last-write-wins
+  /// apply stored networks=[] — the Roster() read filter then hid the
+  /// session from EVERY network (2026-12-07: live rows invisible on phones
+  /// even though their state was live). Additive; legacy peers omit it.
+  final Map<String, List<String>> sessionNetworks;
 
   /// How many of [sessions] carry display metadata in this frame (the
   /// budgeted subset — every [sessions] entry still has its presence state).
@@ -340,6 +348,9 @@ final class PresenceFrame {
               {
                 'id': entry.key,
                 'state': entry.value.wireName,
+                if (sessionNetworks[entry.key] case final networks?
+                    when networks.isNotEmpty)
+                  'networks': networks,
                 ...?sessionMetadata[entry.key]?.toJson(),
               },
           ],
@@ -470,6 +481,11 @@ final class PresenceEngine {
   /// [metadataBudgetBytes] (see [_wireMetadata]).
   Map<String, ConnectorSessionMetadata> Function()? sessionMetadata;
 
+  /// Network memberships stamped on EVERY exposed-session row of every
+  /// frame (heartbeat included). Pulled at frame build like the other
+  /// views; empty/absent means the row carries no networks (legacy form).
+  List<String> Function()? sessionNetworks;
+
   MachinePresence _machine = MachinePresence.offline;
   final _agents = <String, AgentRunState>{};
   final _frames = StreamController<PresenceFrame>.broadcast();
@@ -571,6 +587,12 @@ final class PresenceEngine {
       agents: Map.unmodifiable(_agents),
       sessions: sessions,
       sessionMetadata: _budgetedSessionMetadata(exposed, metadata),
+      sessionNetworks: switch (sessionNetworks?.call()) {
+        final networks? when networks.isNotEmpty => {
+          for (final id in exposed) id: networks,
+        },
+        _ => const {},
+      },
     );
   }
 

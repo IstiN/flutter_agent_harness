@@ -571,6 +571,10 @@ final class MultiSessionConnectorHost {
       onLog: onLog,
     );
     connector.presence.sessionMetadata = _presenceSessionMetadata;
+    // Every heartbeat's session rows carry their network memberships —
+    // without them the server's last-write-wins stored networks=[] and the
+    // Roster() read filter hid the sessions from every network.
+    connector.presence.sessionNetworks = () => _sessionNetworks;
     connector.presence.exposedSessions = () => <String>{
       for (final row in _catalogEntries) row.id,
       ..._sessions.keys,

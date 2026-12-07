@@ -686,6 +686,10 @@ final class NetworkPresenceController
     // Presence metadata is published even WITHOUT a catalog store: the
     // live overlay below is the only title source for unlisted sessions.
     connector.presence.sessionMetadata = _presenceSessionMetadata;
+    // Every heartbeat's session rows carry their network memberships —
+    // without them the server's last-write-wins stored networks=[] and the
+    // Roster() read filter hid the sessions from every network.
+    connector.presence.sessionNetworks = () => _sessionNetworks;
     if (catalogStore != null) {
       // REST patches and heartbeat presence share the SAME complete catalog;
       // a heartbeat can therefore never clobber sleepers back to live-only.
