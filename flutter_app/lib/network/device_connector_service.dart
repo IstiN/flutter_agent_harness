@@ -1305,6 +1305,9 @@ class DeviceConnectorService {
       timers: const SystemTimers(),
       idFactory: idFactory,
     );
+    // Keep the agent's dmPub inside presence frames too (the server used
+    // to replace the agent row keyless on every presence write).
+    presence.dmPubFor = registry.dmPubOf;
     presence.sessionMetadata = () => {
       for (final entry in _observedSessions.entries)
         if (_observedSessionMetadata[entry.key] != null)

@@ -320,6 +320,36 @@ void main() {
     },
   );
 
+  test(
+    'presence frame carries the registry dmPub for every keyed agent '
+    '(the no-roster-dmPub phone failure, 2026-12-07)',
+    () async {
+      final connector = buildConnector();
+      await connector.start();
+      await _waitUntil(() => connector.isConnected);
+      connector.registry.registerAgent(
+        'goal_builder',
+        'macbook',
+        dmPub: 'PUBKEY-GB',
+      );
+      // A live lease is what puts the agent into the presence frame.
+      connector.presence.setAgentState(
+        'goal_builder@macbook',
+        AgentRunState.live,
+      );
+      final envelope = connector.presence.snapshot().toEnvelope();
+      final agents = (envelope.payload['agents']! as List)
+          .cast<Map<String, Object?>>();
+      final gb = agents.singleWhere(
+        (a) => a['address'] == 'goal_builder@macbook',
+      );
+      expect(gb['dmPub'], 'PUBKEY-GB');
+      await connector.stop();
+      connector.dispose();
+    },
+  );
+
+
   test('gh-2570: redelivery after a transient sink failure is reprocessed '
       'and acked (dedup must not swallow the retry)', () async {
     var attempts = 0;

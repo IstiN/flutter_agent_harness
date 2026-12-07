@@ -215,6 +215,11 @@ final class DeviceRegistry {
   /// The registered agents (unmodifiable view).
   List<AgentRegistration> get agents => List.unmodifiable(_agents.values);
 
+  /// The agent's registered DM public key, or null when the address is
+  /// unknown or was registered keyless. Presence publishers resolve this
+  /// through `PresenceEngine.dmPubFor` so presence frames carry the key.
+  String? dmPubOf(String address) => _agents[address]?.dmPub;
+
   /// The registered sessions (unmodifiable view).
   List<SessionRegistration> get sessions => List.unmodifiable(_sessions.values);
 
