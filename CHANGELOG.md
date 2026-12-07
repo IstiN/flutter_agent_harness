@@ -837,6 +837,44 @@ pre-1.0.506 tail stays in `CHANGELOG_ARCHIVE.md`). Conventions:
   action is the product's reachable sign-in path: the host `signInUrl` on
   host-only channels, the connection settings elsewhere. Golden-covered
   (`test/goldens/drive_sign_in_prompt_golden_test.dart`, guard-map entry).
+- fix(providers): gh-2660 keyless custom providers survive roles-mode switches and the
+  provider queue — a custom Local LLM saved with a deliberately empty token now pins
+  `keyless` (empty credential, no secret-name probing) through `/provider`, `/model`,
+  `models:` defs, Settings → Agent models, session restore and the queue, instead of a
+  scoped key name no credential resolves (the old pin failed the switch, kept the
+  previous provider serving — a fake token was the only workaround). The intent is
+  explicit three-state (keyless / named / inheritMain): `CustomProviderEntry.keyless`,
+  `TaskRoleConfig.keyless`, `MediaSlotOverride.keyless` and `ProviderQueueEntry.keyless`
+  markers (optional, legacy configs keep the legacy interpretation; `keyless` +
+  `keyName`/`apiKeyEnv` are hard errors), the wizard/pickers write the marker on
+  empty-token saves, a failed pin rolls the previous chain back (visible error, no false
+  success, no silent cross-provider request), an all-keyless queue serves instead of
+  skipping, the legacy smol fallback never reuses the main connection's key for a
+  keyless role, and keyless media slots serve without an Authorization header. Hosted
+  presets, CodeMie cookie/SSO, host-session inherit and non-roles/headless boot keep
+  their exact behavior.
+- feat(fa-ui): the chat transcript can now update its one streaming row
+  incrementally instead of reprojecting the whole history per token
+  (gh-2668). Hosts opt in by implementing the new `FaChatDeltaSource`
+  capability (snapshot `revision` + broadcast `Stream<FaChatDelta>` of
+  `append`/`update`/`remove`/`batch`/`reset` envelopes with stable message
+  ids); `FaChatScreen` then drives the transcript through the new
+  `FaChatTranscriptSynchronizer`, which after the initial snapshot applies
+  single-row deltas through an O(1) id index — no whole-list mapping,
+  projection, hashing, or prefix diff on the streaming path, and
+  instrumentable via the new content-free `FaChatHost.onDeltaDiagnostic`
+  events (operation type, revision, row id, row counts, timing — never
+  message text). The revision handshake queues events that arrive during
+  the snapshot read, drops already-applied revisions idempotently, and
+  recovers from unknown ids, revision gaps, or malformed deltas through
+  exactly one fresh snapshot (bounded — no reset storm); `reset`
+  re-baselines across session switches, `batch` carries history paging and
+  compaction, and notice runs regroup with run-local recomputes only.
+  Hosts without the capability keep the legacy whole-list snapshot path
+  with identical rendering (all existing suites pass unchanged), and
+  seeded randomized parity tests (20 scripts × 60 operations) pin the
+  delta path to the same ordered transcript as the snapshot path —
+  including notice-run splits/merges, replays, and gap recoveries.
 - fix(app): the product_web generator now EMITS `hostConnection.sessionAdopt`
   into `product_config.{json,js}` — gh-2659 taught the parser and the boot
   adoption, but `scripts/build_product_web.dart`'s `_publicHostConnection`
