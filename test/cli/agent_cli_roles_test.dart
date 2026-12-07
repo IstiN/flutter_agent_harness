@@ -814,6 +814,80 @@ void main() {
     expect(factory.calls, isEmpty);
   });
 
+  test('/model onto a non-default endpoint with no key pins KEYLESS and '
+      'serves exactly that selection (gh-2660 E5 × gh-2661 AC2 merged '
+      'contract)', () async {
+    final factory = _RolesFactory({
+      'kimi-for-coding': [_textTurn('kimi-for-coding', 'kimi answer')],
+      'gemini-x': [_textTurn('gemini-x', 'gemini answer')],
+    });
+    final resolver = ModelRolesResolver(
+      config: ModelRolesConfig(
+        roles: const {
+          'default': [
+            ModelRef(
+              provider: 'openai',
+              modelId: 'kimi-for-coding',
+              baseUrl: 'https://api.kimi.com/coding/v1',
+              apiKeyName: 'FA_KEY_API_KIMI_COM',
+            ),
+          ],
+        },
+        retry: const ModelRolesRetryPolicy(retriesPerEntry: 0),
+      ),
+      secrets: const {'FA_KEY_API_KIMI_COM': 'kimi-key'},
+      streamFactory: factory.call,
+    );
+    final cli = AgentCli(
+      config: AgentCliConfig(
+        model: _placeholderModel,
+        apiKey: '',
+        env: env,
+        sessionRoot: '/sessions',
+        modelRolesResolver: resolver,
+        modelsConfig: ModelsConfig(
+          custom: {
+            'ollama-local': const CustomModelDefinition(
+              provider: 'google',
+              // A NON-default endpoint with no credential anywhere:
+              // gh-2660 records the KEYLESS-by-design pin (deliberate
+              // keyless intent), and gh-2661's skip-into-the-keyed-
+              // sibling fallback can never fire — the selection either
+              // serves THIS endpoint or fails visibly.
+              baseUrl: 'http://127.0.0.1:11434/v1',
+              model: 'gemini-x',
+            ),
+          },
+        ),
+      ),
+      io: io,
+    );
+    final run = cli.run();
+
+    io.sendLine('/model ollama-local');
+    await _waitFor(() => io.out.toString().contains('gemini-x'));
+    io.sendLine('merged-contract canary turn');
+    await _waitFor(() => factory.calls.isNotEmpty && !cli.isBusy);
+    io.sendLine('/exit');
+    await run;
+
+    // The keyless pin replaced the kimi chain and the turn reached the
+    // SELECTED definition's kind (google) — never the unselected kimi.
+    final chain = resolver.config.roles['default']!;
+    expect(chain.single.modelId, 'gemini-x');
+    expect(chain.single.keyless, isTrue);
+    expect(chain.single.apiKeyName, isNull);
+    expect(factory.calls, hasLength(1));
+    expect(factory.kinds, ['google']);
+    expect(
+      factory.contexts.first.messages
+          .whereType<UserMessage>()
+          .map(messageText)
+          .where((text) => text.contains('merged-contract canary turn')),
+      isNotEmpty,
+    );
+  });
+
   test('/provider custom in roles mode still asks for the key', () async {
     final factory = _RolesFactory({
       'claude-a': [_textTurn('claude-a', 'proxied answer')],

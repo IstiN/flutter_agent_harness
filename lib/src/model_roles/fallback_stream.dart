@@ -348,6 +348,7 @@ final class ChainEntry {
     required this.model,
     required this.keyRing,
     required this.streamForKey,
+    this.selectionExplicit = false,
   });
 
   /// The model this entry calls (carries provider/baseUrl/limits).
@@ -358,6 +359,14 @@ final class ChainEntry {
 
   /// Builds the provider [StreamFunction] bound to one API key value.
   final StreamFunction Function(String apiKey) streamForKey;
+
+  /// gh-2661 (AC2/AC7): this entry is the user's EXPLICIT selection — a
+  /// picker- or yaml-pinned queue head. When it dies, the chain must
+  /// never silently advance onto a later (unselected) provider: the
+  /// selection fails visibly instead ([_failoverTarget] refuses any
+  /// target once an explicit entry was tried). Legacy entries keep the
+  /// gh-1781 skip/failover semantics.
+  final bool selectionExplicit;
 
   /// The `provider/modelId` display label.
   String get label => '${model.provider}/${model.id}';
@@ -1085,6 +1094,14 @@ final class FallbackStreamFunction {
   /// still wins (a depleted provider serves rather than dead-ends the
   /// run).
   int? _failoverTarget(Set<int> tried) {
+    // gh-2661 (AC2/AC7): an explicitly selected entry is a chain
+    // terminator. Once it was tried and died, no later entry may serve —
+    // silently moving onto an unselected provider is exactly the
+    // wrong-provider fallback this card forbids; the death surfaces
+    // verbatim instead. Legacy-only chains keep today's semantics.
+    if (tried.any((index) => _entries[index].selectionExplicit)) {
+      return null;
+    }
     int? depleted;
     for (var index = 0; index < _entries.length; index++) {
       if (tried.contains(index) || isInCooldown(index)) continue;
