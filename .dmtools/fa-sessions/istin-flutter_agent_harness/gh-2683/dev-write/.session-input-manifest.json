@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T18:35:24.852Z",
+  "ticketKey": "gh-2683",
+  "headSha": "306d1a538a4b6030a056645358f8f6228b5968fb",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:4fb97808a83e8888",
+      "size": 3971
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:25132a53a9582c7e",
+      "size": 102
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:14147571e286a61e",
+      "size": 3218
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:e69d2b8888b6a6dd",
+      "size": 2632
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:af9121a3ebbe0a4f",
+      "size": 813
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:d69a841780175446",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:5674013ebb0a5c05",
+      "size": 7416
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:70b4c57d577519f4",
+      "size": 508
+    },
+    "request.md": {
+      "hash": "fnv1a64:1da408921b4f8e6d",
+      "size": 2681
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:91bc142bc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2266bb2fb73498b2",
+      "size": 2751
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:1da408921b4f8e6d",
+      "size": 2681
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:0a0613df",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: write-back sink is lost on every restart once the wallet persists — the split-brain returns on the next rotation**\n\n`_adoptedSessionWriter` is set only inside `adoptAccount` (this line), and `maybeAdoptHostNetworkSession` refuses to adopt whenever `sessions.hasAccount` is true (`host_session_adoption.dart:147` — \"an existing wallet account always wins\"). The first successful adoption persists `network_wallet.json`; from then on, every restart/hard-reload of the agent shell hits that gate, adoption is skipped, and `_adoptedSessionWriter` is never re-attached. The first post-restart refresh then rotates the refresh token into the wallet only — the host's localStorage pair (`flutter.aiinAccess`/`flutter.aiinRefresh`) goes stale, the host's own `/api/auth/refresh` returns 401, and host and agent are back to alternately invalidating each other. That is precisely the defect the ticket says must not recur: \"persist the rotated pair after every adopted-account refresh. Without this, host and agent alternately invalidate each other on refresh-token rotation\" (`ticket.md`, Required fix §2).\n\nNote the PR's own test (c) (\"a hard reload after rotation still restores\") reloads with a *fresh empty wallet* (`MemoryWalletBackend`), which is the one reload variant that re-triggers adoption. The dominant production path — hard reload with the wallet file the previous session wrote — bypasses adoption entirely and gets no writer; the boot-order makes it worse: `_restoreNetworkAccountAtBoot` runs `restoreAccount()` *before* the adoption attempt, so a boot-time refresh of the persisted adopted account already rotates without any write-back.\n\nSuggested fix: re-attach the sink on restore for an already-persisted adopted account — e.g. in the boot flow, when the wallet account exists and the bridge pair matches the wallet tokens, wire `onRotated` against `adopt.accessKey`/`adopt.refreshKey`; or persist the adopt keys with the wallet so any later session can rebuild the writer. A test covering \"restart with a persisted wallet → refresh → bridge keys updated\" would close the gap."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:1ed233de",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Reply to thread `PRRT_kwDOTXdlLc7AkxI6`\n\nConfirmed and fixed — the sink was attached only inside `adoptAccount`, so a restart with a persisted `network_wallet.json` skipped adoption (\"existing account always wins\") and the next refresh rotated the wallet only.\n\n**Fix** (this push):\n\n- New `reatachAdoptedHostSessionWriter` (`flutter_app/lib/boot/host_session_adoption.dart`): when the profile declares `sessionAdopt` on host-only channels and the stored bridge pair **matches the persisted wallet account's tokens exactly** (JSON-quoted forms tolerated), it re-attaches the write-back sink via the new `NetworkSessionManager.attachAdoptedSessionWriter`. A mismatched pair (stale or foreign host session) is never overwritten — only a pair that *is* the wallet's session may receive rotations.\n- Boot order fixed (`flutter_app/lib/boot/app_boot.dart`): the writer is built once and `_restoreNetworkAccountAtBoot` calls the re-attach **before** `restoreAccount()`, so a boot-time refresh of a persisted adopted account already writes back. The adoption branch reuses the same sink.\n- Regression tests (`flutter_app/test/boot/host_session_adoption_test.dart`, group `persisted adopted account (gh-2683 rework)`):\n  - **(f)** restart with a persisted wallet → re-attach → `restoreAccount()` rotates once → bridge keys hold the rotated pair;\n  - a mismatched/stale bridge pair never re-attaches — the wallet wins and the bridge is untouched;\n  - re-attach without a persisted account is a no-op.\n\nAlso fixed the digest item in `host_session_bridge_stub.dart`: the comment now correctly describes `_NoBridge` as an explicit no-op implementation of the abstract `write` (there is no default body to inherit)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:7e698b06",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The expired-access adoption + rotation write-back works for the exact repro, and all five ticket tests pass locally (24 adoption tests, plus decorator/resolver/app-boot/onboarding suites green). One gap blocks the ticket contract: the write-back sink is attached only inside `adoptAccount`, so once `network_wallet.json` exists (written by the very first successful adoption), every later restart skips adoption and the next refresh rotates the wallet only — the host's localStorage pair goes stale and the host's `/api/auth/refresh` 401s again. Test (c) only reloads with an empty wallet, the one variant that re-triggers adoption, so the dominant production path is unprotected.\n\n**Key Issues**:\n- ⚠️ `flutter_app/lib/network/network_session_manager.dart:358` — `_adoptedSessionWriter` is never re-attached when the adopted account is restored from a persisted wallet (see inline thread).\n- Digest: `flutter_app/lib/boot/host_session_bridge_stub.dart:22` — comment claims \"The default interface write is already a no-op\", but `HostSessionBridge.write` has no default body; `_NoBridge` implements the contract rather than overriding a default. Cosmetic only.\n\n**Next Steps**:\n1. Re-attach the `onRotated` sink for an already-persisted adopted account (match bridge pair to wallet tokens at boot, or persist the adopt keys with the wallet) and add a \"restart with persisted wallet → refresh → bridge keys updated\" test.\n2. Then this converges — no other findings."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:332e6a7b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The rework closes F1 exactly as suggested: `reatachAdoptedHostSessionWriter` re-attaches the rotation write-back at boot when the stored bridge pair IS the persisted wallet account (mismatched/foreign pairs are never clobbered), `app_boot` re-attaches before `restoreAccount()` so a boot-time refresh already writes back, and the round-1 digest NIT (stub comment) is corrected. Verified locally: 27/27 adoption tests (including new tests f, mismatch-guard, no-op), 51/51 boot/decorator/resolver tests, analyze clean apart from the pre-existing `implementation_imports` info that exists on main.\n\n**Key Issues**: none open. Digest: `flutter_app/test/boot/host_session_adoption_test.dart` — the re-attach tests exercise the bridge pair only in raw form; the production web path stores JSON-quoted values (`jsonEncode`), so an explicit quoted-pair re-attach test would lock the format contract. Behavior is covered indirectly via `_storedValue` tests.\n\n**Next Steps**:\n1. Merge — the gh-2683 contract (a–f) is fully covered and green.\n2. Optional polish (non-blocking): add the quoted-pair re-attach test noted above."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:3459ec9d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel a6219140467d3d7a9a93445ce1df46d88d003fe8 — stale base at 2026-12-07T17:54:32.114Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
