@@ -52,7 +52,10 @@
 ///       release-dedupe is false for non-release events, so the dispatch
 ///       re-runs the full gate on the tag's exact tree), guarded to fire
 ///       ONCE per tag (a prior workflow_dispatch run for the tag ref
-///       suppresses re-firing — the loop-guard rule),
+///       suppresses re-firing — the loop-guard rule; gh-2675: the count
+///       is verdict-aware — a CANCELLED dispatch run, which the machine
+///       loop produces on every no-PR ref (tags never have PRs), is not
+///       a prior retrigger),
 ///  AC5  the retrigger needs `actions: write` on the job,
 ///  RG   the regression guard: the trip decision is fixture-self-tested
 ///       by scripts/watchdog_trip_selftest.sh (PATH-stubbed, no network,
@@ -745,6 +748,17 @@ void main() {
             'the one-shot guard looks for a PRIOR dispatch run on the '
             'tag ref — without it a stuck-pool day re-fires a dispatch '
             'chain (the watchdog doctrine: ONE retrigger max)',
+      );
+      expect(
+        run,
+        contains('select(.conclusion != "canceled")'),
+        reason:
+            'gh-2675: a CANCELLED dispatch run is never a verdict (the '
+            'machine loop cancelled the v1.0.849 retrigger, run '
+            '4770455597, two minutes in — a tag ref has no open PR). '
+            'Counting it would poison every future retrigger of the '
+            'tag; an in-flight one (conclusion null) still counts, '
+            'so a live retrigger is never double-fired',
       );
     });
 

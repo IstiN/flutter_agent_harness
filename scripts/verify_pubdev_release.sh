@@ -19,6 +19,20 @@
 # Unrecoverable states fail loudly and self-file an issue with a
 # manual-publish instruction instead of silently hanging.
 #
+# gh-2675: the recovery runs in TWO escalation rungs, one full cycle each:
+#   1. `gh run rerun --failed` — the targeted recovery for a run whose
+#      publish job (or a gate leg) FAILED.
+#   2. a FULL rerun (`gh run rerun`, no --failed) — only when rung 1
+#      concluded GREEN but pub.dev still does not serve the version: the
+#      publish job was never FAILED, it was SKIPPED (the fa#456 needs-red
+#      transitive skip), and `--failed` does not revive skipped jobs —
+#      the 2026-12-07 v1.0.849 class (degraded-runner gate-leg kill;
+#      publish skipped; the --failed rerun goes green with publish still
+#      skipped; pub.dev never catches up). The full rerun re-runs every
+#      job including the skipped publish chain. Exactly ONE escalation:
+#      a green full rerun that still does not publish is a genuine publish
+#      defect, not a scheduling gap — the manual alarm, never a loop.
+#
 # States (gh-1192; refined by #1368 — the 2026-10-07 false alarm; gh-1522):
 #   up-to-date          pub.dev already serves the latest tag version
 #   release-in-flight   the publish outcome is NOT yet observable — neutral
@@ -70,10 +84,15 @@ max_polls="${PUBDEV_MAX_POLLS:-90}"         # iteration cap (bounds the waits in
 # Budget vs the pubdev leg's 60m ceiling (daily-publish.yml): the waits can
 # STACK — terminal-wait 900s + bounded rerun watch 900s + post-rerun verify
 # poll 600s ≈ 40m of the 60m wall (checkout + the spaced reads take ~2m
-# more), so the rerun watch is capped at 15m, not 20m. A job killed at 60m
-# is a CANCELLED leg the report files as a watcher death — the «past any
-# budget → neutral skip, never an error» guarantee must survive end-to-end
-# (#1370 review).
+# more), so the rerun watch is capped at 15m, not 20m. gh-2675: a skipped-
+# publish escalation adds a SECOND cycle (watch 900s + poll 600s) — past the
+# 60m wall the leg is killed mid-escalation, which is safe by construction:
+# the full rerun continues server-side; once it concludes, the next daily
+# either sees pub.dev caught up (up-to-date) or meets the manual alarm (a
+# green full rerun that still did not publish is a genuine publish defect,
+# never rescheduled forever). A job killed at 60m is a CANCELLED leg the
+# report files as a watcher death — the «past any budget → neutral skip,
+# never an error» guarantee must survive end-to-end (#1370 review).
 
 emit() { printf '%s\n' "$1" >> "$out"; }
 
@@ -360,50 +379,87 @@ if [ "$conclusion" = "success" ]; then
 fi
 
 echo "tag run $run_id concluded $conclusion — re-running its failed jobs (keeps the original tag-push event/OIDC claims)"
-# An unreadable conclusion (transient API failure) may hide a successful
-# run — `rerun --failed` on it fails to start; fail loud, never fall off
-# set -e mid-recovery (#1370 review).
-if ! gh run rerun "$run_id" --repo "$repo" --failed 2>/dev/null; then
-  echo "::error::could not start the rerun of the $tag publish run ($run_id, concluded $conclusion) — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
-  exit 1
-fi
-sleep "$poll_sleep"
-# Bounded watch — the leg's 60m ceiling must survive appear-wait + rerun +
-# post-verify (thread: budget arithmetic); `timeout` is absent on some
-# dev hosts (macOS/BSD), fall back to the unbounded watch there.
-if command -v timeout >/dev/null 2>&1; then
-  timeout 900 gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
-else
-  gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
-fi
-rstatus=$(gh run view "$run_id" --repo "$repo" --json status --jq .status 2>/dev/null || echo unknown)
-conclusion=$(gh run view "$run_id" --repo "$repo" --json conclusion --jq .conclusion 2>/dev/null || echo unknown)
-if [ "$rstatus" != "completed" ]; then
-  # The bounded watch lapsed (or the API blipped) with the rerun still
-  # executing — outcome unobserved: neutral skip, the next daily re-verifies.
-  in_flight "rerun of the $tag publish run is $rstatus — outcome unobserved, not failed"
-fi
-if [ "$conclusion" != "success" ]; then
-  echo "::error::rerun of the $tag publish run failed again ($conclusion) — see https://github.com/$repo/actions/runs/$run_id"
-fi
+
+# One recovery cycle: rerun the run ([$1] = "--failed" or "" for a FULL
+# rerun), watch it to a terminal state (bounded), and leave the outcome in
+# $rstatus/$conclusion. A rerun that cannot START fails loud (#1370
+# review); a rerun still executing past the watch is a neutral skip — the
+# next scheduled daily re-verifies while the rerun continues server-side.
+recover_cycle() {
+  if [ -n "${1:-}" ]; then
+    if ! gh run rerun "$run_id" --repo "$repo" --failed 2>/dev/null; then
+      echo "::error::could not start the rerun of the $tag publish run ($run_id, concluded $conclusion) — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
+      exit 1
+    fi
+  else
+    if ! gh run rerun "$run_id" --repo "$repo" 2>/dev/null; then
+      echo "::error::could not start the full rerun of the $tag publish run ($run_id) — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
+      exit 1
+    fi
+  fi
+  sleep "$poll_sleep"
+  # Bounded watch — the leg's 60m ceiling must survive appear-wait + rerun +
+  # post-verify (thread: budget arithmetic); `timeout` is absent on some
+  # dev hosts (macOS/BSD), fall back to the unbounded watch there.
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 900 gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
+  else
+    gh run watch "$run_id" --repo "$repo" --exit-status --interval 60 >/dev/null 2>&1 || true
+  fi
+  rstatus=$(gh run view "$run_id" --repo "$repo" --json status --jq .status 2>/dev/null || echo unknown)
+  conclusion=$(gh run view "$run_id" --repo "$repo" --json conclusion --jq .conclusion 2>/dev/null || echo unknown)
+  if [ "$rstatus" != "completed" ]; then
+    # The bounded watch lapsed (or the API blipped) with the rerun still
+    # executing — outcome unobserved: neutral skip, the next daily re-verifies.
+    in_flight "rerun of the $tag publish run is $rstatus — outcome unobserved, not failed"
+  fi
+}
 
 # Poll until the API catches up. The rerun's publish job already
 # verified 'pub.dev verified: flutter_agent_harness <v>' itself;
 # a single read 52s later hit a stale replica and false-errored
 # the whole leg (2026-09-28 daily run) — match the publish job's
-# poll approach: up to 10 min.
-published2=""
-for attempt in $(seq 1 30); do
-  published2=$(curl -fsS --retry 3 \
-    https://pub.dev/api/packages/flutter_agent_harness | jq -r '.latest.version')
-  [ "$published2" = "$pubspec" ] && break
-  echo "pub.dev API still serves '$published2' (want $pubspec, attempt $attempt/30)"
-  sleep "$poll_sleep"
-done
-emit "published=$published2"
-if [ "$published2" != "$pubspec" ]; then
+# poll approach: up to 10 min. Returns 0 the moment the version
+# lands; $published2 holds the last read.
+poll_caught_up() {
+  published2=""
+  for attempt in $(seq 1 30); do
+    published2=$(curl -fsS --retry 3 \
+      https://pub.dev/api/packages/flutter_agent_harness | jq -r '.latest.version')
+    [ "$published2" = "$pubspec" ] && return 0
+    echo "pub.dev API still serves '$published2' (want $pubspec, attempt $attempt/30)"
+    sleep "$poll_sleep"
+  done
+  return 1
+}
+
+recover_cycle --failed
+if [ "$conclusion" != "success" ]; then
+  echo "::error::rerun of the $tag publish run failed again ($conclusion) — see https://github.com/$repo/actions/runs/$run_id"
+  exit 1
+fi
+if poll_caught_up; then
+  emit "published=$published2"
+  emit "status=recovered"
+  echo "::notice::recovered — re-ran the $tag publish run, pub.dev now serves $pubspec"
+  exit 0
+fi
+
+# gh-2675: the --failed rerun concluded GREEN but pub.dev still does not
+# serve the version — the publish job never re-ran (skipped, not failed:
+# --failed cannot revive a skipped job). Escalate once to a FULL rerun so
+# the skipped publish chain re-runs too.
+echo "::warning::$tag rerun went green but pub.dev still serves $published2 — the publish job was skipped, not failed (needs-red transitive skip, fa#456); escalating to a full rerun"
+recover_cycle
+if [ "$conclusion" != "success" ]; then
+  echo "::error::full rerun of the $tag publish run failed ($conclusion) — see https://github.com/$repo/actions/runs/$run_id"
+  exit 1
+fi
+if ! poll_caught_up; then
+  emit "published=$published2"
   echo "::error::rerun went green but the pub.dev API keeps serving $published2 after 10 min, not $pubspec — publish did not upload; manual publish needed"
   exit 1
 fi
+emit "published=$published2"
 emit "status=recovered"
-echo "::notice::recovered — re-ran the $tag publish run, pub.dev now serves $pubspec"
+echo "::notice::recovered — full re-ran the $tag publish run, pub.dev now serves $pubspec"
