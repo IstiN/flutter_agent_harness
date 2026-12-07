@@ -7234,6 +7234,17 @@
       "requests": 21,
       "source": "reported",
       "model": "kimi-for-coding"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-07T09:00:47Z",
+      "prompt": 236993,
+      "completion": 22090,
+      "total": 259083,
+      "cacheRead": 3650909,
+      "requests": 47,
+      "source": "reported",
+      "model": "kimi-for-coding"
     }
   ],
   "pr-2678": [
