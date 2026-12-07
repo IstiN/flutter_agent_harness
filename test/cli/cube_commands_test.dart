@@ -74,6 +74,8 @@ spec:
     String? cubeSource,
     String? osName = 'linux',
     String? homeDir,
+    ToolsConfig? runtimeTools,
+    AgentLoadMode? loadMode,
     Future<void> Function()? onCubeSettingsChanged,
     http.Client? cubeRegistryClient,
   }) {
@@ -87,6 +89,8 @@ spec:
         cubeSource: cubeSource,
         osName: osName,
         homeDir: homeDir,
+        runtimeTools: runtimeTools,
+        loadMode: loadMode ?? AgentLoadMode.defaultMode,
         onCubeSettingsChanged: onCubeSettingsChanged,
         cubeRegistryClient: cubeRegistryClient,
       ),
@@ -199,6 +203,59 @@ spec:
     io.sendLine('/exit');
     await run;
   });
+
+  test(
+    'agentTools also withholds working_set and the others surface',
+    () async {
+      await writeCube('l1-tools', '''
+apiVersion: fa/v1
+kind: Cube
+metadata:
+  name: l1-tools
+spec:
+  agentTools:
+    allow: [read, ls, edit, write, bash, session_search, ask]
+''');
+      final fake = FakeStreamFunction([]);
+      final cli = cliFor(
+        fake.call,
+        runtimeTools: const ToolsConfig(
+          tools: {
+            'bash_job': true,
+            'compact_expand': true,
+            'obligations': true,
+            'checkpoint': true,
+            'working_set': true,
+          },
+        ),
+        loadMode: AgentLoadMode.omp,
+      );
+      bool offered(String name) =>
+          cli.agent.state.tools.any((t) => t.name == name);
+      final run = cli.run();
+      await waitFor(
+        () =>
+            cli.toolGate.resolution != null &&
+            offered('write') &&
+            offered('working_set'),
+      );
+      expect(offered('working_set'), isTrue);
+      expect(cli.toolGate.discoveryEnabled, isTrue);
+
+      io.sendLine('/cube use l1-tools');
+      await waitFor(() => cli.cubeEnv.activeSpec?.name == 'l1-tools');
+      expect(offered('working_set'), isFalse);
+      expect(offered('others'), isFalse);
+      expect(cli.toolGate.discoveryEnabled, isFalse);
+
+      io.sendLine('/cube off');
+      await waitFor(() => cli.cubeEnv.activeSpec == null && offered('write'));
+      expect(offered('working_set'), isTrue);
+      expect(cli.toolGate.discoveryEnabled, isTrue);
+      io.sendLine('/exit');
+      await run;
+    },
+  );
 
   test('the session store and cube manifests are host-protected', () async {
     await writeCube('wide', '''
