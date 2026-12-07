@@ -47,28 +47,23 @@ final class _ProviderLedger {
         'path': request.uri.path,
         'method': request.method,
       });
-      final wantsStream =
-          body.contains('"stream"') && body.contains('true');
+      final wantsStream = body.contains('"stream"') && body.contains('true');
       String payload;
       if (status != 200) {
         payload = jsonEncode({
           'error': {'message': '$name refused (HTTP $status)'},
         });
       } else if (wantsStream) {
-        String chunk(Map<String, Object?> delta, String? finish) =>
-            jsonEncode({
-              'id': 'chatcmpl-e2e',
-              'object': 'chat.completion.chunk',
-              'model': 'served-model',
-              'choices': [
-                {'index': 0, 'delta': delta, 'finish_reason': finish},
-              ],
-            });
+        String chunk(Map<String, Object?> delta, String? finish) => jsonEncode({
+          'id': 'chatcmpl-e2e',
+          'object': 'chat.completion.chunk',
+          'model': 'served-model',
+          'choices': [
+            {'index': 0, 'delta': delta, 'finish_reason': finish},
+          ],
+        });
         payload =
-            'data: ${chunk({
-              'role': 'assistant',
-              'content': 'e2e-1 served by selected',
-            }, null)}\n\n'
+            'data: ${chunk({'role': 'assistant', 'content': 'e2e-1 served by selected'}, null)}\n\n'
             'data: ${chunk(const {}, 'stop')}\n\n'
             'data: [DONE]\n\n';
       } else {
@@ -90,10 +85,9 @@ final class _ProviderLedger {
         });
       }
       request.response.statusCode = status;
-      request.response.headers.contentType =
-          status == 200 && wantsStream
-              ? ContentType('text', 'event-stream')
-              : ContentType.json;
+      request.response.headers.contentType = status == 200 && wantsStream
+          ? ContentType('text', 'event-stream')
+          : ContentType.json;
       request.response.write(payload);
       await request.response.close();
     });
@@ -102,9 +96,7 @@ final class _ProviderLedger {
   Future<void> stop() async => _server?.close(force: true);
 }
 
-Future<Map<String, String>> _fixture({
-  required String selectedYaml,
-}) async {
+Future<Map<String, String>> _fixture({required String selectedYaml}) async {
   final dir = await Directory.systemTemp.createTemp('fah2661-e2e1-');
   await Directory('${dir.path}/.fah').create(recursive: true);
   await File(
@@ -170,7 +162,16 @@ Future<ProcessResult> _runCli({
   ['bin/fah.dart', '--cwd', cwd, '--session-root', '$cwd/sessions', prompt],
   workingDirectory: _repoRoot,
   environment: {
-    ...Platform.environment,
+    // The AMBIENT runner env may carry its own provider pins
+    // (FA_PROVIDER_CONFIG naming an apiKeyEnvVar this sandbox never sets,
+    // ambient FA_PROVIDERS_QUEUE / FA_PROVIDER_MODELS) — the boot gate
+    // validates those pins BEFORE the queue scope is consulted and then
+    // refuses outright ("apiKeyEnvVar ... empty or missing — set it
+    // before starting the harness"). This sandbox owns the provider
+    // identity wholesale: strip the whole ambient FA_PROVIDER* namespace,
+    // then set exactly what the test queue needs.
+    for (final entry in Platform.environment.entries)
+      if (!entry.key.startsWith('FA_PROVIDER')) entry.key: entry.value,
     'HOME': cwd,
     'FA_PROVIDERS_QUEUE': queueEnv,
     if (selectedKey) 'FA_KEY_ZAI_E2E1': 'sentinel-zai-e2e1',
@@ -178,13 +179,17 @@ Future<ProcessResult> _runCli({
   },
   stdoutEncoding: utf8,
   stderrEncoding: utf8,
+  // Process.run merges the PARENT env back in by default
+  // (includeParentEnvironment: true) — without this the ambient
+  // FA_PROVIDER_CONFIG rides in over the map's strip and the child boot
+  // still refuses on the runner's provider pin.
+  includeParentEnvironment: false,
 );
 
 void main() {
   // The subprocess boots the REAL CLI (jit): each run compiles + boots —
   // the per-test default of 30s cannot hold it.
-  group('providers-queue explicit-selection loopback E2E (gh-2661 E2E-1)',
-      () {
+  group('providers-queue explicit-selection loopback E2E (gh-2661 E2E-1)', () {
     late _ProviderLedger selected;
     late _ProviderLedger sibling;
 
@@ -206,9 +211,7 @@ void main() {
           siblingUrl: sibling.baseUrl,
         ),
       );
-      addTearDown(
-        () => Directory(fixture['dir']!).delete(recursive: true),
-      );
+      addTearDown(() => Directory(fixture['dir']!).delete(recursive: true));
 
       final result = await _runCli(
         cwd: fixture['dir']!,
@@ -239,8 +242,7 @@ void main() {
     });
 
     test('E2E-1b: the selected provider failing with 401 sends ZERO '
-        'requests to the sibling and exits with a truthful failure',
-        () async {
+        'requests to the sibling and exits with a truthful failure', () async {
       selected.status = 401;
       final fixture = await _fixture(
         selectedYaml: _queueYaml(
@@ -248,9 +250,7 @@ void main() {
           siblingUrl: sibling.baseUrl,
         ),
       );
-      addTearDown(
-        () => Directory(fixture['dir']!).delete(recursive: true),
-      );
+      addTearDown(() => Directory(fixture['dir']!).delete(recursive: true));
 
       final result = await _runCli(
         cwd: fixture['dir']!,
@@ -283,9 +283,7 @@ void main() {
           selectedKey: false,
         ),
       );
-      addTearDown(
-        () => Directory(fixture['dir']!).delete(recursive: true),
-      );
+      addTearDown(() => Directory(fixture['dir']!).delete(recursive: true));
 
       final result = await _runCli(
         cwd: fixture['dir']!,
@@ -305,6 +303,5 @@ void main() {
       expect(combined, contains('FA_KEY_ZAI_E2E1'));
       expect(combined, contains('explicitly selected'));
     });
-
   }, timeout: const Timeout(Duration(minutes: 6)));
 }
