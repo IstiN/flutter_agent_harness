@@ -186,6 +186,32 @@ out="$(fixture ac4d '{"jobs": [{"name": "Exclusion zone (macOS JS-engine tests)"
 [ "$(trip_line "$out")" = "trip=false" ]
 check "AC4d success zero-step job does NOT trip" $?
 
+# AC5 — the gh-2674 kill shape, in the EXACT serialization the watchdog
+# scans (gh run view --json jobs). The v1.0.849 tag run 47757423070 lost
+# the Hostile ambient env job 146425249431 mid-`dart test` at 20:00 wall
+# (degraded-runner kill: configured timeout-minutes 15, zero failed
+# steps, log blob never uploaded — BlobNotFound). GitHub froze the
+# mid-flight step and both post-steps UNCONCLUDED — and the gh CLI
+# projects an unconcluded step conclusion as the EMPTY STRING, not JSON
+# null (raw-API form: null → the same filter matches; gh-CLI form:
+# "" → invisible). The watchdog scanned the gh-CLI document, matched
+# nothing, tripped false, and the one-shot tag self-heal never
+# dispatched — Quality gate failed on the cancelled leg and the
+# vpinned marker failed downstream (E_PIN_PROVENANCE_MISSING). An
+# unconcluded conclusion lands as EITHER `null` (raw API) or `""`
+# (gh CLI projection) — both are the same frozen step, both must trip.
+out="$(fixture ac5 '{"jobs": [{"name": "Hostile ambient env", "conclusion": "cancelled", "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": "Run actions/checkout", "conclusion": "success"}, {"name": "dart test under hostile ambient env", "conclusion": ""}, {"name": "Post Native-assets hook cache", "conclusion": ""}, {"name": "Post Run actions/checkout", "conclusion": ""}]}]}')"
+[ "$(trip_line "$out")" = "trip=true" ]
+check "AC5 gh-2674 kill: unconcluded steps as gh-CLI empty-string conclusions (cancelled job) trips" $?
+
+# AC5b — the gh-2358 runner-death shape under the same gh-CLI
+# serialization: job `failure`, steps frozen at "" — must trip exactly
+# like its null-frozen twin (AC3). The data-source projection must
+# never decide the verdict.
+out="$(fixture ac5b '{"jobs": [{"name": "Build iOS (debug, unsigned)", "conclusion": "failure", "steps": [{"name": "Run actions/checkout", "conclusion": "success"}, {"name": "flutter build ios (debug, unsigned)", "conclusion": ""}, {"name": "Post Run ./.github/actions/flutter-pub-get", "conclusion": ""}]}]}')"
+[ "$(trip_line "$out")" = "trip=true" ]
+check "AC5b gh-2358 runner death with gh-CLI empty-string frozen steps (failure job) trips" $?
+
 # CK1 — the continue-on-error producer timeout kill (gh-2455 review,
 # thread on ci.yml:4287): build-extension carries job-level
 # `continue-on-error: true` (ci.yml:5023; web-spa at :4897) and now
@@ -238,6 +264,14 @@ check "FC1b real test failure (failed LAST step) does NOT trip" $?
 out="$(fixture fc4 '{"jobs": [{"name": "Core tests (shard 1/4)", "conclusion": "failure", "steps": [{"name": "dart test", "conclusion": "failure"}, {"name": "junit durations", "conclusion": null}, {"name": "Post cache", "conclusion": null}]}]}')"
 [ "$(trip_line "$out")" = "trip=false" ]
 check "FC4 failed step + frozen trailing steps (death after a real red) does NOT trip" $?
+
+# FC5 — the FC4 guard under the gh-CLI serialization: a real red whose
+# trailing steps froze at "" (the gh run view projection of the FC4
+# nulls) must never trip either — the AC5 empty-string widening must
+# NOT let a failed step hide behind a ""-frozen tail.
+out="$(fixture fc5 '{"jobs": [{"name": "Core tests (shard 1/4)", "conclusion": "failure", "steps": [{"name": "dart test", "conclusion": "failure"}, {"name": "junit durations", "conclusion": ""}, {"name": "Post cache", "conclusion": ""}]}]}')"
+[ "$(trip_line "$out")" = "trip=false" ]
+check "FC5 failed step + gh-CLI empty-string frozen tail does NOT trip" $?
 
 # FC2 — clean, skipped, never-started, empty.
 out="$(fixture fc2a '{"jobs": [{"name": "Static gates", "conclusion": "success", "steps": [{"name": "analyze", "conclusion": "success"}]}]}')"
