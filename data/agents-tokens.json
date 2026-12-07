@@ -7257,5 +7257,18 @@
       "source": "reported",
       "model": "kimi-for-coding"
     }
+  ],
+  "pr-2679": [
+    {
+      "leg": "review",
+      "at": "2026-12-07T09:29:03Z",
+      "prompt": 47995,
+      "completion": 6885,
+      "total": 54880,
+      "cacheRead": 848592,
+      "requests": 20,
+      "source": "reported",
+      "model": "kimi-for-coding"
+    }
   ]
 }
