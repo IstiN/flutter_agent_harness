@@ -43,6 +43,23 @@
 # failed step (there are no steps), so the real-red guard holds
 # trivially.
 #
+# gh-2674 pinned the FOURTH shape: the same frozen-steps kill, seen
+# through the gh CLI's serialization. The v1.0.849 tag run (47757423070,
+# job 146425249431, Hostile ambient env) lost the runner mid-`dart
+# test` at 20:00 wall (configured timeout-minutes 15 — a degraded
+# allocation whose landing drifted past the budget): the JOB concluded
+# `cancelled`, the mid-flight step and both post-steps froze
+# UNCONCLUDED, the log blob never uploaded (BlobNotFound), zero failed
+# steps. The trip filter scanned `gh run view --json jobs` output —
+# which serializes an unconcluded step conclusion as the EMPTY STRING,
+# not JSON `null` (the raw REST API returns null for the same steps;
+# verified against the live run: 0 matches gh-CLI vs 1 match raw-API
+# with the pre-gh-2674 filter) — matched nothing, tripped false, and
+# the one-shot tag self-heal never dispatched. A concluded step is
+# never literally `""`, so `""` in the steps array is ALWAYS the
+# gh-CLI projection of an unconcluded step — folded into the same
+# unconcluded clause as `null`, valid for both data sources.
+#
 # The degraded-runner-kill signature, as one predicate over the jobs JSON:
 #
 #   job conclusion == "failure" OR "cancelled"      (both kill shapes land)
@@ -95,13 +112,14 @@ fi
 # and the diagnostics below project over the same filter — a duplicated
 # literal can drift silently, and the selftest pins only the trip=
 # contract): failed-or-cancelled jobs with a mid-flight cut (>=1 step
-# concluded `cancelled` OR frozen unconcluded `null`) — or, gh-2538, a
-# `failure` job with an EMPTY steps array (death before the first step
-# report) — and NO failed step.
+# concluded `cancelled` OR frozen unconcluded — `null` from the raw
+# API, `""` from the gh CLI's projection of the same unconcluded step,
+# gh-2674) — or, gh-2538, a `failure` job with an EMPTY steps array
+# (death before the first step report) — and NO failed step.
 filter='.jobs[]?
    | select(.conclusion == "failure" or .conclusion == "cancelled")
    | select(
-       any(.steps[]?; .conclusion == "cancelled" or .conclusion == null)
+       any(.steps[]?; .conclusion == "cancelled" or .conclusion == null or .conclusion == "")
        or (.conclusion == "failure" and ((.steps // []) | length) == 0)
      )
    | select(all(.steps[]?; .conclusion != "failure"))'
@@ -122,14 +140,14 @@ if [ "$matches" -gt 0 ]; then
 fi
 
 if [ "$trip" = "true" ]; then
-  echo "::notice::watchdog_trip_check: $matches job(s) match the degraded-runner-kill signature (gh-2290/gh-2358/gh-2538):"
+  echo "::notice::watchdog_trip_check: $matches job(s) match the degraded-runner-kill signature (gh-2290/gh-2358/gh-2538/gh-2674):"
   printf '%s' "$jobs_json" | jq -r "[$filter]
     | (.[] | \"  \" + .name + \": \" + .conclusion
        + (if ((.steps // []) | length) == 0 then
             \" (zero steps reported — died before any step reached the service, gh-2538)\"
           else
             \" (mid-flight cut: \"
-            + ([.steps[]? | select(.conclusion == \"cancelled\" or .conclusion == null) | .name] | join(\", \"))
+            + ([.steps[]? | select(.conclusion == \"cancelled\" or .conclusion == null or .conclusion == \"\") | .name] | join(\", \"))
             + \")\"
           end))
   "
