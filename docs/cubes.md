@@ -127,8 +127,8 @@ section leaves every tool available and keeps the cache key unchanged.
 | `deny` | string list | Always withheld; deny wins over allow. |
 
 The presets emit level surfaces: **L1** — `read`, `ls`, `edit`, `write`,
-`bash`, `bash_job`, `session_search`, `compact_expand`, `ask`,
-`obligations`, `checkpoint` (no web, subagents or MCP); **L2** — L1 plus
+`bash` (`grep`/`find` run through it, clamped to the app axis),
+`session_search`, `ask` (no web, subagents or MCP); **L2** — L1 plus
 `web_search` (covers `web_fetch`, still behind `spec.network`) and `task`
 (subagents); **L3** — `*`. The host applies the policy as the deepest
 tool-availability scope, so user config cannot re-enable a withheld tool

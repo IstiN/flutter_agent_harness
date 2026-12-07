@@ -91,18 +91,17 @@ final class CubePresets {
   ];
 
   /// The L1 agent tool surface (host tool availability ids).
+  ///
+  /// `grep`/`find` are not separate tools: they run through `bash`, clamped
+  /// to the cube's app axis.
   static const l1AgentTools = [
     'read',
     'ls',
     'edit',
     'write',
     'bash',
-    'bash_job',
     'session_search',
-    'compact_expand',
     'ask',
-    'obligations',
-    'checkpoint',
   ];
 
   /// The agent tools L2 adds on top of [l1AgentTools].

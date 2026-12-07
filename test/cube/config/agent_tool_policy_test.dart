@@ -59,7 +59,17 @@ void main() {
       for (final id in ['read', 'write', 'bash', 'session_search', 'ask']) {
         expect(l1.permits(id), isTrue, reason: id);
       }
-      for (final id in ['web_search', 'task', 'mcp', 'memory', 'config']) {
+      for (final id in [
+        'web_search',
+        'task',
+        'mcp',
+        'memory',
+        'config',
+        'bash_job',
+        'compact_expand',
+        'obligations',
+        'checkpoint',
+      ]) {
         expect(l1.permits(id), isFalse, reason: id);
       }
     });
