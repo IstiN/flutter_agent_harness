@@ -17,6 +17,7 @@ export 'src/chat/chat_message_tile.dart';
 export 'src/chat/chat_strings.dart';
 export 'src/chat/compaction_card.dart';
 export 'src/chat/fa_chat_delta.dart';
+export 'src/chat/fa_chat_delta_publisher.dart';
 export 'src/chat/fa_chat_delta_source.dart';
 export 'src/chat/fa_chat_transcript_synchronizer.dart';
 export 'src/chat/fa_glyphs.dart';

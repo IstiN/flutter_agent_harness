@@ -8,6 +8,8 @@ import 'package:fa_ui/fa_ui.dart'
     show
         FaApprovalModeController,
         FaChatConnection,
+        FaChatDelta,
+        FaChatDeltaSource,
         FaChatExpandControl,
         FaChatMessage,
         FaChatService,
@@ -34,9 +36,9 @@ import 'agent_service_host_builder.dart';
 import 'agent_service_skills.dart';
 import 'agent_service_lifecycle.dart';
 import 'agent_service_office_readiness.dart';
-import 'agent_service_assistant.dart';
 import 'agent_service_background.dart';
 import 'agent_service_config.dart';
+import 'agent_service_deltas.dart';
 import 'agent_service_prompt.dart';
 import 'agent_service_runs.dart';
 import 'agent_service_subagents.dart';
@@ -117,6 +119,7 @@ export 'agent_service_transcript.dart' show AgentServiceTranscript;
 export 'agent_service_assistant.dart' show AgentServiceAssistant;
 export 'agent_service_background.dart' show AgentServiceBackground;
 export 'agent_service_config.dart' show AgentServiceAppConfig;
+export 'agent_service_deltas.dart' show AgentServiceDeltaDebug;
 export 'agent_service_media.dart' show AgentServiceMedia;
 export 'agent_service_persistence.dart' show AgentServicePersistence;
 export 'agent_service_runs.dart'
@@ -162,7 +165,11 @@ const noProcessPlatforms = {'web', 'android', 'ios'};
 /// Persists sessions to [sessionsRoot] via [JsonlSessionRepo] and translates
 /// agent lifecycle events into a list of [FahChatMessage].
 class AgentService extends ChangeNotifier
-    implements FaChatConnection, FaApprovalModeController, FaChatService {
+    implements
+        FaChatConnection,
+        FaApprovalModeController,
+        FaChatService,
+        FaChatDeltaSource {
   /// The app's live service, when one exists (cleared on dispose).
   /// Settings surfaces that need agent-scoped state (the DAP page's
   /// agent-network row, issue #402) read it here instead of threading the
@@ -275,6 +282,7 @@ class AgentService extends ChangeNotifier
          mode: initialApprovalMode ?? ApprovalMode.write,
        ) {
     maybeCurrent = this;
+    initializeDeltas();
     // Issue #2226: the wake-gating knobs (test seam — production boots
     // read the section inside [withEnv]).
     inboxWakePolicy = _policyFor(messagingConfig);
@@ -1881,6 +1889,15 @@ class AgentService extends ChangeNotifier
   @override
   final List<FahChatMessage> messages = [];
 
+  /// Internal transcript-delivery state, kept outside this God library.
+  final deltaController = AgentServiceDeltaController();
+
+  @override
+  int get revision => deltaController.revision;
+
+  @override
+  Stream<FaChatDelta> get deltas => deltaController.deltas;
+
   /// User messages typed while the agent is still streaming. They are queued
   /// via [Agent.steer] and injected at the next turn boundary; the UI shows
   /// them above the composer as "pending" until the run picks them up.
@@ -2608,6 +2625,7 @@ class AgentService extends ChangeNotifier
   @override
   void dispose() {
     disposeService();
+    disposeDeltas();
     super.dispose();
   }
 
@@ -2710,46 +2728,29 @@ class AgentService extends ChangeNotifier
     }
   }
 
-  /// Add-provider-flow latch (gh-1044 I1/AC6): > 0 while a provider
-  /// add/connect flow runs (AIIN sign-in and friends). While held,
-  /// [reconfigure] refuses restore-shaped calls — the active connection
-  /// is never hijacked mid-flow.
-  /// Internal: shared across the agent_service facade files.
+  /// Add-provider-flow latch, shared across facade files (gh-1044).
   int providerAddFlowDepth = 0;
 
-  /// Guards the provider→live-model linkage (issue #2156) against
-  /// re-entrant runs: a registry notify landing inside the in-flight
-  /// reconfigure's await window returns instead of stacking switches.
+  /// Re-entrant provider→live-model linkage guard (issue #2156).
   bool providerLinkageBusy = false;
 
-  /// Whether a provider add/connect flow is latched (gh-1044 I1/AC6).
-  bool get providerAddFlowInProgress => providerAddFlowDepth > 0;
-
-  /// Whether a `reconfigure` from outside an add-provider flow is
-  /// currently refused (the gh-1044 I1 latch): shared by the base
-  /// [reconfigure] and subclass overrides (the extension relay) so the
-  /// refusal rule exists in exactly one shape.
-  bool reconfigureRefusedByAddFlow(bool fromProviderAddFlow) =>
-      providerAddFlowDepth > 0 && !fromProviderAddFlow;
-
-  /// Marks a provider add/connect flow start (see [reconfigure]'s
-  /// `fromProviderAddFlow`).
-  void beginProviderAddFlow() => providerAddFlowDepth++;
-
-  /// Marks a provider add/connect flow end.
-  void endProviderAddFlow() {
-    if (providerAddFlowDepth > 0) providerAddFlowDepth--;
+  /// Bridge for facade extensions. Late notifications after dispose drop;
+  /// only known text-streaming sites arm the O(1) tail fast path.
+  void notify({bool tailUpdate = false}) {
+    if (disposed) return;
+    if (tailUpdate) deltaController.armTailUpdate();
+    notifyListeners();
   }
 
-  /// Bridge for the part-file extension members ([AgentServiceAssistant],
-  /// [AgentServiceEvents]): `notifyListeners` is `@protected`, callable
-  /// only inside the class. Fire-and-forget continuations can resume after
-  /// dispose (issue #1319: openSession's background history count lands
-  /// after the test/app tore the service down) and ChangeNotifier throws
-  /// on a dead notifier — a notification nobody can receive is dropped.
-  void notify() {
-    if (disposed) return;
-    notifyListeners();
+  /// Publishes on every legacy/relay notification before listener delivery.
+  @override
+  void notifyListeners() {
+    deltaController.publish(
+      messages,
+      sessionIdentity: liveSessionId ?? sessionId,
+      loadGeneration: loadGeneration,
+    );
+    super.notifyListeners();
   }
 
   /// The visible transcript as Markdown (`## You` / `## Fa` / `## tool`
