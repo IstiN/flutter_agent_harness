@@ -837,8 +837,47 @@ pre-1.0.506 tail stays in `CHANGELOG_ARCHIVE.md`). Conventions:
   action is the product's reachable sign-in path: the host `signInUrl` on
   host-only channels, the connection settings elsewhere. Golden-covered
   (`test/goldens/drive_sign_in_prompt_golden_test.dart`, guard-map entry).
+- fix(providers): gh-2660 keyless custom providers survive roles-mode switches and the
+  provider queue — a custom Local LLM saved with a deliberately empty token now pins
+  `keyless` (empty credential, no secret-name probing) through `/provider`, `/model`,
+  `models:` defs, Settings → Agent models, session restore and the queue, instead of a
+  scoped key name no credential resolves (the old pin failed the switch, kept the
+  previous provider serving — a fake token was the only workaround). The intent is
+  explicit three-state (keyless / named / inheritMain): `CustomProviderEntry.keyless`,
+  `TaskRoleConfig.keyless`, `MediaSlotOverride.keyless` and `ProviderQueueEntry.keyless`
+  markers (optional, legacy configs keep the legacy interpretation; `keyless` +
+  `keyName`/`apiKeyEnv` are hard errors), the wizard/pickers write the marker on
+  empty-token saves, a failed pin rolls the previous chain back (visible error, no false
+  success, no silent cross-provider request), an all-keyless queue serves instead of
+  skipping, the legacy smol fallback never reuses the main connection's key for a
+  keyless role, and keyless media slots serve without an Authorization header. Hosted
+  presets, CodeMie cookie/SSO, host-session inherit and non-roles/headless boot keep
+  their exact behavior.
 - fix(model_roles): explicit provider selections now fail truthfully instead of serving another provider (gh-2661). Two mechanisms fixed. **A — atomic roles pin:** `ModelRolesResolver.setRoleChainAtomically` resolves a proposed pin through the same entry-building the live chain uses BEFORE any mutation; a failed `/provider`/`/model` pin (missing key, unknown provider) leaves config, `runtimePinned` marks, and cached wrappers untouched, and the CLI failure line names both identities (`cannot switch provider: … — still active: openai/kimi-for-coding`). Wired into `switchProvider`, the `/model` custom-definition switch, the same-provider re-pin, and the session-restore re-pin (`session_commands.dart`). **B — no skip into a keyed sibling:** queue entries written by an explicit provider/model pick carry `provider_config.selection: explicit` (`ProviderQueueEntry.selectionExplicit`); `buildProviderQueueChain` FAILS the queue build (`ConfigException`) on an unresolvable explicit entry instead of silently serving the next keyed provider (the kimi_ira masquerade). Legacy (unmarked) entries keep the documented gh-1781 skip+warn behavior — user-authored resilience queues keep transient failover; no config migration. The Flutter queue editor's picker-created entries (`_pickEntry`) mark themselves explicit; the settings-hub role pin stays eager by design (its key material can resolve from the secure store at stream time, so pick-time resolution would produce false negatives).
+- fix(model_roles): a runtime failure of an explicitly selected queue entry never serves a later provider (gh-2661 AC2/AC7). The `selection: explicit` marker now rides the chain (`ChainEntry.selectionExplicit`) and the failover stream treats it as a chain terminator: the explicit entry STARTS every call (a legacy sibling never steps ahead of the selection), a death surfaces verbatim instead of advancing onto the next entry, the sticky cursor stays on the selection after a mid-answer death, and rate-limit waits out on the selection rather than switching. Legacy (unmarked) queues keep the gh-1781 failover semantics unchanged. Pinned at the stream level (zero wrong-provider request ledgers, `providers_queue_explicit_failover_test.dart`) and end-to-end with REAL `HttpServer.bind(loopback)` provider fakes carrying request ledgers: the CLI headless turn (`providers_queue_e2e_loopback_test.dart` — canary + credential reach only the selected fake; 401/missing-key failures send the sibling ZERO requests) and the app-side persistence/restart/resume path (`flutter_app/test/providers_queue_e2e_resume_test.dart` — the editor's yaml survives restart with the marker, the resumed session re-binds the real lane, a corrupted explicit queue fails the resume loudly). Merged cleanly with gh-2660's keyless-provider semantics: a keyless entry (no key anywhere on a non-default endpoint) is a legitimate provider that serves; the explicit-selection refusal applies only where a selection would otherwise be SKIPPED, and hosted catalog defaults keep the loud missing-key refusal.
 - fix(cli): switches never land under a streaming run (gh-2661 AC4). `/provider` and `/model` dispatched mid-stream used to swap the live stream and append `model_change` while the OLD provider's run was still in flight — every late old-stream event landed after the new identity's record. `switchProvider`, `switchModel` (bare `/model` stays a mid-run-safe read) and the `/model` custom-definition switch now refuse with the line-mode busy note (`a run is already streaming — wait for it to settle (or Ctrl+C to stop it), then retry`), so a switch only ever takes effect between runs. Related truthfulness: a failed queue-edit reload no longer claims `live from the next turn` (the previous queue stays active and says so), and `providersQueueYamlBody` keeps the `selection: explicit` marker for explicit entries.
+- feat(fa-ui): the chat transcript can now update its one streaming row
+  incrementally instead of reprojecting the whole history per token
+  (gh-2668). Hosts opt in by implementing the new `FaChatDeltaSource`
+  capability (snapshot `revision` + broadcast `Stream<FaChatDelta>` of
+  `append`/`update`/`remove`/`batch`/`reset` envelopes with stable message
+  ids); `FaChatScreen` then drives the transcript through the new
+  `FaChatTranscriptSynchronizer`, which after the initial snapshot applies
+  single-row deltas through an O(1) id index — no whole-list mapping,
+  projection, hashing, or prefix diff on the streaming path, and
+  instrumentable via the new content-free `FaChatHost.onDeltaDiagnostic`
+  events (operation type, revision, row id, row counts, timing — never
+  message text). The revision handshake queues events that arrive during
+  the snapshot read, drops already-applied revisions idempotently, and
+  recovers from unknown ids, revision gaps, or malformed deltas through
+  exactly one fresh snapshot (bounded — no reset storm); `reset`
+  re-baselines across session switches, `batch` carries history paging and
+  compaction, and notice runs regroup with run-local recomputes only.
+  Hosts without the capability keep the legacy whole-list snapshot path
+  with identical rendering (all existing suites pass unchanged), and
+  seeded randomized parity tests (20 scripts × 60 operations) pin the
+  delta path to the same ordered transcript as the snapshot path —
+  including notice-run splits/merges, replays, and gap recoveries.
 
 ## Archive index
 
