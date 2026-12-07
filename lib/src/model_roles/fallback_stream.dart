@@ -990,6 +990,15 @@ final class FallbackStreamFunction {
       qState.recordCooldown(from, until);
     }
     final next = (from + 1) % _entries.length;
+    // gh-2661 (AC2/AC7): an explicit entry's death does NOT advance the
+    // cursor onto the next (unselected) entry — the sticky cursor stays
+    // on the selection so the next call retries it and fails visibly
+    // again instead of silently serving a legacy sibling.
+    if (_entries[from].selectionExplicit) {
+      qState.recordCurrentIndex(from);
+      _activeIndex = from;
+      return;
+    }
     qState.recordCurrentIndex(next);
     _activeIndex = next;
   }
@@ -1313,6 +1322,13 @@ final class FallbackStreamFunction {
   /// non-depleted entries; when every entry is depleted the first order
   /// pick still serves.
   int _firstAvailableIndex() {
+    // gh-2661 (AC2/AC7): the explicit selection IS the serving identity.
+    // It starts every call — even cooling/depleted (it must die visibly
+    // rather than let a legacy sibling answer) — and legacy entries never
+    // step over it (see [_failoverTarget]).
+    for (var index = 0; index < _entries.length; index++) {
+      if (_entries[index].selectionExplicit) return index;
+    }
     int? depleted;
     for (var index = 0; index < _entries.length; index++) {
       if (isInCooldown(index)) continue;

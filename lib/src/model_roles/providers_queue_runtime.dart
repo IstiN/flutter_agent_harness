@@ -294,6 +294,9 @@ ChainEntry _buildQueueChainEntry(
         credentials: const [ApiKeyCredential('', '')],
       ),
       streamForKey: (_) => factory(spec0.kind, ''),
+      // gh-2661 (AC2/AC7): the explicit marker rides the chain entry —
+      // the failover stream treats it as a chain terminator.
+      selectionExplicit: entry.selectionExplicit,
     );
   }
   final spec = catalogProvider(head.binding.catalogRecord)!;
@@ -321,6 +324,7 @@ ChainEntry _buildQueueChainEntry(
         head.refreshValue,
         mintChatGptCredentials,
       ),
+      selectionExplicit: entry.selectionExplicit,
     );
   }
   final inner = factory(spec.kind, head.stack.first.value);
@@ -329,6 +333,7 @@ ChainEntry _buildQueueChainEntry(
     keyRing: ApiKeyRing(baseName: head.keyEnv ?? '', credentials: head.stack),
     streamForKey: (apiKey) =>
         inner, // single entry-bound adapter; the key is baked in
+    selectionExplicit: entry.selectionExplicit,
   );
 }
 
