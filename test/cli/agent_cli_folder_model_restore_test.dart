@@ -7,6 +7,8 @@ import 'package:http/testing.dart' as http_testing;
 import 'package:test/test.dart';
 
 import 'agent_cli_test_support.dart';
+import 'package:flutter_agent_harness/src/model_roles/provider_catalog.dart'
+    show providerFilterEnvOverride;
 
 /// Per-folder model memory across session switches: the boot applies the
 /// LAUNCH folder's saved triple, but a session opened via `--session` (or
@@ -1065,6 +1067,83 @@ void main() {
         expect(bootC.agent.state.model.baseUrl, kimiUrl);
       },
     );
+
+    test('PROBE B: build-filtered pin -> version-skew catch', () async {
+      await seedSession('probe-b');
+      await saveFolderModelState(
+        env,
+        sessionsRoot: '/sessions',
+        cwd: '/work',
+        providerKind: 'openai-completions',
+        modelId: 'k3-256k',
+        baseUrl: kimiUrl,
+        customProvider: 'kimi_me',
+      );
+      final ledger = <String>[];
+      final resolver = ModelRolesResolver(
+        config: ModelRolesConfig(
+          roles: {
+            'default': const [
+              ModelRef(provider: 'anthropic', modelId: 'claude-a'),
+            ],
+          },
+        ),
+        secrets: const {'ANTHROPIC_API_KEY': 'test-key'},
+        streamFactory: (kind, apiKey) {
+          ledger.add('factory kind=' + kind);
+          return _singleTextResponse('ok');
+        },
+      );
+      final keys = SecureKeyCache(
+        FakeSecureKeyStore()..map[kimiMeKeyName] = 'me-key',
+      );
+      await keys.preload(const [kimiMeKeyName]);
+      providerFilterEnvOverride = 'anthropic';
+      late final AgentCli second;
+      try {
+        second = AgentCli(
+          config: AgentCliConfig(
+            model: Model(
+              id: 'start-model',
+              api: 'test-api',
+              provider: 'test-provider',
+              baseUrl: 'https://example.test',
+              contextWindow: 100000,
+              maxTokens: 4096,
+            ),
+            apiKey: '',
+            env: env,
+            sessionRoot: '/sessions',
+            sessionName: 'probe-b',
+            customProviders: twinRegistry(),
+            secureKeys: keys,
+            modelRolesResolver: resolver,
+          ),
+          io: freshIo(),
+          streamFunction: _singleTextResponse('ok'),
+        );
+      } finally {
+        providerFilterEnvOverride = null;
+      }
+      final io = ios.last;
+      final run = second.run();
+      io.sendLine('/exit');
+      await run;
+      providerFilterEnvOverride = null;
+      // ignore: avoid_print
+      print('=== PROBE B OUTPUT ===');
+      // ignore: avoid_print
+      print(io.out.toString());
+      // ignore: avoid_print
+      print('model=${second.agent.state.model.id} provider=${second.agent.state.model.provider}');
+      final resolved = resolver.resolveRole('default');
+      // ignore: avoid_print
+      print('resolved=${resolved?.model.id} (${resolved?.model.provider})');
+      // ignore: avoid_print
+      print('ledger=' + ledger.toString());
+      // ignore: avoid_print
+      print('activeCustom=${second.activeCustomProviderName}');
+    });
   });
 
   group('mail-wake credential binding (gh-1226 AC1)', () {
