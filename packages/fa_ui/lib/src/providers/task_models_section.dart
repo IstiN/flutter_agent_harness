@@ -111,6 +111,7 @@ class TaskModelsSection extends StatelessWidget {
                 baseUrl: current.baseUrl,
                 modelId: current.modelId,
                 apiKeyName: current.apiKeyName,
+                keyless: current.keyless,
               ),
         mainBaseUrl: mainBaseUrl,
         registry: registry,
@@ -132,6 +133,9 @@ class TaskModelsSection extends StatelessWidget {
         baseUrl: override.baseUrl,
         modelId: override.modelId,
         apiKeyName: override.apiKeyName,
+        // gh-2660: the shared picker result must not lose keyless
+        // provenance on the way into the role store.
+        keyless: override.keyless,
       ),
     );
   }

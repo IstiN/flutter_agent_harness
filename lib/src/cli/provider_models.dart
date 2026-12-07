@@ -1536,9 +1536,20 @@ extension AgentCliModelPickers on AgentCli {
     }
     final rolesResolver = config.modelRolesResolver;
     if (rolesResolver != null) {
-      final pinnedKeyName =
-          rolesKeyNameFor(spec.name, def.baseUrl) ??
-          scopedKeyNameForNonDefault(spec.name, def.baseUrl);
+      // gh-2660: a models: definition onto a custom endpoint with no
+      // credential anywhere pins KEYLESS — no secret name is probed and
+      // the endpoint's deterministic slot is never attached. A known
+      // scoped name (chain pin / saved entry) or resolvable key material
+      // keeps the named pin (E3/E7 semantics).
+      final knownKeyName = rolesKeyNameFor(spec.name, def.baseUrl);
+      final keylessPin =
+          knownKeyName == null &&
+          def.baseUrl != spec.defaultBaseUrl &&
+          (providerKeyFor(spec, def.baseUrl) ?? '').isEmpty;
+      final pinnedKeyName = keylessPin
+          ? null
+          : (knownKeyName ??
+                scopedKeyNameForNonDefault(spec.name, def.baseUrl));
       rolesResolver.setDefaultChain([
         ModelRef(
           // gh-2602: a `models:` definition riding a generic
@@ -1557,6 +1568,8 @@ extension AgentCliModelPickers on AgentCli {
           input: def.input,
           // Keep the endpoint's scoped key on the pin (see switchProvider).
           apiKeyName: pinnedKeyName,
+          // gh-2660: the keyless pin serves the EMPTY credential.
+          keyless: keylessPin,
           authHeader: def.authHeader,
         ),
       ]);
@@ -1564,8 +1577,9 @@ extension AgentCliModelPickers on AgentCli {
       streamFunction = agent.streamFunction;
       // Same invariant as switchProvider: the session key field must name
       // THIS endpoint's key, or a later /model switch re-seeds the pinned
-      // chain with the stale startup key.
-      apiKey = providerKeyFor(spec, def.baseUrl) ?? '';
+      // chain with the stale startup key. A keyless pin forces the EMPTY
+      // session key.
+      apiKey = keylessPin ? '' : (providerKeyFor(spec, def.baseUrl) ?? '');
     } else {
       final key = providerKeyFor(spec, def.baseUrl) ?? '';
       providerKind = spec.kind;
@@ -1702,9 +1716,23 @@ extension AgentCliModelPickers on AgentCli {
       // Roles mode: pin the default role to the requested model id on the
       // current provider (a single-entry chain for this session). The
       // endpoint's scoped key name rides along (see switchProvider).
-      final pinnedKeyName =
-          rolesKeyNameFor(current.provider, current.baseUrl) ??
-          scopedKeyNameForNonDefault(current.provider, current.baseUrl);
+      //
+      // gh-2660: an active KEYLESS pin stays keyless — the re-pin carries
+      // the head's credential intent instead of re-deriving the endpoint's
+      // deterministic slot name (which no key resolves and which must
+      // never be probed for a deliberate keyless endpoint).
+      final headRef = rolesResolver.config
+          .chainFor(
+            defaultModelRole,
+            cwd: config.env.cwd,
+            homeDir: config.homeDir,
+          )
+          ?.firstOrNull;
+      final keylessPin = headRef?.keyless ?? false;
+      final pinnedKeyName = keylessPin
+          ? null
+          : (rolesKeyNameFor(current.provider, current.baseUrl) ??
+                scopedKeyNameForNonDefault(current.provider, current.baseUrl));
       // Seed the resolver with the session's LIVE key material under the
       // pinned name BEFORE resolving the chain: saved-entry keys (CodeMie
       // JWT, typed custom keys) live in the secure store / session, never
@@ -1736,6 +1764,8 @@ extension AgentCliModelPickers on AgentCli {
           contextWindow: window,
           maxTokens: cap,
           apiKeyName: pinnedKeyName,
+          // gh-2660: a keyless re-pin serves the EMPTY credential.
+          keyless: keylessPin,
           // A saved entry's authHeader must survive /model switches
           // (issue #964) — the pin rebuilds the model.
           authHeader: current.authHeader,
