@@ -245,6 +245,11 @@ extension AgentServiceOfficeReadiness on AgentService {
     if (!coordinator.isReady) return;
     if (toolsAvailability.hasLateFamily(officeReadinessGatedToolId)) return;
     _installOfficeSurface(api);
+    // The self-heal must close the trail it exists to fix: without this
+    // line the last word on the deployed pane would stay
+    // `attach stage=ready … installed=false` even though the install
+    // landed a moment later (gh-2680 review: reconcile self-heal).
+    _logReadiness(api, 'reconcile');
   }
 
   /// Content-free readiness log line (gh-2680): stage + bounded-attempts

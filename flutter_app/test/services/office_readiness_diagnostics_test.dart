@@ -14,6 +14,7 @@ import 'dart:async';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/agent_service_office_readiness.dart';
+import 'package:fa/services/app_log.dart';
 import 'package:fa_office_agent/fa_office_agent.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -183,6 +184,8 @@ void main() {
   test('REG-MISMATCH: ready-without-registry-install is detectable and '
       'self-heals in the same live session; a persisted outlook:false '
       'never reads as a mismatch', () async {
+    AppLog.reset();
+    addTearDown(AppLog.reset);
     final office = FakeOfficeContext();
     final service = await AgentService.create(
       config: _config(),
@@ -226,7 +229,25 @@ void main() {
           .toSet(),
       _canonicalOutlookTools,
     );
-    // Idempotent: a second reconcile duplicates nothing.
+    // The self-heal is visible in the content-free trail: exactly the
+    // reconcile line the E2E-READY-1 capture plan asks the owner to
+    // record — stage + attempts + installed only, and it must say the
+    // install LANDED (a silent trail would end at installed=false).
+    await AppLog.flush();
+    expect(
+      AppLog.dump()
+          .split('\n')
+          .where(
+            (l) => l.contains('[office-readiness]') && l.contains('reconcile'),
+          ),
+      hasLength(1),
+    );
+    expect(
+      AppLog.dump(),
+      contains('reconcile stage=ready attempts=1 installed=true'),
+    );
+    // Idempotent: a second reconcile duplicates nothing — and logs
+    // nothing either (no self-heal happened).
     service.reconcileOfficeSurface();
     await pumpEventQueue();
     expect(
@@ -234,6 +255,15 @@ void main() {
           .where((t) => t.name == 'outlook.read_current_item')
           .length,
       1,
+    );
+    await AppLog.flush();
+    expect(
+      AppLog.dump()
+          .split('\n')
+          .where(
+            (l) => l.contains('[office-readiness]') && l.contains('reconcile'),
+          ),
+      hasLength(1),
     );
 
     // E7/AC6: the user's persisted choice stays authoritative — turning
