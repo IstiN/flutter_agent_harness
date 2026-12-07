@@ -32,6 +32,10 @@
 #      job including the skipped publish chain. Exactly ONE escalation:
 #      a green full rerun that still does not publish is a genuine publish
 #      defect, not a scheduling gap — the manual alarm, never a loop.
+# On a RED conclusion of either rung the store is consulted BEFORE
+# alarming (recover-if-published, gh-1522): the run verdict and pub.dev's
+# truth can diverge — an unrelated leg re-flaking on a noisy neighbor
+# leaves the rerun red while its publish job uploaded.
 #
 # States (gh-1192; refined by #1368 — the 2026-10-07 false alarm; gh-1522):
 #   up-to-date          pub.dev already serves the latest tag version
@@ -435,14 +439,23 @@ poll_caught_up() {
 
 recover_cycle --failed
 if [ "$conclusion" != "success" ]; then
-  echo "::error::rerun of the $tag publish run failed again ($conclusion) — see https://github.com/$repo/actions/runs/$run_id"
-  exit 1
+  echo "::warning::rerun of the $tag publish run failed again ($conclusion) — checking pub.dev before alarming (the store, not the run verdict, is the source of truth, gh-1522)"
 fi
+# pub.dev is the designed source of truth for this leg (gh-1522): the rerun
+# can conclude RED while its publish job still uploaded — an unrelated leg
+# re-flaking on a noisy neighbor is exactly the gh-2675 incident class, and
+# the old (pre-gh-2675) flow recovered here. Never alarm while the store
+# already serves the tag version.
 if poll_caught_up; then
   emit "published=$published2"
   emit "status=recovered"
   echo "::notice::recovered — re-ran the $tag publish run, pub.dev now serves $pubspec"
   exit 0
+fi
+if [ "$conclusion" != "success" ]; then
+  emit "published=$published2"
+  echo "::error::rerun of the $tag publish run failed again ($conclusion) and the pub.dev API still serves $published2 after 10 min, not $pubspec — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
+  exit 1
 fi
 
 # gh-2675: the --failed rerun concluded GREEN but pub.dev still does not
@@ -451,15 +464,22 @@ fi
 # the skipped publish chain re-runs too.
 echo "::warning::$tag rerun went green but pub.dev still serves $published2 — the publish job was skipped, not failed (needs-red transitive skip, fa#456); escalating to a full rerun"
 recover_cycle
+# Same doctrine as rung 1: the store governs. A red full rerun whose
+# publish job still uploaded (e.g. the publish step itself succeeded while
+# a re-flaked leg went red) recovers instead of false-alarming.
 if [ "$conclusion" != "success" ]; then
-  echo "::error::full rerun of the $tag publish run failed ($conclusion) — see https://github.com/$repo/actions/runs/$run_id"
-  exit 1
+  echo "::warning::full rerun of the $tag publish run failed ($conclusion) — checking pub.dev before alarming"
 fi
-if ! poll_caught_up; then
+if poll_caught_up; then
   emit "published=$published2"
-  echo "::error::rerun went green but the pub.dev API keeps serving $published2 after 10 min, not $pubspec — publish did not upload; manual publish needed"
-  exit 1
+  emit "status=recovered"
+  echo "::notice::recovered — full re-ran the $tag publish run, pub.dev now serves $pubspec"
+  exit 0
 fi
 emit "published=$published2"
-emit "status=recovered"
-echo "::notice::recovered — full re-ran the $tag publish run, pub.dev now serves $pubspec"
+if [ "$conclusion" != "success" ]; then
+  echo "::error::full rerun of the $tag publish run failed ($conclusion) and the pub.dev API still serves $published2 after 10 min, not $pubspec — manual recovery needed: https://github.com/$repo/actions/runs/$run_id"
+  exit 1
+fi
+echo "::error::rerun went green but the pub.dev API keeps serving $published2 after 10 min, not $pubspec — publish did not upload; manual publish needed"
+exit 1

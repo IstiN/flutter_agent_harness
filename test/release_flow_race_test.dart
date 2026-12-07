@@ -196,7 +196,12 @@ case "$cmd" in
         n=$(cat "$cf" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$cf"
         f="$GH_STUB_DIR/run-$id.$n.json"
         [ -f "$f" ] || f="$GH_STUB_DIR/run-$id.json"
-        if [ -f "$GH_STUB_DIR/rerun-done" ] && [ -f "$GH_STUB_DIR/run-$id-post.json" ]; then
+        # gh-2675 seam: the SECOND rerun's view — when a fixture plants
+        # run-<id>-post2.json it governs from the second rerun onward, so a
+        # test can make recovery rung 1 green and rung 2 red (or vice versa).
+        if [ -f "$GH_STUB_DIR/rerun-count" ] && [ "$(cat "$GH_STUB_DIR/rerun-count")" -ge 2 ] && [ -f "$GH_STUB_DIR/run-$id-post2.json" ]; then
+          f="$GH_STUB_DIR/run-$id-post2.json"
+        elif [ -f "$GH_STUB_DIR/rerun-done" ] && [ -f "$GH_STUB_DIR/run-$id-post.json" ]; then
           f="$GH_STUB_DIR/run-$id-post.json"
         fi
         [ -f "$f" ] || { echo "stub: no fixture for run '$id'" >&2; exit 1; }
@@ -318,6 +323,10 @@ VerifyRun runVerify(
   // NTH `gh run rerun` — models a `--failed` rerun that goes green WITHOUT
   // publishing (the publish job was skipped) and a FULL rerun that does.
   int? pubdevNewAfterRerun,
+  // gh-2675 fixture seam: the SECOND recovery rung's conclusion — makes
+  // rung 2 conclude differently from rung 1 (e.g. green rung 1, red rung 2
+  // with publish still uploaded).
+  String? secondConclusion,
   // #1368 fixture seams: the run-view Nth-read override (run-<id>.1.json)
   // serves a queued status before the base completed one — the
   // terminal-wait flip.
@@ -404,6 +413,11 @@ VerifyRun runVerify(
     File(
       '${dir.path}/pubdev-new-after-rerun',
     ).writeAsStringSync('$pubdevNewAfterRerun');
+  }
+  if (secondConclusion != null) {
+    File(
+      '${dir.path}/run-4242-post2.json',
+    ).writeAsStringSync('{"status":"completed","conclusion":"$secondConclusion"}');
   }
 
   // The run-view fixture mirrors EVERY listed run's status: a queued/
@@ -848,6 +862,65 @@ void main() {
           ),
           isEmpty,
           reason: 'a red rerun must not burn a full-rerun escalation',
+        );
+      },
+    );
+
+    test(
+      'gh-2675: a rerun that goes RED while its publish job still uploaded '
+      'recovers — pub.dev is the source of truth (gh-1522)',
+      () {
+        // The degraded-runner flake recurs on the rerun: an UNRELATED leg
+        // goes red while the publish job succeeds. The old (pre-gh-2675)
+        // flow recovered here; the first gh-2675 revision regressed it by
+        // hard-exiting on the red conclusion before consulting pub.dev.
+        final r = runVerify(
+          'rerun-red-but-published',
+          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+          conclusion: 'failure',
+          rerunToSuccess: false, // the rerun stays red…
+          pubdevNewAfterRerun: 1, // …but the publish job uploaded
+        );
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.status, 'recovered');
+        expect(
+          r.errored,
+          isFalse,
+          reason:
+              'an ::error:: annotation would file the manual-publish issue '
+              'while the store already serves the version',
+        );
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+          ),
+          isEmpty,
+          reason: 'a red rung-1 rerun must not burn the full-rerun rung',
+        );
+      },
+    );
+
+    test(
+      'gh-2675: a green rung-1 + red FULL rerun whose publish still uploaded '
+      'recovers the same way (symmetric poll-before-alarm)',
+      () {
+        final r = runVerify(
+          'full-rerun-red-but-published',
+          runsJson: '[{"databaseId":4242,"status":"completed","conclusion":"failure","event":"push"}]',
+          conclusion: 'failure',
+          rerunToSuccess: true, // rung 1 green (publish still skipped)
+          secondConclusion: 'failure', // rung 2 red (duplicate-upload or flake)
+          pubdevNewAfterRerun: 2, // …but the publish job uploaded at rung 2
+        );
+        expect(r.exitCode, 0, reason: r.output);
+        expect(r.status, 'recovered');
+        expect(r.errored, isFalse, reason: r.output);
+        expect(
+          r.ghLog.where(
+            (l) => l.contains('run rerun 4242') && !l.contains('--failed'),
+          ),
+          hasLength(1),
+          reason: 'rung 2 is the FULL rerun (no --failed flag)',
         );
       },
     );
