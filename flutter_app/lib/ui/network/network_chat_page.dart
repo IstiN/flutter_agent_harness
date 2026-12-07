@@ -410,9 +410,7 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
                   showAppBar: widget.showAppBar,
                   // The shared notice slot floats over the transcript, so
                   // reconnecting never changes the chat's layout geometry.
-                  noticeBanner: session.networkOffline
-                      ? _OfflineBanner(session: session)
-                      : null,
+                  noticeBanner: _DelayedOfflineBanner(session: session),
                   // The DM peer's run rides the SAME standard status row a
                   // local run does (the visually-last transcript entry,
                   // right above the composer): mounted only while the
@@ -561,6 +559,72 @@ class _InvitePersonDialog extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Grace gate for the offline banner: opening a DM chat creates a fresh
+/// session that starts offline for the first connect (~1 s), so an
+/// ungated banner flashed 'Reconnecting' on EVERY chat open even with a
+/// healthy link (owner report 2026-12-07). The banner now appears only
+/// after 3 s of CONTINUOUS offline — a genuine drop — and never when the
+/// link recovers inside the grace window.
+class _DelayedOfflineBanner extends StatefulWidget {
+  const _DelayedOfflineBanner({required this.session});
+
+  final NetworkSession session;
+
+  @override
+  State<_DelayedOfflineBanner> createState() => _DelayedOfflineBannerState();
+}
+
+class _DelayedOfflineBannerState extends State<_DelayedOfflineBanner> {
+  static const _grace = Duration(seconds: 3);
+
+  Timer? _timer;
+  var _visible = false;
+
+  void _sync() {
+    if (!mounted) return;
+    if (widget.session.networkOffline) {
+      _timer ??= Timer(_grace, () {
+        if (mounted && widget.session.networkOffline) {
+          setState(() => _visible = true);
+        }
+      });
+    } else {
+      _timer?.cancel();
+      _timer = null;
+      if (_visible) setState(() => _visible = false);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_sync);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DelayedOfflineBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.session != widget.session) {
+      oldWidget.session.removeListener(_sync);
+      widget.session.addListener(_sync);
+    }
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    widget.session.removeListener(_sync);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _visible
+      ? _OfflineBanner(session: widget.session)
+      : const SizedBox.shrink();
 }
 
 /// The offline banner: the socket queues while the relay is unreachable
