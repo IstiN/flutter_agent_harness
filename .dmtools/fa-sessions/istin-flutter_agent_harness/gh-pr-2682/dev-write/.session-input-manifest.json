@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T10:19:33.408Z",
+  "ticketKey": "pr-2682",
+  "headSha": "7b6aae243722a0f7d56b347e4b1ceb9b50625028",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:442f2695c1a4d75a",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:21ca5f0c67c7d90a",
+      "size": 4620
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1eac79dfa8982698",
+      "size": 1455
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:334f9f05be888f12",
+      "size": 7106
+    },
+    "request.md": {
+      "hash": "fnv1a64:9e1b1a0f7a9c15c7",
+      "size": 6770
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:82d5abfccbbd5ba7",
+      "size": 742
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:7c6cf009c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:95a7becca4db4b98",
+      "size": 6904
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:9e1b1a0f7a9c15c7",
+      "size": 6770
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7Aj2hY",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/lib/services/agent_service_office_readiness.dart:247",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the reconcile self-heal is silent — the diagnostic trail ends at `installed=false`**\n\n`reconcileOfficeSurface()` (gh-2680's core self-heal) never calls `_logReadiness`. If the production root cause turns out to be exactly the path this PR targets — ready-without-registry-install — the deployed pane's log will show `attach stage=ready attempts=N installed=false` and then nothing, even though the tools were installed a moment later. That is precisely the stage/install evidence the E2E-READY-1 capture plan (concerns.md §(c).2) asks the owner to record, so after the self-heal the trail actively misleads: the last word says the install never landed.\n\nOne content-free line closes it, e.g. after `_installOfficeSurface(api)`:\n\n```dart\n_logReadiness(api, 'reconcile');\n```\n\nSame invariants as the existing lines (stage/attempts/installed only). Not merge-blocking — the tools work either way — but the feature being shipped is the diagnostic trail, and its most important success path is the one path it does not log."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:832e365d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the reconcile self-heal is silent — the diagnostic trail ends at `installed=false`**\n\n`reconcileOfficeSurface()` (gh-2680's core self-heal) never calls `_logReadiness`. If the production root cause turns out to be exactly the path this PR targets — ready-without-registry-install — the deployed pane's log will show `attach stage=ready attempts=N installed=false` and then nothing, even though the tools were installed a moment later. That is precisely the stage/install evidence the E2E-READY-1 capture plan (concerns.md §(c).2) asks the owner to record, so after the self-heal the trail actively misleads: the last word says the install never landed.\n\nOne content-free line closes it, e.g. after `_installOfficeSurface(api)`:\n\n```dart\n_logReadiness(api, 'reconcile');\n```\n\nSame invariants as the existing lines (stage/attempts/installed only). Not merge-blocking — the tools work either way — but the feature being shipped is the diagnostic trail, and its most important success path is the one path it does not log."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:f12c64ae",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Solid diagnostic-and-self-heal PR for gh-2680: the `ready-without-registry-install` mismatch is now detectable (`OfficeReadinessDiagnostics.readyWithoutInstall`) and self-heals in the same live session via `reconcileOfficeSurface()`, and the content-free `office-readiness` log lines (stage/attempts/installed only) give the deployed pane the stage-level evidence the owner report lacked. All claims verified locally: `office_readiness_test.dart` 14 passed (incl. 4 new counter cases), the two new suites (`office_readiness_diagnostics_test.dart`, `office_provider_late_install_test.dart`) 6 passed, the full `flutter_app/test/services/` directory 288 passed / 5 skipped, and `dart analyze` on the touched files is clean (info lints only). The provider wire-name guarantees after a LATE install are well-pinned by the IT test (encoded aliases on the request, canonical dispatch inbound, encoded history on the follow-up). Ticket ACs 2, 3, 5, 6, 7 are covered by REG/IT; ACs 1 and 4 (E2E-READY-1 / E2E-MAIL-1) are honestly **not claimed** — they remain blocking before the issue closes and require the real Outlook host capture described in the PR's concerns doc; that is a ticket-level condition, not a defect in this diff.\n\n**Key Issues**:\n- 💡 `flutter_app/lib/services/agent_service_office_readiness.dart:247` — the reconcile self-heal never logs; the diagnostic trail ends at `installed=false` on exactly the success path this PR exists to fix.\n\n**Next Steps**:\n1. (optional) Log a `reconcile` readiness line after the self-heal install.\n2. Owner: run the real-host capture from concerns.md (E2E-READY-1 / E2E-MAIL-1) before closing gh-2680 — stage log lines plus the outlook row state; sanitized evidence only.\n3. Digest — not thread-worthy: `officeReadinessDiagnostics` is currently test-only (no Settings row shows stage/attempts, so the owner must read logs); and the transient `installing…` prompt note can persist if an install never lands (e.g. the null-registry test path), since nothing re-checks after reconcile."
+    }
+  ]
+}
