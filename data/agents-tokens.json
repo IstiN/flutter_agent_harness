@@ -7199,6 +7199,17 @@
       "requests": 105,
       "source": "reported",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-07T08:08:44Z",
+      "prompt": 28059,
+      "completion": 6906,
+      "total": 34965,
+      "cacheRead": 461546,
+      "requests": 17,
+      "source": "reported",
+      "model": "kimi-for-coding"
     }
   ],
   "issue-2675": [
