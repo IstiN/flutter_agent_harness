@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T04:17:07.862Z",
+  "ticketKey": "gh-2672",
+  "headSha": "f4618995fade4c6d55c728aa989b3f95906fe09a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:32970a2e90db910f",
+      "size": 5689
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:dd764be1752f8246",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:748d13b7d13a884d",
+      "size": 5734
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:3cd49992e320bb1a",
+      "size": 3115
+    },
+    "request.md": {
+      "hash": "fnv1a64:196027c7b01a123b",
+      "size": 1530
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:08d51451c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:0e8f6f5e69224424",
+      "size": 1596
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:196027c7b01a123b",
+      "size": 1530
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:9f687c0f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: regenerate the CHANGELOG.md index before merge**\n\nThis PR's own entry is correctly generated — `dart run scripts/gen_changelog.dart --write-changelog` reproduces it verbatim (verified on this branch). However, the branch's committed index is **not the true generated state of `changelog/entries/`**: running the generator on the current tree adds the `gh-2660 keyless custom providers` block (16 lines, `changelog/entries/2660-keyless-roles-pins.md` → missing index entry).\n\nRoot cause is pre-existing on `main` — #264 landed the `2660-keyless-roles-pins.md` entry file without regenerating the index (`git show origin/main:CHANGELOG.md | grep -c \"gh-2660\"` → 0). This PR didn't make it worse, but since the merge commit is part of this PR, merging as-is carries the stale index into `main`.\n\nFix is one command in this branch:\n\n```bash\ndart run scripts/gen_changelog.dart --write-changelog\n```\n\n…then commit the regenerated index (AGENTS.md: \"CHANGELOG.md is a generated index — never hand-edit it\" — the invariant is only maintained when the generator is re-run after a merge brings in foreign entry files)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:7a81552a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 **Regenerated — fixed in `77f73f4cc1`**\n\nRan the generator on this branch exactly as suggested:\n\n```bash\ndart run scripts/gen_changelog.dart --write-changelog\n```\n\n`CHANGELOG.md` now carries **both** foreign blocks the merges from `main` had brought in without an index update:\n\n- `gh-2660` keyless custom providers (`changelog/entries/2660-keyless-roles-pins.md` — the block this thread flagged; root cause on `main` as noted, inherited via the `54cc75bab9` merge), and\n- `gh-2668` fa_ui incremental chat deltas (`changelog/entries/2668-fa-ui-incremental-chat-deltas.md` — landed by the `c18c5e79f6` merge, also missing from the index at rework start).\n\nNet diff: `CHANGELOG.md | 38 ++++` — pure generator output, no hand edits (AGENTS.md: \"CHANGELOG.md is a generated index — never hand-edit it\").\n\nVerification on this branch:\n- Re-running the generator is a no-op (idempotent — the committed index is byte-identical to the generator's output, so the CI changelog guard invariant holds for the merged tree).\n- `dart test test/changelog_gen_test.dart test/ci_changelog_entry_guard_test.dart test/release_notes_entries_test.dart` → 40 passed (incl. \"deterministic bytes across runs\").\n- The PR's own verification still passes: `dart test test/scripts/build_product_web_test.dart --plain-name 'gh-2672'` → 3 passed; full file → 63 passed."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:aaeae480",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The gh-2672 emitter gap is correctly closed: `_publicHostConnection` now emits `hostConnection.sessionAdopt` verbatim (absent stays absent, stock byte-stability pinned by the existing verbatim test), and the full chain parser → emitter → web loader → boot adoption (`flutter_app/lib/boot/host_session_adoption.dart:139`) round-trips. Both ticket verification commands pass on this branch (gh-2672 group 3/3; full `build_product_web_test.dart` 63/63), `dart analyze` and `dart format` are clean, and the changelog entry + regenerated index discipline is followed.\n\n**Key Issues**:\n- 💡 `CHANGELOG.md:840` — the branch's committed index is missing `main`'s gh-2660 block (pre-existing staleness inherited from #264); re-run `gen_changelog.dart --write-changelog` before merge so the merged index is the true generated state.\n\n**Next Steps**:\n1. `dart run scripts/gen_changelog.dart --write-changelog` and commit the index (one command, closes the thread).\n2. Digest (no thread needed): `test/scripts/build_product_web_test.dart` AC4 — `variants.keys.toList().indexOf(entry.key)` inside the loop; an index counter would be cleaner (test-only micro-style, 🪶).\n3. No blocking findings; no CI-failure input present. The 3 `note_id_scheme_test.dart` failures reported in the PR notes are environmental (skip-guard confirmed on this runner: 0 passed / 3 skipped) and unrelated to this diff."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-07:aab44be2",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 🔴 Owned `Static gates` failure: regenerate `CHANGELOG.md`\n\n`Static gates` failed in `Changelog entries guard (gh-2463)`:\n```\nCHANGELOG.md was hand-edited — it must be the exact output of `dart scripts/gen_changelog.dart --write-changelog` (gh-2463); regenerate instead\n```\nRun `dart scripts/gen_changelog.dart --write-changelog && dart scripts/gen_changelog.dart --validate`, commit, and push."
+    },
+    {
+      "id": "pr_discussions.md:IstiN:2026-12-07:ede1ad94",
+      "kind": "comment",
+      "author": "IstiN",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "### 🔴 Permanent fix for `Changelog entries guard (gh-2463)` — restore `CHANGELOG.md` to `origin/main`\n\nPer `scripts/gen_changelog.dart` & `scripts/check_changelog_entry.py` (gh-2463):\n> *\"Each PR adds ITS OWN entry file `changelog/entries/<issue-or-pr>-<slug>.md` and **never edits `CHANGELOG.md`** — parallel agents never touch a shared file.\"*\n\nBecause this branch modified the root `CHANGELOG.md`, every silent merge of `origin/main` (which adds new `changelog/entries/*.md` from other PRs without regenerating `CHANGELOG.md`) makes `CHANGELOG.md` stale vs `gen_changelog.dart --write-changelog` and breaks `Static gates`!\n\n**Required fix (1 command — permanent, survives any future `main` merge):**\n```bash\ngit fetch origin main && git checkout origin/main -- CHANGELOG.md && python3 scripts/check_changelog_entry.py && dart scripts/gen_changelog.dart --validate\n```\nKeep your `changelog/entries/*.md` file, leave `CHANGELOG.md` untouched vs `origin/main`, commit, and push!"
+    }
+  ]
+}
