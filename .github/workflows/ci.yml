@@ -4562,6 +4562,9 @@ jobs:
       # ONE retrigger max per tag (issue #194 loop-guard rule): a prior
       # workflow_dispatch run for this tag ref means the retrigger already
       # fired for this kill — never chain dispatches on a stuck pool.
+      # gh-2675: the count is verdict-aware — a CANCELLED dispatch (the
+      # machine loop cancels no-PR-ref runs; tags never have PRs) is not a
+      # prior retrigger and must not suppress the one shot.
       - name: Retrigger the tag gate (dispatch, fresh runner allocation)
         if: steps.trip.outputs.trip == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
@@ -4569,9 +4572,22 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REF: ${{ github.ref_name }}
         run: |
+          # gh-2675: a CANCELLED dispatch run is never a verdict — the
+          # machine loop cancels ci.yml runs on refs with no open PR (a v*
+          # tag never has one) and killed the v1.0.849 retrigger 2 minutes
+          # in (run 4770455597). ONLY a concluded dispatch (green/red, or
+          # one still in flight — conclusion null) counts toward the
+          # one-shot budget; a cancelled one must not poison every future
+          # retrigger of this tag. The filter uses the API spelling
+          # `cancelled` (double L — the same spelling the trip detector
+          # and the daily report already filter by); the single-L form
+          # matches every real conclusion and would silently re-break
+          # the guard.
           prior=$(gh run list --workflow ci.yml --branch "$REF" \
             --event workflow_dispatch \
-            --json databaseId --jq 'length' 2>/dev/null || echo 0)
+            --json databaseId,conclusion \
+            --jq '[.[] | select(.conclusion != "cancelled")] | length' \
+            2>/dev/null || echo 0)
           if [ "${prior:-0}" -gt 0 ]; then
             echo "::notice::a workflow_dispatch gate run already exists for $REF — not re-firing (one retrigger max per tag, gh-2290)"
             exit 0
