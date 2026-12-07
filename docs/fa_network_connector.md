@@ -180,6 +180,20 @@ lost their DM link in that storm). Client rules, pinned by
   ADDRESSED agent makes the recipient's codec treat the DM as an
   own-reply echo (empty payload → ack/drop — incident 8ff48b96).
 - `ping`/`pong` every ~20 s; server drops half-open connections.
+- **WS lifetime is capped by the hosting platform, not by idleness.**
+  fa_network runs on Cloud Run, whose request timeout applies to the
+  WHOLE WebSocket connection lifetime: the socket dies at exactly the
+  configured timeout with code **1006** (no close frame), and activity
+  (roster PATCHes, mail, ping/pong) does NOT extend it — measured in the
+  field 2026-12-06/07: `upstream_close who=server code=1006
+  durationMs≈300xxx` every 5 min with the default `timeoutSeconds: 300`.
+  The service now sets `--timeout=3600` (Cloud Run maximum, see
+  https://docs.cloud.google.com/run/docs/triggering/websockets), so a
+  link lives ~1 h. A periodic 1006 reconnect is EXPECTED infrastructure
+  behavior, not a bug: clients MUST keep the resume-reconnect path warm
+  (backoff + `hello` + redelivery, above) and MUST NOT treat a bare
+  1006 at the timeout boundary as a failure signal — only 4001
+  (duplicate device) and 429 (throttle) carry actionable meaning.
 
 ## 5. Presence (three levels, independent TTLs)
 
