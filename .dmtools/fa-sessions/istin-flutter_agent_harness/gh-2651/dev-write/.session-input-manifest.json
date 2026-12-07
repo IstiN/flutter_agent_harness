@@ -1,0 +1,123 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T02:35:56.142Z",
+  "ticketKey": "gh-2651",
+  "headSha": "3a1a21e7a053777e8b057f47c159ca693892f97a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:d5a756e04ce4b5ad",
+      "size": 1272
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:d3084425be176b9f",
+      "size": 193
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:78f3a0b8178506df",
+      "size": 150040
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:9ff3463ffc68dfb3",
+      "size": 3538874
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:8df866daf0c42cc2",
+      "size": 1114
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:56e0e402d4ed3c66",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:37a88f15247a1243",
+      "size": 8582
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:2383b7bed45e82b2",
+      "size": 476
+    },
+    "request.md": {
+      "hash": "fnv1a64:cf98b1f2b93a8681",
+      "size": 4192
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:d8dcccfac9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:80fa2ad3f9c7b36b",
+      "size": 4281
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:cf98b1f2b93a8681",
+      "size": 4192
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:149b106d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the god-file loc gate breaks — `agent_service.dart` crosses the enforced 2800-line ceiling**\n\nThis PR adds 18 lines to `flutter_app/lib/services/agent_service.dart`, pushing it from **279 → 2817 lines**. The repo's hard ceiling is **2800 lines per `.dart` file** and it is only-down with **no baseline** for this config:\n\n- `AGENTS.md` → \"Hard architecture rules\": *\"God-file ceiling: no `.dart` file over 2800 lines (crap4dart `loc` gate).\"*\n- `flutter_app/crap4dart.yaml:168` → `max_lines: 2800` (exclude list covers only `lib/l10n/app_localizations*.dart`; \"there is NO baseline file for this config (owner decision)\").\n- Enforcement: the `app-crap-gate` CI job (`cd flutter_app && dart pub global run crap4dart analyze`) and the `check_crap_guards.py --only-down` threshold guard run on this PR's app-zone diff.\n\nVerified locally against the PR head: `agent_service.dart` is the **only** file in `flutter_app/lib` over the ceiling, and `main` sat at 2799 — one line under. The next `crap4dart analyze` run is red (CI breakage), and the no-baseline doctrine means the violation cannot be baselined away.\n\n**Fix (cheap, architecture-conformant):** move `liveTranscriptRows()` — the entire added block — out of the God class into one of the facade extensions where the file-split doctrine puts behavior:\n\n- `agent_service_history.dart` (480 lines, where the private `_liveTranscriptRows()` this PR hoists originally lived), or\n- `agent_service_transcript.dart` (198 lines, next to its new caller `rebuildTranscriptFromSession`).\n\nBoth extensions extend `AgentService`, so `liveTranscriptRows()` as a public extension member keeps both call sites (`rebuildTranscriptFromSession`, `_applyJumpedTailView`) compiling unchanged and the public surface identical. Please re-run `dart pub global run crap4dart analyze` in `flutter_app/` before pushing."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:b3eef812",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: AC4's \"100+ messages\" scale is not pinned — the changelog claims it was**\n\nTicket gh-2651 AC4 reads: *\"Long sessions (100+ messages) keep the list stable while streaming: no rebuild that blanks the list mid-chunk (no flash to empty). Test: record frame-by-frame list item counts during a stream; count never drops below the pre-stream count.\"*\n\nThe committed suite pins the frame-by-frame count contract only at **30 messages** — every test here constructs `_StreamingHistoryService(30)`, and there is no 100-message variant anywhere in this diff. Meanwhile the changelog entry added by this PR states the list *\"was proven stable across a full streaming run over a 30-message and a **100-message history**\"* — a claim the committed tests do not back (at best it describes an uncommitted investigation run). The changelog is a release-path artifact; an unsupported \"proven\" claim in it will mislead the next person triaging this area.\n\n**Fix (either satisfies the AC, both is best):**\n\n1. Add the 100-message variant — the same AC1/AC4 test with `_StreamingHistoryService(100)` and `capacity` sized for the final transcript (the `_pump` viewport helper already takes it as a parameter). The mechanism is scale-independent, but the point of AC4 is to pin the scale the ticket cares about — currently the only scale-pinned contract is 30.\n2. If the 100-message run is not committed as a test, soften the changelog wording to match what the suite actually pins (\"30-message history; the AC4 100+ scale is exercised by the relief-path service test\") instead of asserting a proof that is not in the repo.\n\nRelated AC check for completeness: AC1 ✓ (30-message widget pin), AC2 ✓ (rendered order vs transcript after 12 tool calls), AC3 ✓ (flutter_app 40-record relaunch pin), E2 ✓ (steering), E3 ✓ (failed stream); E1 (compaction collapse must be explicit) is satisfied by the pre-existing compaction-card + reveal machinery (`agent_service_compaction_reveal_test.dart`), not by new coverage here."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:204fbaf5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The fix logic itself is sound — both new test suites pass locally (fa_ui 4/4, flutter_app 2/2, plus 89 green `agent_service*` flutter_app tests), formatting is clean, and every mid-run-capable view rebuild now re-appends live rows while external-watch/paging rebuilds stay `isStreaming`-gated.\n\n**Key Issues**:\n1. 🚨 BLOCKING — `flutter_app/lib/services/agent_service.dart` grows 2799 → 2817 lines, crossing the enforced 2800-line god-file ceiling (`flutter_app/crap4dart.yaml:168`, `app-crap-gate` CI job; verified against the PR head — the file is the only violation in `flutter_app/lib`). Move `liveTranscriptRows()` into `agent_service_history.dart`/`agent_service_transcript.dart` as a public extension member.\n2. ⚠️ IMPORTANT — AC4's \"100+ messages\" scale is pinned only at 30 in the committed tests, while the new changelog entry claims a 100-message run was \"proven\". Add the 100-message variant or correct the changelog claim.\n\n**Next Steps**:\n1. Move `liveTranscriptRows()` (the whole +18 block) out of the God class — same call sites compile via the extension.\n2. Add the 100-message AC4 test (or soften the changelog wording to what the suite pins).\n\n**Digest** (no threads — minor, accepted-contract or diagnostics nuances):\n- `flutter_app/lib/services/agent_service.dart:2600` — after a mid-run rebuild, live rows re-append in fixed order `[tool tiles, thinking, assistant]`, which can transiently invert the live append order. Same contract as the pre-existing `_applyJumpedTailView` path; self-corrects at finalize.\n- `packages/fa_ui/lib/src/chat/fa_chat_screen.dart:836` — the new stream-transition diagnostic prints `synced=` before the debounced sync applies, so a healthy stream start logs one row behind; triage should key on the settled `stream end` line.\n\nEnvironment note: the full `packages/fa_ui` suite on linux/flutter 3.50.2 reports 53 failures matching the documented host-locked golden baseline (pre-existing; the trajectory suite passes on this head and this PR changes no pixels)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:79386841",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Both prior findings are verified fixed in the rework (`d8279e75`): `agent_service.dart` is back to 279/280 lines with `liveTranscriptRows()` relocated to the `AgentServiceTranscript` extension (both call sites compile — `agent_service_history.dart:14` imports the transcript extension), and the changelog's stability claim is now backed by a committed 100-message AC4 test. Verification re-run on this head (`c7bb5fa`): `packages/fa_ui` stability suite 5/5 (incl. the new AC4@100 variant), `flutter_app` `agent_service_history_stability_test.dart` 2/2 (after replicating CI's empty placeholder `.env` asset step), `dart format` clean, loc ceilings clean across `lib/`, `packages/`, `flutter_app/lib/`.\n\n**Key Issues**: none open. Both registry findings verified fixed with citable hunks (see `findingReview` in `pr_review.json`); ticket ACs are now fully pinned — AC1 ✓(30) · AC2 ✓(30, identity+no-dupe at 100) · AC3 ✓(40-record relaunch pin) · AC4 ✓(30 + new 100-message variant) · E1/E2/E3 ✓.\n\n**Digest** (no threads — accepted nuance, no rework needed):\n- `changelog/entries/2651-chat-history-stability.md:24` — \"AC1/AC2/AC4 at both scales\": the strict render-order assertion (AC2) is pinned only at 30; at 100 the new test pins per-frame identity/no-drop/no-dupe instead (`findsOneWidget` for every `m0..m99`, final `tileCount == rows.length`). Substantively backed; a one-word grouping overclaim at most.\n- Carried from the previous round, unchanged and still accepted: the fixed-order live-row re-append nuance (`agent_service.dart`) and the `synced=` log-ordering nuance (`fa_chat_screen.dart`).\n\n**Next Steps**:\n1. Merge — no rework required."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:a178f3ae",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel c7bb5fa2ee4ada614ca11c00c4545b695a1b14cb — stale base at 2026-12-07T01:59:20.366Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
