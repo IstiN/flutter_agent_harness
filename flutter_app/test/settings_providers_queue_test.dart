@@ -210,6 +210,9 @@ void main() {
     // carry a key (requiresKey == true).
     expect(added.keyless, isTrue);
     expect(added.apiKeyEnv, isNull);
+    // gh-2661: a picker-created entry is an EXPLICIT selection — it must
+    // never be skipped into a later keyed queue entry on a missing key.
+    expect(added.selectionExplicit, isTrue);
   });
 
   testWidgets('tapping a row re-picks its provider/model in place', (
@@ -263,6 +266,8 @@ void main() {
     expect(edited.baseUrl, 'https://acme.example/v1');
     // Overrides the picker does not touch ride along.
     expect(edited.contextWindow, 123456);
+    // gh-2661: a re-picked entry stays an explicit selection.
+    expect(edited.selectionExplicit, isTrue);
     // The row shows the new value.
     expect(find.text('acme-2'), findsOneWidget);
   });
@@ -297,6 +302,12 @@ void main() {
     await tester.tap(find.byTooltip('Remove').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('env wins'), findsOneWidget);
+    // gh-2661 IT-3 (AC3): the refused write leaves the queue EXACTLY as
+    // resolved — the removed row stays (no optimistic mutation, the list
+    // state updates only through the success reload), no success state
+    // is shown, and the editor holds no half-edit.
+    expect(find.byTooltip('Remove'), findsOneWidget);
+    expect(find.textContaining('Queue saved to'), findsNothing);
   });
 
   testWidgets('unsupported platforms show the web note only', (tester) async {
