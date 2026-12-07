@@ -71,6 +71,13 @@ final class ToolAvailabilityGate {
     }
   }
 
+  /// Whether the gate has ADOPTED the family [id] (gh-2680 diagnostics):
+  /// true once a late install ran, independent of the current resolution —
+  /// a user-disabled family (unregistered from the live schema) still
+  /// counts as installed. Distinguishes "ready but never installed" from
+  /// "installed but turned off".
+  bool hasFamily(String id) => _toolsById.containsKey(id);
+
   /// The last resolution passed to [apply]; `null` before the first apply.
   ToolAvailabilityResolution? get resolution => _resolution;
 
