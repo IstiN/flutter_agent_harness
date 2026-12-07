@@ -1,3 +1,4 @@
+import 'dart:io';
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
@@ -79,6 +80,20 @@ void main() {
       resetShellFlavorDetection();
       detectShellFlavorProbeOverride = null;
     });
+  });
+
+  group('windowsSpawnShellFlavor (spawn-pinned, gh-2691)', () {
+    test('answers cmd - the interpreter LocalShell spawns on Windows', () {
+      // Pinned by LocalShell._childCommand, not by a PATH scan: on Windows
+      // the spawn contract IS `cmd /c`, so the flavor is a build fact.
+      expect(windowsSpawnShellFlavor(), ShellFlavor.cmd);
+    });
+
+    test('the live probe answers the spawn-pinned flavor on Windows', () async {
+      // gh-2691: Windows is no longer excluded into `unknown` - the probe
+      // short-circuits to the spawn-pinned answer without spawning.
+      expect(await probeShellFlavorOnce(), ShellFlavor.cmd);
+    }, skip: Platform.isWindows ? false : 'Windows-only contract');
   });
 
   group('LocalShell.shellFlavor (live smoke)', () {
