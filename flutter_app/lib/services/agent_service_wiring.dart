@@ -177,8 +177,10 @@ extension AgentServiceWiring on AgentService {
       if (_messagingSection().isNotEmpty) _messagingSection(),
       // gh-2653: content-free Office readiness status — early requests get
       // an honest "Office is starting/unavailable; use Retry" answer
-      // instead of a failing mail-tool call.
-      ?officeReadinessPromptNote(officeApi),
+      // instead of a failing mail-tool call. gh-2680: the service-aware
+      // twin additionally names the transient ready-without-install
+      // mismatch instead of falling silent.
+      ?officeReadinessServicePromptNote(),
     ];
     return parts.join('\n\n');
   }
