@@ -1022,6 +1022,10 @@ class _ProviderQueueSectionState extends State<ProviderQueueSection> {
         model: override.modelId,
         baseUrl: override.baseUrl.isEmpty ? null : override.baseUrl,
         apiKeyEnv: override.apiKeyName,
+        // gh-2661: a picker-created entry is an EXPLICIT selection — the
+        // queue must serve exactly this entry or fail the selection; it
+        // never inherits the legacy skip-into-the-keyed-sibling semantics.
+        selectionExplicit: true,
         // gh-2660: the picker's keyless-by-design marker rides along —
         // without it the entry would parse as a legacy entry MEANT to
         // carry a key and be skipped for the missing credential.

@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
 
 import '../compaction/context_window_registry.dart';
+import '../exceptions.dart';
 import '../model.dart';
 import '../model_roles/model_roles.dart';
 import '../model_roles/vision_models.dart';
@@ -1527,6 +1528,15 @@ extension AgentCliModelPickers on AgentCli {
     String name,
     CustomModelDefinition def,
   ) async {
+    // gh-2661 (AC4): same busy rule as switchProvider/switchModel — a
+    // custom-definition switch never lands under a streaming run.
+    if (isBusy) {
+      io.writeln(
+        'a run is already streaming — wait for it to settle (or Ctrl+C '
+        'to stop it), then retry',
+      );
+      return;
+    }
     // Resolve exactly as fromYaml validated (both identifiers, filter) —
     // and never via a reachable `!` (issue #772 review).
     final spec = resolveCliProviderSpec(def.provider, honorBuildFilter: true);
@@ -1550,30 +1560,42 @@ extension AgentCliModelPickers on AgentCli {
           ? null
           : (knownKeyName ??
                 scopedKeyNameForNonDefault(spec.name, def.baseUrl));
-      rolesResolver.setDefaultChain([
-        ModelRef(
-          // gh-2602: a `models:` definition riding a generic
-          // OpenAI-compatible provider onto a Copilot host/key slot is
-          // written with the credential's kind — never a chain entry the
-          // plain-OpenAI adapter cannot authenticate.
-          provider: copilotChainProviderKind(
-            spec.name,
+      // gh-2661 (mechanism A): resolve the explicit selection BEFORE any
+      // mutation — a failed pin leaves the old binding live and consistent.
+      try {
+        rolesResolver.setRoleChainAtomically([
+          ModelRef(
+            // gh-2602: a `models:` definition riding a generic
+            // OpenAI-compatible provider onto a Copilot host/key slot is
+            // written with the credential's kind — never a chain entry the
+            // plain-OpenAI adapter cannot authenticate.
+            provider: copilotChainProviderKind(
+              spec.name,
+              baseUrl: def.baseUrl,
+              apiKeyName: pinnedKeyName,
+            ),
+            modelId: def.model,
             baseUrl: def.baseUrl,
+            contextWindow: def.contextWindow,
+            maxTokens: def.maxTokens,
+            input: def.input,
+            // Keep the endpoint's scoped key on the pin (see switchProvider).
             apiKeyName: pinnedKeyName,
+            // gh-2660: the keyless pin serves the EMPTY credential.
+            keyless: keylessPin,
+            authHeader: def.authHeader,
           ),
-          modelId: def.model,
-          baseUrl: def.baseUrl,
-          contextWindow: def.contextWindow,
-          maxTokens: def.maxTokens,
-          input: def.input,
-          // Keep the endpoint's scoped key on the pin (see switchProvider).
-          apiKeyName: pinnedKeyName,
-          // gh-2660: the keyless pin serves the EMPTY credential.
-          keyless: keylessPin,
-          authHeader: def.authHeader,
-        ),
-      ]);
-      rolesResolver.applyToAgent(agent);
+        ]);
+        rolesResolver.applyToAgent(agent);
+      } on ConfigException catch (error) {
+        // gh-2661 (AC1): name the SELECTED and the STILL-ACTIVE identity.
+        final active = agent.state.model;
+        io.writeln(
+          'cannot switch model: ${error.message} — '
+          'still active: ${active.provider}/${active.id}',
+        );
+        return;
+      }
       streamFunction = agent.streamFunction;
       // Same invariant as switchProvider: the session key field must name
       // THIS endpoint's key, or a later /model switch re-seeds the pinned
@@ -1678,6 +1700,17 @@ extension AgentCliModelPickers on AgentCli {
       if (rolesResolver != null) io.writeln(rolesResolver.describeRoles());
       return;
     }
+    // gh-2661 (AC4): a switch never lands under a streaming run (see
+    // switchProvider) — the same-provider re-pin below swaps the live
+    // stream and appends model_change mid-run otherwise. Bare `/model`
+    // (the describe above) stays a mid-run-safe read.
+    if (isBusy) {
+      io.writeln(
+        'a run is already streaming — wait for it to settle (or Ctrl+C '
+        'to stop it), then retry',
+      );
+      return;
+    }
     // G1 backstop (gh-178): EVERY construction site below reuses the
     // CURRENT triple (`provider: current.provider` / `baseUrl:
     // current.baseUrl` / `authHeader: current.authHeader`) — that shape is
@@ -1717,82 +1750,15 @@ extension AgentCliModelPickers on AgentCli {
       // current provider (a single-entry chain for this session). The
       // endpoint's scoped key name rides along (see switchProvider).
       //
-      // gh-2660: an active KEYLESS pin stays keyless — the re-pin carries
-      // the head's credential intent instead of re-deriving the endpoint's
-      // deterministic slot name (which no key resolves and which must
-      // never be probed for a deliberate keyless endpoint).
-      final headRef = rolesResolver.config
-          .chainFor(
-            defaultModelRole,
-            cwd: config.env.cwd,
-            homeDir: config.homeDir,
-          )
-          ?.firstOrNull;
-      final keylessPin = headRef?.keyless ?? false;
-      final pinnedKeyName = keylessPin
-          ? null
-          : (rolesKeyNameFor(current.provider, current.baseUrl) ??
-                scopedKeyNameForNonDefault(current.provider, current.baseUrl));
-      // Seed the resolver with the session's LIVE key material under the
-      // pinned name BEFORE resolving the chain: saved-entry keys (CodeMie
-      // JWT, typed custom keys) live in the secure store / session, never
-      // in the resolver's startup snapshot — an unseeded pin resolves
-      // nothing and chainFor throws "no usable chain entry: set
-      // OPENAI_API_KEY", which aborts the switch and leaves the status
-      // line on the old model.
-      if (pinnedKeyName != null) {
-        if (apiKey.isNotEmpty) {
-          rolesResolver.addSecret(pinnedKeyName, apiKey);
-        } else {
-          seedEnvKeyStack(rolesResolver, pinnedKeyName);
-        }
-      }
-      rolesResolver.setDefaultChain([
-        ModelRef(
-          // gh-2602: the re-pin carries the CREDENTIAL's kind, not the
-          // possibly-mismatched serving identity it inherited — a chain
-          // booted on `provider: openai` + a Copilot host heals its
-          // persisted shape on the next /model switch instead of
-          // re-persisting the 401-bound combination.
-          provider: copilotChainProviderKind(
-            current.provider,
-            baseUrl: current.baseUrl,
-            apiKeyName: pinnedKeyName,
-          ),
-          modelId: modelId,
-          baseUrl: current.baseUrl,
-          contextWindow: window,
-          maxTokens: cap,
-          apiKeyName: pinnedKeyName,
-          // gh-2660: a keyless re-pin serves the EMPTY credential.
-          keyless: keylessPin,
-          // A saved entry's authHeader must survive /model switches
-          // (issue #964) — the pin rebuilds the model.
-          authHeader: current.authHeader,
-          // Same for the CodeMie project (issue #1941): the JWT path
-          // (no cookie header) rides the roles chain, and a header-less
-          // pin bills the DEFAULT project.
-          project: current.codeMieProject,
-        ),
-      ]);
-      rolesResolver.applyToAgent(agent);
-      streamFunction = agent.streamFunction;
-      await session?.appendModelChange(
-        provider: current.provider,
+      // Kept in its own cohesive body (the CRAP ratchet: the whole
+      // switchModel CC-12 measures 12.07 at less-than-perfect coverage).
+      await _switchModelRoles(
+        current: current,
+        rolesResolver: rolesResolver,
         modelId: modelId,
-        // A LIVE /model switch records the pin too: the restore must
-        // re-bind to THIS endpoint and entry, not the (shared, drifting)
-        // per-folder state (gh-1000 AC1, round-3 review).
-        baseUrl: current.baseUrl,
-        customProvider: activeCustomName,
+        window: window,
+        cap: cap,
       );
-      io.writeln('switched model to $modelId');
-      printRoleModelsNote();
-      // recordCustomModel persists via its own onModelChanged (the
-      // per-provider model memory write must survive restarts even when
-      // nothing else changed).
-      await recordCustomModel(modelId);
-      unawaited(AgentCliTools(this).rebuildToolAvailability());
       return;
     }
     agent.state.model = Model(
@@ -1827,6 +1793,108 @@ extension AgentCliModelPickers on AgentCli {
     printRoleModelsNote();
     // recordCustomModel ALWAYS notifies the host (not just with an active
     // custom entry) — the single onModelChanged fire for this switch.
+    await recordCustomModel(modelId);
+    unawaited(AgentCliTools(this).rebuildToolAvailability());
+  }
+
+  /// The roles-mode arm of [switchModel]: pin the default role to
+  /// [modelId] on the CURRENT provider triple (a single-entry chain for
+  /// this session) — atomically (gh-2661 mechanism A: resolve the explicit
+  /// selection BEFORE any mutation, a failed pin leaves the old binding
+  /// live and names both identities), carrying the gh-2660 keyless intent
+  /// of the active head, the gh-2602 credential-kind heal, and the
+  /// issue #964/#1941 authHeader/project survival. Extracted from
+  /// [switchModel] so the whole switch stays under the CRAP ratchet
+  /// (CC-12 in one body measures above the 12.0 line at any
+  /// less-than-perfect coverage).
+  Future<void> _switchModelRoles({
+    required Model current,
+    required ModelRolesResolver rolesResolver,
+    required String modelId,
+    required int? window,
+    required int? cap,
+  }) async {
+    final headRef = rolesResolver.config
+        .chainFor(
+          defaultModelRole,
+          cwd: config.env.cwd,
+          homeDir: config.homeDir,
+        )
+        ?.firstOrNull;
+    final keylessPin = headRef?.keyless ?? false;
+    final pinnedKeyName = keylessPin
+        ? null
+        : (rolesKeyNameFor(current.provider, current.baseUrl) ??
+              scopedKeyNameForNonDefault(current.provider, current.baseUrl));
+    // Seed the resolver with the session's LIVE key material under the
+    // pinned name BEFORE resolving the chain: saved-entry keys (CodeMie
+    // JWT, typed custom keys) live in the secure store / session, never
+    // in the resolver's startup snapshot — an unseeded pin resolves
+    // nothing and chainFor throws "no usable chain entry: set
+    // OPENAI_API_KEY", which aborts the switch and leaves the status
+    // line on the old model.
+    if (pinnedKeyName != null) {
+      if (apiKey.isNotEmpty) {
+        rolesResolver.addSecret(pinnedKeyName, apiKey);
+      } else {
+        seedEnvKeyStack(rolesResolver, pinnedKeyName);
+      }
+    }
+    // gh-2661 (mechanism A): resolve the explicit selection BEFORE any
+    // mutation — a failed pin leaves the old binding live and consistent.
+    try {
+      rolesResolver.setRoleChainAtomically([
+        ModelRef(
+          // gh-2602: the re-pin carries the CREDENTIAL's kind, not the
+          // possibly-mismatched serving identity it inherited — a chain
+          // booted on `provider: openai` + a Copilot host heals its
+          // persisted shape on the next /model switch instead of
+          // re-persisting the 401-bound combination.
+          provider: copilotChainProviderKind(
+            current.provider,
+            baseUrl: current.baseUrl,
+            apiKeyName: pinnedKeyName,
+          ),
+          modelId: modelId,
+          baseUrl: current.baseUrl,
+          contextWindow: window,
+          maxTokens: cap,
+          apiKeyName: pinnedKeyName,
+          // gh-2660: a keyless re-pin serves the EMPTY credential.
+          keyless: keylessPin,
+          // A saved entry's authHeader must survive /model switches
+          // (issue #964) — the pin rebuilds the model.
+          authHeader: current.authHeader,
+          // Same for the CodeMie project (issue #1941): the JWT path
+          // (no cookie header) rides the roles chain, and a header-less
+          // pin bills the DEFAULT project.
+          project: current.codeMieProject,
+        ),
+      ]);
+      rolesResolver.applyToAgent(agent);
+    } on ConfigException catch (error) {
+      // gh-2661 (AC1): name the SELECTED and the STILL-ACTIVE identity.
+      io.writeln(
+        'cannot switch model: ${error.message} — '
+        'still active: ${current.provider}/${current.id}',
+      );
+      return;
+    }
+    streamFunction = agent.streamFunction;
+    await session?.appendModelChange(
+      provider: current.provider,
+      modelId: modelId,
+      // A LIVE /model switch records the pin too: the restore must
+      // re-bind to THIS endpoint and entry, not the (shared, drifting)
+      // per-folder state (gh-1000 AC1, round-3 review).
+      baseUrl: current.baseUrl,
+      customProvider: activeCustomName,
+    );
+    io.writeln('switched model to $modelId');
+    printRoleModelsNote();
+    // recordCustomModel persists via its own onModelChanged (the
+    // per-provider model memory write must survive restarts even when
+    // nothing else changed).
     await recordCustomModel(modelId);
     unawaited(AgentCliTools(this).rebuildToolAvailability());
   }

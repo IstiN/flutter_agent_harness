@@ -1075,6 +1075,69 @@ void main() {
       expect(() => resolver.setDefaultChain(const []), throwsArgumentError);
     });
 
+    test('setRoleChainAtomically fails an unusable pin without mutating state '
+        '(gh-261 mechanism A)', () {
+      final resolver = ModelRolesResolver(
+        config: config,
+        secrets: const {
+          'ANTHROPIC_API_KEY': 'a-key',
+          'OPENAI_API_KEY': 'o-key',
+        },
+        streamFactory: _neverStream,
+      );
+      expect(resolver.resolveRole('default')!.model.id, 'claude-main');
+
+      // The explicit pin names a key slot with no secret: the selection
+      // must FAIL — and leave the resolver byte-identical (gh-261: a
+      // failed /provider pin must never half-apply).
+      expect(
+        () => resolver.setRoleChainAtomically(const [
+          ModelRef(
+            provider: 'google',
+            modelId: 'gemini-pin',
+            apiKeyName: 'MISSING_PIN_KEY',
+          ),
+        ]),
+        throwsA(isA<UnusableRoleChainException>()),
+      );
+
+      // The old binding is still the live resolution …
+      expect(resolver.resolveRole('default')!.model.id, 'claude-main');
+      // … and the failed pin did NOT mark the role runtime-pinned (the
+      // mutation setRoleChain would have done never happened).
+      expect(resolver.config.runtimePinned.contains('default'), isFalse);
+    });
+
+    test('a failed atomic pin keeps a previous successful pin intact '
+        '(gh-261 mechanism A)', () {
+      final resolver = ModelRolesResolver(
+        config: config,
+        secrets: const {
+          'ANTHROPIC_API_KEY': 'a-key',
+          'OPENAI_API_KEY': 'o-key',
+        },
+        streamFactory: _neverStream,
+      );
+      resolver.setRoleChainAtomically(const [
+        ModelRef(provider: 'openai', modelId: 'gpt-new'),
+      ]);
+      expect(resolver.resolveRole('default')!.model.id, 'gpt-new');
+
+      expect(
+        () => resolver.setRoleChainAtomically(const [
+          ModelRef(
+            provider: 'google',
+            modelId: 'gemini-broken',
+            apiKeyName: 'MISSING_PIN_KEY',
+          ),
+        ]),
+        throwsA(isA<UnusableRoleChainException>()),
+      );
+      // The successful pin survived the failed one, still pinned.
+      expect(resolver.resolveRole('default')!.model.id, 'gpt-new');
+      expect(resolver.config.runtimePinned.contains('default'), isTrue);
+    });
+
     test('describeRoles renders chains with the active marker', () async {
       final fake = _FactoryFake({
         'claude-main': [

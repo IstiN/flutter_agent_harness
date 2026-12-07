@@ -1135,6 +1135,17 @@ extension AgentCliProviderCommands on AgentCli {
     String? customName,
     bool keyless = false,
   }) async {
+    // gh-2661 (AC4): a switch never lands under a streaming run — the
+    // still-streaming OLD provider would keep appending events after the
+    // new identity's model_change record (the zombie the card forbids).
+    // The line-mode convention is startRun's busy note: wait out the run.
+    if (isBusy) {
+      io.writeln(
+        'a run is already streaming — wait for it to settle (or Ctrl+C '
+        'to stop it), then retry',
+      );
+      return;
+    }
     try {
       // The switch WRITES the pin: entry.name for a saved-custom switch,
       // null for a catalog switch. Session records below carry the pin
@@ -1236,14 +1247,15 @@ extension AgentCliProviderCommands on AgentCli {
     // EMPTY session key — the stale key of the previous provider must
     // never ride a later re-pin.
     apiKey = keylessPin ? '' : (token ?? providerKeyFor(spec, baseUrl) ?? '');
-    // The previous chain is restored when the new pin fails to
-    // resolve (gh-2660 AC3): setDefaultChain mutates before
-    // applyToAgent throws, and a chain left pointing at the failed
-    // entry would persist the broken pin for the next boot.
-    final previousChain =
-        rolesResolver.config.roles[defaultModelRole] ?? const <ModelRef>[];
+    // gh-2661 (mechanism A): the pin is an explicit selection — resolve it
+    // BEFORE any mutation. setRoleChainAtomically preflights the proposed
+    // chain against a throwaway skip list, so a failed pin leaves the
+    // previous binding the live resolution everywhere (config, pins,
+    // wrappers) — no rollback dance. setDefaultChain would have mutated
+    // first and let applyToAgent throw afterwards; a chain left pointing
+    // at the failed entry would persist the broken pin for the next boot.
     try {
-      rolesResolver.setDefaultChain([
+      rolesResolver.setRoleChainAtomically([
         ModelRef(
           // gh-2602: a Copilot credential (host or key slot) under a
           // non-copilot kind cannot authenticate — the written chain
@@ -1269,10 +1281,14 @@ extension AgentCliProviderCommands on AgentCli {
       ]);
       rolesResolver.applyToAgent(agent);
     } on ConfigException catch (error) {
-      if (previousChain.isNotEmpty) {
-        rolesResolver.setRoleChain(defaultModelRole, previousChain);
-      }
-      io.writeln('cannot switch provider: ${error.message}');
+      // gh-2661 (AC1): one actionable error naming the SELECTED and
+      // the STILL-ACTIVE identity — the retained old binding must
+      // never masquerade as the failed pick.
+      final active = agent.state.model;
+      io.writeln(
+        'cannot switch provider: ${error.message} — '
+        'still active: ${active.provider}/${active.id}',
+      );
       return;
     }
     streamFunction = agent.streamFunction;
