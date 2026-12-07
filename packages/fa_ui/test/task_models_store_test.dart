@@ -91,5 +91,42 @@ void main() {
       expect(store.overrideFor('chief'), isNull);
       expect(store.overrideFor(TaskRole.smol), isNull);
     });
+
+    test('gh-2660 UT-3: keyless intent round-trips; legacy configs stay '
+        'non-keyless', () async {
+      // A deliberate keyless save persists the marker and reloads with the
+      // intent intact (save → reload across a restart).
+      final (store, env) = await loadFrom('');
+      await store.setOverride(
+        TaskRole.smol,
+        TaskRoleConfig(
+          providerKind: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:800/v1',
+          modelId: 'llama3',
+          keyless: true,
+        ),
+      );
+      final persisted = (await env.readTextFile(
+        '${env.cwd}/${TaskModelsStore.fileName}',
+      )).valueOrNull!;
+      expect(
+        persisted,
+        contains('"keyless":true'),
+        reason: 'no secret serialization — the marker is a bool only',
+      );
+      final reloaded = await TaskModelsStore.load(env);
+      final smol = reloaded.overrideFor(TaskRole.smol)!;
+      expect(smol.keyless, isTrue);
+      expect(smol.apiKeyName, isNull);
+
+      // E7: a legacy config without the field keeps the legacy
+      // interpretation — never auto-keyless.
+      final (legacy, _) = await loadFrom(
+        '{"version": 1, "roles": {"smol": {"providerKind":'
+        ' "openai-completions", "baseUrl": "https://fast.example/v1",'
+        ' "modelId": "fast-1"}}}',
+      );
+      expect(legacy.overrideFor(TaskRole.smol)!.keyless, isFalse);
+    });
   });
 }

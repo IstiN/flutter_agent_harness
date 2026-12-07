@@ -435,8 +435,12 @@ void main() {
         MediaSlotModelPage(
           slot: MediaSlot.imageGeneration,
           provider: ProviderPreset.openrouter,
-          modelsFetcher: (baseUrl, {required apiKey}) async =>
-              (const <String>[], const <String, int>{}, const <String, int>{}, const <String, List<String>>{}),
+          modelsFetcher: (baseUrl, {required apiKey}) async => (
+            const <String>[],
+            const <String, int>{},
+            const <String, int>{},
+            const <String, List<String>>{},
+          ),
         ),
         (_) {},
       );
@@ -549,6 +553,7 @@ void main() {
         name: 'Acme',
         baseUrl: 'https://acme.example/v1',
         modelId: 'acme-img',
+        requiresKey: true,
       );
       MediaSlotEditorResult? result;
       await _pumpWithOpener(
@@ -574,6 +579,40 @@ void main() {
       expect(override.baseUrl, 'https://acme.example/v1');
       expect(override.modelId, 'acme-img');
       expect(override.apiKeyName, 'FA_KEY_ACME_EXAMPLE');
+      expect(override.keyless, isFalse);
+    });
+
+    testWidgets('a keyless-by-design custom provider save records keyless '
+        'intent, not a synthesized key name (gh-2660)', (tester) async {
+      // requiresKey == false: the entry never remembered a key — the save
+      // must carry keyless: true and NO host-scoped slot name.
+      const provider = CustomProvider(
+        id: 'p2',
+        name: 'LocalLM',
+        baseUrl: 'http://127.0.0.1:800/v1',
+        modelId: 'llava',
+      );
+      MediaSlotEditorResult? result;
+      await _pumpWithOpener(
+        tester,
+        const MediaSlotModelPage(
+          slot: MediaSlot.imageGeneration,
+          provider: provider,
+          initialModel: 'llava',
+          modelsFetcher: _someModels,
+        ),
+        (value) => result = value,
+      );
+      await _open(tester);
+
+      await tester.ensureVisible(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      final override = result!.override!;
+      expect(override.apiKeyName, isNull);
+      expect(override.keyless, isTrue);
     });
 
     testWidgets('an empty model id fails validation', (tester) async {

@@ -35,6 +35,7 @@ final class TaskRoleConfig {
     required this.baseUrl,
     required this.modelId,
     this.apiKeyName,
+    this.keyless = false,
   });
 
   factory TaskRoleConfig.fromJson(Map<String, dynamic> json) => TaskRoleConfig(
@@ -42,6 +43,7 @@ final class TaskRoleConfig {
     baseUrl: (json['baseUrl'] ?? '').toString(),
     modelId: (json['modelId'] ?? '').toString(),
     apiKeyName: json['apiKeyName']?.toString(),
+    keyless: json['keyless'] == true,
   );
 
   /// Provider adapter kind (currently `openai-completions`).
@@ -57,11 +59,19 @@ final class TaskRoleConfig {
   /// main connection's session key.
   final String? apiKeyName;
 
+  /// DELIBERATE no-credential selection (gh-2660): the role serves its
+  /// endpoint with the EMPTY key instead of reusing the main connection's
+  /// credential. Keyless and `inherit main` are different states — only a
+  /// null [apiKeyName] WITHOUT this marker inherits. Legacy configs
+  /// without the field keep the legacy interpretation (false).
+  final bool keyless;
+
   Map<String, dynamic> toJson() => {
     'providerKind': providerKind,
     'baseUrl': baseUrl,
     'modelId': modelId,
     if (apiKeyName != null) 'apiKeyName': apiKeyName,
+    if (keyless) 'keyless': true,
   };
 
   @override

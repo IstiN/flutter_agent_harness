@@ -10,10 +10,8 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
-import 'package:fa_ui/fa_ui.dart'
-    show FaChatMessage;
+import 'package:fa_ui/fa_ui.dart' show FaChatMessage;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-
 
 import 'app_log.dart';
 import 'compaction_engine_loader.dart';
@@ -24,7 +22,6 @@ import 'package:fa/transformers_js/transformers_js_types.dart';
 import 'package:fa/webllm/webllm_types.dart';
 
 import 'agent_service.dart';
-
 
 /// Configuration needed to talk to a provider.
 final class AgentConfig {
@@ -195,6 +192,9 @@ final class StoreBackedRolesMap
           modelId: config.modelId,
           apiKeyName: config.apiKeyName,
           baseUrl: config.baseUrl,
+          // gh-2660: a deliberate keyless role ref serves the EMPTY
+          // credential instead of probing a secret that does not exist.
+          keyless: config.keyless,
         ),
       ];
     }
@@ -532,9 +532,13 @@ extension CompactionWindowSizing on AgentService {
   HarnessLlmSlot? _legacySmolSlotFromStore() {
     final smolConfig = taskModelsStore?.overrideFor(TaskRole.smol);
     if (smolConfig == null || smolConfig.modelId.isEmpty) return null;
-    var apiKey = activeApiKey;
+    // gh-2660: a KEYLESS role override guarantees the EMPTY key — it must
+    // never inherit the main connection's credential. Keyless and
+    // "inherit main" are different states; only an unresolved NAMED secret
+    // keeps the main key (legacy interpretation).
+    var apiKey = smolConfig.keyless ? '' : activeApiKey;
     final keyName = smolConfig.apiKeyName;
-    if (keyName != null && keyName.isNotEmpty) {
+    if (!smolConfig.keyless && keyName != null && keyName.isNotEmpty) {
       final resolved = secretsEnv?.secretsSnapshot()[keyName];
       if (resolved != null && resolved.isNotEmpty) apiKey = resolved;
     }

@@ -62,8 +62,9 @@ void main() {
 
     test('record names the current totals', () {
       // 791 at the gh-2626 baseline + 2 post-restore additions (gh-2635:
-      // n_1031_7fb8, n_1032_5279 — see PROVENANCE.md "Counts").
-      expect(_count(content, RegExp(r'(\d+) live notes')), 793);
+      // n_1031_7fb8, n_1032_5279) + 2 gh-2660 rework additions
+      // (n_1031_c8e6, n_1032_3008) — see PROVENANCE.md "Counts".
+      expect(_count(content, RegExp(r'(\d+) live notes')), 795);
       expect(_count(content, RegExp(r'(\d+) tombstones')), 172);
     });
 
@@ -203,8 +204,9 @@ void main() {
       final notes = _idsIn('notes');
       final deleted = _idsIn('deleted');
       // 791 at the gh-2626 baseline + 2 post-restore additions (gh-2635:
-      // n_1031_7fb8, n_1032_5279).
-      expect(notes.length, 793, reason: '793 unique live ids');
+      // n_1031_7fb8, n_1032_5279) + 2 gh-2660 rework additions
+      // (n_1031_c8e6, n_1032_3008).
+      expect(notes.length, 795, reason: '795 unique live ids');
       expect(
         notes.contains('n_0452_49a4'),
         isTrue,
@@ -212,6 +214,33 @@ void main() {
       );
       expect(deleted.length, 172, reason: '172 tombstones');
       expect(notes.intersection(deleted), isEmpty, reason: 'no collisions');
+    });
+
+    test('no note file in the corpus is empty (gh-2660 review round 3)', () {
+      // A rework lap once wiped n_0677_94f0 into a 0-byte husk
+      // (fingerprint of the empty text) — the corpus must never again
+      // certify a live id whose file carries no content or no frontmatter.
+      final dir = Directory('$corpusDir/notes');
+      expect(dir.existsSync(), isTrue, reason: 'notes/ must exist');
+      final empty = <String>[];
+      final noFrontmatter = <String>[];
+      for (final f in dir.listSync(recursive: true)) {
+        if (f is! File) continue;
+        final content = f.readAsStringSync();
+        final name = f.uri.pathSegments.last;
+        if (content.trim().isEmpty) empty.add(name);
+        if (!content.startsWith('---')) noFrontmatter.add(name);
+      }
+      expect(
+        empty,
+        isEmpty,
+        reason: 'zero empty note files — a live id must carry content',
+      );
+      expect(
+        noFrontmatter,
+        isEmpty,
+        reason: 'every note file carries the frontmatter header',
+      );
     });
   });
 }

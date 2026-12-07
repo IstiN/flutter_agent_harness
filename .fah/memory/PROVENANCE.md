@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **793 live notes and
+The project-memory corpus under `.fah/memory/` holds **795 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -18,20 +18,27 @@ flagged that the Pages deploy machinery still exists at HEAD
 extension-zip-via-Pages + Last-Modified-watcher part died with gh-1684
 (`pages.yml:109-114`: "the Chrome extension no longer ships on the site").
 The original corpus therefore contributes 790 kept notes; the 791st is a
-post-revisit re-add. Split: **766 ids traced to pushed
-refs** and **24 ids from local-only** operator history. This record is
+post-revisit re-add. Split of the restored keepers: **766 ids traced to pushed
+refs** and **24 ids from local-only** operator history. Four more
+notes were added after the revisit — two with gh-2635 (n_1031_7fb8 — the
+dart2js interop-error-mapping pitfall, n_1032_5279 — the drive web E2E
+bundle/CI bootstrap requirements) and two with the gh-2660 rework laps
+(n_1031_c8e6 — the keyless contract, n_1032_3008 — the keyless
+media/rework contract): **795** live notes total. This record is
 documentation pinned by `test/memory/provenance_record_test.dart` — update
 both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 793 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- 795 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
   - gh-2626 baseline: 791 live (790 restored keepers + 1 post-revisit
     re-add).
   - +2 post-restore additions (gh-2635, PR #2652 rework): n_1031_7fb8
     (dart2js `[object Object]` interop-error-mapping pitfall) and
     n_1032_5279 (the drive web E2E bundle/CI bootstrap requirements) —
     agent-authored notes landed with the gh-2635 chrome E2E.
+  - +2 gh-2660 rework additions: n_1031_c8e6 (the keyless contract) and
+    n_1032_3008 (the keyless media/rework contract).
 - gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).

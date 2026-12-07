@@ -56,6 +56,52 @@ void main() {
   );
 
   group('generate_image', () {
+    test('gh-2660 REG-2: a keyless override sends NO Authorization header '
+        '(empty-credential boundary)', () async {
+      final env = MemoryExecutionEnv();
+      http.Request? seen;
+      final client = http_testing.MockClient((request) async {
+        seen = request;
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'b64_json': base64Encode(Uint8List.fromList([9, 9, 9])),
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.imageGeneration,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'local-vision',
+          keyless: true,
+        ),
+      );
+      final tool = generateImageTool(gateway(env, client, store: store));
+
+      final result = await tool.execute(
+        const {'prompt': 'a teal robot'},
+        null,
+        null,
+      );
+
+      expect(seen, isNotNull);
+      expect(
+        seen!.headers.keys.any((k) => k.toLowerCase() == 'authorization'),
+        isFalse,
+        reason:
+            'a keyless media call sends no Authorization header at all '
+            '— never the malformed `Bearer ` value',
+      );
+      expect(textOf(result), contains('generated/image-'));
+    });
+
     test('posts to /images/generations and saves the PNG', () async {
       final env = MemoryExecutionEnv();
       http.Request? seen;
@@ -263,6 +309,36 @@ void main() {
         (jsonDecode(seen!.body) as Map<String, dynamic>)['voice'],
         'alloy',
       );
+    });
+
+    test('gh-2660 REG-2: a keyless TTS override sends NO Authorization '
+        'header (empty-credential boundary)', () async {
+      final env = MemoryExecutionEnv();
+      http.Request? seen;
+      final client = http_testing.MockClient((request) async {
+        seen = request;
+        return http.Response.bytes(Uint8List.fromList([1]), 200);
+      });
+      final store = MediaModelsStore.inMemory();
+      await store.setOverride(
+        MediaSlot.audioTts,
+        const MediaSlotOverride(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://api.test/v1',
+          modelId: 'local-tts',
+          keyless: true,
+        ),
+      );
+      final tool = speakTool(gateway(env, client, store: store));
+
+      final result = await tool.execute(const {'text': 'hi'}, null, null);
+
+      expect(seen, isNotNull);
+      expect(
+        seen!.headers.keys.any((k) => k.toLowerCase() == 'authorization'),
+        isFalse,
+      );
+      expect(textOf(result), contains('generated/speech-'));
     });
 
     MediaModelsStore ttsStore() {

@@ -11,13 +11,12 @@ import 'package:flutter_test/flutter_test.dart';
 Future<ModelsEndpointInfo> _someModels(
   String baseUrl, {
   required String apiKey,
-}) async =>
-    (
-      const ['fast-1', 'fast-2'],
-      const <String, int>{},
-      const <String, int>{},
-      const <String, List<String>>{},
-    );
+}) async => (
+  const ['fast-1', 'fast-2'],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 void main() {
   group('TaskModelsSection', () {
@@ -102,8 +101,11 @@ void main() {
       expect(saved, isNotNull);
       expect(saved!.baseUrl, 'https://acme.example/v1');
       expect(saved.modelId, 'fast-2');
-      // The key rides by NAME (host-scoped), never a value.
-      expect(saved.apiKeyName, ProviderRegistry.keyNameFor(saved.baseUrl));
+      // gh-2660: the registry row never remembered a key — the save
+      // records the KEYLESS intent instead of synthesizing a host-scoped
+      // slot name no credential resolves. Key values never ride a config.
+      expect(saved.apiKeyName, isNull);
+      expect(saved.keyless, isTrue);
     });
 
     testWidgets('"Main connection" clears the override', (tester) async {

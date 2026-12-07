@@ -740,6 +740,90 @@ void main() {
     );
 
     test(
+      'gh-2660: a keyless marker entry restores as a keyless chain pin '
+      '(AC6)',
+      timeout: const Timeout(Duration(seconds: 60)),
+      () async {
+        await seedSession('roles-keyless');
+        await saveFolderModelState(
+          env,
+          sessionsRoot: '/sessions',
+          cwd: '/work',
+          providerKind: 'openai-completions',
+          modelId: 'llama3',
+          baseUrl: 'http://127.0.0.1:800/v1',
+          customProvider: 'local',
+        );
+
+        // Boot 2 runs roles-driven with the saved entry marked KEYLESS:
+        // the restore must re-pin the chain onto the keyless ref — never
+        // probe the endpoint's deterministic slot, never take the legacy
+        // no-entry branch.
+        final resolver = ModelRolesResolver(
+          config: ModelRolesConfig(
+            roles: {
+              'default': const [
+                ModelRef(provider: 'anthropic', modelId: 'claude-a'),
+              ],
+            },
+          ),
+          secrets: const {'ANTHROPIC_API_KEY': 'test-key'},
+          streamFactory: (kind, apiKey) => _singleTextResponse('ok'),
+        );
+        final second = AgentCli(
+          config: AgentCliConfig(
+            model: Model(
+              id: 'start-model',
+              api: 'test-api',
+              provider: 'test-provider',
+              baseUrl: 'https://example.test',
+              contextWindow: 100000,
+              maxTokens: 4096,
+            ),
+            apiKey: '',
+            env: env,
+            sessionRoot: '/sessions',
+            sessionName: 'roles-keyless',
+            customProviders: CustomProviderRegistry([
+              CustomProviderEntry(
+                name: 'local',
+                apiType: 'openai',
+                baseUrl: 'http://127.0.0.1:800/v1',
+                modelId: 'llama3',
+                keyless: true,
+              ),
+            ]),
+            modelRolesResolver: resolver,
+          ),
+          io: freshIo(),
+          streamFunction: _singleTextResponse('ok'),
+        );
+        final io = ios.last;
+        final run = second.run();
+        io.sendLine('/exit');
+        await run;
+
+        expect(second.agent.state.model.id, 'llama3');
+        expect(second.agent.state.model.baseUrl, 'http://127.0.0.1:800/v1');
+        expect(second.activeCustomProviderName, 'local');
+        final chain = resolver.config.roles['default']!;
+        expect(chain.first.modelId, 'llama3');
+        expect(chain.first.keyless, isTrue);
+        expect(chain.first.apiKeyName, isNull);
+        expect(
+          io.out.toString(),
+          contains('keyless provider — no credential needed'),
+          reason: 'the keyless restore states intent, not a repair hint',
+        );
+        expect(
+          io.out.toString(),
+          isNot(contains('/key set')),
+          reason: 'a keyless restore never prints the key-repair hint',
+        );
+      },
+    );
+
+    test(
       'roles mode: the restored pin keeps the saved entry authHeader '
       '(issue #964)',
       timeout: const Timeout(Duration(seconds: 60)),

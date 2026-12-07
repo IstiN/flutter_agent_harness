@@ -200,7 +200,7 @@ final class MediaGateway {
       response = await client.post(
         Uri.parse('${endpoint.baseUrl}/audio/speech'),
         headers: {
-          'authorization': 'Bearer ${endpoint.apiKey}',
+          ..._authHeaders(endpoint),
           'content-type': 'application/json',
         },
         body: jsonEncode({
@@ -469,6 +469,14 @@ final class MediaGateway {
   String _trimSlash(String url) =>
       url.endsWith('/') ? url.substring(0, url.length - 1) : url;
 
+  /// gh-2660 empty-credential boundary: a keyless endpoint's EMPTY key
+  /// sends NO Authorization header — never the malformed `Bearer ` value a
+  /// strict no-auth local server may reject.
+  Map<String, String> _authHeaders(MediaEndpoint endpoint) => {
+    if (endpoint.apiKey.isNotEmpty)
+      'authorization': 'Bearer ${endpoint.apiKey}',
+  };
+
   Map<String, String> _minimaxHeaders(MediaEndpoint endpoint) => {
     'Content-Type': 'application/json',
     if (endpoint.apiKey.isNotEmpty)
@@ -665,7 +673,7 @@ final class MediaGateway {
     try {
       response = await client.get(
         uri,
-        headers: sendAuth
+        headers: sendAuth && endpoint.apiKey.isNotEmpty
             ? {'authorization': 'Bearer ${endpoint.apiKey}'}
             : null,
       );
@@ -690,10 +698,7 @@ final class MediaGateway {
     final client = _httpClient ?? http.Client();
     final http.Response response;
     try {
-      response = await client.get(
-        uri,
-        headers: {'authorization': 'Bearer ${endpoint.apiKey}'},
-      );
+      response = await client.get(uri, headers: _authHeaders(endpoint));
     } finally {
       if (_httpClient == null) client.close();
     }
@@ -767,10 +772,7 @@ final class MediaGateway {
                 'x-goog-api-key': endpoint.apiKey,
                 'content-type': 'application/json',
               }
-            : {
-                'authorization': 'Bearer ${endpoint.apiKey}',
-                'content-type': 'application/json',
-              },
+            : {..._authHeaders(endpoint), 'content-type': 'application/json'},
         body: jsonEncode(body),
       );
     } finally {

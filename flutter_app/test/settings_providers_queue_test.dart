@@ -34,13 +34,12 @@ ProviderQueueResolution _res(
 Future<ModelsEndpointInfo> _someModels(
   String baseUrl, {
   required String apiKey,
-}) async =>
-    (
-      const ['m-1', 'm-2'],
-      const <String, int>{},
-      const <String, int>{},
-      const <String, List<String>>{},
-    );
+}) async => (
+  const ['m-1', 'm-2'],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 /// Drives the two-step flow opened by [open]: provider list → model list →
 /// Save with [model].
@@ -56,10 +55,7 @@ Future<void> _pickModel(
   await tester.tap(find.text(provider));
   await tester.pumpAndSettle();
   expect(find.byType(MediaSlotModelPage), findsOneWidget);
-  await tester.enterText(
-    find.widgetWithText(TextField, 'Model id'),
-    model,
-  );
+  await tester.enterText(find.widgetWithText(TextField, 'Model id'), model);
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text('Save'));
   await tester.tap(find.text('Save'));
@@ -206,10 +202,14 @@ void main() {
     expect(added.providerType, 'openai-completions');
     expect(added.model, 'claude-x');
     expect(added.baseUrl, 'https://acme.example/v1');
-    // The key indirection is the registry's host-scoped NAME (never a
-    // value) — the same name the queue boot resolves.
-    expect(added.apiKeyEnv, ProviderRegistry.keyNameFor(registry.providers
-        .single.baseUrl));
+    // gh-2660: the in-memory Acme entry never remembered a key and nothing
+    // resolves through the host chain — the picker records KEYLESS BY
+    // DESIGN (no synthesized host-scoped name pretending a credential
+    // exists). The queue serves such an entry with the empty credential
+    // (E5); the named-entry contract stays reserved for providers that
+    // carry a key (requiresKey == true).
+    expect(added.keyless, isTrue);
+    expect(added.apiKeyEnv, isNull);
   });
 
   testWidgets('tapping a row re-picks its provider/model in place', (

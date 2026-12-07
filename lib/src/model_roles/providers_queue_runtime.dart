@@ -192,6 +192,146 @@ final _timeoutPatterns = [
 /// that carries no verdict) are chained, and the render-ready warning
 /// lines are emitted to [warnings] when given — a host that ignores the
 /// channel lets the rider go silent (gh-1624 review r2).
+
+/// The per-entry resolution a queue chain entry needs before it can be
+/// built: the key env (null on a keyless entry), the refresh-token pair,
+/// the validated binding, and the entry's credential stack.
+typedef _QueueEntryHead = ({
+  String? keyEnv,
+  String refreshName,
+  String refreshValue,
+  ProviderModelBinding binding,
+  List<ApiKeyCredential> stack,
+});
+
+/// The key env a queue entry resolves its credential stack from: null on
+/// an explicitly keyless entry (gh-2660 — the empty credential serves);
+/// a `chatgpt-codex` entry without `apiKeyEnv` falls back to the saved
+/// Keychain slot name.
+String? _queueEntryKeyEnv(ProviderQueueEntry entry) => entry.keyless
+    ? null
+    : entry.apiKeyEnv ??
+          (entry.providerType == 'chatgpt-codex'
+              ? chatGptOAuthCredentialsEnvName
+              : null);
+
+/// Resolves one queue entry's credential head: the key env, the refresh
+/// pair, the validated binding (gh-1570: identity before the key check)
+/// with its gh-1624 warning emission, and the credential stack.
+_QueueEntryHead _resolveQueueEntry(
+  ProviderQueueEntry entry,
+  Map<String, String> secrets,
+  List<String>? warnings,
+) {
+  final (refreshName, refreshValue) = _chatGptRefreshCredential(entry, secrets);
+  final keyEnv = _queueEntryKeyEnv(entry);
+  if (keyEnv == null && !entry.keyless) {
+    throw ConfigException(
+      'queue entry ${entry.label} has no apiKeyEnv — keys never ride in '
+      'the queue blob; name the env var holding the key',
+    );
+  }
+  // gh-1570 (AC6/M5): every queue entry resolves through the binding —
+  // model id shape, wire⇄endpoint dialect, and the endpoint-shared
+  // kind's identity all validate BEFORE the key check. A name-less
+  // `openai-completions` entry has no identity (openai/openrouter/
+  // kimi/codemie share the wire) and is rejected — even keyless —
+  // instead of silently riding openrouter.ai once a key shows up.
+  final ProviderModelBinding binding;
+  try {
+    binding = ProviderModelBinding.resolve(
+      providerKind: entry.providerType,
+      modelId: entry.model,
+      baseUrl: entry.baseUrl,
+      keyEnvRef: keyEnv,
+      provenance: BindingProvenance.queue,
+    );
+  } on ConfigException catch (error) {
+    throw ConfigException('queue entry ${entry.label}: ${error.message}');
+  }
+  // gh-1624 review r2: the entry's binding can carry an unverified
+  // mismatch warning (private/router endpoint, foreign-dialect prefix).
+  // The queue lane replaces main-model resolution — its warnings say
+  // themselves on the same channel discipline as the skipped entries.
+  for (final warning in binding.warnings) {
+    warnings?.add('warning: binding — ${entry.label}: $warning');
+  }
+  final stack = keyEnv == null
+      ? const <ApiKeyCredential>[]
+      : collectKeyStack(secrets, keyEnv);
+  return (
+    keyEnv: keyEnv,
+    refreshName: refreshName,
+    refreshValue: refreshValue,
+    binding: binding,
+    stack: stack,
+  );
+}
+
+/// Builds the chain entry for a resolved head. A head with NO credential
+/// and NO refresh bootstrap is the keyless serve (gh-2660: the EMPTY
+/// credential, byte-parity with the resolver's gh-1570 keyless ring);
+/// a stack-less head rides the refresh-mint path (issue #1704); a keyed
+/// head bakes the first credential into an entry-bound adapter.
+ChainEntry _buildQueueChainEntry(
+  ProviderQueueEntry entry,
+  _QueueEntryHead head,
+  StreamFunction Function(String kind, String apiKey) factory,
+  Future<String> Function(String refreshToken) mintChatGptCredentials,
+) {
+  if (head.stack.isEmpty && head.refreshValue.isEmpty) {
+    final spec0 = catalogProvider(head.binding.catalogRecord)!;
+    return ChainEntry(
+      model: buildCatalogModel(
+        spec0.name,
+        entry.model,
+        baseUrl: entry.baseUrl,
+        contextWindow: entry.contextWindow,
+        maxTokens: entry.maxTokens,
+      ),
+      keyRing: ApiKeyRing(
+        baseName: '',
+        credentials: const [ApiKeyCredential('', '')],
+      ),
+      streamForKey: (_) => factory(spec0.kind, ''),
+    );
+  }
+  final spec = catalogProvider(head.binding.catalogRecord)!;
+  final model = buildCatalogModel(
+    spec.name,
+    entry.model,
+    baseUrl: entry.baseUrl,
+    contextWindow: entry.contextWindow,
+    maxTokens: entry.maxTokens,
+  );
+  if (head.stack.isEmpty) {
+    // refreshTokenEnv-only entry (issue #1704): the ring carries the
+    // refresh token's env name (rotation/backoff bookkeeping); the
+    // adapter never sees the raw refresh token — the stream mints the
+    // initial access token on first activation.
+    return ChainEntry(
+      model: model,
+      keyRing: ApiKeyRing(
+        baseName: head.keyEnv ?? '',
+        credentials: [ApiKeyCredential(head.refreshName, head.refreshValue)],
+      ),
+      streamForKey: _mintingStreamForKey(
+        factory,
+        spec.kind,
+        head.refreshValue,
+        mintChatGptCredentials,
+      ),
+    );
+  }
+  final inner = factory(spec.kind, head.stack.first.value);
+  return ChainEntry(
+    model: model,
+    keyRing: ApiKeyRing(baseName: head.keyEnv ?? '', credentials: head.stack),
+    streamForKey: (apiKey) =>
+        inner, // single entry-bound adapter; the key is baked in
+  );
+}
+
 List<ChainEntry> buildProviderQueueChain(
   List<ProviderQueueEntry> entries, {
   required Map<String, String> secrets,
@@ -203,97 +343,18 @@ List<ChainEntry> buildProviderQueueChain(
 }) {
   final skipped_ = skipped ?? <String>[];
   final factory = streamFactory ?? providerStreamFunction;
+  final minter = mintChatGptCredentials ?? _defaultChatGptMint;
   final chain = <ChainEntry>[];
   for (final entry in entries) {
-    final (refreshName, refreshValue) = _chatGptRefreshCredential(
-      entry,
-      secrets,
-    );
-    final keyEnv =
-        entry.apiKeyEnv ??
-        (entry.providerType == 'chatgpt-codex'
-            ? chatGptOAuthCredentialsEnvName
-            : null);
-    if (keyEnv == null) {
-      throw ConfigException(
-        'queue entry ${entry.label} has no apiKeyEnv — keys never ride in '
-        'the queue blob; name the env var holding the key',
-      );
-    }
-    // gh-1570 (AC6/M5): every queue entry resolves through the binding —
-    // model id shape, wire⇄endpoint dialect, and the endpoint-shared
-    // kind's identity all validate BEFORE the key check. A name-less
-    // `openai-completions` entry has no identity (openai/openrouter/
-    // kimi/codemie share the wire) and is rejected — even keyless —
-    // instead of silently riding openrouter.ai once a key shows up.
-    final ProviderModelBinding binding;
-    try {
-      binding = ProviderModelBinding.resolve(
-        providerKind: entry.providerType,
-        modelId: entry.model,
-        baseUrl: entry.baseUrl,
-        keyEnvRef: keyEnv,
-        provenance: BindingProvenance.queue,
-      );
-    } on ConfigException catch (error) {
-      throw ConfigException('queue entry ${entry.label}: ${error.message}');
-    }
-    // gh-1624 review r2: the entry's binding can carry an unverified
-    // mismatch warning (private/router endpoint, foreign-dialect prefix).
-    // The queue lane replaces main-model resolution — its warnings say
-    // themselves on the same channel discipline as the skipped entries.
-    for (final warning in binding.warnings) {
-      warnings?.add('warning: binding — ${entry.label}: $warning');
-    }
-    final stack = collectKeyStack(secrets, keyEnv);
-    if (stack.isEmpty && refreshValue.isEmpty) {
-      skipped_.add(_queueSkipLine(entry, keyEnv, refreshName));
+    final head = _resolveQueueEntry(entry, secrets, warnings);
+    if (head.stack.isEmpty &&
+        head.refreshValue.isEmpty &&
+        head.keyEnv != null) {
+      skipped_.add(_queueSkipLine(entry, head.keyEnv!, head.refreshName));
       continue;
     }
-    final spec = catalogProvider(binding.catalogRecord)!;
-    // gh-2582: the chain↔entry alignment for the ACTIVE-entry lookup —
-    // the state cursor indexes the chain (skipped entries are not in
-    // it), so hosts reading the active entry's tuning must read through
-    // this aligned list, never `entries[cursor]`.
     servingEntries?.add(entry);
-    final model = buildCatalogModel(
-      spec.name,
-      entry.model,
-      baseUrl: entry.baseUrl,
-      contextWindow: entry.contextWindow,
-      maxTokens: entry.maxTokens,
-    );
-    if (stack.isEmpty) {
-      // refreshTokenEnv-only entry (issue #1704): the ring carries the
-      // refresh token's env name (rotation/backoff bookkeeping); the
-      // adapter never sees the raw refresh token — the stream mints the
-      // initial access token on first activation.
-      chain.add(
-        ChainEntry(
-          model: model,
-          keyRing: ApiKeyRing(
-            baseName: keyEnv,
-            credentials: [ApiKeyCredential(refreshName, refreshValue)],
-          ),
-          streamForKey: _mintingStreamForKey(
-            factory,
-            spec.kind,
-            refreshValue,
-            mintChatGptCredentials ?? _defaultChatGptMint,
-          ),
-        ),
-      );
-      continue;
-    }
-    final inner = factory(spec.kind, stack.first.value);
-    chain.add(
-      ChainEntry(
-        model: model,
-        keyRing: ApiKeyRing(baseName: keyEnv, credentials: stack),
-        streamForKey: (apiKey) =>
-            inner, // single entry-bound adapter; the key is baked in
-      ),
-    );
+    chain.add(_buildQueueChainEntry(entry, head, factory, minter));
   }
   if (chain.isEmpty) {
     throw ConfigException(
