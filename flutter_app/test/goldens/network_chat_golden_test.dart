@@ -113,6 +113,8 @@ Future<void> _pumpChannel(
   for (var index = 0; index < 6; index++) {
     await tester.pump(const Duration(milliseconds: 20));
   }
+  // The reconnect banner is grace-gated (3 s of continuous offline).
+  await tester.pump(const Duration(seconds: 3));
 
   expect(find.byType(FahWallpaper), findsOneWidget);
   expect(
@@ -139,6 +141,8 @@ Future<void> _pumpChannel(
   for (var index = 0; index < 6; index++) {
     await tester.pump(const Duration(milliseconds: 20));
   }
+  // The reconnect banner is grace-gated (3 s of continuous offline).
+  await tester.pump(const Duration(seconds: 3));
 
   expect(
     find.byKey(const ValueKey('networkReconnectingBanner')),
@@ -280,6 +284,8 @@ Future<void> _pumpDm(
   for (var index = 0; index < 6; index++) {
     await tester.pump(const Duration(milliseconds: 20));
   }
+  // The reconnect banner is grace-gated (3 s of continuous offline).
+  await tester.pump(const Duration(seconds: 3));
 
   final expectedTitle = 'mymac · $sessionLabel';
   expect(find.text(expectedTitle), findsWidgets);
