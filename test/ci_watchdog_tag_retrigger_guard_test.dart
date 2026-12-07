@@ -35,7 +35,14 @@
 ///       `failure` but froze the mid-flight step — and every trailing
 ///       step — at `conclusion: null` (nothing ever reported), so a
 ///       `cancelled`-step-only detector was blind to it and the release
-///       train sat red until a manual full rerun. The trip guard stays
+///       train sat red until a manual full rerun. gh-2674 pinned the
+///       same frozen-steps kill through the gh CLI's serialization: the
+///       v1.0.849 tag run (47757423070, job 146425249431) froze its
+///       unconcluded steps as the EMPTY STRING in `gh run view --json
+///       jobs` — the exact document the watchdog fetches — so the
+///       `null`-only clause was blind there too; `""` folds into the
+///       same unconcluded clause (a concluded step is never literally
+///       `""`). The trip guard stays
 ///       "NO `failed` step": a real test failure ends with a failed step
 ///       (runner death AFTER a real red freezes only the trailing
 ///       steps), and a fresh allocation cannot fix a defect — a skip, or a
@@ -362,6 +369,64 @@ void main() {
             'a run-level cancel racing the lost heartbeat can land the '
             'same frozen-steps shape under job conclusion `cancelled` — '
             'still a mid-flight cut, still no failed step',
+      );
+    });
+
+    test('trips on the gh-2674 kill mode: unconcluded steps as gh-CLI '
+        'empty-string conclusions', () {
+      final out = _runScript(
+        _jobsJson([
+          _job('Hostile ambient env', 'cancelled', [
+            _step('Set up job', 'success'),
+            _step('Run actions/checkout', 'success'),
+            _step('dart test under hostile ambient env', ''),
+            _step('Post Native-assets hook cache', ''),
+            _step('Post Run actions/checkout', ''),
+          ]),
+        ]),
+      );
+      expect(
+        out.trip,
+        isTrue,
+        reason:
+            'gh-2674 (v1.0.849 tag run 47757423070, job 146425249431): '
+            'the Hostile ambient env job was killed mid-`dart test` at '
+            '20:00 wall (degraded allocation; zero failed steps, log '
+            'blob never uploaded) and the mid-flight + post steps froze '
+            'UNCONCLUDED — which `gh run view --json jobs` (the exact '
+            'document the ci.yml watchdog fetches) serializes as the '
+            'EMPTY STRING, not JSON null (the raw API returns null for '
+            'the same steps: 0 matches gh-CLI vs 1 match raw-API with '
+            'the pre-gh-2674 filter). The pre-gh-2674 predicate matched '
+            'nothing, tripped false, and the one-shot tag self-heal '
+            'never dispatched — Quality gate failed on the cancelled '
+            'leg and the vpinned marker failed downstream. A concluded '
+            'step is never literally "", so "" is always the gh-CLI '
+            'projection of an unconcluded step and must trip like its '
+            'null twin',
+      );
+    });
+
+    test('does NOT trip on a real red whose trailing steps froze at '
+        'gh-CLI empty strings (FC5: the widening must not hide a failed '
+        'step)', () {
+      final out = _runScript(
+        _jobsJson([
+          _job('Core tests (shard 1/4)', 'failure', [
+            _step('dart test', 'failure'),
+            _step('junit durations', ''),
+            _step('Post cache', ''),
+          ]),
+        ]),
+      );
+      expect(
+        out.trip,
+        isFalse,
+        reason:
+            'the gh-2674 empty-string widening folds "" into the '
+            'unconcluded-step clause; the FC4 real-red guarantee must '
+            'hold under the same serialization — a failed step is a '
+            'defect a fresh runner allocation cannot fix',
       );
     });
 
