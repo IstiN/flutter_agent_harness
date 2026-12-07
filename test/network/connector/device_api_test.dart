@@ -190,4 +190,32 @@ void main() {
       },
     );
   });
+
+  group('roster session title wire bound', () {
+    test(
+      'long folder/session titles are clipped to the server 64-rune limit',
+      () {
+        final longTitle = List.filled(80, '😀').join();
+        final row = DeviceRosterSession(
+          id: 'sess-long',
+          state: 'live',
+          title: longTitle,
+        );
+
+        final wire = row.toJson()['title']! as String;
+        expect(wire.runes.length, 64);
+        expect(wire, '${List.filled(63, '😀').join()}…');
+      },
+    );
+
+    test('a 64-rune title is preserved verbatim', () {
+      final title = List.filled(64, 'x').join();
+      final row = DeviceRosterSession(
+        id: 'sess-64',
+        state: 'live',
+        title: title,
+      );
+      expect(row.toJson()['title'], title);
+    });
+  });
 }

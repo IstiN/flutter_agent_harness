@@ -311,8 +311,10 @@ final class MultiSessionConnectorHost {
     if (projection.upserts.isEmpty && retractions.isEmpty) return;
     _queueRosterEntries(
       sessions: [
-        for (final row in projection.upserts) _catalogRosterRow(row),
+        for (final row in projection.upserts)
+          if (!row.isSubagent) _catalogRosterRow(row),
         ...retractions,
+        ..._subagentRetractions,
       ],
     );
   }
@@ -324,6 +326,7 @@ final class MultiSessionConnectorHost {
     _catalogPoller?.stop();
     _catalogPoller?.setActive(false);
     if (_sessions.isNotEmpty) {
+      final catalog = _rosterCatalog;
       _queueRosterEntries(
         agents: [
           for (final entry in _sessions.values)
@@ -335,8 +338,10 @@ final class MultiSessionConnectorHost {
             ),
         ],
         sessions: [
-          for (final row in normalizeSessionCatalog(_catalogEntries))
-            _catalogRosterRow(row, state: 'offline'),
+          for (final row in catalog) _catalogRosterRow(row, state: 'offline'),
+          for (final entry in _sessions.values)
+            if (catalog.every((row) => row.id != entry.session.sessionId))
+              _liveRosterRow(entry.session, state: 'offline'),
         ],
       );
       await _flushRoster();
@@ -422,9 +427,24 @@ final class MultiSessionConnectorHost {
 
   List<String> get _sessionNetworks => [?device.personalNetworkId];
 
+  /// The roster catalog WITHOUT subagent sessions (owner 2026-12-07:
+  /// subagents must not appear in the phone's session/agent list).
+  List<SessionCatalogEntry> get _rosterCatalog => normalizeSessionCatalog(
+    _catalogEntries,
+  ).where((row) => !row.isSubagent).toList();
+
+  /// Authoritative retractions for subagent rows published before the
+  /// filter: the daemon owns the catalog, so deleting them is safe and
+  /// cleans the server's stored projection (offline + networks=[]).
+  List<DeviceRosterSession> get _subagentRetractions => [
+    for (final row in _catalogEntries)
+      if (row.isSubagent)
+        DeviceRosterSession(id: row.id, state: 'offline', networks: const []),
+  ];
+
   void _queueLiveRoster({bool fullSnapshot = false}) {
     if (!_started || _phase != ConnectorLinkState.connected) return;
-    final catalog = normalizeSessionCatalog(_catalogEntries);
+    final catalog = _rosterCatalog;
     final catalogById = {for (final row in catalog) row.id: row};
     final agents = <DeviceRosterAgent>[
       for (final entry in _sessions.values)
@@ -436,8 +456,10 @@ final class MultiSessionConnectorHost {
         ),
     ];
     final sessions = <DeviceRosterSession>[
-      if (fullSnapshot)
+      if (fullSnapshot) ...[
         for (final row in catalog) _catalogRosterRow(row),
+        ..._subagentRetractions,
+      ],
       for (final entry in _sessions.values)
         if (!fullSnapshot || !catalogById.containsKey(entry.session.sessionId))
           catalogById[entry.session.sessionId] != null
@@ -447,14 +469,18 @@ final class MultiSessionConnectorHost {
     _queueRosterEntries(agents: agents, sessions: sessions);
   }
 
-  DeviceRosterSession _liveRosterRow(CliNetworkSession session) =>
-      DeviceRosterSession(
-        id: session.sessionId,
-        state: 'live',
-        networks: _sessionNetworks,
-        title: session.displayName,
-        path: session.cwd,
-      );
+  DeviceRosterSession _liveRosterRow(
+    CliNetworkSession session, {
+    String state = 'live',
+  }) => DeviceRosterSession(
+    id: session.sessionId,
+    state: state,
+    networks: _sessionNetworks,
+    title: (session.displayName?.trim().isNotEmpty ?? false)
+        ? session.displayName
+        : sessionCatalogCwdSlug(session.cwd ?? ''),
+    path: session.cwd,
+  );
 
   DeviceRosterSession _catalogRosterRow(
     SessionCatalogEntry row, {
@@ -552,6 +578,10 @@ final class MultiSessionConnectorHost {
       onLog: onLog,
     );
     connector.presence.sessionMetadata = _presenceSessionMetadata;
+    // Every heartbeat's session rows carry their network memberships —
+    // without them the server's last-write-wins stored networks=[] and the
+    // Roster() read filter hid the sessions from every network.
+    connector.presence.sessionNetworks = () => _sessionNetworks;
     connector.presence.exposedSessions = () => <String>{
       for (final row in _catalogEntries) row.id,
       ..._sessions.keys,

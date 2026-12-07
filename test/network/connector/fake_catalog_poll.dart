@@ -18,6 +18,10 @@ import 'package:test/test.dart';
 final class GatedCatalogStore implements SessionCatalogStore {
   var loads = 0;
   var gate = false;
+
+  /// Rows returned by every load (the default empty catalog keeps the
+  /// existing poll tests untouched).
+  List<SessionCatalogEntry> rows = const [];
   final _parked = <Completer<void>>[];
 
   /// Lets every parked load finish and settles the follow-up microtasks.
@@ -40,7 +44,7 @@ final class GatedCatalogStore implements SessionCatalogStore {
       _parked.add(completer);
       await completer.future;
     }
-    return const [];
+    return rows;
   }
 }
 
