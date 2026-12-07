@@ -363,6 +363,20 @@ final class NetworkSessionManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// gh-2683 rework: re-attaches the host-session write-back sink for an
+  /// adopted account restored from a PERSISTED wallet. Boot calls this
+  /// (via `reattachAdoptedHostSessionWriter` in `boot/host_session_adoption
+  /// .dart`) when the stored bridge pair matches the wallet tokens —
+  /// without it, a restart skips adoption ("an existing account always
+  /// wins") and the next refresh would rotate the wallet only, leaving
+  /// the host's persisted pair stale (split-brain on rotation). A real
+  /// OAuth sign-in ([_completeSignIn]) and [signOut] still clear the sink.
+  void attachAdoptedSessionWriter(
+    void Function(String access, String refresh) onRotated,
+  ) {
+    _adoptedSessionWriter = onRotated;
+  }
+
   /// Returns a management client only when an account JWT is usable.
   ///
   /// Dev/injected JWTs work without a wallet account. A wallet access token

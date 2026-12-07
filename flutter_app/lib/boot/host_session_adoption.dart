@@ -34,7 +34,10 @@ import '../network/network_session_manager.dart';
 ///   garbage or expired pairs adopt nothing.
 /// - Every adopted-account refresh writes the rotated pair back to the
 ///   host session keys (`HostSessionBridge.write`), so the host and the
-///   agent never split-brain on refresh-token rotation.
+///   agent never split-brain on refresh-token rotation. The sink is
+///   re-attached at boot for an already-persisted adopted account (see
+///   [reattachAdoptedHostSessionWriter]) — a restart alone must never
+///   silently drop the host-side persistence.
 /// - The refresh cycle itself works unchanged (`POST
 ///   {authEndpoint}/api/auth/refresh` returns the same `TokenBundle`
 ///   shape the OAuth sign-in persists).
@@ -159,6 +162,46 @@ Future<WalletAccount?> maybeAdoptHostNetworkSession({
   );
   if (account == null) return null;
   return account;
+}
+
+/// gh-2683 rework: re-attaches the rotation write-back sink for an adopted
+/// account that a PREVIOUS run persisted to the wallet. Adoption runs only
+/// when the manager has no identity, so every restart after the first
+/// successful adoption hits the "existing account wins" gate and skips
+/// `adoptAccount` — without this, `_adoptedSessionWriter` stays unset and
+/// the first post-restart refresh rotates the wallet only, leaving the
+/// host's persisted pair stale (the exact split-brain the write-back
+/// exists to prevent).
+///
+/// The sink is re-attached ONLY when the stored bridge pair IS the
+/// persisted account (both tokens match exactly, JSON-quoted forms
+/// tolerated) — a mismatched pair means the bridge holds a stale or
+/// foreign session, and overwriting it from the wallet would clobber a
+/// session the host still owns. No-op for stock products, non-host-only
+/// channels, a missing `sessionAdopt` section, or no persisted account.
+///
+/// Call BEFORE the boot wallet restore: `restoreAccount()` may rotate a
+/// persisted expired pair, and that rotation must already write back.
+void reattachAdoptedHostSessionWriter({
+  required FaProductConfig productConfig,
+  required NetworkSessionManager sessions,
+  required void Function(String access, String refresh) onRotated,
+  HostSessionBridge? bridge,
+}) {
+  if (productConfig.isStock) return;
+  if (!productConfig.hostOnlyChannels) return;
+  if (!productConfig.featureFlags.contains('faNetwork')) return;
+  final adopt = productConfig.hostConnection?.sessionAdopt;
+  if (adopt == null) return;
+  final account = sessions.wallet.account;
+  if (account == null) return;
+  final storage = bridge ?? platformHostSessionBridge;
+  final storedAccess = _storedValue(storage.read(adopt.accessKey));
+  final storedRefresh = _storedValue(storage.read(adopt.refreshKey));
+  if (storedAccess == account.accessToken &&
+      storedRefresh == account.refreshToken) {
+    sessions.attachAdoptedSessionWriter(onRotated);
+  }
 }
 
 /// Decodes a stored value: shared_preferences on web persists each key

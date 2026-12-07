@@ -19,8 +19,9 @@ final class _NoBridge implements HostSessionBridge {
   @override
   String? read(String key) => null;
 
-  // The default interface write is already a no-op; declared explicitly so
-  // the "native hosts never write" guarantee is visible at the call site.
+  // Native hosts never persist a host session: the write contract is
+  // implemented as an explicit no-op so the "native hosts never write"
+  // guarantee is visible at the call site.
   @override
   void write({
     required String accessKey,

@@ -653,4 +653,168 @@ void main() {
       },
     );
   });
+
+  group('persisted adopted account (gh-2683 rework)', () {
+    /// The clock at every step: the stored access token has just expired,
+    /// the stored refresh token lives another hour.
+    final clock = () => _now.add(const Duration(minutes: 5));
+
+    /// The state a PREVIOUS run left behind: the wallet persists the
+    /// adopted account (expired access), the bridge still holds the same
+    /// pair, and the auth service rotates to a fresh JWT-shaped pair.
+    ({
+      WalletAccount account,
+      String bridgeAccess,
+      String bridgeRefresh,
+      String rotatedAccess,
+      String rotatedRefresh,
+      String rotatedBody,
+    })
+    persistedState() {
+      final access = jwt({'sub': 'u'}, now: _now, expiresIn: const Duration());
+      final refresh = jwt({'sub': 'u'}, now: _now);
+      final account = adoptedHostAccount(
+        access: access,
+        refresh: refresh,
+        clock: clock,
+      )!;
+      final rotatedAccess = jwt(
+        {'sub': 'u'},
+        now: _now,
+        expiresIn: const Duration(hours: 2),
+      );
+      final rotatedRefresh = jwt(
+        {'sub': 'u'},
+        now: _now,
+        expiresIn: const Duration(days: 30),
+      );
+      return (
+        account: account,
+        bridgeAccess: access,
+        bridgeRefresh: refresh,
+        rotatedAccess: rotatedAccess,
+        rotatedRefresh: rotatedRefresh,
+        rotatedBody: jsonEncode({
+          'access_token': rotatedAccess,
+          'refresh_token': rotatedRefresh,
+          'expires_in': 3600,
+        }),
+      );
+    }
+
+    void Function(String access, String refresh) bridgeWriter(
+      _MapBridge bridge,
+    ) =>
+        (access, refresh) => bridge.write(
+          accessKey: 'flutter.ainAccess',
+          refreshKey: 'flutter.ainRefresh',
+          access: access,
+          refresh: refresh,
+        );
+
+    int refreshCalls(FakeHttpClient http) => http.requests
+        .where((r) => r.url.path.endsWith('/api/auth/refresh'))
+        .length;
+
+    test('restart with a persisted wallet re-attaches the write-back: the '
+        'restoring refresh updates the bridge keys (f)', () async {
+      final state = persistedState();
+      final wallet = await KeyWallet.load(MemoryWalletBackend());
+      await wallet.saveAccount(state.account);
+      final bridge = _MapBridge({
+        'flutter.ainAccess': state.bridgeAccess,
+        'flutter.ainRefresh': state.bridgeRefresh,
+      });
+      final http = FakeHttpClient()..respond(200, body: state.rotatedBody);
+      final manager = NetworkSessionManager(
+        baseUrl: testBase,
+        wallet: wallet,
+        httpClient: http,
+        wsConnector: FakeWsConnector(),
+        clock: clock,
+      );
+
+      // Boot re-attaches the sink BEFORE restoreAccount() can rotate
+      // the persisted expired pair — one refresh, written back to the
+      // host keys (the review's "restart with a persisted wallet"
+      // scenario).
+      reattachAdoptedHostSessionWriter(
+        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+        sessions: manager,
+        bridge: bridge,
+        onRotated: bridgeWriter(bridge),
+      );
+      await manager.restoreAccount();
+
+      expect(refreshCalls(http), 1);
+      expect(wallet.account!.accessToken, state.rotatedAccess);
+      expect(bridge.values['flutter.ainAccess'], state.rotatedAccess);
+      expect(bridge.values['flutter.ainRefresh'], state.rotatedRefresh);
+    });
+
+    test('a mismatched bridge pair (stale or foreign session) never '
+        're-attaches — the wallet wins and the bridge is untouched', () async {
+      final state = persistedState();
+      final wallet = await KeyWallet.load(MemoryWalletBackend());
+      await wallet.saveAccount(state.account);
+      final staleAccess = jwt({'sub': 'other'}, now: _now);
+      final staleRefresh = jwt({'sub': 'other'}, now: _now);
+      final bridge = _MapBridge({
+        'flutter.ainAccess': staleAccess,
+        'flutter.ainRefresh': staleRefresh,
+      });
+      final http = FakeHttpClient()..respond(200, body: state.rotatedBody);
+      final manager = NetworkSessionManager(
+        baseUrl: testBase,
+        wallet: wallet,
+        httpClient: http,
+        wsConnector: FakeWsConnector(),
+        clock: clock,
+      );
+
+      reattachAdoptedHostSessionWriter(
+        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+        sessions: manager,
+        bridge: bridge,
+        onRotated: bridgeWriter(bridge),
+      );
+      await manager.restoreAccount();
+
+      expect(refreshCalls(http), 1);
+      expect(wallet.account!.accessToken, state.rotatedAccess);
+      // Only a bridge pair that IS the wallet's session may receive the
+      // rotation — a stale/foreign pair is never overwritten.
+      expect(bridge.values['flutter.ainAccess'], staleAccess);
+      expect(bridge.values['flutter.ainRefresh'], staleRefresh);
+    });
+
+    test('re-attach without a persisted account is a no-op', () async {
+      final state = persistedState();
+      final bridge = _MapBridge({
+        'flutter.ainAccess': state.bridgeAccess,
+        'flutter.ainRefresh': state.bridgeRefresh,
+      });
+      final http = FakeHttpClient();
+      final manager = NetworkSessionManager(
+        baseUrl: testBase,
+        wallet: await KeyWallet.load(MemoryWalletBackend()),
+        httpClient: http,
+        wsConnector: FakeWsConnector(),
+        clock: clock,
+      );
+
+      reattachAdoptedHostSessionWriter(
+        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+        sessions: manager,
+        bridge: bridge,
+        onRotated: bridgeWriter(bridge),
+      );
+      await manager.restoreAccount();
+
+      expect(manager.hasAccount, isFalse);
+      expect(refreshCalls(http), 0);
+      expect(bridge.values['flutter.ainAccess'], state.bridgeAccess);
+      expect(bridge.values['flutter.ainRefresh'], state.bridgeRefresh);
+    });
+  });
 }
