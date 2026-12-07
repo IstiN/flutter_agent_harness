@@ -201,6 +201,10 @@ final class MachineConnector {
     // leases from the (cached) async delegate.
     this.presence.exposedSessions = _exposedSessionIds;
     this.presence.liveLeases = () => _leaseCache;
+    // Presence agents must carry dmPub: without it a presence write made
+    // the server REPLACE the agent row keyless, wiping the roster-PATCH
+    // key and breaking every phone DM with 'no roster dmPub' (2026-12-07).
+    this.presence.dmPubFor = registry.dmPubOf;
   }
 
   /// The local exposure registry (§2/§6).
