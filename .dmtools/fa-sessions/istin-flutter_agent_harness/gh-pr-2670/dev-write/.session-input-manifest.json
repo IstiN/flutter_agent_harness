@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T00:03:36.927Z",
+  "ticketKey": "pr-2670",
+  "headSha": "e10a24e2d2522f94c3123dd40427e882121073c7",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f91cb0a2bccd05b6",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:a164c2e8ea364244",
+      "size": 5220
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:671c5a3bed57d3cb",
+      "size": 1725
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:28bb3d3f30d248dc",
+      "size": 489
+    },
+    "request.md": {
+      "hash": "fnv1a64:b7a1e5d647f923af",
+      "size": 153
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:81d1c078a94e2054",
+      "size": 729
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:a6c0d5e1c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:8b93161b79075326",
+      "size": 206
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:b7a1e5d647f923af",
+      "size": 153
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AZvcB",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/network/connector/machine_connector.dart:583",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `docs/dm-tracing.md` now contradicts the shipped trace contract**\n\nThis line adds `state=ackable|in_flight` (and the conflict branch adds `reason=id_conflict`) to the `dedup_drop` trace, and changes duplicate semantics so a terminal duplicate emits `dedup_drop` **with** a replacement `ack_tx` — but the canonical diagnostic doc for exactly this hop was not updated:\n\n- `docs/dm-tracing.md:44` — the hop-table row for `dedup_drop` still lists only `firstSeen=<ISO>`. Field-diagnosis consumers (the doc's stated purpose) won't know about `state=`/`reason=id_conflict`.\n- `docs/dm-tracing.md:126-131` — §Findings item 2 still presents the pre-fix behavior as current: *\"a redelivered duplicate is dropped (`dedup_drop`) without `ack_tx` … Signature: repeated `dedup_drop` under one msgId with no `ack_tx`\"*. That is precisely the defect gh-2570 fixes; after this PR that signature only fires for in-flight duplicates or `id_conflict` drops, while a terminal duplicate produces `dedup_drop` **plus** `ack_tx`.\n\nA field operator following the doc will misread post-fix traces (e.g. conclude the replacement ack is broken because `dedup_drop` now co-occurs with `ack_tx`). Please update the hop-table row (`state=ackable|in_flight`, `reason=id_conflict`) and annotate §Findings item 2 as resolved by gh-2570."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:252c3ce6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `docs/dm-tracing.md` now contradicts the shipped trace contract**\n\nThis line adds `state=ackable|in_flight` (and the conflict branch adds `reason=id_conflict`) to the `dedup_drop` trace, and changes duplicate semantics so a terminal duplicate emits `dedup_drop` **with** a replacement `ack_tx` — but the canonical diagnostic doc for exactly this hop was not updated:\n\n- `docs/dm-tracing.md:44` — the hop-table row for `dedup_drop` still lists only `firstSeen=<ISO>`. Field-diagnosis consumers (the doc's stated purpose) won't know about `state=`/`reason=id_conflict`.\n- `docs/dm-tracing.md:126-131` — §Findings item 2 still presents the pre-fix behavior as current: *\"a redelivered duplicate is dropped (`dedup_drop`) without `ack_tx` … Signature: repeated `dedup_drop` under one msgId with no `ack_tx`\"*. That is precisely the defect gh-2570 fixes; after this PR that signature only fires for in-flight duplicates or `id_conflict` drops, while a terminal duplicate produces `dedup_drop` **plus** `ack_tx`.\n\nA field operator following the doc will misread post-fix traces (e.g. conclude the replacement ack is broken because `dedup_drop` now co-occurs with `ack_tx`). Please update the hop-table row (`state=ackable|in_flight`, `reason=id_conflict`) and annotate §Findings item 2 as resolved by gh-2570."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-06:5c447b06",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-06",
+      "updatedAt": "2026-12-06",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: Solid, well-tested implementation of the gh-2570 state machine (AC1–AC7 each mapped to a passing test; 380 `test/network/` tests green; analyzer/format clean) — but the PR will red the CI changelog gate, and the canonical `dedup_drop` trace documentation is now stale.\n\n**Key Issues**:\n- 🚨 **BLOCKING (general — missing file, no diff line to anchor): missing changelog entry.** The PR adds no `changelog/entries/*.md` and carries no `no-changelog` label; `scripts/check_changelog_entry.py` hard-fails on the `pull_request` event (`.github/workflows/ci.yml:646-670`). Verified on this head with the PR's actual labels: `::error::no changelog/entries/...` exit 1. Fix: add `changelog/entries/2570-terminal-duplicate-ack.md` (user-facing network behavior change — an entry is the right fix, the label is not).\n- ⚠️ **IMPORTANT: `docs/dm-tracing.md` drift** (inline on `machine_connector.dart:583`) — the hop-table row (`:44`) still lists only `firstSeen=<ISO>` for `dedup_drop`, and §Findings item 2 (`:126-131`) still presents \"repeated `dedup_drop` with no `ack_tx`\" as the duplicate signature — the exact defect this PR fixes.\n\n**Verified clean** (no threads raised): the `markAckable`-before-first-ack ordering inside `_acknowledge` satisfies the issue's early-ack invariant; all 6 `_acknowledge` call sites are terminal paths, the 2 `release` sites are the transient paths; `_completion`/`_fingerprints` are bounded at every `_seen` mutation site (evict/release/clear); the E6 fingerprint excludes `from`/`ts` with documented rationale (incident 8ff48b96) and validated mail guarantees non-empty network/channel/ciphertext; `crypto` is already a direct dep (web-safe).\n\n**Next Steps**:\n1. Add the changelog entry file (or apply `no-changelog` — entry preferred).\n2. Update `docs/dm-tracing.md` hop-table row + annotate §Findings item 2 as fixed by gh-2570.\n\nDigest note (not a finding; ACs — the contract — are fully covered): the issue's test-plan E2E-1 layer (real loopback WebSocket + relay test double) is not in this PR; UT + IT layers cover all seven ACs."
+    }
+  ]
+}
