@@ -7305,5 +7305,18 @@
       "source": "reported",
       "model": "kimi-for-coding"
     }
+  ],
+  "issue-2683": [
+    {
+      "leg": "dev",
+      "at": "2026-12-07T10:11:02Z",
+      "prompt": 305416,
+      "completion": 40853,
+      "total": 346269,
+      "cacheRead": 8035936,
+      "requests": 126,
+      "source": "reported",
+      "model": "kimi-for-coding"
+    }
   ]
 }
