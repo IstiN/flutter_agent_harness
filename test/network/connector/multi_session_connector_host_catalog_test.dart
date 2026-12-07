@@ -10,6 +10,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter_agent_harness/src/cli/network_presence.dart';
 import 'package:flutter_agent_harness/src/network/connector/multi_session_connector_host.dart';
 import 'package:flutter_agent_harness/src/network/connector/device_api.dart';
 import 'package:flutter_agent_harness/src/session/session_catalog.dart';
@@ -147,6 +148,65 @@ void main() {
       reason:
           'rows published before the filter are authoritatively '
           'deleted server-side (offline + networks=[])',
+    );
+  });
+
+  test('a registered live session takes the CATALOG title even when its '
+      'IPC displayName is null (old binaries register nameless)', () async {
+    final patches = <Map<String, Object?>>[];
+    final server = FakeDeviceServer()
+      ..seedDevice(_device.deviceId, networks: const ['net-personal']);
+    final store = GatedCatalogStore()..rows = _subagentCatalog;
+    final timers = FakeTimers();
+    final host = MultiSessionConnectorHost(
+      device: _device,
+      baseUrl: 'https://network.fa1.dev',
+      ticketProvider: () async => 'ticket-1',
+      transport: server.transport,
+      catalogStore: store,
+      catalogPollTimerFactory: timers.call,
+      rosterDebounce: const Duration(milliseconds: 10),
+      rosterClient: DeviceEnrollmentClient(
+        httpClient: MockClient((request) async {
+          if (request.method == 'PATCH') {
+            patches.add(jsonDecode(request.body) as Map<String, Object?>);
+          }
+          return http.Response('{"patched":"dev-mac-1"}', 200);
+        }),
+      ),
+    );
+    addTearDown(host.dispose);
+
+    await host.start();
+    await _waitFor(() => host.phase == ConnectorLinkState.connected);
+    await host.registerSession(
+      const CliNetworkSession(sessionId: 'main-session', mailboxPrefix: 'cli'),
+    );
+    await _waitFor(
+      () => patches.any((patch) {
+        for (final row in (patch['sessions'] as List? ?? const [])) {
+          final map = row as Map<String, Object?>;
+          if (map['id'] == 'main-session' && map['state'] == 'live') {
+            return true;
+          }
+        }
+        return false;
+      }),
+    );
+
+    final liveTitles = <String?>[
+      for (final patch in patches)
+        for (final row in (patch['sessions'] as List? ?? const []))
+          if ((row as Map<String, Object?>)['id'] == 'main-session' &&
+              row['state'] == 'live')
+            row['title'] as String?,
+    ];
+    expect(
+      liveTitles.last,
+      'main session',
+      reason:
+          'the catalog owns the title; the IPC displayName is only a '
+          'fallback for sessions the catalog has not discovered yet',
     );
   });
 
