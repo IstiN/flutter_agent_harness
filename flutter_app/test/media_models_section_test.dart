@@ -20,8 +20,12 @@ Future<void> _pump(WidgetTester tester, Widget child) {
 Future<ModelsEndpointInfo> _noModels(
   String baseUrl, {
   required String apiKey,
-}) async =>
-    (const <String>[], const <String, int>{}, const <String, int>{}, const <String, List<String>>{});
+}) async => (
+  const <String>[],
+  const <String, int>{},
+  const <String, int>{},
+  const <String, List<String>>{},
+);
 
 /// A `/models` fetch reporting image, TTS and vision models (the picker and
 /// capability-hints path).
@@ -157,8 +161,13 @@ void main() {
       final saved = store.overrideFor(MediaSlot.imageGeneration)!;
       expect(saved.baseUrl, 'https://acme.example/v1');
       expect(saved.modelId, 'acme-img');
-      // Custom providers store their host-scoped key name.
-      expect(saved.apiKeyName, 'FA_KEY_ACME_EXAMPLE');
+      // gh-2660: an entry with NO remembered key and nothing resolvable
+      // through the host chain is keyless BY DESIGN — no synthesized
+      // host-scoped slot name pretending a credential exists (the named
+      // row contract stays reserved for providers that carry a key, see
+      // the requiresKey branch below).
+      expect(saved.keyless, isTrue);
+      expect(saved.apiKeyName, isNull);
       expect(find.text('acme-img · Acme'), findsOneWidget);
     });
 
