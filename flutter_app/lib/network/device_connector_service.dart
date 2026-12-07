@@ -1397,7 +1397,7 @@ class DeviceConnectorService {
     }
     final enrollment = await client.enrollDevice(
       name: enrollmentName,
-      platform: Platform.operatingSystem,
+      platform: kIsWeb ? 'web' : Platform.operatingSystem,
     );
     final credentials = DeviceCredentials(
       deviceId: enrollment.deviceId,
@@ -1420,8 +1420,10 @@ class DeviceConnectorService {
     // Even a broken host/provider must never put an empty/localhost label on
     // a new enrollment. This last pure fallback is always non-generic.
     return enrollmentDeviceName(
-      operatingSystem: Platform.operatingSystem,
-      user: Platform.environment['USER'] ?? Platform.environment['USERNAME'],
+      operatingSystem: kIsWeb ? 'web' : Platform.operatingSystem,
+      user: kIsWeb
+          ? null
+          : (Platform.environment['USER'] ?? Platform.environment['USERNAME']),
     );
   }
 
