@@ -23,8 +23,6 @@ library;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:test/test.dart';
 
-import 'agent_cli_test_support.dart';
-
 const _zaiUrl = 'https://zai-explicit.test/api/paas/v4';
 const _kimiUrl = 'https://kimi-sibling.test/coding/v1';
 
@@ -59,37 +57,38 @@ StreamFunction Function(String kind, String apiKey) _factory({
   required String dyingKey,
   required Map<String, int> served,
   bool dieAlways = false,
-}) => (kind, apiKey) => (model, context, {cancelToken}) {
-  final stream = AssistantMessageEventStream();
-  if (apiKey == dyingKey && (dieAlways || (served[apiKey] ?? 0) == 0)) {
-    served[apiKey] = (served[apiKey] ?? 0) + 1;
-    stream
-      ..push(
-        ErrorEvent(
-          reason: StopReason.error,
-          error: AssistantMessage(
-            content: const [],
-            api: model.api,
-            provider: model.provider,
-            model: model.id,
-            usage: Usage.zero,
-            stopReason: StopReason.error,
-            errorMessage: '502 Bad Gateway',
-            timestamp: DateTime.utc(2026),
-          ),
-        ),
-      )
-      ..end();
-    return stream;
-  }
-  served[apiKey] = (served[apiKey] ?? 0) + 1;
-  final full = _msg(model);
-  stream
-    ..push(StartEvent(partial: _msg(model)))
-    ..push(DoneEvent(reason: StopReason.stop, message: full))
-    ..end();
-  return stream;
-};
+}) =>
+    (kind, apiKey) => (model, context, {cancelToken}) {
+      final stream = AssistantMessageEventStream();
+      if (apiKey == dyingKey && (dieAlways || (served[apiKey] ?? 0) == 0)) {
+        served[apiKey] = (served[apiKey] ?? 0) + 1;
+        stream
+          ..push(
+            ErrorEvent(
+              reason: StopReason.error,
+              error: AssistantMessage(
+                content: const [],
+                api: model.api,
+                provider: model.provider,
+                model: model.id,
+                usage: Usage.zero,
+                stopReason: StopReason.error,
+                errorMessage: '502 Bad Gateway',
+                timestamp: DateTime.utc(2026),
+              ),
+            ),
+          )
+          ..end();
+        return stream;
+      }
+      served[apiKey] = (served[apiKey] ?? 0) + 1;
+      final full = _msg(model);
+      stream
+        ..push(StartEvent(partial: _msg(model)))
+        ..push(DoneEvent(reason: StopReason.stop, message: full))
+        ..end();
+      return stream;
+    };
 
 ProviderQueueRuntime _runtime(
   List<ProviderQueueEntry> entries, {
@@ -124,11 +123,7 @@ void main() {
           'FA_KEY_ZAI_X',
           selectionExplicit: true,
         ),
-        _entry(
-          'openai-completions',
-          'kimi-2',
-          _kimiUrl,
-          'FA_KEY_KIMI_X',),
+        _entry('openai-completions', 'kimi-2', _kimiUrl, 'FA_KEY_KIMI_X'),
       ],
       secrets: const {'FA_KEY_ZAI_X': 'zai-key', 'FA_KEY_KIMI_X': 'kimi-key'},
       factory: _factory(dyingKey: 'zai-key', served: served),
@@ -142,8 +137,11 @@ void main() {
     expect(errors.single.error.errorMessage, contains('502'));
     // The legacy sibling was NEVER contacted: its ledger stays empty.
     expect(served['zai-key'], 1);
-    expect(served.containsKey('kimi-key'), isFalse,
-        reason: 'the unselected sibling must record ZERO requests');
+    expect(
+      served.containsKey('kimi-key'),
+      isFalse,
+      reason: 'the unselected sibling must record ZERO requests',
+    );
   });
 
   test('UT-2: the same death WITHOUT the explicit marker keeps the '
@@ -152,11 +150,7 @@ void main() {
     final runtime = _runtime(
       [
         _entry('zai', 'glm-4', _zaiUrl, 'FA_KEY_ZAI_X'),
-        _entry(
-          'openai-completions',
-          'kimi-2',
-          _kimiUrl,
-          'FA_KEY_KIMI_X',),
+        _entry('openai-completions', 'kimi-2', _kimiUrl, 'FA_KEY_KIMI_X'),
       ],
       secrets: const {'FA_KEY_ZAI_X': 'zai-key', 'FA_KEY_KIMI_X': 'kimi-key'},
       factory: _factory(dyingKey: 'zai-key', served: served),
@@ -182,19 +176,11 @@ void main() {
           'FA_KEY_ZAI_X',
           selectionExplicit: true,
         ),
-        _entry(
-          'openai-completions',
-          'kimi-2',
-          _kimiUrl,
-          'FA_KEY_KIMI_X',),
+        _entry('openai-completions', 'kimi-2', _kimiUrl, 'FA_KEY_KIMI_X'),
       ],
       secrets: const {'FA_KEY_ZAI_X': 'zai-key', 'FA_KEY_KIMI_X': 'kimi-key'},
       // The selection endpoint is DOWN (dies every time).
-      factory: _factory(
-        dyingKey: 'zai-key',
-        served: served,
-        dieAlways: true,
-      ),
+      factory: _factory(dyingKey: 'zai-key', served: served, dieAlways: true),
     );
 
     await _turn(runtime);
@@ -249,18 +235,10 @@ void main() {
           'FA_KEY_ZAI_X',
           selectionExplicit: true,
         ),
-        _entry(
-          'openai-completions',
-          'kimi-2',
-          _kimiUrl,
-          'FA_KEY_KIMI_X',),
+        _entry('openai-completions', 'kimi-2', _kimiUrl, 'FA_KEY_KIMI_X'),
       ],
       secrets: const {'FA_KEY_ZAI_X': 'zai-key', 'FA_KEY_KIMI_X': 'kimi-key'},
-      factory: _factory(
-        dyingKey: 'zai-key',
-        served: served,
-        dieAlways: true,
-      ),
+      factory: _factory(dyingKey: 'zai-key', served: served, dieAlways: true),
     );
 
     await _turn(runtime);
