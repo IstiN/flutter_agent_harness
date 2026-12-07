@@ -12,19 +12,6 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "pr-2375": [
-    {
-      "leg": "review",
-      "at": "2026-11-23T12:27:36Z",
-      "prompt": 21417,
-      "completion": 10722,
-      "total": 32139,
-      "cacheRead": 741248,
-      "requests": 21,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-2374": [
     {
       "leg": "review",
@@ -34,19 +21,6 @@
       "total": 93488,
       "cacheRead": 2155904,
       "requests": 41,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    }
-  ],
-  "pr-2377": [
-    {
-      "leg": "review",
-      "at": "2026-11-23T12:23:30Z",
-      "prompt": 44583,
-      "completion": 11254,
-      "total": 55837,
-      "cacheRead": 1408960,
-      "requests": 35,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
@@ -7389,6 +7363,19 @@
       "total": 41647,
       "cacheRead": 857508,
       "requests": 27,
+      "source": "reported",
+      "model": "kimi-for-coding"
+    }
+  ],
+  "pr-2689": [
+    {
+      "leg": "review",
+      "at": "2026-12-07T12:36:00Z",
+      "prompt": 44230,
+      "completion": 16716,
+      "total": 60946,
+      "cacheRead": 1342220,
+      "requests": 30,
       "source": "reported",
       "model": "kimi-for-coding"
     }
