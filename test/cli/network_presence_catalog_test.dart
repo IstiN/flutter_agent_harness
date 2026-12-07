@@ -68,8 +68,8 @@ void main() {
     personalNetworkId: 'personal-1',
   );
 
-  test('connect publishes the full named catalog in bounded pages; refresh '
-      'publishes only changes plus deletion retractions', () async {
+  test('standalone connect publishes ONLY its own catalog row; refresh '
+      'never writes peer rows or retractions', () async {
     final server = FakeDeviceServer()
       ..seedDevice(device.deviceId, networks: const ['personal-1']);
     final store = _FakeCatalogStore([
@@ -92,8 +92,6 @@ void main() {
         }),
       ),
       rosterDebounce: const Duration(milliseconds: 5),
-      // Pacing (≤ 1 roster PATCH per 2 s) is the limiter's own unit
-      // test; these projection tests disable it.
       rosterMinInterval: Duration.zero,
       catalogStore: store,
       catalogPollInterval: Duration.zero,
@@ -106,57 +104,54 @@ void main() {
         mailboxPrefix: 'mailbox-1',
       ),
     );
-    await _waitUntil(() {
-      final count = requests
+    await _waitUntil(
+      () => requests
           .expand((request) => _sessions(request))
-          .map((row) => row['id'])
-          .toSet()
-          .length;
-      return count == 45;
-    });
+          .any((row) => row['id'] == 'session-44'),
+    );
+    // Allow any incorrectly queued legacy full-catalog write to flush too.
+    await Future<void>.delayed(const Duration(milliseconds: 30));
 
-    final initialPages = requests.map((request) => _sessions(request).length);
-    expect(initialPages, containsAllInOrder([40, 5]));
     final published = {
       for (final row in requests.expand((request) => _sessions(request)))
         row['id']: row,
     };
-    expect(published, hasLength(45));
+    expect(published.keys, {'session-44'});
     expect(published['session-44']?['state'], 'live');
-    expect(published['session-0']?['state'], 'wake_on_dm');
-    expect(published['session-0']?['title'], 'Session session-0');
-    expect(published['session-0']?['path'], '/work/session-0');
-    expect(published['session-0']?['cwd'], 'session-0');
-    expect(published['session-0']?['lastActivity'], isA<String>());
+    expect(published['session-44']?['title'], 'Session session-44');
+    expect(published['session-44']?['path'], '/work/session-44');
+    expect(published['session-44']?['cwd'], 'session-44');
+    expect(published['session-44']?['lastActivity'], isA<String>());
 
     await _waitUntil(
       () => server.received.any(
         (frame) =>
             frame.kind == NetworkEnvelopeKind.presence &&
-            (frame.payload['sessions'] as List).length == 45,
+            (frame.payload['sessions'] as List).any(
+              (row) => row['id'] == 'session-44',
+            ),
       ),
     );
     final presence = server.received.lastWhere(
       (frame) =>
           frame.kind == NetworkEnvelopeKind.presence &&
-          (frame.payload['sessions'] as List).length == 45,
+          (frame.payload['sessions'] as List).any(
+            (row) => row['id'] == 'session-44',
+          ),
     );
     final socketRows = (presence.payload['sessions'] as List).cast<Map>();
-    expect(
-      socketRows.singleWhere((row) => row['id'] == 'session-0')['state'],
-      'wake_on_dm',
-    );
-    expect(
-      socketRows.singleWhere((row) => row['id'] == 'session-0')['title'],
-      'Session session-0',
-    );
+    expect(socketRows.map((row) => row['id']).toSet(), {'session-44'});
+    expect(socketRows.single['state'], 'live');
+    expect(socketRows.single['title'], 'Session session-44');
 
     final beforeDelta = requests.length;
     store.rows = [
       for (final row in store.rows)
         if (row.id != 'session-1')
-          row.id == 'session-2'
-              ? _row('session-2', title: 'Renamed session')
+          row.id == 'session-44'
+              ? _row('session-44', title: 'Renamed own session')
+              : row.id == 'session-2'
+              ? _row('session-2', title: 'Daemon-owned peer rename')
               : row,
     ];
     controller.notifySessionCatalogChanged();
@@ -166,14 +161,9 @@ void main() {
 
     expect(requests.length, beforeDelta + 1);
     final delta = _sessions(requests.last);
-    expect(delta, hasLength(2));
-    expect(
-      delta.singleWhere((row) => row['id'] == 'session-2')['title'],
-      'Renamed session',
-    );
-    final deleted = delta.singleWhere((row) => row['id'] == 'session-1');
-    expect(deleted['state'], 'offline');
-    expect(deleted['networks'], isEmpty);
+    expect(delta, hasLength(1));
+    expect(delta.single['id'], 'session-44');
+    expect(delta.single['title'], 'Renamed own session');
     expect(store.loads, greaterThanOrEqualTo(2));
   });
 
@@ -224,56 +214,63 @@ void main() {
       };
       expect(published['session-live']?['title'], 'mymac work');
       expect(published['session-live']?['path'], '/work/live');
-      // Catalog rows keep their own metadata — no overlay clobbering.
-      expect(published['session-old']?['title'], 'Session session-old');
+      // The daemon owns every other catalog row; a standalone CLI must not
+      // republish or clobber their metadata.
+      expect(published.keys, {'session-live'});
+      expect(published['session-old'], isNull);
     },
   );
 
-  test('full connect retracts active and orphaned subagent sessions', () async {
-    final server = FakeDeviceServer()
-      ..seedDevice(device.deviceId, networks: const ['personal-1']);
-    final store = _FakeCatalogStore([
-      _row('parent', title: 'Parent session'),
-      _row('child', title: 'Active child', isSubagent: true),
-      _row('orphan', title: 'Legacy orphan', isSubagent: true),
-    ]);
-    final requests = <http.Request>[];
-    final controller = NetworkPresenceController(
-      device: device,
-      baseUrl: 'https://relay.test',
-      ticketProvider: () async => 'ticket',
-      transport: server.transport,
-      rosterClient: DeviceEnrollmentClient(
-        httpClient: MockClient((request) async {
-          requests.add(request);
-          return http.Response(jsonEncode({'patched': 'device-1'}), 200);
-        }),
-      ),
-      rosterDebounce: Duration.zero,
-      rosterMinInterval: Duration.zero,
-      catalogStore: store,
-      catalogPollInterval: Duration.zero,
-    );
-    addTearDown(controller.dispose);
+  test(
+    'standalone connect never retracts daemon-owned subagent rows',
+    () async {
+      final server = FakeDeviceServer()
+        ..seedDevice(device.deviceId, networks: const ['personal-1']);
+      final store = _FakeCatalogStore([
+        _row('parent', title: 'Parent session'),
+        _row('child', title: 'Active child', isSubagent: true),
+        _row('orphan', title: 'Legacy orphan', isSubagent: true),
+      ]);
+      final requests = <http.Request>[];
+      final controller = NetworkPresenceController(
+        device: device,
+        baseUrl: 'https://relay.test',
+        ticketProvider: () async => 'ticket',
+        transport: server.transport,
+        rosterClient: DeviceEnrollmentClient(
+          httpClient: MockClient((request) async {
+            requests.add(request);
+            return http.Response(jsonEncode({'patched': 'device-1'}), 200);
+          }),
+        ),
+        rosterDebounce: Duration.zero,
+        rosterMinInterval: Duration.zero,
+        catalogStore: store,
+        catalogPollInterval: Duration.zero,
+      );
+      addTearDown(controller.dispose);
 
-    await controller.startSession(
-      const CliNetworkSession(sessionId: 'parent', mailboxPrefix: 'mailbox-1'),
-    );
-    await _waitUntil(
-      () => requests.expand(_sessions).any((row) => row['id'] == 'orphan'),
-    );
+      await controller.startSession(
+        const CliNetworkSession(
+          sessionId: 'parent',
+          mailboxPrefix: 'mailbox-1',
+        ),
+      );
+      await _waitUntil(
+        () => requests.expand(_sessions).any((row) => row['id'] == 'parent'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
 
-    final rows = {
-      for (final row in requests.expand(_sessions)) row['id'] as String: row,
-    };
-    expect(rows['parent']?['state'], 'live');
-    expect(rows['parent']?['networks'], ['personal-1']);
-    for (final id in const ['child', 'orphan']) {
-      expect(rows[id]?['state'], 'offline');
-      expect(rows[id]?['networks'], isEmpty);
-      expect(rows[id]?['title'], isNull);
-    }
-  });
+      final rows = {
+        for (final row in requests.expand(_sessions)) row['id'] as String: row,
+      };
+      expect(rows.keys, {'parent'});
+      expect(rows['parent']?['state'], 'live');
+      expect(rows['parent']?['networks'], ['personal-1']);
+      expect(rows['child'], isNull);
+      expect(rows['orphan'], isNull);
+    },
+  );
   group('periodic catalog poll (gh-2410)', () {
     test(
       'a tick landing during a running refresh starts no second load; '
