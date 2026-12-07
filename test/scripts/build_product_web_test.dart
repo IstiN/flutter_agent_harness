@@ -1503,6 +1503,136 @@ void main() {
     });
   });
 
+  group('gh-2672: the sessionAdopt block rides the emitted profile', () {
+    // The gh-2657 AIN-shaped contract: exactly the three public fields of
+    // HostSessionAdoptConfig — the emitted shape IS the parsed shape (one
+    // parser, two readers, no second schema).
+    const validAdopt = {
+      'storage': 'localStorage',
+      'accessKey': 'flutter.ainAccess',
+      'refreshKey': 'flutter.ainRefresh',
+    };
+    const malformedAdopt = {
+      'storage': 'sessionStorage',
+      'accessKey': 'flutter.ainAccess',
+      'refreshKey': 'flutter.ainRefresh',
+    };
+
+    Map<String, Object?> adoptProfile({Object? sessionAdopt}) => _profile(
+      hostConnection: true,
+      mutate: (section) {
+        if (sessionAdopt == null) return section;
+        return (section! as Map<String, Object?>)
+          ..['sessionAdopt'] = sessionAdopt;
+      },
+    );
+
+    test('AC1: a declared block round-trips into the emitted profile with '
+        'exactly its three public fields and parses at runtime', () async {
+      profile.writeAsStringSync(
+        jsonEncode(adoptProfile(sessionAdopt: validAdopt)),
+      );
+      final output = '${temp.path}/adopt-web';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final runtime = _emittedRuntimeProfile(output);
+      final host = runtime['hostConnection'] as Map<String, Object?>;
+      // Map equality pins the exact three-field shape: no second-schema
+      // field can ride the block.
+      expect(host['sessionAdopt'], {
+        'storage': 'localStorage',
+        'accessKey': 'flutter.ainAccess',
+        'refreshKey': 'flutter.ainRefresh',
+      });
+      final staged =
+          jsonDecode(File('$output/product_config.json').readAsStringSync())
+              as Map<String, Object?>;
+      expect(
+        (staged['hostConnection'] as Map<String, Object?>)['sessionAdopt'],
+        host['sessionAdopt'],
+      );
+      expect(
+        File('$output/product_config.js').readAsStringSync(),
+        contains('"sessionAdopt"'),
+      );
+      // E2E-1 at VM level: the staged profile script parses through the
+      // same decoder the web shell uses (FaProductConfig.fromJson) and
+      // the adoption contract survives the round trip.
+      final web = FaProductConfig.fromJson(runtime);
+      expect(web.hostConnection?.sessionAdopt?.storage, 'localStorage');
+      expect(web.hostConnection?.sessionAdopt?.accessKey, 'flutter.ainAccess');
+      expect(
+        web.hostConnection?.sessionAdopt?.refreshKey,
+        'flutter.ainRefresh',
+      );
+    });
+
+    test('AC3: adopt-less profiles emit no sessionAdopt key', () async {
+      profile.writeAsStringSync(jsonEncode(adoptProfile()));
+      final output = '${temp.path}/adopt-less-web';
+      await buildProductWeb(
+        profilePath: profile.path,
+        assetsPath: assets.path,
+        outputPath: output,
+        builder: (path) async => _fixtureShell(Directory(path)),
+      );
+      final host =
+          _emittedRuntimeProfile(output)['hostConnection']
+              as Map<String, Object?>;
+      expect(host.containsKey('sessionAdopt'), isFalse);
+      // The verbatim-map emission test in the hostConnection group pins
+      // the byte-stable stock shape for this same fixture.
+      expect(
+        FaProductConfig.fromJson(
+          _emittedRuntimeProfile(output),
+        ).hostConnection?.sessionAdopt,
+        isNull,
+      );
+    });
+
+    test(
+      'AC4: declared-but-invalid sessionAdopt blocks fail the branded '
+      'build BEFORE Flutter runs; nothing is written to the output dir',
+      () async {
+        final variants = <String, Object?>{
+          'non-map block': 'localStorage',
+          'wrong storage kind': malformedAdopt,
+          'missing accessKey': {'storage': 'localStorage', 'refreshKey': 'k'},
+          'missing refreshKey': {'storage': 'localStorage', 'accessKey': 'k'},
+          'empty accessKey': {...validAdopt, 'accessKey': ''},
+          'key name with a space': {...validAdopt, 'refreshKey': 'flutter ain'},
+          'non-string key name': {...validAdopt, 'accessKey': 42},
+        };
+        var variant = '';
+        for (final entry in variants.entries) {
+          variant = entry.key;
+          profile.writeAsStringSync(
+            jsonEncode(adoptProfile(sessionAdopt: entry.value)),
+          );
+          final output =
+              '${temp.path}/adopt-rejected-${variants.keys.toList().indexOf(entry.key)}';
+          var called = false;
+          await expectLater(
+            buildProductWeb(
+              profilePath: profile.path,
+              assetsPath: assets.path,
+              outputPath: output,
+              builder: (path) async => called = true,
+            ),
+            throwsFormatException,
+            reason: variant,
+          );
+          expect(called, isFalse, reason: variant);
+          expect(Directory(output).existsSync(), isFalse, reason: variant);
+        }
+      },
+    );
+  });
+
   group('gh-2608 — the --ext builder input', () {
     /// A valid extension dir with a minimal manifest plus [files].
     Directory writeExt(
