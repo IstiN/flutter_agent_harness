@@ -156,6 +156,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
       return (
         session: session,
         channel: connector.channels.single,
@@ -222,6 +224,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
       final invite = buildAgentInvite(
         hubUri: Uri.parse('wss://hub.fa1.dev/ws'),
         channel: 'c1',
@@ -321,6 +325,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
       // Same channel id, consistent keypair — only the hub differs. The
       // key belongs to a channel on another deployment; persisting it
       // would encrypt outgoing traffic no peer here can decrypt.
@@ -337,6 +343,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
       expect(find.text('This invite is for a different hub.'), findsOneWidget);
       expect(rig.manager.wallet.channelKeysFor('net1', 'c1'), isNull);
       // No history reload ran — the invite was rejected before persist.
@@ -433,6 +441,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
       expect(find.textContaining('hello from dap'), findsWidgets);
       expect(find.textContaining('fa-agent'), findsWidgets);
       await rig.session.close();
@@ -499,6 +509,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
 
       // Optimistic own bubble in the channel state + ciphertext on the wire.
       final messages = rig.session.channelStates['c1']!.messages;
@@ -612,6 +624,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
       final sent = rig.session.channelStates['c1']!.messages.last;
       expect(sent.isOwn, isTrue);
       expect(sent.text, 'keyboard send');
@@ -735,6 +749,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
 
       expect(
         rig.session.channelStates['c1']!.messages.last.text,
@@ -810,6 +826,47 @@ void main() {
       await rig.session.close();
     });
 
+    testWidgets('reconnecting banner is grace-gated: no flash on open, '
+        'no banner when the link recovers inside the grace', (tester) async {
+      final rig = await pumpChat(tester);
+      expect(
+        find.byKey(const ValueKey('networkReconnectingBanner')),
+        findsNothing,
+      );
+
+      // Offline for less than the 3 s grace: no banner may appear.
+      rig.channel.serverEvent('network.offline', {'reason': 'hub down'});
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(
+        find.byKey(const ValueKey('networkReconnectingBanner')),
+        findsNothing,
+        reason:
+            'a fresh session starts offline briefly; the banner must '
+            'not flash on every chat open',
+      );
+
+      // Recovery inside the grace window cancels the pending banner.
+      rig.session.networkOffline = false;
+      rig.session.notifyListeners();
+      await tester.pump(const Duration(seconds: 3));
+      expect(
+        find.byKey(const ValueKey('networkReconnectingBanner')),
+        findsNothing,
+      );
+
+      // A genuine sustained drop DOES surface after the grace.
+      rig.channel.serverEvent('network.offline', {'reason': 'hub down'});
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(seconds: 3));
+      expect(
+        find.byKey(const ValueKey('networkReconnectingBanner')),
+        findsOneWidget,
+      );
+      await rig.session.close();
+    });
+
     testWidgets('network.offline shows the reconnecting banner', (
       tester,
     ) async {
@@ -826,6 +883,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
 
       expect(
         find.textContaining('Reconnecting — messages will send when back'),
@@ -852,6 +911,8 @@ void main() {
       for (var i = 0; i < 6; i++) {
         await tester.pump(const Duration(milliseconds: 20));
       }
+      // The reconnect banner is grace-gated (3 s of continuous offline).
+      await tester.pump(const Duration(seconds: 3));
       expect(rig.httpClient.requests, hasLength(before + 2));
       // A healthy fresh socket clears the sticky flag even though the
       // server replays no historical drain to this new connection.
