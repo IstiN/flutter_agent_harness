@@ -1,17 +1,4 @@
 {
-  "pr-2387": [
-    {
-      "leg": "review",
-      "at": "2026-11-23T23:07:19Z",
-      "prompt": 210512,
-      "completion": 36911,
-      "total": 247423,
-      "cacheRead": 4123392,
-      "requests": 61,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-2388": [
     {
       "leg": "review",
@@ -7277,6 +7264,17 @@
       "cacheRead": 3373184,
       "requests": 57,
       "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-07T23:36:20Z",
+      "prompt": 212238,
+      "completion": 0,
+      "total": 212238,
+      "cacheRead": 0,
+      "requests": 2,
+      "source": "estimated",
       "model": "glm-5.3-flash"
     }
   ]
