@@ -129,6 +129,31 @@ Agent _agent(
 
 void main() {
   group('IT-1 — the smol chain drives compaction (AC1)', () {
+    test('gh-2660 UT-3: a keyless store override builds a keyless '
+        'ModelRef — no secret name rides the role ref', () {
+      final store = TaskModelsStore.inMemory({
+        TaskRole.smol: TaskRoleConfig(
+          providerKind: 'openai-completions',
+          baseUrl: 'http://127.0.0.1:800/v1',
+          modelId: 'llama3',
+          keyless: true,
+        ),
+        TaskRole.subagent: TaskRoleConfig(
+          providerKind: 'openai-completions',
+          baseUrl: 'https://delegate.example/v1',
+          modelId: 'delegate-1',
+        ),
+      });
+      final roles = StoreBackedRolesMap(store);
+      final smolRef = roles[TaskRole.smol]!.single;
+      expect(smolRef.keyless, isTrue);
+      expect(smolRef.apiKeyName, isNull);
+      // E7/inheritMain: a legacy override WITHOUT the marker keeps the
+      // legacy interpretation (named credential or main-key inheritance).
+      final subagentRef = roles[TaskRole.subagent]!.single;
+      expect(subagentRef.keyless, isFalse);
+    });
+
     test('a session past the threshold compacts through the store-backed '
         'smol summarizer', () async {
       final smolSeen = <String>[];

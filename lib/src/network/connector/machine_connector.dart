@@ -545,10 +545,50 @@ final class MachineConnector {
   /// acks then). Every ack path of the inbound belt goes through here so a
   /// `grep <msgId>` always shows whether the frame was acknowledged.
   void _acknowledge(String msgId) {
+    // gh-2570: publish the terminal state BEFORE the first ack write —
+    // a duplicate in a later event-loop turn can then only RE-ack
+    // (idempotent), never ack an in-flight frame early. The mux reports
+    // the id as ackable from this point until it is released or evicted.
+    mux.markAckable(msgId);
     _traceCall(DmHop.ackTx, msgId, {
       'via': upstream.isReady ? 'live' : 'deferred',
     });
     upstream.acknowledge(msgId);
+  }
+
+  /// The `dedup_drop` branch for one collapsed duplicate (gh-2570): the
+  /// remembered completion state decides whether the duplicate repairs a
+  /// lost ack (ackable), stays coalesced and unacked (in flight), or is a
+  /// same-id content conflict that never inherits the original's ack.
+  void _traceDuplicate(NetworkEnvelope envelope) {
+    final firstSeen = mux.firstSeenAt(envelope.msgId);
+    final firstSeenField = firstSeen == null ? null : _traceIso(firstSeen);
+    if (mux.conflictsWithRemembered(envelope)) {
+      // E6: the id is reused with a different route/ciphertext — not a
+      // benign duplicate. Never ack from the original's terminal state;
+      // surface a credential-free warning (msgId only, no content).
+      _traceCall(DmHop.dedupDrop, envelope.msgId, {
+        'reason': 'id_conflict',
+        'firstSeen': firstSeenField,
+      });
+      _onLog?.call(
+        '::warning mail ${envelope.msgId} reuses an in-window dedup id '
+        'with a different route/ciphertext; dropped unacked (no ack '
+        'inherited from the original id state)',
+      );
+      return;
+    }
+    final ackable = mux.isAckable(envelope.msgId);
+    _traceCall(DmHop.dedupDrop, envelope.msgId, {
+      'state': ackable ? 'ackable' : 'in_flight',
+      'firstSeen': firstSeenField,
+    });
+    if (!ackable) return;
+    // AC1: the original reached an ack-worthy terminal state but its ack
+    // may have been lost (offline drop, failed write). Relay acks are
+    // idempotent — the replacement ack stops the redelivery loop without
+    // a second decode/ACL/sink execution.
+    _acknowledge(envelope.msgId);
   }
 
   void _handleFrame(NetworkEnvelope envelope) {
@@ -588,13 +628,7 @@ final class MachineConnector {
     });
     final outcome = mux.demux(envelope);
     if (outcome == DemuxOutcome.duplicate) {
-      // A redelivery of a frame the mux already accepted: collapsed here,
-      // NOT acked (the original's ack path owns it — see the firstSeen
-      // stamp for how long the server has been redelivering).
-      final firstSeen = mux.firstSeenAt(envelope.msgId);
-      _traceCall(DmHop.dedupDrop, envelope.msgId, {
-        'firstSeen': firstSeen == null ? null : _traceIso(firstSeen),
-      });
+      _traceDuplicate(envelope);
     }
     if (outcome != DemuxOutcome.unrouted) return;
     unawaited(

@@ -263,6 +263,8 @@ extension SettingsFlow on AgentCli {
             // The switch WRITES the pin: the saved entry binds the gate
             // (issue #1921) and stays the active custom name after it.
             customName: entry.name,
+            // gh-2660: a deliberate no-credential save pins keyless.
+            keyless: entry.keyless,
           );
           // Keep the entry's last-used model in sync (the flow bypasses
           // switchModel, which normally records it).
@@ -332,7 +334,16 @@ extension SettingsFlow on AgentCli {
           // project must ride it (issue #1941) or role traffic bills the
           // user's DEFAULT project.
           project: entry?.project,
+          // gh-2660: a deliberate no-credential save persists a keyless
+          // role ref — the resolver serves the EMPTY credential instead of
+          // skipping the entry for a missing key.
+          keyless: entry?.keyless ?? false,
         );
+        // NOTE (gh-2661): deliberately NOT setRoleChainAtomically — this
+        // flow's key material can resolve from the secure store at stream
+        // time rather than the resolver's boot snapshot, so a pick-time
+        // resolution would reject pins whose keys are present. The write
+        // stays eager; an unusable pin fails loudly at the next run.
         _ensureRolesResolver().setRoleChain(roleId, [ref]);
         config.onModelsConfigChanged?.call();
         io.writeln('role $roleId → ${choice.modelId} @ ${choice.baseUrl}');

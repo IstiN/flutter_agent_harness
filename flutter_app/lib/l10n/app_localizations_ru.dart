@@ -1,6 +1,5 @@
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -279,6 +278,10 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get chatNoConversationsBody =>
       'Начните локальный чат. Вход в сеть необязателен.';
+
+  @override
+  String get chatNoProviderConnected =>
+      'Провайдер моделей не подключён — войдите в провайдера или выберите модель в разделе «Настройки → Модель чата по умолчанию».';
 
   @override
   String get chatNoConversationsBodyHostOnly => 'Начните локальный чат.';
@@ -823,6 +826,13 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get driveSignInAction => 'Войти';
+
+  @override
+  String get driveSignInPrompt =>
+      'Файлы синхронизируются с Диском после входа.';
+
+  @override
+  String get driveSignInPromptAction => 'Войти для синхронизации';
 
   @override
   String driveQuotaLabel(Object used, Object limit) {
@@ -2237,6 +2247,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String toolsAvailabilityUnavailable(Object reason) {
     return 'Недоступно: $reason';
   }
+
+  @override
+  String get toolsAvailabilityRetry => 'Повторить';
 
   @override
   String get githubAccountSection => 'GitHub-аккаунт';

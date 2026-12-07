@@ -14,6 +14,12 @@ analyzer:
     # belongs upstream, not here.
     - test/hub/**
     - example/**/vendor/**
+    # The drive web E2E fixture entry (gh-2635): it imports package:fa
+    # (flutter_app) and compiles ONLY under flutter_app's package config
+    # (the test passes --packages=flutter_app/.dart_tool/… to dart compile
+    # js) — the root package graph carries no flutter/fa dependency, so
+    # analyzing it here would fail on resolution.
+    - test/browser_ext/fixture/drive_web/**
     # Standalone video-production workspace (own pubspec/analysis_options) —
     # not part of the harness packages, gated by its own toolchain.
     - yoclip/**

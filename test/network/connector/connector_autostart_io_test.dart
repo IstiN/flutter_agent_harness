@@ -967,6 +967,66 @@ void main() {
       expect(const AutoStartFailed('y').toString(), 'failed: y');
     });
   });
+
+  group('networkAutostartStatusLine (gh-2605 read-only status row)', () {
+    test('exact required rows', () {
+      expect(
+        networkAutostartStatusLine(
+          AutoStartServiceManager.launchd,
+          installed: true,
+        ),
+        'autostart: launchd dev.fa.connector',
+      );
+      expect(
+        networkAutostartStatusLine(
+          AutoStartServiceManager.systemd,
+          installed: true,
+        ),
+        'autostart: systemd fa-connector.service',
+      );
+      expect(
+        networkAutostartStatusLine(
+          AutoStartServiceManager.launchd,
+          installed: false,
+        ),
+        'autostart: not installed',
+      );
+      expect(
+        networkAutostartStatusLine(
+          AutoStartServiceManager.systemd,
+          installed: false,
+        ),
+        'autostart: not installed',
+      );
+      expect(
+        networkAutostartStatusLine(null, installed: false),
+        'autostart: unsupported',
+      );
+      // The stamp can never make an absent definition "installed".
+      expect(
+        networkAutostartStatusLine(null, installed: true),
+        'autostart: unsupported',
+      );
+    });
+
+    test('rows never carry a version stamp payload or secret shape', () {
+      const stamp = '7.7.7-sentinel-version';
+      for (final manager in [
+        AutoStartServiceManager.launchd,
+        AutoStartServiceManager.systemd,
+        null,
+      ]) {
+        for (final installed in [true, false]) {
+          final line = networkAutostartStatusLine(
+            manager,
+            installed: installed,
+          );
+          expect(line.contains(stamp), isFalse);
+          expect(line.startsWith('autostart: '), isTrue);
+        }
+      }
+    });
+  });
 }
 
 /// `Process.run`-shaped fake: every invocation is recorded and answered from

@@ -288,6 +288,21 @@
   `:table[:key][?params]`, `?q=SELECT`). FFI engine (`package:sqlite3`)
   exported only from `lib/io.dart`, passed via `builtinTools(env, sqlite:)`;
   without it a clean "not supported" note.
+- `lib/src/tools/image_pipeline_executor.dart` — injectable execution seam
+  for the heavy media pipeline (gh-2645): `read`/`inspect_image` consult the
+  boot-published process-global `imagePipelineExecutor` (the
+  `imageRegistryConfig` precedent) with `ProcessImageJob` /
+  `KeepOriginalImageJob` / `StitchTilesJob` — only bytes/strings cross the
+  seam, `Image` objects never do. The default
+  `InlineImagePipelineExecutor` is byte-identical to the direct
+  `package:image` calls (web keeps it); **IO host authors should publish
+  `IsolateImagePipelineExecutor()` (exported from `lib/io.dart`) at boot** —
+  the CLI does it in `bin/fah.dart`, the app in `main()` via
+  `image_pipeline_factory.dart` — so heavy decode/resize/re-encode never
+  blocks the UI isolate. The isolate executor also caps concurrent decodes
+  at 2 (`ToolConcurrencyGate`), and the read tool caches processed inline
+  payloads keyed path+mtime+size (`ProcessedImageCache`, LRU 8), so a
+  re-read of an unchanged image costs a stat, not a decode.
 - `lib/src/tools/shell_jobs.dart` — background shell jobs:
   `ShellJobRegistry` over the `BackgroundShell` capability
   (`execution_env.dart`; `LocalShell`/`LocalExecutionEnv` implement it,
@@ -377,7 +392,25 @@
   interim liveness notice (`job <id> running · <elapsed> · tail: …` +
   the bash_job escape hatch), skipped for a crossing the model probed
   itself (`bash_job status/output` bumps the entry's probe generation)
-  (gh-1459 ask #4). The headless `finally` then closes the session with
+  (gh-1459 ask #4). The wait contract the whole guidance stack teaches is
+  END-TURN (gh-2494): when only background jobs remain, the agent does
+  other work or ends its turn and the settle wake starts the reaction
+  run — polling evidence (run 46186528757: 81 minutes, 201 sleep cycles,
+  214 bash_job calls; gh-2554 recurrence: 499 requests, 472 shell) sits
+  in `docs/bench.md`. The tool/result wording carries it (bash
+  description, `background: true` result, auto-background + soft-yield
+  handbacks, `bash_job` description — retired: "check/poll progress with
+  bash_job"), and at the first drain round with live notification-
+  eligible shell jobs the host emits ONE bounded model-visible
+  `<system-notice>` (`Background shell-job drain active: N job(s) …
+  ending your turn is correct; a settle starts the next turn; quiet
+  notices only when shellJobQuietMs > 0; ceiling/round-cap detach is the
+  fallback`) through the cap-exempt notice lane (`Agent.steerNotice`,
+  gh-2623) — delivered at the reaction run's start poll, so the wake turn
+  costs zero extra model calls; the builder
+  (`headlessDrainActiveNoticeText`) takes ids/config primitives only, so
+  no command body, log tail, or secret can ride it. The headless
+  `finally` then closes the session with
   the SEAL (`Session.seal`, gh-1589): after the usage fold + the
   job-board/obligations/subagent flushes (close order: drain → usage
   fold → seal → exit, the REPL teardown seals the same way), every writer

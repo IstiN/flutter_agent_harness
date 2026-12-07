@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'dart:async' show unawaited;
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
+import 'package:fa/services/image_pipeline_factory.dart';
 import 'package:fa/services/relay_agent_service.dart';
 import 'package:fa/services/relay/ext_runtime.dart';
 import 'package:fa/services/relay/relay_probe.dart';
@@ -91,10 +93,17 @@ Future<RelayAgentService?> createRelayServiceIfHosted() async {
   return relay;
 }
 
-Future<void> main() => FaAppBoot(
-  productConfig: loadInjectedProductConfig(),
-  routes: bootAppRoutes,
-).run();
+Future<void> main() async {
+  // gh-2645: heavy media decode (read + inspect_image, package:image)
+  // rides background isolates on IO platforms, bounded at 2 concurrent
+  // decodes; web keeps the inline default (the factory returns null).
+  final imagePipeline = createImagePipelineExecutor();
+  if (imagePipeline != null) imagePipelineExecutor = imagePipeline;
+  return FaAppBoot(
+    productConfig: loadInjectedProductConfig(),
+    routes: bootAppRoutes,
+  ).run();
+}
 
 /// The routes stage: mounts [MyApp] and attaches the OpenRouter OAuth
 /// listeners. Lives beside [MyApp] — the boot module (issue #483) stays
@@ -122,6 +131,7 @@ Future<void> bootAppRoutes(
       networkSessions: stores.networkSessions,
       productConfig: stores.productConfig,
       hostSession: stores.hostSession,
+      driveSync: stores.driveSync,
       analytics: analytics,
     ),
   );
@@ -206,6 +216,7 @@ class MyApp extends StatelessWidget {
     this.networkSessions,
     this.productConfig = FaProductConfig.stock,
     this.hostSession,
+    this.driveSync,
   });
 
   /// The shared execution env; `null` lets [AgentService.create] build the
@@ -281,6 +292,10 @@ class MyApp extends StatelessWidget {
 
   /// Host product identity; existing tests/hosts default to stock Fa.
   final FaProductConfig productConfig;
+
+  /// The gh-2631 Files = Drive wiring (null = stock/off). Mounted as the
+  /// ambient [DriveSyncScope] so Files surfaces read the controller.
+  final DriveSyncWiring? driveSync;
 
   /// The resolved host session (issue #2391); null keeps every stock boot
   /// decision byte-identical.
@@ -395,9 +410,12 @@ class MyApp extends StatelessWidget {
       restrictToProviderId: productConfig.hostOnlyProviderCatalog
           ? 'host'
           : null,
-      child: ProductConfigScope(
-        productConfig: productConfig,
-        child: navigatorChild ?? const SizedBox.shrink(),
+      child: DriveSyncScope(
+        wiring: driveSync,
+        child: ProductConfigScope(
+          productConfig: productConfig,
+          child: navigatorChild ?? const SizedBox.shrink(),
+        ),
       ),
     );
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.macOS) {
@@ -1097,10 +1115,13 @@ class _EmptyManagerHome extends StatefulWidget {
   /// an active session, apps render + open, the sessions list shows
   /// something to pick from. The placeholder uses a no-op stream (the LLM
   /// call errors gracefully) — when the user actually connects a provider
-  /// via Settings, reconfigure takes over.
+  /// via Settings, reconfigure takes over. The shape is the registry's
+  /// NON-RUNNABLE marker ([isPlaceholderConnection], gh-2640): a run on it
+  /// is refused at the send guard with the localized "no provider
+  /// connected" message — it never produces a network request.
   static final placeholderConfig = AgentConfig(
     providerKind: 'openai-completions',
-    modelId: 'placeholder',
+    modelId: placeholderModelId,
     baseUrl: '',
     apiKey: '',
   );

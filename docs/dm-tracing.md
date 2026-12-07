@@ -41,7 +41,7 @@ roster order jumps and duplicate rows. The first run of this trace found the
 | hop               | emitted at                                             | fields |
 |-------------------|--------------------------------------------------------|--------|
 | `frame_rx`        | `machine_connector.dart` `_handleMail` entry           | `from=<8-char sender prefix>` `kind` |
-| `dedup_drop`      | duplicate msgId branch                                  | `firstSeen=<ISO>` |
+| `dedup_drop`      | duplicate msgId branch (`_traceDuplicate`, gh-2570)     | `state=ackable\|in_flight` (benign duplicate) or `reason=id_conflict` (re-used id, different route/ciphertext), plus `firstSeen=<ISO>`; an `ackable` duplicate is followed by a replacement `ack_tx` |
 | `echo_drop`       | own-echo / rewritten-sender branch                      | `reason=own_echo\|rewritten_sender` |
 | `acl_drop`        | undecryptable / ACL reject                              | `reason` (detailed ACL line kept) |
 | `inbox_write`     | host sink, after the session inbox file is written      | `session` |
@@ -123,11 +123,17 @@ outbound `send_rpc` → `frame_tx` < 100 ms on a live link, then the relay's
    a wire budget — `maxEnvelopePayloadBytes` (256 KiB raw / ≈350 KB wire)
    exists in the contract but is enforced **nowhere in `lib/`**: an oversized
    mail is sent as-is, the relay kills the read, the outbox marks it sent.
-2. **Duplicates:** a redelivered duplicate is dropped (`dedup_drop`) without
-   `ack_tx` (`machine_connector.dart` demux: non-`unrouted` outcomes
-   return early), so when the first ack was lost the relay keeps redelivering
-   up to its cap. Signature: repeated `dedup_drop` under one msgId with no
-   `ack_tx`.
+2. **Duplicates (RESOLVED by gh-2570):** a redelivered duplicate of a
+   terminally processed DM is now dropped (`dedup_drop`) **with** a
+   replacement `ack_tx` (relay acks are idempotent), so a lost first ack no
+   longer loops the relay to its cap. The `dedup_drop` line carries
+   `state=ackable` (terminal duplicate → `ack_tx` follows) or
+   `state=in_flight` (accepted but not terminal — coalesced, no ack; the
+   original's completion decides), or `reason=id_conflict` (re-used id with
+   a different route/ciphertext — dropped unacked, never inherits the
+   original's ack). Signature: repeated `dedup_drop` with `state=in_flight`
+   (or `reason=id_conflict`) and no `ack_tx` — `state=ackable` co-occurring
+   with an `ack_tx` is the normal repair path, not a broken ack.
 3. **Inbound latency:** the daemon waits 15 s for the CLI's `dm_deliver_ack`;
    on timeout the sink throws and the mail stays unacked until the relay
    redelivers. Sleeping sessions throw from the sink on purpose — the DM

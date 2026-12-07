@@ -239,6 +239,8 @@ const _exempt = <String, String>{
   'lib/ui/widgets/apps_panel.dart': 'test/goldens/apps_panel_golden_test.dart',
   'lib/ui/widgets/drive_panel.dart':
       'test/goldens/drive_panel_golden_test.dart',
+  'lib/ui/widgets/drive_sign_in_prompt.dart':
+      'test/goldens/drive_sign_in_prompt_golden_test.dart',
   'lib/ui/widgets/provider_selection_list.dart':
       'list-based provider picker; rendered inside AgentSettingsForm (covered by settings goldens)',
   'lib/ui/screens/codemie_sso_webview.dart':
@@ -255,6 +257,10 @@ const _exempt = <String, String>{
       'dialog needs the live SSO flow context to render meaningfully',
   'lib/services/chatgpt_oauth_flow.dart':
       'OAuth flow orchestrator; no widget of its own',
+  'lib/services/cloud/drive_sync_wiring.dart':
+      'drive-sync wiring: boots the sync stack and exposes the scope seam '
+      '(no widget of its own); the Files chrome it feeds is covered by '
+      'test/goldens/files_golden_test.dart',
   // #2481 settings split: part files of settings.dart — no test imports
   // them, their widgets render through the parent library and are covered
   // by the parent's golden (settings_golden_test.dart).

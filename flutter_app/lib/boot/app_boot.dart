@@ -17,6 +17,7 @@ import 'dart:async';
 
 import 'package:fa/boot/boot_watchdog.dart';
 import 'package:fa/boot/host_connection_resolver.dart';
+import 'package:fa/boot/host_session_adoption.dart';
 import 'package:fa/boot/host_session_bridge.dart';
 import 'package:fa/firebase_options.dart';
 import 'package:fa/l10n/app_localizations.dart';
@@ -43,6 +44,7 @@ import 'package:fa/services/ondevice_config_store.dart';
 import 'package:fa/services/platform_http_client.dart';
 import 'package:fa/services/quota_store.dart';
 import 'package:fa/services/settings_env.dart';
+import 'package:fa/services/cloud/drive_sync_wiring.dart';
 import 'package:fa/services/skills_access_store.dart';
 import 'package:fa/services/ext/extension_boot.dart';
 import 'package:fa/services/theme_controller.dart';
@@ -82,6 +84,7 @@ final class BootStores {
     required this.quotas,
     this.productConfig = FaProductConfig.stock,
     this.hostSession,
+    this.driveSync,
   });
 
   /// The shared execution env (also on [BootStores] so the routes stage
@@ -140,6 +143,11 @@ final class BootStores {
   /// The resolved host session (issue #2391) — null on stock profiles and
   /// whenever the bridge holds no key (then the stock flow applies).
   final HostSessionState? hostSession;
+
+  /// The gh-2631 Files = Drive wiring — null unless the product profile
+  /// enables `driveSync` on a drive-wirable platform. Exposes the
+  /// controller the Files surfaces render badges from.
+  final DriveSyncWiring? driveSync;
 }
 
 /// The process-wide boot watchdog (gh-1507): one instance, installed once
@@ -210,13 +218,21 @@ final class FaAppBoot {
     debugPrint(
       '[fah] platform env created: ${env.runtimeType}, cwd=${env.cwd}',
     );
+    // gh-2631 R1/R2: a product with Files = Drive enabled rides ONE
+    // whole-sandbox decorator (`sandboxRoot: '/'`) from boot on — pure
+    // passthrough until the wiring resolves the drive registration and the
+    // account identity. Stock Fa (and unsupported platforms) keep the raw
+    // env: zero wrappers, zero drive calls (REG-STOCK).
+    final syncEnv = DriveSyncWiring.wrapIfNeeded(productConfig, env);
+    final appEnv = syncEnv ?? env;
     // From here the in-app log also persists to logs/app.log in the sandbox.
-    AppLog.attach(env);
+    AppLog.attach(appEnv);
     BootSteps.mark('env');
     final stores = await loadBootStores(
-      env,
+      appEnv,
       productConfig: productConfig,
       hostThemePacks: hostThemePacks,
+      driveSyncEnv: syncEnv,
     );
     BootSteps.mark('storage');
     final analytics = await bootTelemetry();
@@ -288,6 +304,12 @@ Future<BootStores> loadBootStores(
   /// omitted) uses the platform reader — browser localStorage on web,
   /// nothing elsewhere.
   HostSessionBridge? hostSessionBridge,
+
+  /// The gh-2631 whole-sandbox decorator boot wrapped [env] with (null =
+  /// Files = Drive off, the stock and unsupported-platform case). Non-null
+  /// boots the [DriveSyncWiring] after the network session manager exists
+  /// (its identity source) and carries it on [BootStores.driveSync].
+  HydratingEnv? driveSyncEnv,
 }) async {
   // iOS/macOS persist API keys in the platform Keychain (see
   // [KeychainStore]); other platforms fall back to file/session storage.
@@ -405,9 +427,30 @@ Future<BootStores> loadBootStores(
     // its in-flight Future are gone. Resume that callback BEFORE the ordinary
     // wallet restore; a fresh process has no account to restore otherwise.
     // Both paths remain fire-and-forget — boot never blocks on the network.
-    unawaited(_restoreNetworkAccountAtBoot(networkSessions));
+    unawaited(
+      _restoreNetworkAccountAtBoot(
+        networkSessions,
+        productConfig: productConfig,
+        hostSessionBridge: hostSessionBridge,
+      ),
+    );
   }
   BootSteps.mark('storage:networkMode');
+  // gh-2631 R1: Files = Drive wiring — gated on the product profile, the
+  // web sandbox and the network session manager (the identity source).
+  // Fire-and-forget: the wiring resolves the extension registration and
+  // the signed-in account off the boot critical path.
+  DriveSyncWiring? driveSync;
+  if (driveSyncEnv != null) {
+    BootSteps.begin('storage:driveSync');
+    driveSync = DriveSyncWiring(
+      productConfig: productConfig,
+      innerEnv: driveSyncEnv.delegate,
+      syncEnv: driveSyncEnv,
+      networkSessions: networkSessions,
+    )..start();
+    BootSteps.mark('storage:driveSync');
+  }
   // Provider quota (issue #823): the shared store reads keys through the
   // persisted registry; the changes stream drives the app surfaces.
   QuotaStore.instance.attachRegistry(registry);
@@ -430,14 +473,42 @@ Future<BootStores> loadBootStores(
     quotas: QuotaStore.instance,
     productConfig: productConfig,
     hostSession: hostSession,
+    driveSync: driveSync,
   );
 }
 
 Future<void> _restoreNetworkAccountAtBoot(
-  NetworkSessionManager networkSessions,
-) async {
+  NetworkSessionManager networkSessions, {
+  required FaProductConfig productConfig,
+  HostSessionBridge? hostSessionBridge,
+}) async {
   final resumed = await networkSessions.resumeOAuthSignInFromInitialLink();
   if (!resumed) await networkSessions.restoreAccount();
+  // gh-2657: a host-only product has no reachable in-app sign-in — every
+  // entry to the dialog is gated behind `networksVisible`, which is false
+  // on host-only channels. When the profile declares `sessionAdopt` and
+  // this manager still has no identity, adopt the HOST app's persisted
+  // session as the network account; the ordinary refresh cycle then owns
+  // it. Absent section / closed gates → stock behavior, untouched.
+  try {
+    final adopted = await maybeAdoptHostNetworkSession(
+      productConfig: productConfig,
+      sessions: networkSessions,
+      bridge: hostSessionBridge,
+    );
+    if (adopted == null) return;
+    AppLog.i(
+      'fa_network',
+      'adopted the host app session as the network account '
+          '(${adopted.login})',
+    );
+    await networkSessions.adoptAccount(adopted);
+    // Fresh-token check + best-effort membership sync, exactly like the
+    // ordinary wallet restore above.
+    await networkSessions.restoreAccount();
+  } on Object catch (e) {
+    AppLog.i('fa_network', 'host-session adoption skipped: $e');
+  }
 }
 
 /// The fa_network REST base URL; overridable with
