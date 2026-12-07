@@ -13,3 +13,9 @@ scope: network
   re-sent it. This was the root cause of live sessions and their names
   (`network_poc`, `goal_builder`) vanishing from the phone roster
   (2026-12-07). The connector daemon remains the single catalog owner.
+
+- fix(network): subagent sessions no longer appear in the network roster
+  (owner 2026-12-07): the daemon filters `isSubagent` rows out of every
+  upsert and authoritatively retracts rows published before the filter
+  (offline + networks=[] deletes them server-side), so the phone's
+  session/agent list shows real sessions only.

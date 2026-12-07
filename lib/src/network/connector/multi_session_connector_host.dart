@@ -311,8 +311,10 @@ final class MultiSessionConnectorHost {
     if (projection.upserts.isEmpty && retractions.isEmpty) return;
     _queueRosterEntries(
       sessions: [
-        for (final row in projection.upserts) _catalogRosterRow(row),
+        for (final row in projection.upserts)
+          if (!row.isSubagent) _catalogRosterRow(row),
         ...retractions,
+        ..._subagentRetractions,
       ],
     );
   }
@@ -335,7 +337,7 @@ final class MultiSessionConnectorHost {
             ),
         ],
         sessions: [
-          for (final row in normalizeSessionCatalog(_catalogEntries))
+          for (final row in _rosterCatalog)
             _catalogRosterRow(row, state: 'offline'),
         ],
       );
@@ -422,9 +424,24 @@ final class MultiSessionConnectorHost {
 
   List<String> get _sessionNetworks => [?device.personalNetworkId];
 
+  /// The roster catalog WITHOUT subagent sessions (owner 2026-12-07:
+  /// subagents must not appear in the phone's session/agent list).
+  List<SessionCatalogEntry> get _rosterCatalog => normalizeSessionCatalog(
+    _catalogEntries,
+  ).where((row) => !row.isSubagent).toList();
+
+  /// Authoritative retractions for subagent rows published before the
+  /// filter: the daemon owns the catalog, so deleting them is safe and
+  /// cleans the server's stored projection (offline + networks=[]).
+  List<DeviceRosterSession> get _subagentRetractions => [
+    for (final row in _catalogEntries)
+      if (row.isSubagent)
+        DeviceRosterSession(id: row.id, state: 'offline', networks: const []),
+  ];
+
   void _queueLiveRoster({bool fullSnapshot = false}) {
     if (!_started || _phase != ConnectorLinkState.connected) return;
-    final catalog = normalizeSessionCatalog(_catalogEntries);
+    final catalog = _rosterCatalog;
     final catalogById = {for (final row in catalog) row.id: row};
     final agents = <DeviceRosterAgent>[
       for (final entry in _sessions.values)
@@ -436,8 +453,10 @@ final class MultiSessionConnectorHost {
         ),
     ];
     final sessions = <DeviceRosterSession>[
-      if (fullSnapshot)
+      if (fullSnapshot) ...[
         for (final row in catalog) _catalogRosterRow(row),
+        ..._subagentRetractions,
+      ],
       for (final entry in _sessions.values)
         if (!fullSnapshot || !catalogById.containsKey(entry.session.sessionId))
           catalogById[entry.session.sessionId] != null

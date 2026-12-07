@@ -8,7 +8,13 @@
 // interval — exactly the production overlap that burned CPU on large
 // stores.
 
+import 'dart:convert';
+
 import 'package:flutter_agent_harness/src/network/connector/multi_session_connector_host.dart';
+import 'package:flutter_agent_harness/src/network/connector/device_api.dart';
+import 'package:flutter_agent_harness/src/session/session_catalog.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:flutter_agent_harness/src/network/connector/upstream_client.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart';
 import 'package:test/test.dart';
@@ -83,6 +89,67 @@ void main() {
     );
   });
 
+  test('subagent sessions never reach the roster: no upserts, an '
+      'authoritative retraction for previously published rows', () async {
+    final patches = <Map<String, Object?>>[];
+    final server = FakeDeviceServer()
+      ..seedDevice(_device.deviceId, networks: const ['net-personal']);
+    final store = GatedCatalogStore()..rows = _subagentCatalog;
+    final timers = FakeTimers();
+    final host = MultiSessionConnectorHost(
+      device: _device,
+      baseUrl: 'https://network.fa1.dev',
+      ticketProvider: () async => 'ticket-1',
+      transport: server.transport,
+      catalogStore: store,
+      catalogPollTimerFactory: timers.call,
+      rosterDebounce: const Duration(milliseconds: 10),
+      rosterClient: DeviceEnrollmentClient(
+        httpClient: MockClient((request) async {
+          if (request.method == 'PATCH') {
+            patches.add(jsonDecode(request.body) as Map<String, Object?>);
+          }
+          return http.Response('{"patched":"dev-mac-1"}', 200);
+        }),
+      ),
+    );
+    addTearDown(host.dispose);
+
+    await host.start();
+    await _waitFor(() => host.phase == ConnectorLinkState.connected);
+    await _waitFor(() => patches.isNotEmpty);
+
+    final upserted = <String>{};
+    final retracted = <String>{};
+    for (final patch in patches) {
+      for (final row in (patch['sessions'] as List? ?? const [])) {
+        final map = row as Map<String, Object?>;
+        final id = map['id']! as String;
+        final networks = (map['networks'] as List? ?? const []);
+        if (map['state'] == 'offline' && networks.isEmpty) {
+          retracted.add(id);
+        } else {
+          upserted.add(id);
+        }
+      }
+    }
+    expect(upserted, contains('main-session'));
+    expect(
+      upserted,
+      isNot(contains('subagent-session')),
+      reason:
+          'owner 2026-12-07: subagent sessions must not appear in the '
+          'phone session/agent list',
+    );
+    expect(
+      retracted,
+      contains('subagent-session'),
+      reason:
+          'rows published before the filter are authoritatively '
+          'deleted server-side (offline + networks=[])',
+    );
+  });
+
   test('a tick landing during a running refresh starts no second load; the '
       'piled-up ticks re-run once; the schedule is one 30 s timer', () async {
     final server = FakeDeviceServer()
@@ -152,3 +219,21 @@ void main() {
     expect(store.loads, 3);
   });
 }
+
+final _subagentCatalog = [
+  SessionCatalogEntry(
+    id: 'main-session',
+    live: false,
+    cwd: '/tmp/main',
+    lastActiveAt: DateTime.utc(2026, 12, 7),
+    title: 'main session',
+  ),
+  SessionCatalogEntry(
+    id: 'subagent-session',
+    live: false,
+    cwd: '/tmp/main',
+    lastActiveAt: DateTime.utc(2026, 12, 6),
+    title: 'task child',
+    isSubagent: true,
+  ),
+];
