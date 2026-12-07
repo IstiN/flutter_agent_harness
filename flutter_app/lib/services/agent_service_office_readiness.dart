@@ -27,6 +27,7 @@ import 'package:fa_office_agent/fa_office_agent.dart';
 import 'package:flutter/foundation.dart';
 
 import 'agent_service.dart';
+import 'app_log.dart';
 
 /// Per-service readiness watch, so [AgentService.dispose] can detach.
 final _officeWatchSubs = Expando<StreamSubscription<OfficeReadinessState>>();
@@ -51,6 +52,43 @@ final class OfficeReadinessUiPulse extends ChangeNotifier {
 /// The availability-table id the readiness machine gates — the Settings
 /// Retry control lives on THIS family's row only (review round 2).
 const officeReadinessGatedToolId = 'outlook';
+
+/// Content-free readiness diagnostics (gh-2680): the machine-checkable
+/// answer to the owner-report ambiguity "no outlook.* tools at all" —
+/// which cannot distinguish a never-ready Office.js handshake from a
+/// missed late-install transition. Carries the coordinator stage
+/// (`pending`/`retrying`/`ready`/`unavailable`), the bounded-attempts
+/// counter, and whether the gate actually ADOPTED the outlook family —
+/// so `ready` + `installed == false` (ready-without-registry-install) is
+/// observable instead of silent. Counts, stage names, and tool names
+/// only — never keys, mail content, attachment bytes, or arguments.
+final class OfficeReadinessDiagnostics {
+  const OfficeReadinessDiagnostics({
+    required this.stage,
+    required this.installed,
+    required this.attemptsStarted,
+  });
+
+  /// The shared coordinator's current state.
+  final OfficeReadinessState stage;
+
+  /// Whether the availability gate adopted the outlook family (its late
+  /// install ran). Independent of the user's toggle — a persisted
+  /// `outlook: false` hides the tools but never reads as "not installed".
+  final bool installed;
+
+  /// Content-free count of bounded handshake attempts started.
+  final int attemptsStarted;
+
+  /// The gh-2680 mismatch: the handshake reached `ready` but the live
+  /// registry install never landed for this service. Detectable (and
+  /// self-healable via `reconcileOfficeSurface`) instead of silent.
+  bool get readyWithoutInstall =>
+      stage == OfficeReadinessState.ready && !installed;
+
+  /// Whether the explicit Retry gesture applies right now.
+  bool get retryAvailable => stage == OfficeReadinessState.unavailable;
+}
 
 /// The agent-facing content-free status note, or null when the host is not
 /// office-bound or the surface is ready. Tool names and coded guidance
@@ -149,15 +187,78 @@ extension AgentServiceOfficeReadiness on AgentService {
           officeReadinessAbsentReason(api),
         );
       }
+      _logReadiness(api, 'transition');
       // The row/notes moved without a user toggle — pulse the listening
       // Settings surface (the Retry UX is live: tap → retrying note →
       // ready installs, or back to unavailable with the control).
       (_officeUiPulses[this] ??= OfficeReadinessUiPulse()).pulse();
     });
-    // A service built after the handshake already fired needs no watch —
-    // the builder wired the family (`officeApi.isReady`) and the guard
-    // below keeps a duplicate install impossible.
-    if (coordinator.isReady) _installOfficeSurface(api);
+    // A service built after the handshake already fired rides no
+    // broadcast (the ready event is gone) — reconcile covers both this
+    // build-time path and any earlier missed transition (gh-2680).
+    reconcileOfficeSurface();
+    _logReadiness(api, 'attach');
+  }
+
+  /// Content-free readiness diagnostics for THIS service (gh-2680), or
+  /// null outside the office host. Purely observational — never starts
+  /// attempts, never installs.
+  OfficeReadinessDiagnostics? get officeReadinessDiagnostics {
+    final api = officeApi;
+    if (api == null) return null;
+    final coordinator = OfficeReadinessCoordinator.forApi(api);
+    return OfficeReadinessDiagnostics(
+      stage: coordinator.state,
+      installed: toolsAvailability.hasLateFamily(officeReadinessGatedToolId),
+      attemptsStarted: coordinator.attemptsStarted,
+    );
+  }
+
+  /// The service-aware agent-facing status note (gh-2680): identical to
+  /// [officeReadinessPromptNote] for pending/retrying/unavailable, but
+  /// additionally names the transient `ready-without-registry-install`
+  /// mismatch instead of falling silent — the model gets "installing…",
+  /// never a lying "unavailable" and never a bare missing surface.
+  String? officeReadinessServicePromptNote() {
+    final api = officeApi;
+    if (api == null) return null;
+    final coordinator = OfficeReadinessCoordinator.forApi(api);
+    if (!coordinator.isReady) return officeReadinessPromptNote(api);
+    if (!toolsAvailability.hasLateFamily(officeReadinessGatedToolId)) {
+      return '## Office host status\n$officeReadinessInstallingNote';
+    }
+    return null;
+  }
+
+  /// Self-heal for the gh-2680 mismatch (gh-2680): when the shared
+  /// coordinator already reached `ready` but this service's gate never
+  /// adopted the outlook family (a watch that detached before the
+  /// transition, or any other missed late-install path), install the
+  /// family NOW — the same live session, no restart, no new handshake
+  /// (zero automatic retries stays intact: reconcile never observes).
+  /// Idempotent; honors the persisted `outlook: false` toggle through the
+  /// regular gate apply.
+  void reconcileOfficeSurface() {
+    final api = officeApi;
+    if (api == null || disposed) return;
+    final coordinator = OfficeReadinessCoordinator.forApi(api);
+    if (!coordinator.isReady) return;
+    if (toolsAvailability.hasLateFamily(officeReadinessGatedToolId)) return;
+    _installOfficeSurface(api);
+  }
+
+  /// Content-free readiness log line (gh-2680): stage + bounded-attempts
+  /// count + install status only — the deployed pane's diagnostic trail
+  /// for "which stage failed and did the install land". Never keys, mail
+  /// content, attachment bytes, or arguments.
+  void _logReadiness(OfficeApi api, String event) {
+    final coordinator = OfficeReadinessCoordinator.forApi(api);
+    AppLog.i(
+      'office-readiness',
+      '$event stage=${coordinator.state.name} '
+          'attempts=${coordinator.attemptsStarted} '
+          'installed=${toolsAvailability.hasLateFamily(officeReadinessGatedToolId)}',
+    );
   }
 
   /// Installs the outlook.* family exactly once (per-tool contains-guard)
