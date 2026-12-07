@@ -25,9 +25,13 @@ import 'drive_contract.dart';
 final class JsrDriveSyncProvider implements DriveSyncProvider {
   JsrDriveSyncProvider({
     required JsrDriveProviderRegistration registration,
+    ConnectionCredentials? credentials,
     int? maxFileBytes,
   }) : _maxFileBytes = maxFileBytes ?? defaultMaxFileBytes,
-       _bridge = JsrBridgeRemoteDriveProvider(registration: registration),
+       _bridge = JsrBridgeRemoteDriveProvider(
+         registration: registration,
+         credentials: credentials ?? _noCredentials,
+       ),
        _supportsChanges =
            registration.capabilities.supportsChanges &&
            registration.methods.contains('changes'),
@@ -45,6 +49,8 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
   /// (4 GiB per file); the extension/platform contract overrides this via
   /// its descriptor when the host wires one.
   static const int defaultMaxFileBytes = 4 * 1024 * 1024 * 1024;
+
+  static Future<String?> _noCredentials() async => null;
 
   final JsrBridgeRemoteDriveProvider _bridge;
   final bool _supportsChanges;

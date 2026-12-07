@@ -785,11 +785,21 @@ void main() {
         accessExpiresAt: DateTime.utc(2099, 1, 1),
       ),
     );
+    final seenTokens = <Object?>[];
     final wiring = DriveSyncWiring(
       productConfig: _ainProduct(),
       innerEnv: inner,
       syncEnv: wrapped,
-      driveBridge: _bridgeWithRegistration(),
+      driveBridge: _bridgeWithRegistration(
+        invoke: (method, args) async {
+          if (method == 'quota') {
+            seenTokens.add((args as Map)['sessionToken']);
+            return {'used': 0, 'limit': 1024};
+          }
+          if (method == 'list') return {'items': [], 'hasMore': false};
+          throw StateError('unexpected $method');
+        },
+      ),
       platformSupported: () => true,
       storeFactory: MemoryDriveSyncStore.new,
       networkSessions: manager,
@@ -801,6 +811,7 @@ void main() {
     expect(identity!.subject, 'host-subject-7');
     expect(identity.tenantId, 'ai-native.cloud');
     expect(wiring.controller, isNotNull);
+    expect(seenTokens, contains(access));
     await Future<void>.delayed(Duration.zero);
     wiring.dispose();
   });

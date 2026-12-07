@@ -76,6 +76,30 @@ Map<String, Object?> itemJson({
 };
 
 void main() {
+  test('BR4: sync provider forwards fresh credentials on every call', () async {
+    var token = 'jwt-one';
+    final seen = <Object?>[];
+    final registration = JsrDriveProviderRegistration(
+      extensionId: 'ain-drive',
+      providerId: 'ain-drive',
+      capabilities: DriveProviderCapabilities(),
+      methods: const {'quota'},
+      invoke: (method, args) async {
+        expect(method, 'quota');
+        seen.add((args as Map)['sessionToken']);
+        return {'used': 0, 'limit': 1024};
+      },
+    );
+    final provider = JsrDriveSyncProvider(
+      registration: registration,
+      credentials: () async => token,
+    );
+    await provider.quota();
+    token = 'jwt-two';
+    await provider.quota();
+    expect(seen, ['jwt-one', 'jwt-two']);
+  });
+
   test(
     'UT-MAP-1: extension meta maps onto a /drive-space RemoteDriveItem',
     () async {
