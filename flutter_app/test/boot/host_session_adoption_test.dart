@@ -788,6 +788,41 @@ void main() {
       expect(bridge.values['flutter.ainRefresh'], staleRefresh);
     });
 
+    // The production web bridge writes jsonEncode(token) — the same
+    // shared_preferences JSON quoting the read path tolerates — so the
+    // re-attach match must see through the quoted form too (format
+    // contract lock; the review's optional polish item).
+    test('a JSON-quoted stored pair (shared_preferences web format) '
+        're-attaches and the rotation writes back', () async {
+      final state = persistedState();
+      final wallet = await KeyWallet.load(MemoryWalletBackend());
+      await wallet.saveAccount(state.account);
+      final bridge = _MapBridge({
+        'flutter.ainAccess': jsonEncode(state.bridgeAccess),
+        'flutter.ainRefresh': jsonEncode(state.bridgeRefresh),
+      });
+      final http = FakeHttpClient()..respond(200, body: state.rotatedBody);
+      final manager = NetworkSessionManager(
+        baseUrl: testBase,
+        wallet: wallet,
+        httpClient: http,
+        wsConnector: FakeWsConnector(),
+        clock: clock,
+      );
+
+      reattachAdoptedHostSessionWriter(
+        productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+        sessions: manager,
+        bridge: bridge,
+        onRotated: bridgeWriter(bridge),
+      );
+      await manager.restoreAccount();
+
+      expect(refreshCalls(http), 1);
+      expect(bridge.values['flutter.ainAccess'], state.rotatedAccess);
+      expect(bridge.values['flutter.ainRefresh'], state.rotatedRefresh);
+    });
+
     test('re-attach without a persisted account is a no-op', () async {
       final state = persistedState();
       final bridge = _MapBridge({
