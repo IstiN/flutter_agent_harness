@@ -301,7 +301,7 @@ final class NetworkPresenceController
     _ensureBuilt();
     _rosterActive = _session != null;
     await _connector!.start();
-    _queueLiveRoster(fullSnapshot: true);
+    _queueLiveRoster();
     if (catalogStore != null) {
       (_catalogPoller ??= CatalogPoller(
         run: () => refreshSessionCatalog(),
@@ -507,6 +507,7 @@ final class NetworkPresenceController
       if (catalogStore == null) {
         _queueRosterRetraction(session);
       } else {
+        final catalog = normalizeSessionCatalog(_catalogEntries);
         _queueRosterEntries(
           agents: [
             DeviceRosterAgent(
@@ -518,9 +519,11 @@ final class NetworkPresenceController
           ],
           // Only our own session goes offline — never the whole catalog.
           sessions: [
-            for (final row in normalizeSessionCatalog(_catalogEntries))
+            for (final row in catalog)
               if (row.id == session.sessionId)
                 _catalogRosterRow(row, state: 'offline'),
+            if (catalog.every((row) => row.id != session.sessionId))
+              _liveRosterRow(session, state: 'offline'),
           ],
         );
       }
@@ -530,18 +533,22 @@ final class NetworkPresenceController
 
   /// The live session's roster row, carrying its friendly title/cwd even
   /// when the catalog has no entry yet (owner: `CLI · <uuid>` fallback).
-  DeviceRosterSession _liveRosterRow() {
-    final session = _session!;
+  DeviceRosterSession _liveRosterRow(
+    CliNetworkSession session, {
+    String state = 'live',
+  }) {
     return DeviceRosterSession(
       id: session.sessionId,
-      state: 'live',
+      state: state,
       networks: _sessionNetworks,
-      title: session.displayName,
+      title: (session.displayName?.trim().isNotEmpty ?? false)
+          ? session.displayName
+          : sessionCatalogCwdSlug(session.cwd ?? ''),
       path: session.cwd,
     );
   }
 
-  void _queueLiveRoster({bool fullSnapshot = false}) {
+  void _queueLiveRoster() {
     final session = _session;
     if (!_rosterActive ||
         _phase != ConnectorLinkState.connected ||
@@ -571,7 +578,7 @@ final class NetworkPresenceController
         if (catalogStore != null && current != null)
           _catalogRosterRow(current)
         else
-          _liveRosterRow(),
+          _liveRosterRow(session),
       ],
     );
   }
@@ -644,7 +651,7 @@ final class NetworkPresenceController
   void _handleUpstreamState(ConnectorLinkState state) {
     _setPhase(state);
     if (state == ConnectorLinkState.connected) {
-      _queueLiveRoster(fullSnapshot: true);
+      _queueLiveRoster();
     }
   }
 
@@ -690,17 +697,15 @@ final class NetworkPresenceController
     // without them the server's last-write-wins stored networks=[] and the
     // Roster() read filter hid the sessions from every network.
     connector.presence.sessionNetworks = () => _sessionNetworks;
-    if (catalogStore != null) {
-      // REST patches and heartbeat presence share the SAME complete catalog;
-      // a heartbeat can therefore never clobber sleepers back to live-only.
-      connector.presence.exposedSessions = () => <String>{
-        for (final row in _catalogEntries) row.id,
-        if (_session case final session?) session.sessionId,
-      };
-      connector.presence.liveLeases = () => <String>{
-        if (_session case final session?) session.sessionId,
-      };
-    }
+    // A standalone CLI owns exactly ONE session on both transports. Letting
+    // heartbeats iterate the whole catalog overwrote daemon-owned state even
+    // after REST PATCH ownership was narrowed (review #2684).
+    connector.presence.exposedSessions = () => <String>{
+      if (_session case final session?) session.sessionId,
+    };
+    connector.presence.liveLeases = () => <String>{
+      if (_session case final session?) session.sessionId,
+    };
     _registry = registry;
     _connector = connector;
     _dmCodec = dmCodec;

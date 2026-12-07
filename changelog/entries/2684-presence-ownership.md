@@ -40,3 +40,11 @@ scope: network
   `EPERM` on a directory listing; this is an operational access failure,
   not a roster-title serialization failure.
 
+- fix(network): uncatalogued live sessions now publish their cwd folder as
+  the roster title when no display name is available, instead of making the
+  app render `CLI · <folder>`; daemon and standalone `stop()` also publish
+  an offline row for those sessions so they cannot remain ghost-live.
+- fix(network): standalone WS presence heartbeats now expose only the CLI's
+  own session, matching REST PATCH ownership rather than overwriting every
+  daemon-owned session state every heartbeat.
+

@@ -326,6 +326,7 @@ final class MultiSessionConnectorHost {
     _catalogPoller?.stop();
     _catalogPoller?.setActive(false);
     if (_sessions.isNotEmpty) {
+      final catalog = _rosterCatalog;
       _queueRosterEntries(
         agents: [
           for (final entry in _sessions.values)
@@ -337,8 +338,10 @@ final class MultiSessionConnectorHost {
             ),
         ],
         sessions: [
-          for (final row in _rosterCatalog)
-            _catalogRosterRow(row, state: 'offline'),
+          for (final row in catalog) _catalogRosterRow(row, state: 'offline'),
+          for (final entry in _sessions.values)
+            if (catalog.every((row) => row.id != entry.session.sessionId))
+              _liveRosterRow(entry.session, state: 'offline'),
         ],
       );
       await _flushRoster();
@@ -466,14 +469,18 @@ final class MultiSessionConnectorHost {
     _queueRosterEntries(agents: agents, sessions: sessions);
   }
 
-  DeviceRosterSession _liveRosterRow(CliNetworkSession session) =>
-      DeviceRosterSession(
-        id: session.sessionId,
-        state: 'live',
-        networks: _sessionNetworks,
-        title: session.displayName,
-        path: session.cwd,
-      );
+  DeviceRosterSession _liveRosterRow(
+    CliNetworkSession session, {
+    String state = 'live',
+  }) => DeviceRosterSession(
+    id: session.sessionId,
+    state: state,
+    networks: _sessionNetworks,
+    title: (session.displayName?.trim().isNotEmpty ?? false)
+        ? session.displayName
+        : sessionCatalogCwdSlug(session.cwd ?? ''),
+    path: session.cwd,
+  );
 
   DeviceRosterSession _catalogRosterRow(
     SessionCatalogEntry row, {

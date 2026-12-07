@@ -216,8 +216,63 @@ void main() {
             'states disappeared from every phone). The daemon owns the '
             'catalog.',
       );
+      final heartbeatSessionIds = <String>{
+        for (final envelope in server.received)
+          if (envelope.kind == NetworkEnvelopeKind.presence)
+            for (final row
+                in (envelope.payload['sessions'] as List? ?? const []))
+              (row as Map<String, Object?>)['id']! as String,
+      };
+      expect(
+        heartbeatSessionIds,
+        {'sess-cli'},
+        reason:
+            'REST ownership also applies to WS presence: a standalone '
+            'CLI must not overwrite other sessions state every heartbeat',
+      );
     },
   );
+
+  test('standalone live row absent from the catalog gets a folder title and '
+      'an offline row on stop', () async {
+    final patches = <Map<String, Object?>>[];
+    final direct = directCliNetworkPresence(
+      device: _device,
+      baseUrl: 'https://network.fa1.dev',
+      devices: DeviceEnrollmentClient(
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/ws-ticket')) {
+            return http.Response('{"ticket":"ticket-cli"}', 200);
+          }
+          if (request.method == 'PATCH') {
+            patches.add(jsonDecode(request.body) as Map<String, Object?>);
+          }
+          return http.Response('{"patched":"dev-mac-1"}', 200);
+        }),
+      ),
+      store: MemoryNetworkStore()..device = _device,
+      transport: server.transport,
+      catalogStore: _EmptyCatalog(),
+    );
+    await direct.startSession(
+      const CliNetworkSession(
+        sessionId: 'sess-uncatalogued',
+        mailboxPrefix: 'cli',
+        cwd: '/tmp/uncatalogued-project',
+      ),
+    );
+    await waitFor(() => patches.isNotEmpty);
+    await direct.stop();
+
+    final rows = <Map<String, Object?>>[
+      for (final patch in patches)
+        for (final row in (patch['sessions'] as List? ?? const []))
+          if ((row as Map<String, Object?>)['id'] == 'sess-uncatalogued') row,
+    ];
+    expect(rows, isNotEmpty);
+    expect(rows.first['title'], 'uncatalogued-project');
+    expect(rows.last['state'], 'offline');
+  });
 
   test(
     'a daemon alive for ANOTHER device is not used: the state file + '
@@ -362,4 +417,11 @@ final class _TwoSessionCatalog implements SessionCatalogStore {
       title: 'someone else',
     ),
   ];
+}
+
+final class _EmptyCatalog implements SessionCatalogStore {
+  @override
+  Future<List<SessionCatalogEntry>> loadSessions({
+    Set<String> liveSessionIds = const {},
+  }) async => const [];
 }

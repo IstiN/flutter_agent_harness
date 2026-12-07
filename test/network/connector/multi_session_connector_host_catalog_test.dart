@@ -208,6 +208,45 @@ void main() {
           'the catalog owns the title; the IPC displayName is only a '
           'fallback for sessions the catalog has not discovered yet',
     );
+
+    await host.registerSession(
+      const CliNetworkSession(
+        sessionId: 'uncatalogued-session',
+        mailboxPrefix: 'cli',
+        cwd: '/tmp/folder-fallback',
+      ),
+    );
+    await _waitFor(
+      () => patches.any(
+        (patch) => (patch['sessions'] as List? ?? const []).any(
+          (row) =>
+              (row as Map<String, Object?>)['id'] == 'uncatalogued-session' &&
+              row['state'] == 'live',
+        ),
+      ),
+    );
+    List<Map<String, Object?>> uncataloguedRows() => <Map<String, Object?>>[
+      for (final patch in patches)
+        for (final row in (patch['sessions'] as List? ?? const []))
+          if ((row as Map<String, Object?>)['id'] == 'uncatalogued-session')
+            row,
+    ];
+    expect(
+      uncataloguedRows().last['title'],
+      'folder-fallback',
+      reason:
+          'an absent catalog row still needs a human title, not CLI · '
+          'folder in the app',
+    );
+
+    await host.stop();
+    expect(
+      uncataloguedRows().last['state'],
+      'offline',
+      reason:
+          'a registered uncatalogued session must not remain live after '
+          'the daemon stops',
+    );
   });
 
   test('a tick landing during a running refresh starts no second load; the '
