@@ -885,6 +885,17 @@ Map<String, Object?> _publicHostConnection(HostConnectionConfig host) => {
     'storage': host.sessionBridge.storage,
     'key': host.sessionBridge.key,
   },
+  // The host-session adoption contract (gh-2657) rides the public
+  // runtime profile verbatim: the web runtime reads ONLY the emitted
+  // profile, so dropping the block here would leave the boot adoption
+  // dead on web even when the product profile declares it (gh-2672).
+  // Absent stays absent — stock profiles stay byte-stable.
+  if (host.sessionAdopt != null)
+    'sessionAdopt': {
+      'storage': host.sessionAdopt!.storage,
+      'accessKey': host.sessionAdopt!.accessKey,
+      'refreshKey': host.sessionAdopt!.refreshKey,
+    },
   'defaultModel': host.defaultModel,
   if (host.modelRoles.isNotEmpty)
     'modelRoles': Map<String, Object?>.of(host.modelRoles),
