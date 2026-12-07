@@ -378,6 +378,14 @@ final class PresenceFrame {
           if (node is Map && parseAgent(node) != null)
             '${node['address']}': parseAgent(node)!,
       },
+      agentDmPubs: {
+        for (final node in (envelope.payload['agents'] as List? ?? const []))
+          if (node is Map &&
+              parseAgent(node) != null &&
+              node['dmPub'] is String &&
+              (node['dmPub'] as String).isNotEmpty)
+            '${node['address']}': node['dmPub'] as String,
+      },
       sessions: {
         for (final node in (envelope.payload['sessions'] as List? ?? const []))
           if (node is Map && parseSession(node) != null)
@@ -586,8 +594,7 @@ final class PresenceEngine {
       machine: _machine,
       agents: Map.unmodifiable(_agents),
       agentDmPubs: {
-        for (final address in _agents.keys)
-          if (dmPubFor?.call(address) != null) address: dmPubFor!(address)!,
+        for (final address in _agents.keys) address: ?dmPubFor?.call(address),
       },
       sessions: sessions,
       sessionMetadata: _budgetedSessionMetadata(exposed, metadata),

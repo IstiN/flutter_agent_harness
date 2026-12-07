@@ -12,3 +12,8 @@ scope: network
   failing every phone DM with `no roster dmPub` (2026-12-07, all devices,
   all clients). The server now also merge-preserves the key, so this is
   defense-in-depth: even replace-semantics peers cannot strip it anymore.
+
+- fix(network): presence decoding now preserves `agentDmPubs` on received
+  frames (matching the send side), and snapshot evaluates the key delegate
+  once per agent instead of repeating it for present keys.
+

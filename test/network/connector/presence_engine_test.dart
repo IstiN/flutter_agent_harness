@@ -93,12 +93,16 @@ void main() {
   test('presence agents carry dmPub from the dmPubFor delegate '
       '(fanet1 addressing must survive presence writes)', () {
     final engine = PresenceEngine(timers: FakeTimers(), clock: FakeClock());
-    engine.dmPubFor = (address) =>
-        address == 'alpha@dev-1' ? 'PUBKEY-ALPHA' : null;
+    var delegateCalls = 0;
+    engine.dmPubFor = (address) {
+      delegateCalls++;
+      return address == 'alpha@dev-1' ? 'PUBKEY-ALPHA' : null;
+    };
     engine.setAgentStates(const {
       'alpha@dev-1': AgentRunState.live,
       'beta@dev-1': AgentRunState.busy,
     });
+    delegateCalls = 0;
     final envelope = engine.snapshot().toEnvelope();
     final agents = (envelope.payload['agents']! as List)
         .cast<Map<String, Object?>>();
@@ -112,6 +116,16 @@ void main() {
     );
     expect(alpha['state'], 'live');
     expect(beta['state'], 'busy');
+    expect(
+      delegateCalls,
+      2,
+      reason: 'one lookup per agent; the guard must not repeat the delegate',
+    );
+
+    final decoded = PresenceFrame.fromEnvelope(envelope);
+    expect(decoded?.agentDmPubs, {
+      'alpha@dev-1': 'PUBKEY-ALPHA',
+    }, reason: 'presence receive must preserve the same additive dmPub field');
   });
 
   test('heartbeat constant sits inside the contract §5 window (15–30 s)', () {
