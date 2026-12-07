@@ -317,6 +317,7 @@ String stuckBackgroundHandbackText({
     '${supervisorMoved ? 'the stuck-call supervisor converted it — no steering message '
               'is pending' : 'a steering message arrived, which follows next'}.\n'
     'Log: $logPath\n'
-    'You will be notified when the job finishes; check progress with '
-    'bash_job.'
+    'You will be notified when the job finishes; when only the job '
+    'remains, do other work or end your turn instead of sleeping or '
+    'polling.'
     '${partialOutput == null || partialOutput.isEmpty ? '' : '\n\nPartial output so far:\n$partialOutput'}';

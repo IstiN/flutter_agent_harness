@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:fa/boot/host_connection_resolver.dart';
+import 'package:fa/l10n/l10n_ext.dart' show processL10n;
 import 'package:fa_ui/fa_ui.dart'
     show
         ProviderPreset,
@@ -11,13 +12,11 @@ import 'package:fa_ui/fa_ui.dart'
         providerKindForEntry;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
-
 import 'relay/ext_runtime.dart';
 
 import 'package:fa/services/provider_registry.dart';
 
 import 'agent_service.dart';
-
 
 // Part of agent_service (issue #327): the provider connection guard -
 // model/auth must resolve from the SAME registry row - plus the auth
@@ -76,8 +75,52 @@ String? providerConnectionProblem(
   bool extensionHost = false,
 }) {
   if (AgentService.isOnDeviceKind(config.providerKind)) return null;
+  // gh-2640 AC3: the placeholder boot shape is the registry's
+  // NON-RUNNABLE entry — no flow may APPLY it as a connection
+  // (reconfigure throws, boot restore refuses, relay refuses). It never
+  // produces a request; the chat waits for a real provider.
+  if (isPlaceholderConnection(config)) return noProviderConnectedMessage();
   return _modelRowMismatch(registry, config) ??
       _missingCredential(registry, config, extensionHost: extensionHost);
+}
+
+/// The model id of the placeholder boot session (main.dart's
+/// `_EmptyManagerHome.placeholderConfig`): the default chat model when no
+/// provider is connected. The registry marks this shape NON-RUNNABLE
+/// (gh-2640 AC3) — [isPlaceholderConnection] is the marker, and every
+/// send/apply/boot path refuses it before any request is built.
+const String placeholderModelId = 'placeholder';
+
+/// True when [config] is the placeholder boot shape (gh-2640): the
+/// placeholder model id on a NETWORK kind with no endpoint and no key —
+/// the post-onboarding / office-taskpane default chat that cannot serve
+/// any request. On-device kinds (webllm/transformers_js) legitimately
+/// run keyless and endpoint-less, so they are never "the placeholder".
+bool isPlaceholderConnection(AgentConfig config) {
+  if (AgentService.isOnDeviceKind(config.providerKind)) return false;
+  return config.modelId == placeholderModelId &&
+      config.baseUrl.isEmpty &&
+      config.apiKey.isEmpty;
+}
+
+/// The user-facing refusal for a run with no connected provider
+/// (gh-2640 AC1): localized via the process locale decision (the same
+/// resolution as the widget tree), English in no-binding contexts.
+String noProviderConnectedMessage() => processL10n().chatNoProviderConnected;
+
+/// The live connection as an [AgentConfig] — the request-time shape every
+/// send-path guard checks ([AgentServiceSendGuard.liveConnectionRowProblem]
+/// and `AgentServiceRuns.completeOnce`): the live provider kind + the model
+/// actually selected + the active endpoint/key. ONE construction so a new
+/// live-config field strengthens every guard together instead of the two
+/// guards drifting apart (gh-2640 rework, review digest note).
+AgentConfig liveConnectionConfig(AgentService service) {
+  return AgentConfig(
+    providerKind: service.providerKindValue,
+    modelId: service.agent.state.model.id,
+    baseUrl: service.activeBaseUrlValue,
+    apiKey: service.activeApiKey,
+  );
 }
 
 /// The registry-row half of the guard only (issue #327 review MAJOR 2):
@@ -230,18 +273,18 @@ extension AgentServiceSendGuard on AgentService {
   String? liveConnectionRowProblem() {
     final registry = bootProviderRegistry;
     if (AgentService.isOnDeviceKind(providerKindValue)) return null;
-    final config = AgentConfig(
-      providerKind: providerKindValue,
-      modelId: agent.state.model.id,
-      baseUrl: activeBaseUrlValue,
-      apiKey: activeApiKey,
-    );
+    final config = liveConnectionConfig(this);
     // Issue #633 AC2: the live trajectory shows a send dispatched with
     // model: "" — an unresolved model must fail fast BY NAME before any
     if (config.modelId.isEmpty) {
       return 'no model selected — pick a model from a provider row '
           'before sending';
     }
+    // gh-2640 AC1: the placeholder boot shape (pre-sign-in web/office
+    // default) must never produce a network request — the turn stops here
+    // with the localized "no provider connected" message instead of
+    // shipping a doomed request that dumps provider HTML into the chat.
+    if (isPlaceholderConnection(config)) return noProviderConnectedMessage();
     // Issue #327 review MAJOR 2: the registry-row half at request time.
     // Issue #633 AC2: the credential half joins it — a hosted preset or
     // CodeMie endpoint without a key on THIS surface is a guaranteed 401,
@@ -290,10 +333,16 @@ extension ProviderLinkage on AgentService {
   bool get _isPlaceholderConnection {
     final config = this.config;
     if (config == null) return false;
-    return config.modelId == 'placeholder' &&
-        config.baseUrl.isEmpty &&
-        config.apiKey.isEmpty &&
-        !AgentService.isOnDeviceKind(providerKindValue);
+    // The shared non-runnable marker (gh-2640 AC3) — the kind check rides
+    // on the service's live provider kind, not the restored config's.
+    return isPlaceholderConnection(
+      AgentConfig(
+        providerKind: providerKindValue,
+        modelId: config.modelId,
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+      ),
+    );
   }
 
   /// Registry providers that can serve the chat on this surface: a real

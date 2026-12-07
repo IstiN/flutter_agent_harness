@@ -195,4 +195,85 @@ void main() {
       expect(wallet.channelKeysFor('fa-team', 'c1'), isNull);
     });
   });
+
+  group('NetworkSessionManager adoptAccount (gh-2657)', () {
+    WalletAccount _account({
+      String access = 'jwt-a',
+      String refresh = 'jwt-r',
+      DateTime? expiresAt,
+    }) => WalletAccount(
+      provider: 'host',
+      login: 'user@example.com',
+      displayName: 'User',
+      accessToken: access,
+      refreshToken: refresh,
+      accessExpiresAt: expiresAt ?? DateTime.utc(2099, 1, 1),
+    );
+
+    test('seeds the empty wallet, sets the jwt and notifies', () async {
+      final wallet = await KeyWallet.load(MemoryWalletBackend());
+      final manager = _manager(wallet: wallet, httpClient: FakeHttpClient());
+      var notified = 0;
+      manager.addListener(() => notified++);
+
+      await manager.adoptAccount(_account());
+
+      expect(wallet.account, isNotNull);
+      expect(wallet.account!.provider, 'host');
+      expect(manager.hasAccount, isTrue);
+      expect(manager.hasJwt, isTrue);
+      expect(notified, 1);
+      // A fresh adopted token serves every account read with zero network.
+      expect(await manager.ensureFreshJwt(), 'jwt-a');
+      expect(manager.wallet.account!.accessExpiresAt, DateTime.utc(2099, 1, 1));
+    });
+
+    test('an existing wallet account wins — adoption is a no-op', () async {
+      final wallet = await KeyWallet.load(MemoryWalletBackend());
+      await wallet.saveAccount(
+        _account(access: 'jwt-old', refresh: 'jwt-r-old'),
+      );
+      final manager = _manager(wallet: wallet, httpClient: FakeHttpClient());
+      var notified = 0;
+      manager.addListener(() => notified++);
+
+      await manager.adoptAccount(_account(access: 'jwt-new'));
+
+      expect(wallet.account!.accessToken, 'jwt-old');
+      // adoptAccount itself is silent on the no-op path (ensureFreshJwt's
+      // legitimate first-token notify comes later, in its own call).
+      expect(notified, 0);
+      expect(await manager.ensureFreshJwt(), 'jwt-old');
+    });
+
+    test(
+      'an expired adopted token rotates through /api/auth/refresh',
+      () async {
+        final wallet = await KeyWallet.load(MemoryWalletBackend());
+        final httpClient = FakeHttpClient()
+          ..respond(
+            200,
+            body:
+                '{"access_token":"jwt-new","refresh_token":"jwt-r-new",'
+                '"expires_in":360}',
+          );
+        final manager = _manager(wallet: wallet, httpClient: httpClient);
+        await manager.adoptAccount(
+          _account(access: 'jwt-stale', expiresAt: DateTime.utc(2020, 1, 1)),
+        );
+
+        final jwt = await manager.ensureFreshJwt();
+
+        expect(jwt, 'jwt-new');
+        expect(wallet.account!.accessToken, 'jwt-new');
+        expect(wallet.account!.refreshToken, 'jwt-r-new');
+        expect(
+          httpClient.requests
+              .where((r) => r.url.path.endsWith('/api/auth/refresh'))
+              .length,
+          1,
+        );
+      },
+    );
+  });
 }

@@ -26,6 +26,20 @@ class TinyCapProvider extends LazyFakeProvider {
   );
 }
 
+/// Test double: an ExecutionEnv whose `remove` always fails — used to make
+/// `DriveSyncEngine.enqueueDelete` throw mid-capture.
+class _FailingRemoveEnv extends ForwardingFs {
+  _FailingRemoveEnv(super.delegate);
+
+  @override
+  Future<Result<void, FileError>> remove(
+    String path, {
+    bool recursive = false,
+    bool force = false,
+  }) async =>
+      Err(FileError(FileErrorCode.unknown, 'remove failed (test)', path: path));
+}
+
 void main() {
   const identity = CloudIdentity(
     tenantId: 'tenant-a',
@@ -118,6 +132,39 @@ void main() {
     expect(snapshot.pending.map((op) => op.path.absolute), [
       '/drive/apps/board/state.json',
     ]);
+  });
+
+  // gh-2631 R5.3: a remote DIRECTORY placeholder lists as a folder in the
+  // whole-sandbox namespace and a write under it is captured normally.
+  test('whole-sandbox mount: a remote directory lists as a directory and '
+      'writes under it are captured', () async {
+    final provider = LazyFakeProvider()
+      ..seedDir(DrivePath.parse('/drive/memory/projects'))
+      ..seed(
+        DrivePath.parse('/drive/memory/projects/todo.md'),
+        bytesOf('buy milk'),
+      );
+    final (engine, store, inner) = await wired(provider: provider);
+    final env = wholeSandboxEnvFor(inner, engine);
+    await engine.pull(scope, identity);
+
+    final root = await env.listDir('/memory');
+    final names = root.getOrThrow().map((info) => info.name).toSet();
+    expect(names, contains('projects'));
+    final dir = root.getOrThrow().firstWhere((info) => info.name == 'projects');
+    expect(dir.kind, FileKind.directory);
+
+    // The file placeholder hydrates on read (the folder itself never does).
+    final content = await env.readTextFile('/memory/projects/todo.md');
+    expect(content.getOrThrow(), 'buy milk');
+
+    // A write under the remote directory is captured like any other.
+    await env.writeFile('/memory/projects/ideas.md', 'more');
+    final snapshot = await store.load(scope.mountKey);
+    expect(
+      snapshot.pending.last.path.absolute,
+      '/drive/memory/projects/ideas.md',
+    );
   });
 
   test(
@@ -391,6 +438,37 @@ void main() {
     expect(snapshot.pending.first.delete, isTrue);
     expect(snapshot.pending.first.path.absolute, '/drive/gone.md');
     expect((await inner.readTextFile('/tmp/archived.md')).getOrThrow(), 'bye');
+  });
+
+  test('UT-CAP-RENAME-FLUSH-1: a rename whose delete arm throws still flushes '
+      'the already-queued upload (digest, rework round 2)', () async {
+    // The engine's env.remove fails → enqueueDelete throws AFTER the
+    // upload arm queued the new bytes. The capture→flush bridge must
+    // still have fired for the upload, or the upload waits for the next
+    // unrelated trigger.
+    final (engine, store, inner) = await wired();
+    final brokenDeleteEngine = DriveSyncEngine(
+      provider: LazyFakeProvider(),
+      store: store,
+      env: _FailingRemoveEnv(inner),
+      mode: DriveSyncMode.lazy,
+      operationId: () => 'op-env-0002-${store.hashCode}',
+    );
+    final env = envFor(inner, brokenDeleteEngine);
+    var flushes = 0;
+    env.onCaptured = () => flushes++;
+    await env.writeFile('/sessions/gone.md', 'bye');
+    await brokenDeleteEngine.flush(scope, identity);
+    expect(flushes, 1); // the write capture fired once
+
+    // The delete arm throws (pre-existing shape: the typed error escapes
+    // renamePath) — but the upload arm had already queued the new bytes,
+    // so the flush trigger must have fired regardless.
+    await expectLater(
+      env.renamePath('/sessions/gone.md', '/sessions/renamed.md'),
+      throwsA(isA<FileError>()),
+    );
+    expect(flushes, 2); // pre-fix: the failing delete arm swallowed it
   });
 
   test(

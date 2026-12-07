@@ -15,12 +15,6 @@ import 'image_pipeline.dart';
 // Image handling for the read tool (aliases over src/tools/image_pipeline.dart)
 // ---------------------------------------------------------------------------
 
-/// Maximum width/height for inline images (pi's `maxWidth`/`maxHeight`).
-const _defaultImageMaxDimension = defaultImageMaxDimension;
-
-/// Base64 payload budget for inline images (pi's `DEFAULT_MAX_BYTES`).
-const int _defaultImageMaxBase64Bytes = defaultImageMaxBase64Bytes;
-
 /// Internal: shared across the builtin_tools facade files.
 @internal
 const readSupportedImageFormats = supportedImageFormats;
@@ -31,20 +25,6 @@ const readSupportedImageFormats = supportedImageFormats;
 /// Internal: shared across the builtin_tools facade files.
 @internal
 typedef ReadInlineImageResult = InlineImageResult;
-
-/// Internal: shared across the builtin_tools facade files.
-@internal
-ReadInlineImageResult readProcessImage(
-  Uint8List bytes,
-  ImageFormat format, {
-  int maxDimension = _defaultImageMaxDimension,
-  int maxBase64Bytes = _defaultImageMaxBase64Bytes,
-}) => processImage(
-  bytes,
-  format,
-  maxDimension: maxDimension,
-  maxBase64Bytes: maxBase64Bytes,
-);
 
 /// Internal: shared across the builtin_tools facade files.
 @internal

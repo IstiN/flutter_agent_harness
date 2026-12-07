@@ -1901,7 +1901,11 @@ extension AgentCliSessionCommands on AgentCli {
     // CLI's live field (`_providerKind = spec.kind`), and the bare name
     // here re-wrote only the parameter — the restore never landed.
     this.providerKind = spec.kind;
-    final key = providerKeyFor(spec, built.baseUrl) ?? '';
+    // gh-2660: a keyless marker entry never reads the endpoint slot — a
+    // stale value under the deterministic name must not ride the restore.
+    final key = (entry?.keyless ?? false)
+        ? ''
+        : (providerKeyFor(spec, built.baseUrl) ?? '');
     apiKey = key;
     explicitToken = false;
     if (_restoreUsesRolesChain(entry, key)) {
@@ -1954,6 +1958,11 @@ extension AgentCliSessionCommands on AgentCli {
   bool _restoreUsesRolesChain(CustomProviderEntry? entry, String key) {
     if (!rolesDriven) return false;
     if (config.modelRolesResolver == null) return false;
+    // gh-2660: a KEYLESS marker entry rides the roles re-pin — the pin is
+    // the keyless ref (empty credential), not the plain stream the
+    // no-entry legacy fallback would bind. Only an unmarked entry without
+    // key or name takes the legacy branch.
+    if (entry?.keyless ?? false) return true;
     return !(key.isEmpty && entry?.keyName == null);
   }
 
@@ -2073,10 +2082,10 @@ extension AgentCliSessionCommands on AgentCli {
   /// the same wiring a live `/provider` switch builds. The resolved key
   /// material is seeded under the pinned key name FIRST: a store-backed
   /// key never reaches the resolver's startup snapshot. Returns true on
-  /// success; on a FAILED re-pin (`setRoleChain` mutates before
-  /// `applyToAgent` throws) rolls the chain AND the captured CLI fields
-  /// back and prints the named notes — never a raw 401 on the next turn
-  /// (AC3/E3).
+  /// success; on a FAILED re-pin (`setRoleChainAtomically` validates the
+  /// proposed chain BEFORE any mutation — gh-2661) rolls the chain AND
+  /// the captured CLI fields back and prints the named notes — never a
+  /// raw 401 on the next turn (AC3/E3).
   bool _repinRolesChain({
     required ModelRolesResolver resolver,
     required ProviderSpec spec,
@@ -2085,19 +2094,29 @@ extension AgentCliSessionCommands on AgentCli {
     required String key,
     required _RestoreWiring previous,
   }) {
-    final pinnedKeyName =
-        entry?.keyName ??
-        rolesKeyNameFor(spec.name, built.baseUrl) ??
-        scopedKeyNameForNonDefault(spec.name, built.baseUrl);
+    final keylessPin = entry?.keyless ?? false;
+    final pinnedKeyName = keylessPin
+        // gh-2660: a keyless marker entry re-pins keyless — the endpoint's
+        // deterministic slot is never derived, seeded, or probed.
+        ? null
+        : entry?.keyName ??
+              rolesKeyNameFor(spec.name, built.baseUrl) ??
+              scopedKeyNameForNonDefault(spec.name, built.baseUrl);
     if (pinnedKeyName != null && key.isNotEmpty) {
       resolver.addSecret(pinnedKeyName, key);
     }
-    // The resolver's default chain is captured too: a FAILED re-pin must
-    // restore it (setRoleChain mutates before applyToAgent throws).
+    // The resolver's default chain is captured too: a non-validation
+    // throw after a partial mutation must still find the ORIGINAL chain
+    // here (the atomic pin validates first; this capture is the safety
+    // net for everything else).
     final previousChain =
         resolver.config.roles[defaultModelRole] ?? const <ModelRef>[];
     try {
-      resolver.setDefaultChain([
+      // gh-2661 (mechanism A): the restore re-pin resolves BEFORE any
+      // mutation — a corrupt/missing pin fails the restore visibly and
+      // leaves the previous chain intact (the compensating setRoleChain
+      // below stays only as a safety net for non-validation throws).
+      resolver.setRoleChainAtomically([
         ModelRef(
           // gh-2602: the boot restore re-pins with the credential's kind —
           // a persisted triple carrying a generic kind onto a Copilot
@@ -2113,6 +2132,8 @@ extension AgentCliSessionCommands on AgentCli {
           contextWindow: built.contextWindow,
           maxTokens: built.maxTokens,
           apiKeyName: pinnedKeyName,
+          // gh-2660: the keyless restore serves the EMPTY credential.
+          keyless: keylessPin,
           // A saved entry carrying this endpoint's authHeader (issue
           // #964) must survive the restore — the roles stream serves
           // from the CHAIN entry, so a header-less ModelRef 401s even
@@ -2174,6 +2195,12 @@ extension AgentCliSessionCommands on AgentCli {
   /// provider entry (or endpoint), the expected key slot, and the fix —
   /// keys and values are never printed (AC2/E3).
   String _restoreKeyHint(CustomProviderEntry? entry, String? baseUrl) {
+    // gh-2660: a keyless marker entry needs no credential — the standard
+    // "no key" repair hint would send the user hunting for a slot the
+    // endpoint never takes.
+    if (entry?.keyless ?? false) {
+      return 'keyless provider — no credential needed';
+    }
     final keyName =
         entry?.keyName ??
         (baseUrl == null ? null : CustomProviderRegistry.keyNameFor(baseUrl));

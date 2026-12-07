@@ -652,9 +652,35 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
       return;
     }
     final provider = widget.provider;
+    // gh-2660: an entry that never remembered a key AND resolves none
+    // through the live chain is keyless BY DESIGN — the synthesized
+    // host-scoped slot must not pretend a credential exists (the endpoint
+    // would never see it probed). `requiresKey` alone cannot decide this:
+    // a host-session entry's bridged key is remembered via
+    // [ProviderRegistry.rememberSessionKey], which (the #2391 invariant)
+    // never flips the persisted marker — so the keyless claim must consult
+    // the SAME resolution chain the consumers use ([resolveProviderKey]:
+    // session keys, the entry-scoped Copilot slot, the host chain and the
+    // saved-keys store). A resolvable key keeps the NAMED row and the
+    // consumer resolves its value under [ProviderRegistry.keyNameFor].
+    final resolvedKey = switch (provider) {
+      CustomProvider custom => resolveProviderKey(
+        custom,
+        registry: widget.registry,
+        keysStore: SessionKeysScope.maybeOf(context),
+      ),
+      _ => '',
+    };
+    final keyless = switch (provider) {
+      CustomProvider custom => !custom.requiresKey && resolvedKey.isEmpty,
+      _ => false,
+    };
     final keyName = switch (provider) {
       ProviderPreset preset => hostedProviderKeyName(preset),
-      CustomProvider _ => ProviderRegistry.keyNameFor(_baseUrl),
+      CustomProvider custom =>
+        custom.requiresKey || !keyless
+            ? ProviderRegistry.keyNameFor(_baseUrl)
+            : null,
       _ => null,
     };
     // The voice only applies to the TTS slot; an empty field clears it.
@@ -672,6 +698,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
           baseUrl: _baseUrl,
           modelId: model,
           apiKeyName: keyName,
+          keyless: keyless,
           voice: voice.isEmpty ? null : voice,
           providerId: switch (provider) {
             CustomProvider custom => custom.id,

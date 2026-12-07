@@ -98,6 +98,13 @@ class _SealStream {
   final List<List<AssistantMessageEvent>> _leadScripts;
   final contexts = <Context>[];
   final lastUserTexts = <String>[];
+
+  /// The JOINED user-message texts AT call time, per [contexts] entry.
+  /// gh-2494: the drain-entry notice rides the settle reaction run's
+  /// context (queued at drain entry, delivered at the start poll), so the
+  /// last user text is not necessarily the wake payload — the settle-run
+  /// classification scans the whole snapshot.
+  final userTexts = <String>[];
   final continuations = <bool>[];
 
   String _lastUserText(Context context) {
@@ -106,6 +113,11 @@ class _SealStream {
     }
     return '';
   }
+
+  String _joinedUserTexts(Context context) => [
+    for (final message in context.messages)
+      if (message is UserMessage) messageText(message),
+  ].join('\n');
 
   bool _isToolContinuation(Context context) {
     for (final message in context.messages.reversed) {
@@ -124,6 +136,7 @@ class _SealStream {
     final last = _lastUserText(context);
     final continuation = _isToolContinuation(context);
     lastUserTexts.add(last);
+    userTexts.add(_joinedUserTexts(context));
     continuations.add(continuation);
     final List<AssistantMessageEvent> script;
     if (!continuation && _leadScripts.isNotEmpty) {
@@ -321,11 +334,13 @@ void main() {
     expect(exitCode, 0);
 
     // The reaction run happened — exactly one settle reaction (the
-    // lead run's tool continuation does not count).
+    // lead run's tool continuation does not count). gh-2494: classified
+    // over the whole call-time snapshot — the drain-entry notice rides
+    // the same context as the settle notice.
     final settleRuns = [
       for (var i = 0; i < stream.contexts.length; i++)
         if (!stream.continuations[i] &&
-            stream.lastUserTexts[i].contains(_settleMarker))
+            stream.userTexts[i].contains(_settleMarker))
           i,
     ];
     expect(settleRuns, hasLength(1));
@@ -386,7 +401,7 @@ void main() {
     final settleRuns = [
       for (var i = 0; i < stream.contexts.length; i++)
         if (!stream.continuations[i] &&
-            stream.lastUserTexts[i].contains(_settleMarker))
+            stream.userTexts[i].contains(_settleMarker))
           i,
     ];
     expect(

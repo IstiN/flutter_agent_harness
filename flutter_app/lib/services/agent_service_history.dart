@@ -5,19 +5,13 @@
 import 'dart:async';
 
 import 'package:fa_ui/fa_ui.dart'
-    show
-        FaChatExpandControl,
-        FaChatMessage,
-        FaChatService;
+    show FaChatExpandControl, FaChatMessage, FaChatService;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-
 
 import 'chat_compaction_rows.dart';
 
-
 import 'agent_service.dart';
 import 'agent_service_transcript.dart';
-
 
 /// Windowed-history internals of [AgentService] (issue #135): the
 /// paging/jump/view helpers BEHIND the [FaChatService] history
@@ -72,10 +66,7 @@ extension AgentServiceHistory on AgentService {
     // markers INSIDE the revealed range render as their own cards and
     // controls — repeated expands walk further back (AC3).
     final rows = await session.projectPathForChat(records);
-    final messages = chatRowsToFaChatMessages(
-      rows,
-      ordinaryRow: toChatMessage,
-    );
+    final messages = chatRowsToFaChatMessages(rows, ordinaryRow: toChatMessage);
     revealedHistoryRows[controlKey(control)] = messages;
     // DATA-driven revealed state (gh-2554): flip the control's payload so
     // the label survives transcript rebuilds (the row's element shifts
@@ -242,7 +233,8 @@ extension AgentServiceHistory on AgentService {
       return;
     }
     if (gen != loadGeneration) return;
-    if (historyAboveCountValue != count || windowed.cachedTotalRecords != null) {
+    if (historyAboveCountValue != count ||
+        windowed.cachedTotalRecords != null) {
       historyAboveCountValue = count;
       notify();
     }
@@ -409,25 +401,10 @@ extension AgentServiceHistory on AgentService {
     // re-appending a bubble the finalize already landed as a record —
     // a duplicate (review -FbK). There is no await between the rebuild
     // and this capture, so the fields are read atomically with the
-    // projection snapshot. The contains-check and the empty-bubble
-    // guard mirror finalizeAssistant's own invariants.
-    messages.addAll(_liveTranscriptRows().toList());
+    // projection snapshot.
+    messages.addAll(liveTranscriptRows());
     await refreshHistoryAboveAfterWindowMove(windowed, gen);
     return gen == loadGeneration;
-  }
-
-  /// Live rows the projection cannot know: in-flight tool activity
-  /// tiles and the streaming assistant/thinking bubbles, minus rows
-  /// already visible. The empty-bubble guard mirrors
-  /// finalizeAssistant's own invariant.
-  Iterable<FahChatMessage> _liveTranscriptRows() {
-    return [
-      ...inFlightToolRows.map((e) => e.row),
-      if (currentThinkingMessage case final t?) t,
-      if (currentAssistantMessage case final a?
-          when a.content.trim().isNotEmpty)
-        a,
-    ].where((row) => !messages.contains(row));
   }
 
   /// Jump within a FULL-OPEN session (the windowed-null fallback of

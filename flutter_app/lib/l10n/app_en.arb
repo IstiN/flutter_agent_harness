@@ -119,6 +119,7 @@
   "chatRecent": "Recent",
   "chatNoConversationsTitle": "No chats yet",
   "chatNoConversationsBody": "Start a local chat. Network sign-in is optional.",
+  "chatNoProviderConnected": "No model provider is connected — sign in to a provider or pick a model in Settings → Default chat model.",
   "chatNoConversationsBodyHostOnly": "Start a local chat.",
   "modelPresetHostDescription": "Available after you sign in to {name}.",
   "@modelPresetHostDescription": {
@@ -308,6 +309,8 @@
   "driveRetryAction": "Retry",
   "driveUnauthenticatedBanner": "Drive session expired — sign in again.",
   "driveSignInAction": "Sign in",
+  "driveSignInPrompt": "Files sync with Drive once you sign in.",
+  "driveSignInPromptAction": "Sign in to sync",
   "driveQuotaLabel": "{used} of {limit} used",
   "@driveQuotaLabel": {
     "placeholders": {
@@ -841,6 +844,7 @@
   "settingsRedaction": "Secret redaction",
   "settingsRedactionHint": "Mask API keys and secrets in everything Fa sends or stores. Applies immediately, no restart.",
   "toolsAvailabilityUnavailable": "Unavailable: {reason}",
+  "toolsAvailabilityRetry": "Retry",
   "githubAccountSection": "GitHub account",
   "githubAccountHint": "Connect GitHub to publish your widgets to the fa_widgets catalog.",
   "githubConnect": "Connect GitHub",

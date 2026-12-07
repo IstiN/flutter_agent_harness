@@ -247,7 +247,10 @@ void main() {
         (e) => e.kind == AgentTelemetryEventKind.error,
       );
       expect(error.httpStatus, 502);
-      expect(error.detail, '502: bad gateway');
+      // gh-2640 AC2: a non-JSON body is summarized (status + endpoint),
+      // never echoed raw.
+      expect(error.detail, startsWith('502: '));
+      expect(error.detail, contains('non-JSON'));
     });
 
     test(

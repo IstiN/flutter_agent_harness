@@ -325,6 +325,24 @@ final class NetworkSessionManager extends ChangeNotifier {
     await syncAccountNetworks();
   }
 
+  /// Adopts an externally-sourced account as this manager's own (gh-2657):
+  /// a host-only product's boot seeds the wallet with the HOST app's
+  /// persisted session (see `boot/host_session_adoption.dart`) — there is
+  /// no reachable in-app sign-in on host-only channels. A no-op when a
+  /// wallet account already exists: a real sign-in always wins. The
+  /// ordinary freshness cycle ([ensureFreshJwt]) then treats the adopted
+  /// account exactly like an OAuth one — a fresh token serves reads,
+  /// an expired one rotates through `POST {authBaseUrl}/api/auth/refresh`.
+  Future<void> adoptAccount(WalletAccount account) async {
+    if (_wallet.account != null) return;
+    await _wallet.saveAccount(account);
+    _jwt = account.accessToken;
+    _accountLogin = null;
+    _refreshRejectedAccount = null;
+    _sessionExpired = false;
+    notifyListeners();
+  }
+
   /// Returns a management client only when an account JWT is usable.
   ///
   /// Dev/injected JWTs work without a wallet account. A wallet access token

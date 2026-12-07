@@ -178,6 +178,77 @@ void main() {
     });
   });
 
+  group(
+    'gh-2640 AC2: non-200 non-JSON bodies are summarized, never dumped',
+    () {
+      const nginx405 =
+          '<html>\r\n<head><title>405 Not Allowed</title></head>\r\n'
+          '<body>\r\n<center><h1>405 Not Allowed</h1></center>\r\n'
+          '<hr><center>nginx</center>\r\n</body>\r\n</html>';
+
+      test('an HTML 405 names the status and the endpoint, no markup', () {
+        final msg = formatProviderError(
+          ProviderHttpError(
+            405,
+            nginx405,
+            requestUrl: Uri.parse(
+              'https://api.example.test/v1/chat/completions',
+            ),
+          ),
+        );
+
+        expect(msg, startsWith('405: '));
+        expect(msg, contains('api.example.test'));
+        expect(msg, contains('HTML'));
+        // The raw HTML page is NOT dumped into the transcript (gh-2640).
+        expect(msg, isNot(contains('<html>')));
+        expect(msg, isNot(contains('nginx')));
+      });
+
+      test('an HTML body without a request URL still summarizes', () {
+        final msg = formatProviderError(const ProviderHttpError(405, nginx405));
+
+        expect(msg, startsWith('405: '));
+        expect(msg, contains('the endpoint'));
+        expect(msg, contains('HTML'));
+        expect(msg, isNot(contains('<html>')));
+      });
+
+      test('a non-JSON plain-text body is summarized too', () {
+        final msg = formatProviderError(
+          ProviderHttpError(
+            502,
+            'Bad Gateway — upstream fetch failed',
+            requestUrl: Uri.parse(
+              'https://gw.example.test/v1/chat/completions',
+            ),
+          ),
+        );
+
+        expect(msg, startsWith('502: '));
+        expect(msg, contains('gw.example.test'));
+        expect(msg, contains('non-JSON'));
+        // The raw body is not echoed verbatim.
+        expect(msg, isNot(contains('upstream fetch failed')));
+      });
+
+      test('a JSON body keeps the classic status+body diagnosis', () {
+        const body = '{"error":{"message":"model not found"}}';
+        final msg = formatProviderError(
+          ProviderHttpError(
+            400,
+            body,
+            requestUrl: Uri.parse(
+              'https://api.example.test/v1/chat/completions',
+            ),
+          ),
+        );
+
+        expect(msg, '400: $body');
+      });
+    },
+  );
+
   group('text-only image drop notice (issue #638 AC1)', () {
     tearDown(() => textOnlyImageDropNotice = null);
 

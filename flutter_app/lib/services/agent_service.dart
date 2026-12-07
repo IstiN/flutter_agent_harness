@@ -33,6 +33,7 @@ import 'agent_service_inbox.dart';
 import 'agent_service_host_builder.dart';
 import 'agent_service_skills.dart';
 import 'agent_service_lifecycle.dart';
+import 'agent_service_office_readiness.dart';
 import 'agent_service_assistant.dart';
 import 'agent_service_background.dart';
 import 'agent_service_config.dart';
@@ -96,6 +97,10 @@ export 'agent_service_connection_guard.dart'
         ProviderConnectionException,
         providerConnectionProblem,
         modelRowMismatch,
+        placeholderModelId,
+        isPlaceholderConnection,
+        liveConnectionConfig,
+        noProviderConnectedMessage,
         decorateAuthErrors,
         hostQuotaMarkerPrefix,
         hostQuotaMarkerNoLink,
@@ -258,6 +263,10 @@ class AgentService extends ChangeNotifier
        skillsAccessValue = SkillsAccess.granted,
        skillTogglesStore = null,
        toolsAvailabilityStore = null,
+       // Pre-constructed-Agent path (tests): no Office bridge — the
+       // outlook.* family stays absent unless a test wires the tools
+       // itself (gh-2639).
+       officeApi = null,
        // ignore: prefer_initializing_formals
        contextWindowCap = contextWindowCap,
        // ignore: prefer_initializing_formals
@@ -659,6 +668,8 @@ class AgentService extends ChangeNotifier
     // ignore: prefer_initializing_formals
     : skillsHomeDir = skillsHomeDir,
        // ignore: prefer_initializing_formals
+       officeApi = officeApi,
+       // ignore: prefer_initializing_formals
        _capabilityOverrides = capabilityOverridesOverride,
        // ignore: prefer_initializing_formals
        watchExternalSessions = watchExternalSessions,
@@ -1032,12 +1043,9 @@ class AgentService extends ChangeNotifier
     }
 
     // gh-1409: publish the boot discovery's enabled skills — the pin
-    // registry's source set. Derived state (P2): re-published on consent
-    // and toggle changes; without this the app host's pin mechanism is a
-    // silent no-op until a settings change.
+    // registry's source set (re-published on consent/toggle changes).
     agent.operativeSkills = List.of(_bootOperativeSkills);
-    // The main agent's inbox: messages from children (agent_message to
-    // "main") and from other Fa instances arrive at turn boundaries.
+    // The main agent's inbox: children + other Fa instances (turn boundaries).
     agent.externalSteeringSource = mainInboxMessages;
     // Non-draining probe for the same inbox: mid-run mail also triggers the
     // tool phase's soft-yield so a long bash/task call does not delay it.
@@ -1089,6 +1097,8 @@ class AgentService extends ChangeNotifier
         agent.state.systemPrompt = composeSystemPrompt(config);
       },
     );
+    // gh-2653: shared Office readiness machine (post-availability wiring).
+    attachOfficeReadiness();
     // Durable facts from past sessions join the prompt asynchronously
     // (memory stores initialize lazily; recompose on arrival).
     unawaited(refreshMemorySection());
@@ -1189,6 +1199,13 @@ class AgentService extends ChangeNotifier
   /// The persisted tools store ([AgentService.create] path only);
   /// [setToolEnabled] writes through fire-and-forget.
   final ToolsAvailabilityStore? toolsAvailabilityStore;
+
+  /// The Office.js bridge this service runs over — null outside the
+  /// Outlook add-in host (gh-2639). Stored so [clone] re-wires the
+  /// outlook.* surface into the cloned session's registry: the
+  /// local-clone session open builds a fresh service that must keep the
+  /// pane's SAME bridge (the memoized boot instance).
+  final OfficeApi? officeApi;
 
   /// Home directory for user-level skill roots (desktop only; null on
   /// mobile/web). Null in tests keeps discovery deterministic.

@@ -192,6 +192,39 @@ background jobs, land partial results) before the guillotine; the exact
 value is audited in the trial's `fa-timeout-metadata.json`. With no
 adapter cap the export is absent — fa never invents a clock.
 
+### Background-job waits: end the turn (gh-2494)
+
+The bench spends real money when an agent waits for background shell
+work by polling. The measured shape: factory run 46186528757 (gh-2479)
+started `dart test` in the background, then spent **81 minutes** in 201
+`sleep 55; echo tick` cycles plus 214 `bash_job output/status` calls —
+each distinct id/argument bought a new full-history model turn and the
+run died unfinished; the gh-2554 recurrence (logs 46473574971/46495274536)
+made **499 model requests / 660 tool calls, 472 of them shell** with
+varying `sleep 420; grep` / `sleep 300; grep` waits. The working control
+(`experiment/headless-probe`, run 46196474435) armed one background job,
+ended its turn, took the settle wake, read the log once, and finished in
+4 turns at $0.0026.
+
+- **Good pattern:** arm the work (`bash background: true`) → do other
+  work or **end your turn** → the headless drain holds the run alive and
+  the settle notice starts the reaction turn → read the result once →
+  finish. The one model-visible drain-entry notice names the live job ids
+  and the quiet-liveness configuration.
+- **Bad pattern:** `sleep N; echo tick` cycles, repeated
+  `bash_job status`/`output` probes, or any wait loop — each cycle is a
+  new full-history turn and pins the runner.
+- **Shell-side observation** (only when the watcher must stay in the
+  shell): arm ONE watcher job with its own break condition —
+  `bash background: true` with something like
+  `until grep -q 'BUILD_DONE' out.log; do sleep 15; done; grep 'BUILD_DONE' out.log`
+  — then end the agent turn. One job that exits when the condition hits
+  beats a model-driven metronome.
+
+The drain ceiling (`headless.shellJobDrainMs`, 30 min) and the 10-round
+cap stay the honest fallback: a job that never settles detaches with the
+detach summary — the run exits instead of hanging.
+
 ### Shard startup failures (gh-1658)
 
 A shard whose harbor run fails with zero `result.json` files retries the
