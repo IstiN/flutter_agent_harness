@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T08:49:05.277Z",
+  "ticketKey": "gh-2675",
+  "headSha": "d19ed45b55dd6786598cf6aef181e260ebb8a8d4",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:0a2e2a301df65db6",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:f51643a2cab2d142",
+      "size": 9825
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:fddab965243f9e32",
+      "size": 4373
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:280fea7630052376",
+      "size": 3025
+    },
+    "request.md": {
+      "hash": "fnv1a64:ab9cf668d39452a4",
+      "size": 1175
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:20d3f1694769498a",
+      "size": 801
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:9ae48d4ec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:758dbe998667b4b1",
+      "size": 1240
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:ab9cf668d39452a4",
+      "size": 1175
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7AhsvJ",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".github/workflows/ci.yml:4585",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the verdict-aware guard filters `\"canceled\"` but the GitHub API emits `\"canceled\"` — the fix is a no-op**\n\nThe new jq filter excludes runs whose conclusion is `\"canceled\"`:\n\n```yaml\n--jq '[.[] | select(.conclusion != \"canceled\")] | length'\n```\n\nGitHub's REST API spells the cancelled-run conclusion with a double L — `canceled`. Verified live against this very repo during this review:\n\n```\n$ curl \"https://api.github.com/repos/IstiN/flutter_agent_harness/actions/runs?status=cancelled&per_page=1\"\n→ .workflow_runs[0].conclusion == \"cancelled\"   (2500 cancelled runs total)\n```\n\nand the docs agree (docs.github.com/en/rest/actions/workflow-runs — the enum is `action_required, cancelled, failure, neutral, skipped, stale, success, timed_out`).\n\nConsequence: `select(.conclusion != \"canceled\")` matches every real conclusion (`cancelled`, `null`, `success`, `failure` — all `!= \"canceled\"`), so `prior` still counts a cancelled dispatch exactly as before — including the run 4770455597 cancellation this PR cites as the reason for the change. The one-shot retrigger stays suppressed after a factory cancellation, which is precisely the defect the hunk claims to fix. Reproduced with jq directly:\n\n```bash\necho '[{\"conclusion\":\"cancelled\"},{\"conclusion\":null},{\"conclusion\":\"success\"}]' \\\n  | jq '[.[] | select(.conclusion != \"canceled\")] | length'   # → 3 (should be 2)\n```\n\nThe repo's own existing filters all use the correct double-L spelling — `.github/workflows/ci.yml:6273` (`== \"cancelled\"`), `scripts/watchdog_trip_check.sh:102`, `scripts/daily_publish_report.sh:42` — so this is also a deviation from established convention.\n\nFix: use `select(.conclusion != \"cancelled\")` here (and update the two comment blocks and the `ci_watchdog_tag_retrigger_guard_test.dart` string assertion, which currently asserts the wrong spelling). Note the guard test is a string-presence assertion only — it passed green while the production behavior was broken; consider a fixture-driven assertion (in the style of `scripts/watchdog_trip_selftest.sh`) that runs the jq against a payload containing a `cancelled` conclusion so this class of bug is caught behaviorally."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7AhsxJ",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/verify_pubdev_release.sh:437",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: a red `--failed` rerun now hard-exits before checking whether pub.dev actually caught up — regression of the recover-if-published path**\n\nBefore this change, when the rerun concluded non-success the script printed the error annotation but still ran the pub.dev catch-up poll, so a rerun whose **publish job succeeded while an unrelated job went red** could still conclude `status=recovered` (pub.dev is the designed source of truth for this leg — gh-1522's header says exactly that). The new flow exits 1 at this line immediately after `recover_cycle --failed`:\n\n```sh\nrecover_cycle --failed\nif [ \"$conclusion\" != \"success\" ]; then\n  echo \"::error::rerun of the $tag publish run failed again ($conclusion) — ...\"\n  exit 1          # ← pub.dev is never consulted again\nfi\n```\n\nIn this repo's environment a rerun red with publish green is not exotic — the whole gh-2675 incident class is a degraded-runner gate leg dying while other jobs succeed, and the same flake on the rerun (a non-publish leg killed on a noisy neighbor) would now fire the manual \"failed again\" alarm even though `1.0.849` is live on pub.dev.\n\nPlease preserve the old semantics: on non-success, still run `poll_caught_up` and exit 0 with `status=recovered` when the store serves the tag version; only escalate/alarm when pub.dev confirms the version never landed. The new test `rerun-red-no-escalation` asserts the no-escalation part (good) but does not cover the publish-succeeded-rerun-red case."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:1a6cfd9e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: the verdict-aware guard filters `\"canceled\"` but the GitHub API emits `\"canceled\"` — the fix is a no-op**\n\nThe new jq filter excludes runs whose conclusion is `\"canceled\"`:\n\n```yaml\n--jq '[.[] | select(.conclusion != \"canceled\")] | length'\n```\n\nGitHub's REST API spells the cancelled-run conclusion with a double L — `canceled`. Verified live against this very repo during this review:\n\n```\n$ curl \"https://api.github.com/repos/IstiN/flutter_agent_harness/actions/runs?status=cancelled&per_page=1\"\n→ .workflow_runs[0].conclusion == \"cancelled\"   (2500 cancelled runs total)\n```\n\nand the docs agree (docs.github.com/en/rest/actions/workflow-runs — the enum is `action_required, cancelled, failure, neutral, skipped, stale, success, timed_out`).\n\nConsequence: `select(.conclusion != \"canceled\")` matches every real conclusion (`cancelled`, `null`, `success`, `failure` — all `!= \"canceled\"`), so `prior` still counts a cancelled dispatch exactly as before — including the run 4770455597 cancellation this PR cites as the reason for the change. The one-shot retrigger stays suppressed after a factory cancellation, which is precisely the defect the hunk claims to fix. Reproduced with jq directly:\n\n```bash\necho '[{\"conclusion\":\"cancelled\"},{\"conclusion\":null},{\"conclusion\":\"success\"}]' \\\n  | jq '[.[] | select(.conclusion != \"canceled\")] | length'   # → 3 (should be 2)\n```\n\nThe repo's own existing filters all use the correct double-L spelling — `.github/workflows/ci.yml:6273` (`== \"cancelled\"`), `scripts/watchdog_trip_check.sh:102`, `scripts/daily_publish_report.sh:42` — so this is also a deviation from established convention.\n\nFix: use `select(.conclusion != \"cancelled\")` here (and update the two comment blocks and the `ci_watchdog_tag_retrigger_guard_test.dart` string assertion, which currently asserts the wrong spelling). Note the guard test is a string-presence assertion only — it passed green while the production behavior was broken; consider a fixture-driven assertion (in the style of `scripts/watchdog_trip_selftest.sh`) that runs the jq against a payload containing a `cancelled` conclusion so this class of bug is caught behaviorally."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:97cade33",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: a red `--failed` rerun now hard-exits before checking whether pub.dev actually caught up — regression of the recover-if-published path**\n\nBefore this change, when the rerun concluded non-success the script printed the error annotation but still ran the pub.dev catch-up poll, so a rerun whose **publish job succeeded while an unrelated job went red** could still conclude `status=recovered` (pub.dev is the designed source of truth for this leg — gh-1522's header says exactly that). The new flow exits 1 at this line immediately after `recover_cycle --failed`:\n\n```sh\nrecover_cycle --failed\nif [ \"$conclusion\" != \"success\" ]; then\n  echo \"::error::rerun of the $tag publish run failed again ($conclusion) — ...\"\n  exit 1          # ← pub.dev is never consulted again\nfi\n```\n\nIn this repo's environment a rerun red with publish green is not exotic — the whole gh-2675 incident class is a degraded-runner gate leg dying while other jobs succeed, and the same flake on the rerun (a non-publish leg killed on a noisy neighbor) would now fire the manual \"failed again\" alarm even though `1.0.849` is live on pub.dev.\n\nPlease preserve the old semantics: on non-success, still run `poll_caught_up` and exit 0 with `status=recovered` when the store serves the tag version; only escalate/alarm when pub.dev confirms the version never landed. The new test `rerun-red-no-escalation` asserts the no-escalation part (good) but does not cover the publish-succeeded-rerun-red case."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-07:cdea09c2",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The escalation logic in `verify_pubdev_release.sh` is well-structured and its 3 new behavioral tests genuinely exercise the two-rung recovery, but the ci.yml watchdog half of the fix does not work: the jq filter excludes `\"canceled\"` while the GitHub API emits `\"canceled\"` (verified live against this repo and the REST docs), so a cancelled dispatch still suppresses the one-shot retrigger — the exact defect gh-2675 set out to fix. One IMPORTANT regression in the recovery flow: a red `--failed` rerun now exits before the pub.dev catch-up check, false-alarming when publish succeeded but an unrelated job went red.\n\n**Key Issues**:\n1. 🚨 `.github/workflows/ci.yml:4585` — `select(.conclusion != \"canceled\")` never matches the API's `canceled`; the guard change is a no-op (2500 cancelled runs in this repo all carry `conclusion: \"cancelled\"`). The repo's existing filters (ci.yml:6273, watchdog_trip_check.sh:102) use the double-L spelling.\n2. ⚠️ `scripts/verify_pubdev_release.sh:437` — red rerun hard-exits before the pub.dev observation, regressing the old recover-if-published path.\n\n**Next Steps**:\n1. Change the jq filter to `!= \"cancelled\"`, update the two comment blocks and the string assertion in `ci_watchdog_tag_retrigger_guard_test.dart`; ideally add a fixture-driven assertion that runs the filter against a `cancelled` payload.\n2. After rung 1, consult pub.dev before erroring out (recover when the store serves the tag version even if the rerun concluded non-success).\n\n**Digest (not posted as threads)**:\n- `scripts/verify_pubdev_release.sh:454` — rung-2 escalation also fires on pure pub.dev replica lag >10 min; the full rerun then re-runs an already-successful publish job, which can fail on duplicate-version upload and surface a misleading \"full rerun failed\" alarm (outcome still manual attention, so digest-level)."
+    }
+  ]
+}
