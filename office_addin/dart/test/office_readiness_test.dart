@@ -220,6 +220,68 @@ void main() {
       await sub.cancel();
     });
 
+    group('attemptsStarted (gh-2680 diagnostics)', () {
+      test(
+        'starts at zero and counts exactly one attempt per start()',
+        () async {
+          final api = _SpyOfficeApi();
+          final coordinator = OfficeReadinessCoordinator(api: api);
+          expect(coordinator.attemptsStarted, 0);
+          coordinator.start();
+          await Future<void>.delayed(Duration.zero);
+          expect(coordinator.attemptsStarted, 1);
+          // Idempotent start never opens a second attempt.
+          coordinator.start();
+          await Future<void>.delayed(Duration.zero);
+          expect(coordinator.attemptsStarted, 1);
+        },
+      );
+
+      test('a refused retry (in-flight or ready) counts nothing', () async {
+        final api = _SpyOfficeApi();
+        final coordinator = OfficeReadinessCoordinator(api: api);
+        coordinator.start();
+        await Future<void>.delayed(Duration.zero);
+        expect(coordinator.retry(), isFalse, reason: 'pending is in-flight');
+        expect(coordinator.attemptsStarted, 1);
+        api.completeAttempt();
+        await Future<void>.delayed(Duration.zero);
+        expect(coordinator.retry(), isFalse, reason: 'ready never retries');
+        expect(coordinator.attemptsStarted, 1);
+      });
+
+      test('an accepted retry counts exactly one new attempt', () async {
+        final api = _SpyOfficeApi();
+        final coordinator = OfficeReadinessCoordinator(api: api);
+        coordinator.start();
+        await Future<void>.delayed(Duration.zero);
+        api.failAttempt();
+        await Future<void>.delayed(Duration.zero);
+        expect(coordinator.retry(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(coordinator.attemptsStarted, 2);
+        // Double-click while the retry attempt is in flight: refused, no count.
+        expect(coordinator.retry(), isFalse);
+        expect(coordinator.attemptsStarted, 2);
+      });
+
+      test(
+        'the counter is content-free — counts only, no errors or args',
+        () async {
+          final api = _SpyOfficeApi();
+          final coordinator = OfficeReadinessCoordinator(api: api);
+          coordinator.start();
+          await Future<void>.delayed(Duration.zero);
+          api.failAttempt(OfficeApiException('office_unavailable', 'x'));
+          await Future<void>.delayed(Duration.zero);
+          coordinator.retry();
+          await Future<void>.delayed(Duration.zero);
+          expect(coordinator.attemptsStarted, 2);
+          expect(coordinator.state, OfficeReadinessState.retrying);
+        },
+      );
+    });
+
     test(
       'per-bridge memoization: forApi returns the SAME coordinator',
       () async {
