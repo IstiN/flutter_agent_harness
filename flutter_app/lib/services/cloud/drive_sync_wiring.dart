@@ -373,7 +373,13 @@ final class DriveSyncWiring extends ChangeNotifier
     CloudIdentity identity,
   ) async {
     final syncConfig = productConfig.driveSyncConfig!;
-    final provider = JsrDriveSyncProvider(registration: registration);
+    final provider = JsrDriveSyncProvider(
+      registration: registration,
+      // BR4: deliver the CURRENT account JWT on every extension call. The
+      // default bridge credentials are null, which made every production
+      // drive call fail in-band as unauthenticated before any HTTP request.
+      credentials: () async => networkSessions?.ensureFreshJwt(),
+    );
     // R4 (gh-2631 review PRRT_…D26Y): the extension quota seeds the REAL
     // upload ceiling and the binding readiness. Best-effort: a quota-less
     // or offline extension keeps the substrate default and the provider's
