@@ -382,27 +382,10 @@ final class NetworkPresenceController
       fullSnapshot: fullSnapshot,
     );
     _catalogEntries = projection.entries;
-    if (fullSnapshot) {
-      _queueLiveRoster(fullSnapshot: true);
-      // Full roster PATCHes are additive on fa_network. Explicitly retract
-      // child rows left by pre-filter clients instead of merely omitting them.
-      if (projection.retractedIds.isNotEmpty) {
-        _queueRosterEntries(
-          sessions: [
-            for (final id in projection.retractedIds)
-              DeviceRosterSession(id: id, state: 'offline', networks: const []),
-          ],
-        );
-      }
-    } else {
-      _queueRosterEntries(
-        sessions: [
-          for (final row in projection.upserts) _catalogRosterRow(row),
-          for (final id in projection.retractedIds)
-            DeviceRosterSession(id: id, state: 'offline', networks: const []),
-        ],
-      );
-    }
+    // The catalog feeds ONLY this session's own title/snippet. Other
+    // sessions' rows (and their retractions) belong to the connector
+    // daemon, the single catalog owner — see _queueLiveRoster.
+    _queueLiveRoster();
     _connector?.presence.publishNow();
   }
 
@@ -533,9 +516,11 @@ final class NetworkPresenceController
               dmPub: _dmPubs[_agentAddress],
             ),
           ],
+          // Only our own session goes offline — never the whole catalog.
           sessions: [
             for (final row in normalizeSessionCatalog(_catalogEntries))
-              _catalogRosterRow(row, state: 'offline'),
+              if (row.id == session.sessionId)
+                _catalogRosterRow(row, state: 'offline'),
           ],
         );
       }
@@ -576,19 +561,18 @@ final class NetworkPresenceController
           dmPub: _dmPubs[_agentAddress],
         ),
       ],
-      sessions: catalogStore == null
-          ? [_liveRosterRow()]
-          : fullSnapshot
-          ? [
-              for (final row in catalog) _catalogRosterRow(row),
-              if (current == null) _liveRosterRow(),
-            ]
-          : [
-              if (current != null)
-                _catalogRosterRow(current)
-              else
-                _liveRosterRow(),
-            ],
+      // OWNERSHIP (2026-12-07): a standalone single-session presence must
+      // only ever write ITS OWN session row. Publishing the whole catalog
+      // (or retractions) raced the connector daemon — last-write-wins on
+      // the server let one CLI exit mark ~800 sessions offline and delete
+      // the daemon's live rows, which the daemon's no-op filter then never
+      // restored (names/live states vanished from every phone).
+      sessions: [
+        if (catalogStore != null && current != null)
+          _catalogRosterRow(current)
+        else
+          _liveRosterRow(),
+      ],
     );
   }
 
