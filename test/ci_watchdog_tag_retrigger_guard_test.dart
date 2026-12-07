@@ -59,7 +59,10 @@
 ///       release-dedupe is false for non-release events, so the dispatch
 ///       re-runs the full gate on the tag's exact tree), guarded to fire
 ///       ONCE per tag (a prior workflow_dispatch run for the tag ref
-///       suppresses re-firing — the loop-guard rule),
+///       suppresses re-firing — the loop-guard rule; gh-2675: the count
+///       is verdict-aware — a CANCELLED dispatch run, which the machine
+///       loop produces on every no-PR ref (tags never have PRs), is not
+///       a prior retrigger),
 ///  AC5  the retrigger needs `actions: write` on the job,
 ///  RG   the regression guard: the trip decision is fixture-self-tested
 ///       by scripts/watchdog_trip_selftest.sh (PATH-stubbed, no network,
@@ -811,7 +814,73 @@ void main() {
             'tag ref — without it a stuck-pool day re-fires a dispatch '
             'chain (the watchdog doctrine: ONE retrigger max)',
       );
+      expect(
+        run,
+        contains('select(.conclusion != "cancelled")'),
+        reason:
+            'gh-2675: a CANCELLED dispatch run is never a verdict (the '
+            'machine loop cancelled the v1.0.849 retrigger, run '
+            '4770455597, two minutes in — a tag ref has no open PR). '
+            'Counting it would poison every future retrigger of the '
+            'tag; an in-flight one (conclusion null) still counts, '
+            'so a live retrigger is never double-fired. The filter MUST '
+            'use the API spelling `cancelled` (double L — ci.yml:6273, '
+            'watchdog_trip_check.sh, daily_publish_report.sh); a '
+            'single-L filter matches every real conclusion and the '
+            'guard silently stops working',
+      );
     });
+
+    test(
+      'gh-2675: the guard counts BEHAVIORALLY — run the actual jq program '
+      'from ci.yml against a fixture (the string assertion alone passed '
+      'green while the single-L spelling made the filter a no-op)',
+      () {
+        final steps = _jobSteps(jobs, 'watchdog');
+        final tagStep = steps
+            .where(
+              (s) =>
+                  (s['run']?.toString() ?? '').contains('gh workflow run'),
+            )
+            .single;
+        final run = tagStep['run'].toString();
+        final match = RegExp("--jq '([^']+)'").firstMatch(run);
+        expect(
+          match,
+          isNotNull,
+          reason: 'the one-shot guard must carry a jq program',
+        );
+        final program = match!.group(1)!;
+        // The v1.0.849 census shape: one factory-cancelled dispatch, one
+        // in-flight dispatch, one concluded-green dispatch, one
+        // concluded-red dispatch. A verdict-aware count is 3 (the
+        // cancelled one is not a verdict); the broken single-L filter
+        // counted 4 and suppressed the retrigger forever.
+        final fixture = File(
+          '${Directory.systemTemp.path}/gh2675_watchdog_guard_fixture.json',
+        )..writeAsStringSync(
+            '[{"conclusion":"cancelled"},{"conclusion":null},'
+            '{"conclusion":"success"},{"conclusion":"failure"}]',
+          );
+        try {
+          final result = Process.runSync('jq', ['-r', program, fixture.path]);
+          expect(
+            result.exitCode,
+            0,
+            reason: 'the jq program from ci.yml must parse: ${result.stderr}',
+          );
+          expect(
+            result.stdout.toString().trim(),
+            '3',
+            reason:
+                'the cancelled dispatch must NOT count; the in-flight '
+                '(null conclusion) and both concluded dispatches must',
+          );
+        } finally {
+          fixture.deleteSync();
+        }
+      },
+    );
 
     test('the PR arm keeps its empty-commit retrigger', () {
       final stepsText = ciText;
