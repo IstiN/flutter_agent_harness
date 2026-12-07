@@ -34,6 +34,15 @@ const officeReadinessPendingNote =
 const officeReadinessUnavailableNote =
     'Office mail unavailable. Check the Office.js CDN/network, then Retry.';
 
+/// Transient note for the gh-2680 `ready-without-registry-install`
+/// mismatch: the handshake completed but a consumer's registry install
+/// has not landed (yet). Content-free — the family name and the
+/// recovering action only; the reconcile path installs in the same
+/// session and the note disappears on the next prompt rebuild.
+const officeReadinessInstallingNote =
+    'Office is ready; the outlook.* mail tools are being installed for '
+    'this session…';
+
 final class OfficeReadinessCoordinator {
   // ignore: prefer_initializing_formals — private field, public named param.
   OfficeReadinessCoordinator({
@@ -62,6 +71,13 @@ final class OfficeReadinessCoordinator {
   bool _started = false;
   bool _disposed = false;
 
+  /// Content-free attempts counter (gh-2680 diagnostics): how many bounded
+  /// handshake attempts this coordinator has STARTED (the initial `start()`
+  /// plus every accepted Retry). Counts only — never arguments, errors, or
+  /// mail content — so the Settings/diagnostic surfaces can report "the
+  /// stage and how many tries" without leaking anything.
+  int _attemptsStarted = 0;
+
   /// Monotonic attempt token: a completion from an older attempt (or from
   /// before dispose) must never mutate newer state.
   int _generation = 0;
@@ -71,6 +87,10 @@ final class OfficeReadinessCoordinator {
   OfficeReadinessState get state => _state;
 
   bool get isReady => _state == OfficeReadinessState.ready;
+
+  /// Content-free count of bounded handshake attempts started so far
+  /// (gh-2680 diagnostics). See [_attemptsStarted].
+  int get attemptsStarted => _attemptsStarted;
 
   /// Broadcast of every state transition (pending → ready, pending →
   /// unavailable, unavailable → retrying → ready/unavailable).
@@ -110,6 +130,7 @@ final class OfficeReadinessCoordinator {
   }
 
   void _runAttempt() {
+    _attemptsStarted++;
     final generation = ++_generation;
     unawaited(_observe(generation));
   }
