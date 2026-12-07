@@ -287,12 +287,19 @@ platforms (including Windows) currently report a descriptor-only no-op.
   harness protects its session store as `deny` and `<cwd>/.fah/cubes`
   as `ro`), and the loaded manifest file itself is pinned `ro`. A
   protection only narrows — no manifest mount, however specific, can
-  re-open it — and is enforced in the fs guard (including recursive
-  removes of an ancestor), the policy engine (operands, `$HOME`/`~`
-  forms, globs and recursive walkers such as `grep -r`/`find` aimed at
-  an ancestor) and the kernel profiles (macOS rules emitted last;
-  Linux hides `deny` paths under an empty read-only tmpfs and re-binds
-  `ro` paths read-only). Protections are not part of the cache key.
+  re-open it. The fs guard enforces both `deny` and `ro`, including
+  recursive removes of an ancestor. The policy engine checks shell
+  redirects and screens command operands against `deny` paths, including
+  `$HOME`/`~` forms, globs and recursive walkers aimed at an ancestor.
+  It does not check whether command operands write to `ro` paths. In
+  `backend: policy` or after an `allowDegrade` fallback, a subprocess can
+  therefore still modify the manifest. For A/B runs that require
+  read-only manifests and a private session store, use `backend: kernel`
+  on a host with an enforcing backend and keep `allowDegrade` off.
+  The kernel profiles apply the protections (macOS rules emitted last;
+  Linux hides `deny` directories under an empty read-only tmpfs and
+  re-binds `ro` paths read-only). Protections are not part of the cache
+  key.
 - **No side-channel guarantees.** Timing, cache and similar side
   channels are out of scope for the Dart layer.
 - **Kernel = hard boundary.** As the policy engine's own contract states:
