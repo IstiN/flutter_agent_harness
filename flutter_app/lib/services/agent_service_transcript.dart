@@ -121,6 +121,26 @@ FahChatMessage toChatMessage(Message message) {
 /// removed and a single system note lands where the newest one was, so
 /// the transcript reads as resolved instead of stuck.
 extension AgentServiceTranscript on AgentService {
+  /// Live rows a records-only transcript rebuild cannot know: the
+  /// in-flight tool activity tiles and the streaming
+  /// assistant/thinking bubbles, minus rows already visible. The
+  /// empty-bubble guard mirrors finalizeAssistant's own invariant.
+  /// View-rebuild paths MUST re-append these after they clear
+  /// [messages] (gh-2651: the over-window relief runs mid-run — a
+  /// rebuild that drops them would strand the streamed reply; the user
+  /// watches the rest of the turn render nowhere). Lives on the
+  /// transcript facade next to its caller, not on the God class
+  /// (2800-line loc ceiling, gh-2651 review).
+  Iterable<FahChatMessage> liveTranscriptRows() {
+    return [
+      ...inFlightToolRows.map((e) => e.row),
+      if (currentThinkingMessage case final t?) t,
+      if (currentAssistantMessage case final a?
+          when a.content.trim().isNotEmpty)
+        a,
+    ].where((row) => !messages.contains(row));
+  }
+
   void resolveAuthExpiredCards() {
     final staleIndexes = <int>[
       for (var i = 0; i < messages.length; i++)

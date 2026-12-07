@@ -2589,24 +2589,6 @@ class AgentService extends ChangeNotifier
   /// transcript (issue #1159 review -Fl1).
   final List<({String toolName, FahChatMessage row})> inFlightToolRows = [];
 
-  /// Live rows a records-only transcript rebuild cannot know: the
-  /// in-flight tool activity tiles and the streaming
-  /// assistant/thinking bubbles, minus rows already visible. The
-  /// empty-bubble guard mirrors finalizeAssistant's own invariant.
-  /// View-rebuild paths MUST re-append these after they clear
-  /// [messages] (gh-2651: the over-window relief runs mid-run — a
-  /// rebuild that drops them would strand the streamed reply; the user
-  /// watches the rest of the turn render nowhere).
-  Iterable<FahChatMessage> liveTranscriptRows() {
-    return [
-      ...inFlightToolRows.map((e) => e.row),
-      if (currentThinkingMessage case final t?) t,
-      if (currentAssistantMessage case final a?
-          when a.content.trim().isNotEmpty)
-        a,
-    ].where((row) => !messages.contains(row));
-  }
-
   /// Aborts the current run, if any.
   @override
   void abort() => agent.abort();

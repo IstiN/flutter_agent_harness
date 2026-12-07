@@ -95,6 +95,63 @@ void main() {
     );
   });
 
+  testWidgets('AC4 at the ticket scale: a 100+-message history survives a '
+      'streaming run — frame-by-frame counts never drop, no row leaves '
+      'the tree', (tester) async {
+    final service = _StreamingHistoryService(100);
+    // Final transcript: 100 history + thinking + streaming reply + 5
+    // tool-tile pairs + 5 per-turn replies = 116 rows.
+    await _pump(tester, service, capacity: 116);
+
+    final preStreamCount = _tileCount(tester);
+    expect(
+      preStreamCount,
+      100,
+      reason:
+          'the viewport renders the whole '
+          '100-row history before the stream',
+    );
+    _expectHistory(tester, 100, 'before the stream');
+
+    final counts = <int>[];
+    void record(String at) {
+      counts.add(_tileCount(tester));
+      expect(
+        _tileCount(tester),
+        greaterThanOrEqualTo(preStreamCount),
+        reason: 'a stream frame blanked/dropped rows at $at: $counts',
+      );
+      _expectHistory(tester, 100, 'mid-stream at $at');
+    }
+
+    await _step(tester, () {
+      service
+        ..streaming = true
+        ..thinking(1);
+    });
+    record('stream start');
+    for (var t = 0; t < 5; t++) {
+      await _step(tester, () => service.toolCall('bash $t', 'ok $t'));
+      record('tool $t');
+      await _step(tester, () {
+        service
+          ..streaming = true
+          ..assistantDelta('turn $t ')
+          ..finalizeAssistant('turn $t done');
+      });
+      record('turn $t');
+    }
+    await _step(tester, () => service.endRun());
+    record('stream end');
+
+    expect(
+      _tileCount(tester),
+      service.rows.length,
+      reason: 'every transcript row renders exactly once after the run',
+    );
+    _expectHistory(tester, 100, 'after the run');
+  });
+
   testWidgets('AC2: the rendered list matches the transcript order '
       '(newest first) after a run with 10+ tool calls', (tester) async {
     final service = _StreamingHistoryService(30);
