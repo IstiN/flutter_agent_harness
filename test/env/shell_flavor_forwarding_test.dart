@@ -85,4 +85,14 @@ void main() {
   test('a plain memory env does not advertise the capability', () {
     expect(MemoryExecutionEnv(), isNot(isA<ShellFlavorReporting>()));
   });
+
+  test('the cmd flavor forwards through the decorator chain (gh-2691)', () async {
+    resetShellFlavorDetection();
+    detectShellFlavorProbeOverride = () async => ShellFlavor.cmd;
+    expect(
+      await CwdOverrideEnv(LocalExecutionEnv()).shellFlavor(),
+      ShellFlavor.cmd,
+    );
+    expect(await LocalExecutionEnv().shellFlavor(), ShellFlavor.cmd);
+  });
 }
