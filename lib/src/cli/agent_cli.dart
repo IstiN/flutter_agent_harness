@@ -2147,6 +2147,16 @@ class AgentCli {
   @internal
   var memorySection = '';
 
+  /// The cached spawn-time shell-facts prompt section (gh-2691): which
+  /// interpreter executes the `bash` tool on this host and its syntax
+  /// contract. Probed asynchronously at boot (`refreshShellFactsSection`
+  /// in agent_cli_prompt.dart) via the env's [ShellFlavorReporting]
+  /// capability — hosts/envs that cannot report render nothing. The
+  /// prompt composition itself stays synchronous; the refresh code lives
+  /// in agent_cli_prompt.dart.
+  @internal
+  var shellFactsSection = '';
+
   /// Reference to the active TUI controller so asynchronous model-list updates
   /// can refresh the picker while it is open.
   @internal
