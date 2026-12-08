@@ -106,6 +106,13 @@ extension _FaChatScreenSync on _FaChatScreenState {
       // History loads / batches land as one non-animated pass: rows are
       // read from disk and must appear as one frame, not slide in.
       replaceAll: (rows) => _chatController.setMessages(rows, animated: false),
+      // Single-row delta ops are non-animated too: a removal keeps its
+      // element (and the row's GlobalKey) mounted for the whole removal
+      // animation, so a remove + re-append of the SAME id within one
+      // frame (decrypted-history reload) would reserve that GlobalKey
+      // twice and crash the tree.
+      insertRow: (row) => _chatController.insertMessage(row, animated: false),
+      removeRow: (row) => _chatController.removeMessage(row, animated: false),
     );
     _handshakeComplete = false;
     _handshakeQueue.clear();

@@ -467,7 +467,7 @@ final class NetworkSession extends ChangeNotifier {
     state.nextCursor = null;
     state.historyResolved = false;
     state.loadError = null;
-    await _loadHistoryPage(channelId, state);
+    await _loadHistoryPage(channelId, state, notifyLoading: false);
   }
 
   /// Pages the next chunk of older history into the channel store.
@@ -550,11 +550,24 @@ final class NetworkSession extends ChangeNotifier {
       error.statusCode == 404 &&
       error.message.toLowerCase().contains('unknown cursor');
 
-  Future<void> _loadHistoryPage(String channelId, ChannelState state) async {
+  /// [notifyLoading] suppresses the `loading = true` notification: the
+  /// key-reload and store-rebuild paths clear `messages` before calling
+  /// in, and a notification there would publish the EMPTY transcript —
+  /// the delta pipeline then emits a remove for every row and a
+  /// remove+re-append pair for the SAME id once the fresh page lands,
+  /// which stale-mates the chat list's outgoing-item bookkeeping (the
+  /// re-appended row renders with the OLD content). Those callers notify
+  /// once at the end instead, so the publisher sees a single content
+  /// change and emits one update delta.
+  Future<void> _loadHistoryPage(
+    String channelId,
+    ChannelState state, {
+    bool notifyLoading = true,
+  }) async {
     final revision = state._revision;
     state.loading = true;
     state.loadError = null;
-    notifyListeners();
+    if (notifyLoading) notifyListeners();
     try {
       final page = await _listHistoryPage(channelId, state);
       if (!_isCurrentChannelState(channelId, state, revision)) return;
@@ -928,7 +941,7 @@ final class NetworkSession extends ChangeNotifier {
       state.seen.clear();
       state.nextCursor = null;
       state.historyResolved = false;
-      await _loadHistoryPage(entry.key, state);
+      await _loadHistoryPage(entry.key, state, notifyLoading: false);
     }
     notifyListeners();
   }
