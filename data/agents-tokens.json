@@ -2,17 +2,6 @@
   "pr-2388": [
     {
       "leg": "review",
-      "at": "2026-11-24T00:59:23Z",
-      "prompt": 328643,
-      "completion": 27350,
-      "total": 355993,
-      "cacheRead": 5379968,
-      "requests": 88,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-24T02:01:24Z",
       "prompt": 67393,
       "completion": 15268,
@@ -7294,6 +7283,17 @@
       "prompt": 218501,
       "completion": 0,
       "total": 218501,
+      "cacheRead": 0,
+      "requests": 2,
+      "source": "estimated",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-08T01:18:21Z",
+      "prompt": 221579,
+      "completion": 0,
+      "total": 221579,
       "cacheRead": 0,
       "requests": 2,
       "source": "estimated",
