@@ -259,13 +259,15 @@ final class ConnectorAutostartBackfill {
 
   /// Maps the installer's typed outcome onto the backfill result, stamping
   /// only managed success ([AutoStartInstalled] /
-  /// [AutoStartAlreadyRunning]) with [version].
+  /// [AutoStartAlreadyRunning] / [AutoStartRestarted]) with [version].
   Future<AutostartBackfillResult> _backfillOutcome(
     AutoStartResult result,
     String version,
   ) async {
     switch (result) {
-      case AutoStartInstalled() || AutoStartAlreadyRunning():
+      case AutoStartInstalled() ||
+          AutoStartAlreadyRunning() ||
+          AutoStartRestarted():
         var stampWritten = false;
         try {
           if (version.isNotEmpty) await _stampWriter(version);

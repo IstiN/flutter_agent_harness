@@ -347,6 +347,7 @@ void main() {
         expect(processes, [
           ['tar', '-xzf', anything, '-C', anything],
           ['chmod', '+x', target.path],
+          [target.path, 'connector', 'restart'],
         ]);
       }
     });
@@ -473,13 +474,14 @@ void main() {
           },
         );
         expect(code, 0);
-        expect(processes.length, 2);
+        expect(processes.length, 3);
         expect(processes[1], [
           'pub',
           'global',
           'activate',
           'flutter_agent_harness',
         ]);
+        expect(processes[2], ['connector', 'restart']);
       },
     );
   });
@@ -845,6 +847,15 @@ void main() {
             'installing into <install_dir>/lib is the gh-1574 bug — '
             'the binary looks in <exe_dir>/../lib',
       );
+      for (final path in ['site/install.sh.template', 'site/install.sh']) {
+        expect(
+          File(path).readAsStringSync(),
+          contains(r'"$install_dir/fa" connector restart'),
+          reason:
+              '$path must restart an already-managed daemon after '
+              'replacing the executable',
+        );
+      }
     });
 
     test('the POSIX installers surface lib-copy failures (gh-1574 r2)', () {
@@ -913,6 +924,7 @@ void main() {
       if (!Platform.isWindows) {
         expect(processes, [
           ['chmod', '+x', target.path],
+          [target.path, 'connector', 'restart'],
         ]);
       }
     });
