@@ -7497,5 +7497,18 @@
       "source": "estimated",
       "model": "glm-5.3-flash"
     }
+  ],
+  "issue-2703": [
+    {
+      "leg": "dev",
+      "at": "2026-12-08T06:44:59Z",
+      "prompt": 6913,
+      "completion": 0,
+      "total": 6913,
+      "cacheRead": 0,
+      "requests": 1,
+      "source": "estimated",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
