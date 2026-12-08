@@ -442,6 +442,7 @@ void main() {
         'lsp',
         'sqlite',
         'mcp',
+        'working_set',
         'dap',
       });
     });

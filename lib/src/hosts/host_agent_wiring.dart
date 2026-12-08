@@ -130,12 +130,18 @@ final class SandboxServices {
   final CubeFsProbe? pathProbe;
   final void Function(String message)? onWarning;
 
+  /// Host paths every cube clamps regardless of its manifest (see
+  /// [SandboxedExecutionEnv.protectedPaths]): the CLI denies its session
+  /// store and pins the project cube manifests read-only.
+  final List<CubeMount> protectedPaths;
+
   const SandboxServices({
     this.spec,
     this.homeDir,
     this.os,
     this.pathProbe,
     this.onWarning,
+    this.protectedPaths = const [],
   });
 }
 
@@ -1282,6 +1288,7 @@ WiredAgentCore wireAgentCore({
       pathProbe: sandbox.pathProbe,
       os: sandbox.os,
       onWarning: sandbox.onWarning,
+      protectedPaths: sandbox.protectedPaths,
     );
     env = sandboxEnv;
   }

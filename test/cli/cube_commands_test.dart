@@ -74,6 +74,8 @@ spec:
     String? cubeSource,
     String? osName = 'linux',
     String? homeDir,
+    ToolsConfig? runtimeTools,
+    AgentLoadMode? loadMode,
     Future<void> Function()? onCubeSettingsChanged,
     http.Client? cubeRegistryClient,
   }) {
@@ -87,6 +89,8 @@ spec:
         cubeSource: cubeSource,
         osName: osName,
         homeDir: homeDir,
+        runtimeTools: runtimeTools,
+        loadMode: loadMode ?? AgentLoadMode.defaultMode,
         onCubeSettingsChanged: onCubeSettingsChanged,
         cubeRegistryClient: cubeRegistryClient,
       ),
@@ -166,6 +170,117 @@ spec:
     expect(out, contains('cube: dev active'));
     expect(out, contains('cube: off (full host access)'));
     expect(out, contains('cube: disabled (full host access)'));
+  });
+
+  test('agentTools withholds tools while the cube is active', () async {
+    await writeCube('narrow', '''
+apiVersion: fa/v1
+kind: Cube
+metadata:
+  name: narrow
+spec:
+  tools:
+    allow: [ls]
+  agentTools:
+    allow: [read, ls]
+    deny: [ls]
+''');
+    final fake = FakeStreamFunction([]);
+    final cli = cliFor(fake.call);
+    bool offered(String name) =>
+        cli.agent.state.tools.any((t) => t.name == name);
+    final run = cli.run();
+    await waitFor(() => offered('write'));
+    io.sendLine('/cube use narrow');
+    await waitFor(() => !offered('write'));
+    expect(offered('read'), isTrue);
+    expect(offered('ls'), isFalse);
+    io.sendLine('/cube');
+    await waitFor(() => io.out.toString().contains('agent tools:'));
+    expect(io.out.toString(), contains('agent tools: ls, read (deny ls)'));
+    io.sendLine('/cube off');
+    await waitFor(() => offered('write'));
+    io.sendLine('/exit');
+    await run;
+  });
+
+  test(
+    'agentTools also withholds working_set and the others surface',
+    () async {
+      await writeCube('l1-tools', '''
+apiVersion: fa/v1
+kind: Cube
+metadata:
+  name: l1-tools
+spec:
+  agentTools:
+    allow: [read, ls, edit, write, bash, session_search, ask]
+''');
+      final fake = FakeStreamFunction([]);
+      final cli = cliFor(
+        fake.call,
+        runtimeTools: const ToolsConfig(
+          tools: {
+            'bash_job': true,
+            'compact_expand': true,
+            'obligations': true,
+            'checkpoint': true,
+            'working_set': true,
+          },
+        ),
+        loadMode: AgentLoadMode.omp,
+      );
+      bool offered(String name) =>
+          cli.agent.state.tools.any((t) => t.name == name);
+      final run = cli.run();
+      await waitFor(
+        () =>
+            cli.toolGate.resolution != null &&
+            offered('write') &&
+            offered('working_set'),
+      );
+      expect(offered('working_set'), isTrue);
+      expect(cli.toolGate.discoveryEnabled, isTrue);
+
+      io.sendLine('/cube use l1-tools');
+      await waitFor(() => cli.cubeEnv.activeSpec?.name == 'l1-tools');
+      expect(offered('working_set'), isFalse);
+      expect(offered('others'), isFalse);
+      expect(cli.toolGate.discoveryEnabled, isFalse);
+
+      io.sendLine('/cube off');
+      await waitFor(() => cli.cubeEnv.activeSpec == null && offered('write'));
+      expect(offered('working_set'), isTrue);
+      expect(cli.toolGate.discoveryEnabled, isTrue);
+      io.sendLine('/exit');
+      await run;
+    },
+  );
+
+  test('the session store and cube manifests are host-protected', () async {
+    await writeCube('wide', '''
+apiVersion: fa/v1
+kind: Cube
+metadata:
+  name: wide
+spec:
+  filesystem:
+    mounts:
+      - {path: /, access: rw}
+''');
+    await env.writeFile('/sessions/other/a.jsonl', '{"answer": 42}');
+    final fake = FakeStreamFunction([]);
+    final cli = cliFor(fake.call);
+    final run = cli.run();
+    io.sendLine('/cube use wide');
+    await waitFor(() => io.out.toString().contains('cube: wide active'));
+    expect((await cli.cubeEnv.writeFile('/tmp/x', 'x')).isOk, isTrue);
+    final read = await cli.cubeEnv.readTextFile('/sessions/other/a.jsonl');
+    expect(read.isOk, isFalse);
+    final write = await cli.cubeEnv.writeFile('.fah/cubes/wide.yaml', 'x');
+    expect(write.errorOrNull!.code, FileErrorCode.permissionDenied);
+    io.sendLine('/exit');
+    await run;
   });
 
   test('/cube use of a missing cube prints the resolver error', () async {
