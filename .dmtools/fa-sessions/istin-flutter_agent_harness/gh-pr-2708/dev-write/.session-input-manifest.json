@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-08T14:40:43.474Z",
+  "ticketKey": "pr-2708",
+  "headSha": "f99041926318f4aa841e93c064577e2bded836a7",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2f9742c45686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:4bf5e41062cec24a",
+      "size": 105982
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:7d587c83db8f9710",
+      "size": 3011448
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:4c10f22860a0930d",
+      "size": 312
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:03f8b18048a0160a",
+      "size": 7410
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:949d77cae5bda32a",
+      "size": 5108
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:15b3372a6955dd6e",
+      "size": 1862
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:55d04718dcb2112a",
+      "size": 2659
+    },
+    "request.md": {
+      "hash": "fnv1a64:df2b4d094a77de1d",
+      "size": 2322
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:d8a88f9c4f7d09cf",
+      "size": 730
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:37e7a7dec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:4d7683c614e32e06",
+      "size": 2389
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:df2b4d094a77de1d",
+      "size": 2322
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7BOf5S",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/messaging/file_messaging_repository.dart:375",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: archive write path is still derived from the raw payload `id`**\n\nThis PR correctly stops deriving the *remove* path from the payload `id` (the enumerated `path` is now unlinked — the gh-2706 fix itself). But the *write* on the previous line still builds the archive name from the same untrusted payload field:\n\n```dart\n(await _env.writeFile(\n  '${_readDir(agentId)}/${_fileName(message)}',   // '<message.id>.json'\n  jsonEncode(message.toJson()),\n)).getOrThrow();\n```\n\nAn out-of-band drop (the exact writer class this PR now tolerates) can carry an `id` with path separators: `id: \"../inbox/x\"` makes the drain write `read/../inbox/x.json` — i.e. back into its own inbox, re-arming the redelivery loop the PR fixes — and more `../` segments land the file outside the mailbox root. First-party traffic is safe (`newMessageId()` only emits digits/underscores/base36), so nothing in this PR regresses; and a writer able to drop into `inbox/` can write those paths directly, so no privilege boundary is crossed — this is defense-in-depth, not a blocker.\n\nCheap hardening while the line is being touched: validate the parsed `id` in `_readAllWithPaths` (e.g. reject ids failing the `newMessageId` shape, or run them through a `sanitizeAgentId`-style `_unsafeChars` filter) so a hostile payload can never steer a write path. Could also ride the ticket's follow-up card for out-of-band drop hardening if you prefer to keep this PR minimal."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:4e9b045d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: archive write path is still derived from the raw payload `id`**\n\nThis PR correctly stops deriving the *remove* path from the payload `id` (the enumerated `path` is now unlinked — the gh-2706 fix itself). But the *write* on the previous line still builds the archive name from the same untrusted payload field:\n\n```dart\n(await _env.writeFile(\n  '${_readDir(agentId)}/${_fileName(message)}',   // '<message.id>.json'\n  jsonEncode(message.toJson()),\n)).getOrThrow();\n```\n\nAn out-of-band drop (the exact writer class this PR now tolerates) can carry an `id` with path separators: `id: \"../inbox/x\"` makes the drain write `read/../inbox/x.json` — i.e. back into its own inbox, re-arming the redelivery loop the PR fixes — and more `../` segments land the file outside the mailbox root. First-party traffic is safe (`newMessageId()` only emits digits/underscores/base36), so nothing in this PR regresses; and a writer able to drop into `inbox/` can write those paths directly, so no privilege boundary is crossed — this is defense-in-depth, not a blocker.\n\nCheap hardening while the line is being touched: validate the parsed `id` in `_readAllWithPaths` (e.g. reject ids failing the `newMessageId` shape, or run them through a `sanitizeAgentId`-style `_unsafeChars` filter) so a hostile payload can never steer a write path. Could also ride the ticket's follow-up card for out-of-band drop hardening if you prefer to keep this PR minimal."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:195f5e5f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The fix matches the ticket's proposed approach exactly — `_drain()` now unlinks the enumerated inbox path instead of a path recomputed from the payload `id`, and `peek`/first-party `drain` behavior is unchanged (`_readAll` is a projection of the new `_readAllWithPaths`). Verified locally: `dart test test/messaging/file_messaging_repository_test.dart` → **51 passed**, including the three new tests covering ticket ACs 1–3 (name≠id drop consumed exactly once, mixed name==id/name≠id inbox drains fully, `drainById` on a mismatched-name drop leaves nothing pending); the two full-suite failures reported in the PR description are wall-clock perf bounds in `test/redact/perf_test.dart` under 6-shard concurrency — the redactor is untouched by this change and the file passes in isolation, so this is not CI breakage from the PR.\n\n**Key Issues**:\n- 💡 1 suggestion (posted inline): the archive *write* path is still `<message.id>.json` built from the raw payload `id` — hostile ids like `../inbox/x` can steer the write back into the inbox or outside the mailbox root. Defense-in-depth only (no privilege boundary crossed); sanitize/validate the parsed id or fold it into the follow-up out-of-band-drop hardening card.\n- Digest: `test/messaging/file_messaging_repository_test.dart:137` — the `drainById` mismatched-name test could also assert the `read/<id>.json` archive entry (already covered by the other two tests).\n\n**Next Steps**:\n1. Optionally harden the payload-id → file-name write path (see inline suggestion) — not merge-gating.\n2. Land as-is otherwise; the two follow-up cards (injection idempotence gate, cross-root send guard) are correctly scoped out as separate tickets per ticket.md."
+    }
+  ]
+}
