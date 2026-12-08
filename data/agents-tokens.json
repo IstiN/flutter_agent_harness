@@ -7362,6 +7362,17 @@
       "requests": 2,
       "source": "estimated",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-08T04:13:51Z",
+      "prompt": 37365,
+      "completion": 0,
+      "total": 37365,
+      "cacheRead": 0,
+      "requests": 2,
+      "source": "estimated",
+      "model": "glm-5.3-flash"
     }
   ]
 }
