@@ -11,7 +11,8 @@
 /// tests have one source of truth.
 ///
 /// Since GOAL #28 (issue #2416) `defaultMode` is the owner's partition:
-/// thirteen essential tool NAMES (the keep-12 plus `session_search`,
+/// essential tool NAMES (the keep-12 plus `session_search` and
+/// `working_set`,
 /// [essentialToolNamesByLoadMode])
 /// load into the schema, everything else defers to the `others` discovery
 /// surface, and the capability-bound media/decide and outlook tools stay
@@ -90,7 +91,16 @@ const discoveryEnabledByLoadMode = <AgentLoadMode, bool>{
 ///   deferred call: the hello gate favors the leaner base).
 const essentialToolIdsByLoadMode = <AgentLoadMode, Set<String>>{
   AgentLoadMode.pi: {'read', 'write', 'edit', 'bash'},
-  AgentLoadMode.omp: {'read', 'write', 'edit', 'bash', 'ls', 'task', 'ask'},
+  AgentLoadMode.omp: {
+    'read',
+    'write',
+    'edit',
+    'bash',
+    'ls',
+    'task',
+    'ask',
+    'working_set',
+  },
 };
 
 /// The default partition's ESSENTIAL tool NAMES (GOAL #28, issue #2416 —
@@ -118,8 +128,10 @@ const essentialToolNamesByLoadMode = <AgentLoadMode, Set<String>>{
     // an ALWAYS-ON tool — the prompt-recall contract pins it registered
     // under BOTH compaction engines (agent_cli_prompt_recall_test), so
     // it rides the keep set despite the card's tier table (row 19 said
-    // deferred). The keep set is thirteen names; the deferred set is 17.
+    // deferred). `working_set` is a host-owned helper, also kept here so
+    // the default partition preserves its always-available behavior.
     'session_search',
+    'working_set',
   },
 };
 

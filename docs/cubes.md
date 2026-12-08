@@ -114,6 +114,26 @@ full env scrubbing; inherited variables ride along).
 | `allow` | string list | Command word(s) that may run. An entry matches exactly, as a word-boundary prefix (`git push` matches `git push -f`), or with a trailing `*` as a character-level prefix (`git*` matches `git` and `gitk`). Empty (or absent) = deny everything. |
 | `deny` | string list | Always refused, even when `allow` matches. Deny wins. |
 
+### `spec.agentTools`
+
+Narrows the host's **agent tool surface** (tool availability ids such as
+`read`, `write`, `bash`, `session_search`, `web_search`, `task`, `mcp`) —
+unlike `spec.tools`, which gates shell command words. Opt-in: an absent
+section leaves every tool available and keeps the cache key unchanged.
+
+| Key | Type | Notes |
+|---|---|---|
+| `allow` | string list | Only these tools are offered. A trailing `*` is a prefix match; `*` alone keeps every tool. |
+| `deny` | string list | Always withheld; deny wins over allow. |
+
+The presets emit level surfaces: **L1** — `read`, `ls`, `edit`, `write`,
+`bash` (`grep`/`find` run through it, clamped to the app axis),
+`session_search`, `ask` (no web, subagents or MCP); **L2** — L1 plus
+`web_search` (covers `web_fetch`, still behind `spec.network`) and `task`
+(subagents); **L3** — `*`. The host applies the policy as the deepest
+tool-availability scope, so user config cannot re-enable a withheld tool
+while the cube is active.
+
 ### `spec.network`
 
 `allow` / `deny` rule lists. A rule is a bare host string (any port) or
@@ -262,6 +282,24 @@ platforms (including Windows) currently report a descriptor-only no-op.
   operands are unchecked. (The fs guard itself resolves symlinks to the
   real target — see `spec.filesystem` above; the residual check-to-open
   swap race is documented on `CubeFsGuard`.)
+- **Host-protected paths clamp every grant.** The host passes paths the
+  agent must never reach (`SandboxedExecutionEnv.protectedPaths`; the
+  harness protects its session store as `deny` and `<cwd>/.fah/cubes`
+  as `ro`), and the loaded manifest file itself is pinned `ro`. A
+  protection only narrows — no manifest mount, however specific, can
+  re-open it. The fs guard enforces both `deny` and `ro`, including
+  recursive removes of an ancestor. The policy engine checks shell
+  redirects and screens command operands against `deny` paths, including
+  `$HOME`/`~` forms, globs and recursive walkers aimed at an ancestor.
+  It does not check whether command operands write to `ro` paths. In
+  `backend: policy` or after an `allowDegrade` fallback, a subprocess can
+  therefore still modify the manifest. For A/B runs that require
+  read-only manifests and a private session store, use `backend: kernel`
+  on a host with an enforcing backend and keep `allowDegrade` off.
+  The kernel profiles apply the protections (macOS rules emitted last;
+  Linux hides `deny` directories under an empty read-only tmpfs and
+  re-binds `ro` paths read-only). Protections are not part of the cache
+  key.
 - **No side-channel guarantees.** Timing, cache and similar side
   channels are out of scope for the Dart layer.
 - **Kernel = hard boundary.** As the policy engine's own contract states:

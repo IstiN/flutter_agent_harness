@@ -72,19 +72,20 @@ final class CubeFsGuard implements FileSystem {
   /// paths against the real root).
   CubeFsPolicy get _policy => _workspaceRoot == null
       ? spec.filesystem
-      : CubeFsPolicy(workspace: _workspaceRoot, mounts: spec.filesystem.mounts);
+      : spec.filesystem.withWorkspace(_workspaceRoot);
+
+  /// [path] made absolute against the delegate cwd.
+  String _absolute(String path) =>
+      path.startsWith('/') ? path : '${_delegate.cwd}/$path';
 
   /// The access level for [path] plus — with a probe — the resolved
   /// canonical path to open, with relative paths resolved against the
   /// delegate cwd first.
-  AccessResolved _accessFor(String path) {
-    final resolved = path.startsWith('/') ? path : '${_delegate.cwd}/$path';
-    return _policy.accessForResolved(
-      resolved,
-      homeDir: _homeDir,
-      probe: _pathProbe,
-    );
-  }
+  AccessResolved _accessFor(String path) => _policy.accessForResolved(
+    _absolute(path),
+    homeDir: _homeDir,
+    probe: _pathProbe,
+  );
 
   /// The guard-prefixed denial message for [path] at [access].
   String _message(String path, CubePathAccess access) =>
@@ -137,6 +138,17 @@ final class CubeFsGuard implements FileSystem {
   }) {
     final (error, target) = _writeCheck(path);
     if (error != null) return Future.value(Err(error));
+    if (recursive &&
+        _policy.protectsWithin(_absolute(target), homeDir: _homeDir)) {
+      return Future.value(
+        Err(
+          FileError(
+            FileErrorCode.permissionDenied,
+            'fa_cube[${spec.name}]: $path contains a protected path',
+          ),
+        ),
+      );
+    }
     return _delegate.remove(target, recursive: recursive, force: force);
   }
 

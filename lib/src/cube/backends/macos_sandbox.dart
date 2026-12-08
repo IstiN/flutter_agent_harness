@@ -92,6 +92,11 @@ final class MacOsSandboxBackend
     for (final mount in _deepestLast(mounts)) {
       _mountRules(buffer, mount);
     }
+    // Host protections emit LAST: the kernel applies the last matching rule
+    // per class, so no workspace or mount allow can re-open them.
+    for (final mount in spec.filesystem.protectedMounts) {
+      _protectedRules(buffer, mount);
+    }
     buffer.writeln(
       spec.network.allowsAnyNetwork ? '(allow network*)' : '(deny network*)',
     );
@@ -206,6 +211,19 @@ void _mountRules(StringBuffer buffer, CubeMount mount) {
         buffer
           ..writeln('(allow file-read* (subpath "$path"))')
           ..writeln('(allow file-write* (subpath "$path"))');
+    }
+  }
+}
+
+/// SBPL clamps for one host-protected path: `deny` loses reads and
+/// writes, `ro` loses writes. Never an allow — protections only narrow.
+void _protectedRules(StringBuffer buffer, CubeMount mount) {
+  for (final path in _resolvedVariants(mount.path)) {
+    if (mount.access == CubePathAccess.deny) {
+      buffer.writeln('(deny file-read* (subpath "$path"))');
+    }
+    if (mount.access != CubePathAccess.readWrite) {
+      buffer.writeln('(deny file-write* (subpath "$path"))');
     }
   }
 }

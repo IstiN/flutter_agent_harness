@@ -56,6 +56,29 @@
             }
           }
         },
+        "agentTools": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The host's agent tool surface (tool availability ids such as read, write, bash, web_search, task, mcp). Absent = every tool available; with allow only the listed tools are offered; deny always wins.",
+          "properties": {
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Agent tool id; may end with '*' for a prefix match ('*' alone = every tool)."
+              }
+            },
+            "deny": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "Agent tool id always withheld; deny wins over allow."
+              }
+            }
+          }
+        },
         "network": {
           "type": "object",
           "additionalProperties": false,

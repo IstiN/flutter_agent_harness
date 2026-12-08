@@ -4,9 +4,8 @@
 
 /// gh-2423 C1 (AC1, AC11) — `working_set` on every host at birth: the tool
 /// registers through `wireAgentCore` for ALL SEVEN built-in profiles (cli,
-/// macos, ios, android, web, extension, outlook) with no host capability
-/// and no availability id (outside the `tools:` scope stack — no load
-/// mode or config can hide it), keeps the read tier, and survives
+/// macos, ios, android, web, extension, outlook) with no host capability,
+/// keeps the read tier, and survives
 /// `toolSurfaceFor` for every built-in task agent type including the
 /// read-only ones (children keep it). gh-210's `recite_goal` is gone
 /// (AC4).
@@ -62,20 +61,17 @@ void main() {
     }
   });
 
-  group('outside the tools: scope stack', () {
-    test(
-      'no availability id — no config key, load mode or gate can hide it',
-      () {
-        expect(toolAvailabilityIdOf('working_set'), isNull);
-        expect(knownToolIds, isNot(contains('working_set')));
-        expect(
-          coreToolFamilies.values.any((n) => n.contains('working_set')),
-          isFalse,
-        );
-        // gh-210's id retired with its tool.
-        expect(knownToolIds, isNot(contains('recite_goal')));
-        expect(coreToolFamilies.containsKey('recite_goal'), isFalse);
-      },
-    );
+  group('CLI availability wiring', () {
+    test('uses a CLI host availability id, not a core tool family', () {
+      expect(toolAvailabilityIdOf('working_set'), isNull);
+      expect(knownToolIds, contains('working_set'));
+      expect(
+        coreToolFamilies.values.any((n) => n.contains('working_set')),
+        isFalse,
+      );
+      // gh-210's id retired with its tool.
+      expect(knownToolIds, isNot(contains('recite_goal')));
+      expect(coreToolFamilies.containsKey('recite_goal'), isFalse);
+    });
   });
 }

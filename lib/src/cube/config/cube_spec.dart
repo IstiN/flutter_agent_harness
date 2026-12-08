@@ -9,6 +9,7 @@
 ///   description: "..."       # optional
 /// spec:
 ///   tools: ...
+///   agentTools: ...            # optional, the host's agent tool surface
 ///   backend: policy           # optional, 'policy' (default) | 'kernel'
 ///   network: ...
 ///   filesystem: ...
@@ -32,6 +33,7 @@ import 'package:yaml/yaml.dart';
 
 import '../../exceptions.dart';
 
+import 'agent_tool_policy.dart';
 import 'cache_policy.dart';
 import 'env_policy.dart';
 import 'fs_policy.dart';
@@ -80,6 +82,8 @@ final class CubeSpec {
     this.env = const CubeEnvPolicy(),
     this.resources = const CubeResourceLimits(),
     this.cache = const CubeCachePolicy(),
+    this.agentTools = const CubeAgentToolPolicy(),
+    this.sourcePath,
   });
 
   /// Cube name, `^[a-z][a-z0-9-]*$` (enforced at parse).
@@ -102,17 +106,48 @@ final class CubeSpec {
   /// A copy of this spec with [allowDegrade] set — the `/cube use
   /// --allow-degrade` opt-in path (SEC-05: degrade only via explicit
   /// opt-in, never silently).
-  CubeSpec withAllowDegrade({bool allowDegrade = true}) => CubeSpec(
+  CubeSpec withAllowDegrade({bool allowDegrade = true}) =>
+      _copy(allowDegrade: allowDegrade);
+
+  /// A copy whose filesystem policy carries the host's [protectedPaths]
+  /// plus — when the manifest came from a file — the manifest itself as
+  /// read-only: a cube never lets its prisoner rewrite its own prison.
+  /// Protections only narrow access (see [CubeFsPolicy.protectedMounts]);
+  /// they stay out of [toCanonicalMap], so cache keys are unaffected.
+  CubeSpec withHostProtections(List<CubeMount> protectedPaths) {
+    final source = sourcePath;
+    final manifest = source == null
+        ? const <CubeMount>[]
+        : [CubeMount(path: source, access: CubePathAccess.readOnly)];
+    return _copy(
+      filesystem: filesystem.withProtectedMounts([
+        ...protectedPaths,
+        ...manifest,
+      ]),
+    );
+  }
+
+  /// A copy remembering [path] (absolute) as the manifest file — the
+  /// resolver stamps it so [withHostProtections] can pin the file.
+  CubeSpec withSourcePath(String path) => _copy(sourcePath: path);
+
+  CubeSpec _copy({
+    bool? allowDegrade,
+    CubeFsPolicy? filesystem,
+    String? sourcePath,
+  }) => CubeSpec(
     name: name,
     description: description,
     backend: backend,
-    allowDegrade: allowDegrade,
+    allowDegrade: allowDegrade ?? this.allowDegrade,
     tools: tools,
     network: network,
-    filesystem: filesystem,
+    filesystem: filesystem ?? this.filesystem,
     env: env,
     resources: resources,
     cache: cache,
+    agentTools: agentTools,
+    sourcePath: sourcePath ?? this.sourcePath,
   );
 
   /// Which command words may run.
@@ -132,6 +167,13 @@ final class CubeSpec {
 
   /// Cache behavior.
   final CubeCachePolicy cache;
+
+  /// Which of the host's agent tools the model may be offered.
+  final CubeAgentToolPolicy agentTools;
+
+  /// The absolute manifest file the resolver read; `null` for presets and
+  /// specs parsed or built in code.
+  final String? sourcePath;
 
   /// Parses a whole cube yaml document. [sourcePath] names the document in
   /// error messages (default `'cube'`).
@@ -190,6 +232,7 @@ final class CubeSpec {
       'backend',
       'allowDegrade',
       'tools',
+      'agentTools',
       'network',
       'filesystem',
       'env',
@@ -213,6 +256,7 @@ final class CubeSpec {
       env: CubeEnvPolicy.fromYaml(spec?['env']),
       resources: CubeResourceLimits.fromYaml(spec?['resources']),
       cache: CubeCachePolicy.fromYaml(spec?['cache']),
+      agentTools: CubeAgentToolPolicy.fromYaml(spec?['agentTools']),
     );
   }
 
@@ -222,6 +266,7 @@ final class CubeSpec {
   /// policy always produce an equal map — this is the content-addressed
   /// cache key input.
   Map<String, Object?> toCanonicalMap() {
+    final agentToolsCanonical = agentTools.toCanonicalMap();
     return {
       'apiVersion': 'fa/v1',
       'kind': 'Cube',
@@ -234,6 +279,8 @@ final class CubeSpec {
         // Omitted when false so existing specs keep byte-identical cache
         // keys.
         if (allowDegrade) 'allowDegrade': true,
+        // Omitted when unrestricted, like allowDegrade.
+        'agentTools': ?agentToolsCanonical,
         'cache': {
           'enabled': cache.enabled,
           if (cache.paths.isNotEmpty) 'paths': [...cache.paths]..sort(),

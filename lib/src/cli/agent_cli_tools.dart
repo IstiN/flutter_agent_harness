@@ -150,7 +150,10 @@ extension AgentCliTools on AgentCli {
   /// [coreToolFamilies] (whose mappings come through
   /// [toolAvailabilityIdOf]): the lsp tool carries its own id here
   /// because it is host-wired, like dap.
-  static const _hostToolIds = <String, String>{'lsp': 'lsp'};
+  static const _hostToolIds = <String, String>{
+    'lsp': 'lsp',
+    'working_set': 'working_set',
+  };
 
   /// Groups the full static tool set by availability id, from the SAME
   /// instances the constructor registered. The boot hook stores this map
@@ -205,6 +208,7 @@ extension AgentCliTools on AgentCli {
       'memory': on,
       'schedule_message': on,
       'session_search': on,
+      'working_set': on,
       'ask': on,
       'request_secret': on,
       'task': on,
@@ -364,15 +368,33 @@ extension AgentCliTools on AgentCli {
           ToolScope.global => state.global,
           ToolScope.project => state.project,
           ToolScope.session => state.session,
-          ToolScope.runtime =>
+          ToolScope.runtime => _cubeToolClamp().mergedOver(
             piActive
                 ? piToolsOverride()
                 : config.runtimeTools ?? const ToolsConfig(),
+          ),
           // Never reached: toolScopeStack carries no builtin floor.
           ToolScope.builtin => const ToolsConfig(),
         },
       ),
   ];
+
+  /// The active cube's `agentTools` as the deepest runtime clamp: every
+  /// tool id (and live `mcp:<server>`) the cube withholds is forced off,
+  /// so no shallower scope, `--tools` or the pi override can re-enable it
+  /// while the cube is active. No cube or no section → no clamp.
+  ToolsConfig _cubeToolClamp() {
+    final policy = cubeEnv.activeSpec?.agentTools;
+    if (policy == null || !policy.restricts) return const ToolsConfig();
+    return ToolsConfig(
+      tools: {
+        for (final id in knownToolIds)
+          if (!policy.permits(id)) id: false,
+        for (final server in _liveMcpServerIds())
+          if (!policy.permits('mcp:$server')) 'mcp:$server': false,
+      },
+    );
+  }
 
   /// Registers or unregisters the `others` discovery surface (GOAL #28,
   /// issue #2416) so the registry matches the LIVE load mode and the LIVE
@@ -388,8 +410,12 @@ extension AgentCliTools on AgentCli {
     // The gate's tombstone pointer follows the live mode too (issue #680
     // review): only a registered discovery surface may be named in the
     // deferred tombstone.
+    final agentTools = cubeEnv.activeSpec?.agentTools;
     toolGate.discoveryEnabled =
-        discoveryEnabledByLoadMode[liveLoadMode] == true;
+        discoveryEnabledByLoadMode[liveLoadMode] == true &&
+        (agentTools == null ||
+            !agentTools.restricts ||
+            agentTools.permits(othersToolName));
     if (!toolGate.discoveryEnabled || toolGate.discoverableToolNames.isEmpty) {
       if (toolRegistry.contains(othersToolName)) {
         toolRegistry.unregister(othersToolName);

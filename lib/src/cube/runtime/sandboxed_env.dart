@@ -44,6 +44,12 @@ final class SandboxedExecutionEnv
   /// spec sets `allowDegrade: true`, in which case it runs in pure policy
   /// mode, announced through [onWarning] with a loud `fa_cube[<name>]:`
   /// line. `effectiveBackend` reports what actually runs.
+  ///
+  /// [protectedPaths] are host clamps applied on top of EVERY spec this env
+  /// enforces (see [CubeSpec.withHostProtections]): e.g. the session store
+  /// as `deny` and the project's cube manifests as `ro`. Relative paths
+  /// resolve against the delegate cwd. The manifest the spec was read from
+  /// is always pinned read-only as well.
   SandboxedExecutionEnv(
     this._delegate,
     CubeSpec? spec, {
@@ -52,7 +58,17 @@ final class SandboxedExecutionEnv
     CubeFsProbe? pathProbe,
     String? os,
     void Function(String message)? onWarning,
-  }) : _homeDir = homeDir,
+    List<CubeMount> protectedPaths = const [],
+  }) : _protectedPaths = [
+         for (final mount in protectedPaths)
+           CubeMount(
+             path: mount.path.startsWith('/') || mount.path.startsWith('~')
+                 ? mount.path
+                 : '${_delegate.cwd}/${mount.path}',
+             access: mount.access,
+           ),
+       ],
+       _homeDir = homeDir,
        _workspaceRoot = workspaceRoot,
        _pathProbe = pathProbe,
        _os = os,
@@ -66,6 +82,7 @@ final class SandboxedExecutionEnv
   }
 
   final String? _homeDir;
+  final List<CubeMount> _protectedPaths;
   final ExecutionEnv _delegate;
   final String? _workspaceRoot;
   final CubeFsProbe? _pathProbe;
@@ -200,16 +217,17 @@ final class SandboxedExecutionEnv
   /// pick it up on their next call.
   void updateSpec(CubeSpec spec) {
     _shellSpec = spec;
+    final enforced = enforcedSpec(spec);
     _guard = CubeFsGuard(
       _delegate,
-      spec,
+      enforced,
       homeDir: _homeDir,
       workspaceRoot: _workspaceRoot,
       pathProbe: _pathProbe,
     );
     _shell = SandboxedShell(
       _delegate,
-      spec,
+      enforced,
       fs: _delegate,
       os: _os,
       homeDir: _homeDir,
@@ -217,11 +235,25 @@ final class SandboxedExecutionEnv
       pathProbe: _pathProbe,
     );
     _engine = CubePolicyEngine(
-      spec,
+      enforced,
       homeDir: _homeDir,
       workspaceRoot: _delegate.cwd,
       pathProbe: _pathProbe,
     );
+  }
+
+  /// [spec] as actually enforced: the host protections (with `~` expanded
+  /// for the kernel profile, which cannot) layered on top.
+  CubeSpec enforcedSpec(CubeSpec spec) => spec.withHostProtections([
+    for (final mount in _protectedPaths)
+      CubeMount(path: _expandHome(mount.path), access: mount.access),
+  ]);
+
+  String _expandHome(String path) {
+    final home = _homeDir;
+    if (home == null) return path;
+    if (path == '~') return home;
+    return path.startsWith('~/') ? '$home${path.substring(1)}' : path;
   }
 
   /// Leaves sandbox mode: every operation forwards untouched.

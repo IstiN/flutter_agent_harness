@@ -554,6 +554,13 @@ class AgentCli {
           os: config.osName,
           pathProbe: config.fsProbe,
           onWarning: (message) => io.writeln(tuiWarning(message)),
+          protectedPaths: [
+            CubeMount(path: config.sessionRoot, access: CubePathAccess.deny),
+            const CubeMount(
+              path: '.fah/cubes',
+              access: CubePathAccess.readOnly,
+            ),
+          ],
         ),
         snapshots: snapshotStore,
         webSearch: config.webSearchConfig,
