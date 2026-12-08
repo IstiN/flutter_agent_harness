@@ -7565,5 +7565,18 @@
       "source": "estimated",
       "model": "glm-5.3-flash"
     }
+  ],
+  "pr-2705": [
+    {
+      "leg": "review",
+      "at": "2026-12-08T09:19:23Z",
+      "prompt": 24946,
+      "completion": 0,
+      "total": 24946,
+      "cacheRead": 0,
+      "requests": 2,
+      "source": "estimated",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
