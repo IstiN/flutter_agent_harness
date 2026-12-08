@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-08T20:53:37.438Z",
+  "ticketKey": "gh-2712",
+  "headSha": "004cb2ee310b3cc8d62c6273fcf7f85998b746a4",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:458944af3dd36a8f",
+      "size": 6973
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:6bc25770931d387d",
+      "size": 7905
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1c385cf4b62b9f20",
+      "size": 3528
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:0dea915a1a698063",
+      "size": 3107
+    },
+    "request.md": {
+      "hash": "fnv1a64:bee21a6cc988c3ff",
+      "size": 653
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:8bf20c7004dc12d3",
+      "size": 819
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:ac153e47c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:afb062957426a121",
+      "size": 712
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:bee21a6cc988c3ff",
+      "size": 653
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7BaqZK",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/test/session_search_test.dart:47",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `_measureMs` divides µs by 100 — the gate measures 10× the milliseconds, so the shipped gate enforces ~1.6 ms real against the documented 16 ms budget**\n\n`session_search_test.dart:47`:\n\n```dart\n/// Wall-clock elapsed ms of one [body] execution (the real clock).\ndouble _measureMs(void Function() body) {\n  final watch = Stopwatch()..start();\n  body();\n  watch.stop();\n  return watch.elapsedMicroseconds / 100.0;\n}\n```\n\n`1 ms = 1000 µs`, so µs → ms is **`/ 1000.0`**. `/ 100.0` returns **10× the milliseconds**. The repo's own precedent does it correctly — `test/cli/wrap_ansi_line_perf_test.dart:219` (the exact rule this PR adopts): `times[i] = measure(() => wrapAnsiLine(line, width)) / 1000.0;` where `measure` also returns `elapsedMicroseconds`.\n\nMeasured on this runner (fresh isolate, 10× warm-up, 20 timed runs of the identical 500-row AC5 fixture): min 985 µs / median **1979 µs** / max 4105 µs — i.e. real steady state **0.99 / 1.98 / 4.11 ms**, which `_measureMs` reports as **9.85 / 19.79 / 41.05** against the `lessThan(16.0)` budget. The effective budget is therefore **1.6 ms real — below the actual steady-state median**. The gate only passes locally because min-of-3 attempt medians occasionally dips under 16.0 (best ≈ 13–15); on the CI shard runners (4-vCPU ARM, `--concurrency 4` sibling load, the same class that produced the 21.6/24.8 ms reds) every attempt will read above 16.0 and the gate reds again — re-breaking the exact tag-train leg this PR exists to fix, now with a failure reason that misreports the 10×-inflated number as \"ms\".\n\nFix:\n\n```dart\nreturn watch.elapsedMicroseconds / 1000.0;\n```\n\nWith that single change the documented headroom the PR claims (steady state 2–4 ms vs the unchanged 16 ms budget, ~4–8×) becomes real, and the min-of-3-median rule has room to do its job. The scripted-clock pins are unaffected (they inject ms-scale values directly), so they stay green either way — which is exactly why this can ship as a silent CI-breaker."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7Baqej",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/test/session_search_test.dart:137",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: doc comment says \"one untimed JIT warm-up\" — the code does 10**\n\n`session_search_test.dart:137`:\n\n```dart\n/// Median over 5 timed runs of the 500-row filter, one untimed JIT\n/// warm-up first (same shape as the wrap gate's median-of-runs\n/// helper: the warm-up runs outside the measure wrapper and never\n/// reaches a scripted clock).\n```\n\nThe wrap gate's `medianWrapMs` indeed does one untimed warm-up, but this helper deliberately runs a **10-iteration** warm-up loop (the inline comment below it explains why: a fresh isolate needs more than one untimed call). The doc contradicts the code right under it — and the warm-up count is the load-bearing part of the fix, so the doc should not undersell it. Suggest: \"…10 untimed JIT warm-ups first (the wrap gate uses one; a fresh isolate needs more — see the comment below)\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:76ad3300",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `_measureMs` divides µs by 100 — the gate measures 10× the milliseconds, so the shipped gate enforces ~1.6 ms real against the documented 16 ms budget**\n\n`session_search_test.dart:47`:\n\n```dart\n/// Wall-clock elapsed ms of one [body] execution (the real clock).\ndouble _measureMs(void Function() body) {\n  final watch = Stopwatch()..start();\n  body();\n  watch.stop();\n  return watch.elapsedMicroseconds / 100.0;\n}\n```\n\n`1 ms = 1000 µs`, so µs → ms is **`/ 1000.0`**. `/ 100.0` returns **10× the milliseconds**. The repo's own precedent does it correctly — `test/cli/wrap_ansi_line_perf_test.dart:219` (the exact rule this PR adopts): `times[i] = measure(() => wrapAnsiLine(line, width)) / 1000.0;` where `measure` also returns `elapsedMicroseconds`.\n\nMeasured on this runner (fresh isolate, 10× warm-up, 20 timed runs of the identical 500-row AC5 fixture): min 985 µs / median **1979 µs** / max 4105 µs — i.e. real steady state **0.99 / 1.98 / 4.11 ms**, which `_measureMs` reports as **9.85 / 19.79 / 41.05** against the `lessThan(16.0)` budget. The effective budget is therefore **1.6 ms real — below the actual steady-state median**. The gate only passes locally because min-of-3 attempt medians occasionally dips under 16.0 (best ≈ 13–15); on the CI shard runners (4-vCPU ARM, `--concurrency 4` sibling load, the same class that produced the 21.6/24.8 ms reds) every attempt will read above 16.0 and the gate reds again — re-breaking the exact tag-train leg this PR exists to fix, now with a failure reason that misreports the 10×-inflated number as \"ms\".\n\nFix:\n\n```dart\nreturn watch.elapsedMicroseconds / 1000.0;\n```\n\nWith that single change the documented headroom the PR claims (steady state 2–4 ms vs the unchanged 16 ms budget, ~4–8×) becomes real, and the min-of-3-median rule has room to do its job. The scripted-clock pins are unaffected (they inject ms-scale values directly), so they stay green either way — which is exactly why this can ship as a silent CI-breaker."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:270ba21d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: doc comment says \"one untimed JIT warm-up\" — the code does 10**\n\n`session_search_test.dart:137`:\n\n```dart\n/// Median over 5 timed runs of the 500-row filter, one untimed JIT\n/// warm-up first (same shape as the wrap gate's median-of-runs\n/// helper: the warm-up runs outside the measure wrapper and never\n/// reaches a scripted clock).\n```\n\nThe wrap gate's `medianWrapMs` indeed does one untimed warm-up, but this helper deliberately runs a **10-iteration** warm-up loop (the inline comment below it explains why: a fresh isolate needs more than one untimed call). The doc contradicts the code right under it — and the warm-up count is the load-bearing part of the fix, so the doc should not undersell it. Suggest: \"…10 untimed JIT warm-ups first (the wrap gate uses one; a fresh isolate needs more — see the comment below)\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:6682b2ba",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The AC5 gate hardening (warm-up + min-of-3 attempt medians + scripted pins) is the right shape and follows the repo's pinned wrap-gate rule, but `_measureMs` divides µs by **100.0** instead of 1000.0, so the gate measures 10× the milliseconds and enforces ~1.6 ms real against the documented 16 ms budget — measured steady state here is 1.98 ms real (reads 19.79), meaning the gate reds again on the CI shard runners and re-breaks the tag train this PR fixes.\n\n**Key Issues**:\n- 🚨 BLOCKING — flutter_app/test/session_search_test.dart:47 — µs→ms conversion off by 10×; measured evidence in the inline comment (probe: median 1979 µs real reads 19.79 vs the 16.0 budget; precedent `/ 1000.0` at test/cli/wrap_ansi_line_perf_test.dart:219).\n\n**Next Steps**:\n1. Fix line 47: `return watch.elapsedMicroseconds / 1000.0;` — one-character-class fix; budget stays 16 ms and the claimed 4–8× steady-state headroom becomes real.\n2. Re-run the AC5 group on a loaded runner (or locally with `--concurrency 4` siblings) to see the headroom under the corrected scale.\n\n**Digest** (ranked, non-thread):\n- flutter_app/test/session_search_test.dart:189 — the scripted clocks execute the timed body (`body(); return script[call++];`), unlike the wrap gate's post-gh-2192 `ContendedClock`, which never executes the body and reds via a hermeticity guard if it ever does. The verdict here is still a pure function of the script (real elapsed time is discarded), so determinism holds — but the two pins now model contention differently; worth aligning or noting the difference."
+    }
+  ]
+}
