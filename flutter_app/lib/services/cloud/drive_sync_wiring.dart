@@ -165,6 +165,16 @@ final class DriveSyncWiring extends ChangeNotifier
   bool _migrated = false;
   bool _disposed = false;
 
+  /// gh-2699: fires after the wiring's initial pull settles, so a host
+  /// that listed the raw namespace BEFORE the wiring resolved (the
+  /// second device's session boot) can drop its cached listing and
+  /// re-list the now-wired namespace without an app restart.
+  final StreamController<void> _remoteContentReady =
+      StreamController<void>.broadcast();
+
+  /// Broadcast signal — one event per wiring whose initial pull settled.
+  Stream<void> get remoteContentReady => _remoteContentReady.stream;
+
   /// The monotonic auth fence of this process. Only a REAL credential
   /// change bumps it — a session-manager notification that resolves the
   /// SAME jwt returns the cached identity untouched (a spurious notify
@@ -230,6 +240,7 @@ final class DriveSyncWiring extends ChangeNotifier
     _controller?.dispose();
     _controller = null;
     syncEnv.unwireIdentity();
+    unawaited(_remoteContentReady.close());
     super.dispose();
   }
 
@@ -439,10 +450,29 @@ final class DriveSyncWiring extends ChangeNotifier
     // reconnect is invisible to the user. Scheduled arm: a failing store
     // records on the controller, it never rejects unobserved.
     unawaited(_flushQueued(controller));
+    // gh-2699: the second device's session boot lists BEFORE the wiring
+    // resolves, so pull once here (awaited: the bridge calls must be
+    // complete when start() returns, keeping call-counting tests
+    // deterministic) and then signal hosts to refresh cached listings.
+    await _initialPull(controller);
     _log(
       'Files = Drive wired (mode: ${syncConfig.mode.name}, '
       'readiness: ${_readiness?.level.name})',
     );
+  }
+
+  /// gh-2699: best-effort first pull right after wiring. Never throws — a
+  /// transient failure is logged and the controller records `lastError`;
+  /// [remoteContentReady] still fires so the host re-lists (the refresh is
+  /// idempotent, a stale listing is worse than a redundant one).
+  Future<void> _initialPull(DriveSyncController controller) async {
+    if (_disposed) return;
+    try {
+      await controller.pull();
+    } on Object catch (error) {
+      _log('initial drive pull failed: $error', level: 90);
+    }
+    if (!_disposed) _remoteContentReady.add(null);
   }
 
   Future<void> _flushQueued(DriveSyncController controller) async {
