@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-08T22:49:50.372Z",
+  "ticketKey": "pr-2713",
+  "headSha": "4b1d511d04eed10dd9282f27c51d4ceb68e456b9",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "merge_conflicts.md": {
+      "hash": "fnv1a64:230e9beb091e77db",
+      "size": 505
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:ca739cde3fdbba8f",
+      "size": 8090
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:da5babebd17d54a1",
+      "size": 14681
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:78e1a0b977f694cf",
+      "size": 1969
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:a7fe7eb91a698063",
+      "size": 3107
+    },
+    "request.md": {
+      "hash": "fnv1a64:fc3530b8f999730a",
+      "size": 2770
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:66375eb62ae6edca",
+      "size": 716
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:8afa293cc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:124596858810031f",
+      "size": 2849
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:fc3530b8f999730a",
+      "size": 2770
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7BcmYH",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "flutter_app/test/session_search_test.dart:178",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: the rework's test rewrap is not `dart format`-clean — the hook will silently rewrite ~49 lines on the next commit**\n\n`session_search_test.dart:178` (also `:189` and `:223`):\n\n```dart\n    test('500 sessions filter in under one frame (16 ms, best-of-3 medians, warm VM)', () {\n```\n\nThe rework lap hand-rewrapped the three `test(...)` declarations into single-line style. In any worked-in checkout (a resolved `flutter_app/.dart_tool` present — including the one this suite was verified in), `dart format` wants them split back to the multi-line form:\n\n```dart\n    test(\n      '500 sessions filter in under one frame (16 ms, best-of-3 medians, warm VM)',\n      () {\n```\n\nThat is exactly the shape these three tests had before the rework (the rework hunks show it as the `-` side). Measured with the repo's canonical check — `dart format --output=none --set-exit-if-changed` from the repo root, the same invocation `scripts/pre-commit:41` uses — the file reports `Changed`; `dart format --output=show` diffs ~49 lines (the three declarations plus their re-indented bodies).\n\nNo CI leg runs the format check (verified: no format stage in `scripts/ci_fast_gate.sh` or `.github/workflows/ci.yml`), and the pre-commit hook self-heals rather than failing — so this cannot red anything. The cost is only that the next commit touching this file gets ~49 lines silently reformatted and re-staged into its diff (AGENTS.md keeps \"format clean\" as a hard invariant). One `dart format flutter_app/test/session_search_test.dart` lands the tree back on the canonical shape."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:76ad3300",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `_measureMs` divides µs by 100 — the gate measures 10× the milliseconds, so the shipped gate enforces ~1.6 ms real against the documented 16 ms budget**\n\n`session_search_test.dart:47`:\n\n```dart\n/// Wall-clock elapsed ms of one [body] execution (the real clock).\ndouble _measureMs(void Function() body) {\n  final watch = Stopwatch()..start();\n  body();\n  watch.stop();\n  return watch.elapsedMicroseconds / 100.0;\n}\n```\n\n`1 ms = 1000 µs`, so µs → ms is **`/ 1000.0`**. `/ 100.0` returns **10× the milliseconds**. The repo's own precedent does it correctly — `test/cli/wrap_ansi_line_perf_test.dart:219` (the exact rule this PR adopts): `times[i] = measure(() => wrapAnsiLine(line, width)) / 1000.0;` where `measure` also returns `elapsedMicroseconds`.\n\nMeasured on this runner (fresh isolate, 10× warm-up, 20 timed runs of the identical 500-row AC5 fixture): min 985 µs / median **1979 µs** / max 4105 µs — i.e. real steady state **0.99 / 1.98 / 4.11 ms**, which `_measureMs` reports as **9.85 / 19.79 / 41.05** against the `lessThan(16.0)` budget. The effective budget is therefore **1.6 ms real — below the actual steady-state median**. The gate only passes locally because min-of-3 attempt medians occasionally dips under 16.0 (best ≈ 13–15); on the CI shard runners (4-vCPU ARM, `--concurrency 4` sibling load, the same class that produced the 21.6/24.8 ms reds) every attempt will read above 16.0 and the gate reds again — re-breaking the exact tag-train leg this PR exists to fix, now with a failure reason that misreports the 10×-inflated number as \"ms\".\n\nFix:\n\n```dart\nreturn watch.elapsedMicroseconds / 1000.0;\n```\n\nWith that single change the documented headroom the PR claims (steady state 2–4 ms vs the unchanged 16 ms budget, ~4–8×) becomes real, and the min-of-3-median rule has room to do its job. The scripted-clock pins are unaffected (they inject ms-scale values directly), so they stay green either way — which is exactly why this can ship as a silent CI-breaker."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:270ba21d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: doc comment says \"one untimed JIT warm-up\" — the code does 10**\n\n`session_search_test.dart:137`:\n\n```dart\n/// Median over 5 timed runs of the 500-row filter, one untimed JIT\n/// warm-up first (same shape as the wrap gate's median-of-runs\n/// helper: the warm-up runs outside the measure wrapper and never\n/// reaches a scripted clock).\n```\n\nThe wrap gate's `medianWrapMs` indeed does one untimed warm-up, but this helper deliberately runs a **10-iteration** warm-up loop (the inline comment below it explains why: a fresh isolate needs more than one untimed call). The doc contradicts the code right under it — and the warm-up count is the load-bearing part of the fix, so the doc should not undersell it. Suggest: \"…10 untimed JIT warm-ups first (the wrap gate uses one; a fresh isolate needs more — see the comment below)\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:8b26bdc3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Thread 1 — 🚨 BLOCKING: `_measureMs` divides µs by 100 (10× inflation)\n\n**Fixed** in `flutter_app/test/session_search_test.dart:47`:\n\n```dart\nreturn watch.elapsedMicroseconds / 1000.0;\n```\n\nThe conversion constant was simply wrong — thank you for the catch and for the measured probe; the analysis is exactly right: the scripted-clock pins inject ms values directly and bypass `_measureMs`, so they stayed green through the slip, while the real gate's effective budget was ~1.6 ms real — below the steady-state median — a silent CI-breaker on the slower shard runners.\n\nTwo changes in this rework commit:\n\n1. **The one-liner fix** — `/ 1000.0`, matching the wrap-gate precedent at `test/cli/wrap_ansi_line_perf_test.dart:219`. With it, the real budget gate reports real milliseconds: your probe's steady state (0.99 / 1.98 / 4.11 ms min/median/max) now reads as ~1–4 ms against the unchanged 16 ms budget — the documented ~4–8× headroom is real, and min-of-3 attempt medians has room to absorb contention instead of sitting at the cliff edge.\n\n2. **A scale pin closing the silent-regression gap** — `_measureMs reports real milliseconds (scale pin — a 10x unit slip must fail)` in the same AC5 group. It runs a body that self-times itself (~500 µs spin) and asserts `_measureMs`'s report lands within a 3× ratio of the body's own self-measured duration — both clocks cover the same wall interval, so the ratio is load-robust (a mid-body deschedule inflates both equally). A µs/100 slip reports 10× and fails; µs/1000 lands ~1×. RED-verified in both directions: flipping the constant back to `/ 100.0` fails the pin (`Actual: <6470.0>` vs the `167..1503` µs window for a 501 µs self-timed body), restoring `/ 1000.0` greens it (10/10 in the file, 3/3 consecutive stability runs).\n\nThe gate's documented 16 ms budget and the min-of-3-median rule are unchanged; no product code touched.\n\nfixed: 4b1d511d04 on `ai/gh-2712` (`gh-2712 [ci] AC5 gate: fix µs→ms conversion (/1000.0) + _measureMs scale pin + doc` — the WIP auto-save snapshot carrying this rework; the pipeline squashes auto-save snapshots into the final PR commit, as it did for the dev leg)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:ef05d41b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Thread 2 — 🪶 NIT: doc comment says \"one untimed JIT warm-up\" — the code does 10\n\n**Fixed** — the doc comment on the median helper now reads:\n\n```dart\n/// Median over 5 timed runs of the 500-row filter, 10 untimed JIT\n/// warm-ups first (the wrap gate uses one; a fresh isolate needs\n/// more — see the comment below; the warm-ups run outside the\n/// measure wrapper and never reach a scripted clock).\n```\n\nPer your suggested wording; the inline comment below the helper (which explains why a fresh isolate needs the 10× warm-up, with the 21.6/24.8 ms CI measurements as the evidence) is unchanged. The steady-state figure inside it was also corrected to the reviewer-probe values (~1–2 ms median, 4.1 ms worst observed) while fixing the thread-1 conversion.\n\nfixed: 4b1d511d04 on `ai/gh-2712` (same commit as thread 1)"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:a3648c92",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: the rework's test rewrap is not `dart format`-clean — the hook will silently rewrite ~49 lines on the next commit**\n\n`session_search_test.dart:178` (also `:189` and `:223`):\n\n```dart\n    test('500 sessions filter in under one frame (16 ms, best-of-3 medians, warm VM)', () {\n```\n\nThe rework lap hand-rewrapped the three `test(...)` declarations into single-line style. In any worked-in checkout (a resolved `flutter_app/.dart_tool` present — including the one this suite was verified in), `dart format` wants them split back to the multi-line form:\n\n```dart\n    test(\n      '500 sessions filter in under one frame (16 ms, best-of-3 medians, warm VM)',\n      () {\n```\n\nThat is exactly the shape these three tests had before the rework (the rework hunks show it as the `-` side). Measured with the repo's canonical check — `dart format --output=none --set-exit-if-changed` from the repo root, the same invocation `scripts/pre-commit:41` uses — the file reports `Changed`; `dart format --output=show` diffs ~49 lines (the three declarations plus their re-indented bodies).\n\nNo CI leg runs the format check (verified: no format stage in `scripts/ci_fast_gate.sh` or `.github/workflows/ci.yml`), and the pre-commit hook self-heals rather than failing — so this cannot red anything. The cost is only that the next commit touching this file gets ~49 lines silently reformatted and re-staged into its diff (AGENTS.md keeps \"format clean\" as a hard invariant). One `dart format flutter_app/test/session_search_test.dart` lands the tree back on the canonical shape."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:6682b2ba",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The AC5 gate hardening (warm-up + min-of-3 attempt medians + scripted pins) is the right shape and follows the repo's pinned wrap-gate rule, but `_measureMs` divides µs by **100.0** instead of 1000.0, so the gate measures 10× the milliseconds and enforces ~1.6 ms real against the documented 16 ms budget — measured steady state here is 1.98 ms real (reads 19.79), meaning the gate reds again on the CI shard runners and re-breaks the tag train this PR fixes.\n\n**Key Issues**:\n- 🚨 BLOCKING — flutter_app/test/session_search_test.dart:47 — µs→ms conversion off by 10×; measured evidence in the inline comment (probe: median 1979 µs real reads 19.79 vs the 16.0 budget; precedent `/ 1000.0` at test/cli/wrap_ansi_line_perf_test.dart:219).\n\n**Next Steps**:\n1. Fix line 47: `return watch.elapsedMicroseconds / 1000.0;` — one-character-class fix; budget stays 16 ms and the claimed 4–8× steady-state headroom becomes real.\n2. Re-run the AC5 group on a loaded runner (or locally with `--concurrency 4` siblings) to see the headroom under the corrected scale.\n\n**Digest** (ranked, non-thread):\n- flutter_app/test/session_search_test.dart:189 — the scripted clocks execute the timed body (`body(); return script[call++];`), unlike the wrap gate's post-gh-2192 `ContendedClock`, which never executes the body and reds via a hermeticity guard if it ever does. The verdict here is still a pure function of the script (real elapsed time is discarded), so determinism holds — but the two pins now model contention differently; worth aligning or noting the difference."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:53ccb681",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Re-review of the rework head `4b1d511d`: both previously raised findings are fixed and verified — the `_measureMs` µs→ms conversion is corrected to `/ 1000.0` (the gate now enforces the documented 16 ms real; 10/10 tests in the file pass, steady state ~2 ms ≈ 8× under budget) and the warm-up doc comment now matches the 10× loop. One new NIT: the rework's hand-rewrapped `test(...)` declarations are not `dart format`-clean per the repo's own check (`dart format` wants ~49 lines split back; no CI leg enforces it and the hook self-heals, so it does not gate this approval).\n\n**Key Issues**:\n- 🪶 NIT — flutter_app/test/session_search_test.dart:178 (also :189, :223) — `dart format` violation introduced by the rework's rewrap; one `dart format flutter_app/test/session_search_test.dart` fixes it.\n\n**Next Steps**:\n1. Run `dart format flutter_app/test/session_search_test.dart` so the next commit touching the file doesn't carry a 49-line silent hook reformat (opportunistic; does not block).\n\n**Registry dispositions**: F1 (BLOCKING, µs÷100) — **fixed**, hunk `flutter_app/test/session_search_test.dart:44-47` (`/ 100.0` → `/ 1000.0`), verified by running the file's suite (10/10 green) plus the new scale-pin test that now guards the conversion against future slips. F2 (NIT, warm-up doc) — **fixed**, hunk `:137-141` (doc now reads \"10 untimed JIT warm-ups first\").\n\n**Digest** (ranked, non-thread):\n- flutter_app/test/session_search_test.dart:225 — the new scale-pin busy-spins a fixed 500 µs on every test run; negligible (~0.5 ms), noted only for completeness.\n- The scripted-clock pins still execute the timed body (`body(); return script[call++];`) unlike the wrap gate's post-gh-2192 hermetic `ContendedClock`; the verdict remains a pure function of the script (real elapsed time discarded), so determinism holds — parity note only."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-08:2133afea",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚖️ Verdict reconciliation: the effective review verdict on head `4b1d511d04eed10dd9282f27c51d4ceb68e456b9` is **APPROVE** (at 2026-12-08T21:47:07.456Z, source: pr_review.json).\n\nRemoving `agent:rework` (suggestions do not justify a rework arm; the approval stands). (open nits stay: the polish lap owns them — nits never hold labels)"
+    }
+  ]
+}
