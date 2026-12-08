@@ -448,44 +448,54 @@ final class ConnectorAutoStart {
     try {
       switch (serviceManager) {
         case AutoStartServiceManager.launchd:
-          if (!isInstalled) return null;
-          final uid = await _resolveUid();
-          if (uid == null) {
-            return const AutoStartFailed(
-              'cannot resolve the login session uid for connector restart',
-            );
-          }
-          final domain = 'gui/$uid';
-          if (!(await _launchctlPrint(domain)).ok) return null;
-          final restart = await _run('launchctl', [
-            'kickstart',
-            '-k',
-            '$domain/$launchdLabel',
-          ]);
-          if (restart.ok) {
-            return const AutoStartRestarted(AutoStartServiceManager.launchd);
-          }
-          return AutoStartFailed(
-            'launchctl kickstart -k $domain/$launchdLabel failed '
-            '(exit ${restart.exitCode}): ${restart.describeError()}',
-          );
+          return await _restartLaunchdIfActive();
         case AutoStartServiceManager.systemd:
-          if (!isInstalled) return null;
-          if (!(await _systemctl('is-active')).ok) return null;
-          final restart = await _systemctl('restart');
-          if (restart.ok) {
-            return const AutoStartRestarted(AutoStartServiceManager.systemd);
-          }
-          return AutoStartFailed(
-            'systemctl --user restart $systemdUnitName failed '
-            '(exit ${restart.exitCode}): ${restart.describeError()}',
-          );
+          return await _restartSystemdIfActive();
         case null:
           return null;
       }
     } on Object catch (e) {
       return AutoStartFailed('connector restart failed: $e');
     }
+  }
+
+  /// launchd branch of [restartIfActive]: kickstart the loaded agent.
+  Future<AutoStartResult?> _restartLaunchdIfActive() async {
+    if (!isInstalled) return null;
+    final uid = await _resolveUid();
+    if (uid == null) {
+      return const AutoStartFailed(
+        'cannot resolve the login session uid for connector restart',
+      );
+    }
+    final domain = 'gui/$uid';
+    if (!(await _launchctlPrint(domain)).ok) return null;
+    final restart = await _run('launchctl', [
+      'kickstart',
+      '-k',
+      '$domain/$launchdLabel',
+    ]);
+    if (restart.ok) {
+      return const AutoStartRestarted(AutoStartServiceManager.launchd);
+    }
+    return AutoStartFailed(
+      'launchctl kickstart -k $domain/$launchdLabel failed '
+      '(exit ${restart.exitCode}): ${restart.describeError()}',
+    );
+  }
+
+  /// systemd branch of [restartIfActive]: restart the user unit.
+  Future<AutoStartResult?> _restartSystemdIfActive() async {
+    if (!isInstalled) return null;
+    if (!(await _systemctl('is-active')).ok) return null;
+    final restart = await _systemctl('restart');
+    if (restart.ok) {
+      return const AutoStartRestarted(AutoStartServiceManager.systemd);
+    }
+    return AutoStartFailed(
+      'systemctl --user restart $systemdUnitName failed '
+      '(exit ${restart.exitCode}): ${restart.describeError()}',
+    );
   }
 
   // ── launchd ────────────────────────────────────────────────────────────
