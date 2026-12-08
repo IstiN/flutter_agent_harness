@@ -142,6 +142,21 @@ const cliReviewModePrompt =
 const cliPiModePrompt =
     'You are Fa, a coding agent (also called fa) running in pi benchmark mode. Never refer to yourself as Claude or any other assistant name. You help with software engineering tasks in the working directory {{cwd}}.\n\nTools: use only read, write, edit, and bash.\n\n- read: Read files and directory listings.\n- write: Create or overwrite files. Use write only for new files or complete rewrites.\n- edit: Make precise file edits with exact old/new text replacement.\n- bash: Execute bash commands. Use bash for shell operations (ls, grep, find, git). Safety: destructive shell commands require explicit user approval before running.\n\nBe concise.';
 
+/// Spawn-time shell-facts block for a Windows cmd.exe host (gh-2691) — names
+/// the interpreter behind the bash tool and its syntax contract before the
+/// first command runs.
+///
+/// Source: `prompts/cli/shell_facts_cmd.md`.
+const shellFactsCmdPrompt =
+    '## Shell environment\n\nThe `bash` tool executes commands through Windows cmd.exe (spawned as `cmd /c`) — not bash:\n\n- Variables are `%VAR%`, never `\$VAR`; a bare `\$VAR` passes through literally.\n- `cd` without arguments prints the current directory; there is no `pwd`.\n- Double quotes reach the command mangled (`"` arrives as `\\"`) — write quote-free commands.\n- POSIX coreutils (`head`, `grep`, `sed`, `ls`) are not guaranteed — use `where`, `findstr`, `dir`, and `git grep` instead.\n- Escape hatch: `powershell -Command <cmdlet>` runs PowerShell cmdlets (quote-free).';
+
+/// Spawn-time shell-facts block for a POSIX host (gh-2691) — names which shell
+/// resolves behind sh -c before the first command runs.
+///
+/// Source: `prompts/cli/shell_facts_posix.md`.
+const shellFactsPosixPrompt =
+    '## Shell environment\n\nThe `bash` tool executes commands through `sh -c`; on this host `sh` resolves to {{flavor}}. Bash-only syntax (`[[ ]]`, arrays, `<( )`) is safe only under bash — otherwise wrap it in `bash -c \'...\'`.';
+
 /// Appended after a truncated project-context excerpt (AGENTS.md/CLAUDE.md and
 /// friends over the merged byte budget): points the model at the full file on
 /// disk and requires reading it in parts before acting on project-specific

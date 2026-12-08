@@ -104,6 +104,12 @@ String? shellFlavorGuidance(ShellFlavor flavor) => switch (flavor) {
     "[shell] `sh` here is bash (POSIX mode): bashisms mostly work but "
         "subtle differences remain - use `bash -c '...'` when you need full "
         'bash.',
+  ShellFlavor.cmd =>
+    "[shell] The `bash` tool here runs Windows cmd.exe (spawned as `cmd "
+        "/c`): use %VAR% not \$VAR, bare `cd` prints the cwd (no `pwd`), "
+        'double quotes mangle through the spawn layer (avoid them), expect '
+        '`where`/`findstr`/`dir` instead of POSIX coreutils (`git grep` '
+        'works); escape hatch: `powershell -Command <cmdlet>`.',
   ShellFlavor.unknown => null,
 };
 

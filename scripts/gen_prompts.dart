@@ -145,6 +145,15 @@ const rootSpecs = <PromptSpec>[
     requiredToken: '{{cwd}}',
   ),
   PromptSpec(
+    source: 'prompts/cli/shell_facts_cmd.md',
+    constName: 'shellFactsCmdPrompt',
+  ),
+  PromptSpec(
+    source: 'prompts/cli/shell_facts_posix.md',
+    constName: 'shellFactsPosixPrompt',
+    requiredToken: '{{flavor}}',
+  ),
+  PromptSpec(
     source: 'prompts/context/project_context_read_full.md',
     constName: 'projectContextReadFullPrompt',
   ),
@@ -323,7 +332,13 @@ Future<List<LoadedPrompt>> loadPrompts(
     if (!file.existsSync()) {
       throw StateError('prompt source not found: ${spec.source}');
     }
-    final (:frontmatter, :body) = parseFrontmatter(await file.readAsString());
+    // Host-independent generation (gh-2691 follow-up): a Windows checkout
+    // (core.autocrlf) hands the sources CRLF; the generated constants must
+    // stay byte-identical across hosts or prompts_sync_test drifts on the
+    // next POSIX run. Normalize once, at the read boundary.
+    final (:frontmatter, :body) = parseFrontmatter(
+      (await file.readAsString()).replaceAll('\r\n', '\n'),
+    );
     final expectedName = spec.source
         .split('/')
         .last
@@ -479,7 +494,7 @@ const builtinSkillFiles = <String, String>{''');
     if (!file.existsSync()) {
       throw StateError('builtin skill source not found: ${file.path}');
     }
-    final text = file.readAsStringSync();
+    final text = file.readAsStringSync().replaceAll('\r\n', '\n');
     final (:frontmatter, :body) = parseFrontmatter(text);
     if (frontmatter['name'] != name) {
       throw StateError(

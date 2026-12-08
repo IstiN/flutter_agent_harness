@@ -559,6 +559,11 @@ extension AgentCliLifecycle on AgentCli {
     // this line — `runTuiRepl` re-prints the notices after the banner.
     printProjectContextNotices();
     applyPromptComposition();
+    // gh-2691: the spawn-time shell-facts section lands BEFORE the first
+    // turn — the probe is one memoized spawn, awaited so the very first
+    // command already runs under a declared shell identity. Web/memory
+    // envs without the capability compose nothing (silent, honest).
+    await refreshShellFactsSection();
     // Durable facts from past sessions join the prompt asynchronously
     // (memory stores initialize lazily; recompose on arrival).
     unawaited(refreshMemorySection());

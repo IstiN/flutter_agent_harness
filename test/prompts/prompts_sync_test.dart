@@ -13,8 +13,12 @@ import 'package:test/test.dart';
 
 import '../../scripts/gen_prompts.dart' as gen;
 
-String _mdBody(String path) =>
-    parseFrontmatter(File(path).readAsStringSync()).body;
+// Host-independent comparison (gh-2691): a Windows checkout hands the
+// sources CRLF; the generator normalizes to LF at its read boundary, so
+// this gate must compare against the same normalized text.
+String _mdBody(String path) => parseFrontmatter(
+  File(path).readAsStringSync().replaceAll('\r\n', '\n'),
+).body;
 
 void main() {
   group('generated files are in sync with the Markdown sources', () {

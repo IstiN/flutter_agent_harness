@@ -19,6 +19,7 @@ import '../prompts/prompts.g.dart'
         contextHygienePrompt,
         pinnedSteeringPrompt;
 import '../prompts/project_context.dart';
+import '../prompts/shell_facts.dart' show shellFactsPromptSection;
 import '../compaction/compaction.dart';
 import 'cli_config.dart';
 import '../memory_config.dart';
@@ -61,6 +62,8 @@ extension AgentCliPromptComposition on AgentCli {
             ),
       ),
       contextSection: formatProjectContext(context),
+      // gh-2691: spawn-time shell facts ride beside the project context.
+      shellSection: shellFactsSection,
       skillsSection: formatSkillsForPrompt(
         cliEnabledSkills,
         touchedPaths: touchedPaths,
@@ -150,6 +153,33 @@ extension AgentCliPromptComposition on AgentCli {
     final section = await memory.formatPromptSection();
     if (section == memorySection) return;
     memorySection = section;
+    applyPromptComposition();
+  }
+
+  /// Probes the env's shell flavor once and installs the spawn-time
+  /// shell-facts section (gh-2691): which interpreter executes the `bash`
+  /// tool on this host and its syntax contract, known BEFORE the first
+  /// command. The capability rides the env itself ([ShellFlavorReporting]
+  /// — LocalExecutionEnv reports, decorators forward, web/memory envs
+  /// never implement it and render nothing), so no dart:io crosses here.
+  /// `unknown` renders an honest empty section. Called at boot after the
+  /// first composition (loadAgentContext) — the probe is one memoized
+  /// spawn; recompose only when the section is new.
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> refreshShellFactsSection() async {
+    String section = '';
+    try {
+      // `env` is a CwdOverrideEnv: its ForwardingShellFlavorReporting mixin
+      // forwards to the delegate when the delegate reports, `unknown`
+      // otherwise — wrapping never fakes the capability (gh-2497), so an
+      // unknown renders the honest empty section here.
+      section = shellFactsPromptSection(await env.shellFlavor());
+    } on Object {
+      section = '';
+    }
+    if (section == shellFactsSection) return;
+    shellFactsSection = section;
     applyPromptComposition();
   }
 }

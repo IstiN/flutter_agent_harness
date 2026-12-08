@@ -285,6 +285,14 @@ void main() {
       expect(bash, contains('bash -c'));
     });
 
+    test('cmd teaches the Windows cmd.exe contract (gh-2691)', () {
+      final cmd = shellFlavorGuidance(ShellFlavor.cmd)!;
+      expect(cmd, contains('cmd.exe'));
+      expect(cmd, contains('%VAR%'));
+      expect(cmd, contains('cd'));
+      expect(cmd, contains('powershell'));
+    });
+
     test('unknown flavor teaches nothing', () {
       expect(shellFlavorGuidance(ShellFlavor.unknown), isNull);
     });
@@ -303,6 +311,19 @@ void main() {
       expect(first, contains('bash -c'));
       final second = await _runText(tool, {'command': 'echo ok again'});
       expect(second, isNot(contains('dash')));
+    });
+
+    test('the cmd guidance rides the first result, once (gh-2691)', () async {
+      final tool = shellTool(
+        _FlavoredEnv(
+          shell: const _ScriptedShell('ok', '', 0),
+          flavor: ShellFlavor.cmd,
+        ),
+      );
+      final first = await _runText(tool, {'command': 'echo ok'});
+      expect(first, contains('cmd.exe'));
+      final second = await _runText(tool, {'command': 'echo ok again'});
+      expect(second, isNot(contains('cmd.exe')));
     });
 
     test('an unknown flavor never adds guidance', () async {

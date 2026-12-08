@@ -366,6 +366,7 @@ export 'src/plugins/packages_config.dart';
 export 'src/uploads.dart';
 export 'src/prompt_tools/prompt_tools.dart';
 export 'src/prompts/prompt_overrides.dart';
+export 'src/prompts/shell_facts.dart';
 export 'src/parity/settings_registry.dart';
 export 'src/hosts/host_capability_profile.dart';
 export 'src/hosts/host_wiring_builder.dart';
