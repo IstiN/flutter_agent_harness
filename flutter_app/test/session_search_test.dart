@@ -175,34 +175,40 @@ void main() {
       return best;
     }
 
-    test('500 sessions filter in under one frame (16 ms, best-of-3 medians, warm VM)', () {
-      final best = budgetGateMs(_ac5Rows());
-      expect(
-        best,
-        lessThan(16.0),
-        reason:
-            'the 500-row AC5 filter took ${best.toStringAsFixed(1)}ms '
-            '(best of 3 attempt medians, budget 16ms)',
-      );
-    });
+    test(
+      '500 sessions filter in under one frame (16 ms, best-of-3 medians, warm VM)',
+      () {
+        final best = budgetGateMs(_ac5Rows());
+        expect(
+          best,
+          lessThan(16.0),
+          reason:
+              'the 500-row AC5 filter took ${best.toStringAsFixed(1)}ms '
+              '(best of 3 attempt medians, budget 16ms)',
+        );
+      },
+    );
 
-    test('one contended attempt no longer reds the gate (scripted clock, the v1.0.859 CI shape)', () {
-      // 15 timed runs (3 attempts x 5): attempt 0 fully contended at the
-      // 48136572483 measurement (24.8ms per run), attempts 1-2 clean
-      // (~2ms). The single-shot gate saw the contended value and failed;
-      // min-of-3 sees 2.0ms.
-      final script = [
-        ...List<double>.filled(5, 24.8),
-        ...List<double>.filled(10, 2.0),
-      ];
-      var call = 0;
-      double scripted(void Function() body) {
-        body();
-        return script[call++];
-      }
+    test(
+      'one contended attempt no longer reds the gate (scripted clock, the v1.0.859 CI shape)',
+      () {
+        // 15 timed runs (3 attempts x 5): attempt 0 fully contended at the
+        // 48136572483 measurement (24.8ms per run), attempts 1-2 clean
+        // (~2ms). The single-shot gate saw the contended value and failed;
+        // min-of-3 sees 2.0ms.
+        final script = [
+          ...List<double>.filled(5, 24.8),
+          ...List<double>.filled(10, 2.0),
+        ];
+        var call = 0;
+        double scripted(void Function() body) {
+          body();
+          return script[call++];
+        }
 
-      expect(budgetGateMs(_ac5Rows(), elapsedMs: scripted), lessThan(16.0));
-    });
+        expect(budgetGateMs(_ac5Rows(), elapsedMs: scripted), lessThan(16.0));
+      },
+    );
 
     test('a genuine regression still trips the budget (scripted clock)', () {
       // Every attempt inflated (the 24.8ms measurement as reality):
@@ -220,28 +226,31 @@ void main() {
       );
     });
 
-    test('_measureMs reports real milliseconds (scale pin — a 10x unit slip must fail)', () {
-      // The scripted clocks above inject ms values directly and BYPASS
-      // _measureMs, so a unit-conversion slip in the real clock cannot
-      // trip them — exactly how a µs/100 slip (10x inflation) once
-      // shipped green. Pin the scale against the body's own self-timed
-      // duration: both clocks cover the same wall interval, so the
-      // reported ms must land within 3x of the self-measured one on any
-      // load. A µs/100 slip reports 10x (fails); µs/1000 reports ~1x.
-      var selfUs = 0;
-      final reportedMs = _measureMs(() {
-        final stop = Stopwatch()..start();
-        while (stop.elapsedMicroseconds < 500) {}
-        selfUs = stop.elapsedMicroseconds;
-      });
-      expect(
-        reportedMs * 1000,
-        inInclusiveRange(selfUs ~/ 3, selfUs * 3),
-        reason:
-            '_measureMs returned ${reportedMs.toStringAsFixed(3)}ms for '
-            'a body that self-timed ${(selfUs / 1000.0).toStringAsFixed(3)}ms '
-            '— the µs→ms conversion is off',
-      );
-    });
+    test(
+      '_measureMs reports real milliseconds (scale pin — a 10x unit slip must fail)',
+      () {
+        // The scripted clocks above inject ms values directly and BYPASS
+        // _measureMs, so a unit-conversion slip in the real clock cannot
+        // trip them — exactly how a µs/100 slip (10x inflation) once
+        // shipped green. Pin the scale against the body's own self-timed
+        // duration: both clocks cover the same wall interval, so the
+        // reported ms must land within 3x of the self-measured one on any
+        // load. A µs/100 slip reports 10x (fails); µs/1000 reports ~1x.
+        var selfUs = 0;
+        final reportedMs = _measureMs(() {
+          final stop = Stopwatch()..start();
+          while (stop.elapsedMicroseconds < 500) {}
+          selfUs = stop.elapsedMicroseconds;
+        });
+        expect(
+          reportedMs * 1000,
+          inInclusiveRange(selfUs ~/ 3, selfUs * 3),
+          reason:
+              '_measureMs returned ${reportedMs.toStringAsFixed(3)}ms for '
+              'a body that self-timed ${(selfUs / 1000.0).toStringAsFixed(3)}ms '
+              '— the µs→ms conversion is off',
+        );
+      },
+    );
   });
 }
