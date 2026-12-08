@@ -16,3 +16,10 @@ issue: 2711
   projection the request really carried (`Session.projectPathMessages`:
   classic transform + hidden markers + checkpoint text), not the raw
   records of the span.
+- fix(compaction): the same completeness rule now decides which loaded
+  usage anchors survive the projection (`Session._staleUsageAnchorEntryIds`)
+  — a mid-chain path whose newest fold is structured vouches for no anchor,
+  so the app and embedded hosts stop deriving the overhead calibration from
+  a report whose request carried the history the residency window dropped
+  (the same phantom, reached through `AgentState.messages`). Such a turn is
+  priced on the honest heuristic until the first live reply re-anchors it.
