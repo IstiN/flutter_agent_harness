@@ -7428,6 +7428,17 @@
       "requests": 2,
       "source": "estimated",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-08T05:43:07Z",
+      "prompt": 46599,
+      "completion": 0,
+      "total": 46599,
+      "cacheRead": 0,
+      "requests": 2,
+      "source": "estimated",
+      "model": "glm-5.3-flash"
     }
   ],
   "issue-2702": [
