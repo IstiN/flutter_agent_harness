@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-08T17:24:08.034Z",
+  "ticketKey": "pr-2692",
+  "headSha": "fa6cbf6e1573c5569414ddbaf940340e10f53178",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:c7bbc8c5495d5e7d",
+      "size": 104
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:228bcb20cb48614d",
+      "size": 85456
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:a5124a2b3e7474ab",
+      "size": 809373
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:b6043a37c12b07ed",
+      "size": 536
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:cabaf63b3bd442c5",
+      "size": 6144
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:8faa5462117273b9",
+      "size": 3950
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:3b11b1d6086e9ddc",
+      "size": 3167
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:d22ee19b1800eaa3",
+      "size": 10146
+    },
+    "request.md": {
+      "hash": "fnv1a64:397be2e1881e965e",
+      "size": 9766
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:7780db9f2c30cc68",
+      "size": 791
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:c2b875f2c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:746624fe8ee5d155",
+      "size": 10032
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:397be2e1881e965e",
+      "size": 9766
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "🛑 stale-cancel 692eb60b9b76adf05c8db4dfcf9316051994bb0e — stale base at 2026-12-07T18:01:50.122Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "thread-2",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "🛑 stale-cancel 8536a9f91df002451a63a2bcf6486f72763e7595 — stale base at 2026-12-08T01:11:07.960Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "thread-3",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "**agent:skip + needs-human** stamped by the token-burn defender (human triage required)\n\nReason: P2 review: green review with no review artifact — tokens burned, result never lands\n\nReaction issue: #2700 — triage there.\n\nA human must triage this ticket: fix the producer defect or verify the landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. The defender never removes it."
+    },
+    {
+      "id": "thread-4",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "**agent:skip + needs-human** stamped by the token-burn defender (human triage required)\n\nReason: P2 review: green review with no review artifact — tokens burned, result never lands\n\nReaction issue: #2707 — triage there.\n\nA human must triage this ticket: fix the producer defect or verify the landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. The defender never removes it."
+    },
+    {
+      "id": "thread-5",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "**agent:skip + needs-human** stamped by the token-burn defender (human triage required)\n\nReason: P2 review: green review with no review artifact — tokens burned, result never lands\n\nReaction issue: #2707 — triage there.\n\nA human must triage this ticket: fix the producer defect or verify the landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. The defender never removes it."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:f02da67f",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 692eb60b9b76adf05c8db4dfcf9316051994bb0e — stale base at 2026-12-07T18:01:50.122Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-08:9769470d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 8536a9f91df002451a63a2bcf6486f72763e7595 — stale base at 2026-12-08T01:11:07.960Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:a8a25db5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**agent:skip + needs-human** stamped by the token-burn defender (human triage required)\n\nReason: P2 review: green review with no review artifact — tokens burned, result never lands\n\nReaction issue: #2700 — triage there.\n\nA human must triage this ticket: fix the producer defect or verify the landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. The defender never removes it."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-08:c9635360",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**agent:skip + needs-human** stamped by the token-burn defender (human triage required)\n\nReason: P2 review: green review with no review artifact — tokens burned, result never lands\n\nReaction issue: #2707 — triage there.\n\nA human must triage this ticket: fix the producer defect or verify the landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. The defender never removes it."
+    }
+  ]
+}
