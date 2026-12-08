@@ -27,6 +27,26 @@ class _Row {
 List<_Row> _search(List<_Row> rows, String query) =>
     rankSessionEntries(rows, query, (r) => r.fields());
 
+/// The AC5 fixture: 500 sessions with a mix of match fields (every third
+/// row matches by title, the rest only by id/cwd/timestamp or not at all).
+List<_Row> _ac5Rows() => List<_Row>.generate(
+  500,
+  (i) => _Row(
+    'session-$i',
+    title: i % 3 == 0 ? 'goal_builder $i' : 'run $i',
+    cwd: '/work/project-${i % 7}',
+    updatedAt: DateTime(2026, 1, 15, 10 + i % 12, i % 60),
+  ),
+);
+
+/// Wall-clock elapsed ms of one [body] execution (the real clock).
+double _measureMs(void Function() body) {
+  final watch = Stopwatch()..start();
+  body();
+  watch.stop();
+  return watch.elapsedMicroseconds / 1000.0;
+}
+
 void main() {
   group('sessionSearchRank (UT-filter, AC1)', () {
     final named = _Row('s1', title: 'Goal Builder');
@@ -99,34 +119,138 @@ void main() {
   });
 
   group('zero-I/O performance (AC5)', () {
-    test('500 sessions filter in < 50ms (generous CI bound)', () {
-      final rows = List<_Row>.generate(
-        500,
-        (i) => _Row(
-          'session-$i',
-          title: i % 3 == 0 ? 'goal_builder $i' : 'run $i',
-          cwd: '/work/project-${i % 7}',
-          updatedAt: DateTime(2026, 1, 15, 10 + i % 12, i % 60),
-        ),
-      );
-      // JIT warm-up, not counted (gh-1357 pattern): the shard's first
-      // filter call pays cold-JIT compile. "Flutter app tests (shard
-      // 1/2)" measured exactly that cold first pass at 23.6ms (run
-      // 48110590232) against the old 16ms bound, while warm steady
-      // state sits at 1-2ms (~1/8 of a frame). Headroom, not a filter
-      // regression: the generous bound only removes arm64 shard-load
-      // jitter; it still fails any order-of-magnitude regression of
-      // the zero-I/O budget the probe exists for.
-      _search(rows.sublist(0, 32), 'goal_builder');
-      final watch = Stopwatch()..start();
-      final hits = _search(rows, 'goal_builder');
-      watch.stop();
-      expect(hits, isNotEmpty);
+    // The AC5 budget is wall-clock, and wall-clock on a shared CI runner
+    // is not a measurement instrument: the single-shot gate red'd the
+    // v1.0.859 tag train twice at the same SHA (runs 4810627620: 21.6ms,
+    // 48136572483: 24.8ms vs the 16ms budget) on a clean tree while the
+    // SAME SHA ran green on a less loaded run (48130697808) — cold JIT
+    // plus a contention phase inflating ONE measurement. The wrap gate
+    // hardened the same hostile-env class (PR #1785, run 39864427289)
+    // into: untimed JIT warm-up, median of 5 timed runs per attempt, min
+    // of 3 independent attempt medians — contention can only ADD wall
+    // time, so the fastest attempt median approaches the uncontended
+    // one, while a genuine constant-factor regression inflates every
+    // attempt and still trips. The AC5 gate rides the same rule; the
+    // scripted-clock tests below pin it deterministically (gh-1460 style
+    // — a verdict is a function of its script, not the host machine).
+
+    /// Median over 5 timed runs of the 500-row filter, 10 untimed JIT
+    /// warm-ups first (the wrap gate uses one; a fresh isolate needs
+    /// more — see the comment below; the warm-ups run outside the
+    /// measure wrapper and never reach a scripted clock).
+    double attemptMedianMs(
+      List<_Row> rows, {
+      double Function(void Function() body)? elapsedMs,
+    }) {
+      final measure = elapsedMs ?? _measureMs;
+      // JIT warm-up: ONE untimed call is not enough in a fresh isolate —
+      // the first timed executions still carry compilation churn (the
+      // v1.0.859 CI reds measured 21.6ms/24.8ms exactly there, while the
+      // steady state is ~1-2ms median, 4.1ms worst observed). Run the
+      // filter 10x untimed so the timed runs measure steady state, not
+      // the VM (the wrap gate's rule). Warm-up runs outside the measure
+      // wrapper — it never reaches a scripted clock, so the scripted
+      // verdicts stay deterministic.
+      for (var i = 0; i < 10; i++) {
+        _search(rows, 'goal_builder');
+      }
+      expect(_search(rows, 'goal_builder'), isNotEmpty); // untimed
+      final times = List<double>.filled(5, 0);
+      for (var i = 0; i < times.length; i++) {
+        times[i] = measure(() => _search(rows, 'goal_builder'));
+      }
+      times.sort();
+      return times[times.length ~/ 2];
+    }
+
+    double budgetGateMs(
+      List<_Row> rows, {
+      double Function(void Function() body)? elapsedMs,
+    }) {
+      var best = double.infinity;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final median = attemptMedianMs(rows, elapsedMs: elapsedMs);
+        if (median < best) best = median;
+      }
+      return best;
+    }
+
+    test(
+      '500 sessions filter in under one frame (16 ms, best-of-3 medians, warm VM)',
+      () {
+        final best = budgetGateMs(_ac5Rows());
+        expect(
+          best,
+          lessThan(16.0),
+          reason:
+              'the 500-row AC5 filter took ${best.toStringAsFixed(1)}ms '
+              '(best of 3 attempt medians, budget 16ms)',
+        );
+      },
+    );
+
+    test(
+      'one contended attempt no longer reds the gate (scripted clock, the v1.0.859 CI shape)',
+      () {
+        // 15 timed runs (3 attempts x 5): attempt 0 fully contended at the
+        // 48136572483 measurement (24.8ms per run), attempts 1-2 clean
+        // (~2ms). The single-shot gate saw the contended value and failed;
+        // min-of-3 sees 2.0ms.
+        final script = [
+          ...List<double>.filled(5, 24.8),
+          ...List<double>.filled(10, 2.0),
+        ];
+        var call = 0;
+        double scripted(void Function() body) {
+          body();
+          return script[call++];
+        }
+
+        expect(budgetGateMs(_ac5Rows(), elapsedMs: scripted), lessThan(16.0));
+      },
+    );
+
+    test('a genuine regression still trips the budget (scripted clock)', () {
+      // Every attempt inflated (the 24.8ms measurement as reality):
+      // min-of-3 must still fail — the budget stays meaningful.
+      final script = List<double>.filled(15, 24.8);
+      var call = 0;
+      double scripted(void Function() body) {
+        body();
+        return script[call++];
+      }
+
       expect(
-        watch.elapsedMilliseconds,
-        lessThan(50),
-        reason: 'took ${watch.elapsedMilliseconds}ms',
+        budgetGateMs(_ac5Rows(), elapsedMs: scripted),
+        isNot(lessThan(16.0)),
       );
     });
+
+    test(
+      '_measureMs reports real milliseconds (scale pin — a 10x unit slip must fail)',
+      () {
+        // The scripted clocks above inject ms values directly and BYPASS
+        // _measureMs, so a unit-conversion slip in the real clock cannot
+        // trip them — exactly how a µs/100 slip (10x inflation) once
+        // shipped green. Pin the scale against the body's own self-timed
+        // duration: both clocks cover the same wall interval, so the
+        // reported ms must land within 3x of the self-measured one on any
+        // load. A µs/100 slip reports 10x (fails); µs/1000 reports ~1x.
+        var selfUs = 0;
+        final reportedMs = _measureMs(() {
+          final stop = Stopwatch()..start();
+          while (stop.elapsedMicroseconds < 500) {}
+          selfUs = stop.elapsedMicroseconds;
+        });
+        expect(
+          reportedMs * 1000,
+          inInclusiveRange(selfUs ~/ 3, selfUs * 3),
+          reason:
+              '_measureMs returned ${reportedMs.toStringAsFixed(3)}ms for '
+              'a body that self-timed ${(selfUs / 1000.0).toStringAsFixed(3)}ms '
+              '— the µs→ms conversion is off',
+        );
+      },
+    );
   });
 }
