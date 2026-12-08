@@ -129,6 +129,94 @@ void main() {
     expect(utf8.decode(pulled.getOrThrow()), contains('"id":"s-boot"'));
   });
 
+  test('UT-269-3: every later pull announces itself, not only the boot one '
+      '(gh-2699 review)', () async {
+    final inner = MemoryExecutionEnv();
+    final wrapped = DriveSyncWiring.wrapIfNeeded(
+      _eagerProduct(),
+      inner,
+      platformSupported: () => true,
+    )!;
+
+    // The remote namespace grows while the device is already running —
+    // the chat created on device 1 mid-session.
+    const bootPath = '/sessions/work/2026-01-01T00-00-00-000Z_abc123.jsonl';
+    const laterPath = '/sessions/work/2026-01-02T00-00-00-000Z_def456.jsonl';
+    final bootBytes = utf8.encode('{"type":"session","id":"s-boot"}\n');
+    final laterBytes = utf8.encode('{"type":"session","id":"s-later"}\n');
+    final items = <Map<String, Object?>>[
+      {
+        'id': 'item-1',
+        'path': bootPath,
+        'name': '2026-01-01T00-00-00-000Z_abc123.jsonl',
+        'revision': 'rev-1',
+        'size': bootBytes.length,
+      },
+    ];
+    // The provider addresses remote items by ID, not by path.
+    final bytesById = {'item-1': bootBytes, 'item-2': laterBytes};
+
+    final wiring = DriveSyncWiring(
+      productConfig: _eagerProduct(),
+      innerEnv: inner,
+      syncEnv: wrapped,
+      driveBridge: _bridgeWithRegistration(
+        invoke: (method, args) async {
+          switch (method) {
+            case 'quota':
+              return {'used': 0, 'limit': 1048576};
+            case 'list':
+              return {'items': items};
+            case 'meta':
+              final id = (args as Map?)?['id'] as String?;
+              return items.firstWhere(
+                (item) => item['id'] == id,
+                orElse: () => items.first,
+              );
+            case 'download':
+              final id = (args as Map?)?['id'] as String?;
+              return {'base64': base64Encode(bytesById[id] ?? bootBytes)};
+          }
+          return null;
+        },
+      ),
+      platformSupported: () => true,
+      storeFactory: MemoryDriveSyncStore.new,
+      identityResolver: () async => _identity,
+      deviceId: 'device-ut',
+      registrationPoll: const Duration(milliseconds: 10),
+      registrationTimeout: const Duration(seconds: 5),
+    );
+    addTearDown(wiring.dispose);
+
+    await wiring.start();
+    expect(
+      (await inner.exists('/drive$laterPath')).getOrThrow(),
+      isFalse,
+      reason: 'the later session is not on this device yet',
+    );
+
+    // A live device-1 chat appears remotely; the focus arm pulls it.
+    items.add({
+      'id': 'item-2',
+      'path': laterPath,
+      'name': '2026-01-02T00-00-00-000Z_def456.jsonl',
+      'revision': 'rev-2',
+      'size': laterBytes.length,
+    });
+    final announced = wiring.remoteContentReady.first;
+    await wiring.controller!.notifyFocus();
+    await announced.timeout(const Duration(seconds: 10));
+
+    expect(
+      (await inner.exists('/drive$laterPath')).getOrThrow(),
+      isTrue,
+      reason: 'a later pull materializes the new remote session',
+    );
+    final pulled = await inner.readBinaryFile('/drive$laterPath');
+    expect(utf8.decode(pulled.getOrThrow()), contains('"id":"s-later"'));
+  });
+
   test('UT-269-2: externalContentChanged refreshes the cached listing '
       'without a manual invalidate (gh-2699)', () async {
     final env = MemoryExecutionEnv(cwd: '/');

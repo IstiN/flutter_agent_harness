@@ -13,3 +13,8 @@ issue: 2699
   that ran against the passthrough namespace («0 persisted sessions»)
   catches up without an app restart. Wired at every manager construction
   site — boot restore, the empty-manager home and the setup connect flow.
+- fix(drive): the refresh covers EVERY pull, not just the boot one:
+  `DriveSyncController.contentPulled` fires once per settled pull (focus
+  arm, Files-visible cadence, `synchronize`) and the wiring forwards it to
+  `remoteContentReady`, so a chat created on another device mid-session
+  appears without a restart.
