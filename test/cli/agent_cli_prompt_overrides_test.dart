@@ -21,6 +21,7 @@ void main() {
       String? systemPrompt,
       PromptOverrides? promptOverrides,
       StreamFunction? streamFunction,
+      String? agentMode,
     }) {
       return AgentCli(
         config: AgentCliConfig(
@@ -37,6 +38,7 @@ void main() {
           sessionRoot: '/sessions',
           initialMode: initialMode,
           systemPrompt: systemPrompt,
+          agentMode: agentMode,
           promptOverrides: promptOverrides,
           // Issue #287: the classic summarizer prompts these tests
           // override are the classic rollback engine's — pin it.
@@ -54,6 +56,39 @@ void main() {
       expect(plain.systemPrompt, builtin);
       expect(empty.systemPrompt, builtin);
       expect(plain.systemPrompt, contains('You are Fa'));
+    });
+
+    test('shell facts compose between context and memory (gh-2691)', () {
+      final cli = cliFactory();
+      // Host-deterministic: the field is what refreshShellFactsSection
+      // installs after its env probe — injecting the VALUE pins the
+      // wiring (composition must render it) without a live probe.
+      cli.shellFactsSection = 'SHELL-FACTS-MARKER';
+      cli.memorySection = 'MEMORY-MARKER';
+      cli.applyPromptComposition();
+      final prompt = cli.systemPrompt;
+      expect(prompt, contains('SHELL-FACTS-MARKER'));
+      // Order: base prompt → context → shell facts → … → memory.
+      expect(
+        prompt.indexOf('SHELL-FACTS-MARKER') >
+            prompt.indexOf('You are Fa'),
+        isTrue,
+      );
+      expect(
+        prompt.indexOf('SHELL-FACTS-MARKER') < prompt.indexOf('MEMORY-MARKER'),
+        isTrue,
+      );
+    });
+
+    test('pi mode stays bare of the shell facts section (gh-2691)', () {
+      // pi is the agent-mode tier (config.agentMode), not initialMode:
+      // the bare benchmark profile keeps its contract — no shell facts.
+      final cli = cliFactory(agentMode: 'pi');
+      cli.shellFactsSection = 'SHELL-FACTS-MARKER';
+      cli.applyPromptComposition();
+      expect(cli.systemPrompt, isNot(contains('SHELL-FACTS-MARKER')));
+      // The pi profile itself still composes (the bare benchmark prompt).
+      expect(cli.systemPrompt, contains('pi benchmark mode'));
     });
 
     test('config override replaces the code mode prompt at startup', () {
