@@ -62,6 +62,7 @@ const knownToolIds = <String>{
   'memory',
   'schedule_message',
   'session_search',
+  'working_set',
   'ask',
   'request_secret',
   'obligations',
