@@ -30,7 +30,7 @@ AgentCliConfig _config(Model model, MemoryExecutionEnv env, String name) =>
       skillsAccess: SkillsAccess.granted,
       compactionEngine: CompactionEngine.structured,
       systemPrompt: tinyPrompt,
-      runtimeTools: tinyTools(const ['bash']),
+      runtimeTools: tinyTools(const ['bash', 'working_set']),
     );
 
 Model _model() => Model(
