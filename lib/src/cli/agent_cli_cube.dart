@@ -48,7 +48,7 @@ extension CubeCommands on AgentCli {
       case 'use':
         await _cubeUse(parts.skip(1).join(' '));
       case 'off':
-        _cubeOff();
+        await _cubeOff();
       case 'reload':
         await _cubeReload();
       default:
@@ -94,6 +94,15 @@ extension CubeCommands on AgentCli {
     io.writeln(
       '  network allow: ${hosts.isEmpty ? '(none — all network denied)' : hosts.join(', ')}',
     );
+    final agentTools = spec.agentTools;
+    if (agentTools.restricts) {
+      final allowed = (agentTools.allow ?? const {'*'}).toList()..sort();
+      final withheld = agentTools.deny.toList()..sort();
+      io.writeln(
+        '  agent tools: ${allowed.join(', ')}'
+        '${withheld.isEmpty ? '' : ' (deny ${withheld.join(', ')})'}',
+      );
+    }
     io.writeln('  network gate: $_networkGateStatus');
     io.writeln('  cache: ${_cubeCacheLine(spec)}');
   }
@@ -160,12 +169,12 @@ extension CubeCommands on AgentCli {
   }
 
   /// `/cube off` — leave sandbox mode; every operation forwards untouched.
-  void _cubeOff() {
+  Future<void> _cubeOff() async {
     if (cubeEnv.activeSpec == null) {
       io.writeln('cube: already off (full host access)');
       return;
     }
-    _deactivateCube();
+    await _deactivateCube();
     io.writeln('cube: off (full host access)');
   }
 
@@ -359,13 +368,15 @@ extension CubeCommands on AgentCli {
     cubeEnv.updateSpec(spec);
     cubeSource = source;
     cubeUseAllowDegrade = allowDegrade;
+    await rebuildToolAvailability();
     await _cubeRestoreQuietly(spec);
   }
 
   /// Leaves sandbox mode: every operation forwards untouched — shared by
   /// `/cube off` and the settings-hub Cube sandbox flow.
-  void _deactivateCube() {
+  Future<void> _deactivateCube() async {
     cubeEnv.clearSpec();
+    await rebuildToolAvailability();
   }
 
   /// The current sandbox state as a short label: the active cube name or
@@ -423,7 +434,7 @@ extension CubeCommands on AgentCli {
   /// then either way the choice persists as the startup default.
   Future<void> _applyCubeSelection(String? target) async {
     if (target == null) {
-      _deactivateCube();
+      await _deactivateCube();
       io.writeln('cube: off (full host access)');
     } else {
       final spec = await _resolveCubeTarget(target);
