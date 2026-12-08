@@ -2179,9 +2179,16 @@ class AgentService extends ChangeNotifier
   ///   history jumps without a re-scan — and re-centers the window;
   /// - a positional `msg-<index>` (transcript row keys): pages older
   ///   history in until the target row is loaded. Bounded — a miss
-  ///   resolves as `false`, never a full read.
+  ///   resolves as `false`, never a full read;
+  /// - a ROW id (the host's stable row key): the row is already loaded, so
+  ///   the surface's own key pass is the whole jump.
   @override
   Future<bool> jumpToMessage(String messageId) async {
+    // gh-2668/#2697: a LOADED row id (the host's stable id — the delta
+    // publisher's `chat-<n>` for legacy rows) is not a record id, and the
+    // byte-offset record seek cannot resolve it. The row is already in the
+    // view, so the surface's key pass is the whole jump.
+    if (messages.any((row) => row.id == messageId)) return true;
     final windowed = _windowed;
     if (windowed == null) return jumpLoadedTranscript(messageId);
     if (!messageId.startsWith('msg-')) {

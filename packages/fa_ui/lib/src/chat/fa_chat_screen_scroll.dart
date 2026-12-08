@@ -149,7 +149,8 @@ extension _FaChatScreenScroll on _FaChatScreenState {
       }
     }
     for (var pass = 0; pass < 4; pass++) {
-      final target = _itemKeys[messageId]?.currentContext;
+      final rowKey = positional ? _rowKeyForPositional(index) : messageId;
+      final target = _itemKeys[rowKey]?.currentContext;
       if (target != null && target.mounted) {
         await Scrollable.ensureVisible(
           target,
@@ -167,6 +168,19 @@ extension _FaChatScreenScroll on _FaChatScreenState {
       );
       await WidgetsBinding.instance.endOfFrame;
     }
+  }
+
+  /// The live row key for a positional `msg-<index>` target (gh-2668/#2697):
+  /// positions address the transcript, but rows are KEYED by the host's
+  /// stable id ([Message.id] of the synced row), so the key pass must
+  /// resolve the position to that id — the index-fraction pass in
+  /// [_scrollToMessage] is only an approximation.
+  /// Out-of-window positions keep the positional key (it misses, and the
+  /// fraction pass lands the view near the target).
+  String _rowKeyForPositional(int index) {
+    final rows = _lastSynced;
+    if (index < 0 || index >= rows.length) return 'msg-$index';
+    return rows[index].id;
   }
 
   Widget? _buildTopHistoryBanner(FaChatStrings strings, int? historyAbove) {
