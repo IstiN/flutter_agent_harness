@@ -67,6 +67,177 @@ void main() {
     });
 
     test(
+      // gh-2706: an out-of-band drop whose file name differs from the
+      // payload id must still be consumed exactly once — the inbox remove
+      // used to target a path recomputed from the payload id, silently
+      // missing the real file and re-delivering it forever.
+      'a drop whose file name differs from its payload id is consumed exactly once',
+      () async {
+        const dropName = '1796725814981110_5874_bkqagh.json';
+        const payloadId = '1796725814981110-bkqagh';
+        await env.writeFile(
+          '$messagesRoot/a1/inbox/$dropName',
+          jsonEncode({
+            'id': payloadId,
+            'fromId': 'main',
+            'toId': 'a1',
+            'text': 'P.S.',
+            'sentAt': '2026-01-01T00:00:00Z',
+            'hops': 2,
+          }),
+        );
+        final drained = await repo.drain('a1');
+        expect(drained, hasLength(1));
+        expect(drained.single.id, payloadId);
+        // Re-delivery must not recur: a second drain sees nothing.
+        expect(await repo.drain('a1'), isEmpty);
+        // The enumerated inbox file is really gone.
+        final inbox = (await env.listDir(
+          '$messagesRoot/a1/inbox',
+        )).getOrThrow();
+        expect([
+          for (final entry in inbox)
+            if (entry.kind == FileKind.file) entry.name,
+        ], isEmpty);
+        // Canonical read/ archive is keyed by the payload id.
+        expect(
+          (await env.readTextFile(
+            '$messagesRoot/a1/read/$payloadId.json',
+          )).valueOrNull,
+          isNotNull,
+        );
+      },
+    );
+
+    test('a mixed inbox (name==id and name!=id files) drains fully', () async {
+      await repo.send(msg(id: 'm1', text: 'first-party'));
+      await env.writeFile(
+        '$messagesRoot/a1/inbox/hand_rolled_8372_tbgacp.json',
+        jsonEncode({
+          'id': 'hand-rolled-1',
+          'fromId': 'main',
+          'toId': 'a1',
+          'text': 'out-of-band',
+          'sentAt': '2026-01-01T00:00:00Z',
+          'hops': 2,
+        }),
+      );
+      final drained = await repo.drain('a1');
+      expect(
+        drained.map((m) => m.id),
+        unorderedEquals(['m1', 'hand-rolled-1']),
+      );
+      final inbox = (await env.listDir('$messagesRoot/a1/inbox')).getOrThrow();
+      expect([
+        for (final entry in inbox)
+          if (entry.kind == FileKind.file) entry.name,
+      ], isEmpty);
+      final readDir = (await env.listDir('$messagesRoot/a1/read')).getOrThrow();
+      expect(readDir, hasLength(2));
+    });
+
+    test(
+      'drainById consumes a mismatched-name drop selected by payload id',
+      () async {
+        await env.writeFile(
+          '$messagesRoot/a1/inbox/1796725886794680_8372_tbgacp.json',
+          jsonEncode({
+            'id': '1796725886794680-tbgacp',
+            'fromId': 'main',
+            'toId': 'a1',
+            'text': 'survey',
+            'sentAt': '2026-01-01T00:00:00Z',
+            'hops': 2,
+          }),
+        );
+        final drained = await repo.drainById('a1', {'1796725886794680-tbgacp'});
+        expect(drained, hasLength(1));
+        // Nothing left pending — not even the mismatched-name file.
+        expect(await repo.peek('a1'), isEmpty);
+      },
+    );
+
+    test(
+      // gh-2706 hardening (PR review thread): the archive write name is
+      // derived from the raw payload id — an out-of-band drop carrying
+      // `../inbox/x` would land the write back in the inbox and re-arm
+      // the infinite-redelivery loop this PR fixes.
+      'a hostile payload id cannot steer the archive write path',
+      () async {
+        const hostileId = '../inbox/poisoned';
+        await env.writeFile(
+          '$messagesRoot/a1/inbox/drop_5874_poison.json',
+          jsonEncode({
+            'id': hostileId,
+            'fromId': 'main',
+            'toId': 'a1',
+            'text': 'poison',
+            'sentAt': '2026-01-01T00:00:00Z',
+            'hops': 2,
+          }),
+        );
+        final drained = await repo.drain('a1');
+        // The message itself is still delivered — only the file name it
+        // steers is sanitized.
+        expect(drained.single.id, hostileId);
+        // The archive write must not have landed back in the inbox: a
+        // second drain sees nothing.
+        expect(await repo.drain('a1'), isEmpty);
+        // The archive stays inside read/ under a sanitized name.
+        final readDir = (await env.listDir(
+          '$messagesRoot/a1/read',
+        )).getOrThrow();
+        expect(
+          [
+            for (final entry in readDir)
+              if (entry.kind == FileKind.file) entry.name,
+          ],
+          ['.._inbox_poisoned.json'],
+        );
+        // And the inbox holds no replayed file.
+        final inbox = (await env.listDir(
+          '$messagesRoot/a1/inbox',
+        )).getOrThrow();
+        expect([
+          for (final entry in inbox)
+            if (entry.kind == FileKind.file) entry.name,
+        ], isEmpty);
+      },
+    );
+
+    test(
+      'a hostile payload id cannot write outside the mailbox root',
+      () async {
+        await env.writeFile(
+          '$messagesRoot/a1/inbox/drop_5874_escape.json',
+          jsonEncode({
+            'id': '../../outside',
+            'fromId': 'main',
+            'toId': 'a1',
+            'text': 'escape',
+            'sentAt': '2026-01-01T00:00:00Z',
+            'hops': 2,
+          }),
+        );
+        await repo.drain('a1');
+        // Nothing escaped the messages root.
+        final rootEntries = (await env.listDir(messagesRoot)).getOrThrow();
+        expect([for (final entry in rootEntries) entry.name], ['a1']);
+        // The archive stayed inside read/.
+        final readDir = (await env.listDir(
+          '$messagesRoot/a1/read',
+        )).getOrThrow();
+        expect(
+          [
+            for (final entry in readDir)
+              if (entry.kind == FileKind.file) entry.name,
+          ],
+          ['.._.._outside.json'],
+        );
+      },
+    );
+
+    test(
       'send is idempotent for an existing inbox or read message id',
       () async {
         await repo.send(msg(id: 'network-stable-1', text: 'original'));
