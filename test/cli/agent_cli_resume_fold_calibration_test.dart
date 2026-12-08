@@ -211,4 +211,80 @@ void main() {
       );
     },
   );
+
+  test(
+    'the R2 surfaced calibration does not price a report against a '
+    'window-cut context either: the walk stops at a STRUCTURED boundary, '
+    'nothing measures the session',
+    timeout: const Timeout(Duration(minutes: 9)),
+    () async {
+      final overhead = await probeHeuristicOverhead();
+      final env = MemoryExecutionEnv(cwd: '/work', shell: FakeShell());
+      await env.writeFile('/work/.fah/memory/.last_maintenance', '');
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      final seed = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work', metadata: {'agent': 'cli'}),
+      );
+      await seed.appendSessionName('fold-surfaced-target');
+      // Deeper than the calibration probe reads (_calibrationProbeMaxRecords
+      // = 4096): the probe settles on a MID-CHAIN tail, and the walk —
+      // unbudgeted on an unmeasured session — then stops at the newest
+      // durable boundary, leaving the head on disk.
+      for (var i = 0; i < 4300; i++) {
+        await seed.appendMessage(UserMessage.text('filler $i'));
+      }
+      final foldFirst = await seed.appendMessage(UserMessage.text('fold a'));
+      final foldLast = await seed.appendMessage(UserMessage.text('fold b'));
+      await seed.appendCompactCheckpoint(
+        firstRecordId: foldFirst,
+        lastRecordId: foldLast,
+        text: 'CHECKPOINT: the buffers are folded.',
+        coversRecordIds: [foldFirst, foldLast],
+        flattenedRecordIds: const [],
+      );
+      for (var i = 0; i < 10; i++) {
+        await seed.appendMessage(UserMessage.text('later raw $i'));
+      }
+      // The report IS resident, so the R2 "surfaced" arm sees it — and
+      // pricing it against the window-cut context reads the ratio high.
+      // The provider priced the request honestly (the whole visible
+      // history), so the honest answer is "cannot vouch": nothing measures
+      // the session.
+      await seed.appendMessage(UserMessage.text('post-fold turn'));
+      await seed.appendMessage(
+        _reported('the post-fold answer', overhead + 4000),
+      );
+
+      final stream = FakeStreamFunction([textTurn('answered after resume')]);
+      final cli = AgentCli(
+        config: _config(_model(), env, 'fold-surfaced-target'),
+        io: io,
+        streamFunction: stream.call,
+      );
+      final run = cli.run();
+      await waitForIt(() => !cli.isBusy, reason: 'idle after boot');
+      expect(stream.calls, 0, reason: 'no model call at boot');
+      var log = '';
+      await waitForIt(() async {
+        log =
+            (await env.readTextFile('/home/.fah/logs/fa.log')).valueOrNull ??
+            '';
+        return log.contains('resume walk');
+      }, reason: 'the resume-walk line reached fa.log');
+      final why = '$log\n--- OUT ---\n${io.out.toString()}';
+      expect(log, contains('budget=none (unmeasured'), reason: why);
+      expect(
+        log,
+        isNot(contains('resume calibration source=')),
+        reason: 'neither the probe nor R2 prices the cut context: $why',
+      );
+      expect(
+        cli.agent.state.overheadCalibration.measured,
+        isFalse,
+        reason: 'the window-cut context must not measure the session: $why',
+      );
+      io.sendLine('/exit');
+      await run;
+    },
+  );
 }
