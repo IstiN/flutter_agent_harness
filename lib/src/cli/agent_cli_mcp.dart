@@ -72,6 +72,7 @@ final class AgentCliMcpWiring {
     String base, {
     required String contextSection,
     required String skillsSection,
+    String shellSection = '',
     String memorySection = '',
     String messagingSection = '',
     String extSection = '',
@@ -80,6 +81,9 @@ final class AgentCliMcpWiring {
     return [
       base,
       if (contextSection.isNotEmpty) contextSection,
+      // Spawn-time environment truth (gh-2691): which interpreter runs the
+      // `bash` tool — placed early, right after the project context.
+      if (shellSection.isNotEmpty) shellSection,
       if (skillsSection.isNotEmpty) skillsSection,
       if (memorySection.isNotEmpty) memorySection,
       if (messagingSection.isNotEmpty) messagingSection,

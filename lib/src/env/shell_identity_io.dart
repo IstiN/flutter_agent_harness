@@ -6,7 +6,10 @@
 // contract. The probe script runs UNDER the very shell it identifies, so
 // it must stay POSIX-only (dash chokes on bashisms — the exact failure
 // class this ticket teaches the agent to avoid). The result feeds the bash
-// tool's runtime guidance; `unknown` is the honest answer, never a guess.
+// tool's runtime guidance and the spawn-time shell-facts section (gh-2691);
+// `unknown` is the honest answer, never a guess. Windows never probes:
+// its interpreter is pinned by the spawn code itself (`cmd /c`), so it
+// answers [windowsSpawnShellFlavor] — unknown-when-known is a lie.
 
 import 'dart:io';
 
@@ -63,11 +66,20 @@ Future<ShellFlavor>? _detectMemo;
 /// stays until this is called — tests only).
 void resetShellFlavorDetection() => _detectMemo = null;
 
+/// The flavor the spawn contract itself pins on Windows (gh-2691):
+/// `LocalShell._childCommand` ALWAYS spawns `cmd /c` there, regardless of
+/// any `sh` on PATH — the interpreter is a build fact of the spawn code,
+/// so probing (or answering `unknown`) would deny a fact the code already
+/// contains. Exposed as a function so tests can pin the contract on every
+/// host.
+ShellFlavor windowsSpawnShellFlavor() => ShellFlavor.cmd;
+
 /// The real probe: one `sh -c` spawn identifying the effective shell.
-/// Windows has no POSIX `sh` contract; any probe failure degrades to
+/// Windows short-circuits to the spawn-pinned [windowsSpawnShellFlavor]
+/// (no probe needed); any POSIX probe failure degrades to
 /// [ShellFlavor.unknown].
 Future<ShellFlavor> probeShellFlavorOnce() async {
-  if (Platform.isWindows) return ShellFlavor.unknown;
+  if (Platform.isWindows) return windowsSpawnShellFlavor();
   try {
     final run = await Process.run('sh', <String>['-c', shellFlavorProbeScript]);
     if (run.exitCode != 0) return ShellFlavor.unknown;

@@ -7,6 +7,7 @@
 // chokes on bashisms), the classifier maps the probe output to the flavor,
 // and the memo/override seams let hosts and tests pin the answer.
 
+import 'dart:io';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/io.dart';
 import 'package:test/test.dart';
@@ -79,6 +80,20 @@ void main() {
       resetShellFlavorDetection();
       detectShellFlavorProbeOverride = null;
     });
+  });
+
+  group('windowsSpawnShellFlavor (spawn-pinned, gh-2691)', () {
+    test('answers cmd - the interpreter LocalShell spawns on Windows', () {
+      // Pinned by LocalShell._childCommand, not by a PATH scan: on Windows
+      // the spawn contract IS `cmd /c`, so the flavor is a build fact.
+      expect(windowsSpawnShellFlavor(), ShellFlavor.cmd);
+    });
+
+    test('the live probe answers the spawn-pinned flavor on Windows', () async {
+      // gh-2691: Windows is no longer excluded into `unknown` - the probe
+      // short-circuits to the spawn-pinned answer without spawning.
+      expect(await probeShellFlavorOnce(), ShellFlavor.cmd);
+    }, skip: Platform.isWindows ? false : 'Windows-only contract');
   });
 
   group('LocalShell.shellFlavor (live smoke)', () {
