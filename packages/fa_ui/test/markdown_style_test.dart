@@ -48,6 +48,26 @@ void main() {
       expect(sheet.listBullet?.fontSize, 18);
       expect(sheet.code?.fontSize, closeTo(16.56, 0.01));
     });
+
+    test('an immutable theme reuses its stylesheet per font size', () {
+      final theme = buildFahTheme();
+      final body = fahMarkdownStyleSheet(theme);
+      final enlarged = fahMarkdownStyleSheet(theme, fontSize: 18);
+
+      expect(identical(fahMarkdownStyleSheet(theme), body), isTrue);
+      expect(
+        identical(fahMarkdownStyleSheet(theme, fontSize: 18), enlarged),
+        isTrue,
+      );
+      expect(identical(body, enlarged), isFalse);
+
+      // ThemeData is immutable but value-equal copies can carry different
+      // inherited state: cache by identity, and retain both themes without
+      // one global light/dark entry thrashing every row.
+      final otherTheme = buildFahTheme();
+      expect(identical(fahMarkdownStyleSheet(otherTheme), body), isFalse);
+      expect(identical(fahMarkdownStyleSheet(theme), body), isTrue);
+    });
   });
 
   group('SandboxImageResolver.sizedImageBuilder', () {
