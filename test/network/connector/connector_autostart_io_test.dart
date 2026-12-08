@@ -922,6 +922,86 @@ void main() {
     });
   });
 
+  group('restartIfActive after a binary update', () {
+    test('launchd: an active managed daemon gets kickstart -k', () async {
+      writePlist(autostart().buildLaunchdPlist());
+      runner.script('launchctl', [(1, 0, 'loaded', ''), (1, 0, '', '')]);
+
+      final result = await autostart().restartIfActive();
+
+      expect(result?.managedByLaunchd, isTrue);
+      expect(result.toString(), contains('restarted'));
+      expect(commands(), [
+        'launchctl print gui/501/dev.fa.connector',
+        'launchctl kickstart -k gui/501/dev.fa.connector',
+      ]);
+    });
+
+    test('launchd: no definition or an inactive service is a no-op', () async {
+      expect(await autostart().restartIfActive(), isNull);
+      expect(runner.calls, isEmpty);
+
+      writePlist(autostart().buildLaunchdPlist());
+      runner.script('launchctl', [(1, 113, '', 'Could not find service')]);
+      expect(await autostart().restartIfActive(), isNull);
+      expect(commands(), ['launchctl print gui/501/dev.fa.connector']);
+    });
+
+    test('launchd: kickstart failure is explicit, never thrown', () async {
+      writePlist(autostart().buildLaunchdPlist());
+      runner.script('launchctl', [(1, 0, 'loaded', ''), (1, 1, '', 'denied')]);
+      final result = await autostart().restartIfActive();
+      expect(result, isA<AutoStartFailed>());
+      expect(result.toString(), contains('kickstart'));
+    });
+
+    test(
+      'systemd: active unit restarts; inactive unit stays stopped',
+      () async {
+        writeUnit(autostart().buildSystemdUnit());
+        runner.script('systemctl', [(1, 0, 'active', ''), (1, 0, '', '')]);
+        final result = await autostart(
+          isMacOS: false,
+          isLinux: true,
+        ).restartIfActive();
+        expect(result?.managedBySystemd, isTrue);
+        expect(commands(), [
+          'systemctl --user is-active fa-connector.service',
+          'systemctl --user restart fa-connector.service',
+        ]);
+
+        runner.script('systemctl', [(1, 3, 'inactive', '')]);
+        expect(
+          await autostart(isMacOS: false, isLinux: true).restartIfActive(),
+          isNull,
+        );
+      },
+    );
+    test(
+      'systemd: restart failure is explicit and unsupported is a no-op',
+      () async {
+        writeUnit(autostart().buildSystemdUnit());
+        runner.script('systemctl', [
+          (1, 0, 'active', ''),
+          (1, 1, '', 'denied'),
+        ]);
+        final result = await autostart(
+          isMacOS: false,
+          isLinux: true,
+        ).restartIfActive();
+        expect(result, isA<AutoStartFailed>());
+        expect(result.toString(), contains('systemctl --user restart'));
+
+        final before = runner.calls.length;
+        expect(
+          await autostart(isMacOS: false, isLinux: false).restartIfActive(),
+          isNull,
+        );
+        expect(runner.calls.length, before);
+      },
+    );
+  });
+
   group('AutoStartResult', () {
     test('is sealed, every case has a readable toString', () {
       final List<AutoStartResult> all = [
@@ -930,6 +1010,7 @@ void main() {
           definitionChanged: true,
         ),
         const AutoStartAlreadyRunning(AutoStartServiceManager.systemd),
+        const AutoStartRestarted(AutoStartServiceManager.launchd),
         const AutoStartUninstalled(wasInstalled: false),
         const AutoStartUnsupported('no launchd here'),
         const AutoStartFailed('launchctl bootstrap failed'),
@@ -939,6 +1020,7 @@ void main() {
         final String text = switch (r) {
           AutoStartInstalled() => 'installed',
           AutoStartAlreadyRunning() => 'already',
+          AutoStartRestarted() => 'restarted',
           AutoStartUninstalled() => 'uninstalled',
           AutoStartUnsupported() => 'unsupported',
           AutoStartFailed() => 'failed',
@@ -947,7 +1029,9 @@ void main() {
         expect(r.toString(), isNot('AutoStartResult'));
         expect(
           r.serviceManager,
-          r is AutoStartInstalled || r is AutoStartAlreadyRunning
+          r is AutoStartInstalled ||
+                  r is AutoStartAlreadyRunning ||
+                  r is AutoStartRestarted
               ? isNotNull
               : isNull,
         );
@@ -955,6 +1039,7 @@ void main() {
       expect(kinds, {
         'installed',
         'already',
+        'restarted',
         'uninstalled',
         'unsupported',
         'failed',

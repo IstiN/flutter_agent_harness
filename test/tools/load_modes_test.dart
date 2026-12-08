@@ -20,7 +20,7 @@ void main() {
       });
     });
 
-    test('omp keeps the card draft base (glob → ls in fa taxonomy)', () {
+    test('omp keeps the card draft base and working_set', () {
       expect(essentialToolIdsByLoadMode[AgentLoadMode.omp], {
         'read',
         'write',
@@ -29,6 +29,7 @@ void main() {
         'ls',
         'task',
         'ask',
+        'working_set',
       });
     });
 
@@ -117,31 +118,29 @@ void main() {
   });
 
   group('default partition (GOAL #2416 UT-1)', () {
-    test(
-      'default essential names are exactly the keep-12 + session_search',
-      () {
-        // GOAL #28 review round 2: session_search rides the keep set
-        // always-on (the prompt-recall contract pins it under BOTH engines)
-        // — thirteen names.
-        expect(essentialToolNamesByLoadMode[AgentLoadMode.defaultMode], {
-          'read',
-          'write',
-          'edit',
-          'ls',
-          'bash',
-          'bash_job',
-          'lsp',
-          'web_search',
-          'web_fetch',
-          'memory_add',
-          'memory_search',
-          'reply',
-          'session_search',
-        });
-      },
-    );
+    test('default essentials retain session_search and working_set', () {
+      // GOAL #28 review round 2: session_search rides the keep set
+      // always-on (the prompt-recall contract pins it under BOTH engines)
+      // — thirteen names plus the harness-owned working_set tool.
+      expect(essentialToolNamesByLoadMode[AgentLoadMode.defaultMode], {
+        'read',
+        'write',
+        'edit',
+        'ls',
+        'bash',
+        'bash_job',
+        'lsp',
+        'web_search',
+        'web_fetch',
+        'memory_add',
+        'memory_search',
+        'reply',
+        'session_search',
+        'working_set',
+      });
+    });
 
-    test('pi and omp id presets are unchanged (GOAL #2416 non-goal)', () {
+    test('pi keeps its four tools; omp keeps working_set always available', () {
       expect(essentialToolIdsByLoadMode[AgentLoadMode.pi], {
         'read',
         'write',
@@ -156,6 +155,7 @@ void main() {
         'ls',
         'task',
         'ask',
+        'working_set',
       });
       expect(essentialToolIdsByLoadMode[AgentLoadMode.defaultMode], isNull);
     });

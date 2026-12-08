@@ -19,6 +19,7 @@ import 'package:yaml/yaml.dart';
 
 import '../../env/execution_env.dart';
 import '../../exceptions.dart';
+import '../../utils/path_text.dart';
 import '../config/cube_presets.dart';
 import '../config/cube_spec.dart';
 
@@ -75,7 +76,13 @@ final class CubeResolver {
         'cube: invalid yaml in $filePath: ${error.message}',
       );
     }
-    return CubeSpec.fromYaml(document, sourcePath: filePath);
+    final absolute = filePath.startsWith('/')
+        ? filePath
+        : '${env.cwd}/$filePath';
+    return CubeSpec.fromYaml(
+      document,
+      sourcePath: filePath,
+    ).withSourcePath(normalizeLexicalPath(absolute));
   }
 
   /// The not-found error for a name lookup: when [name] is a built-in
