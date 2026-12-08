@@ -18,9 +18,13 @@
 # per-issue concurrency group, and the call itself.
 #
 # Secrets (explicit mapping): SOURCE_GITHUB_TOKEN (required by the factory),
-# ZAI_CODE_KEY, KIMI_REVIEW_KEY (optional provider keys).
+# ZAI_CODE_KEY, KIMI_REVIEW_KEY (optional provider keys), ZAI_CODE_KEY_1..5
+# (optional gh-1381 fallback slots — absent secrets map to empty strings,
+# which the resolver treats as "no fallback").
 # Vars: FA_VERSION_MACHINE || FA_VERSION || latest, DMTOOLS_VERSION,
-# MAX_AUTO_REWORK_ROUNDS.
+# MAX_AUTO_REWORK_ROUNDS, ENV_VAR_DEV_QUEUE / ENV_VAR_REVIEW_QUEUE (the
+# runner queue JSONs — reach the factory's run step via its
+# `secrets.X || vars.X` fallback; no secret mapping needed).
 
 name: 'AI Teammate'
 
@@ -206,10 +210,22 @@ jobs:
       # Owner decision: ai-teammate legs pin ubuntu-latest; CI stays slim.
       runner: 'ubuntu-latest'
     # Explicit mapping — the factory DECLARES SOURCE_GITHUB_TOKEN as a
-    # required named secret (plus optional ZAI_CODE_KEY / KIMI_REVIEW_KEY),
-    # and `secrets: inherit` does not satisfy required-secret validation at
+    # required named secret (plus optional provider keys / queue JSONs), and
+    # `secrets: inherit` does not satisfy required-secret validation at
     # call time (live bisect on dmtools-dart: inherit => startup failure).
+    # gh-1381 slots: the factory passes ZAI_CODE_KEY_1..5 into the run step
+    # verbatim; an unmapped declared secret resolves EMPTY there, so
+    # without these lines the fallback slots never reach the leg —
+    # live receipt gh-2703 (2026-12-08): ZAI_CODE_KEY weekly-exhausted
+    # demoted to the tail, no slot appended, kimi (rate-limited 429) took
+    # the head and the dev leg went red; the same-morning dmtools-agents
+    # leg self-healed via its mapped ZAI_CODE_KEY_1.
     secrets:
       SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
       ZAI_CODE_KEY: ${{ secrets.ZAI_CODE_KEY }}
+      ZAI_CODE_KEY_1: ${{ secrets.ZAI_CODE_KEY_1 }}
+      ZAI_CODE_KEY_2: ${{ secrets.ZAI_CODE_KEY_2 }}
+      ZAI_CODE_KEY_3: ${{ secrets.ZAI_CODE_KEY_3 }}
+      ZAI_CODE_KEY_4: ${{ secrets.ZAI_CODE_KEY_4 }}
+      ZAI_CODE_KEY_5: ${{ secrets.ZAI_CODE_KEY_5 }}
       KIMI_REVIEW_KEY: ${{ secrets.KIMI_REVIEW_KEY }}
