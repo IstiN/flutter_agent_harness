@@ -819,6 +819,31 @@ Future<bool> verifyReleaseProvenance({
   }
 }
 
+/// Runs the NEW executable's managed-connector restart after a successful
+/// binary swap/activation. Update success never depends on this best-effort
+/// restart: the new CLI is already installed and an unmanaged/stopped daemon
+/// intentionally stays stopped. Windows has no managed connector service.
+Future<void> restartConnectorAfterBinarySwap(
+  String executable,
+  Future<ProcessResult> Function(String, List<String>) runProcess,
+) async {
+  if (Platform.isWindows) return;
+  try {
+    final result = await runProcess(executable, ['connector', 'restart']);
+    if (result.exitCode != 0) {
+      _warn(
+        'updated fa, but the connector daemon restart failed; '
+        'run `fa connector restart` manually.',
+      );
+    }
+  } on Object {
+    _warn(
+      'updated fa, but the connector daemon restart failed; '
+      'run `fa connector restart` manually.',
+    );
+  }
+}
+
 /// `fa update`: downloads the latest release binary for this platform and
 /// swaps it in (atomic rename on Unix; rename-aside of the locked exe on
 /// Windows). Pub-global installs re-activate; dev runs are refused.
@@ -863,6 +888,9 @@ Future<int> runSelfUpdate({
         runProcess: runProcess,
       );
       final (updateExitCode, _) = update;
+      if (updateExitCode == 0) {
+        await restartConnectorAfterBinarySwap(_whichFa() ?? 'fa', runProcess);
+      }
       return updateExitCode;
     }
 
@@ -1181,6 +1209,7 @@ Future<int> _extractAndSwap(
         '${installDir.path}/version.txt',
       ).writeAsBytes(srcVersion.readAsBytesSync());
     }
+    await restartConnectorAfterBinarySwap(target, runProcess);
     _say('updated to $latest — restart fa to use it.');
     return 0;
   } finally {
@@ -1273,6 +1302,7 @@ Future<int> fallbackZipUpdate(
     _warn(error.message);
     return _swapRefusedCode;
   }
+  await restartConnectorAfterBinarySwap(target, runProcess);
   _say('updated to $latest — restart fa to use it.');
   return 0;
 }
@@ -1549,6 +1579,7 @@ Future<ApplyUpdateOutcome> _applyPubGlobalUpdate({
     );
     return ApplyUpdateOutcome.convergenceGuard;
   }
+  await restartConnectorAfterBinarySwap(_whichFa() ?? 'fa', runProcess);
   final restarted = await _restartAfterUpdate(
     install,
     launchArgs,

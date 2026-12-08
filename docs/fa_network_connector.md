@@ -444,7 +444,11 @@ the code (fa_network law).
 - Desktop daemon: existing loopback hub + upstream module; run modes:
   daemon (LaunchAgent / systemd user service / Windows logon task —
   never elevated), in-process (app/mobile), SW mini (extension).
-  `fa connector run|install|status|remove`.
+  `fa connector run|status|stop|restart`. After `fa update`, the
+  automatic update, or `install.sh` replaces the executable, the NEW `fa`
+  performs a best-effort `restart` of an already-active managed daemon
+  (`launchctl kickstart -k` / `systemctl --user restart`); a stopped or
+  unmanaged daemon is not force-started and the update itself still wins.
 - Client swap: `SwappableMessagingRepository` primary = connector
   client (CLI + app), file fallback unchanged; legacy behavior
   byte-identical when unconfigured (AC14).
