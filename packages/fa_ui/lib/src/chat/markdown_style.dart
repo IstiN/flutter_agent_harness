@@ -7,6 +7,14 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 
 import '../theme/app_theme.dart';
 
+/// Resolved styles are shared by every visible message row. An [Expando]
+/// keys the cache by ThemeData IDENTITY without retaining replaced themes;
+/// each theme keeps at most eight font-size variants (the text-size setting
+/// is discrete, and the bound prevents a slider from growing the map).
+final _markdownStyleCache = Expando<Map<double?, MarkdownStyleSheet>>(
+  'fahMarkdownStyleSheet',
+);
+
 /// The app's shared [MarkdownStyleSheet]: theme text with the landing
 /// palette's teal links, mono inline code, and bordered code blocks /
 /// quotes — resolved per brightness, so the light theme gets the light
@@ -21,11 +29,17 @@ import '../theme/app_theme.dart';
 /// pinned at 1.35 / 1.3 for headings — the M3 defaults (1.43–1.5) read as
 /// double-spaced in a dense chat transcript.
 MarkdownStyleSheet fahMarkdownStyleSheet(ThemeData theme, {double? fontSize}) {
+  final cache = _markdownStyleCache[theme] ??= <double?, MarkdownStyleSheet>{};
+  final cached = cache[fontSize];
+  if (cached != null) return cached;
+
   const bodyHeight = 1.35;
   const headingHeight = 1.3;
   final body = fontSize ?? theme.textTheme.bodyMedium?.fontSize ?? 14.0;
-  final bodyStyle = (theme.textTheme.bodyMedium ?? const TextStyle())
-      .copyWith(fontSize: body, height: bodyHeight);
+  final bodyStyle = (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
+    fontSize: body,
+    height: bodyHeight,
+  );
   TextStyle heading(double factor, FontWeight weight) => bodyStyle.copyWith(
     fontSize: body * factor,
     fontWeight: weight,
@@ -43,7 +57,7 @@ MarkdownStyleSheet fahMarkdownStyleSheet(ThemeData theme, {double? fontSize}) {
   final safeTheme = theme.copyWith(
     textTheme: theme.textTheme.copyWith(bodyMedium: bodyStyle),
   );
-  return MarkdownStyleSheet.fromTheme(safeTheme).copyWith(
+  final sheet = MarkdownStyleSheet.fromTheme(safeTheme).copyWith(
     p: bodyStyle,
     a: TextStyle(color: teal, fontSize: body, height: bodyHeight),
     h1: heading(2.0, FontWeight.w700),
@@ -53,10 +67,7 @@ MarkdownStyleSheet fahMarkdownStyleSheet(ThemeData theme, {double? fontSize}) {
     h5: heading(1.0, FontWeight.w600),
     h6: heading(0.95, FontWeight.w500),
     listBullet: bodyStyle,
-    code: codeStyle.copyWith(
-      fontSize: body * 0.92,
-      backgroundColor: codeBg,
-    ),
+    code: codeStyle.copyWith(fontSize: body * 0.92, backgroundColor: codeBg),
     codeblockDecoration: BoxDecoration(
       color: panelAlt,
       borderRadius: BorderRadius.circular(8),
@@ -67,6 +78,9 @@ MarkdownStyleSheet fahMarkdownStyleSheet(ThemeData theme, {double? fontSize}) {
       border: Border(left: BorderSide(color: indigo, width: 3)),
     ),
   );
+  if (cache.length >= 8) cache.remove(cache.keys.first);
+  cache[fontSize] = sheet;
+  return sheet;
 }
 
 /// Resolves Markdown images that point into the agent's sandbox
@@ -301,8 +315,7 @@ class _FahImageGalleryState extends State<_FahImageGallery> {
           itemBuilder: (context, index) => InteractiveViewer(
             panEnabled: _scale > 1,
             maxScale: 5,
-            onInteractionUpdate: (details) =>
-                _scale = details.scale,
+            onInteractionUpdate: (details) => _scale = details.scale,
             child: Center(child: Image.memory(widget.images[index])),
           ),
         ),
@@ -312,9 +325,7 @@ class _FahImageGalleryState extends State<_FahImageGallery> {
             children: [
               IconButton(
                 icon: const Icon(Icons.close, color: Colors.white),
-                tooltip: MaterialLocalizations.of(
-                  context,
-                ).closeButtonTooltip,
+                tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
                 onPressed: Navigator.of(context).pop,
               ),
             ],
