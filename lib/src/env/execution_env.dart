@@ -653,6 +653,11 @@ enum ShellFlavor {
   /// busybox ash (Alpine): POSIX only, the same limits as dash.
   busybox,
 
+  /// Windows cmd.exe (gh-2691): the interpreter `LocalShell._childCommand`
+  /// spawns on Windows (`cmd /c`) — a build fact of the spawn code, not a
+  /// probe question. `%VAR%` expansion, no `pwd`, MSVCRT-mangled quotes.
+  cmd,
+
   /// Unidentified (probe failed, unusual shell) — guidance stays silent
   /// rather than teach a guess.
   unknown,
