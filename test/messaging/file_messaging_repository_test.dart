@@ -158,6 +158,86 @@ void main() {
     );
 
     test(
+      // gh-2706 hardening (PR review thread): the archive write name is
+      // derived from the raw payload id — an out-of-band drop carrying
+      // `../inbox/x` would land the write back in the inbox and re-arm
+      // the infinite-redelivery loop this PR fixes.
+      'a hostile payload id cannot steer the archive write path',
+      () async {
+        const hostileId = '../inbox/poisoned';
+        await env.writeFile(
+          '$messagesRoot/a1/inbox/drop_5874_poison.json',
+          jsonEncode({
+            'id': hostileId,
+            'fromId': 'main',
+            'toId': 'a1',
+            'text': 'poison',
+            'sentAt': '2026-01-01T00:00:00Z',
+            'hops': 2,
+          }),
+        );
+        final drained = await repo.drain('a1');
+        // The message itself is still delivered — only the file name it
+        // steers is sanitized.
+        expect(drained.single.id, hostileId);
+        // The archive write must not have landed back in the inbox: a
+        // second drain sees nothing.
+        expect(await repo.drain('a1'), isEmpty);
+        // The archive stays inside read/ under a sanitized name.
+        final readDir = (await env.listDir(
+          '$messagesRoot/a1/read',
+        )).getOrThrow();
+        expect(
+          [
+            for (final entry in readDir)
+              if (entry.kind == FileKind.file) entry.name,
+          ],
+          ['.._inbox_poisoned.json'],
+        );
+        // And the inbox holds no replayed file.
+        final inbox = (await env.listDir(
+          '$messagesRoot/a1/inbox',
+        )).getOrThrow();
+        expect([
+          for (final entry in inbox)
+            if (entry.kind == FileKind.file) entry.name,
+        ], isEmpty);
+      },
+    );
+
+    test(
+      'a hostile payload id cannot write outside the mailbox root',
+      () async {
+        await env.writeFile(
+          '$messagesRoot/a1/inbox/drop_5874_escape.json',
+          jsonEncode({
+            'id': '../../outside',
+            'fromId': 'main',
+            'toId': 'a1',
+            'text': 'escape',
+            'sentAt': '2026-01-01T00:00:00Z',
+            'hops': 2,
+          }),
+        );
+        await repo.drain('a1');
+        // Nothing escaped the messages root.
+        final rootEntries = (await env.listDir(messagesRoot)).getOrThrow();
+        expect([for (final entry in rootEntries) entry.name], ['a1']);
+        // The archive stayed inside read/.
+        final readDir = (await env.listDir(
+          '$messagesRoot/a1/read',
+        )).getOrThrow();
+        expect(
+          [
+            for (final entry in readDir)
+              if (entry.kind == FileKind.file) entry.name,
+          ],
+          ['.._.._outside.json'],
+        );
+      },
+    );
+
+    test(
       'send is idempotent for an existing inbox or read message id',
       () async {
         await repo.send(msg(id: 'network-stable-1', text: 'original'));

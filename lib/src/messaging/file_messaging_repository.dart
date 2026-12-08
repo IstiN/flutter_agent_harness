@@ -14,6 +14,11 @@ import '../session/session_repo.dart';
 import 'agent_message.dart';
 import 'messaging_repository.dart';
 
+/// A message parsed from an inbox together with the on-disk path it was
+/// read from — gh-2706: drain must unlink the enumerated path, so the
+/// pair travels together.
+typedef _MessageWithPath = ({AgentMessage message, String path});
+
 /// File-based messaging repository. Layout:
 ///
 /// ```
@@ -363,14 +368,13 @@ final class FileMessagingRepository
     final inbox = _inboxDir(agentId);
     final pending = await _readAllWithPaths(inbox);
     final matched = [
-      for (final (message, path) in pending)
-        if (messageIds == null || messageIds.contains(message.id))
-          (message, path),
+      for (final entry in pending)
+        if (messageIds == null || messageIds.contains(entry.message.id)) entry,
     ];
     if (matched.isEmpty) return const [];
     (await _env.createDir(_readDir(agentId))).getOrThrow();
     final drained = <AgentMessage>[];
-    for (final (message, path) in matched) {
+    for (final (:message, :path) in matched) {
       (await _env.writeFile(
         '${_readDir(agentId)}/${_fileName(message)}',
         jsonEncode(message.toJson()),
@@ -551,8 +555,13 @@ final class FileMessagingRepository
   }
 
   /// Deterministic, collision-resistant file name: the message id already
-  /// carries a timestamp + random suffix (see [newMessageId]).
-  String _fileName(AgentMessage message) => '${message.id}.json';
+  /// carries a timestamp + random suffix (see [newMessageId]). The id is
+  /// sanitized like agent ids, so a raw payload id from an out-of-band
+  /// drop (`../inbox/x`) can never steer a write out of the mailbox —
+  /// first-party ids ([newMessageId]) are already safe and pass through
+  /// unchanged.
+  String _fileName(AgentMessage message) =>
+      '${sanitizeAgentId(message.id)}.json';
 
   /// Every parseable message in [dir] together with the on-disk path it
   /// was read from, in filename order.
@@ -560,7 +569,7 @@ final class FileMessagingRepository
   /// gh-2706: drain must unlink the enumerated file, not a path recomputed
   /// from the payload id — a drop whose name differs from its `id` would
   /// otherwise never be removed and re-deliver forever.
-  Future<List<(AgentMessage, String)>> _readAllWithPaths(String dir) async {
+  Future<List<_MessageWithPath>> _readAllWithPaths(String dir) async {
     final result = await _env.listDir(dir);
     final entries = result.valueOrNull;
     if (entries == null) return const [];
@@ -569,14 +578,16 @@ final class FileMessagingRepository
         if (entry.kind == FileKind.file && entry.name.endsWith('.json'))
           entry.path,
     ]..sort();
-    final messages = <(AgentMessage, String)>[];
+    final messages = <_MessageWithPath>[];
     for (final path in files) {
       final text = (await _env.readTextFile(path)).valueOrNull;
       if (text == null) continue;
       try {
         messages.add((
-          AgentMessage.fromJson(jsonDecode(text) as Map<String, dynamic>),
-          path,
+          message: AgentMessage.fromJson(
+            jsonDecode(text) as Map<String, dynamic>,
+          ),
+          path: path,
         ));
       } on FormatException {
         // A torn write never poisons the inbox — skip the file.
@@ -586,7 +597,7 @@ final class FileMessagingRepository
   }
 
   Future<List<AgentMessage>> _readAll(String dir) async => [
-    for (final (message, _) in await _readAllWithPaths(dir)) message,
+    for (final entry in await _readAllWithPaths(dir)) entry.message,
   ];
 }
 
