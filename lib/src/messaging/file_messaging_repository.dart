@@ -14,6 +14,11 @@ import '../session/session_repo.dart';
 import 'agent_message.dart';
 import 'messaging_repository.dart';
 
+/// A message parsed from an inbox together with the on-disk path it was
+/// read from — gh-2706: drain must unlink the enumerated path, so the
+/// pair travels together.
+typedef _MessageWithPath = ({AgentMessage message, String path});
+
 /// File-based messaging repository. Layout:
 ///
 /// ```
@@ -361,22 +366,28 @@ final class FileMessagingRepository
     Set<String>? messageIds,
   ]) async {
     final inbox = _inboxDir(agentId);
-    final pending = await _readAll(inbox);
-    final messages = [
-      for (final message in pending)
-        if (messageIds == null || messageIds.contains(message.id)) message,
+    final pending = await _readAllWithPaths(inbox);
+    final matched = [
+      for (final entry in pending)
+        if (messageIds == null || messageIds.contains(entry.message.id)) entry,
     ];
-    if (messages.isEmpty) return messages;
+    if (matched.isEmpty) return const [];
     (await _env.createDir(_readDir(agentId))).getOrThrow();
-    for (var i = 0; i < messages.length; i++) {
-      final file = _fileName(messages[i]);
+    final drained = <AgentMessage>[];
+    for (final (:message, :path) in matched) {
       (await _env.writeFile(
-        '${_readDir(agentId)}/$file',
-        jsonEncode(messages[i].toJson()),
+        '${_readDir(agentId)}/${_fileName(message)}',
+        jsonEncode(message.toJson()),
       )).getOrThrow();
-      (await _env.remove('$inbox/$file', force: true)).getOrThrow();
+      // gh-2706: unlink the ENUMERATED path, not a name recomputed from
+      // the payload id — out-of-band writers may drop a file whose name
+      // differs from the `id` inside, and a recomputed path silently
+      // misses the remove (force: true swallows it), re-delivering the
+      // same message forever.
+      (await _env.remove(path, force: true)).getOrThrow();
+      drained.add(message);
     }
-    return messages;
+    return drained;
   }
 
   @override
@@ -544,10 +555,21 @@ final class FileMessagingRepository
   }
 
   /// Deterministic, collision-resistant file name: the message id already
-  /// carries a timestamp + random suffix (see [newMessageId]).
-  String _fileName(AgentMessage message) => '${message.id}.json';
+  /// carries a timestamp + random suffix (see [newMessageId]). The id is
+  /// sanitized like agent ids, so a raw payload id from an out-of-band
+  /// drop (`../inbox/x`) can never steer a write out of the mailbox —
+  /// first-party ids ([newMessageId]) are already safe and pass through
+  /// unchanged.
+  String _fileName(AgentMessage message) =>
+      '${sanitizeAgentId(message.id)}.json';
 
-  Future<List<AgentMessage>> _readAll(String dir) async {
+  /// Every parseable message in [dir] together with the on-disk path it
+  /// was read from, in filename order.
+  ///
+  /// gh-2706: drain must unlink the enumerated file, not a path recomputed
+  /// from the payload id — a drop whose name differs from its `id` would
+  /// otherwise never be removed and re-deliver forever.
+  Future<List<_MessageWithPath>> _readAllWithPaths(String dir) async {
     final result = await _env.listDir(dir);
     final entries = result.valueOrNull;
     if (entries == null) return const [];
@@ -556,20 +578,27 @@ final class FileMessagingRepository
         if (entry.kind == FileKind.file && entry.name.endsWith('.json'))
           entry.path,
     ]..sort();
-    final messages = <AgentMessage>[];
+    final messages = <_MessageWithPath>[];
     for (final path in files) {
       final text = (await _env.readTextFile(path)).valueOrNull;
       if (text == null) continue;
       try {
-        messages.add(
-          AgentMessage.fromJson(jsonDecode(text) as Map<String, dynamic>),
-        );
+        messages.add((
+          message: AgentMessage.fromJson(
+            jsonDecode(text) as Map<String, dynamic>,
+          ),
+          path: path,
+        ));
       } on FormatException {
         // A torn write never poisons the inbox — skip the file.
       }
     }
     return messages;
   }
+
+  Future<List<AgentMessage>> _readAll(String dir) async => [
+    for (final entry in await _readAllWithPaths(dir)) entry.message,
+  ];
 }
 
 /// Moves pending mail out of orphan mailboxes into [agentId]'s real inbox,
