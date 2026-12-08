@@ -158,4 +158,53 @@ void main() {
       reason: 'the first report lost its anchor',
     );
   });
+
+  test('UT-4: a mid-chain window whose newest fold is STRUCTURED vouches '
+      'for no anchor (gh-2710, the same fold-is-not-a-boundary rule)', () async {
+    final session = await repo.create(
+      JsonlSessionCreateOptions(cwd: '/work', metadata: {'agent': 'cli'}),
+    );
+    for (var i = 0; i < 300; i++) {
+      await session.appendMessage(UserMessage.text('filler $i'));
+    }
+    final fold = await session.appendMessage(UserMessage.text('fold a'));
+    await session.appendCompactCheckpoint(
+      firstRecordId: fold,
+      lastRecordId: fold,
+      text: 'CHECKPOINT: the filler is folded.',
+      coversRecordIds: [fold],
+      flattenedRecordIds: const [],
+    );
+    for (var i = 0; i < 8; i++) {
+      await session.appendMessage(UserMessage.text('later $i'));
+    }
+    await session.appendMessage(UserMessage.text('turn'));
+    await session.appendMessage(_reported('the answer', 4000));
+
+    final meta = await session.getMetadata();
+    final windowed = await repo.open(meta, windowed: true);
+    final branch = await windowed.getBranch();
+    expect(
+      branch.first.parentId,
+      isNotNull,
+      reason: 'the residency window cut the head — a mid-chain path',
+    );
+    // The checkpoint and the report are resident, the head is NOT: the
+    // report's request carried the whole visible history above the fold,
+    // so pricing it against this projection reads the ratio high. The
+    // projection must not hand that anchor to the engine
+    // (`AgentState.messages =` derives the overhead calibration from it).
+    final projected = (await windowed.buildTranscriptProjection()).messages;
+    final anchors = [
+      for (final message in projected)
+        if (assistantUsageOf(message) != null) message,
+    ];
+    expect(
+      anchors,
+      isEmpty,
+      reason:
+          'a structured fold above a mid-chain edge cannot vouch for an '
+          'anchor: ${anchors.map((m) => assistantUsageOf(m)?.input).toList()}',
+    );
+  });
 }
