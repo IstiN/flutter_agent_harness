@@ -809,6 +809,40 @@ final class Session {
     );
   }
 
+  /// The transcript the request would carry for [path] (root-first): the
+  /// same fold [buildTranscriptProjection] renders — the classic
+  /// transform, hidden-range markers, checkpoint text — WITHOUT the
+  /// level-0 tail blocks (their obligations scan is a boot-path cost the
+  /// pricing caller must not pay).
+  ///
+  /// gh-2710: the prefix-pricing twin of [buildTranscriptProjection]. A
+  /// caller that must price an EARLIER request (the resume calibration
+  /// probe) needs the projection as of that record, never the raw
+  /// records: a structured fold (a hidden range, a checkpoint) leaves
+  /// every record it does not cover visible in the request, so a raw
+  /// slice after the fold under-counts it by the whole still-visible
+  /// history.
+  ///
+  /// [resetUsageEntryIds] clears the usage anchor of the messages that
+  /// project from those records, so the first remaining report is the
+  /// anchor the caller means to price.
+  Future<List<Message>> projectPathMessages(
+    List<SessionRecord> path, {
+    Set<String> resetUsageEntryIds = const {},
+  }) async {
+    final (kept, dropped) = _applyCompactionTransform(path);
+    final (rows, _, _) = await _projectTranscriptRows(
+      kept,
+      classicHidden: dropped,
+      level0Blocks: false,
+    );
+    return _resetStaleUsageAnchors(
+      [for (final row in rows) row.message],
+      sourcePath: path,
+      staleEntryIds: resetUsageEntryIds,
+    );
+  }
+
   /// Projects a classic-transformed path into messages. Branches carrying
   /// structured-compaction records render through the structured
   /// projection (hidden markers + checkpoints); everything else keeps the
@@ -843,6 +877,7 @@ final class Session {
   Future<ListListRecordSeqIndexTriple> _projectTranscriptRows(
     List<SessionRecord> path, {
     List<SessionRecord> classicHidden = const [],
+    bool level0Blocks = true,
   }) async {
     final entries = await getEntries();
     final seqs = RecordSeqIndex(entries);
@@ -883,12 +918,14 @@ final class Session {
         emit(entry, projectEntry(entry), _classicPresentation(entry));
       }
     }
-    final leveled = await _withLevel0Blocks(
-      [for (final row in rows) row.message],
-      path: path,
-      entries: entries,
-      dropped: classicHidden,
-    );
+    final leveled = level0Blocks
+        ? await _withLevel0Blocks(
+            [for (final row in rows) row.message],
+            path: path,
+            entries: entries,
+            dropped: classicHidden,
+          )
+        : [for (final row in rows) row.message];
     // The level-0 blocks are additive tail messages — non-records.
     final tail = List<int?>.filled(leveled.length - rows.length, null);
     for (var i = rows.length; i < leveled.length; i++) {
