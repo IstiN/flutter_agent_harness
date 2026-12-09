@@ -25,7 +25,7 @@ void main() {
 
   Uint8List bytesOf(String text) => Uint8List.fromList(utf8.encode(text));
 
-  test('JsonlSessionRepo lists a cloud-only session directory', skip: 'follow-up: parallel hydration trips the store CAS (tracked)', () async {
+  test('JsonlSessionRepo lists a cloud-only session directory', () async {
     final provider = LazyFakeProvider();
     String header(String id) => jsonEncode({
       'type': 'session',
@@ -65,12 +65,10 @@ void main() {
       sandboxRoot: '/',
     );
 
-    print('exists /sessions/---- = ${(await env.exists('/sessions/----')).valueOrNull}');
     final sub = (await env.listDir('/sessions/----')).valueOrNull;
     final read = await env.readTextFile(
       '/sessions/----/2026-12-07T14-16-30-356_01a25030-ef7f-7d77-b1b7-dc3cc780620.jsonl',
     );
-    print('read head=${(read.valueOrNull ?? '').split('\n').first}');
     print('absolutePath /sessions = ${(await env.absolutePath('/sessions')).valueOrNull}');
     final logs = <String>[];
     final repo = JsonlSessionRepo(
@@ -79,8 +77,11 @@ void main() {
       ioRetry: SessionIoRetryConfig(logger: logs.add),
     );
     final listed = await repo.list();
-    print('listed: ${listed.map((m) => m.id).toList()}');
     expect(logs.where((l) => l.contains('session_list_skip')), isEmpty);
-    expect(listed, isNotEmpty);
+    expect(listed.map((m) => m.id), containsAll(<String>[
+      '01a25030-ef7f-7d77-b1b7-dc3cc780620',
+      '01a25031-ef7f-7d77-b1b7-dc3cc780621',
+      '01a25032-ef7f-7d77-b1b7-dc3cc780622',
+    ]));
   });
 }

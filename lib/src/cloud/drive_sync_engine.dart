@@ -738,6 +738,33 @@ final class DriveSyncEngine {
     return future;
   }
 
+  /// Writes one hydrated row back, merging into the LATEST snapshot on a
+  /// storage-revision conflict. A listing hydrates many files in parallel;
+  /// each save races the others, and a lost race used to fail the hydration
+  /// (the row stayed a placeholder and the caller saw a typed error). Retry
+  /// with the fresh revision instead.
+  Future<DriveWorkspaceSnapshot> _saveMerged(
+    DriveMountScope scope,
+    DrivePath path,
+    DriveFileState state, {
+    int attempts = 5,
+  }) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      final latest = await store.load(scope.mountKey);
+      final files = {...latest.files, path.absolute: state};
+      try {
+        return await store.save(
+          latest.copyWith(files: files),
+          expectedStorageRevision: latest.storageRevision,
+        );
+      } on DriveStoreConcurrencyException catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError!;
+  }
+
   Future<DriveWorkspaceSnapshot> _hydrate(
     DriveMountScope scope,
     CloudIdentity identity,
@@ -781,10 +808,7 @@ final class DriveSyncEngine {
         lastHydratedAt: now(),
         lastSyncedAt: now(),
       );
-      return await store.save(
-        snapshot.copyWith(files: files),
-        expectedStorageRevision: snapshot.storageRevision,
-      );
+      return await _saveMerged(scope, path, files[path.absolute]!);
     } on DriveProviderException catch (error) {
       // Record the typed failure on the placeholder (AC3), keep it a
       // placeholder, and surface the typed error to the caller.

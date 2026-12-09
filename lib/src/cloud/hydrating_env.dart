@@ -173,9 +173,14 @@ final class HydratingEnv extends ForwardingFs
   @override
   String mapPath(String path) {
     if (!_inMount(path)) return path;
-    if (path == sandboxRoot) return driveRoot;
-    final rest = sandboxRoot == '/' ? path : path.substring(sandboxRoot.length);
-    return rest.startsWith('/') ? '$driveRoot$rest' : '$driveRoot/$rest';
+    // Idempotent: callers also address files by the INNER form
+    // (`/drive/sessions/x`, what `absolutePath` returned for the sessions
+    // root) — prefixing the drive root again produced `/drive/drive/…`,
+    // which the inner env does not have ("No such file" on every header
+    // read of a cloud-only session).
+    final rest = _stripDriveRootSegment(_relativeOf(path));
+    if (rest.isEmpty) return driveRoot;
+    return '$driveRoot/$rest';
   }
 
   /// Loads the drive snapshot, or null when drive is not wired.
