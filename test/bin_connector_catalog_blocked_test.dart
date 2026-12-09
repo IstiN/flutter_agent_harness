@@ -4,7 +4,7 @@
 
 import 'package:test/test.dart';
 
-import '../../bin/fah_util.dart';
+import '../bin/fah_connector_catalog.dart';
 
 /// gh-2721 review: the App Group catalog decision must be a pure, tested
 /// helper — a blocked container means "live sessions only", never the

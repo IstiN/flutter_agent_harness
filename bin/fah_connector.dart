@@ -7,6 +7,7 @@ import 'package:flutter_agent_harness/io.dart';
 // The ONLY place the core CLI imports the hub client package: downstream
 // forks that want a different or no hub client patch this import and the
 // 'hub' case in `builtInPlugin`.
+import 'fah_connector_catalog.dart';
 import 'fah_util.dart';
 import 'fah_network.dart';
 import 'fah_connector_log.dart';
