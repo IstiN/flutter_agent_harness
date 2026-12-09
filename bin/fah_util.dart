@@ -305,20 +305,23 @@ String resolveApiKey(
 /// Internal: shared across the fah facade files.
 @internal
 String defaultSessionRoot() {
-  final home = homeDir();
-  if (Platform.isMacOS) {
-    // Share sessions with the app only when macOS materialized its App
-    // Group container (i.e. the entitled app is installed). Probing must
-    // NOT create the container ourselves: under a fake HOME (integration
-    // tests) that would silently relocate the sessions they then read.
-    final container = '$home/Library/Group Containers/group.dev.fa1.shared';
-    final groupDir = '$container/fa/sessions';
-    if (Directory(container).existsSync() && _isDirWritable(groupDir)) {
-      return groupDir;
-    }
-    return '$home/.fah/sessions';
-  }
-  return '$home/.fah/sessions';
+  final groupDir = appGroupSessionsRoot();
+  if (groupDir != null && _isDirWritable(groupDir)) return groupDir;
+  return '${homeDir()}/.fah/sessions';
+}
+
+/// Internal: the macOS App Group session root when the entitled app's
+/// container exists, whether or not THIS process may access it; null off
+/// macOS or before the app materialized the container. Probing must NOT
+/// create the container ourselves: under a fake HOME (integration tests)
+/// that would silently relocate the sessions they then read.
+@internal
+String? appGroupSessionsRoot() {
+  if (!Platform.isMacOS) return null;
+  final container =
+      '${homeDir()}/Library/Group Containers/group.dev.fa1.shared';
+  if (!Directory(container).existsSync()) return null;
+  return '$container/fa/sessions';
 }
 
 bool _isDirWritable(String path) {

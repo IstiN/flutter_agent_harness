@@ -75,23 +75,21 @@ Future<int> _runConnectorDaemon(List<String> args) async {
   final devices = DeviceEnrollmentClient(httpClient: httpClient);
   final env = LocalExecutionEnv(cwd: Directory.current.path);
   final sessionRoot = defaultSessionRoot();
-  log.write('session catalog root: $sessionRoot');
+  final appGroupRoot = appGroupSessionsRoot();
   // 2026-12-07: the launchd-managed daemon received EPERM merely listing
-  // the App Group sessions directory. Its silent two-session fallback was
-  // the reason every live roster row lost its catalog title. Make the
-  // operational requirement visible instead of misdiagnosing serialization.
-  if (Platform.isMacOS && sessionRoot.endsWith('.fah/sessions')) {
-    final container =
-        '${homeDir()}/Library/Group Containers/group.dev.fa1.shared';
-    if (Directory(container).existsSync()) {
-      log.write(
-        'WARNING: this process cannot read/write the App Group session '
-        'store (macOS privacy protection). The catalog is limited to '
-        '$sessionRoot, so stored sessions and roster titles are missing. '
-        'Grant Full Disk Access to the installed fa executable and restart '
-        'the connector daemon.',
-      );
-    }
+  // the App Group sessions directory. Falling back to ~/.fah/sessions made
+  // it publish a DIFFERENT store's sessions under this device — stale rows
+  // with folder labels instead of the owner's real titles. A blocked
+  // App Group means "live sessions only", never a wrong catalog.
+  final catalogBlocked = appGroupRoot != null && sessionRoot != appGroupRoot;
+  log.write('session catalog root: $sessionRoot');
+  if (catalogBlocked) {
+    log.write(
+      'WARNING: this process cannot read/write the App Group session '
+      'store (macOS privacy protection). Persisted roster sessions and '
+      'titles are DISABLED (live sessions only). Grant Full Disk Access '
+      'to the installed fa executable and restart the connector daemon.',
+    );
   }
   final repo = JsonlSessionRepo(fs: env, sessionsRoot: sessionRoot);
   final host = MultiSessionConnectorHost(
@@ -101,7 +99,7 @@ Future<int> _runConnectorDaemon(List<String> args) async {
         devices.wsTicket(baseUrl: baseUrl, deviceToken: device.deviceToken),
     transport: const IoConnectorTransport(),
     rosterClient: devices,
-    catalogStore: JsonlSessionCatalogStore(repo: repo),
+    catalogStore: catalogBlocked ? null : JsonlSessionCatalogStore(repo: repo),
     dmKeyStore: store,
     wakeLauncher: ({required cwd, required sessionId, sessionName}) =>
         launchMailboxWake(
