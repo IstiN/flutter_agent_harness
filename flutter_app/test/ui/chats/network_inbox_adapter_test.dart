@@ -33,6 +33,26 @@ void main() {
     expect(page.items.single.lastEnvelope?.payload, 'aGVsbG8=');
   });
 
+  test('agent inbox row carries unreadCount and dmChannelId', () {
+    final page = NetworkInboxPage.fromJson({
+      'items': [
+        {
+          'kind': 'agent',
+          'networkId': 'net',
+          'id': 'agent-1@dev',
+          'title': 'network_poc',
+          'unreadCount': 4,
+          'dmChannelId': 'dm:user:7:agent-1@dev',
+        },
+      ],
+    });
+    expect(page.items.single.unreadCount, 4);
+    expect(page.items.single.dmChannelId, 'dm:user:7:agent-1@dev');
+    final entry = page.items.single.toEntry();
+    expect(entry.unreadCount, 4);
+    expect(entry.dmChannelId, 'dm:user:7:agent-1@dev');
+  });
+
   test('fixture kind filtering is local and transport-independent', () async {
     final adapter = FixtureNetworkInboxAdapter(
       items: [
