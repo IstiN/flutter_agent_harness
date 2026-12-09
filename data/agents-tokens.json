@@ -7573,6 +7573,17 @@
       "requests": 42,
       "source": "reported",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-09T11:49:14Z",
+      "prompt": 436102,
+      "completion": 25823,
+      "total": 461925,
+      "cacheRead": 6958208,
+      "requests": 53,
+      "source": "reported",
+      "model": "glm-5.3-flash"
     }
   ],
   "pr-2722": [
