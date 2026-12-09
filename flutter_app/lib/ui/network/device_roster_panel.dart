@@ -375,6 +375,8 @@ class DeviceSessionCard extends StatelessWidget {
     this.selected = false,
     this.hairline = false,
     this.showPresenceDot = false,
+    this.unreadCount,
+    this.unreadKey,
     this.onTap,
   });
 
@@ -390,6 +392,12 @@ class DeviceSessionCard extends StatelessWidget {
   final bool selected;
   final bool hairline;
   final bool showPresenceDot;
+
+  /// Server-computed unread count for this row's DM thread (null = unknown).
+  final int? unreadCount;
+
+  /// Key for the unread badge (tests/goldens).
+  final Key? unreadKey;
 
   /// The shell's open flow; null renders the read-only row (no chevron).
   final VoidCallback? onTap;
@@ -407,7 +415,23 @@ class DeviceSessionCard extends StatelessWidget {
       selected: selected,
       hairline: hairline,
       onTap: onTap,
-      metaTrailing: showPresenceDot
+      // Keep the historical single-child tree when no unread badge exists:
+      // the Devices glass goldens pin the presence pill's exact geometry.
+      metaTrailing: (unreadCount ?? 0) > 0
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _DeviceSessionUnread(count: unreadCount!, badgeKey: unreadKey),
+                if (showPresenceDot)
+                  _DeviceSessionPresence(
+                    dotKey: dotKey,
+                    dotColor: dotColor,
+                    color: stateColor ?? dotColor,
+                    label: stateLabel,
+                  ),
+              ],
+            )
+          : showPresenceDot
           ? _DeviceSessionPresence(
               dotKey: dotKey,
               dotColor: dotColor,
@@ -415,6 +439,39 @@ class DeviceSessionCard extends StatelessWidget {
               label: stateLabel,
             )
           : null,
+    );
+  }
+}
+
+/// The server-computed unread badge on a session row.
+class _DeviceSessionUnread extends StatelessWidget {
+  const _DeviceSessionUnread({required this.count, this.badgeKey});
+
+  final int count;
+  final Key? badgeKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = FahColors.of(context);
+    return Container(
+      key: badgeKey,
+      margin: const EdgeInsets.only(left: 6),
+      constraints: const BoxConstraints(minWidth: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: colors.pending,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        '$count',
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: colors.onAccent,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w700,
+          height: 1.1,
+        ),
+      ),
     );
   }
 }

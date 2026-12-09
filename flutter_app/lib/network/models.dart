@@ -444,6 +444,7 @@ final class InboxItem {
     this.unreadCount,
     this.lastEnvelope,
     this.presence,
+    this.dmChannelId,
   });
 
   /// OpenAPI kind: `channel` or `agent`.
@@ -455,6 +456,9 @@ final class InboxItem {
   final int? unreadCount;
   final Envelope? lastEnvelope;
   final Presence? presence;
+
+  /// DM thread id (`dm:user:<uid>:<agentId>@<deviceId>`) from an agent row.
+  final String? dmChannelId;
 
   factory InboxItem.fromJson(Map<String, Object?> json) => InboxItem(
     kind: _str(json['kind']),
@@ -471,6 +475,7 @@ final class InboxItem {
     presence: json['presence'] is String
         ? Presence.parse(json['presence'])
         : null,
+    dmChannelId: _strOrNull(json['dmChannelId']),
   );
 }
 

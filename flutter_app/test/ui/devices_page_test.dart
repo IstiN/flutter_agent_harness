@@ -18,6 +18,7 @@ import 'package:fa/network/fa_network_client.dart';
 import 'package:fa/ui/chats/chat_list_controller.dart';
 import 'package:fa/ui/chats/chat_list_entry.dart';
 import 'package:fa/ui/chats/local_chat_list_adapter.dart';
+import 'package:fa/ui/chats/network_inbox_adapter.dart';
 import 'package:fa/ui/network/devices_page.dart';
 import 'package:fa/ui/network/device_roster_panel.dart';
 import 'package:fa_ui/fa_ui.dart';
@@ -2337,5 +2338,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(card('aaa').hairline, isTrue);
     expect(card('bbb').hairline, isFalse);
+  });
+
+  testWidgets('agent row carries the server DM unread badge', (tester) async {
+    final controller = ChatListController(
+      localAdapter: StaticChatListAdapter(const []),
+      networkAdapter: FixtureNetworkInboxAdapter(
+        items: const [
+          NetworkInboxItem(
+            kind: ChatListEntryKind.networkAgent,
+            networkId: 'net',
+            id: 'agent@dev-remote',
+            title: 'Agent',
+            unreadCount: 3,
+            dmChannelId: 'dm:user:7:agent@dev-remote',
+          ),
+        ],
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.load();
+    final service = FakeDevicesService(
+      initialPhase: DeviceConnectorPhase.online,
+      deviceId: 'dev-1',
+    );
+    await tester.pumpWidget(_wrap(devicesPage(service, sessions: controller)));
+    await tester.pump();
+    service.emitEnvelope(
+      _envelope(
+        deviceId: 'dev-remote',
+        agents: const {'agent@dev-remote': AgentRunState.live},
+        msgId: 'p-unread',
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('deviceRow:dev-remote')));
+    await tester.pumpAndSettle();
+    expect(controller.networkAgentEntries.single.unreadCount, 3);
+    expect(
+      dmChannelAgentAddress(controller.networkAgentEntries.single.dmChannelId),
+      'agent@dev-remote',
+    );
+    final card = tester.widget<DeviceSessionCard>(
+      find.byKey(const ValueKey('agentRow:agent')),
+    );
+    expect(card.unreadCount, 3);
+    expect(find.byKey(const ValueKey('agentUnread:agent')), findsOneWidget);
+    expect(find.text('3'), findsOneWidget);
   });
 }
