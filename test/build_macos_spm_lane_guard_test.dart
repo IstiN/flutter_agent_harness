@@ -120,8 +120,7 @@ void main() {
   );
 
   test('AC2 — Build macOS release step: config-only passes through the '
-      'gh-2726 retry wrapper + min-platform gate before the release build',
-      () {
+      'gh-2726 retry wrapper + min-platform gate before the release build', () {
     final steps =
         (jobsOf(workflowPath)[jobName] as YamlMap)['steps'] as YamlList;
     final buildStep = steps.whereType<YamlMap>().firstWhere(

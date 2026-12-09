@@ -55,7 +55,8 @@ const wrapperPath = 'scripts/build_macos_config_pass.sh';
 const gatePath = 'scripts/assert_macos_min_platform.sh';
 const appMin = '14.0';
 
-String pbxprojWithMarker() => '''
+String pbxprojWithMarker() =>
+    '''
 		33CC10F9 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -83,13 +84,11 @@ String pbxprojWithMarker() => '''
 Directory makeTree({String podfilePlatform = appMin, String? initialFloor}) {
   final dir = Directory.systemTemp.createTempSync('fah_config_pass_retry');
   addTearDown(() => dir.deleteSync(recursive: true));
-  File(
-    '${dir.path}/flutter_app/macos/Runner.xcodeproj/project.pbxproj',
-  )..createSync(recursive: true)
+  File('${dir.path}/flutter_app/macos/Runner.xcodeproj/project.pbxproj')
+    ..createSync(recursive: true)
     ..writeAsStringSync(pbxprojWithMarker());
-  File(
-    '${dir.path}/flutter_app/macos/Podfile',
-  )..createSync()
+  File('${dir.path}/flutter_app/macos/Podfile')
+    ..createSync()
     ..writeAsStringSync("platform :osx, '$podfilePlatform'\n");
   // The vendored plugin rides the CocoaPods half of the hybrid lane: its
   // SwiftPM manifest stays deleted (gh-1798).
@@ -104,9 +103,10 @@ Directory makeTree({String podfilePlatform = appMin, String? initialFloor}) {
 
 void writeGeneratedFloor(Directory tree, String floor) {
   File(
-    '${tree.path}/flutter_app/macos/Flutter/ephemeral/Packages'
-    '/FlutterGeneratedPluginSwiftPackage/Package.swift',
-  )..createSync(recursive: true)
+      '${tree.path}/flutter_app/macos/Flutter/ephemeral/Packages'
+      '/FlutterGeneratedPluginSwiftPackage/Package.swift',
+    )
+    ..createSync(recursive: true)
     ..writeAsStringSync(
       'let package = Package(\n  platforms: [.macOS("$floor")],\n)\n',
     );
@@ -117,8 +117,9 @@ String readGeneratedFloor(Directory tree) {
     '${tree.path}/flutter_app/macos/Flutter/ephemeral/Packages'
     '/FlutterGeneratedPluginSwiftPackage/Package.swift',
   );
-  return RegExp(r'\.macOS\("([0-9.]+)"\)').firstMatch(manifest.readAsStringSync())!
-      .group(1)!;
+  return RegExp(
+    r'\.macOS\("([0-9.]+)"\)',
+  ).firstMatch(manifest.readAsStringSync())!.group(1)!;
 }
 
 /// A stub `flutter` on PATH: `build macos --config-only` writes the
@@ -128,9 +129,9 @@ String readGeneratedFloor(Directory tree) {
 Directory makeStubFlutter(Directory tree, List<String> floors) {
   final stubDir = Directory.systemTemp.createTempSync('fah_config_pass_stub');
   addTearDown(() => stubDir.deleteSync(recursive: true));
-  File('${stubDir.path}/floors.txt').writeAsStringSync(
-    '${floors.join('\n')}\n',
-  );
+  File(
+    '${stubDir.path}/floors.txt',
+  ).writeAsStringSync('${floors.join('\n')}\n');
   File('${stubDir.path}/count').writeAsStringSync('0');
   final stub = File('${stubDir.path}/flutter')
     ..writeAsStringSync('''
@@ -206,13 +207,15 @@ void main() {
     expect(
       script,
       contains('assert_macos_min_platform.sh'),
-      reason: 'the retry must be judged by the gh-1814 gate itself, never '
+      reason:
+          'the retry must be judged by the gh-1814 gate itself, never '
           'by a re-implemented floor check',
     );
     expect(
       RegExp(r':-3\}').hasMatch(script),
       isTrue,
-      reason: 'the attempt bound defaults to 3 (observed skip rate ≈ 1/6 '
+      reason:
+          'the attempt bound defaults to 3 (observed skip rate ≈ 1/6 '
           'passes → residual miss ≈ 0.3%, worst-case +2 config passes)',
     );
     expect(
@@ -259,7 +262,8 @@ void main() {
     expect(
       r.stdout,
       contains('floor 12.0 is below the app floor 14.0'),
-      reason: 'the gate\'s loud error must surface — the exhausted retry '
+      reason:
+          'the gate\'s loud error must surface — the exhausted retry '
           'never degrades into a quiet exit',
     );
     expect(

@@ -244,7 +244,9 @@ void main() {
     // skipped in THIS script's pass and the train shipped without the mac
     // set); the wrapper's internal config-only → gate ordering is pinned
     // by test/build_macos_config_pass_retry_test.dart + the lane guard AC2.
-    final configPass = script.indexOf('bash ../scripts/build_macos_config_pass.sh 14.0');
+    final configPass = script.indexOf(
+      'bash ../scripts/build_macos_config_pass.sh 14.0',
+    );
     final consume = script.indexOf('-configuration ReleaseNoSandbox');
     expect(
       configPass,
