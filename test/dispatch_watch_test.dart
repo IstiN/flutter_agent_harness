@@ -389,10 +389,19 @@ class DwLive {
   /// land while the script sits in its poll sleep, never blindly inside
   /// the startup window where a sibling suite's process churn can race
   /// the trap installation.
+  ///
+  /// The 30s budget (run 48378286688, hostile-ambient-env shard, commit
+  /// ef226cad: `waitForPolls timed out waiting for "run view 777" x3 —
+  /// script is wedged pre-poll`, the INT orphan-cancel test): the anchor
+  /// is a pure PROGRESS wait — [occurrences] polls at the scenario's
+  /// DW_POLL_SECONDS cadence plus one bash-fork + stub-spawn per poll —
+  /// and a 17k-test shard starves that chain well past the old 10s.
+  /// Widening it cannot mask a real bug: every orphan-cancel assertion
+  /// runs AFTER the anchor, on the post-kill exit path.
   Future<void> waitForPolls(
     String needle, {
     int occurrences = 2,
-    Duration timeout = const Duration(seconds: 10),
+    Duration timeout = const Duration(seconds: 30),
   }) async {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
@@ -404,8 +413,9 @@ class DwLive {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     throw StateError(
-      'waitForPolls timed out waiting for "$needle" x$occurrences — '
-      'script is wedged pre-poll; state: ${diagnostics()}',
+      'waitForPolls timed out waiting for "$needle" x$occurrences within '
+      '${timeout.inSeconds}s — script is wedged pre-poll; state: '
+      '${diagnostics()}',
     );
   }
 

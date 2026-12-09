@@ -119,8 +119,8 @@ void main() {
     },
   );
 
-  test('AC2 — Build macOS release step: config-only + min-platform gate '
-      'before the release build', () {
+  test('AC2 — Build macOS release step: config-only passes through the '
+      'gh-2726 retry wrapper + min-platform gate before the release build', () {
     final steps =
         (jobsOf(workflowPath)[jobName] as YamlMap)['steps'] as YamlList;
     final buildStep = steps.whereType<YamlMap>().firstWhere(
@@ -130,21 +130,25 @@ void main() {
 
     expect(
       script,
-      contains('flutter build macos --config-only'),
+      contains('bash ../scripts/build_macos_config_pass.sh 14.0'),
       reason:
-          'the gate must run against the state a REAL tool pass produced — '
-          'config-only drives the SPM migration + pod install without '
-          'compiling',
+          'the config-only pass + gate must route through the gh-2726 '
+          'bounded-retry wrapper: the tool\'s generated-floor bump is a '
+          'per-invocation flake (run 48319134389 — one skip floored the '
+          'generated package at 12.0, failed the gate, and the train '
+          'published without the macOS app set) and the wrapper re-runs '
+          'the config pass on exactly that signature',
     );
     expect(
       script,
-      contains('scripts/assert_macos_min_platform.sh 14.0'),
+      isNot(contains('flutter build macos --config-only')),
       reason:
-          'the gh-1814 SPM-lane gate must be invoked from the build step '
-          'with the app minimum',
+          'the build step must not keep a BARE config-only bypass around '
+          'the wrapper — a second un-wrapped pass would reintroduce the '
+          'flake the wrapper exists to absorb',
     );
 
-    final gateIdx = script.indexOf('scripts/assert_macos_min_platform.sh');
+    final gateIdx = script.indexOf('scripts/build_macos_config_pass.sh');
     final releaseIdx = script.indexOf('flutter build macos --release');
     expect(releaseIdx, greaterThan(-1));
     expect(
@@ -153,6 +157,26 @@ void main() {
       reason:
           'fail loud at build time, not at release time: the gate must '
           'reject a drifted floor BEFORE the long release build starts',
+    );
+
+    // The wrapper itself keeps the real contract: a REAL tool pass judged
+    // by the REAL gate (mirrored behaviorally by
+    // test/build_macos_config_pass_retry_test.dart).
+    final wrapper = read('scripts/build_macos_config_pass.sh');
+    expect(
+      wrapper,
+      contains('flutter build macos --config-only'),
+      reason:
+          'the gate must run against the state a REAL tool pass produced — '
+          'config-only drives the SPM migration + pod install without '
+          'compiling',
+    );
+    expect(
+      wrapper,
+      contains('assert_macos_min_platform.sh'),
+      reason:
+          'the gh-1814 SPM-lane gate must be invoked from the build step '
+          'with the app minimum',
     );
   });
 

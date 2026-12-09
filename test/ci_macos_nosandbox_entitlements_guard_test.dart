@@ -239,27 +239,34 @@ void main() {
   test('Consume — the leg builds the ReleaseNoSandbox configuration '
       '(review 5876405113: the wired config is the BUILT config)', () {
     final script = read(scriptPath);
-    final configOnly = script.indexOf('flutter build macos --config-only');
-    final gate = script.indexOf('scripts/assert_macos_min_platform.sh 14.0');
+    // gh-2726: the config pass + gate ride the bounded-retry wrapper (the
+    // generated-floor bump is a per-invocation flake — run 48319134389
+    // skipped in THIS script's pass and the train shipped without the mac
+    // set); the wrapper's internal config-only → gate ordering is pinned
+    // by test/build_macos_config_pass_retry_test.dart + the lane guard AC2.
+    final configPass = script.indexOf(
+      'bash ../scripts/build_macos_config_pass.sh 14.0',
+    );
     final consume = script.indexOf('-configuration ReleaseNoSandbox');
     expect(
-      configOnly,
+      configPass,
       greaterThan(-1),
       reason:
           'the leg runs the same tool config pass as the sandboxed leg '
-          '(SPM migration + pod install) — the xcodebuild below consumes '
-          'its Generated.xcconfig + integrated Pods',
+          '(SPM migration + pod install, through the gh-2726 retry '
+          'wrapper) — the xcodebuild below consumes its Generated.xcconfig '
+          '+ integrated Pods',
     );
     expect(
-      gate,
-      greaterThan(configOnly),
+      script.contains('flutter build macos --config-only'),
+      isFalse,
       reason:
-          'the gh-1814 gate must see the post-config state before '
-          'any compile minute is spent (sandboxed-leg AC2 doctrine)',
+          'no BARE config-only pass may bypass the wrapper — an un-wrapped '
+          'pass reintroduces the gh-2726 flake the wrapper absorbs',
     );
     expect(
       consume,
-      greaterThan(gate),
+      greaterThan(configPass),
       reason:
           'the real compile must invoke xcodebuild with '
           '-configuration ReleaseNoSandbox — a configuration CI never '
