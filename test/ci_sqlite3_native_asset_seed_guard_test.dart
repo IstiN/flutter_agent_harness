@@ -210,7 +210,11 @@ void main() {
           ..writeln((step['working-directory'] ?? '').toString());
       }
       final text = combined.toString();
-      final gate = text.indexOf('assert_macos_min_platform');
+      // gh-2726: the config-only pass + gate ride the bounded-retry
+      // wrapper (build_macos_config_pass.sh) — the wrapper IS the
+      // gate-anchored config stage here; its internal ordering is pinned
+      // by test/build_macos_config_pass_retry_test.dart.
+      final gate = text.indexOf('build_macos_config_pass');
       final prewarm = text.indexOf('sqlite3_native_assets_prewarm.dart');
       final release = text.indexOf('flutter build macos --release');
       expect(gate, greaterThanOrEqualTo(0), reason: 'gate step must exist');

@@ -91,13 +91,17 @@ readonly ENTITLEMENTS="macos/Runner/ReleaseNoSandbox.entitlements"
 # sandboxed leg drives before its release build (build-macos.yml "Build
 # macOS release"): it writes the Generated.xcconfig + ephemeral package the
 # xcodebuild below consumes and puts the checkout in the SPM-lane state the
-# gate asserts.
+# gate asserts. gh-2726: the pass + gate ride the bounded-retry wrapper —
+# the tool's generated-floor bump (a silent xcodebuild -showBuildSettings
+# read) is a per-invocation flake and THIS script's pass was the one that
+# skipped on run 48319134389 (generated package floored 12.0 while the
+# sandboxed lane's pass 25 minutes earlier landed 14.0): the gate failed,
+# the producer reddened, and the v1.0.864 train published without the
+# macOS app set. The wrapper re-runs the config pass ONLY on the gate's
+# generated-floor signature and still fails loud, fail-closed, through the
+# gate itself. Pinned by test/build_macos_config_pass_retry_test.dart.
 echo "[build_macos_nosandbox] Config pass (identity='${identity}', team='${team:-}')..."
-flutter build macos --config-only
-
-# gh-1814 gate, same post-config assertion as the sandboxed leg: floors
-# intact + SwiftPM lane adopted BEFORE any compile minute is spent.
-bash ../scripts/assert_macos_min_platform.sh 14.0 ..
+bash ../scripts/build_macos_config_pass.sh 14.0
 
 # #2132 (review 5876405113): CONSUME the ReleaseNoSandbox configuration —
 # the real compile runs THE configuration the PR wires, so its
