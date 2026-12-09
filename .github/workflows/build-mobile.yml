@@ -222,8 +222,11 @@ jobs:
       # `Pre-warm sqlite3 hook assets` run-step that used to sit here is
       # GONE — the composite below supersedes it (identical hook-cache
       # layout, so running both back-to-back made the second a guaranteed
-      # no-op; scripts/sqlite3_hook_prewarm.dart stays alive for
-      # .github/actions/assert-builtin-skills).
+      # no-op). gh-2729: the composite is now the ONLY CI caller —
+      # .github/actions/assert-builtin-skills rides it too (the legacy
+      # sqlite3_hook_prewarm.dart budget lost the v1.0.865 brownout); the
+      # legacy script survives as a standalone, unit-tested fetcher with
+      # zero CI callers.
       # Mirrors the iOS GoogleService-Info.plist step: the committed
       # google-services.json is a placeholder (the google-services Gradle
       # plugin hard-fails without the file); overwrite it from the secret

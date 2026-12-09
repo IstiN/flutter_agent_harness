@@ -50,15 +50,20 @@
 // gh-2072 migration note (review round 2): the CI prewarm wiring moved to
 // the shared composite action (./.github/actions/sqlite3-native-assets-
 // prewarm → scripts/sqlite3_native_assets_prewarm.dart), guarded by
-// test/ci_sqlite3_prewarm_guard_test.dart (AC1–AC8). This guard keeps the
-// parts that remain EXCLUSIVE to the gh-2074 script and the caches:
-// the script's fetcher safety surface (AC1), the assert-builtin-skills
-// gate that still runs it (AC3), and the hooks-shared cache restores
-// (AC2/AC4/AC6). The legacy `Pre-warm sqlite3 hook assets` run-steps in
-// ci.yml/build-mobile.yml are gone — the composite supersedes them (two
-// back-to-back prewarms writing the same cache layout made the second a
-// guaranteed no-op), so AC2/AC6 now pin the composite placement and AC7
-// pins the one-implementation split.
+// test/ci_sqlite3_prewarm_guard_test.dart (AC1–AC8).
+//
+// gh-2729 completion: the last legacy caller — the assert-builtin-skills
+// gate (AC3) — lost an ~8.3-minute release-download brownout on producer
+// run 48396021726 (the legacy script's 3 attempts × 60s ≈ 3.5 min budget
+// exhausted, both v1.0.865 desktop builds died at the gate, the train
+// published without the macOS app set, and the gh-2718 gate red'd the
+// train). The gate now prewarms through the shared composite (8 attempts,
+// exponential backoff ≈ 10-minute window) and the legacy script keeps
+// ZERO CI callers: it survives as a standalone, unit-tested fetcher
+// (AC1 + test/scripts/sqlite3_hook_prewarm_test.dart). This guard keeps
+// the fetcher safety surface (AC1) and the hooks-shared cache restores
+// (AC2/AC4/AC6); AC3 pins the composite placement inside the gate and AC7
+// pins the zero-legacy-caller split.
 //
 // Deliberately YAML-level asserts (the static-pattern style of
 // ci_android_ndk_preinstall_guard_test.dart / ci_pub_get_retry_guard_
@@ -302,19 +307,38 @@ void main() {
   }
 
   test('AC3: assert-builtin-skills pre-warms the root host assets', () {
-    final action = read(actionPath);
-    final pubGetIdx = action.indexOf('dart pub get');
-    final verifyIdx = action.indexOf(
-      'dart run scripts/verify_builtin_skills.dart',
-    );
-    final prewarmIdx = action.indexOf('scripts/sqlite3_hook_prewarm.dart');
+    final steps =
+        ((loadYaml(read(actionPath)) as YamlMap)['runs'] as YamlMap)['steps']
+            as YamlList;
+    final list = [
+      for (final s in steps)
+        if (s is YamlMap) s,
+    ];
+    int runIndexOf(String needle) {
+      for (var i = 0; i < list.length; i++) {
+        if ('${list[i]['run'] ?? ''}'.contains(needle)) return i;
+      }
+      return -1;
+    }
+
+    final pubGetIdx = runIndexOf('dart pub get');
+    final verifyIdx = runIndexOf('dart run scripts/verify_builtin_skills.dart');
+    final prewarmSteps = [
+      for (var i = 0; i < list.length; i++)
+        if (list[i]['uses'] == prewarmComposite) i,
+    ];
     expect(
-      prewarmIdx,
-      greaterThanOrEqualTo(0),
+      prewarmSteps,
+      hasLength(1),
       reason:
           'the gate executes build hooks for the whole root package graph — '
-          'it must pre-warm before the first dart run',
+          'it must pre-warm through $prewarmComposite before the first dart '
+          'run (gh-2729: the legacy sqlite3_hook_prewarm.dart budget, 3 '
+          'attempts ≈ 3.5 min, lost the ~8.3-minute v1.0.865 brownout on '
+          'producer run 48396021726 — both desktop builds died at the '
+          'gate)',
     );
+    final prewarmIdx = prewarmSteps.single;
     expect(
       prewarmIdx,
       greaterThan(pubGetIdx),
@@ -325,7 +349,40 @@ void main() {
       lessThan(verifyIdx),
       reason: 'the verify dart run must not be the first download site',
     );
-    expect(action, contains('--targets host'));
+    // Explicit roots/targets per the gh-2072 review threads 3/4 convention:
+    // name the package root it actually resolves (the repo root) and the
+    // consumer it actually covers (the gate's host dart run — host-auto,
+    // never a build-arch guess; the desktop build legs prewarm their own
+    // <arch>-macos targets separately).
+    final withMap = list[prewarmIdx]['with'] as YamlMap?;
+    expect(
+      withMap?['package-roots'],
+      '.',
+      reason: 'the gate resolves the ROOT package graph — declare it',
+    );
+    expect(
+      '${withMap?['targets'] ?? ''}',
+      'auto',
+      reason:
+          'the gate\'s hook consumer is a host dart run — host-auto '
+          'targets, not a build-arch guess',
+    );
+    // No legacy-script invocation may ride this gate anymore: its
+    // 3-attempt ≈ 3.5-min budget is below the measured storm class.
+    final legacyLines = [
+      for (final line in read(actionPath).split('\n'))
+        if (!line.trimLeft().startsWith('#') &&
+            line.contains('scripts/sqlite3_hook_prewarm.dart'))
+          line,
+    ];
+    expect(
+      legacyLines,
+      isEmpty,
+      reason:
+          'assert-builtin-skills must prewarm through $prewarmComposite — '
+          'the legacy sqlite3_hook_prewarm.dart budget cannot cover the '
+          'measured egress-storm class (gh-2729)',
+    );
   });
 
   test('AC4: ci.yml keeps its 2026-09-21 hooks-shared cache', () {
@@ -453,18 +510,34 @@ void main() {
         }
       }
     }
-    // 2. The assert-builtin-skills gate keeps exactly one legacy
-    //    invocation (AC3 pins its placement) — the script is NOT orphaned
-    //    by the gh-2072 migration.
+    // 2. The assert-builtin-skills gate rides the composite too (gh-2729:
+    //    the legacy script's 3-attempt ≈ 3.5-min default budget lost the
+    //    ~8.3-minute v1.0.865 release-download brownout on producer run
+    //    48396021726 — both desktop builds died at the gate and the train
+    //    published without the macOS app set). The legacy script keeps
+    //    ZERO CI callers and survives as a standalone, unit-tested
+    //    fetcher — a deliberate retirement decision recorded here, per
+    //    this guard's own last-caller clause.
     expect(
       RegExp(
         r'dart --disable-dart-dev scripts/sqlite3_hook_prewarm\.dart',
       ).allMatches(read(actionPath)),
-      hasLength(1),
+      isEmpty,
       reason:
-          'assert-builtin-skills is the legacy script\'s last CI '
-          'caller — if it drops the invocation the script (and AC1/AC3 '
-          'of this guard) should be retired deliberately, not silently',
+          'assert-builtin-skills must prewarm through $prewarmComposite '
+          '(gh-2729) — the legacy budget cannot cover the measured storm '
+          'class',
+    );
+    final actionSteps =
+        ((loadYaml(read(actionPath)) as YamlMap)['runs'] as YamlMap)['steps']
+            as YamlList;
+    expect(
+      [
+        for (final s in actionSteps)
+          if (s is YamlMap) s['uses'],
+      ],
+      contains(prewarmComposite),
+      reason: 'the gate prewarms through the one shared CI implementation',
     );
     // 3. ci.yml and build-mobile.yml carry NO legacy run-steps: the
     //    composite is the single CI implementation (gh-2072 round-1
