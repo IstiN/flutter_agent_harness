@@ -155,6 +155,31 @@ final class NetworkSessionManager extends ChangeNotifier {
   bool get sessionExpired => _sessionExpired;
   bool _sessionExpired = false;
 
+  /// True when the stored account's refresh pair was rejected with a
+  /// TERMINAL status (400/401/403): server-side the pair is dead for good,
+  /// so no amount of retrying revives it — only a fresh sign-in (or a
+  /// re-adoption of the host app's session on host-only products) does.
+  /// Distinct from [sessionExpired], which also covers transient offline
+  /// failures where the pair is still valid.
+  bool get sessionTerminallyRejected => _refreshRejectedAccount != null;
+
+  /// Drops a terminally rejected wallet account (the dead pair) so the boot
+  /// adoption can seed the host app's fresh pair: host-only products have
+  /// no reachable in-app sign-in, so a dead wallet would otherwise be a
+  /// permanent dead end that also keeps replaying the consumed token. A
+  /// no-op unless [sessionTerminallyRejected] — a transient failure keeps
+  /// the account and the "session expired" note.
+  Future<void> dropRejectedAccount() async {
+    if (_refreshRejectedAccount == null) return;
+    _refreshRejectedAccount = null;
+    _jwt = null;
+    _accountLogin = null;
+    _sessionExpired = false;
+    _adoptedSessionWriter = null;
+    await _wallet.clearAccount();
+    notifyListeners();
+  }
+
   /// The OAuth providers the server has configured
   /// (`GET /api/oauth-proxy/providers`) — the sign-in dialog falls back
   /// to the known four when this fails.

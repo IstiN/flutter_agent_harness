@@ -527,24 +527,52 @@ Future<void> _restoreNetworkAccountAtBoot(
       sessions: networkSessions,
       bridge: hostSessionBridge,
     );
-    if (adopted == null) return;
-    AppLog.i(
-      'fa_network',
-      'adopted the host app session as the network account '
-          '(${adopted.login})',
-    );
-    // gh-2683: persist every rotated pair back to the host session keys
-    // (the same bridge storage the pair was adopted from), so the host's
-    // own refresh never sees a stale refresh token. Only the adopted
-    // account carries this sink — stock/no-adoption flows never write.
-    await networkSessions.adoptAccount(adopted, onRotated: hostWriter);
-    // Fresh-token check + best-effort membership sync, exactly like the
-    // ordinary wallet restore above. An adopted EXPIRED access token
-    // (gh-2683) takes the ordinary refresh path right here — exactly one
-    // rotation, whose result the write-back above persists to the host.
-    await networkSessions.restoreAccount();
+    if (adopted != null) {
+      AppLog.i(
+        'fa_network',
+        'adopted the host app session as the network account '
+            '(${adopted.login})',
+      );
+      // gh-2683: persist every rotated pair back to the host session keys
+      // (the same bridge storage the pair was adopted from), so the host's
+      // own refresh never sees a stale refresh token. Only the adopted
+      // account carries this sink — stock/no-adoption flows never write.
+      await networkSessions.adoptAccount(adopted, onRotated: hostWriter);
+      // Fresh-token check + best-effort membership sync, exactly like the
+      // ordinary wallet restore above. An adopted EXPIRED access token
+      // (gh-2683) takes the ordinary refresh path right here — exactly one
+      // rotation, whose result the write-back above persists to the host.
+      await networkSessions.restoreAccount();
+    }
   } on Object catch (e) {
     AppLog.i('fa_network', 'host-session adoption skipped: $e');
+  }
+  // Self-heal (gh-2657/gh-2683 follow-up): the wallet holds a pair the auth
+  // server terminally rejected (a pre-write-back rotation consumed it) while
+  // the user has since signed in to the HOST app again. Adoption never fires
+  // here ("an existing identity always wins"), so the agent replayed the dead
+  // token on every boot and every cloud surface stayed dark — drive sync, and
+  // with it cross-device sessions. Drop the dead pair and adopt the host's
+  // live one; when the host pair is dead too this is a no-op and the UI keeps
+  // the «Sign in» path.
+  try {
+    final repaired = await maybeRepairHostNetworkSession(
+      productConfig: productConfig,
+      sessions: networkSessions,
+      bridge: hostSessionBridge,
+    );
+    if (repaired != null) {
+      AppLog.i(
+        'fa_network',
+        'wallet pair terminally rejected — re-adopting the host session '
+        '(${repaired.login})',
+      );
+      await networkSessions.dropRejectedAccount();
+      await networkSessions.adoptAccount(repaired, onRotated: hostWriter);
+      await networkSessions.restoreAccount();
+    }
+  } on Object catch (e) {
+    AppLog.i('fa_network', 'host-session repair skipped: $e');
   }
 }
 

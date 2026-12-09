@@ -164,6 +164,49 @@ Future<WalletAccount?> maybeAdoptHostNetworkSession({
   return account;
 }
 
+/// Self-heal for the dead end gh-2657/gh-2683 left behind: the wallet holds
+/// a pair the auth server has TERMINALLY rejected (the pre-write-back
+/// split-brain consumed it) while the host app has since signed in again
+/// and persisted a DIFFERENT, live pair. Adoption alone never helps — "an
+/// existing identity always wins" — so the agent replayed the consumed
+/// token on every boot, kept every cloud surface dark (drive sync, and with
+/// it cross-device sessions) and had no reachable in-app sign-in to escape
+/// on host-only channels.
+///
+/// Returns the host pair to adopt, or null when nothing should change:
+/// stock product, non-host-only channels, no `faNetwork`, no declared
+/// `sessionAdopt`, no wallet account, an account whose rejection was NOT
+/// terminal (an offline blip must keep the account), a host pair identical
+/// to the wallet pair (the host is dead too — a real sign-in there is
+/// needed), or an unusable host pair.
+Future<WalletAccount?> maybeRepairHostNetworkSession({
+  required FaProductConfig productConfig,
+  required NetworkSessionManager sessions,
+  HostSessionBridge? bridge,
+  DateTime Function()? clock,
+}) async {
+  if (productConfig.isStock) return null;
+  if (!productConfig.hostOnlyChannels) return null;
+  if (!productConfig.featureFlags.contains('faNetwork')) return null;
+  final adopt = productConfig.hostConnection?.sessionAdopt;
+  if (adopt == null) return null;
+  final current = sessions.wallet.account;
+  if (current == null) return null;
+  if (!sessions.sessionTerminallyRejected) return null;
+  final storage = bridge ?? platformHostSessionBridge;
+  final storedAccess = _storedValue(storage.read(adopt.accessKey));
+  final storedRefresh = _storedValue(storage.read(adopt.refreshKey));
+  if (storedAccess == current.accessToken &&
+      storedRefresh == current.refreshToken) {
+    return null;
+  }
+  return adoptedHostAccount(
+    access: storedAccess,
+    refresh: storedRefresh,
+    clock: clock,
+  );
+}
+
 /// gh-2683 rework: re-attaches the rotation write-back sink for an adopted
 /// account that a PREVIOUS run persisted to the wallet. Adoption runs only
 /// when the manager has no identity, so every restart after the first
