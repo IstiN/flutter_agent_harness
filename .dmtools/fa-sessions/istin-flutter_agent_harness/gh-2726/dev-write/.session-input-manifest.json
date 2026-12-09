@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-09T19:23:35.876Z",
+  "ticketKey": "gh-2726",
+  "headSha": "ef226cad1b896df6252c511ca824c5ea715c8c13",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:91a08c3c7ef3c0f6",
+      "size": 2686
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:aaf557b0f55ff636",
+      "size": 94
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:2f9d37bd4bd06e26",
+      "size": 74881
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:2676880d558e1344",
+      "size": 2801739
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:693faf51d60381ef",
+      "size": 517
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:e4de5dfd744ebd79",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:2d531119bd238cc8",
+      "size": 4707
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:f2f2207eb77cca4c",
+      "size": 2925
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:13b2e7de1d022c5f",
+      "size": 3814
+    },
+    "request.md": {
+      "hash": "fnv1a64:e762e1b511ff3dfc",
+      "size": 651
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:6fb7faee1184764e",
+      "size": 534
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:87bfcd4ec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:147df5fa02a93d06",
+      "size": 710
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:e762e1b511ff3dfc",
+      "size": 651
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The gh-2726 fix is sound: `scripts/build_macos_config_pass.sh` re-runs the `--config-only` pass only on the gh-1814 gate's generated-floor signature (`assert_macos_min_platform.sh:131` is the sole emitter of \"is below the app floor\" — verified, no other gate failure collides), exits immediately on any other signature, and stays fail-closed through the real gate after 3 attempts. Both config-pass call sites (`build-macos.yml:755`, `flutter_app/scripts/build_macos_nosandbox.sh:104`) route through the wrapper, no bare `--config-only` pass remains, guards/tests updated, changelog entry follows the per-entry convention. Verified in this run: 35/35 tests pass across the 5 touched files, `dart analyze` clean, `bash -n` clean, shebang + exec bit present, wrapper cwd guard matches the workflow's `cd flutter_app`, and the AC1 reproduction (skip-then-land, exit 0 after exactly 2 passes) behaves as described.\n\n**Key Issues**: none blocking or important. Digest (below thread threshold, no wired caller affected):\n- `scripts/build_macos_config_pass.sh:51` — a non-numeric `MAX_ATTEMPTS` (e.g. `3.5`) makes the `-ge` exhaust check error inside the retry branch, the exhaust guard never fires and the wrapper loops config passes until the job timeout (sandbox repro: 1149 passes/25 s). Unreachable from both wired call sites (neither passes the arg; default 3), so operator-misuse-only — worth a `[ -n \"$MAX_ATTEMPTS\" ] && [ \"$MAX_ATTEMPTS\" -eq \"$MAX_ATTEMPTS\" ] 2>/dev/null ||` style guard whenever the script is next touched.\n\n**Next Steps**:\n1. Merge — no rework required.\n2. Optional (next touch): numeric-guard `MAX_ATTEMPTS` in `build_macos_config_pass.sh` so a malformed arg fails loud instead of looping.\n3. Recovery of the stranded v1.0.864 mac set stays with the next tag train per gh-2042 — correctly out of scope here."
+    },
+    {
+      "id": "thread-2",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 31b3248bf93e600dd22fbf6c368110df384c0e57 — run 48376543321 still queued at 2026-12-09T18:46:21.278Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-09:a0488a7a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-09",
+      "updatedAt": "2026-12-09",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The gh-2726 fix is sound: `scripts/build_macos_config_pass.sh` re-runs the `--config-only` pass only on the gh-1814 gate's generated-floor signature (`assert_macos_min_platform.sh:131` is the sole emitter of \"is below the app floor\" — verified, no other gate failure collides), exits immediately on any other signature, and stays fail-closed through the real gate after 3 attempts. Both config-pass call sites (`build-macos.yml:755`, `flutter_app/scripts/build_macos_nosandbox.sh:104`) route through the wrapper, no bare `--config-only` pass remains, guards/tests updated, changelog entry follows the per-entry convention. Verified in this run: 35/35 tests pass across the 5 touched files, `dart analyze` clean, `bash -n` clean, shebang + exec bit present, wrapper cwd guard matches the workflow's `cd flutter_app`, and the AC1 reproduction (skip-then-land, exit 0 after exactly 2 passes) behaves as described.\n\n**Key Issues**: none blocking or important. Digest (below thread threshold, no wired caller affected):\n- `scripts/build_macos_config_pass.sh:51` — a non-numeric `MAX_ATTEMPTS` (e.g. `3.5`) makes the `-ge` exhaust check error inside the retry branch, the exhaust guard never fires and the wrapper loops config passes until the job timeout (sandbox repro: 1149 passes/25 s). Unreachable from both wired call sites (neither passes the arg; default 3), so operator-misuse-only — worth a `[ -n \"$MAX_ATTEMPTS\" ] && [ \"$MAX_ATTEMPTS\" -eq \"$MAX_ATTEMPTS\" ] 2>/dev/null ||` style guard whenever the script is next touched.\n\n**Next Steps**:\n1. Merge — no rework required.\n2. Optional (next touch): numeric-guard `MAX_ATTEMPTS` in `build_macos_config_pass.sh` so a malformed arg fails loud instead of looping.\n3. Recovery of the stranded v1.0.864 mac set stays with the next tag train per gh-2042 — correctly out of scope here."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-09:8c3eb07c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-09",
+      "updatedAt": "2026-12-09",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⏸ ghost-guard defer 31b3248bf93e600dd22fbf6c368110df384c0e57 — run 48376543321 still queued at 2026-12-09T18:46:21.278Z\n\nGhost-guard bookkeeping (gh-848): a stale validation run was left running because its jobs had not materialized yet — a queued cancel orphans its check-runs as `in_progress` ghosts and the merge gate holds on them forever — and/or its orphaned check-runs were concluded `cancelled` via the Checks API. `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch is recorded for these heads."
+    }
+  ]
+}
