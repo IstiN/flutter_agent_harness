@@ -93,7 +93,9 @@ if [ -n "${GH_STUB_FAIL:-}" ]; then
   exit 1
 fi
 if printf '%s' "$*" | grep -qF 'release view'; then
-  # Two mid-test "the attach landed" mechanisms:
+  # Two mid-test "the attach landed" mechanisms (they take PRECEDENCE over
+  # GH_RELEASE_ABSENT: once the dispatched child attaches, the release
+  # exists):
   #   GH_FLIP_FILE non-empty  → the fake watcher wrote the full-set fixture
   #                             (the DISPATCHED child attached mid-wait);
   #   GH_FLIP_AFTER=<N>       → after <N> run-list polls the set "lands"
@@ -108,7 +110,19 @@ if printf '%s' "$*" | grep -qF 'release view'; then
       && [ "$(cat "$GH_POLL_COUNT_FILE" 2>/dev/null || echo 0)" -ge "$GH_FLIP_AFTER" ]; then
     serve="${GH_RELEASE_JSON_FULL:?}"
   fi
-  [ -n "$serve" ] || exit 1
+  # GH_RELEASE_ABSENT=1: NO release exists yet — gh's real NOT_FOUND answer
+  # (GraphQL wording, rc 1). Served ONLY while no flip landed; distinct
+  # from GH_STUB_FAIL (a red API above): exactly the distinction the
+  # gh-2718 rework thread demands the script under test make (every
+  # non-first train of the day probes a tag whose draft no producer has
+  # created yet).
+  if [ -z "$serve" ]; then
+    if [ -n "${GH_RELEASE_ABSENT:-}" ]; then
+      echo "gh: Could not resolve to a Release with tagName '$3'." >&2
+      exit 1
+    fi
+    exit 1
+  fi
   cat "$serve"
   exit 0
 fi
@@ -271,6 +285,58 @@ echo "AC3 red API — fail-closed"
 GH_RELEASE_JSON="$GH_RELEASE_JSON_FULL" GH_STUB_FAIL=1 \
   run_sub api_fail missing "$TAG"
 check "red API probe exits 2 (undeterminable)" "$([ "$RC" -eq 2 ] && echo 0 || echo 1)"
+
+# ── AC3b: release NOT_FOUND ≠ API failure (gh-2718 rework thread) ─────────
+# Every non-first train of the day probes a tag whose draft no producer has
+# created yet (the train's own binaries/web-spa/windows legs lazy-create it
+# ~20-45 min in; auto_release.sh creates nothing at tag-push time). The
+# initial probe MUST read NOT_FOUND as "set absent, draft pending" and fall
+# through to the adopt-or-dispatch loop — the dispatched create_release=true
+# child creates the missing draft itself. A persistent red API stays
+# fail-closed (missed).
+echo "AC3b release absent — draft pending, never conflated with API failure"
+
+GH_RELEASE_JSON= GH_RELEASE_ABSENT=1 GH_WATCHER_FLIP=1 \
+  run_sub nf_dispatch run "$TAG" "$TMP/out.nf_dispatch"
+check "not-found + no in-flight run → dispatch, exits 0" "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+check "not-found dispatch reports outcome=attached" \
+  "$((has_line "$TMP/out.nf_dispatch" "outcome=attached") && echo 0 || echo 1)"
+check "not-found dispatch pinned THIS tag" \
+  "$(grep -qF -- '-f version=v1.0.862' "$TMP/calls.log" && echo 0 || echo 1)"
+check "not-found never reds with the undeterminable error" \
+  "$(! grep -qF 'cannot determine the release state' "$TMP/stdout.nf_dispatch" && echo 0 || echo 1)"
+
+GH_RELEASE_JSON= GH_RELEASE_ABSENT=1 \
+  GH_RUNS_INPROGRESS=1 GH_DRAIN_INPROGRESS=2 GH_WATCHER_FLIP=1 \
+  run_sub nf_adopt run "$TAG" "$TMP/out.nf_adopt"
+check "not-found + in-flight run → adopt-wait first, then dispatch, rc 0" \
+  "$([ "$RC" -eq 0 ] && echo 0 || echo 1)"
+check "not-found adopt ends outcome=attached" \
+  "$((has_line "$TMP/out.nf_adopt" "outcome=attached") && echo 0 || echo 1)"
+check "not-found adopt logged the read-only wait" \
+  "$(grep -qF 'in-flight build-macos run' "$TMP/stdout.nf_adopt" && echo 0 || echo 1)"
+
+GH_RELEASE_JSON= GH_RELEASE_ABSENT=1 GH_STUB_FAIL=1 \
+  run_sub nf_api run "$TAG" "$TMP/out.nf_api"
+check "genuine red API on an absent release stays fail-closed (missed)" \
+  "$([ "$RC" -eq 1 ] && echo 0 || echo 1)"
+check "fail-closed path still reports outcome=missed" \
+  "$((has_line "$TMP/out.nf_api" "outcome=missed") && echo 0 || echo 1)"
+
+GH_RELEASE_JSON= GH_RELEASE_ABSENT=1 GH_STUB_FAIL= \
+  run_sub nf_missing missing "$TAG"
+check "not-found on the missing probe = set absent (rc 1, all 13 names)" \
+  "$([ "$RC" -eq 1 ] && [ "$(grep -c . "$TMP/stdout.nf_missing")" -eq 13 ] && echo 0 || echo 1)"
+
+GH_RELEASE_JSON= GH_RELEASE_ABSENT=1 GH_STUB_FAIL= \
+  run_sub nf_gate post-publish-gate "$TAG" --waited-outcome attached
+check "gate on a NOT-FOUND release → RED (post-provenance the release must exist)" \
+  "$([ "$RC" -eq 1 ] && echo 0 || echo 1)"
+
+GH_RELEASE_JSON= GH_RELEASE_ABSENT=1 GH_STUB_FAIL= \
+  run_sub nf_gate_imm post-publish-gate "$TAG" --waited-outcome published-immutable
+check "gate must NOT pass published-immutable on a nonexistent release" \
+  "$([ "$RC" -eq 1 ] && echo 0 || echo 1)"
 
 # ── AC4: run outcomes ─────────────────────────────────────────────────────
 echo "AC4 run <tag> — the macos-app job body"

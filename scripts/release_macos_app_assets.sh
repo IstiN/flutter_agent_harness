@@ -53,7 +53,10 @@
 #   missing <tag>
 #       Print the missing names of that set. rc 0 = complete, 1 = missing,
 #       2 = the release state is UNDETERMINABLE (API failure) — callers
-#       that must never judge on a blip fail closed on 2.
+#       that must never judge on a blip fail closed on 2. A NOT_FOUND
+#       release is NOT an API failure: it means the set is absent and the
+#       draft is still pending (nothing lazy-created it yet), so it lists
+#       the full set and exits 1 like any other miss.
 #   run <tag> [outcome-file]
 #       The macos-app job body (see above). Writes EXACTLY one
 #       `outcome=<o>` line to outcome-file (stdout when omitted):
@@ -65,13 +68,23 @@
 #         attached            rc 0 — the wait (adopted or dispatched)
 #                               landed the set
 #         missed              rc 1 — the watcher failed / the poll budget
-#                               exhausted without the set
+#                               exhausted without the set / the probe was
+#                               genuinely undeterminable twice
+#       A NOT_FOUND release (rc 3 from the probe) is NOT missed: it is the
+#       "draft pending" shape every non-first train of the day is in when
+#       this job starts (nothing has lazy-created the draft yet) — the
+#       flow falls through to adopt-or-dispatch and the dispatched
+#       create_release=true child creates the draft at attach time.
 #   post-publish-gate <tag> --waited-outcome <outcome>
 #       The macos-app-gate job body: pass (rc 0) when the set is on the
 #       release or the miss is published-immutable; RED (rc 1) with
 #       ::error:: otherwise — including an undeterminable probe (fail
-#       closed) and an unknown/empty waited-outcome (the wait job timed
-#       out: bounded-wait expired, publish proceeded without the set).
+#       closed), a NOT_FOUND release (post-provenance the release object
+#       must exist), and an unknown/empty waited-outcome (the wait job
+#       timed out: bounded-wait expired, publish proceeded without the
+#       set). The published-immutable PASS also covers a manually
+#       published draft lacking the set on the release-event arm — that is
+#       the old-tag re-sign remediation contract, not this train's miss.
 #
 # Env: GITHUB_REPOSITORY, GH_TOKEN/GITHUB_TOKEN,
 #      FA_POLL_SECONDS (default 60 — the probe cadence),
@@ -123,11 +136,35 @@ latest-mac.yml
 EOF
 }
 
-DRAFT=""      # true | false | "" (undeterminable)
+DRAFT=""      # true | false | absent | "" (undeterminable)
 ATTACHED=""   # newline-separated asset names
-probe_release() { # probe_release <tag> — rc 0 ok, 2 undeterminable
-  local tag="$1" json draft
-  json="$(gh release view "$tag" --repo "$repo" --json isDraft,assets 2>/dev/null)" || return 2
+probe_release() { # probe_release <tag> — rc 0 ok, 2 undeterminable, 3 absent
+  local tag="$1" json draft err rc
+  err="$(mktemp)"
+  # Every capture is `|| return/-guarded`: probe_release must stay
+  # set-e-safe when its callers invoke it bare (the `missing` subcommand).
+  rc=0
+  json="$(gh release view "$tag" --repo "$repo" --json isDraft,assets 2>"$err")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # gh-2718 rework thread: NOT_FOUND is NOT an API failure. Every
+    # non-first tag train of the day probes a release NO producer has
+    # lazy-created yet (the train's own binaries/web-spa/windows legs
+    # create it ~20-45 min into their builds; the dispatched
+    # create_release=true child creates it at attach time) — gh answers
+    # rc 1 with a NOT_FOUND message there, exactly like a real API red.
+    # Classify by stderr: known NOT_FOUND wordings → rc 3 ("set absent,
+    # draft pending" — the adopt-or-dispatch path exists for precisely
+    # this shape); anything else → rc 2 (undeterminable, fail-closed).
+    if grep -qiE 'could not resolve to a release|not found \(http 404\)|(^|[^a-z])not found' "$err"; then
+      rm -f "$err"
+      DRAFT="absent"
+      ATTACHED=""
+      return 3
+    fi
+    rm -f "$err"
+    return 2
+  fi
+  rm -f "$err"
   # `.isDraft | tostring` — NOT `// empty`: jq's `//` treats a JSON `false`
   # as falsy and would silently drop the PUBLISHED verdict (the gh-2718
   # exact shape!) as undeterminable. tostring keeps true/false/null
@@ -160,12 +197,16 @@ case "$sub" in
   missing)
     [ -n "${1:-}" ] || usage
     tag="$1"
-    probe_release "$tag" || {
+    probe_rc=0
+    probe_release "$tag" || probe_rc=$?
+    if [ "$probe_rc" -eq 2 ]; then
       echo "::error::cannot determine the release state of $tag — refusing to judge the macOS app set (fail-closed: an undeterminable probe must never pass)" >&2
       exit 2
-    }
+    fi
     tmp_missing="$(mktemp)"
     trap 'rm -f "$tmp_missing" "${tmp_missing}.attached" "${tmp_missing}.missing"' EXIT
+    # rc 3 (release absent) = the set is absent, the draft is still pending:
+    # judge it as a full-set miss, not an API failure.
     printf '%s\n' "$ATTACHED" | sed '/^$/d' | sort > "${tmp_missing}.attached"
     set_missing "$tag" "${tmp_missing}.attached" "$tmp_missing"
     cat "${tmp_missing}.missing"
@@ -185,12 +226,26 @@ case "$sub" in
       fi
     }
 
-    probe_release "$tag" || probe_release "$tag" || {
+    # Initial probe. NOT_FOUND (rc 3) is NOT an API failure: the draft is
+    # still pending — nothing has lazy-created it yet on every non-first
+    # train of the day — so the flow falls through to the adopt-or-dispatch
+    # loop (the dispatched create_release=true child creates the draft at
+    # attach time). Only a genuine API failure (rc 2, twice, with a delay
+    # between attempts) stays fail-closed missed — never dispatch a ~90-min
+    # build on an undeterminable verdict.
+    probe_rc=0
+    probe_release "$tag" || probe_rc=$?
+    if [ "$probe_rc" -eq 2 ]; then
+      echo "probe blip — retrying after ${poll}s (gh-172: transient API errors retry, they do not judge)"
+      sleep "$poll"
+      probe_release "$tag" || probe_rc=$?
+    fi
+    if [ "$probe_rc" -eq 2 ]; then
       echo "::error::cannot determine the release state of $tag after retries — the macOS app set probe failed (gh-2718 fail-closed: not dispatching a ~90-min build on an undeterminable verdict)" >&2
       outcome="missed"
       write_outcome
       exit 1
-    }
+    fi
 
     # Already there: the daily pre-stager won the race — a second build of
     # the same bytes helps nobody (gh-2637 skip-check precedent).
@@ -224,6 +279,15 @@ case "$sub" in
     # notarization. READ-ONLY: nothing here ever cancels a child; the
     # correctness verdict is always the asset probe, never the run list.
     in_flight() {
+      # Counts ANY in-flight/queued build-macos run regardless of its tag
+      # (rework advisory, accepted): a sibling train's dispatched child can
+      # make this train's adopt-wait wait for a set that will never land on
+      # its own tag. The cost is bounded twice — this job's timeout-minutes
+      # and FA_MAX_POLLS — and the watch is read-only (gh-1903), so the
+      # worst case is a delayed publish, never a stranded one. Tag-keyed
+      # filtering would need headBranch correlation that the daily
+      # pre-stager (dispatched on main, deriving the NEXT tag itself)
+      # cannot provide reliably; the asset probe remains the verdict.
       local ip q
       ip="$(gh run list --repo "$repo" --workflow "$child_workflow" \
         --status in_progress --limit 20 --json databaseId \
@@ -234,26 +298,38 @@ case "$sub" in
       echo "$(( ${ip:-0} + ${q:-0} ))"
     }
 
+    # Judge the current probe state: rc 0 (release exists) and rc 3
+    # (release absent — set absent, draft pending) both allow a set
+    # verdict; rc 2 (API failure) cannot observe and judges nothing.
+    judge() {
+      printf '%s\n' "$ATTACHED" | sed '/^$/d' | sort > "${tmp_run}.attached"
+      set_missing "$tag" "${tmp_run}.attached" "$tmp_run"
+      if [ ! -s "${tmp_run}.missing" ]; then
+        echo "macOS app set landed (poll $i) — no dispatch needed"
+        outcome="attached"
+        write_outcome
+        return 0
+      fi
+      if [ "$DRAFT" = "false" ]; then
+        echo "::warning::release $tag was PUBLISHED without the macOS app set — the window closed (gh-2042); the gate judges" >&2
+        outcome="published-immutable"
+        write_outcome
+        return 0
+      fi
+      return 1
+    }
+
     i=0
     while [ "$i" -lt "$max_polls" ]; do
       i=$((i + 1))
-      if probe_release "$tag"; then
-        printf '%s\n' "$ATTACHED" | sed '/^$/d' | sort > "${tmp_run}.attached"
-        set_missing "$tag" "${tmp_run}.attached" "$tmp_run"
-        if [ ! -s "${tmp_run}.missing" ]; then
-          echo "macOS app set landed during the wait (poll $i) — no dispatch needed"
-          outcome="attached"
-          write_outcome
-          exit 0
-        fi
-        if [ "$DRAFT" = "false" ]; then
-          echo "::warning::release $tag was PUBLISHED during the wait without the macOS app set — the window closed (gh-2042); the gate judges" >&2
-          outcome="published-immutable"
-          write_outcome
-          exit 0
-        fi
-      else
+      probe_rc=0
+      probe_release "$tag" || probe_rc=$?
+      if [ "$probe_rc" -eq 2 ]; then
         echo "probe blip (poll $i) — cannot observe, cannot judge (gh-172); the wait continues"
+      else
+        if judge; then
+          exit 0
+        fi
       fi
       pending="$(in_flight)"
       if [ "$pending" -eq 0 ]; then
@@ -296,22 +372,12 @@ case "$sub" in
     i=0
     while [ "$i" -lt "$max_polls" ]; do
       i=$((i + 1))
-      if probe_release "$tag"; then
-        printf '%s\n' "$ATTACHED" | sed '/^$/d' | sort > "${tmp_run}.attached"
-        set_missing "$tag" "${tmp_run}.attached" "$tmp_run"
-        if [ ! -s "${tmp_run}.missing" ]; then
-          outcome="attached"
-          write_outcome
-          exit 0
-        fi
-        if [ "$DRAFT" = "false" ]; then
-          echo "::warning::release $tag was PUBLISHED during the wait without the macOS app set — the window closed (gh-2042); the gate judges" >&2
-          outcome="published-immutable"
-          write_outcome
-          exit 0
-        fi
-      else
+      probe_rc=0
+      probe_release "$tag" || probe_rc=$?
+      if [ "$probe_rc" -eq 2 ]; then
         echo "probe blip (poll $i) — cannot observe, cannot judge (gh-172); the wait continues"
+      elif judge; then
+        exit 0
       fi
       sleep "$poll"
     done
@@ -327,10 +393,22 @@ case "$sub" in
     shift
     [ "${1:-}" = --waited-outcome ] || usage
     waited="${2:-}"
-    probe_release "$tag" || {
+    probe_rc=0
+    probe_release "$tag" || probe_rc=$?
+    if [ "$probe_rc" -eq 2 ]; then
       echo "::error::macos-app-gate: cannot determine the release state of $tag — failing CLOSED (gh-2718: an undeterminable probe must never pass the macOS completeness gate)" >&2
       exit 1
-    }
+    fi
+    if [ "$probe_rc" -eq 3 ]; then
+      echo "::error::macos-app-gate: release $tag does not exist — failing CLOSED (gh-2718: this gate runs only after release-provenance succeeded, i.e. the release was just published; a missing release object means the publish or the probe lied)" >&2
+      exit 1
+    fi
+    # Verdict semantics (rework advisory, documented): the
+    # published-immutable PASS below also covers a manually published draft
+    # that lacks the set on the `release`-event arm — accepted, that is the
+    # old-tag re-sign remediation contract (gh-2042: nothing can attach to
+    # a published release; the next train re-ships). A miss owned by THIS
+    # train (waited-outcome missed/unknown/attached-contradiction) reds.
     tmp_gate="$(mktemp)"
     trap 'rm -f "$tmp_gate" "${tmp_gate}.attached" "${tmp_gate}.missing"' EXIT
     printf '%s\n' "$ATTACHED" | sed '/^$/d' | sort > "${tmp_gate}.attached"
