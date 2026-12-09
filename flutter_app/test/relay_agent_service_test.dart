@@ -98,6 +98,49 @@ void main() {
   });
 
   test(
+    'relay session switch resets deltas; same-session replay batches',
+    () async {
+      final replay = [
+        {
+          'event': {
+            'type': 'message_done',
+            'role': 'user',
+            'text': 'persisted',
+          },
+        },
+      ];
+      final (:service, :channel) = await _attached(replay: replay);
+      addTearDown(service.dispose);
+      expect(
+        identical(service.messages, service.messages),
+        isTrue,
+        reason:
+            'a token must not copy the whole relay transcript before diffing',
+      );
+      final events = <FaChatDelta>[];
+      final subscription = service.deltas.listen(events.add);
+      addTearDown(subscription.cancel);
+
+      channel.fromWorker(AttachedMsg(sessionId: 'sw-2', replay: replay));
+      await pumpEventQueue();
+      expect(events.single, isA<FaChatDeltaReset>());
+      expect(
+        (events.single as FaChatDeltaReset).messages.single.content,
+        'persisted',
+      );
+
+      events.clear();
+      channel.fromWorker(AttachedMsg(sessionId: 'sw-2', replay: replay));
+      await pumpEventQueue();
+      expect(events.single, isA<FaChatDeltaBatch>());
+      expect(
+        (events.single as FaChatDeltaBatch).messages.single.content,
+        'persisted',
+      );
+    },
+  );
+
+  test(
     'hello resyncs the SW live id — a missed switch while away heals',
     () async {
       // A panel reload / SW reconnect lands on a hello carrying the SW's

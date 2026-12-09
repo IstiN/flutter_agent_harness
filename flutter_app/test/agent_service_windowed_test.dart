@@ -804,6 +804,25 @@ void main() {
     timeout: const Timeout(Duration(minutes: 3)),
   );
 
+  test('jumpToMessage: a loaded stable row id is a row jump, not a seek',
+      () async {
+    final (service, _) = await loadedService(3000);
+    addTearDown(service.dispose);
+    await waitForCount(service, 2800);
+    expect(service.messages, hasLength(200));
+
+    // gh-2668/#2697: the delta publisher binds the host's stable id to
+    // legacy rows, so transcript row keys are no longer `msg-<index>`. A
+    // jump addressed by such a row id must resolve against the loaded
+    // rows — before this guard it fell through to the byte-offset RECORD
+    // seek, which cannot resolve a row id and reported a silent miss.
+    final rowId = service.messages.last.id;
+    expect(rowId, isNotNull, reason: 'the delta publisher binds stable ids');
+    expect(await service.jumpToMessage(rowId!), isTrue);
+    // A row id that is not loaded and not a record id stays a plain miss.
+    expect(await service.jumpToMessage('row-stable-missing'), isFalse);
+  }, timeout: const Timeout(Duration(minutes: 3)));
+
   test('small sessions load whole: history count reports 0', () async {
     final (service, _) = await loadedService(5);
     addTearDown(service.dispose);

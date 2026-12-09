@@ -467,7 +467,7 @@ final class NetworkSession extends ChangeNotifier {
     state.nextCursor = null;
     state.historyResolved = false;
     state.loadError = null;
-    await _loadHistoryPage(channelId, state);
+    await _loadHistoryPage(channelId, state, notifyLoading: false);
   }
 
   /// Pages the next chunk of older history into the channel store.
@@ -550,11 +550,39 @@ final class NetworkSession extends ChangeNotifier {
       error.statusCode == 404 &&
       error.message.toLowerCase().contains('unknown cursor');
 
-  Future<void> _loadHistoryPage(String channelId, ChannelState state) async {
-    final revision = state._revision;
+  /// Marks [state] as loading and, unless [notify] is false, publishes
+  /// that state.
+  ///
+  /// The quiet callers (`notify: false`) are the key-reload and
+  /// store-rebuild paths that clear `messages` before paging in: a
+  /// notification there would publish the EMPTY transcript — the delta
+  /// pipeline then emits a remove for every row and a remove+re-append
+  /// pair for the SAME id once the fresh page lands, which stale-mates
+  /// the chat list's outgoing-item bookkeeping (the re-appended row
+  /// renders with the OLD content). Those callers notify once at the
+  /// end instead, so the publisher sees a single content change and
+  /// emits one update delta.
+  ///
+  /// The publish decision lives here rather than inline in
+  /// [_loadHistoryPage] because one extra branch in that function
+  /// pushes its CRAP score over the flutter_app ratchet ceiling.
+  void _beginPageLoad(ChannelState state, {required bool notify}) {
     state.loading = true;
     state.loadError = null;
-    notifyListeners();
+    if (notify) notifyListeners();
+  }
+
+  /// [notifyLoading] suppresses the `loading = true` notification (see
+  /// [_beginPageLoad]): the key-reload and store-rebuild paths would
+  /// otherwise publish the EMPTY transcript and the delta pipeline
+  /// would stale-mate the chat list's outgoing-item bookkeeping.
+  Future<void> _loadHistoryPage(
+    String channelId,
+    ChannelState state, {
+    bool notifyLoading = true,
+  }) async {
+    final revision = state._revision;
+    _beginPageLoad(state, notify: notifyLoading);
     try {
       final page = await _listHistoryPage(channelId, state);
       if (!_isCurrentChannelState(channelId, state, revision)) return;
@@ -928,7 +956,7 @@ final class NetworkSession extends ChangeNotifier {
       state.seen.clear();
       state.nextCursor = null;
       state.historyResolved = false;
-      await _loadHistoryPage(entry.key, state);
+      await _loadHistoryPage(entry.key, state, notifyLoading: false);
     }
     notifyListeners();
   }

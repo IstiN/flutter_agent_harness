@@ -50,7 +50,7 @@ final class FaChatMessage {
   /// default) keeps the positional `msg-<index>` row ids — two sessions
   /// may reuse an id only across an explicit reset boundary.
   FaChatMessage({
-    this.id,
+    String? id,
     required this.role,
     required this.content,
     this.attachments = const [],
@@ -58,11 +58,24 @@ final class FaChatMessage {
     this.isError = false,
     this.data,
     this.deliveryStatus,
-  });
+  }) : _id = id;
 
   /// The host's stable identity for this message (gh-2668), or null for
   /// legacy hosts that keep the positional-id behavior.
-  final String? id;
+  String? get id => _id;
+  String? _id;
+
+  /// Binds a generated host identity exactly once. Delta adapters use this
+  /// for legacy rows whose constructor did not supply an id; the row object
+  /// stays in place, so a streaming target held by the host is not replaced.
+  /// Rebinding a published row to a different id is a host contract error.
+  void bindStableId(String value) {
+    final existing = _id;
+    if (existing != null && existing != value) {
+      throw StateError('FaChatMessage id is already bound: $existing');
+    }
+    _id = value;
+  }
 
   /// `user` | `assistant` | `tool` | `system` | `systemNotice` | `widget`.
   final String role;

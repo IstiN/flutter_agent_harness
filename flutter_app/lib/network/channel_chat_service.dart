@@ -18,7 +18,7 @@ import 'network_session.dart';
 ///
 /// Pair it with `FaChatFeatures.minimal()`: no sandbox, no attachments,
 /// no approvals — a channel is plain text-in/text-out.
-final class ChannelChatService implements FaChatService {
+final class ChannelChatService implements FaChatService, FaChatDeltaSource {
   ChannelChatService({
     required this.session,
     required this.channelId,
@@ -26,6 +26,7 @@ final class ChannelChatService implements FaChatService {
     this.dmUndecryptablePlaceholder,
     this.dmEncryptedHistoryDivider,
   }) {
+    _deltaPublisher.initialize(messages);
     session.addListener(_onSessionChanged);
   }
 
@@ -60,11 +61,21 @@ final class ChannelChatService implements FaChatService {
   final ApprovalManager _approval = ApprovalManager();
 
   final _listeners = <void Function()>[];
+  final _deltaPublisher = FaChatDeltaPublisher();
+
+  @override
+  int get revision => _deltaPublisher.revision;
+
+  @override
+  Stream<FaChatDelta> get deltas => _deltaPublisher.deltas;
 
   ChannelState get _state =>
       session.channelStates.putIfAbsent(channelId, ChannelState.new);
 
-  void _onSessionChanged() => _notify();
+  void _onSessionChanged() {
+    _deltaPublisher.publish(messages);
+    _notify();
+  }
 
   void _notify() {
     for (final listener in List.of(_listeners)) {
@@ -73,7 +84,10 @@ final class ChannelChatService implements FaChatService {
   }
 
   /// Releases the session subscription (the chat screen disposes us).
-  void dispose() => session.removeListener(_onSessionChanged);
+  void dispose() {
+    session.removeListener(_onSessionChanged);
+    unawaited(_deltaPublisher.close());
+  }
 
   // ------------------------------------------------------------ Listenable
 
@@ -139,6 +153,7 @@ final class ChannelChatService implements FaChatService {
         if (end - index > 1) {
           projected.add(
             FaChatMessage(
+              id: 'dm-encrypted-divider-${stored[end - 1].envelopeId}',
               role: 'widget',
               content: divider(),
               data: encryptedHistoryDividerData,
@@ -157,12 +172,14 @@ final class ChannelChatService implements FaChatService {
   FaChatMessage _chatMessage(ChannelMessage message) {
     if (message.isOwn) {
       return FaChatMessage(
+        id: 'channel-message-${message.envelopeId}',
         role: 'user',
         content: message.text ?? '_($_undecryptablePlaceholder)_',
         deliveryStatus: _deliveryFor(message),
       );
     }
     return FaChatMessage(
+      id: 'channel-message-${message.envelopeId}',
       role: 'assistant',
       content: message.text == null
           ? '_($_undecryptablePlaceholder)_'

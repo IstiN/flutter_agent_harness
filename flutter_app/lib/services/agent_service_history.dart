@@ -412,10 +412,26 @@ extension AgentServiceHistory on AgentService {
   /// the loaded transcript bounds, record ids via the loaded-record
   /// lookup.
   Future<bool> jumpLoadedTranscript(String messageId) async {
+    if (_loadedRow(messageId)) return true;
     final index = _positionalRow(messageId);
     if (index == null) return _jumpLoadedRecord(messageId);
     return index >= 0 && index < messages.length;
   }
+
+  /// gh-2668/#2697: a LOADED row id (the delta publisher's stable id, e.g.
+  /// `chat-<n>`) is not a record id — the byte-offset record seek cannot
+  /// resolve it, and the row is already in the view, so the surface's key
+  /// pass IS the whole jump. Everything else keeps the record seek.
+  Future<bool> jumpRecordOrRow(
+    WindowedSessionStorage windowed,
+    String messageId,
+  ) async {
+    if (_loadedRow(messageId)) return true;
+    return jumpToRecord(windowed, messageId);
+  }
+
+  bool _loadedRow(String messageId) =>
+      messages.any((row) => row.id == messageId);
 
   /// Positional `msg-<index>` jump with history paging (issue #135 AC6,
   /// the `msg-` branch of [AgentService.jumpToMessage]): pages older

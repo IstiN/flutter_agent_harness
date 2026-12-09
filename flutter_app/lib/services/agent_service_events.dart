@@ -369,7 +369,7 @@ extension AgentServiceEvents on AgentService {
     final sanitized = recordTagEcho.push(delta);
     if (sanitized.isEmpty) return;
     target.content += sanitized;
-    notify();
+    notify(tailUpdate: true);
   }
 
   void _appendThinkingDelta(String delta) {
@@ -382,6 +382,6 @@ extension AgentServiceEvents on AgentService {
       pushLiveActivityStatus();
     }
     target.content += delta;
-    notify();
+    notify(tailUpdate: true);
   }
 }
