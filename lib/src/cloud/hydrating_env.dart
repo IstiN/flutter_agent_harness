@@ -104,6 +104,16 @@ final class HydratingEnv extends ForwardingFs
     return path == sandboxRoot || path.startsWith('$sandboxRoot/');
   }
 
+  /// Strips trailing separators (`/sessions/x/` → `/sessions/x`), keeping
+  /// the filesystem root itself intact.
+  static String _withoutTrailingSlash(String path) {
+    var trimmed = path;
+    while (trimmed.length > 1 && trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
+  }
+
   /// The mounted path relative to [sandboxRoot]: `/sessions/a/b.md` →
   /// `a/b.md`; root-mounted `/sessions/a/b.md` → `sessions/a/b.md`.
   String _relativeOf(String path) {
@@ -222,7 +232,12 @@ final class HydratingEnv extends ForwardingFs
 
   @override
   Future<Result<List<FileInfo>, FileError>> listDir(String path) async {
-    final drivePath = _drivePath(path);
+    // Callers legitimately probe with a trailing slash
+    // (`/sessions/<dir>/`): a `DrivePath` rejects the empty final segment, so
+    // the aligned lookup silently fell back to the inner env and reported
+    // «No such directory» for a directory that exists only in the cloud.
+    final aligned = _withoutTrailingSlash(path);
+    final drivePath = _drivePath(aligned);
     if (drivePath == null) return delegate.listDir(mapPath(path));
     final snapshot = await _snapshot();
     if (snapshot == null) return delegate.listDir(mapPath(path));
@@ -248,11 +263,11 @@ final class HydratingEnv extends ForwardingFs
         final segment = relative.substring(0, separator);
         children.putIfAbsent(
           segment,
-          () => _directoryPlaceholder('$path/$segment'),
+          () => _directoryPlaceholder('$aligned/$segment'),
         );
         continue;
       }
-      children[relative] = _placeholderInfo('$path/$relative', state);
+      children[relative] = _placeholderInfo('$aligned/$relative', state);
     }
     if (children.isNotEmpty) {
       final infos = children.values.toList()

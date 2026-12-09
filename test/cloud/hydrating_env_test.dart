@@ -217,6 +217,10 @@ void main() {
       expect(dir.kind, FileKind.directory);
       expect(dir.path, '/sessions/----');
 
+      // The session repo may probe with a trailing slash.
+      final nestedSlash = (await env.listDir('/sessions/----/')).getOrThrow();
+      expect(nestedSlash.map((e) => e.name), contains('a.jsonl'));
+
       final nested = (await env.listDir('/sessions/----')).getOrThrow();
       expect(nested.map((e) => e.name), contains('a.jsonl'));
       expect(provider.downloadCalls, 0, reason: 'listing never hydrates');
