@@ -3,6 +3,7 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:fa_browser_agent/fa_browser_agent.dart';
@@ -68,6 +69,9 @@ final class RelayAgentService extends AgentService {
   final FaTransport _transport;
 
   final _messages = <fa_ui.FaChatMessage>[];
+  late final _messagesView = UnmodifiableListView<fa_ui.FaChatMessage>(
+    _messages,
+  );
   fa_ui.FaChatMessage? _currentAssistant;
   fa_ui.FaChatMessage? _currentThinking;
   bool _running = false;
@@ -96,7 +100,7 @@ final class RelayAgentService extends AgentService {
   // -- FaChatService ---------------------------------------------------------
 
   @override
-  List<fa_ui.FaChatMessage> get messages => List.unmodifiable(_messages);
+  List<fa_ui.FaChatMessage> get messages => _messagesView;
 
   @override
   bool get isStreaming => _running;
@@ -833,7 +837,12 @@ final class RelayAgentService extends AgentService {
       case 'message_done':
         _onHostMessageDoneEvent(event, silent);
     }
-    if (!silent) notifyListeners();
+    if (!silent) {
+      notify(
+        tailUpdate:
+            event['type'] == 'delta' || event['type'] == 'thinking_delta',
+      );
+    }
   }
 
   /// Assistant text delta: append to the streaming partial (creating it

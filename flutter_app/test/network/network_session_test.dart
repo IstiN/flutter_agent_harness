@@ -9,6 +9,8 @@ import 'package:fa/network/key_wallet.dart';
 import 'package:fa/network/models.dart';
 import 'package:fa/network/network_session.dart';
 import 'package:fa/network/network_session_manager.dart';
+import 'package:fa_ui/fa_ui.dart'
+    show FaChatDelta, FaChatDeltaAppend, FaChatDeltaBatch;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
@@ -1380,6 +1382,71 @@ void main() {
           (f) => f['type'] == 'envelope.send',
         );
         expect(frame['mentions'], ['agent-al']);
+      },
+    );
+
+    test('publishes stable append deltas to two chat surfaces', () async {
+      final rig = await buildChat();
+      addTearDown(rig.session.close);
+      addTearDown(rig.chat.dispose);
+      final one = <FaChatDelta>[];
+      final two = <FaChatDelta>[];
+      final subOne = rig.chat.deltas.listen(one.add);
+      final subTwo = rig.chat.deltas.listen(two.add);
+      addTearDown(subOne.cancel);
+      addTearDown(subTwo.cancel);
+      final initialIds = rig.chat.messages
+          .map((message) => message.id)
+          .toList();
+      expect(initialIds, everyElement(isNotNull));
+      expect(initialIds.toSet(), hasLength(initialIds.length));
+
+      await rig.chat.sendText('incremental channel row');
+
+      FaChatDeltaAppend appended(List<FaChatDelta> events) =>
+          events.whereType<FaChatDeltaAppend>().singleWhere(
+            (event) => event.message.content == 'incremental channel row',
+          );
+      final fromOne = appended(one);
+      final fromTwo = appended(two);
+      expect(fromOne.revision, fromTwo.revision);
+      expect(fromOne.message.id, fromTwo.message.id);
+      expect(fromOne.message.id, startsWith('channel-message-'));
+      expect(rig.chat.revision, one.last.revision);
+    });
+
+    test(
+      'history prepends use a full batch with durable envelope ids',
+      () async {
+        final rig = await buildChat();
+        addTearDown(rig.session.close);
+        addTearDown(rig.chat.dispose);
+        final events = <FaChatDelta>[];
+        final subscription = rig.chat.deltas.listen(events.add);
+        addTearDown(subscription.cancel);
+        rig.session.channelStates['c1']!.messages.insert(
+          0,
+          const ChannelMessage(
+            envelopeId: 'e-paged-older',
+            senderId: 'other-1',
+            senderPub: '',
+            text: 'paged older',
+            isOwn: false,
+          ),
+        );
+
+        // A NetworkSession history completion notifies after prepending its
+        // page; call the same protected boundary with this synchronous fixture.
+        // ignore: invalid_use_of_protected_member
+        rig.session.notifyListeners();
+
+        final batch = events.whereType<FaChatDeltaBatch>().single;
+        expect(batch.messages.first.id, 'channel-message-e-paged-older');
+        expect(batch.messages.first.content, contains('paged older'));
+        expect(
+          batch.messages.map((message) => message.id),
+          everyElement(isNotNull),
+        );
       },
     );
 

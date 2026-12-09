@@ -76,21 +76,32 @@ class FaChatTranscriptSynchronizer {
   /// content-free instrumentation events. [replaceAll] overrides how full
   /// snapshots land in the controller (the screen passes a non-animated
   /// variant so history loads appear as one frame); the default calls
-  /// [ChatController.setMessages].
+  /// [ChatController.setMessages]. [insertRow] / [removeRow] override the
+  /// single-row controller ops the same way: the screen passes the
+  /// `animated: false` variants because a removed row keeps its element
+  /// (and its GlobalKey) mounted for the whole removal animation — a
+  /// remove+re-append of the SAME id inside one frame (decrypted-history
+  /// reload) would then reserve that GlobalKey twice and crash the tree.
   FaChatTranscriptSynchronizer({
     required ChatController controller,
     FaChatSnapshotLoader? loadSnapshot,
     void Function(FaChatDeltaDiagnostic event)? onDiagnostic,
     Future<void> Function(List<Message> rows)? replaceAll,
+    Future<void> Function(Message row)? insertRow,
+    Future<void> Function(Message row)? removeRow,
   }) : _controller = controller,
        _loadSnapshot = loadSnapshot,
        _onDiagnostic = onDiagnostic,
-       _replaceAll = replaceAll ?? ((rows) => controller.setMessages(rows));
+       _replaceAll = replaceAll ?? ((rows) => controller.setMessages(rows)),
+       _insertRow = insertRow ?? ((row) => controller.insertMessage(row)),
+       _removeRow = removeRow ?? ((row) => controller.removeMessage(row));
 
   final ChatController _controller;
   final FaChatSnapshotLoader? _loadSnapshot;
   final void Function(FaChatDeltaDiagnostic event)? _onDiagnostic;
   final Future<void> Function(List<Message> rows) _replaceAll;
+  final Future<void> Function(Message row) _insertRow;
+  final Future<void> Function(Message row) _removeRow;
 
   /// The projected flutter_chat rows — 1:1 with [messages], oldest first.
   final List<Message> _rows = [];
@@ -349,7 +360,7 @@ class FaChatTranscriptSynchronizer {
       final row = _projectRow(index);
       _rows.add(row);
       _indexById[row.id] = index;
-      await _controller.insertMessage(row);
+      await _insertRow(row);
     }
     _baseline = delta.revision;
     _deltasApplied++;
@@ -408,7 +419,7 @@ class FaChatTranscriptSynchronizer {
     final removedRow = _rows[index];
     _messages.removeAt(index);
     _rows.removeAt(index);
-    await _controller.removeMessage(removedRow);
+    await _removeRow(removedRow);
     _reindex();
     for (var i = index; i < _messages.length; i++) {
       final oldRow = _rows[i];
@@ -504,7 +515,7 @@ class FaChatTranscriptSynchronizer {
       if (i >= _rows.length) {
         _rows.add(newRow);
         _indexById[newRow.id] = i;
-        await _controller.insertMessage(newRow);
+        await _insertRow(newRow);
         continue;
       }
       final oldRow = _rows[i];
