@@ -36,6 +36,8 @@ NetworkInboxItem remote(
   String networkId = 'remote',
   int? unreadCount,
   DateTime? activity,
+  String? dmChannelId,
+  NetworkEnvelopeRef? lastEnvelope,
 }) => NetworkInboxItem(
   kind: kind,
   networkId: networkId,
@@ -43,6 +45,8 @@ NetworkInboxItem remote(
   title: id,
   lastActivity: activity,
   unreadCount: unreadCount,
+  dmChannelId: dmChannelId,
+  lastEnvelope: lastEnvelope,
 );
 
 Future<ChatListController> controller(
@@ -86,14 +90,14 @@ void main() {
     // Filters never hide the projection's rows.
     c.setFilter(ChatListFilter.agents);
     c.setSearch('release');
+    expect(c.networkChannelEntries.map((e) => e.title), [
+      'Release channel',
+      'Other channel',
+    ]);
     expect(
-      c.networkChannelEntries.map((e) => e.title),
-      ['Release channel', 'Other channel'],
-    );
-    expect(
-      c.networkChannelEntries.where((e) => e.networkId == 'remote').map(
-        (e) => e.title,
-      ),
+      c.networkChannelEntries
+          .where((e) => e.networkId == 'remote')
+          .map((e) => e.title),
       ['Release channel'],
     );
     c.setSearch('');
@@ -258,6 +262,68 @@ void main() {
     },
   );
 
+  test('network agent open marks the DM thread read via dmChannelId', () async {
+    final fixture = FixtureNetworkInboxAdapter(
+      items: [
+        remote(
+          'agent-1',
+          kind: ChatListEntryKind.networkAgent,
+          unreadCount: 3,
+          dmChannelId: 'dm:user:7:agent-1@dev',
+          lastEnvelope: const NetworkEnvelopeRef(
+            id: 'env-dm',
+            createdAt: '2026-01-01T00:00:00Z',
+            senderId: 's',
+            senderName: 'Sender',
+            senderKey: 'key',
+            payload: {'ciphertext': 'opaque'},
+            mentions: [],
+          ),
+        ),
+      ],
+    );
+    final c = await controller(const [], network: fixture);
+    await c.markOpened(c.visibleEntries.single);
+    expect(fixture.readCalls.single.channelId, 'dm:user:7:agent-1@dev');
+    expect(fixture.readCalls.single.envelopeId, 'env-dm');
+    expect(fixture.readCalls.single.all, isFalse);
+    expect(c.visibleEntries.single.unreadCount, 0);
+  });
+
+  test(
+    'network agent open without a last envelope marks the whole thread read',
+    () async {
+      final fixture = FixtureNetworkInboxAdapter(
+        items: [
+          remote(
+            'agent-3',
+            kind: ChatListEntryKind.networkAgent,
+            unreadCount: 2,
+            dmChannelId: 'dm:user:7:agent-3@dev',
+          ),
+        ],
+      );
+      final c = await controller(const [], network: fixture);
+      await c.markOpened(c.visibleEntries.single);
+      expect(fixture.readCalls.single.channelId, 'dm:user:7:agent-3@dev');
+      expect(fixture.readCalls.single.envelopeId, isNull);
+      expect(fixture.readCalls.single.all, isTrue);
+      expect(c.visibleEntries.single.unreadCount, 0);
+    },
+  );
+
+  test('network agent without a DM thread id is never marked read', () async {
+    final fixture = FixtureNetworkInboxAdapter(
+      items: [
+        remote('agent-2', kind: ChatListEntryKind.networkAgent, unreadCount: 2),
+      ],
+    );
+    final c = await controller(const [], network: fixture);
+    await c.markOpened(c.visibleEntries.single);
+    expect(fixture.readCalls, isEmpty);
+    expect(c.visibleEntries.single.unreadCount, 2);
+  });
+
   test(
     'unavailable network is an error with retry, never fake empty',
     () async {
@@ -401,31 +467,33 @@ void main() {
     expect(c.localEntries, isNotEmpty);
   });
 
-  test('the first local emission logs the listing stopwatch (AppLog)',
-      () async {
-    AppLog.reset();
-    addTearDown(AppLog.reset);
-    final env = MemoryExecutionEnv();
-    final manager = FlutterSessionManager(
-      env: env,
-      sessionsRoot: '/sessions',
-      includeSharedSessionRoots: false,
-    );
-    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
-    await repo.create(
-      const JsonlSessionCreateOptions(id: 'parent', cwd: '/work'),
-    );
-    final c = ChatListController(
-      localAdapter: LocalChatListAdapter(
-        manager: manager,
-        titleBuilder: (id, createdAt, isSubagent) => id,
-      ),
-    );
-    await c.load();
+  test(
+    'the first local emission logs the listing stopwatch (AppLog)',
+    () async {
+      AppLog.reset();
+      addTearDown(AppLog.reset);
+      final env = MemoryExecutionEnv();
+      final manager = FlutterSessionManager(
+        env: env,
+        sessionsRoot: '/sessions',
+        includeSharedSessionRoots: false,
+      );
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      await repo.create(
+        const JsonlSessionCreateOptions(id: 'parent', cwd: '/work'),
+      );
+      final c = ChatListController(
+        localAdapter: LocalChatListAdapter(
+          manager: manager,
+          titleBuilder: (id, createdAt, isSubagent) => id,
+        ),
+      );
+      await c.load();
 
-    expect(AppLog.dump(), contains('[chats]'));
-    expect(AppLog.dump(), contains('first emission'));
-  });
+      expect(AppLog.dump(), contains('[chats]'));
+      expect(AppLog.dump(), contains('first emission'));
+    },
+  );
 
   group('subagent projection (subagent sessions owner pass)', () {
     ChatListEntry entryOf(ChatListController c, String title) =>
@@ -491,11 +559,11 @@ void main() {
       expect(c.subagentsByParent, isEmpty);
     });
 
-    test('subagent rows ride the read-cursor projection (picker unread)',
-        () async {
-      final reads = ChatReadCursorStore.inMemory(accountId: 'a');
-      final c = await controller(
-        [
+    test(
+      'subagent rows ride the read-cursor projection (picker unread)',
+      () async {
+        final reads = ChatReadCursorStore.inMemory(accountId: 'a');
+        final c = await controller([
           local('Main session', activity: t3, messageCount: 1),
           local(
             'child-a',
@@ -504,20 +572,24 @@ void main() {
             isSubagent: true,
             messageCount: 5,
           ),
-        ],
-        reads: reads,
-      );
-      await reads.markRead(ChatEntryId.local('child-a'), 2);
-      final child = c.subagentEntriesFor('Main session').single;
-      expect(child.unreadCount, 3);
-      expect(child.isSubagent, isTrue);
-      expect(child.parentId, 'Main session');
-    });
+        ], reads: reads);
+        await reads.markRead(ChatEntryId.local('child-a'), 2);
+        final child = c.subagentEntriesFor('Main session').single;
+        expect(child.unreadCount, 3);
+        expect(child.isSubagent, isTrue);
+        expect(child.parentId, 'Main session');
+      },
+    );
 
     test('the grouping ignores the active search and kind filters', () async {
       final c = await controller([
         local('Main session', activity: t3),
-        local('child-a', activity: t2, parentId: 'Main session', isSubagent: true),
+        local(
+          'child-a',
+          activity: t2,
+          parentId: 'Main session',
+          isSubagent: true,
+        ),
       ]);
       c.setSearch('child');
       expect(c.subagentEntriesFor('Main session'), hasLength(1));
