@@ -104,6 +104,25 @@ final class HydratingEnv extends ForwardingFs
     return path == sandboxRoot || path.startsWith('$sandboxRoot/');
   }
 
+  /// Drops a leading drive-root segment: callers address the sandbox both by
+  /// its own path (`/sessions/x`) and by the INNER env's mapped path
+  /// (`/drive/sessions/x` — `absolutePath`/`mapPath` hand that form back).
+  /// Without this the second form resolved to `/drive/drive/sessions/x` and
+  /// every aligned lookup silently missed every placeholder.
+  String _stripDriveRootSegment(String relative) {
+    final segment = driveRoot.replaceFirst(RegExp('^/+'), '').replaceAll(
+      RegExp('/+\$'),
+      '',
+    );
+    if (segment.isEmpty) return relative;
+    if (relative == segment) return '';
+    final prefixed = '$segment/';
+    if (relative.startsWith(prefixed)) {
+      return relative.substring(prefixed.length);
+    }
+    return relative;
+  }
+
   /// Strips trailing separators (`/sessions/x/` → `/sessions/x`), keeping
   /// the filesystem root itself intact.
   static String _withoutTrailingSlash(String path) {
@@ -129,7 +148,7 @@ final class HydratingEnv extends ForwardingFs
     final eng = engine;
     final sc = scope;
     if (!_inMount(path) || eng == null || sc == null) return null;
-    final relative = _relativeOf(path);
+    final relative = _stripDriveRootSegment(_relativeOf(path));
     try {
       return relative.isEmpty
           ? DrivePath.parse(driveRoot)
@@ -172,6 +191,19 @@ final class HydratingEnv extends ForwardingFs
     return snapshot?.files[path.absolute];
   }
 
+  /// True when the drive snapshot holds any entry BELOW [path] — the
+  /// evidence that this directory exists in the cloud even though the
+  /// platform never stores directories explicitly.
+  Future<bool> _hasCloudDescendant(DrivePath path) async {
+    final snapshot = await _snapshot();
+    if (snapshot == null) return false;
+    final prefix = '${path.absolute}/';
+    for (final key in snapshot.files.keys) {
+      if (key.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
   /// True when the path is a placeholder: known to the drive, bytes absent.
   Future<bool> _isPlaceholder(DrivePath path) async {
     final state = await _stateFor(path);
@@ -208,8 +240,15 @@ final class HydratingEnv extends ForwardingFs
 
   @override
   Future<Result<bool, FileError>> exists(String path) async {
-    final drivePath = _drivePath(path);
+    final drivePath = _drivePath(_withoutTrailingSlash(path));
     if (drivePath != null && await _isPlaceholder(drivePath)) {
+      return const Ok(true);
+    }
+    // A directory that exists ONLY in the cloud has no entry of its own (the
+    // platform keeps directories implicit): its placeholders below ARE the
+    // evidence. Without this the session repo's root guard answered "no
+    // sessions root" and the tree was never walked.
+    if (drivePath != null && await _hasCloudDescendant(drivePath)) {
       return const Ok(true);
     }
     return delegate.exists(mapPath(path));
@@ -217,13 +256,18 @@ final class HydratingEnv extends ForwardingFs
 
   @override
   Future<Result<FileInfo, FileError>> fileInfo(String path) async {
-    final drivePath = _drivePath(path);
+    final aligned = _withoutTrailingSlash(path);
+    final drivePath = _drivePath(aligned);
     if (drivePath != null) {
       final inner = await delegate.fileInfo(mapPath(path));
       if (inner.isOk) return inner;
       final state = await _stateFor(drivePath);
       if (state != null && !state.contentLocal) {
-        return Ok(_placeholderInfo(path, state));
+        return Ok(_placeholderInfo(aligned, state));
+      }
+      // Cloud-only directory: no inner counterpart, no entry of its own.
+      if (await _hasCloudDescendant(drivePath)) {
+        return Ok(_directoryPlaceholder(aligned));
       }
       return inner;
     }
