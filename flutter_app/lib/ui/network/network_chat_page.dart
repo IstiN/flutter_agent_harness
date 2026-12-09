@@ -84,7 +84,15 @@ class _NetworkChatPageState extends State<NetworkChatPage> {
     widget.controller.addListener(_onSourcesChanged);
     widget.manager.addListener(_onSourcesChanged);
     _syncSessionSubscription();
-    _syncChat();
+    // The chat service's messages projection evaluates the page's l10n
+    // closures (DM encrypted-history divider / undecryptable placeholder),
+    // and Localizations.of is illegal during initState — so the first
+    // (network, channel) binding lands after the first frame instead.
+    // _onSourcesChanged and _syncChat's callers already handle a late
+    // binding (the "session landed after a resume" path).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _syncChat()) setState(() {});
+    });
   }
 
   @override
