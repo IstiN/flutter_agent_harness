@@ -233,21 +233,38 @@ void main() {
         // _measureMs, so a unit-conversion slip in the real clock cannot
         // trip them — exactly how a µs/100 slip (10x inflation) once
         // shipped green. Pin the scale against the body's own self-timed
-        // duration: both clocks cover the same wall interval, so the
-        // reported ms must land within 3x of the self-measured one on any
-        // load. A µs/100 slip reports 10x (fails); µs/1000 reports ~1x.
-        var selfUs = 0;
-        final reportedMs = _measureMs(() {
-          final stop = Stopwatch()..start();
-          while (stop.elapsedMicroseconds < 500) {}
-          selfUs = stop.elapsedMicroseconds;
-        });
+        // duration: within one run, both clocks cover the same wall
+        // interval. A µs/100 slip reports 10x (fails); µs/1000 reports
+        // ~1x.
+        final runs = <({double reportedMs, int selfUs})>[];
+        for (var i = 0; i < 3; i++) {
+          var selfUs = 0;
+          final reportedMs = _measureMs(() {
+            final stop = Stopwatch()..start();
+            while (stop.elapsedMicroseconds < 500) {}
+            selfUs = stop.elapsedMicroseconds;
+          });
+          runs.add((reportedMs: reportedMs, selfUs: selfUs));
+        }
+        // Compare each run's clocks AS A PAIR and keep the least-distorted
+        // run (the min-of-3 idiom the budget gate above uses). A stalled
+        // run — cold shard, GC pause, preempted VM — inflates the OUTER
+        // clock only: the µs the VM spends before the inner Stopwatch
+        // starts is invisible to selfUs, so a stall looks like clock
+        // inflation and tripped this pin on an otherwise-green shard
+        // (gh-2715 CI: 2.486ms reported vs 0.501ms self-timed on a cold
+        // Flutter shard, on code whose flutter-tests leg was green on the
+        // same tree one run earlier). A real µs/100 slip reports ~10x on
+        // EVERY run, so min-of-3 still fails.
+        final best = runs.reduce(
+          (a, b) => a.reportedMs <= b.reportedMs ? a : b,
+        );
         expect(
-          reportedMs * 1000,
-          inInclusiveRange(selfUs ~/ 3, selfUs * 3),
+          best.reportedMs * 1000,
+          inInclusiveRange(best.selfUs ~/ 3, best.selfUs * 3),
           reason:
-              '_measureMs returned ${reportedMs.toStringAsFixed(3)}ms for '
-              'a body that self-timed ${(selfUs / 1000.0).toStringAsFixed(3)}ms '
+              '_measureMs returned ${best.reportedMs.toStringAsFixed(3)}ms for '
+              'a body that self-timed ${(best.selfUs / 1000.0).toStringAsFixed(3)}ms '
               '— the µs→ms conversion is off',
         );
       },
