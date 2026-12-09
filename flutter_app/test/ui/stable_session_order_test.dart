@@ -2,9 +2,10 @@ import 'package:fa/ui/network/stable_session_order.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 final class _Row {
-  const _Row(this.id, this.activity);
+  const _Row(this.id, this.activity, {this.live = false});
   final String id;
   final DateTime? activity;
+  final bool live;
 }
 
 DateTime _at(int minute) => DateTime.utc(2026, 11, 29, 13, minute);
@@ -81,6 +82,52 @@ void main() {
           ),
         ),
         ['a', 'b', 'c'],
+      );
+    });
+
+    test('live rows outrank the frozen layout, sorted by activity', () {
+      final order = StableSessionOrder();
+      order.apply(
+        [_Row('idle', null), _Row('old', _at(10)), _Row('chat', _at(20))],
+        (r) => r.id,
+        _byActivityDesc,
+      );
+      // The user opened a conversation: `chat` went live, `idle` woke up.
+      final rows = [
+        _Row('idle', null),
+        _Row('old', _at(11)),
+        _Row('chat', _at(30), live: true),
+        _Row('fresh-live', _at(40), live: true),
+      ];
+      expect(
+        _ids(
+          order.apply(
+            rows,
+            (r) => r.id,
+            _byActivityDesc,
+            isLive: (r) => r.live,
+          ),
+        ),
+        ['fresh-live', 'chat', 'old', 'idle'],
+      );
+      // Both live rows later go offline: each returns to its remembered slot
+      // (fresh-live was placed at the top when first seen live), and the
+      // existing offline layout does not move.
+      expect(
+        _ids(
+          order.apply(
+            [
+              _Row('idle', null),
+              _Row('old', _at(12)),
+              _Row('chat', _at(31)),
+              _Row('fresh-live', _at(41)),
+            ],
+            (r) => r.id,
+            _byActivityDesc,
+            isLive: (r) => r.live,
+          ),
+        ),
+        ['fresh-live', 'chat', 'old', 'idle'],
       );
     });
 

@@ -13,3 +13,9 @@ issue: 2721
   catalog (wrong sessions, folder labels that "jump"); it degrades to live
   sessions only. Grant Full Disk Access to the installed `fa` to restore the
   persisted catalog.
+
+- fix(app): the Devices session list kept its first-frame order forever, so
+  the live conversation could sit under an idle `dmtools` row. Live sessions
+  now rank above the frozen layout (sorted by activity among themselves);
+  offline rows keep their positions, including a live row's remembered slot
+  when it goes offline again.
