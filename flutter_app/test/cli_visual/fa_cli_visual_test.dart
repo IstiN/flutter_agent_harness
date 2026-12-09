@@ -1549,6 +1549,13 @@ http.server.HTTPServer(("127.0.0.1", $port), H).serve_forever()
       );
       await harness.screenshot(shotsDir, '277_hub_mail');
 
+      // Kill the CLI child and await its exit BEFORE deleting the temp
+      // home: the harness's HOME override points the CLI at this tree and
+      // a still-running child keeps writing session/mail files into it
+      // (the /mail panel's inbox drain included), racing the recursive
+      // delete into "Directory not empty" (errno 39) on loaded CI runners.
+      // Same cleanup order as every sibling test in this file.
+      await harness.close();
       tempHome.deleteSync(recursive: true);
     });
   });

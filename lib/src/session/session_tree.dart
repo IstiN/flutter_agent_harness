@@ -809,6 +809,40 @@ final class Session {
     );
   }
 
+  /// The transcript the request would carry for [path] (root-first): the
+  /// same fold [buildTranscriptProjection] renders — the classic
+  /// transform, hidden-range markers, checkpoint text — WITHOUT the
+  /// level-0 tail blocks (their obligations scan is a boot-path cost the
+  /// pricing caller must not pay).
+  ///
+  /// gh-2710: the prefix-pricing twin of [buildTranscriptProjection]. A
+  /// caller that must price an EARLIER request (the resume calibration
+  /// probe) needs the projection as of that record, never the raw
+  /// records: a structured fold (a hidden range, a checkpoint) leaves
+  /// every record it does not cover visible in the request, so a raw
+  /// slice after the fold under-counts it by the whole still-visible
+  /// history.
+  ///
+  /// [resetUsageEntryIds] clears the usage anchor of the messages that
+  /// project from those records, so the first remaining report is the
+  /// anchor the caller means to price.
+  Future<List<Message>> projectPathMessages(
+    List<SessionRecord> path, {
+    Set<String> resetUsageEntryIds = const {},
+  }) async {
+    final (kept, dropped) = _applyCompactionTransform(path);
+    final (rows, _, _) = await _projectTranscriptRows(
+      kept,
+      classicHidden: dropped,
+      level0Blocks: false,
+    );
+    return _resetStaleUsageAnchors(
+      [for (final row in rows) row.message],
+      sourcePath: path,
+      staleEntryIds: resetUsageEntryIds,
+    );
+  }
+
   /// Projects a classic-transformed path into messages. Branches carrying
   /// structured-compaction records render through the structured
   /// projection (hidden markers + checkpoints); everything else keeps the
@@ -843,6 +877,7 @@ final class Session {
   Future<ListListRecordSeqIndexTriple> _projectTranscriptRows(
     List<SessionRecord> path, {
     List<SessionRecord> classicHidden = const [],
+    bool level0Blocks = true,
   }) async {
     final entries = await getEntries();
     final seqs = RecordSeqIndex(entries);
@@ -883,12 +918,14 @@ final class Session {
         emit(entry, projectEntry(entry), _classicPresentation(entry));
       }
     }
-    final leveled = await _withLevel0Blocks(
-      [for (final row in rows) row.message],
-      path: path,
-      entries: entries,
-      dropped: classicHidden,
-    );
+    final leveled = level0Blocks
+        ? await _withLevel0Blocks(
+            [for (final row in rows) row.message],
+            path: path,
+            entries: entries,
+            dropped: classicHidden,
+          )
+        : [for (final row in rows) row.message];
     // The level-0 blocks are additive tail messages — non-records.
     final tail = List<int?>.filled(leveled.length - rows.length, null);
     for (var i = rows.length; i < leveled.length; i++) {
@@ -1101,7 +1138,26 @@ final class Session {
   /// context is this projection's own output (vouchable), and zeroing
   /// them would collapse the engine basis under the gate basis after
   /// the first live turn (the zero-pass silent loop, in reverse).
+  ///
+  /// gh-2710 (the same fold-is-not-a-boundary rule, at the anchor layer):
+  /// a CLASSIC [CompactionRecord] replaces the prefix above its first kept
+  /// entry with its summary, so from there down the projection IS the
+  /// request — the window edge above it cut nothing the request carried.
+  /// A STRUCTURED fold ([HiddenRangeRecord] / [CompactCheckpointRecord])
+  /// replaces only the records it names: everything else above it stays
+  /// visible, so on a mid-chain path (the residency window cut the head)
+  /// the projection is missing part of what the request carried and NO
+  /// anchor is vouchable — the 183k-on-a-27k-branch phantom class. Same
+  /// rule the resume calibration prices by
+  /// (`AgentCliSessionCommands._pricesContextInFull`).
   Set<String> _staleUsageAnchorEntryIds(List<SessionRecord> path) {
+    if (path.isEmpty) return const {};
+    if (!_prefixIsComplete(path)) {
+      return {
+        for (final entry in path)
+          if (!_appendedSinceOpen.contains(entry.id)) entry.id,
+      };
+    }
     var boundary = -1;
     for (var i = 0; i < path.length; i++) {
       final entry = path[i];
@@ -1111,16 +1167,24 @@ final class Session {
         boundary = i;
       }
     }
-    if (boundary < 0) {
-      if (path.isNotEmpty && path.first.parentId != null) {
-        return {
-          for (final entry in path)
-            if (!_appendedSinceOpen.contains(entry.id)) entry.id,
-        };
-      }
-      return const {};
-    }
+    if (boundary < 0) return const {};
     return {for (var i = 0; i < boundary; i++) path[i].id};
+  }
+
+  /// Whether [path] renders the whole prefix a report on it answered: the
+  /// path reaches a tree root, or its newest [CompactionRecord] replaced
+  /// the records above it with its summary AND the kept path it names is
+  /// resident (a window edge cutting inside the kept range leaves the same
+  /// hole — the `_keptPathResident` rule of the residency walk).
+  bool _prefixIsComplete(List<SessionRecord> path) {
+    if (path.first.parentId == null) return true;
+    for (var i = path.length - 1; i >= 0; i--) {
+      final entry = path[i];
+      if (entry is! CompactionRecord) continue;
+      final kept = entry.firstKeptEntryId;
+      return kept.isEmpty || path.any((record) => record.id == kept);
+    }
+    return false;
   }
 
   /// Clears generation-time usage on the projected instances that came from
