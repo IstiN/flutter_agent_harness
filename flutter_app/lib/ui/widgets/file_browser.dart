@@ -680,16 +680,21 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
       // itself), not by name and not by `_envPath` — the first version
       // compared `_envPath` to '/' and never matched the root the panel
       // actually lists, so the folder kept showing up.
+      // At the panel's own root (`_segments` is the navigation state, so
+      // this needs no path-string guessing) the mount's backing folder is
+      // hidden by name — the mapper-based check alone kept missing it.
+      final atPanelRoot = _segments.isEmpty;
       final mapper = widget.drivePathMapper;
-      final visible = mapper == null
-          ? entries
-          : entries
-                .where(
-                  (e) =>
-                      e.kind != FileKind.directory ||
-                      !isDriveMountRoot(mapper(_childPath(e.name))),
-                )
-                .toList();
+      final visible = entries
+          .where(
+            (e) =>
+                !(e.kind == FileKind.directory &&
+                    e.name == 'drive' &&
+                    (atPanelRoot ||
+                        mapper == null ||
+                        isDriveMountRoot(mapper(_childPath(e.name))))),
+          )
+          .toList();
       final dirs = visible.where((e) => e.kind == FileKind.directory).toList()
         ..sort(byName);
       final files = visible
