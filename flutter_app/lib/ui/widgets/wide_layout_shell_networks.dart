@@ -145,10 +145,14 @@ extension WideLayoutShellNetworks on WideLayoutShellState {
       entry.networkId,
       entry.channel,
     );
-    // The Devices pane opens a stand-in DM entry, not an inbox projection
-    // row: mark the account-wide server cursor explicitly so the badge
-    // clears on every device. A failed PATCH only leaves the badge — the
-    // next inbox read stays authoritative.
+    await _markDeviceConversationRead(agentAddress);
+  }
+
+  /// The Devices pane opens a stand-in DM entry, not an inbox projection
+  /// row: mark the account-wide server cursor explicitly so the badge
+  /// clears on every device. A failed PATCH only leaves the badge — the
+  /// next inbox read stays authoritative.
+  Future<void> _markDeviceConversationRead(String agentAddress) async {
     final projection = chatController.networkAgentEntries
         .where((e) => dmChannelAgentAddress(e.dmChannelId) == agentAddress)
         .firstOrNull;
