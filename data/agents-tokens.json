@@ -1,17 +1,4 @@
 {
-  "pr-2417": [
-    {
-      "leg": "review",
-      "at": "2026-11-25T12:13:06Z",
-      "prompt": 79765,
-      "completion": 30526,
-      "total": 110291,
-      "cacheRead": 890496,
-      "requests": 18,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-2414": [
     {
       "leg": "review",
@@ -7582,6 +7569,17 @@
       "total": 461925,
       "cacheRead": 6958208,
       "requests": 53,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-09T12:14:26Z",
+      "prompt": 125439,
+      "completion": 13508,
+      "total": 138947,
+      "cacheRead": 2732480,
+      "requests": 25,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
