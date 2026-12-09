@@ -33,6 +33,21 @@
 # stay best-effort extras that must not strand a release on a Windows
 # runner flake).
 #
+# The macOS APP set (gh-2718) has its own contract, still not here: ci.yml
+# `macos-app` makes the tag train WAIT — bounded by that leg's
+# timeout-minutes — for the 13-asset set (the 4 versioned DMGs, 4
+# versioned auto-update zips, latest-mac.yml, the 4 stable-named copies;
+# names owned by scripts/release_macos_app_assets.sh) BEFORE
+# release-provenance collects + signs + publishes, so the DMGs ride the
+# signed SHA256SUMS and gh-2042's immutability is never challenged. A
+# bounded-wait miss still publishes the CLI set (this file's invariant:
+# a flaky self-hosted runner must never hold the train hostage) and
+# `macos-app-gate` reds the train loudly on the missing set — the
+# RELEASE_GATE_PUBLISHED_SKIP green-ship-nothing outcome (gh-2050) is no
+# longer reachable for the mac set on a healthy train. The daily
+# build-macos leg remains the next-tag-draft pre-stager / emergency
+# producer.
+#
 # One literal asset name per line; '#' starts a comment. The gate matches
 # exact names — no globs.
 fa-extension.zip
