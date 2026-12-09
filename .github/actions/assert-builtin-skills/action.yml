@@ -12,18 +12,39 @@ description: >-
 runs:
   using: 'composite'
   steps:
-    - name: Assert built-in skills packaged (gh-1275 AC3)
+    - name: Resolve dependencies
       shell: bash
       run: |
         set -euo pipefail
         dart pub get
-        # gh-2074: this run executes build hooks for the WHOLE root package
-        # graph (dart native-assets), and package:sqlite3's hook downloads
-        # prebuilt binaries from GitHub releases with no retry — one
-        # release-download brownout hashed the 504 page as a "hash
-        # mismatch" and red'd the AAB leg's very first step (the play-leg
-        # failure class; ci.yml caches the same bytes for itself).
-        # Pre-warm the hook cache with bounded retry + status gating +
-        # hash verification before the verify run needs it.
-        dart --disable-dart-dev scripts/sqlite3_hook_prewarm.dart --package . --targets host
+
+    # gh-2074: the verify run below executes build hooks for the WHOLE
+    # root package graph (dart native-assets), and package:sqlite3's hook
+    # downloads prebuilt binaries from GitHub releases with no retry —
+    # one release-download brownout hashed the 504 page as a "hash
+    # mismatch" and red'd the AAB leg's very first step (the play-leg
+    # failure class; ci.yml caches the same bytes for itself).
+    # gh-2729: this gate was the LAST caller of the legacy
+    # sqlite3_hook_prewarm.dart budget (3 attempts × 60s ≈ 3.5 min) — an
+    # ~8.3-minute GitHub release-download brownout exhausted it on
+    # producer run 48396021726, both v1.0.865 desktop builds died at the
+    # gate, and the train published without the macOS app set (the gh-2718
+    # gate red'd loudly per contract). The shared composite (8 attempts,
+    # exponential backoff ≈ 10-minute window, status-gated, sha256-verified
+    # into the hook's own reuse cache) is the hardened contract every
+    # other CI leg already rides. Best-effort semantics inside the
+    # composite are sufficient here: the verify run still executes the
+    # hook for real — a cache miss after the full budget falls back to the
+    # hook's own single-attempt download, which reds the leg exactly as
+    # before, only after the whole window. Wiring guard:
+    # test/ci_sqlite3_hook_prewarm_guard_test.dart AC3.
+    - uses: ./.github/actions/sqlite3-native-assets-prewarm
+      with:
+        package-roots: .
+        targets: auto
+
+    - name: Assert built-in skills packaged (gh-1275 AC3)
+      shell: bash
+      run: |
+        set -euo pipefail
         dart run scripts/verify_builtin_skills.dart
