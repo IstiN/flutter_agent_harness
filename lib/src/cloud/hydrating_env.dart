@@ -237,7 +237,21 @@ final class HydratingEnv extends ForwardingFs
       if (state.contentLocal) continue; // hydrated rows: inner env lists them
       if (!entry.key.startsWith(prefix)) continue;
       final relative = entry.key.substring(prefix.length);
-      if (relative.isEmpty || relative.contains('/')) continue;
+      if (relative.isEmpty) continue;
+      final separator = relative.indexOf('/');
+      if (separator >= 0) {
+        // gh-2618 follow-up: a cloud-only directory tree has no local
+        // counterpart, so an intermediate segment must present as a
+        // directory placeholder — otherwise `listDir` hides the whole tree
+        // on a fresh device (the cross-device session list enumerated
+        // nothing and every session directory read as «No such directory»).
+        final segment = relative.substring(0, separator);
+        children.putIfAbsent(
+          segment,
+          () => _directoryPlaceholder('$path/$segment'),
+        );
+        continue;
+      }
       children[relative] = _placeholderInfo('$path/$relative', state);
     }
     if (children.isNotEmpty) {
@@ -261,6 +275,18 @@ final class HydratingEnv extends ForwardingFs
             state.lastSyncedAt?.millisecondsSinceEpoch ??
             0,
       );
+
+  /// A cloud-only intermediate directory: synthesized from the placeholder
+  /// paths below it (the platform keeps directories implicit — no entry of
+  /// its own), so a fresh device sees the tree instead of «No such
+  /// directory».
+  FileInfo _directoryPlaceholder(String sandboxPath) => FileInfo(
+    name: sandboxPath.split('/').last,
+    path: sandboxPath,
+    kind: FileKind.directory,
+    size: 0,
+    mtimeMs: 0,
+  );
 
   // ── content: hydrate placeholders first (I1) ──
 

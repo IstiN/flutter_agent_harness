@@ -71,13 +71,17 @@ void main() {
     return (engine, store, inner);
   }
 
-  HydratingEnv envFor(ExecutionEnv inner, DriveSyncEngine engine) =>
-      HydratingEnv(
-        inner: inner,
-        engine: engine,
-        scope: scope,
-        identity: identity,
-      );
+  HydratingEnv envFor(
+    ExecutionEnv inner,
+    DriveSyncEngine engine, {
+    String sandboxRoot = '/sessions',
+  }) => HydratingEnv(
+    inner: inner,
+    engine: engine,
+    scope: scope,
+    identity: identity,
+    sandboxRoot: sandboxRoot,
+  );
 
   /// Whole-sandbox mount (`sandboxRoot: '/'`) — the owner's scope decision:
   /// `sessions/` + `apps/` + `memory/` + uploads all map into `/drive`.
@@ -191,6 +195,31 @@ void main() {
         reason: 'a placeholder exists as a cloud-only file',
       );
       expect(provider.downloadCalls, 0, reason: 'metadata never hydrates');
+    },
+  );
+
+  test(
+    'a cloud-only directory tree lists its intermediate directory (fresh '
+    'device sees /sessions/<dir> instead of «No such directory»)',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(
+          DrivePath.parse('/drive/sessions/----/a.jsonl'),
+          bytesOf('{"type":"message"}'),
+        );
+      final (engine, _, inner) = await wired(provider: provider);
+      await engine.pull(scope, identity);
+      final env = envFor(inner, engine, sandboxRoot: '/');
+
+      final listing = (await env.listDir('/sessions')).getOrThrow();
+      expect(listing.map((e) => e.name), contains('----'));
+      final dir = listing.firstWhere((e) => e.name == '----');
+      expect(dir.kind, FileKind.directory);
+      expect(dir.path, '/sessions/----');
+
+      final nested = (await env.listDir('/sessions/----')).getOrThrow();
+      expect(nested.map((e) => e.name), contains('a.jsonl'));
+      expect(provider.downloadCalls, 0, reason: 'listing never hydrates');
     },
   );
 
