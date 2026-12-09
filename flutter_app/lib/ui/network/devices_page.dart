@@ -1629,17 +1629,21 @@ class _DevicePaneState extends State<_DevicePane> {
     // reconnect) arrive with fresh activity timestamps many times a
     // minute. Sorting by them on every frame made the rows jump under the
     // user's finger: order once, then keep the layout stable.
-    final ordered = _sessionOrder.apply(remote, (entry) => entry.key, (
-      left,
-      right,
-    ) {
-      final leftActivity = activity(left);
-      final rightActivity = activity(right);
-      if (leftActivity == null && rightActivity != null) return 1;
-      if (leftActivity != null && rightActivity == null) return -1;
-      final byActivity = rightActivity?.compareTo(leftActivity!) ?? 0;
-      return byActivity != 0 ? byActivity : left.key.compareTo(right.key);
-    });
+    final ordered = _sessionOrder.apply(
+      remote,
+      (entry) => entry.key,
+      (left, right) {
+        final leftActivity = activity(left);
+        final rightActivity = activity(right);
+        if (leftActivity == null && rightActivity != null) return 1;
+        if (leftActivity != null && rightActivity == null) return -1;
+        final byActivity = rightActivity?.compareTo(leftActivity!) ?? 0;
+        return byActivity != 0 ? byActivity : left.key.compareTo(right.key);
+      },
+      // A live row outranks the frozen layout: the session the user is
+      // talking to must not sit under an idle row from the first frame.
+      isLive: (entry) => entry.value == ConnectorSessionPresence.live,
+    );
     remote
       ..clear()
       ..addAll(ordered);
