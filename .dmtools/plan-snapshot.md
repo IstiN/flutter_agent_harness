@@ -10,7 +10,7 @@ remediation: re-run the config pass, bounded, still fail-closed.
 
 ## Tasks
 
-- [ ] T1 RED — behavioral retry test `test/build_macos_config_pass_retry_test.dart`
+- [x] T1 RED — behavioral retry test `test/build_macos_config_pass_retry_test.dart`
   (fixture tree + stubbed `flutter` on PATH): (A) bump skips once then lands →
   wrapper exits 0, exactly 2 config passes; (B) bump never lands → exits
   non-zero after N passes, loud gate error last; (C) non-floor gate failure →
@@ -20,15 +20,15 @@ remediation: re-run the config pass, bounded, still fail-closed.
   `scripts/assert_macos_min_platform.sh` with the app min, retry bounded).
   verify: `dart test test/build_macos_config_pass_retry_test.dart` — FAILS
   (wrapper script does not exist yet).
-- [ ] T2 GREEN — `scripts/build_macos_config_pass.sh` (+x, shebang): drives
+- [x] T2 GREEN — `scripts/build_macos_config_pass.sh` (+x, shebang): drives
   config-only + gate, retries ONLY on the generated-floor signature
   (`floor .* is below the app floor`), default 3 attempts, exhausted → gate
   re-run + exit 1. verify: T1 suite green; `bash -n` clean.
-- [ ] T3 wire lane 1 — `.github/workflows/build-macos.yml` "Build macOS
+- [x] T3 wire lane 1 — `.github/workflows/build-macos.yml` "Build macOS
   release" step: replace the bare `flutter build macos --config-only` +
   gate lines with the wrapper call; keep sqlite3-prewarm position. verify:
   updated AC2 in test/build_macos_spm_lane_guard_test.dart green.
-- [ ] T4 wire lane 2 — `flutter_app/scripts/build_macos_nosandbox.sh`:
+- [x] T4 wire lane 2 — `flutter_app/scripts/build_macos_nosandbox.sh`:
   replace its config-only + gate lines with the wrapper call. verify: updated
   "Consume" test in test/ci_macos_nosandbox_entitlements_guard_test.dart
   green.
