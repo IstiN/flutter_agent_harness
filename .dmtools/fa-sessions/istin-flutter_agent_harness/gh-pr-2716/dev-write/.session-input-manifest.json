@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-09T11:36:45.346Z",
+  "ticketKey": "pr-2716",
+  "headSha": "0cf9dbee6f562b87fd1e47f7889b83b67899a212",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:4f1b528c36e0a82f",
+      "size": 473
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:ba5bca1dc9eeb681",
+      "size": 101517
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:774a09cefc045708",
+      "size": 864541
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:2871eadbf8f46568",
+      "size": 727
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:b76cec3dc07cdd52",
+      "size": 7522
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:31dedb85b456defa",
+      "size": 3892
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:342d797d3e93f53c",
+      "size": 3024
+    },
+    "request.md": {
+      "hash": "fnv1a64:7e54e66f29c1b171",
+      "size": 2688
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:cf0bb30ec9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2e1a2f283aca7e71",
+      "size": 2772
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7e54e66f29c1b171",
+      "size": 2688
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-09:65f927d3",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-09",
+      "updatedAt": "2026-12-09",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: Fix the `scripts/pin_release.sh §3` citation — the script has no numbered §3**\n\nThe note's evidence pointer \"(scripts/pin_release.sh §3)\" does not resolve: `pin_release.sh` has no numbered sections. A future agent following the citation (the whole point of this note) finds nothing and may distrust the otherwise-verified claim.\n\nThe citable evidence for \"vpinned is a pointer release, not a git tag\" is:\n\n- `scripts/pin_release.sh:2-8` — header: \"PURE RELEASE-ARTIFACT MANIPULATION: no commits, no pushes … the marker lives entirely in GitHub Releases … the marker is only a POINTER\".\n- `scripts/pin_release.sh:143` — `gh release upload \"$MARKER\" \"$tmp_dir/PINNED_VERSION\" --repo \"$REPO\" --clobber` (the clobber the note refers to).\n\nEverything else in the note checks out (the stale `vpinned` git tag locally points at `c583477a1989`, matching the note's \"c58347a\"; the rerun-recovery addendum is new relative to the n_1012/n_1013 playbook notes). Just replace \"§3\" with a line-range reference (e.g. `scripts/pin_release.sh:2-8,143`) in both the frontmatter title and the body paragraph."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-09:be18fa0b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-09",
+      "updatedAt": "2026-12-09",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 **SUGGESTION — fixed** (commit `0cf9dbee6f`)\n\nYou're right: `pin_release.sh` has no numbered sections. The `§3` pointer is replaced with a line-range citation that resolves, in **both** the frontmatter `title` and the body paragraph:\n\n- `scripts/pin_release.sh §3` → `scripts/pin_release.sh:2-8,143` — the header block (\"PURE RELEASE-ARTIFACT MANIPULATION: no commits, no pushes … the marker lives entirely in GitHub Releases … the marker is only a POINTER\") plus the `gh release upload \"$MARKER\" \"$tmp_dir/PINNED_VERSION\" --repo \"$REPO\" --clobber` line the note describes.\n\nTwo housekeeping notes from the same lap:\n\n- Because the mirror file name is content-addressed (`<id>_<fingerprint8>.md`), the edit changed the note's content fingerprint `c928b0bc` → `a56e3a80`; the file is renamed to `.fah/memory/notes/n_1034_350a_a56e3a80.md` (verified by recomputing `memoryTextFingerprint` of the parsed note text through the shipped `flutter_agent_memory` 0.2.5 parser — old content hashed back to exactly `c928b0bc`). The note id `n_1034_350a` is unchanged.\n- The CI reds on this branch (`Core tests (shard 2/4)` / `Hostile ambient env` / `Quality gate`) were the corpus bookkeeping this note tripped: the new 797th note vs the 796 pinned in `PROVENANCE.md` + `test/memory/provenance_record_test.dart`. Both are updated to 797 per the record's own \"update both together\" rule (see the rework summary for the full disposition)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-09:3d545b6b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-09",
+      "updatedAt": "2026-12-09",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Knowledge-capture only: one new memory note (`n_1034_350a`, +23) recording the gh-2715 CI-recovery addendum — no code, no deps, no secrets. The note's claims verify against the repo (the `vpinned` git tag indeed points at stale `c583477a`; `pin_release.sh` treats the marker as a Releases-only pointer), the format matches sibling notes exactly, and the scope matches the ticket (infra flake, ref green via `gh run rerun --failed`, nothing to fix in code).\n\n**Key Issues**:\n- 💡 One suggestion thread: the note cites `scripts/pin_release.sh §3`, but the script has no numbered §3 — cite the actual lines (`scripts/pin_release.sh:2-8,143`) so future retrieval resolves.\n\n**Next Steps**:\n1. Fix the §3 citation inside the note (title + body) — wording only, can land in this PR.\n2. Merge; the systemic follow-up (watchdog retrigger killed by the machine loop, gh-2675 class) is correctly left as a separate candidate."
+    }
+  ]
+}
