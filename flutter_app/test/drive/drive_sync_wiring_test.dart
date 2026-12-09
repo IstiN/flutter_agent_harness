@@ -401,6 +401,52 @@ void main() {
   });
 
   test(
+    'UT-WIRE-ADOPT-1: files this device never synced are adopted on wiring',
+    () async {
+      final inner = MemoryExecutionEnv();
+      // Written before the drive existed: the reason a session from last
+      // week (and the whole memory store) stayed on one device forever.
+      await inner.writeFile('/sessions/old.jsonl', '{"type":"session"}\n');
+      await inner.writeFile('/memory/notes.md', 'legacy note');
+      final wrapped = DriveSyncWiring.wrapIfNeeded(
+        _ainProduct(),
+        inner,
+        platformSupported: () => true,
+      )!;
+      final committed = <String>[];
+      final uploadPaths = <String, String>{};
+      final wiring = DriveSyncWiring(
+        productConfig: _ainProduct(),
+        innerEnv: inner,
+        syncEnv: wrapped,
+        driveBridge: _bridgeWithRegistration(
+          invoke: (method, args) async {
+            switch (method) {
+              case 'openUpload':
+                uploadPaths['up-adopt'] = (args as Map)['path'] as String? ?? '?';
+                return {'uploadId': 'up-adopt'};
+              case 'commitUpload':
+                final path = uploadPaths[(args as Map)['uploadId']] ?? '?';
+                committed.add(path);
+                return {'id': 'i1', 'path': path, 'revision': 'r1', 'size': 4};
+              case 'list':
+                return {'items': []};
+            }
+            return null;
+          },
+        ),
+        platformSupported: () => true,
+        storeFactory: MemoryDriveSyncStore.new,
+        identityResolver: () async => identity,
+        deviceId: 'device-ut',
+      );
+      await wiring.start();
+      expect(committed, containsAll(<String>['/sessions/old.jsonl', '/memory/notes.md']));
+      wiring.dispose();
+    },
+  );
+
+  test(
     'UT-WIRE-SINGLE-FLIGHT-1: racing triggers build exactly one stack',
     () async {
       final inner = MemoryExecutionEnv();

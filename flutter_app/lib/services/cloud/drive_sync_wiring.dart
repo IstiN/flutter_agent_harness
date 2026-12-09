@@ -160,6 +160,9 @@ final class DriveSyncWiring extends ChangeNotifier
   DriveSyncController? _controller;
   DriveSyncEngine? _engine;
   CloudIdentity? _identity;
+  /// Upload ceiling resolved from the extension quota (0 = unknown → the
+  /// substrate default governs).
+  int _maxUploadBytes = 0;
   Timer? _pollTimer;
   bool _started = false;
   bool _migrated = false;
@@ -408,6 +411,7 @@ final class DriveSyncWiring extends ChangeNotifier
     try {
       final quota = await provider.quota();
       provider.maxFileBytes = quota.limit;
+      _maxUploadBytes = quota.limit;
       usedBytes = quota.used;
       quotaBytes = quota.limit;
     } on Object catch (error) {
@@ -469,10 +473,113 @@ final class DriveSyncWiring extends ChangeNotifier
     // complete when start() returns, keeping call-counting tests
     // deterministic) and then signal hosts to refresh cached listings.
     await _initialPull(controller);
+    await _adoptLocalOnly(controller);
     _log(
       'Files = Drive wired (mode: ${syncConfig.mode.name}, '
       'readiness: ${_readiness?.level.name})',
     );
+  }
+
+  /// Directories that are device-local by design, or the backing store of
+  /// the mount itself — never adopted.
+  static const _adoptSkipTop = {
+    'drive',
+    'tmp',
+    'cache',
+    'caches',
+    'logs',
+    'lost+found',
+  };
+
+  /// Adopts files this device already has but the cloud does not.
+  ///
+  /// The sync captures a write as it happens; nothing ever compared the
+  /// local tree with the snapshot. So everything written BEFORE the drive
+  /// armed — or while the host token was dead, or before the login — stayed
+  /// on one device forever: last week's session, today's chat, the whole
+  /// memory store never reached the second computer. This pass closes that
+  /// hole once per wiring: every local file absent from the snapshot is
+  /// uploaded, then the queue flushes.
+  ///
+  /// Best-effort by contract: any failure is logged and the boot continues
+  /// (an unreachable provider must never block the app).
+  Future<void> _adoptLocalOnly(DriveSyncController controller) async {
+    final engine = _engine;
+    final identity = _identity ?? controller.identity;
+    if (_disposed || engine == null || identity == null) return;
+    try {
+      final scope = _scopeFor(identity);
+      final snapshot = await engine.store.load(scope.mountKey);
+      final skipped = <String>{};
+      var adopted = 0;
+      final pending = <String>['/'];
+      var visited = 0;
+      while (pending.isNotEmpty && visited < 4000) {
+        final level = List.of(pending);
+        pending.clear();
+        for (final dir in level) {
+          visited++;
+          final listed = await syncEnv.listDir(dir);
+          if (!listed.isOk) continue;
+          for (final entry in listed.valueOrNull ?? const <FileInfo>[]) {
+            final top = entry.name;
+            if (dir == '/' && _adoptSkipTop.contains(top)) continue;
+            if (entry.kind == FileKind.directory) {
+              if (pending.length > 200) {
+                skipped.add(entry.path);
+                continue;
+              }
+              pending.add(entry.path);
+              continue;
+            }
+            // The listing index is a derived sidecar: the repo rebuilds it.
+            if (entry.name == '.listing-index.json') continue;
+            final drivePath = _drivePathFor(entry.path);
+            if (drivePath == null) continue;
+            if (snapshot.files.containsKey(drivePath.absolute)) continue;
+            if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
+              skipped.add(entry.path);
+              continue;
+            }
+            final bytes = await syncEnv.readBinaryFile(entry.path);
+            if (!bytes.isOk) continue;
+            try {
+              await engine.enqueueUpload(
+                scope,
+                identity,
+                drivePath,
+                bytes.valueOrNull!,
+              );
+            } on Object catch (error) {
+              _log('drive adopt: ${entry.path} skipped ($error)', level: 900);
+              skipped.add(entry.path);
+              continue;
+            }
+            adopted++;
+          }
+        }
+      }
+      if (adopted > 0) {
+        await engine.flush(scope, identity);
+        await controller.refresh();
+        _log('drive adopt: $adopted local-only file(s) uploaded');
+      }
+      if (skipped.isNotEmpty) {
+        _log('drive adopt: ${skipped.length} path(s) skipped');
+      }
+    } on Object catch (error) {
+      _log('drive adopt skipped: $error', level: 900);
+    }
+  }
+
+  /// The mount's own drive path for a sandbox path (`/sessions/a.jsonl` →
+  /// `/drive/sessions/a.jsonl`); null when the env cannot map it.
+  DrivePath? _drivePathFor(String sandboxPath) {
+    try {
+      return DrivePath.parse(syncEnv.mapPath(sandboxPath));
+    } on Object {
+      return null;
+    }
   }
 
   /// gh-2699: best-effort first pull right after wiring. Never throws — a

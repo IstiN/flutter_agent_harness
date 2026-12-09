@@ -666,9 +666,19 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
       }
       int byName(FileInfo a, FileInfo b) =>
           a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      final dirs = entries.where((e) => e.kind == FileKind.directory).toList()
+      // `drive` is the cloud mount's BACKING directory: the mount already
+      // presents its content under the original names at the root, so the
+      // raw entry read as a stray second folder (owner report — «папка
+      // drive… не понятно зачем»). Hide it at the root only.
+      final atRoot = _envPath == '/' || _envPath.isEmpty;
+      final visible = atRoot
+          ? entries.where((e) => e.name != 'drive').toList()
+          : entries;
+      final dirs = visible.where((e) => e.kind == FileKind.directory).toList()
         ..sort(byName);
-      final files = entries.where((e) => e.kind != FileKind.directory).toList()
+      final files = visible
+          .where((e) => e.kind != FileKind.directory)
+          .toList()
         ..sort(byName);
       setState(() {
         _entries = [...dirs, ...files];
