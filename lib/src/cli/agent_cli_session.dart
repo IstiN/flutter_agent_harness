@@ -3,6 +3,7 @@
 /// facade library importing `agent_cli.dart`, so the extension reaches
 /// the class's public/@internal surface with no other change.
 library;
+
 import '../session/session_repo.dart';
 import 'agent_cli.dart';
 
@@ -54,5 +55,30 @@ extension AgentCliSessionLifecycle on AgentCli {
   Future<void> deleteSessionIfEmpty() async {
     if (!sessionIsEmpty()) return;
     await deleteEmptySessionFile();
+  }
+
+  /// Mirrors the session's current display name into the listing index
+  /// AFTER the last shutdown append (`subagent_registry`, seal). Boot
+  /// surfaces and the network session catalog then render named sessions
+  /// zero-probe instead of falling back to the folder — even when the
+  /// `session_info` record sits past the head/tail name-probe windows of a
+  /// long transcript, where the quick probe's head fallback would keep
+  /// serving an older name. Best effort: never fails an exit.
+  Future<void> mirrorSessionNameToIndex() async {
+    final session = this.session;
+    final repo = this.repo;
+    if (session == null || repo is! JsonlSessionRepo) return;
+    try {
+      final name = await session.resolveSessionName();
+      if (name == null) return;
+      final metadata = await session.getMetadata();
+      // The index learns a name only while its stat pair is current; every
+      // shutdown append above has moved the file, so refresh the listing
+      // first.
+      await repo.list();
+      await repo.rememberSessionNames({metadata.id: name});
+    } on Object {
+      // Cache-only: a session exit must never fail on its name mirror.
+    }
   }
 }

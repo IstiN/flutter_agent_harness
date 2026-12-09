@@ -388,6 +388,12 @@ extension AgentCliRunOrchestration on AgentCli {
       // (a late settle's registry snapshot, a lost usage record) is
       // dropped with one stderr warning per writer class.
       sealSessionForExit();
+      // gh-2721 review: the headless exit — including the connector's own
+      // relaunch/wake runs — mirrors the learned name into the listing
+      // index exactly like the interactive teardown. The seal above moved
+      // the file, so the mirror refreshes the listing first; otherwise the
+      // stale quick-probe fallback this PR fixes survives wake runs.
+      await mirrorSessionNameToIndex();
     }
     // gh-1603: the exit-code policy lives in the part-file extension — an
     // unfinished session prints the explicit marker and exits 1; error/

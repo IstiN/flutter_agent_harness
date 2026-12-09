@@ -167,6 +167,9 @@ extension AgentCliLifecycle on AgentCli {
     // and the SAME close order as headless — drain → usage fold → seal →
     // exit. One invariant, both exits, no divergent variants.
     sealSessionForExit();
+    // After the seal: no further transcript appends, so the learned name's
+    // stat pair stays valid for the next boot / the network catalog.
+    await mirrorSessionNameToIndex();
   }
 
   /// Warm the endpoint metadata (model list, dial features, reported

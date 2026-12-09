@@ -16,7 +16,11 @@
 ///   catalog that has not caught up yet) returns to its old slot instead
 ///   of jumping;
 /// * genuinely new rows are inserted at the top, most recently active
-///   first among themselves.
+///   first among themselves;
+/// * rows that are LIVE (or busy) are always promoted above the frozen
+///   order and sorted among themselves by activity — the session the user
+///   is talking to must not sit under an idle `dmtools` row only because
+///   the layout was frozen when the pane first opened.
 final class StableSessionOrder {
   /// Every id ever seen, in display order. Ids missing from the latest
   /// frame stay here as ghosts so a returning row lands back in place.
@@ -33,18 +37,32 @@ final class StableSessionOrder {
   List<T> apply<T>(
     Iterable<T> entries,
     String Function(T entry) keyOf,
-    int Function(T a, T b) byActivityDesc,
-  ) {
+    int Function(T a, T b) byActivityDesc, {
+    bool Function(T entry)? isLive,
+  }) {
     final byKey = <String, T>{for (final entry in entries) keyOf(entry): entry};
+    final live = <T>[
+      for (final entry in byKey.values)
+        if (isLive?.call(entry) ?? false) entry,
+    ]..sort(byActivityDesc);
+    final liveIds = <String>{for (final entry in live) keyOf(entry)};
     final known = _order.toSet();
     final fresh = <T>[
       for (final entry in byKey.values)
-        if (!known.contains(keyOf(entry))) entry,
+        if (!known.contains(keyOf(entry)) && !liveIds.contains(keyOf(entry)))
+          entry,
     ];
     if (fresh.isNotEmpty) {
       fresh.sort(byActivityDesc);
       _order.insertAll(0, [for (final entry in fresh) keyOf(entry)]);
     }
+    // A live row first seen while live still gets a remembered slot: when it
+    // goes offline it returns to that slot rather than jumping to the top.
+    final freshLive = [
+      for (final entry in live)
+        if (!known.contains(keyOf(entry))) keyOf(entry),
+    ];
+    if (freshLive.isNotEmpty) _order.insertAll(0, freshLive);
     if (_order.length > _rememberedLimit) {
       _order.removeWhere(
         (id) =>
@@ -52,8 +70,9 @@ final class StableSessionOrder {
       );
     }
     return [
+      ...live,
       for (final id in _order)
-        if (byKey.containsKey(id)) byKey[id]!,
+        if (!liveIds.contains(id) && byKey.containsKey(id)) byKey[id]!,
     ];
   }
 }

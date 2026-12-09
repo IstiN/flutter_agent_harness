@@ -1988,6 +1988,24 @@ void main() {
       expect(await kept.getSessionName(), 'gamma');
     });
 
+    test('/rename mirrors the name into the listing index (zero-probe '
+        'titles for boot surfaces and the network catalog)', () async {
+      final fake = FakeStreamFunction([textTurn('ok')]);
+      final cli = cliFor(fake.call);
+      final run = cli.run();
+
+      io.sendLine('hi');
+      await waitForIt(() => fake.calls == 1 && !cli.isBusy);
+      io.sendLine('/rename-session indexed');
+      await io.out.waitUntilContains("renamed current session to 'indexed'");
+      io.sendLine('/exit');
+      await run;
+
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      final metadata = (await repo.list(cwd: '/work')).single;
+      expect((await repo.knownSessionNames())[metadata.id], 'indexed');
+    });
+
     test(
       '/sessions lists sessions from every workspace with folder labels',
       () async {
