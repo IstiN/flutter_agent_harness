@@ -468,6 +468,54 @@ void main() {
     expect(find.text('current'), findsNothing);
     service.close();
   });
+
+  testWidgets('a positional jump resolves the stable row KEY (gh-2668/#2697)'
+      ': `msg-<index>` lands exactly where the row id itself lands',
+      (tester) async {
+    // Rows are keyed by the host's stable id, so a positional `msg-<index>`
+    // target has no row of its own: the jump must resolve the position to
+    // the live row id, or the key pass misses and only the index-fraction
+    // approximation lands. The oracle is self-referential — the positional
+    // jump and the row-id jump address the same row and must land the view
+    // at the same pixel.
+    final service = _ScrollJumpService()
+      ..msgs = [
+        for (var i = 0; i < 60; i++)
+          FaChatMessage(
+            id: 'm-$i',
+            role: i.isEven ? 'user' : 'assistant',
+            content: 'row $i',
+          ),
+      ];
+    await _pump(tester, service);
+    expect(service.handler, isNotNull);
+    final void Function(String) handler = service.handler!;
+
+    // Park the view on a neighbour so the target row is BUILT: the key
+    // pass exists for mounted rows only (the fraction pass is what gets the
+    // view there first).
+    Future<void> park() async {
+      handler('msg-31');
+      await tester.pumpAndSettle();
+    }
+
+    Future<double> landWith(String id) async {
+      await park();
+      handler(id);
+      await tester.pumpAndSettle();
+      return tester.getRect(find.text('row 30')).top;
+    }
+
+    final positionalTop = await landWith('msg-30');
+    final rowIdTop = await landWith('m-30');
+
+    expect(
+      positionalTop,
+      closeTo(rowIdTop, 2),
+      reason: 'a positional jump must resolve the stable row key, not the '
+          'index-fraction approximation',
+    );
+  });
 }
 
 /// A plain legacy [FakeChatService] (no delta capability).
@@ -519,4 +567,20 @@ class RebasingResetService extends _DeltaTestService {
     }
     return super.messages;
   }
+}
+
+/// A [FakeChatService] that keeps the screen's jump handler reachable, so a
+/// test drives jump-to-message the way the marker chip and the messages
+/// sheet do.
+class _ScrollJumpService extends FakeChatService {
+  List<FaChatMessage> msgs = const [];
+  void Function(String messageId)? handler;
+
+  @override
+  List<FaChatMessage> get messages => msgs;
+  @override
+  void Function(String messageId)? get scrollToMessageHandler => handler;
+  @override
+  set scrollToMessageHandler(void Function(String messageId)? value) =>
+      handler = value;
 }
