@@ -324,6 +324,15 @@ String? appGroupSessionsRoot() {
   return '$container/fa/sessions';
 }
 
+/// True when an App Group session root exists but this process resolved a
+/// different sessions root (macOS privacy protection): the connector must
+/// publish LIVE sessions only instead of the fallback store's stale catalog.
+@internal
+bool connectorCatalogBlocked({
+  String? appGroupRoot,
+  required String sessionRoot,
+}) => appGroupRoot != null && sessionRoot != appGroupRoot;
+
 bool _isDirWritable(String path) {
   try {
     final dir = Directory(path);

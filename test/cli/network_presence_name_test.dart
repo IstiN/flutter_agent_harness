@@ -24,14 +24,6 @@ final class _CapturePresence implements CliNetworkPresence {
   Future<void> stop() async {}
 }
 
-Future<void> _waitFor(bool Function() condition) async {
-  for (var i = 0; i < 2000; i++) {
-    if (condition()) return;
-    await Future<void>.delayed(const Duration(milliseconds: 5));
-  }
-  fail('timed out waiting for the presence registration');
-}
-
 void main() {
   test(
     'live presence advertises a name paged out of the windowed tail',
@@ -75,7 +67,10 @@ void main() {
         await io.close();
       });
 
-      await _waitFor(() => presence.started != null);
+      await waitForIt(
+        () => presence.started != null,
+        reason: 'the presence registration lands',
+      );
       expect(presence.started!.displayName, 'paged_presence');
     },
   );

@@ -81,7 +81,10 @@ Future<int> _runConnectorDaemon(List<String> args) async {
   // it publish a DIFFERENT store's sessions under this device — stale rows
   // with folder labels instead of the owner's real titles. A blocked
   // App Group means "live sessions only", never a wrong catalog.
-  final catalogBlocked = appGroupRoot != null && sessionRoot != appGroupRoot;
+  final catalogBlocked = connectorCatalogBlocked(
+    appGroupRoot: appGroupRoot,
+    sessionRoot: sessionRoot,
+  );
   log.write('session catalog root: $sessionRoot');
   if (catalogBlocked) {
     log.write(
