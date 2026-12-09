@@ -70,7 +70,7 @@ Future<void> startNetworkPresenceFor(AgentCli cli) async {
         // Friendly title/cwd ride the live presence overlay even before
         // the persisted catalog rediscovers this session (owner: named
         // session rendered as `CLI · <uuid>` on the app's device page).
-        displayName: await session?.getSessionName(),
+        displayName: await session?.resolveSessionName(),
         cwd: cli.env.cwd,
       ),
     );
