@@ -15,6 +15,8 @@ import 'package:fa/ui/network/device_roster_panel.dart';
 import 'package:fa/ui/chats/chat_list_controller.dart';
 import 'package:fa/ui/chats/chat_list_entry.dart';
 import 'package:fa/ui/chats/chat_list_panel.dart' show chatListRelativeTime;
+import 'package:fa/ui/chats/network_inbox_adapter.dart'
+    show dmChannelAgentAddress;
 import 'package:fa/ui/chats/local_session_folders.dart'
     show folderAvatarGradient;
 import 'package:fa/ui/chats/messenger_drilldown_panel.dart';
@@ -867,10 +869,23 @@ class _DevicesPageState extends State<DevicesPage> {
     _selectedRemoteSessionId = null;
   });
 
+  /// The server-computed unread count for one agent's DM thread, read from
+  /// the same chat projection the Chats list renders (account-wide server
+  /// cursor: no local counter).
+  int? _unreadForAgent(String agentAddress) {
+    for (final entry in widget.sessions?.networkAgentEntries ?? const []) {
+      if (dmChannelAgentAddress(entry.dmChannelId) == agentAddress) {
+        return entry.unreadCount;
+      }
+    }
+    return null;
+  }
+
   Widget _devicePane(_DeviceEntry selected) => _DevicePane(
     key: ValueKey('devicePaneState:${selected.id}'),
     device: selected,
     now: widget.now ?? DateTime.now,
+    unreadFor: _unreadForAgent,
     onOpenSession: widget.onOpenSession,
     selectedSessionId: widget.selectedSessionId,
     selectedRemoteSessionId: _selectedRemoteSessionId,
@@ -1510,6 +1525,7 @@ class _DevicePane extends StatefulWidget {
     super.key,
     required this.device,
     required this.now,
+    this.unreadFor,
     this.onOpenSession,
     this.selectedSessionId,
     this.selectedRemoteSessionId,
@@ -1518,6 +1534,9 @@ class _DevicePane extends StatefulWidget {
 
   final _DeviceEntry device;
   final DateTime Function() now;
+
+  /// Agent address → server-computed DM unread count.
+  final int? Function(String agentAddress)? unreadFor;
 
   /// Opens the DM conversation for (deviceId, full agent address, sessionId?).
   final void Function(
@@ -1550,6 +1569,7 @@ class _DevicePaneState extends State<_DevicePane> {
 
   _DeviceEntry get device => widget.device;
   DateTime Function() get now => widget.now;
+  int? Function(String)? get unreadFor => widget.unreadFor;
   ValueChanged<ChatListEntry>? get onOpenSession => widget.onOpenSession;
   String? get selectedSessionId => widget.selectedSessionId;
   String? get selectedRemoteSessionId => widget.selectedRemoteSessionId;
@@ -1660,6 +1680,8 @@ class _DevicePaneState extends State<_DevicePane> {
         stateLabel: deviceSessionLabel(context, state),
         stateColor: deviceSessionDotColor(colors, state),
         showPresenceDot: true,
+        unreadCount: _unreadForAgent(_sessionAgentAddress(entry.key)),
+        unreadKey: ValueKey('sessionUnread:${entry.key}'),
         hairline: hairline,
         selected: entry.key == selectedRemoteSessionId,
         onTap: _sessionConversation(entry.key),
@@ -1727,6 +1749,12 @@ class _DevicePaneState extends State<_DevicePane> {
         local?.lastActivity ?? metadata?.lastActivity,
         now: now(),
       ),
+      unreadCount: unreadFor?.call(
+        entry.key.contains('@')
+            ? entry.key
+            : '${entry.key}@${device.agentDeviceIds[entry.key] ?? device.id}',
+      ),
+      unreadKey: ValueKey('agentUnread:${entry.key}'),
       stateLabel: deviceAgentLabel(context, entry.value),
       stateColor: deviceAgentDotColor(colors, entry.value),
       showPresenceDot: true,
@@ -1747,9 +1775,32 @@ class _DevicePaneState extends State<_DevicePane> {
   /// The DM target for an exposed session card: its origin device (the
   /// group-merge map) plus a live agent, or a sleeping agent's roster dmPub.
   /// Null keeps the card read-only only when no DM identity was published.
+  /// The DM target for an exposed session card. Null keeps the card
+  /// read-only when no DM identity was published.
+  String? _sessionAgentAddress(String sessionId) {
+    final deviceId = device.sessionDeviceIds[sessionId] ?? device.id;
+    for (final name in device.agents.keys) {
+      if ((device.agentDeviceIds[name] ?? device.id) == deviceId) {
+        return '$name@$deviceId';
+      }
+    }
+    for (final address in device.agentDmPubs.keys) {
+      final separator = address.lastIndexOf('@');
+      if (separator > 0 && address.substring(separator + 1) == deviceId) {
+        return address;
+      }
+    }
+    return null;
+  }
+
+  int? _unreadForAgent(String? agentAddress) =>
+      agentAddress == null ? null : unreadFor?.call(agentAddress);
+
   VoidCallback? _sessionConversation(String sessionId) {
     final open = onOpenConversation;
     if (open == null) return null;
+    final address = _sessionAgentAddress(sessionId);
+    if (address == null) return null;
     final deviceId = device.sessionDeviceIds[sessionId] ?? device.id;
     final metadata = device.sessionMetadata[sessionId];
     final title = _sessionTitle(
@@ -1759,18 +1810,7 @@ class _DevicePaneState extends State<_DevicePane> {
       preview: metadata?.snippet,
       cliFallback: true,
     );
-    for (final name in device.agents.keys) {
-      if ((device.agentDeviceIds[name] ?? device.id) == deviceId) {
-        return () => open(deviceId, '$name@$deviceId', sessionId, title);
-      }
-    }
-    for (final address in device.agentDmPubs.keys) {
-      final separator = address.lastIndexOf('@');
-      if (separator > 0 && address.substring(separator + 1) == deviceId) {
-        return () => open(deviceId, address, sessionId, title);
-      }
-    }
-    return null;
+    return () => open(deviceId, address, sessionId, title);
   }
 
   /// One Local-format chat row: title + host/project/activity context.
@@ -1798,6 +1838,8 @@ class _DevicePaneState extends State<_DevicePane> {
       ),
       hairline: hairline,
       showPresenceDot: active,
+      unreadCount: entry.unreadCount,
+      unreadKey: ValueKey('sessionUnread:$id'),
       selected: id == selectedSessionId,
       onTap: onOpenSession == null ? null : () => onOpenSession!(entry),
     );

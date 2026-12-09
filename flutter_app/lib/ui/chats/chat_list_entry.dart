@@ -111,6 +111,7 @@ final class ChatListEntry {
     this.isSubagent = false,
     this.localMessageCount,
     this.lastEnvelope,
+    this.dmChannelId,
   });
 
   final ChatEntryId id;
@@ -143,6 +144,10 @@ final class ChatListEntry {
   final int? localMessageCount;
   final NetworkEnvelopeRef? lastEnvelope;
 
+  /// Agent DM thread id from the inbox row (`PATCH .../read` target); null
+  /// for channels and entries without DM history.
+  final String? dmChannelId;
+
   ChatListEntry copyWith({bool? pinned, int? unreadCount}) => ChatListEntry(
     id: id,
     kind: kind,
@@ -165,5 +170,6 @@ final class ChatListEntry {
     isSubagent: isSubagent,
     localMessageCount: localMessageCount,
     lastEnvelope: lastEnvelope,
+    dmChannelId: dmChannelId,
   );
 }

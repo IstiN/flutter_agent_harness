@@ -11,6 +11,7 @@ final class NetworkInboxItem {
     this.unreadCount,
     this.lastEnvelope,
     this.presence,
+    this.dmChannelId,
   });
 
   final ChatListEntryKind kind;
@@ -24,6 +25,9 @@ final class NetworkInboxItem {
   final NetworkEnvelopeRef? lastEnvelope;
   final ChatPresence? presence;
 
+  /// DM thread id for an agent row — the `PATCH .../read` target.
+  final String? dmChannelId;
+
   factory NetworkInboxItem.fromJson(Map<String, dynamic> json) {
     final kind = json['kind'] == 'channel'
         ? ChatListEntryKind.networkChannel
@@ -35,6 +39,7 @@ final class NetworkInboxItem {
       title: json['title'] as String? ?? '',
       lastActivity: DateTime.tryParse(json['lastActivity'] as String? ?? ''),
       unreadCount: (json['unreadCount'] as num?)?.toInt(),
+      dmChannelId: json['dmChannelId'] as String?,
       lastEnvelope: json['lastEnvelope'] is Map
           ? NetworkEnvelopeRef.fromJson(
               (json['lastEnvelope'] as Map).cast<String, dynamic>(),
@@ -61,6 +66,7 @@ final class NetworkInboxItem {
     unreadCount: unreadCount,
     presence: presence,
     lastEnvelope: lastEnvelope,
+    dmChannelId: dmChannelId,
     // The aggregate payload is opaque. A preview arrives only after the
     // detail/decryption integration; it is never fabricated here.
   );
@@ -109,6 +115,18 @@ abstract interface class NetworkInboxAdapter {
     String? envelopeId,
     bool all = false,
   });
+}
+
+/// The agent address (`<agentId>@<deviceId>`) inside a DM thread id
+/// (`dm:user:<uid>:<agentId>@<deviceId>`); null for non-DM ids.
+String? dmChannelAgentAddress(String? dmChannelId) {
+  if (dmChannelId == null) return null;
+  const prefix = 'dm:user:';
+  if (!dmChannelId.startsWith(prefix)) return null;
+  final rest = dmChannelId.substring(prefix.length);
+  final separator = rest.indexOf(':');
+  if (separator < 0 || separator == rest.length - 1) return null;
+  return rest.substring(separator + 1);
 }
 
 final class NetworkInboxUnavailableException implements Exception {
