@@ -165,6 +165,22 @@ final class DriveSyncWiring extends ChangeNotifier
   bool _migrated = false;
   bool _disposed = false;
 
+  /// gh-2699: fires after the wiring's initial pull settles, so a host
+  /// that listed the raw namespace BEFORE the wiring resolved (the
+  /// second device's session boot) can drop its cached listing and
+  /// re-list the now-wired namespace without an app restart. Fed by EVERY
+  /// controller pull (focus arm, Files-visible cadence, synchronize), not
+  /// just the first one (gh-2699 review PRRT_…D269).
+  final StreamController<void> _remoteContentReady =
+      StreamController<void>.broadcast();
+
+  /// Broadcast signal — one event per settled pull of the wired controller.
+  Stream<void> get remoteContentReady => _remoteContentReady.stream;
+
+  /// The subscription that forwards [DriveSyncController.contentPulled] into
+  /// [remoteContentReady]; re-armed with every rebuilt controller.
+  StreamSubscription<void>? _contentPulledSub;
+
   /// The monotonic auth fence of this process. Only a REAL credential
   /// change bumps it — a session-manager notification that resolves the
   /// SAME jwt returns the cached identity untouched (a spurious notify
@@ -225,11 +241,14 @@ final class DriveSyncWiring extends ChangeNotifier
   void dispose() {
     _disposed = true;
     _pollTimer?.cancel();
+    unawaited(_contentPulledSub?.cancel());
+    _contentPulledSub = null;
     kProductExtensions.removeListener(_onExtensionsChanged);
     networkSessions?.removeListener(_onSessionsChanged);
     _controller?.dispose();
     _controller = null;
     syncEnv.unwireIdentity();
+    unawaited(_remoteContentReady.close());
     super.dispose();
   }
 
@@ -421,6 +440,12 @@ final class DriveSyncWiring extends ChangeNotifier
     final previous = _controller;
     if (previous != null) previous.dispose();
     _controller = controller;
+    // gh-2699: every pull of this controller (initial, focus, Files-visible
+    // cadence, synchronize) announces itself to hosts caching a listing.
+    unawaited(_contentPulledSub?.cancel());
+    _contentPulledSub = controller.contentPulled.listen(
+      (_) => _announceRemoteContent(),
+    );
     // 21P: the capture→flush bridge — a captured write schedules the
     // debounced flush (scheduleFlush no-ops while signed out).
     syncEnv.onCaptured = controller.scheduleFlush;
@@ -439,10 +464,35 @@ final class DriveSyncWiring extends ChangeNotifier
     // reconnect is invisible to the user. Scheduled arm: a failing store
     // records on the controller, it never rejects unobserved.
     unawaited(_flushQueued(controller));
+    // gh-2699: the second device's session boot lists BEFORE the wiring
+    // resolves, so pull once here (awaited: the bridge calls must be
+    // complete when start() returns, keeping call-counting tests
+    // deterministic) and then signal hosts to refresh cached listings.
+    await _initialPull(controller);
     _log(
       'Files = Drive wired (mode: ${syncConfig.mode.name}, '
       'readiness: ${_readiness?.level.name})',
     );
+  }
+
+  /// gh-2699: best-effort first pull right after wiring. Never throws — a
+  /// transient failure is logged and the controller records `lastError`;
+  /// [remoteContentReady] still fires (through the controller's
+  /// [DriveSyncController.contentPulled] bridge) so the host re-lists.
+  Future<void> _initialPull(DriveSyncController controller) async {
+    if (_disposed) return;
+    try {
+      await controller.pull();
+    } on Object catch (error) {
+      _log('initial drive pull failed: $error', level: 90);
+    }
+  }
+
+  /// gh-2699: forwards a settled pull to [remoteContentReady] — the host
+  /// drops its cached listing and re-reads the wired namespace.
+  void _announceRemoteContent() {
+    if (_disposed || _remoteContentReady.isClosed) return;
+    _remoteContentReady.add(null);
   }
 
   Future<void> _flushQueued(DriveSyncController controller) async {

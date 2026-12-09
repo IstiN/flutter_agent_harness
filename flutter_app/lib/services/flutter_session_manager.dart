@@ -154,6 +154,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     List<String> Function(ExecutionEnv env, String defaultRoot)?
     sessionRootsResolver,
     SubagentParentResolver? parentResolver,
+    Stream<void>? externalContentChanged,
   }) : _sessionRootsResolver = sessionRootsResolver ?? allSessionRootsForEnv,
        _repo =
            repo ??
@@ -176,7 +177,21 @@ final class FlutterSessionManager extends ChangeNotifier {
                logger: (message) => debugPrint('[fah][sessions] $message'),
              ),
            ),
-       _parentResolver = parentResolver ?? SubagentParentResolver();
+       _parentResolver = parentResolver ?? SubagentParentResolver() {
+    // gh-2699: a producer outside the session store (the Drive wiring's
+    // first pull) can materialize session files AFTER boot already listed
+    // the raw namespace — each signal drops the cached listing and wakes
+    // listeners so the chat list catches up without an app restart.
+    if (externalContentChanged != null) {
+      _externalContentSub = externalContentChanged.listen((_) {
+        invalidateListing();
+        notifySessionListeners();
+      });
+    }
+  }
+
+  /// gh-2699: the external "new session files may exist" signal.
+  StreamSubscription<void>? _externalContentSub;
 
   /// The default per-session load budget (64 MiB): beyond it the session
   /// file would balloon to many times its size as Dart objects and wedge a
@@ -1186,6 +1201,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// teardown path, where no closeSession ever runs).
   @override
   void dispose() {
+    _externalContentSub?.cancel();
     _releaseDriveLease();
     super.dispose();
   }

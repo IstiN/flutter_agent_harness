@@ -46,6 +46,17 @@ final class DriveSyncController extends ChangeNotifier {
   Timer? _flushTimer;
   Timer? _pullTimer;
 
+  /// gh-2699: fires after EVERY pull attempt settles (success or failure) —
+  /// the pull is what materializes remote files into the local store, so a
+  /// host caching a listing (the session manager) re-reads it. Failures are
+  /// announced too: the refresh is idempotent and a stale listing is worse
+  /// than a redundant one.
+  final StreamController<void> _contentPulled =
+      StreamController<void>.broadcast();
+
+  /// Broadcast signal — one event per settled pull of this controller.
+  Stream<void> get contentPulled => _contentPulled.stream;
+
   /// Account switch/sign-out advances the fence BEFORE another flush. The
   /// store namespace changes with tenant+subject; old writers cannot mutate
   /// the newly active account.
@@ -123,8 +134,7 @@ final class DriveSyncController extends ChangeNotifier {
     await _pullQuiet();
   }
 
-  Future<void> _pullQuiet() =>
-      _guarded(() => engine.pull(scope, _identity!), rethrowUnknown: false);
+  Future<void> _pullQuiet() => _pull(rethrowUnknown: false);
 
   /// Pull trigger: window focus.
   Future<void> notifyFocus() => pull();
@@ -153,6 +163,7 @@ final class DriveSyncController extends ChangeNotifier {
   void dispose() {
     _flushTimer?.cancel();
     _stopPullTimer();
+    unawaited(_contentPulled.close());
     super.dispose();
   }
 
@@ -262,7 +273,26 @@ final class DriveSyncController extends ChangeNotifier {
 
   Future<void> flush() => _guarded(() => engine.flush(scope, _identity!));
 
-  Future<void> pull() => _guarded(() => engine.pull(scope, _identity!));
+  Future<void> pull() => _pull();
+
+  /// Every pull arm funnels here (the user/focus arm, the Files-visible
+  /// cadence, [synchronize]) so [contentPulled] covers ALL of them, not just
+  /// the first one (gh-2699 review PRRT_…D269): the pull is the only arm
+  /// that materializes remote files into the local store, so a host caching
+  /// a listing must re-read it after each one.
+  Future<void> _pull({bool rethrowUnknown = true}) async {
+    // Signed out there is no network op and no new content — the
+    // announcement would only cost a redundant re-list.
+    if (signedOut) return;
+    try {
+      await _guarded(
+        () => engine.pull(scope, _identity!),
+        rethrowUnknown: rethrowUnknown,
+      );
+    } finally {
+      if (!_contentPulled.isClosed) _contentPulled.add(null);
+    }
+  }
 
   /// Network op wrapper honouring the signed-out contract (AC8): signed out
   /// every network op is a silent no-op — zero transport calls, the queue

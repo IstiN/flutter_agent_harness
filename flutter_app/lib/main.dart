@@ -393,6 +393,7 @@ class MyApp extends StatelessWidget {
         productConfig: productConfig,
         hostSession: hostSession,
         mediaModelsStore: mediaModelsStore,
+        driveSync: driveSync,
       ),
     );
   }
@@ -579,6 +580,7 @@ class BootstrapScreen extends StatefulWidget {
     this.hostSession,
     this.mediaModelsStore,
     this.hostBridge,
+    this.driveSync,
   });
 
   final FaProductConfig productConfig;
@@ -596,6 +598,11 @@ class BootstrapScreen extends StatefulWidget {
   /// The host-session bridge reader (gh-2391 addendum 4); injectable for
   /// tests, defaults to the platform reader.
   final HostSessionBridge? hostBridge;
+
+  /// gh-2699: the Files = Drive wiring. The session manager subscribes to
+  /// [DriveSyncWiring.remoteContentReady] so the chats a second device
+  /// pulled at boot become visible without a restart.
+  final DriveSyncWiring? driveSync;
 
   /// The shared execution env handed to [AgentService.create].
   final ExecutionEnv? env;
@@ -838,6 +845,9 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
         // #2138 HOLE-1: desktop builds ALWAYS enforce ownership — a
         // store-less manager drove live-leased sessions unchecked.
         leaseStore: defaultLeaseStore(env),
+        // gh-2699: the boot listing may run before the Drive wiring
+        // resolves; refresh it once the wiring's first pull settles.
+        externalContentChanged: widget.driveSync?.remoteContentReady,
       );
       BootSteps.mark('restore:manager');
       // Resume the day's session (or an untouched empty one) instead of
@@ -927,6 +937,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       lastConnectionStore: widget.lastConnectionStore,
       networkMode: widget.networkMode,
       networkSessions: widget.networkSessions,
+      driveSync: widget.driveSync,
     );
   }
 
@@ -946,6 +957,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
       networkMode: widget.networkMode,
       networkSessions: widget.networkSessions,
       productConfig: widget.productConfig,
+      driveSync: widget.driveSync,
     );
   }
 
@@ -1101,11 +1113,17 @@ class _EmptyManagerHome extends StatefulWidget {
     this.lastConnectionStore,
     this.networkMode,
     this.networkSessions,
+    this.driveSync,
   });
 
   final ExecutionEnv? env;
   final ProviderRegistry? registry;
   final LastConnectionStore? lastConnectionStore;
+
+  /// gh-2699: the Files = Drive wiring — its first pull may land after this
+  /// screen's boot listing, so the manager refreshes on
+  /// [DriveSyncWiring.remoteContentReady].
+  final DriveSyncWiring? driveSync;
 
   /// Network mode (issue #955), forwarded to [faHomeScreen].
   final NetworkModeController? networkMode;
@@ -1148,6 +1166,9 @@ class _EmptyManagerHomeState extends State<_EmptyManagerHome> {
         sessionsRoot: defaultSessionsRootForEnv(env),
         // #2138 HOLE-1: desktop builds ALWAYS enforce ownership.
         leaseStore: defaultLeaseStore(env),
+        // gh-2699: refresh the boot listing when the wiring's first pull
+        // materializes the Drive-held sessions.
+        externalContentChanged: widget.driveSync?.remoteContentReady,
       );
       await manager.createSession(
         config: _EmptyManagerHome.placeholderConfig,
@@ -1240,9 +1261,15 @@ class SetupScreen extends StatelessWidget {
     this.networkMode,
     this.networkSessions,
     this.productConfig = FaProductConfig.stock,
+    this.driveSync,
   });
 
   final FaProductConfig productConfig;
+
+  /// gh-2699: the Files = Drive wiring (see
+  /// [BootstrapScreen.driveSync]) — a connect finished before the first
+  /// pull still refreshes the listing when the pull lands.
+  final DriveSyncWiring? driveSync;
 
   /// The shared execution env handed to [AgentService.create].
   final ExecutionEnv? env;
@@ -1290,6 +1317,9 @@ class SetupScreen extends StatelessWidget {
       // #2138 HOLE-1: desktop builds ALWAYS enforce ownership (null =
       // web, where no atomic publish exists — E5).
       leaseStore: defaultLeaseStore(resolvedEnv),
+      // gh-2699: a connect on a second device can finish before the
+      // wiring's first pull — refresh the listing when it lands.
+      externalContentChanged: driveSync?.remoteContentReady,
     );
     // Inside the extension panel the relay serves the chat (no local
     // agent, no keys in the UI); null keeps the plain-web local path.
