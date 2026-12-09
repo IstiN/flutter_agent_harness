@@ -20,6 +20,8 @@ import 'package:fa/ui/chats/chat_list_controller.dart';
 import 'package:fa/ui/chats/chat_list_entry.dart';
 import 'package:fa/ui/chats/chat_list_panel.dart';
 import 'package:fa/ui/chats/networks_list_panel.dart';
+import 'package:fa/ui/chats/network_inbox_adapter.dart'
+    show dmChannelAgentAddress;
 import 'package:fa/network/models.dart' show Channel;
 import 'package:fa/ui/network/join_sheet.dart';
 import 'package:fa/ui/network/network_chat_page.dart';
@@ -29,7 +31,6 @@ import 'package:flutter/material.dart';
 import 'wide_layout_shell.dart';
 import 'wide_layout_shell_narrow.dart';
 import 'wide_layout_shell_session_lifecycle.dart';
-
 
 /// The networks sidebar family: the identity-globe NETWORKS surface, the
 /// channel open/resume/join flows it drives, and the network chat column
@@ -136,12 +137,31 @@ extension WideLayoutShellNetworks on WideLayoutShellState {
       onError: _showDeviceConversationError,
     );
     if (!mounted || entry == null) return;
+    // Open first (the sibling channel paths do the same): a read-marker
+    // blip must never keep the owner out of the conversation.
     await _openSidebarChannelEntry(
       entry.manager,
       entry.mode,
       entry.networkId,
       entry.channel,
     );
+    await _markDeviceConversationRead(agentAddress);
+  }
+
+  /// The Devices pane opens a stand-in DM entry, not an inbox projection
+  /// row: mark the account-wide server cursor explicitly so the badge
+  /// clears on every device. A failed PATCH only leaves the badge — the
+  /// next inbox read stays authoritative.
+  Future<void> _markDeviceConversationRead(String agentAddress) async {
+    final projection = chatController.networkAgentEntries
+        .where((e) => dmChannelAgentAddress(e.dmChannelId) == agentAddress)
+        .firstOrNull;
+    if (projection == null) return;
+    try {
+      await chatController.markOpened(projection);
+    } on Object {
+      // Badge-only side effect; never surface an open-thread error here.
+    }
   }
 
   void _showDeviceConversationError(String message) {

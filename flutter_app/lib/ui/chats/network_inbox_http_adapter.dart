@@ -69,6 +69,7 @@ final class NetworkInboxHttpAdapter implements NetworkInboxAdapter {
     lastEnvelope: item.lastEnvelope == null
         ? null
         : _envelope(item.lastEnvelope!),
+    dmChannelId: item.dmChannelId,
     presence: switch (item.presence) {
       network.Presence.live => ChatPresence.live,
       network.Presence.busy => ChatPresence.busy,

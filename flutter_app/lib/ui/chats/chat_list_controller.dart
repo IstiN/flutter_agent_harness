@@ -418,6 +418,17 @@ final class ChatListController extends ChangeNotifier {
     return List.unmodifiable(entries);
   }
 
+  /// Every projected NETWORK AGENT row with read-marker state applied —
+  /// regardless of the active filter/search/network facet. The Devices pane
+  /// maps [ChatListEntry.dmChannelId] to its session/agent rows.
+  List<ChatListEntry> get networkAgentEntries {
+    final entries = <ChatListEntry>[
+      for (final entry in _entries)
+        if (entry.kind == ChatListEntryKind.networkAgent) entry,
+    ]..sort(_compareActivity);
+    return List.unmodifiable(entries);
+  }
+
   List<ChatListEntry> get visibleEntries {
     final query = _search.trim().toLowerCase();
     return List.unmodifiable([
@@ -466,12 +477,19 @@ final class ChatListController extends ChangeNotifier {
       if (count != null) await _readStore.markRead(entry.id, count);
       return;
     }
-    if (entry.kind == ChatListEntryKind.networkChannel) {
+    if (entry.kind == ChatListEntryKind.networkChannel ||
+        entry.kind == ChatListEntryKind.networkAgent) {
       final adapter = _networkAdapter;
       if (adapter == null) return;
+      // Agent rows carry the DM thread id; the agent id itself is not a
+      // channel. Without a dm: id (no DM history) there is nothing to mark.
+      final channelId = entry.kind == ChatListEntryKind.networkAgent
+          ? entry.dmChannelId
+          : entry.id.value;
+      if (channelId == null || channelId.isEmpty) return;
       final envelopeId = entry.lastEnvelope?.id;
       await adapter.markChannelRead(
-        entry.id.value,
+        channelId,
         envelopeId: envelopeId == null || envelopeId.isEmpty
             ? null
             : envelopeId,
