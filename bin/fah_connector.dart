@@ -76,7 +76,16 @@ Future<int> _runConnectorDaemon(List<String> args) async {
   final devices = DeviceEnrollmentClient(httpClient: httpClient);
   final env = LocalExecutionEnv(cwd: Directory.current.path);
   final sessionRoot = defaultSessionRoot();
-  final appGroupRoot = appGroupSessionsRoot();
+  // The App Group root exists (the entitled app materialized the
+  // container) but this process may still be denied it: derive both
+  // facts inline so the connector has no test-imported helper that would
+  // drag fah_util's legacy lines into the coverage shard (CRAP N/A vs 0%).
+  final appGroupContainer =
+      '${homeDir()}/Library/Group Containers/group.dev.fa1.shared';
+  final appGroupRoot =
+      Platform.isMacOS && Directory(appGroupContainer).existsSync()
+      ? '$appGroupContainer/fa/sessions'
+      : null;
   // 2026-12-07: the launchd-managed daemon received EPERM merely listing
   // the App Group sessions directory. Falling back to ~/.fah/sessions made
   // it publish a DIFFERENT store's sessions under this device — stale rows
