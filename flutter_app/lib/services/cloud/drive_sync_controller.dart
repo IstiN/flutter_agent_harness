@@ -235,6 +235,47 @@ final class DriveSyncController extends ChangeNotifier {
     );
   }
 
+  /// Aggregate state for a DIRECTORY row. A folder is not a sync unit: the
+  /// snapshot tracks files, so asking [stateFor] about the folder itself
+  /// always answered «local-only» — every folder in the browser wore a
+  /// cloud-off badge while the header said «Синхронизировано» (owner
+  /// report). This reports the dominant status of the tracked descendants
+  /// instead, and «local-only» only when nothing under the prefix is
+  /// tracked at all.
+  DriveSyncState stateForDirectory(DrivePath path) {
+    final base = path.absolute.endsWith('/')
+        ? path.absolute.substring(0, path.absolute.length - 1)
+        : path.absolute;
+    final prefix = '$base/';
+    final rows = <DriveFileState>[
+      for (final entry in _snapshot?.files.entries ??
+          const <MapEntry<String, DriveFileState>>[])
+        if (entry.key.startsWith(prefix)) entry.value,
+    ];
+    if (rows.isEmpty) return const DriveSyncState.localOnly();
+    for (final status in _overallPriority) {
+      final hit = rows.where((row) => row.status == status);
+      if (hit.isEmpty) continue;
+      final first = hit.first;
+      return DriveSyncState(
+        status: status,
+        dirty: hit.any((row) => row.dirty),
+        localRevision: '${first.localRevision}',
+        remoteRevision: first.remoteRevision,
+        providerDetails: first.providerDetails,
+        retryAt: first.retryAt,
+        lastSyncedAt: hit
+            .map((row) => row.lastSyncedAt)
+            .whereType<DateTime>()
+            .fold<DateTime?>(
+              null,
+              (a, b) => a == null || b.isAfter(a) ? b : a,
+            ),
+      );
+    }
+    return const DriveSyncState.localOnly();
+  }
+
   DrivePath? get firstConflict {
     for (final entry
         in _snapshot?.files.entries ??

@@ -77,6 +77,13 @@ final _driveStatusLabel = <DriveSyncStatus, String Function(AppLocalizations)>{
   DriveSyncStatus.permanentError: (l10n) => l10n.driveStatusPermanentError,
 };
 
+/// The drive mount's own root path (`/drive`): the backing directory for the
+/// synced mount, which the browser must not present as a user folder. The
+/// mount already shows its content under the original names.
+@visibleForTesting
+bool isDriveMountRoot(DrivePath? drivePath) =>
+    drivePath?.absolute == '/drive' || drivePath?.absolute == 'drive';
+
 class FileBrowser extends StatefulWidget {
   const FileBrowser({
     super.key,
@@ -667,13 +674,22 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
       int byName(FileInfo a, FileInfo b) =>
           a.name.toLowerCase().compareTo(b.name.toLowerCase());
       // `drive` is the cloud mount's BACKING directory: the mount already
-      // presents its content under the original names at the root, so the
-      // raw entry read as a stray second folder (owner report — «папка
-      // drive… не понятно зачем»). Hide it at the root only.
-      final atRoot = _envPath == '/' || _envPath.isEmpty;
-      final visible = atRoot
-          ? entries.where((e) => e.name != 'drive').toList()
-          : entries;
+      // presents its content under the original names, so the raw entry
+      // read as a stray second folder (owner report — «папка drive… не
+      // понятно зачем»). Identified by its MAPPED path (the mount root
+      // itself), not by name and not by `_envPath` — the first version
+      // compared `_envPath` to '/' and never matched the root the panel
+      // actually lists, so the folder kept showing up.
+      final mapper = widget.drivePathMapper;
+      final visible = mapper == null
+          ? entries
+          : entries
+                .where(
+                  (e) =>
+                      e.kind != FileKind.directory ||
+                      !isDriveMountRoot(mapper(_childPath(e.name))),
+                )
+                .toList();
       final dirs = visible.where((e) => e.kind == FileKind.directory).toList()
         ..sort(byName);
       final files = visible
@@ -1681,7 +1697,9 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     if (controller == null || mapper == null) return null;
     final drivePath = mapper(_childPath(entry.name));
     if (drivePath == null) return null;
-    final state = controller.stateFor(drivePath);
+    final state = entry.kind == FileKind.directory
+        ? controller.stateForDirectory(drivePath)
+        : controller.stateFor(drivePath);
     final badge = _driveBadgeOf(state.status);
     return Padding(
       key: ValueKey('driveBadge-${entry.name}'),

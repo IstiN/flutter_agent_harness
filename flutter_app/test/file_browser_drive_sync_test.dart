@@ -27,6 +27,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  test('the mount backing folder predicate is the mount root only', () {
+    // The «drive» folder at the root IS the cloud mount itself; a user
+    // folder of the same name deeper in the tree must keep showing.
+    expect(isDriveMountRoot(DrivePath.parse('/drive')), isTrue);
+    expect(
+      isDriveMountRoot(DrivePath.parse('/drive/sessions')),
+      isFalse,
+    );
+    expect(isDriveMountRoot(null), isFalse);
+  });
+
   testWidgets('stock Files has no cloud action, status row or provider', (
     tester,
   ) async {
