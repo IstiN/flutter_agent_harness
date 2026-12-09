@@ -158,6 +158,8 @@ void main() {
           'install-pin-bump',
           'train-draft-guard',
           'windows-app', // gh-2637: the tag-train installer producer
+          'macos-app', // gh-2718: the tag-train mac-set pre-stage wait
+          'macos-app-gate', // gh-2718: the macOS completeness gate
         },
         reason:
             'the derivation walked a changed graph — re-audit '
