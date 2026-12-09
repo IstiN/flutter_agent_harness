@@ -137,20 +137,27 @@ extension WideLayoutShellNetworks on WideLayoutShellState {
       onError: _showDeviceConversationError,
     );
     if (!mounted || entry == null) return;
-    // The Devices pane opens a stand-in DM entry, not an inbox projection
-    // row: mark the account-wide server cursor explicitly so the badge
-    // clears on every device.
-    final projection = chatController.networkAgentEntries
-        .where((e) => dmChannelAgentAddress(e.dmChannelId) == agentAddress)
-        .firstOrNull;
-    if (projection != null) await chatController.markOpened(projection);
-    if (!mounted) return;
+    // Open first (the sibling channel paths do the same): a read-marker
+    // blip must never keep the owner out of the conversation.
     await _openSidebarChannelEntry(
       entry.manager,
       entry.mode,
       entry.networkId,
       entry.channel,
     );
+    // The Devices pane opens a stand-in DM entry, not an inbox projection
+    // row: mark the account-wide server cursor explicitly so the badge
+    // clears on every device. A failed PATCH only leaves the badge — the
+    // next inbox read stays authoritative.
+    final projection = chatController.networkAgentEntries
+        .where((e) => dmChannelAgentAddress(e.dmChannelId) == agentAddress)
+        .firstOrNull;
+    if (projection == null) return;
+    try {
+      await chatController.markOpened(projection);
+    } on Object {
+      // Badge-only side effect; never surface an open-thread error here.
+    }
   }
 
   void _showDeviceConversationError(String message) {

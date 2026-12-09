@@ -1774,9 +1774,7 @@ class _DevicePaneState extends State<_DevicePane> {
 
   /// The DM target for an exposed session card: its origin device (the
   /// group-merge map) plus a live agent, or a sleeping agent's roster dmPub.
-  /// Null keeps the card read-only only when no DM identity was published.
-  /// The DM target for an exposed session card. Null keeps the card
-  /// read-only when no DM identity was published.
+  /// Null keeps the card read-only when no DM identity was published.
   String? _sessionAgentAddress(String sessionId) {
     final deviceId = device.sessionDeviceIds[sessionId] ?? device.id;
     for (final name in device.agents.keys) {

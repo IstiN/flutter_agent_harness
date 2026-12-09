@@ -290,6 +290,28 @@ void main() {
     expect(c.visibleEntries.single.unreadCount, 0);
   });
 
+  test(
+    'network agent open without a last envelope marks the whole thread read',
+    () async {
+      final fixture = FixtureNetworkInboxAdapter(
+        items: [
+          remote(
+            'agent-3',
+            kind: ChatListEntryKind.networkAgent,
+            unreadCount: 2,
+            dmChannelId: 'dm:user:7:agent-3@dev',
+          ),
+        ],
+      );
+      final c = await controller(const [], network: fixture);
+      await c.markOpened(c.visibleEntries.single);
+      expect(fixture.readCalls.single.channelId, 'dm:user:7:agent-3@dev');
+      expect(fixture.readCalls.single.envelopeId, isNull);
+      expect(fixture.readCalls.single.all, isTrue);
+      expect(c.visibleEntries.single.unreadCount, 0);
+    },
+  );
+
   test('network agent without a DM thread id is never marked read', () async {
     final fixture = FixtureNetworkInboxAdapter(
       items: [
