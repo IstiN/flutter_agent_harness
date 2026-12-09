@@ -738,8 +738,21 @@ jobs:
           # produces.
           flutter clean
           rm -rf macos/Flutter/ephemeral macos/Pods macos/.symlinks
-          FLUTTER_XCODE_ARCHS="$ARCH" flutter build macos --config-only
-          bash ../scripts/assert_macos_min_platform.sh 14.0
+          # gh-2726: the config-only pass + gh-1814 gate ride the bounded
+          # retry wrapper — the tool's generated-floor bump (a silent
+          # xcodebuild -showBuildSettings read inside
+          # SwiftPackageManager.updateMinimumDeployment) is a
+          # PER-INVOCATION FLAKE and one skip (run 48319134389: the
+          # no-sandbox pass floored the generated package at 12.0 while
+          # this lane's pass 25 minutes earlier landed 14.0) failed the
+          # gate, reddened the producer, and the v1.0.864 train published
+          # without the macOS app set. The wrapper re-runs the config pass
+          # ONLY on the gate's generated-floor signature (each pass
+          # re-rolls the read; the migration early-returns on an
+          # already-migrated pbxproj) and still fails loud, fail-closed,
+          # through the gate itself after 3 passes. Pinned by
+          # test/build_macos_config_pass_retry_test.dart.
+          FLUTTER_XCODE_ARCHS="$ARCH" bash ../scripts/build_macos_config_pass.sh 14.0
           # gh-2075: the package:sqlite3 native-assets hook downloads its
           # prebuilt dylib with ONE un-retried GET during the release
           # build (run 42566734746: the hosted CLI leg got a 504, BOTH

@@ -118,8 +118,13 @@ void main() {
       final script = File(scriptPath).readAsStringSync();
       // The first flutter spend is the configuration pass (SPM migration +
       // pod install) feeding the ReleaseNoSandbox xcodebuild — #2132
-      // review 5876405113 consumption order.
-      final flutterBuild = script.indexOf('flutter build macos --config-only');
+      // review 5876405113 consumption order. gh-2726: the pass rides the
+      // bounded-retry wrapper (the generated-floor bump is a
+      // per-invocation flake), so the wrapper call is the first-spend
+      // anchor here.
+      final flutterBuild = script.indexOf(
+        'bash ../scripts/build_macos_config_pass.sh',
+      );
       expect(flutterBuild, greaterThan(-1));
 
       // The pre-flight lives in the gh-2039 block, between its marker
