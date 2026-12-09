@@ -223,7 +223,22 @@ void main() {
 
       final nested = (await env.listDir('/sessions/----')).getOrThrow();
       expect(nested.map((e) => e.name), contains('a.jsonl'));
-      expect(provider.downloadCalls, 0, reason: 'listing never hydrates');
+      // The production shape: the file WAS downloaded, its parent directory
+      // has no inner counterpart (the web env stores the bytes, the platform
+      // keeps directories implicit) — the listing must still answer, never
+      // «No such directory».
+      await inner.remove('/drive/sessions/----', recursive: true);
+      final afterInnerDirLoss =
+          (await env.listDir('/sessions/----/')).getOrThrow();
+      expect(afterInnerDirLoss.map((e) => e.name), contains('a.jsonl'));
+
+      // A hydrated file must not vanish from the listing (contentLocal rows
+      // are skipped as «inner env lists them» — that assumption is what
+      // breaks when the directory itself is cloud-only).
+      (await env.readTextFile('/sessions/----/a.jsonl')).getOrThrow();
+      final afterHydrate = (await env.listDir('/sessions/----/')).getOrThrow();
+      expect(afterHydrate.map((e) => e.name), contains('a.jsonl'));
+      expect(provider.downloadCalls, 1);
     },
   );
 

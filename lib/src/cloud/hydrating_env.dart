@@ -247,9 +247,18 @@ final class HydratingEnv extends ForwardingFs
         for (final info in inner.valueOrNull!) info.name: info,
     };
     final prefix = '${drivePath.absolute}/';
+    // A directory that exists ONLY in the cloud has no inner counterpart, so
+    // a failed inner listing is not a failure of this call: the platform
+    // keeps directories implicit (gh-2618) and the entries below ARE the
+    // directory. Without this the session repo logged «No such directory»
+    // for every cloud-only session folder and rendered an empty list.
+    var cloudOnly = false;
     for (final entry in snapshot.files.entries) {
       final state = entry.value;
-      if (state.contentLocal) continue; // hydrated rows: inner env lists them
+      if (entry.key.startsWith(prefix)) cloudOnly = true;
+      if (state.contentLocal && inner.isOk) {
+        continue; // hydrated rows: the inner env lists them
+      }
       if (!entry.key.startsWith(prefix)) continue;
       final relative = entry.key.substring(prefix.length);
       if (relative.isEmpty) continue;
@@ -269,7 +278,7 @@ final class HydratingEnv extends ForwardingFs
       }
       children[relative] = _placeholderInfo('$aligned/$relative', state);
     }
-    if (children.isNotEmpty) {
+    if (cloudOnly || children.isNotEmpty) {
       final infos = children.values.toList()
         ..sort((a, b) => a.name.compareTo(b.name));
       return Ok(infos);
