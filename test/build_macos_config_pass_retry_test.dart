@@ -160,12 +160,15 @@ ProcessResult runWrapper(
   Directory stubDir, {
   String min = appMin,
   int? attempts,
+  String? attemptsArg,
   String? cwdOverride,
 }) {
+  final resolvedAttempts =
+      attemptsArg ?? (attempts == null ? null : '$attempts');
   final args = <String>[
     File(wrapperPath).absolute.path,
     min,
-    if (attempts != null) '$attempts',
+    ?resolvedAttempts,
   ];
   final env = <String, String>{
     ...Platform.environment,
@@ -318,6 +321,33 @@ void main() {
           'run from the wrong cwd would config-pass or gate the wrong tree',
     );
     expect(r.stderr, contains('flutter_app'));
+  });
+
+  test('AC7 — a malformed attempts argument fails loud BEFORE the first '
+      'pass (review digest, gh-2726 rework)', () {
+    final tree = makeTree(initialFloor: '12.0');
+    // A non-numeric attempts arg used to make the `[ "$attempt" -ge ... ]`
+    // exhaust check ERROR inside the retry branch: the exhaust guard never
+    // fired and the wrapper looped config passes until the job timeout
+    // (review sandbox repro: 1149 passes/25 s). Both wired call sites pass
+    // no arg (default 3) — this is operator-misuse armor, and it must be
+    // fail-loud at parse time, never a silent infinite loop. (An EMPTY arg
+    // is not in the list: `${2:-3}` deliberately falls back to the default.)
+    for (final bad in ['abc', '3.5', '0', '-1']) {
+      final stubDir = makeStubFlutter(tree, ['14.0']);
+      final r = runWrapper(tree, stubDir, attemptsArg: bad);
+      expect(
+        r.exitCode,
+        isNot(0),
+        reason: 'attempts="$bad" must fail loud, never loop',
+      );
+      expect(r.stderr, contains('MAX_ATTEMPTS'));
+      expect(
+        File('${stubDir.path}/count').readAsStringSync().trim(),
+        '0',
+        reason: 'the guard must fire before any config pass',
+      );
+    }
   });
 }
 

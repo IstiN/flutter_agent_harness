@@ -49,6 +49,20 @@ set -euo pipefail
 
 APP_MIN="${1:-14.0}"
 MAX_ATTEMPTS="${2:-3}"
+# gh-2726 rework (review digest): a non-numeric/`<1` attempts argument used
+# to make the `[ "$attempt" -ge "$MAX_ATTEMPTS" ]` exhaust check ERROR
+# inside the retry branch — the exhaust guard never fired and the wrapper
+# looped config passes until the job timeout (review sandbox repro: 1149
+# passes/25 s). Both wired call sites pass no arg (default 3), so this is
+# operator-misuse armor: fail loud at parse time, before the first pass.
+case "$MAX_ATTEMPTS" in
+  '' | *[!0-9]*) ;;
+  *) [ "$MAX_ATTEMPTS" -ge 1 ] && MAX_ATTEMPTS_OK=1 ;;
+esac
+if [ "${MAX_ATTEMPTS_OK:-0}" -ne 1 ]; then
+  echo "::error::build_macos_config_pass: MAX_ATTEMPTS must be a whole number >= 1 (got '$MAX_ATTEMPTS') — usage: scripts/build_macos_config_pass.sh [APP_MIN] [MAX_ATTEMPTS] (gh-2726)" >&2
+  exit 1
+fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$SCRIPT_DIR/assert_macos_min_platform.sh"
 
