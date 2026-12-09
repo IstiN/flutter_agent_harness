@@ -969,7 +969,7 @@ extension AgentCliSessionCommands on AgentCli {
     if (storage is WindowedSessionStorage) {
       branch = await _pageTowardFirstReport(storage, session, branch);
     }
-    return _calibrateFromBranch(branch);
+    return _calibrateFromBranch(session, branch);
   }
 
   /// Toward the file head — the session's FIRST report is the anchor,
@@ -998,11 +998,14 @@ extension AgentCliSessionCommands on AgentCli {
   /// whose request opened a context (the first request of the file or of
   /// a segment after a boundary), else the resident-tail fallback
   /// ([_residentTailFallbackCalibration]).
-  OverheadCalibration? _calibrateFromBranch(List<SessionRecord> branch) {
+  Future<OverheadCalibration?> _calibrateFromBranch(
+    Session session,
+    List<SessionRecord> branch,
+  ) async {
     final oldest = _oldestUsageReply(branch);
     final oldestIndex = oldest == null ? -1 : branch.indexOf(oldest);
-    if (oldest != null && _contextOpened(branch, oldestIndex)) {
-      final calibration = _calibrationOver(branch, oldestIndex);
+    if (oldest != null && _contextOpenedForPricing(branch, oldestIndex)) {
+      final calibration = await _calibrationOver(session, branch, oldestIndex);
       if (calibration != null) {
         _logCalibration(
           branch.first.parentId == null ? 'first' : 'pre-boundary',
@@ -1012,40 +1015,66 @@ extension AgentCliSessionCommands on AgentCli {
         return calibration;
       }
     }
-    return _residentTailFallbackCalibration(branch);
+    return _residentTailFallbackCalibration(session, branch);
   }
 
   /// Nothing older vouches (a mid-chain tail whose oldest report has no
-  /// boundary above it): fall back to the first report on the RESIDENT
-  /// tail — a tail-heavy price, logged as such.
-  OverheadCalibration? _residentTailFallbackCalibration(
+  /// boundary above it): fall back to the first report after the newest
+  /// CLASSIC compaction — a tail-heavy price, logged as such.
+  Future<OverheadCalibration?> _residentTailFallbackCalibration(
+    Session session,
     List<SessionRecord> branch,
-  ) {
-    final start = _newestContextBoundaryIndex(branch);
-    // gh-2237's rule, mirrored: with no boundary, an anchor is vouchable
-    // only from a COMPLETE walk (the branch reaches a tree root) — every
-    // anchor of a mid-chain tail priced a request whose head is missing.
-    if (start < 0 && branch.first.parentId != null) return null;
-    final from = start < 0 ? 0 : start;
-    final calibration = _calibrationOver(branch, null, from: from);
+  ) async {
+    final start = _newestPricingBoundaryIndex(branch);
+    // gh-2237's rule, mirrored: without a boundary, an anchor is
+    // vouchable only from a COMPLETE walk (the branch reaches a tree
+    // root) — every anchor of a mid-chain tail priced a request whose
+    // head is missing. gh-2710: a STRUCTURED fold is not such a boundary
+    // (it leaves everything it does not cover visible, so the slice
+    // after it is short by the whole still-visible history), so this
+    // fallback now needs a classic compaction and refuses otherwise — a
+    // complete branch never reaches here with a report to price.
+    if (start < 0) return null;
+    final calibration = await _calibrationOver(
+      session,
+      branch,
+      null,
+      from: start,
+    );
     if (calibration == null) return null;
     _logCalibration(
       'post-boundary',
-      _oldestUsageReply(branch.sublist(from)),
+      _oldestUsageReply(branch.sublist(start)),
       calibration,
     );
     return calibration;
   }
 
-  /// Index of the newest record that opens a context on [branch], `-1`
-  /// when there is none.
-  int _newestContextBoundaryIndex(List<SessionRecord> branch) {
+  /// Index of the newest record that opens a context FOR PRICING on
+  /// [branch], `-1` when there is none.
+  int _newestPricingBoundaryIndex(List<SessionRecord> branch) {
     var start = -1;
     for (var i = 0; i < branch.length; i++) {
-      if (_isContextBoundary(branch[i])) start = i;
+      if (_isPricingBoundary(branch[i])) start = i;
     }
     return start;
   }
+
+  /// Whether [record] opens a context the pricing of a later report may
+  /// start from: a CLASSIC compaction, which replaces the prefix it drops
+  /// with its summary (gh-266 F1a), so the slice after it IS the request.
+  ///
+  /// gh-2710: a structured fold is not one. A hidden range replaces only
+  /// the ids it names with one-line markers and a checkpoint covers only
+  /// its range — every other record above the fold stays VISIBLE in the
+  /// request. Pricing an anchor against the slice after such a fold
+  /// dropped ~90k visible tokens from the denominator on the owner's
+  /// session and clamped the ratio at `x4.00` (`resume calibration
+  /// source=post-boundary anchor=2cd2164a ratio=x3.99`): every
+  /// unanchored estimate after a fold then read 4x high (55k as 220k,
+  /// 81k as 325 244) and drove the re-compaction storm.
+  static bool _isPricingBoundary(SessionRecord record) =>
+      record is CompactionRecord;
 
   /// Whether [record] opens a new context (every projection cuts here):
   /// a classic compaction, a structured fold or a checkpoint.
@@ -1054,13 +1083,17 @@ extension AgentCliSessionCommands on AgentCli {
       record is HiddenRangeRecord ||
       record is CompactCheckpointRecord;
 
-  /// Whether the context the reply at [at] was sent with is resident:
-  /// a boundary opens it at a lower index, or the branch starts at a
-  /// tree root (the file head — nothing is missing above it).
-  static bool _contextOpened(List<SessionRecord> branch, int at) =>
+  /// Whether the context the reply at [at] was sent with is priced in
+  /// full: a CLASSIC compaction above it replaced everything the window
+  /// dropped, or the branch starts at a tree root (the file head —
+  /// nothing is missing above it). gh-2710: only a compaction that
+  /// REPLACES the prefix can vouch for a later report — a structured
+  /// fold above [at] leaves the records it does not cover visible, so the
+  /// resident prefix is not the request.
+  static bool _contextOpenedForPricing(List<SessionRecord> branch, int at) =>
       at > 0 &&
       (branch.first.parentId == null ||
-          branch.sublist(0, at).any(_isContextBoundary));
+          branch.sublist(0, at).any(_isPricingBoundary));
 
   /// Resident records the calibration probe may page in before it
   /// settles for the newest vouchable report (a full open is the thing
@@ -1082,22 +1115,32 @@ extension AgentCliSessionCommands on AgentCli {
   /// [deriveOverheadCalibration] over the requests from [from] up to and
   /// including the record at [to] (`null`: the branch end) — its anchor
   /// is the first valid provider report in that span, priced against the
-  /// history the span lays before it.
-  OverheadCalibration? _calibrationOver(
+  /// transcript the request really carried.
+  ///
+  /// gh-2710: that transcript is the PROJECTION of the prefix (hidden
+  /// markers, checkpoint text, the classic transform) — never the raw
+  /// records of the span. Records before [from] keep their place in the
+  /// prefix but lose their usage anchor, so the span's own first report
+  /// stays the anchor.
+  Future<OverheadCalibration?> _calibrationOver(
+    Session session,
     List<SessionRecord> branch,
     int? to, {
     int from = 0,
-  }) => deriveOverheadCalibration(
-    [
-      for (final entry in branch.sublist(
-        from,
-        to == null ? branch.length : to + 1,
-      ))
-        if (entry is MessageRecord) entry.message,
-    ],
-    systemPrompt: agent.state.systemPrompt,
-    tools: agent.state.tools,
-  );
+  }) async {
+    final end = to == null ? branch.length : to + 1;
+    final messages = await session.projectPathMessages(
+      branch.sublist(0, end),
+      resetUsageEntryIds: {
+        for (var i = 0; i < from && i < branch.length; i++) branch[i].id,
+      },
+    );
+    return deriveOverheadCalibration(
+      messages,
+      systemPrompt: agent.state.systemPrompt,
+      tools: agent.state.tools,
+    );
+  }
 
   /// The OLDEST usage-bearing assistant reply on the [branch].
   static MessageRecord? _oldestUsageReply(List<SessionRecord> branch) {
@@ -1567,11 +1610,17 @@ extension AgentCliSessionCommands on AgentCli {
         agent.state.overheadCalibration = residentCalibration;
       }
     } else {
-      final surfaced = deriveOverheadCalibration(
-        built.messages,
-        systemPrompt: agent.state.systemPrompt,
-        tools: agent.state.tools,
-      );
+      // gh-2710: a surfaced report may price a request the walk's window
+      // edge cut — the projection then holds less than the request did
+      // and the ratio reads high (the x4.00 phantom). Surface it only
+      // when the resident path prices a context in full.
+      final surfaced = await _pricesContextInFull(session)
+          ? deriveOverheadCalibration(
+              built.messages,
+              systemPrompt: agent.state.systemPrompt,
+              tools: agent.state.tools,
+            )
+          : null;
       if (surfaced != null) {
         agent.state.overheadCalibration = surfaced;
         built = await _trimToSurfacedBudget(session, surfaced, built);
@@ -1581,6 +1630,21 @@ extension AgentCliSessionCommands on AgentCli {
     stage('context');
     await _rememberResumedContext(metadata, fpBefore, budget ?? -1, built);
     return built;
+  }
+
+  /// Whether the resident path can price a request in full (gh-2710):
+  /// the walk reached the file head, or a classic compaction opens the
+  /// resident path — everything above it is replaced by its summary, so
+  /// the window edge cut nothing the projection renders.
+  ///
+  /// A mid-chain tail whose newest fold is STRUCTURED cannot: the fold
+  /// hides only what it names, and the records the window dropped are
+  /// still visible in the projection — pricing a report against that
+  /// short prefix is what clamped the ratio at `x4.00`.
+  Future<bool> _pricesContextInFull(Session session) async {
+    if (!session.resumeWalkReport().hasOlder) return true;
+    final branch = await session.getBranch();
+    return branch.isNotEmpty && branch.first is CompactionRecord;
   }
 
   /// R2's trim: the projection exceeds the budget the surfaced report

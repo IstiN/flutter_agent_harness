@@ -358,17 +358,41 @@ loaded projection is a tail of the file, one line says so, in the
 transcript and on screen: `[resume] loaded the last K message(s) of the
 session (N older record(s) left on disk …; ≈T tokens, estimate)`.
 
-A resume right after a durable checkpoint is MEASURED too (gh-2411
-follow-up #5c): the overhead is a property of the system prompt + the
-tool schemas, not of the folded history, so the calibration is derived
-from the last valid provider report anywhere in the session — a bounded
-backward walk pages older records until that reply and the boundary (or
-the file head) that opens its context are resident. Without it the
-resume read `budget=none (unmeasured: estimate only)`, fell back into
-the soft-window regime on the raw heuristic and trimmed the context to
-three messages against a provider truth of 15,310. Two more invariants
-of the same round: the budget trim never opens the kept tail on an
-assistant or tool message (`projectedBranchBudgetCut` →
+A resume right after a durable boundary is MEASURED only when that
+boundary actually OPENS a context for pricing (gh-2411 follow-up #5c,
+narrowed by gh-2710): the overhead is a property of the system prompt +
+the tool schemas, not of the folded history, so the calibration is derived
+from a provider report whose own request the loaded projection can
+reproduce — a bounded backward walk pages older records until that reply
+and the boundary that opens its context are resident. **A classic
+compaction** replaces everything above its first kept entry with its
+summary, so it opens a context (given the kept path it names is resident).
+**A structured fold** (`HiddenRangeRecord` / `compact_checkpoint`) hides
+only the records it names and leaves the rest visible, so on a mid-chain
+tail — the residency window cut the head — it opens nothing: the
+projection is missing part of what the reply answered and every ratio
+derived from it reads high. That shortcut is what produced the gh-2710
+phantom (55k/81.5k requests priced at x3.99, the ceiling, and
+re-compacted pass after pass at 220k/325k), and the rule is now the one
+the code implements (`_isPricingBoundary` / `_pricesContextInFull`):
+
+- a **classic compaction**, or a **complete walk to the file head**, opens
+  a context for pricing;
+- a **structured fold** vouches for no anchor on a mid-chain path: the
+  resume is unmeasured (`budget=none (unmeasured: estimate only)`), walks
+  unbudgeted to its boundary, and the boot cap owns any over-window
+  residue — the first live reply re-anchors the session.
+
+The same completeness rule decides which loaded usage anchors survive
+the projection at all (`Session._staleUsageAnchorEntryIds`): every host
+derives its overhead calibration from them through `AgentState.messages`,
+so an anchor the path cannot vouch for is cleared before the engine sees
+it. Without a measurement the resume read `budget=none (unmeasured:
+estimate only)`, fell back into the soft-window regime on the raw
+heuristic and trimmed the context to three messages against a provider
+truth of 15,310 — the reason a context that DID open is still measured.
+Two more invariants of the same round: the budget trim never opens the
+kept tail on an assistant or tool message (`projectedBranchBudgetCut` →
 `_openOnUserTurn`), and the tail line's figure is overhead + the
 estimated tail — the number the first request is metered at, not the
 overhead alone.
@@ -393,11 +417,15 @@ quotes the defective reply); a second miss keeps the failure.
 - **The overhead anchor is the session's FIRST valid provider report** — the
   overhead-dominated request — not the tail-heavy reply after the newest
   boundary (`resume calibration source=first|pre-boundary|post-boundary
-  anchor=<id> ratio=x<N>` is always logged). At the owner's 25k window the
-  two reports differ (x0.66 vs x0.82 → overhead ≈19.5k vs ≈15.7k tokens).
+  anchor=<id> ratio=x<N>`, logged exactly when a context OPENED for
+  pricing — a refusal logs no line and leaves the walk unmeasured,
+  gh-2710). At the owner's 25k window the two reports differ (x0.66 vs
+  x0.82 → overhead ≈19.5k vs ≈15.7k tokens).
 - **An unbudgeted resume walk (`budget=none`) stops at the newest durable
   boundary** — a classic compaction or a structured `compact_checkpoint` —
-  instead of paging to the file head. Everything file-older than that
+  instead of paging to the file head. Stopping there is a WALK rule, not a
+  pricing one: whether that boundary opens a context for the calibration
+  is the separate completeness test above (gh-2710). Everything file-older than that
   boundary cluster stays on disk: a resume never resurrects history an
   earlier cut removed from the live context.
 - **The newest REAL user turn survives every in-memory relief.** Projection
