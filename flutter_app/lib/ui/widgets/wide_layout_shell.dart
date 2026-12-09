@@ -739,7 +739,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void _onNetworkSessionsChanged() {
     chatController.updateNetworkNames(_networkNames());
     final manager = widget.networkSessions;
-    final enabled = manager?.hasAccount == true;
+    final enabled = networksVisible && manager?.hasAccount == true;
     if (enabled && !_networkInboxEnabled) {
       // Sign-in after boot: bring the device online without waiting for
       // the Devices page to be opened.
@@ -975,7 +975,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
     kProductExtensions.addListener(_onProductExtensionsLoaded);
     _subscribeToActiveService();
     _subscribeToNamesStore();
-    _networkInboxEnabled = widget.networkSessions?.hasAccount == true;
+    // The network chat projection starts in `didChangeDependencies`: a
+    // host-only product (`channels: host-only`) hides every Networks surface
+    // by contract (gh-2391 addendum 5), and an account alone used to start the
+    // projection anyway — the chat list opened on «Network chats are
+    // unavailable» with a dead retry. The product config lives in an
+    // InheritedWidget, so it is unreadable during `initState`.
+    _networkInboxEnabled = false;
     activityController = ActivityController(
       manager: widget.manager,
       namesStore: widget.sessionNamesStore ?? namesStore,
@@ -1033,6 +1039,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     // any viewport (gh-2620 AC5 config path — I3 in the first review).
     final mode = ProductConfigScope.of(context).panelMode;
     if (panelRegistry.mode != mode) panelRegistry.mode = mode;
+    _syncNetworkInboxEnabled();
     final narrow = isNarrow;
     final wasNarrow = _wasNarrow;
     _wasNarrow = narrow;
@@ -1041,6 +1048,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
         _foldNarrowChatIntoWide();
       });
     }
+  }
+
+  /// Starts or stops the network chat projection to match BOTH the product's
+  /// channels contract and the signed-in account (host-only products never
+  /// run it — see `_networkInboxEnabled`).
+  void _syncNetworkInboxEnabled() {
+    // A caller-injected projection (tests, embedded hosts) owns the adapter:
+    // never swap it for the HTTP one.
+    if (widget.networkInboxAdapter != null) return;
+    final manager = widget.networkSessions;
+    final enabled = networksVisible && manager?.hasAccount == true;
+    if (enabled == _networkInboxEnabled) return;
+    _networkInboxEnabled = enabled;
+    unawaited(
+      chatController.replaceNetworkAdapter(
+        enabled ? NetworkInboxHttpAdapter(sessionManager: manager!) : null,
+      ),
+    );
   }
 
   /// A phone chat is a route above the shell. Once the same window becomes
