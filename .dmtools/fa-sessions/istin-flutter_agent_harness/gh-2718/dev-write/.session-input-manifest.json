@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-09T11:34:08.242Z",
+  "ticketKey": "gh-2718",
+  "headSha": "b2d4d6b5a9fc440c6bda46446093407edc3a8e4e",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:42b705fc6bd13d26",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:443447279bbc1b63",
+      "size": 10361
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:b938fe2df23a25e0",
+      "size": 4227
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:219b51e096c507f0",
+      "size": 4616
+    },
+    "request.md": {
+      "hash": "fnv1a64:5921324eff26178f",
+      "size": 6104
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f93fc7c1ec183c8d",
+      "size": 715
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:582140fcc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:9af759c9c71abe96",
+      "size": 6207
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:5921324eff26178f",
+      "size": 6104
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7BtygH",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/release_macos_app_assets.sh:188",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: \"draft does not exist yet\" is conflated with API failure — macos-app reds and never adopt-watches/dispatches on every non-first tag train of the day**\n\nThe initial probe in `run` treats **any** `gh release view` failure as \"undeterminable\" and exits fail-closed after two back-to-back attempts:\n\n```bash\nprobe_release \"$tag\" || probe_release \"$tag\" || {\n  echo \"::error::cannot determine the release state of $tag after retries …\" >&2\n  outcome=\"missed\"\n  write_outcome\n  exit 1\n}\n```\n\n**Why this matters (the timeline):** a draft release for the trained tag is created by exactly two producers: the daily `build-macos` child (which pre-stages **one** derived next-tag draft early in its run), and this train's own `binaries`/`web-spa`/`build-extension`/`windows-app` legs — which call `release_lazy_draft.sh` only **after their builds complete** (~20–45 min in). `auto_release.sh` creates nothing at tag-push time (\"the release body is owned by the tag-run binaries job's lazy draft create\"). This repo cuts a tag on **every push to main** (~6 releases/day per the ticket's own evidence: v1.0.834…v1.0.863 in 5 days), so for every train after the first of the day — and for any day the daily child failed — **the draft does not exist when `macos-app` probes ~90 s into the job**. `gh release view` answers NOT_FOUND (rc 1), the script maps it to rc 2, retries once with no delay, and goes red.\n\n**Verified reproduction** (NOT_FOUND stub for `gh release view`, run-list healthy, watcher shim armed):\n\n```\n::error::cannot determine the release state of v1.0.863 after retries — …\nrc=1 ; outcome file: outcome=missed\ndispatch log: release view v1.0.863 … (×2 only — no `run list` call, NO dispatch)\n```\n\nDownstream chain per such train: `macos-app` red in ~2 min → `release-provenance` still publishes (its `if` checks only `needs.binaries.result != 'skipped'`) → the mac set is missing → `macos-app-gate` reds (`missed` ≠ `published-immutable`) → `ci-red-report` files a tracker issue → and per gh-2042 the DMGs are locked out of that release **forever**. Net: the race this PR set out to close still consumes the majority of daily releases, now with added red noise — and the adopt-or-dispatch path the PR documents (\"adopt-watch an in-flight build-macos run … else dispatch build-macos.yml pinned to THIS tag\") is unreachable in exactly the scenario dispatch exists for (no producer has run yet — a dispatched `create_release=true` child creates the missing draft itself via `release_attach_or_create.sh`).\n\nNote the same workflow's `windows-app` precedent handles the identical probe failure the opposite way (`.github/workflows/ci.yml:5555`): *\"asset probe failed (transient API error?) — assuming the installer is absent and dispatching the build\"* — and the script's **own adopt-wait loop already tolerates probe blips** (\"probe blip (poll N) — cannot observe, cannot judge; the wait continues\").\n\n**Suggested fix (pick one):**\n1. Distinguish NOT_FOUND from API failure (e.g. `gh api repos/{owner}/{repo}/releases/tags/<tag>` rc, or match gh's \"Could not resolve to a Release\") and treat not-found as \"set absent, draft pending\" → fall through to the adopt-or-dispatch loop; or\n2. Follow the windows-app precedent: on initial-probe failure, proceed to the adopt-or-dispatch loop instead of failing (the loop's probe is already blip-tolerant; worst case the dispatched child creates the draft); or\n3. Create the lazy draft up front (`release_lazy_draft.sh \"$tag\"`) before the initial probe, as every other producer leg does.\n\nEither way, add a **not-found fixture** to `release_macos_app_assets_selftest.sh` — the current `GH_STUB_FAIL=1` fixture cannot distinguish \"release absent\" from \"API red\", which is precisely why the selftest stayed green over this path."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-09:240d9b1b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-09",
+      "updatedAt": "2026-12-09",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: \"draft does not exist yet\" is conflated with API failure — macos-app reds and never adopt-watches/dispatches on every non-first tag train of the day**\n\nThe initial probe in `run` treats **any** `gh release view` failure as \"undeterminable\" and exits fail-closed after two back-to-back attempts:\n\n```bash\nprobe_release \"$tag\" || probe_release \"$tag\" || {\n  echo \"::error::cannot determine the release state of $tag after retries …\" >&2\n  outcome=\"missed\"\n  write_outcome\n  exit 1\n}\n```\n\n**Why this matters (the timeline):** a draft release for the trained tag is created by exactly two producers: the daily `build-macos` child (which pre-stages **one** derived next-tag draft early in its run), and this train's own `binaries`/`web-spa`/`build-extension`/`windows-app` legs — which call `release_lazy_draft.sh` only **after their builds complete** (~20–45 min in). `auto_release.sh` creates nothing at tag-push time (\"the release body is owned by the tag-run binaries job's lazy draft create\"). This repo cuts a tag on **every push to main** (~6 releases/day per the ticket's own evidence: v1.0.834…v1.0.863 in 5 days), so for every train after the first of the day — and for any day the daily child failed — **the draft does not exist when `macos-app` probes ~90 s into the job**. `gh release view` answers NOT_FOUND (rc 1), the script maps it to rc 2, retries once with no delay, and goes red.\n\n**Verified reproduction** (NOT_FOUND stub for `gh release view`, run-list healthy, watcher shim armed):\n\n```\n::error::cannot determine the release state of v1.0.863 after retries — …\nrc=1 ; outcome file: outcome=missed\ndispatch log: release view v1.0.863 … (×2 only — no `run list` call, NO dispatch)\n```\n\nDownstream chain per such train: `macos-app` red in ~2 min → `release-provenance` still publishes (its `if` checks only `needs.binaries.result != 'skipped'`) → the mac set is missing → `macos-app-gate` reds (`missed` ≠ `published-immutable`) → `ci-red-report` files a tracker issue → and per gh-2042 the DMGs are locked out of that release **forever**. Net: the race this PR set out to close still consumes the majority of daily releases, now with added red noise — and the adopt-or-dispatch path the PR documents (\"adopt-watch an in-flight build-macos run … else dispatch build-macos.yml pinned to THIS tag\") is unreachable in exactly the scenario dispatch exists for (no producer has run yet — a dispatched `create_release=true` child creates the missing draft itself via `release_attach_or_create.sh`).\n\nNote the same workflow's `windows-app` precedent handles the identical probe failure the opposite way (`.github/workflows/ci.yml:5555`): *\"asset probe failed (transient API error?) — assuming the installer is absent and dispatching the build\"* — and the script's **own adopt-wait loop already tolerates probe blips** (\"probe blip (poll N) — cannot observe, cannot judge; the wait continues\").\n\n**Suggested fix (pick one):**\n1. Distinguish NOT_FOUND from API failure (e.g. `gh api repos/{owner}/{repo}/releases/tags/<tag>` rc, or match gh's \"Could not resolve to a Release\") and treat not-found as \"set absent, draft pending\" → fall through to the adopt-or-dispatch loop; or\n2. Follow the windows-app precedent: on initial-probe failure, proceed to the adopt-or-dispatch loop instead of failing (the loop's probe is already blip-tolerant; worst case the dispatched child creates the draft); or\n3. Create the lazy draft up front (`release_lazy_draft.sh \"$tag\"`) before the initial probe, as every other producer leg does.\n\nEither way, add a **not-found fixture** to `release_macos_app_assets_selftest.sh` — the current `GH_STUB_FAIL=1` fixture cannot distinguish \"release absent\" from \"API red\", which is precisely why the selftest stayed green over this path."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-09:dc380f0b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-09",
+      "updatedAt": "2026-12-09",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The bounded-wait design is sound (13-name set verified against build-macos's outputs, ordering guarantees attach ≤ publish, fail-closed gate, green selftest + guard test), but the initial draft probe conflates \"release not found\" with API failure — on every tag train whose draft no producer has created yet, `macos-app` reds in ~2 min without ever adopt-watching or dispatching, and the release still publishes without the DMGs (gh-2042 locks them out forever).\n\n**Key Issues**:\n- 🚨 `scripts/release_macos_app_assets.sh:188` — NOT_FOUND ≠ API failure: every non-first train of the day (this repo cuts a tag per push to main, ~6/day) has no draft at probe time; the fix's own adopt-or-dispatch path is unreachable there. Reproduced: 2 probe calls, no dispatch, `outcome=missed`, gate reds, tracker issue filed. The same workflow's `windows-app` precedent dispatches through this exact failure, and the script's own wait loop already tolerates probe blips.\n\n**Next Steps**:\n1. Treat release-not-found as \"set absent, draft pending\" → fall through to the adopt-or-dispatch loop (or lazy-create the draft first, per `release_lazy_draft.sh`); mirror `windows-app`'s probe-failure handling at `ci.yml:5555`\n2. Add a not-found fixture to `release_macos_app_assets_selftest.sh` (`GH_STUB_FAIL=1` cannot distinguish it — that is why this stayed green)\n\n**Advisory digest** (no thread):\n- `scripts/release_macos_app_assets.sh:188` — the two initial probe attempts run back-to-back with no delay (cosmetic once the finding above is fixed)\n- `scripts/release_macos_app_assets.sh:230` — `in_flight()` counts any in-flight `build-macos` run regardless of its tag, so a sibling train's dispatched child makes this train's adopt-wait wait for a set that will never land on its own tag (bounded by `timeout-minutes: 200`, read-only per gh-1903 — acceptable, noting the publish-delay cost)\n- `scripts/release_macos_app_assets_selftest.sh` — shellcheck SC1102/SC2155 warnings (arithmetic-as-command idiom; bash-shebanged file, suite green) — style only\n- `macos-app-gate` passes on the `release`-event arm whenever `waited-outcome=published-immutable` — a manually published draft lacking the set stays green on that arm; fine for the documented old-tag re-sign remediation, worth a comment in the script header"
+    }
+  ]
+}
