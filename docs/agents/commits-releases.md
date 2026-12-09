@@ -105,6 +105,33 @@
   (issue #544: build 160, boot refactor created the platform env before
   `WidgetsFlutterBinding.ensureInitialized`); boot stage order is pinned by
   `flutter_app/test/boot/app_boot_test.dart`.
+- macOS app set ON THE TAG TRAIN (gh-2718): the daily build-macos
+  `release-macos` leg is the NEXT-TAG-DRAFT pre-stager (gh-2050) — its
+  self-hosted fa-m5 leg serializes arm64 + x86_64 + notarization (~90 min)
+  and attaches the 13-asset mac set (4 versioned DMGs, 4 versioned
+  auto-update zips, `latest-mac.yml`, 4 stable-named copies) through the
+  gh-2042 gate. That alone lost the publish race every day: the tag
+  train's release-provenance published the same draft ~1 h in, the late
+  attach hit a PUBLISHED release, and `RELEASE_GATE_PUBLISHED_SKIP=1`
+  turned the gh-2042 refusal into a green skip that shipped nothing
+  (Windows won daily only because hosted windows-latest finishes inside
+  the window). The producer/consumer contract now: the tag train WAITS for
+  the set before it signs + publishes — ci.yml `macos-app` probes the
+  draft via `scripts/release_macos_app_assets.sh`, adopt-watches an
+  in-flight build-macos run read-only (gh-1903; the first train of the day
+  usually finds the daily pre-stager mid-flight for THIS tag) or dispatches
+  one pinned to THIS tag (`-f version=<tag> -f create_release=true`, the
+  gh-2637 windows-app precedent), bounded by the leg's timeout-minutes;
+  release-provenance needs it for ORDERING so the pre-publish window covers
+  the attach and `sha256sum fa-*` signs the DMGs with everything else (no
+  signed-checksums drift, gh-2042 AC1 intact); `macos-app-gate` re-probes
+  the PUBLISHED release and reds the train on a miss — never a green skip
+  that ships nothing. The DMGs stay OUT of `release_required_assets.txt`
+  (the flaky self-hosted runner must never hold the CLI/web/extension
+  train hostage): a dead fa-m5 only DELAYS the train by the bounded budget
+  and still publishes the CLI set, loud-red on the gate. The daily leg
+  remains the pre-stager / emergency producer; the set contract is pinned
+  by `scripts/release_macos_app_assets_selftest.sh`.
 - Lockfile policy (gh-1296 NG1): EVERY lockfile is committed and enforced —
   one inventory list in `scripts/check_lockfiles.sh` (7 files:
   `flutter_app/pubspec.lock`, `ios/Podfile.lock`, `macos/Podfile.lock`,
