@@ -10,6 +10,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/agent_service.dart';
 import 'package:fa/services/cloud/drive_lease_registry.dart';
+import 'package:fa/services/cloud/drive_session_lease_store.dart';
 import 'package:fa/services/session_parse_factory.dart';
 import 'package:fa/services/session_listing.dart';
 import 'package:fa/services/session_lease_host_stub.dart'
@@ -237,6 +238,7 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The sidecar path of the lease this manager holds, if driving leased.
   String? _heldLeasePath;
+  Timer? _leaseRetryTimer;
 
   /// Heartbeat keeping our lease live while a managed session is open.
   Timer? _leaseTimer;
@@ -1137,6 +1139,10 @@ final class FlutterSessionManager extends ChangeNotifier {
           '[fah][lease] ${metadata.id}: unenforced — no atomic publish '
           'backend (E5); driving without enforcement',
         );
+        // The drive registration lands AFTER boot, so a session resumed at
+        // start-up would never take its claim. Retry in the background
+        // until the claim is taken (or a foreign claim blocks it).
+        _scheduleDriveLeaseRetry(metadata);
       case LeaseRefused(:final reason):
         debugPrint(
           '[fah][lease] ${metadata.id}: REFUSED — lease store cannot '
@@ -1174,6 +1180,58 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// Keeps our lease live while the managed session is open (5s cadence,
   /// inside the 15s staleness window).
+  /// Background retries for a session whose claim could not be taken yet
+  /// (the drive extension registers after boot). Stops on success, on a
+  /// foreign live claim, or after the budget — never spins forever, never
+  /// blocks opening the session.
+  void _scheduleDriveLeaseRetry(SessionMetadata metadata) {
+    final store = leaseStore;
+    if (store is! DriveSessionLeaseStore) return;
+    _leaseRetryTimer?.cancel();
+    var attempts = 0;
+    _leaseRetryTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
+      if (attempts++ >= 30 || _heldLeasePath != null || leaseStore == null) {
+        timer.cancel();
+        return;
+      }
+      unawaited(() async {
+        try {
+          final result = await store.acquire(
+            sessionFilePath: metadata.path,
+            sessionId: metadata.id,
+            host: 'app',
+            bootId: _leaseBootId,
+            pid: appHostPid(),
+          );
+          switch (result) {
+            case LeaseAcquired():
+              if (_heldLeasePath != null) return;
+              _heldLeasePath = store.sidecarPath(metadata.path);
+              _startLeaseHeartbeat();
+              timer.cancel();
+              debugPrint('[fah][lease] ${metadata.id}: acquired on retry');
+            case LeaseBlocked():
+              debugPrint(
+                '[fah][lease] ${metadata.id}: blocked on retry — a live '
+                'foreign owner holds the session',
+              );
+              timer.cancel();
+            case LeaseUnenforced():
+              break;
+            case LeaseRefused(:final reason):
+              debugPrint(
+                '[fah][lease] ${metadata.id}: retry refused '
+                '(${reason.name})',
+              );
+              timer.cancel();
+          }
+        } on Object {
+          // Keep retrying until the budget runs out.
+        }
+      }());
+    });
+  }
+
   void _startLeaseHeartbeat() {
     _leaseTimer?.cancel();
     _leaseTimer = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -1188,6 +1246,8 @@ final class FlutterSessionManager extends ChangeNotifier {
   void _releaseDriveLease() {
     _leaseTimer?.cancel();
     _leaseTimer = null;
+    _leaseRetryTimer?.cancel();
+    _leaseRetryTimer = null;
     final path = _heldLeasePath;
     _heldLeasePath = null;
     final store = leaseStore;

@@ -195,6 +195,19 @@ void main() {
     );
   });
 
+  test('heartbeat and release work through the sidecar path', () async {
+    final a = store();
+    await acquire(a, bootId: 'A');
+    final sidecar = a.sidecarPath('/sessions/s1.jsonl');
+    clock = clock.add(const Duration(seconds: 10));
+    expect(await a.heartbeat(sidecar, 'A'), isA<LeaseBeatRenewed>());
+    // The heartbeat refreshed the REAL claim: the lease is still live.
+    clock = clock.add(const Duration(seconds: 10));
+    expect(await acquire(store(), bootId: 'B'), isA<LeaseBlocked>());
+    await a.release(sidecar, 'A');
+    expect(await acquire(store(), bootId: 'B'), isA<LeaseAcquired>());
+  });
+
   test('an unreachable drive never blocks the user (fail-open)', () async {
     drive.offline = true;
     expect(await acquire(store(), bootId: 'A'), isA<LeaseUnenforced>());
@@ -215,6 +228,12 @@ void main() {
       '/sessions/s1.jsonl.lease.json',
     );
     expect(store().sidecarPath('/sessions/s1.jsonl'), contains('.lease.json'));
+    // The driver passes the sidecar path back into heartbeat/release:
+    // resolving it again must not append a second suffix.
+    expect(
+      DriveSessionLeaseStore.leasePathFor('/sessions/s1.jsonl.lease.json'),
+      '/sessions/s1.jsonl.lease.json',
+    );
     expect(jsonEncode({'ok': true}), isNotEmpty);
   });
 }

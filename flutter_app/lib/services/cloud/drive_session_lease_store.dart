@@ -47,6 +47,12 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
     if (!path.startsWith('/')) path = '/$path';
     if (path == '/drive') path = '/';
     if (path.startsWith('/drive/')) path = path.substring('/drive'.length);
+    // Idempotent: the driver hands `heartbeat`/`release` the SIDECAR path
+    // it kept from `sidecarPath` (the file store survives that because its
+    // sidecar name no longer ends in `.jsonl`); appending again would
+    // target `<session>.lease.json.lease.json` and silently never refresh
+    // or release the real claim.
+    if (path.endsWith('.lease.json')) return path;
     return '$path.lease.json';
   }
 
