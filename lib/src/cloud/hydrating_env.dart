@@ -165,6 +165,10 @@ final class HydratingEnv extends ForwardingFs
     }
   }
 
+  /// Exposed for tests: whether [relative] (mount-relative) is local-only
+  /// state that never syncs.
+  static bool isServicePath(String relative) => _isServicePath(relative);
+
   /// Whether [relative] (mount-relative) is harness bookkeeping that never
   /// syncs.
   static bool _isServicePath(String relative) {
@@ -172,7 +176,15 @@ final class HydratingEnv extends ForwardingFs
     final segments = relative.split('/');
     if (segments.first == '.fah') return true;
     final name = segments.last;
-    return name == '.listing-index.json' || name == '.listing-index.json.tmp';
+    if (name == '.listing-index.json' || name == '.listing-index.json.tmp') {
+      return true;
+    }
+    // Per-DEVICE state, not workspace content: every boot rewrites the
+    // device's last active session and host connection, so syncing them
+    // manufactured a conflict on each device without the owner touching
+    // anything («Conflict — choose a version», count 2 in a fresh incognito
+    // window).
+    return name == 'last_active_session.json' || name == 'last_connection.json';
   }
 
   String _sandboxPath(DrivePath path) {
