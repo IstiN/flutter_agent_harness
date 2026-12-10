@@ -482,6 +482,7 @@ final class DriveSyncWiring extends ChangeNotifier
     // complete when start() returns, keeping call-counting tests
     // deterministic) and then signal hosts to refresh cached listings.
     await _initialPull(controller);
+    _startPolling(controller);
     await _adoptLocalOnly(controller);
     _log(
       'Files = Drive wired (mode: ${syncConfig.mode.name}, '
@@ -589,6 +590,35 @@ final class DriveSyncWiring extends ChangeNotifier
       return DrivePath.parse(syncEnv.mapPath(sandboxPath));
     } on Object {
       return null;
+    }
+  }
+
+  /// How often an open app re-checks the cloud. The owner wrote in one
+  /// window, switched to another and «ничего не появилось»: the mount only
+  /// pulled at boot, so a second device never caught up while it stayed
+  /// open. One listing round-trip every few seconds keeps them together.
+  static const Duration pollInterval = Duration(seconds: 12);
+
+  bool _polling = false;
+
+  /// Starts the background pull loop (idempotent, cancelled on dispose).
+  void _startPolling(DriveSyncController controller) {
+    _pollTimer?.cancel();
+    if (_disposed) return;
+    _pollTimer = Timer.periodic(pollInterval, (_) {
+      if (_disposed || _polling) return;
+      _polling = true;
+      unawaited(
+        _pollOnce(controller).whenComplete(() => _polling = false),
+      );
+    });
+  }
+
+  Future<void> _pollOnce(DriveSyncController controller) async {
+    try {
+      await controller.pull();
+    } on Object catch (error) {
+      _log('periodic drive pull failed: $error', level: 90);
     }
   }
 
