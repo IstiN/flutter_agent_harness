@@ -149,6 +149,11 @@ final class HydratingEnv extends ForwardingFs
     final sc = scope;
     if (!_inMount(path) || eng == null || sc == null) return null;
     final relative = _stripDriveRootSegment(_relativeOf(path));
+    // Harness bookkeeping is local-only: `.fah` holds bash-job logs and
+    // runtime state (75 such files reached the owner's cloud), and the
+    // derived `.listing-index.json` is rewritten on every listing, so
+    // syncing it re-opens a conflict forever. Both stay out of the mount.
+    if (_isServicePath(relative)) return null;
     try {
       return relative.isEmpty
           ? DrivePath.parse(driveRoot)
@@ -158,6 +163,16 @@ final class HydratingEnv extends ForwardingFs
       // names) keep such files local-only: capture and hydration skip them.
       return null;
     }
+  }
+
+  /// Whether [relative] (mount-relative) is harness bookkeeping that never
+  /// syncs.
+  static bool _isServicePath(String relative) {
+    if (relative.isEmpty) return false;
+    final segments = relative.split('/');
+    if (segments.first == '.fah') return true;
+    final name = segments.last;
+    return name == '.listing-index.json' || name == '.listing-index.json.tmp';
   }
 
   String _sandboxPath(DrivePath path) {

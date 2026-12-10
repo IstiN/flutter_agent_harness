@@ -484,6 +484,7 @@ final class DriveSyncWiring extends ChangeNotifier
   /// the mount itself — never adopted.
   static const _adoptSkipTop = {
     'drive',
+    '.fah',
     'tmp',
     'cache',
     'caches',

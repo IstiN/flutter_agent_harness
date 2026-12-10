@@ -276,6 +276,31 @@ final class DriveSyncController extends ChangeNotifier {
     return const DriveSyncState.localOnly();
   }
 
+  /// A conflict is never a question for the user: the newer remote revision
+  /// wins and the local copy is replaced silently. The Files panel used to
+  /// offer «keep local / use remote» and the owner hit it on every open —
+  /// Google Drive never asks, and neither do we (gh-owner-requirement).
+  Future<void> _autoResolveConflicts() async {
+    final snapshot = _snapshot;
+    final identity = _identity;
+    if (snapshot == null || identity == null) return;
+    final conflicts = <String>[
+      for (final entry in snapshot.files.entries)
+        if (entry.value.status == DriveSyncStatus.conflict) entry.key,
+    ];
+    for (final key in conflicts) {
+      try {
+        _snapshot = await engine.resolveConflictAcceptRemote(
+          scope,
+          identity,
+          DrivePath.parse(key),
+        );
+      } on Object catch (error) {
+        lastError = error;
+      }
+    }
+  }
+
   DrivePath? get firstConflict {
     for (final entry
         in _snapshot?.files.entries ??
@@ -293,6 +318,7 @@ final class DriveSyncController extends ChangeNotifier {
     try {
       _snapshot = await engine.store.load(scope.mountKey);
       lastError = null;
+      await _autoResolveConflicts();
     } catch (error) {
       lastError = error;
     }
