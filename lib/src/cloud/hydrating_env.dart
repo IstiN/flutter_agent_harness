@@ -292,8 +292,11 @@ final class HydratingEnv extends ForwardingFs
     final drivePath = _drivePath(aligned);
     if (drivePath != null) {
       final inner = await delegate.fileInfo(mapPath(path));
-      if (inner.isOk) return inner;
       final state = await _stateFor(drivePath);
+      if (inner.isOk) {
+        if (state == null || !state.contentLocal) return inner;
+        return Ok(_withCloudMtime(inner.valueOrNull!, state));
+      }
       if (state != null && !state.contentLocal) {
         return Ok(_placeholderInfo(aligned, state));
       }
@@ -333,7 +336,17 @@ final class HydratingEnv extends ForwardingFs
       final state = entry.value;
       if (entry.key.startsWith(prefix)) cloudOnly = true;
       if (state.contentLocal && inner.isOk) {
-        continue; // hydrated rows: the inner env lists them
+        // Hydrated rows come from the inner env, but their local mtime is
+        // the moment the bytes were written — the sidebar then showed every
+        // synced session as «сейчас» on a device that had synced, while a
+        // fresh device (nothing local) showed the real dates.
+        if (!entry.key.startsWith(prefix)) continue;
+        final relative = entry.key.substring(prefix.length);
+        if (relative.isEmpty || relative.contains('/')) continue;
+        final local = children[relative];
+        if (local == null) continue;
+        children[relative] = _withCloudMtime(local, state);
+        continue;
       }
       if (!entry.key.startsWith(prefix)) continue;
       final relative = entry.key.substring(prefix.length);
@@ -364,6 +377,22 @@ final class HydratingEnv extends ForwardingFs
 
   /// gh-2631 R5.3: a directory placeholder presents as a directory — the
   /// Files row renders a folder, never a zero-byte file.
+  /// [info] carries the CLOUD modification time when the drive knows it: a
+  /// hydration write stamps «now», which made the session list read
+  /// «сейчас» for every synced conversation.
+  FileInfo _withCloudMtime(FileInfo info, DriveFileState state) {
+    final cloud = state.modifiedAt?.millisecondsSinceEpoch ??
+        state.lastSyncedAt?.millisecondsSinceEpoch;
+    if (cloud == null || cloud == info.mtimeMs) return info;
+    return FileInfo(
+      name: info.name,
+      path: info.path,
+      kind: info.kind,
+      size: info.size,
+      mtimeMs: cloud,
+    );
+  }
+
   FileInfo _placeholderInfo(String sandboxPath, DriveFileState state) =>
       FileInfo(
         name: sandboxPath.split('/').last,
