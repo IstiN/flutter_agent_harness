@@ -1070,12 +1070,58 @@ final class FlutterSessionManager extends ChangeNotifier {
         }
       }
     } else {
+      // The drive listing hydrates in the background. On a device that has
+      // never synced, the first list is empty for a second or two and boot
+      // minted a fresh session — every new device silently started a new
+      // chat instead of opening the owner's («no reusable session
+      // (n/a persisted) — creating fresh»). Wait a bounded moment for the
+      // cloud only when a drive mount is actually decorating the env.
+      final late = env is HydratingEnv
+          ? await _awaitLateSessions()
+          : null;
+      if (late != null) {
+        debugPrint(
+          '[fah][sessions] boot: cloud sessions arrived — resuming '
+          '${late.id} instead of creating fresh',
+        );
+        try {
+          return await openSession(
+            late,
+            config: config,
+            serviceFactory: openFactory,
+          );
+        } on Object catch (error) {
+          debugPrint(
+            '[fah][sessions] boot: cloud pick ${late.id} failed to load '
+            '($error) — creating a fresh session',
+          );
+        }
+      }
       debugPrint(
         '[fah][sessions] boot: no reusable session '
         '(${cachedList?.length ?? 'n/a'} persisted) — creating fresh',
       );
     }
     return createSession(config: config, serviceFactory: createFactory);
+  }
+
+  /// Bounded wait for sessions that land from the drive right after boot
+  /// (the listing is a network round-trip; the app used to decide «creating
+  /// fresh» before it finished). Four one-second looks, then give up.
+  Future<SessionMetadata?> _awaitLateSessions() async {
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      List<SessionMetadata> list;
+      try {
+        list = await _listAcrossRoots();
+      } on Object {
+        continue;
+      }
+      if (list.isEmpty) continue;
+      final reusable = await findReusableSession(cachedSessionList: list);
+      if (reusable != null && !_tooLarge(reusable)) return reusable;
+    }
+    return null;
   }
 
   /// Switches the active session without aborting its run.
