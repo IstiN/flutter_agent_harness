@@ -1597,7 +1597,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
       // The DEVICES section (issue #2062 chunk 16): signed-in accounts
       // only — guests have no machines to show. Same rail semantics as
       // Local/Activity (a root section destination).
-      if (widget.networkSessions?.hasAccount ?? false)
+      // A host-only profile has no network service at all (the owner's
+      // AIN build: `/api/networks/mine` answers 404), so a signed-in
+      // account still saw a «Устройства» section that could only open an
+      // empty page. The policy flag hides it with the Networks surface.
+      if (networksVisible && (widget.networkSessions?.hasAccount ?? false))
         MessengerRailDestination(
           rowKey: const ValueKey('messengerPrimaryNav-devices'),
           icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.devices),
