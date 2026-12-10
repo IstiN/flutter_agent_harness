@@ -33,6 +33,12 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   /// constructed, so the provider is resolved per call (null while the
   /// extension has not registered — every method then fails open).
   final RemoteDriveProvider? Function() _providerOf;
+
+  /// The claim this process created, so the 5s heartbeat is ONE upload
+  /// instead of list+download+upload (three round-trips every five
+  /// seconds was visible on a slow link).
+  String? _claimId;
+  String? _claimRevision;
   final DateTime Function() _now;
 
   /// How old a heartbeat may be before its owner counts as dead.
@@ -91,13 +97,25 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
     return SessionLease.fromJson(decoded.cast<String, dynamic>());
   }
 
+  SessionLease? _lastLease;
+
+  SessionLease _renewed(SessionLease lease) => SessionLease(
+    host: lease.host,
+    sessionId: lease.sessionId,
+    pid: lease.pid,
+    bootId: lease.bootId,
+    heartbeatAt: _now().toUtc().toIso8601String(),
+    acquiredAt: lease.acquiredAt,
+    sessionName: lease.sessionName,
+  );
+
   bool _isLive(SessionLease lease) {
     final beat = DateTime.tryParse(lease.heartbeatAt)?.toUtc();
     if (beat == null) return false;
     return _now().toUtc().difference(beat) <= staleAfter;
   }
 
-  Future<void> _write(
+  Future<DriveItemMeta> _write(
     String path,
     SessionLease lease, {
     String? baseRevision,
@@ -113,7 +131,10 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
         baseRevision: baseRevision,
       ),
     );
-    await handle.upload(Stream<List<int>>.value(bytes));
+    final meta = await handle.upload(Stream<List<int>>.value(bytes));
+    _claimId = meta.id;
+    _claimRevision = meta.revision;
+    return meta;
   }
 
   @override
@@ -173,6 +194,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
         }
         try {
           await _write(path, claim);
+          _lastLease = claim;
           return LeaseAcquired(claim);
         } on Object {
           // Someone claimed it between our read and our create.
@@ -191,26 +213,32 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
 
   @override
   Future<LeaseBeat> heartbeat(String sessionFilePath, String bootId) async {
+    final path = leasePathFor(sessionFilePath);
+    final cachedId = _claimId;
+    if (cachedId != null) {
+      // Steady state: ONE call. A revision that moved means someone else
+      // acted on the claim — fall through to the careful path.
+      try {
+        final lease = _lastLease;
+        if (lease == null) throw StateError('no cached claim');
+        final next = _renewed(lease);
+        await _write(path, next, baseRevision: _claimRevision);
+        _lastLease = next;
+        return const LeaseBeatRenewed();
+      } on Object {
+        _claimId = null;
+        _claimRevision = null;
+      }
+    }
     try {
-      final path = leasePathFor(sessionFilePath);
       final item = await _find(path);
       if (item == null) return const LeaseBeatRenewed();
       final lease = await _read(item);
       if (lease == null) return const LeaseBeatRenewed();
       if (lease.bootId != bootId) return LeaseBeatLost(lease);
-      await _write(
-        path,
-        SessionLease(
-          host: lease.host,
-          sessionId: lease.sessionId,
-          pid: lease.pid,
-          bootId: lease.bootId,
-          heartbeatAt: _now().toUtc().toIso8601String(),
-          acquiredAt: lease.acquiredAt,
-          sessionName: lease.sessionName,
-        ),
-        baseRevision: item.revision,
-      );
+      final renewed = _renewed(lease);
+      await _write(path, renewed, baseRevision: item.revision);
+      _lastLease = renewed;
       return const LeaseBeatRenewed();
     } on Object catch (error) {
       return LeaseBeatIoFailed(
@@ -221,6 +249,19 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
 
   @override
   Future<void> release(String sessionFilePath, String bootId) async {
+    final cachedId = _claimId;
+    if (cachedId != null) {
+      try {
+        await _provider.delete(cachedId, baseRevision: _claimRevision);
+        _claimId = null;
+        _claimRevision = null;
+        _lastLease = null;
+        return;
+      } on Object {
+        _claimId = null;
+        _claimRevision = null;
+      }
+    }
     try {
       final item = await _find(leasePathFor(sessionFilePath));
       if (item == null) return;
