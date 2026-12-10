@@ -51,52 +51,6 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "issue-2432": [
-    {
-      "leg": "dev",
-      "at": "2026-11-26T07:27:39Z",
-      "prompt": 12923,
-      "completion": 0,
-      "total": 12923,
-      "cacheRead": 0,
-      "requests": 1,
-      "source": "estimated",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "dev",
-      "at": "2026-11-26T07:36:57Z",
-      "prompt": 13591,
-      "completion": 0,
-      "total": 13591,
-      "cacheRead": 0,
-      "requests": 1,
-      "source": "estimated",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "dev",
-      "at": "2026-11-26T07:46:11Z",
-      "prompt": 14258,
-      "completion": 0,
-      "total": 14258,
-      "cacheRead": 0,
-      "requests": 1,
-      "source": "estimated",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "dev",
-      "at": "2026-11-26T09:11:19Z",
-      "prompt": 2382149,
-      "completion": 59588,
-      "total": 2441737,
-      "cacheRead": 15779904,
-      "requests": 150,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-2428": [
     {
       "leg": "rework",
@@ -7577,6 +7531,19 @@
       "total": 207823,
       "cacheRead": 1498560,
       "requests": 45,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    }
+  ],
+  "issue-2735": [
+    {
+      "leg": "dev",
+      "at": "2026-12-10T10:01:23Z",
+      "prompt": 78394,
+      "completion": 26121,
+      "total": 104515,
+      "cacheRead": 1631616,
+      "requests": 35,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
