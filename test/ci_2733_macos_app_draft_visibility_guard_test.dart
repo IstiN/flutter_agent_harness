@@ -82,11 +82,26 @@ Map<String, String> runScripts(YamlMap ci) {
 
 /// True when the script invokes the waiter's `run` subcommand —
 /// `release_macos_app_assets.sh run <tag>` (the DRAFT-window waiter).
+///
+/// Matches the literal-path form (`bash scripts/release_macos_app_assets.sh
+/// run "$TAG"`) and — gh-2733 review hardening — a shell-variable
+/// indirection (`WAITER=<path>; "$WAITER" run "$TAG"`): a `$VAR`/`${VAR}`
+/// reference immediately followed by the `run` subcommand, credited only
+/// when the waiter path is referenced somewhere in the script, so a
+/// capture-into-a-variable refactor cannot regress past the guard
+/// silently (the detector fails closed).
 bool invokesDraftWindowWaiter(String script) {
-  final pattern = RegExp(
-    RegExp.escape(waiterScript) + r'\s+(?:"?\$?\{?[A-Za-z_][A-Za-z0-9_]*\}?"?\s+)?run\b',
+  final literalRun = RegExp(
+    RegExp.escape(waiterScript) +
+        r'\s+(?:"?\$?\{?[A-Za-z_][A-Za-z0-9_]*\}?"?\s+)?run\b',
   );
-  return pattern.hasMatch(script);
+  if (literalRun.hasMatch(script)) return true;
+  // Variable-indirected invocation: `"$WAITER" run` / `$WAITER run` /
+  // `"${WAITER}" run`. Only credited when the script references the waiter
+  // path somewhere — otherwise `$VAR run` text unrelated to the waiter is
+  // not a waiter call.
+  if (!script.contains(waiterScript)) return false;
+  return RegExp(r'"?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?\s+run\b').hasMatch(script);
 }
 
 void main() {
@@ -94,51 +109,112 @@ void main() {
   final ci = loadYaml(yml) as YamlMap;
   final jobs = ci['jobs'] as YamlMap;
 
-  test('AC1: macos-app declares contents: write (draft-release visibility)',
-      () {
-    final job = jobs['macos-app'] as YamlMap?;
-    expect(job, isNotNull, reason: 'ci.yml must keep the macos-app job');
-    final permission = contentsPermission(job!);
-    expect(
-      permission,
-      'write',
-      reason:
-          'gh-2733: the macos-app job judges the macOS app set on the '
-          'still-DRAFT release (gh release view), and GitHub hides draft '
-          'releases from tokens without write access — with contents: read '
-          'every draft probe 404s (rc 3), judge() silently misses, and the '
-          'final-wait loop spins to the 200-min job timeout (run '
-          '48448247255). windows-app (gh-2637) is the precedent: its draft '
-          'probe rides contents: write.',
-    );
+  group('invokesDraftWindowWaiter detector (gh-2733 review hardening)', () {
+    test('matches the literal-path form used by ci.yml (macos-app wait)', () {
+      const literal =
+          'bash scripts/release_macos_app_assets.sh run '
+          '"\${GITHUB_REF_NAME}" \\\n    --timeout-mins 200';
+      expect(invokesDraftWindowWaiter(literal), isTrue);
+    });
+
+    test(r'matches a variable-indirected invocation ("$WAITER" run "$TAG")', () {
+      // The exact refactor the gh-2733 review thread calls out: the path
+      // captured into a shell variable, then invoked as `"$WAITER" run`.
+      const indirected =
+          'WAITER=scripts/release_macos_app_assets.sh; "\$WAITER" run "\$TAG"';
+      expect(
+        invokesDraftWindowWaiter(indirected),
+        isTrue,
+        reason:
+            r'a $VAR-indirection must not dodge the draft-visibility '
+            'guard (the detector must fail closed, not open)',
+      );
+    });
+
+    test(r'matches quoted-assignment and "${WAITER}" indirection', () {
+      const quoted =
+          'WAITER="scripts/release_macos_app_assets.sh"\n'
+          '"\$WAITER" run "\$TAG"';
+      const braced =
+          'WAITER="scripts/release_macos_app_assets.sh"\n'
+          '"\${WAITER}" run "\$TAG"';
+      expect(invokesDraftWindowWaiter(quoted), isTrue);
+      expect(invokesDraftWindowWaiter(braced), isTrue);
+    });
+
+    test('matches the unquoted-assignment indirection form', () {
+      const unquoted =
+          'WAITER=scripts/release_macos_app_assets.sh\n'
+          '\$WAITER run "\$TAG"';
+      expect(invokesDraftWindowWaiter(unquoted), isTrue);
+    });
+
+    test('never flags the post-publish-gate subcommand', () {
+      const gate =
+          'bash scripts/release_macos_app_assets.sh post-publish-gate "\$TAG"';
+      const gateIndirected =
+          'WAITER=scripts/release_macos_app_assets.sh\n'
+          '"\$WAITER" post-publish-gate "\$TAG"';
+      expect(invokesDraftWindowWaiter(gate), isFalse);
+      expect(invokesDraftWindowWaiter(gateIndirected), isFalse);
+    });
+
+    test('variable arm only fires when the waiter path is referenced', () {
+      const unrelated = 'echo "\$SOMEVAR"\ngh run watch "\$RUN_ID"';
+      expect(invokesDraftWindowWaiter(unrelated), isFalse);
+    });
   });
 
   test(
-      'AC2: every job invoking the draft-window waiter (release_macos_app_assets.sh run) '
-      'declares contents: write',
-      () {
-    final offenders = <String>[];
-    runScripts(ci).forEach((key, script) {
-      if (!invokesDraftWindowWaiter(script)) return;
-      final jobKey = key.split(' / ').first;
-      final job = jobs[jobKey] as YamlMap?;
-      if (job == null) return; // step lives in a composite action, not a job
-      if (contentsPermission(job) != 'write') {
-        final perm = contentsPermission(job);
-        offenders.add('$jobKey (contents: ${perm.isEmpty ? '<unset>' : perm})');
-      }
-    });
-    expect(
-      offenders,
-      isEmpty,
-      reason:
-          'gh-2733: `release_macos_app_assets.sh run` judges the macOS app '
-          'set on the DRAFT release; a job running it under contents: read '
-          'cannot see the draft (GitHub hides drafts from read-only tokens), '
-          'every probe 404s into the silent rc-3 path, and the bounded wait '
-          'burns its whole timeout blind. Draft-window waiters must hold '
-          'contents: write (gh-2637 windows-app precedent). Offenders: '
-          '$offenders',
-    );
-  });
+    'AC1: macos-app declares contents: write (draft-release visibility)',
+    () {
+      final job = jobs['macos-app'] as YamlMap?;
+      expect(job, isNotNull, reason: 'ci.yml must keep the macos-app job');
+      final permission = contentsPermission(job!);
+      expect(
+        permission,
+        'write',
+        reason:
+            'gh-2733: the macos-app job judges the macOS app set on the '
+            'still-DRAFT release (gh release view), and GitHub hides draft '
+            'releases from tokens without write access — with contents: read '
+            'every draft probe 404s (rc 3), judge() silently misses, and the '
+            'final-wait loop spins to the 200-min job timeout (run '
+            '48448247255). windows-app (gh-2637) is the precedent: its draft '
+            'probe rides contents: write.',
+      );
+    },
+  );
+
+  test(
+    'AC2: every job invoking the draft-window waiter (release_macos_app_assets.sh run) '
+    'declares contents: write',
+    () {
+      final offenders = <String>[];
+      runScripts(ci).forEach((key, script) {
+        if (!invokesDraftWindowWaiter(script)) return;
+        final jobKey = key.split(' / ').first;
+        final job = jobs[jobKey] as YamlMap?;
+        if (job == null) return; // step lives in a composite action, not a job
+        if (contentsPermission(job) != 'write') {
+          final perm = contentsPermission(job);
+          offenders.add(
+            '$jobKey (contents: ${perm.isEmpty ? '<unset>' : perm})',
+          );
+        }
+      });
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'gh-2733: `release_macos_app_assets.sh run` judges the macOS app '
+            'set on the DRAFT release; a job running it under contents: read '
+            'cannot see the draft (GitHub hides drafts from read-only tokens), '
+            'every probe 404s into the silent rc-3 path, and the bounded wait '
+            'burns its whole timeout blind. Draft-window waiters must hold '
+            'contents: write (gh-2637 windows-app precedent). Offenders: '
+            '$offenders',
+      );
+    },
+  );
 }
