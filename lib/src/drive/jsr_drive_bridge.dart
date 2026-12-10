@@ -406,10 +406,47 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
     int offset = 0,
   }) async {
     DrivePaths.validate(folderPath);
+    // A caller that names no page size expects the WHOLE listing, and the
+    // platform caps a page at 100 items. Returning the first page silently
+    // truncated the cloud: past 100 items the second device never saw the
+    // sessions stored beyond the cap (owner report — «two devices don't
+    // work»). Page through with an offset walk; a short page ends it.
+    if (limit == null) {
+      const pageSize = 100;
+      const maxPages = 200;
+      final pages = <DriveItemMeta>[];
+      var cursor = offset;
+      for (var page = 0; page < maxPages; page++) {
+        final one = await _listPage(
+          folderPath,
+          recursive: recursive,
+          limit: pageSize,
+          offset: cursor,
+        );
+        pages.addAll(one.items);
+        if (one.items.length < pageSize) break;
+        cursor += one.items.length;
+      }
+      return DriveListResult(items: pages);
+    }
+    return _listPage(
+      folderPath,
+      recursive: recursive,
+      limit: limit,
+      offset: offset,
+    );
+  }
+
+  Future<DriveListResult> _listPage(
+    String folderPath, {
+    required bool recursive,
+    required int limit,
+    required int offset,
+  }) async {
     final result = await _call('list', {
       'path': folderPath,
       'recursive': recursive,
-      'limit': ?limit,
+      'limit': limit,
       'offset': offset,
     });
     if (result is! Map) {
