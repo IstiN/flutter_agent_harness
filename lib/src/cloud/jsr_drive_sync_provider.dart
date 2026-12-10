@@ -97,12 +97,36 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
   ) async {
     final extensionPath = _extensionPath(request.path);
     try {
-      final page = await _bridge.list(extensionPath, recursive: true);
-      return DriveResult.ok(_itemsFromMetas(page.items));
+      // The platform caps a page (100 items). Everything past that used to
+      // be truncated SILENTLY: once the cloud held more than a page, the
+      // second device saw only the first page and treated the rest of its
+      // sessions as absent (owner report — two devices, 0 sessions). Page
+      // until a short page, with a hard stop so a misbehaving backend can
+      // never spin here.
+      final items = <DriveItemMeta>[];
+      var offset = 0;
+      for (var page = 0; page < _maxListPages; page++) {
+        final result = await _bridge.list(
+          extensionPath,
+          recursive: true,
+          limit: _listPageSize,
+          offset: offset,
+        );
+        items.addAll(result.items);
+        if (result.items.length < _listPageSize) break;
+        offset += result.items.length;
+      }
+      return DriveResult.ok(_itemsFromMetas(items));
     } on DriveProviderError catch (error) {
       return DriveResult.failure(_failureFor(error));
     }
   }
+
+  /// The page size the platform honours; a short page means the end.
+  static const int _listPageSize = 100;
+
+  /// Hard stop for the paging loop (200 pages = 20k entries).
+  static const int _maxListPages = 200;
 
   @override
   Future<DriveResult<RemoteDriveItem>> get(
