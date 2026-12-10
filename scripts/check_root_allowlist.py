@@ -59,6 +59,7 @@ ALLOWED = frozenset({
     "bin",
     "blog",
     "browser_ext",
+    "data",  # data/model-pricing.json — SM tick pricing table, engine canonical path (gh-2731)
     "changelog",  # per-change changelog entries + archive (gh-2463)
     "docs",
     "example",
