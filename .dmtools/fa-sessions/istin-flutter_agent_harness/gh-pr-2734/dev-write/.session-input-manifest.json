@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-10T06:56:07.931Z",
+  "ticketKey": "pr-2734",
+  "headSha": "ad4e82a4f4721531ef429db22812a7ff9464a71b",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:bd36ccfc9c1a2e42",
+      "size": 9277
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:b9eda1e41212d5cf",
+      "size": 5744
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:fe05919e954499c6",
+      "size": 2766
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:561b9779ee7ffe1b",
+      "size": 430
+    },
+    "request.md": {
+      "hash": "fnv1a64:5293b7bbae10e5b8",
+      "size": 95
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:a7765cfa01ed533e",
+      "size": 848
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:f5ed4868c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:8d0ab266f4ad4681",
+      "size": 148
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:5293b7bbae10e5b8",
+      "size": 95
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7CKyMz",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/ci_2733_macos_app_draft_visibility_guard_test.dart:87",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: test file is not `dart format` clean**\n\n`dart format --output=none test/ci_2733_macos_app_draft_visibility_guard_test.dart`\n(Dart SDK 3.14.2 — the same SDK that reports **0 changed** on every sibling\n`test/ci_*_guard_test.dart`) reports `Changed` on this file: the `RegExp`\nconcatenation at line 87 and the `test(...)` bodies (lines 96–119) drift from\nthe repo's formatter output. The repo invariant is \"analyze + format clean\"\n(AGENTS.md, Quality gates) — the pre-commit hook would have self-healed this;\nit was bypassed on commit.\n\nNo CI gate reddens (CI runs no format check), so this is cosmetic — but since\nthe whole point of this PR is un-reddening CI, keep the tree gate-clean:\n\n```bash\ndart format test/ci_2733_macos_app_draft_visibility_guard_test.dart\n```\n\nNo behavioral change; zero test-output impact."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7CKyP9",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/ci_2733_macos_app_draft_visibility_guard_test.dart:85",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the AC2 detector silently misses a variable-indirected invocation**\n\n`invokesDraftWindowWaiter` only matches when the literal\n`scripts/release_macos_app_assets.sh` text is whitespace-adjacent to `run`:\n\n```dart\nRegExp.escape(waiterScript) + r'\\s+(?:\"?\\$?\\{?[A-Za-z_][A-Za-z0-9_]*\\}?\"?\\s+)?run\\b'\n```\n\nAC2's stated contract is \"**never-again across EVERY ci.yml job**\" — but a\nfuture refactor as simple as `WAITER=scripts/release_macos_app_assets.sh; \"$WAITER\" run \"$TAG\"`\nescapes the pattern entirely: the guard passes green while the regressed\njob goes draft-blind again, i.e. the exact silent failure this PR fixes\nreturns **without the guard noticing** (it fails open, not closed).\n\nToday's ci.yml uses the literal path, so the guard is currently correct —\nthis is future-proofing, not a defect. Suggested hardening (either works):\n\n- add a second arm for a shell-variable reference: `\\$\\{?[A-Za-z_]\\w*\\}?\\s+run\\b`\n  when the script path appears anywhere in the script, or\n- treat \"script referenced but never `run`-adjacent\" as a detector warning\n  (`::warning::` / explicit expect-fail listing) so indirection is loud.\n\nFeel free to defer to a follow-up; mergeable as-is."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-10:300f6ec4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-10",
+      "updatedAt": "2026-12-10",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: test file is not `dart format` clean**\n\n`dart format --output=none test/ci_2733_macos_app_draft_visibility_guard_test.dart`\n(Dart SDK 3.14.2 — the same SDK that reports **0 changed** on every sibling\n`test/ci_*_guard_test.dart`) reports `Changed` on this file: the `RegExp`\nconcatenation at line 87 and the `test(...)` bodies (lines 96–119) drift from\nthe repo's formatter output. The repo invariant is \"analyze + format clean\"\n(AGENTS.md, Quality gates) — the pre-commit hook would have self-healed this;\nit was bypassed on commit.\n\nNo CI gate reddens (CI runs no format check), so this is cosmetic — but since\nthe whole point of this PR is un-reddening CI, keep the tree gate-clean:\n\n```bash\ndart format test/ci_2733_macos_app_draft_visibility_guard_test.dart\n```\n\nNo behavioral change; zero test-output impact."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-10:baa0901c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-10",
+      "updatedAt": "2026-12-10",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: the AC2 detector silently misses a variable-indirected invocation**\n\n`invokesDraftWindowWaiter` only matches when the literal\n`scripts/release_macos_app_assets.sh` text is whitespace-adjacent to `run`:\n\n```dart\nRegExp.escape(waiterScript) + r'\\s+(?:\"?\\$?\\{?[A-Za-z_][A-Za-z0-9_]*\\}?\"?\\s+)?run\\b'\n```\n\nAC2's stated contract is \"**never-again across EVERY ci.yml job**\" — but a\nfuture refactor as simple as `WAITER=scripts/release_macos_app_assets.sh; \"$WAITER\" run \"$TAG\"`\nescapes the pattern entirely: the guard passes green while the regressed\njob goes draft-blind again, i.e. the exact silent failure this PR fixes\nreturns **without the guard noticing** (it fails open, not closed).\n\nToday's ci.yml uses the literal path, so the guard is currently correct —\nthis is future-proofing, not a defect. Suggested hardening (either works):\n\n- add a second arm for a shell-variable reference: `\\$\\{?[A-Za-z_]\\w*\\}?\\s+run\\b`\n  when the script path appears anywhere in the script, or\n- treat \"script referenced but never `run`-adjacent\" as a detector warning\n  (`::warning::` / explicit expect-fail listing) so indirection is loud.\n\nFeel free to defer to a follow-up; mergeable as-is."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-10:f846f2cb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-10",
+      "updatedAt": "2026-12-10",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The `contents: read` → `contents: write` flip on `macos-app` is the correct, minimal fix for gh-2733: the draft-visibility root cause is verified in-source (`probe_release` rc 3 on NOT_FOUND, `scripts/release_macos_app_assets.sh:155-158,208-232`), the gh-2637 `windows-app` precedent matches (`ci.yml:5529`), and the new guard test is green (2/2), analyzer-clean, and was verified to flip RED exactly on the regressed job while never false-flagging the `post-publish-gate` caller.\n\n**Key Issues**:\n- 🪶 NIT — `test/ci_2733_macos_app_draft_visibility_guard_test.dart` is not `dart format` clean (violates the AGENTS.md \"format clean\" invariant; self-heal on commit was bypassed).\n- 💡 SUGGESTION — the AC2 detector misses a variable-indirected `run` invocation, so a future refactor can regress past the guard silently.\n\n**Next Steps**:\n1. `dart format test/ci_2733_macos_app_draft_visibility_guard_test.dart`\n2. Optionally harden `invokesDraftWindowWaiter` against `$VAR`-indirection (follow-up OK)."
+    }
+  ]
+}
