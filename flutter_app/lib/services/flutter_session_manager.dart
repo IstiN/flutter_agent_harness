@@ -139,7 +139,7 @@ final class LeaseRefusedException implements Exception {
 /// the app became a second writer on a live-leased session. Web has no
 /// atomic publish (E5) and stays unenforced by design. Every production
 /// construction site must pass `leaseStore: defaultLeaseStore(env)`.
-FileSessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
+SessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
     kIsWeb ? null : FileSessionLeaseStore(env: env);
 
 final class FlutterSessionManager extends ChangeNotifier {
@@ -219,7 +219,7 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The ownership-lease store (from the shared env); null disables
   /// enforcement (tests, web) — the app then behaves exactly as before.
-  final FileSessionLeaseStore? leaseStore;
+  final SessionLeaseStore? leaseStore;
 
   /// Whether the persisted-session listing merges the shared macOS App
   /// Group root with [sessionsRoot]. Tests pass false to stay hermetic —
@@ -1148,7 +1148,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// Releases only a previous single-process app's lease. Live CLI leases
   /// and other hosts remain strictly non-takeover ownership boundaries.
   Future<void> _releasePreviousSingleProcessLease(
-    FileSessionLeaseStore store,
+    SessionLeaseStore store,
     SessionMetadata metadata,
   ) async {
     if (!singleProcessAppHost()) return;
