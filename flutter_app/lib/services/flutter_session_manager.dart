@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_lease_registry.dart';
 import 'package:fa/services/session_parse_factory.dart';
 import 'package:fa/services/session_listing.dart';
 import 'package:fa/services/session_lease_host_stub.dart'
@@ -140,7 +141,7 @@ final class LeaseRefusedException implements Exception {
 /// atomic publish (E5) and stays unenforced by design. Every production
 /// construction site must pass `leaseStore: defaultLeaseStore(env)`.
 SessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
-    kIsWeb ? null : FileSessionLeaseStore(env: env);
+    kIsWeb ? DriveLeaseRegistry.store : FileSessionLeaseStore(env: env);
 
 final class FlutterSessionManager extends ChangeNotifier {
   /// Creates a session manager.

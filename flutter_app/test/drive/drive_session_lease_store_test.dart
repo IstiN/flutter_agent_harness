@@ -1,0 +1,220 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:fa/services/cloud/drive_session_lease_store.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// A drive with the platform's create-if-absent + base-revision CAS.
+final class _FakeDrive implements RemoteDriveProvider {
+  final Map<String, DriveItemMeta> _meta = <String, DriveItemMeta>{};
+  final Map<String, Uint8List> _bytes = <String, Uint8List>{};
+  int _seq = 0;
+  bool offline = false;
+
+  void _guard() {
+    if (offline) throw StateError('drive offline');
+  }
+
+  @override
+  String get providerId => 'fake';
+
+  @override
+  DriveProviderCapabilities get capabilities =>
+      const DriveProviderCapabilities();
+
+  @override
+  Future<DriveListResult> list(
+    String folderPath, {
+    bool recursive = false,
+    int? limit,
+    int offset = 0,
+  }) async {
+    _guard();
+    final prefix = folderPath == '/' ? '/' : '$folderPath/';
+    return DriveListResult(
+      items: [
+        for (final entry in _meta.entries)
+          if (entry.key.startsWith(prefix)) entry.value,
+      ],
+    );
+  }
+
+  @override
+  Future<DriveUploadHandle> openUpload(DriveUploadIntent intent) async {
+    _guard();
+    final existing = _meta[intent.path];
+    if (intent.baseRevision == null) {
+      if (existing != null) throw StateError('409 already exists');
+    } else if (existing == null || existing.revision != intent.baseRevision) {
+      throw StateError('409 revision moved');
+    }
+    return _FakeHandle(this, intent);
+  }
+
+  Future<DriveItemMeta> commit(
+    DriveUploadIntent intent,
+    Stream<List<int>> body,
+  ) async {
+    final buffer = BytesBuilder(copy: false);
+    await for (final chunk in body) {
+      buffer.add(chunk);
+    }
+    final revision = 'r${++_seq}';
+    final meta = DriveItemMeta(
+      id: _meta[intent.path]?.id ?? 'id-$_seq',
+      path: intent.path,
+      name: intent.path.split('/').last,
+      isFolder: false,
+      size: buffer.length,
+      revision: revision,
+    );
+    _meta[intent.path] = meta;
+    _bytes[meta.id] = buffer.takeBytes();
+    return meta;
+  }
+
+  @override
+  Stream<List<int>> download(String id, {String? revision}) async* {
+    _guard();
+    yield _bytes[id]!;
+  }
+
+  @override
+  Future<DriveItemMeta> meta(String id) async {
+    _guard();
+    return _meta.values.firstWhere((item) => item.id == id);
+  }
+
+  @override
+  Future<void> delete(String id, {String? baseRevision}) async {
+    _guard();
+    final entry = _meta.entries.firstWhere((item) => item.value.id == id);
+    if (baseRevision != null && entry.value.revision != baseRevision) {
+      throw StateError('409 revision moved');
+    }
+    _bytes.remove(id);
+    _meta.remove(entry.key);
+  }
+
+  @override
+  Future<DriveChangeBatch> changes(String cursor) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<List<DriveItemVersion>> versions(String id) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<DriveItemMeta> rename(
+    String id,
+    String newPath, {
+    String? ifMatch,
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<DriveQuota> quota() async => throw UnimplementedError();
+}
+
+final class _FakeHandle implements DriveUploadHandle {
+  _FakeHandle(this._drive, this._intent);
+
+  final _FakeDrive _drive;
+  final DriveUploadIntent _intent;
+
+  @override
+  Future<DriveItemMeta> upload(Stream<List<int>> body) =>
+      _drive.commit(_intent, body);
+
+  @override
+  Future<void> abort() async {}
+}
+
+void main() {
+  late _FakeDrive drive;
+  late DateTime clock;
+  DriveSessionLeaseStore store() => DriveSessionLeaseStore(
+    provider: () => drive,
+    now: () => clock,
+  );
+
+  setUp(() {
+    drive = _FakeDrive();
+    clock = DateTime.utc(2026, 12, 10);
+  });
+
+  Future<LeaseAcquire> acquire(
+    DriveSessionLeaseStore store, {
+    required String bootId,
+    String path = '/sessions/s1.jsonl',
+  }) => store.acquire(
+    sessionFilePath: path,
+    sessionId: 's1',
+    host: 'app',
+    bootId: bootId,
+    pid: 1,
+  );
+
+  test('a second driver is blocked while the first holds a live lease', () async {
+    final a = store();
+    final b = store();
+    expect(await acquire(a, bootId: 'A'), isA<LeaseAcquired>());
+    expect(await acquire(b, bootId: 'B'), isA<LeaseBlocked>());
+  });
+
+  test('the heartbeat keeps the lease alive; release hands it over', () async {
+    final a = store();
+    final b = store();
+    await acquire(a, bootId: 'A');
+    clock = clock.add(const Duration(seconds: 10));
+    expect(
+      await a.heartbeat('/sessions/s1.jsonl', 'A'),
+      isA<LeaseBeatRenewed>(),
+    );
+    clock = clock.add(const Duration(seconds: 10));
+    expect(await acquire(b, bootId: 'B'), isA<LeaseBlocked>());
+    await a.release('/sessions/s1.jsonl', 'A');
+    expect(await acquire(b, bootId: 'B'), isA<LeaseAcquired>());
+  });
+
+  test('a stale lease is taken over', () async {
+    await acquire(store(), bootId: 'A');
+    clock = clock.add(const Duration(minutes: 5));
+    expect(await acquire(store(), bootId: 'B'), isA<LeaseAcquired>());
+  });
+
+  test('a foreign heartbeat is reported as lost', () async {
+    final a = store();
+    await acquire(a, bootId: 'A');
+    await store().release('/sessions/s1.jsonl', 'A');
+    await acquire(store(), bootId: 'B');
+    expect(
+      await a.heartbeat('/sessions/s1.jsonl', 'A'),
+      isA<LeaseBeatLost>(),
+    );
+  });
+
+  test('an unreachable drive never blocks the user (fail-open)', () async {
+    drive.offline = true;
+    expect(await acquire(store(), bootId: 'A'), isA<LeaseUnenforced>());
+    expect(await store().inspect('/sessions/s1.jsonl'), isA<LeaseInspect>());
+    expect(
+      (await store().inspect('/sessions/s1.jsonl')).state,
+      LeaseState.free,
+    );
+  });
+
+  test('the claim lives next to the session in the drive namespace', () {
+    expect(
+      DriveSessionLeaseStore.leasePathFor('/sessions/s1.jsonl'),
+      '/sessions/s1.jsonl.lease.json',
+    );
+    expect(
+      DriveSessionLeaseStore.leasePathFor('/drive/sessions/s1.jsonl'),
+      '/sessions/s1.jsonl.lease.json',
+    );
+    expect(store().sidecarPath('/sessions/s1.jsonl'), contains('.lease.json'));
+    expect(jsonEncode({'ok': true}), isNotEmpty);
+  });
+}

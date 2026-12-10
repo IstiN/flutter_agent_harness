@@ -18,6 +18,8 @@ import 'package:flutter/widgets.dart'
         Widget;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+
+import 'drive_lease_registry.dart';
 import 'package:flutter_agent_harness/src/network/network_account.dart'
     show jwtClaims;
 
@@ -420,6 +422,13 @@ final class DriveSyncWiring extends ChangeNotifier
         level: 900,
       );
     }
+    // Session ownership on web: publish the drive provider for the
+    // late-bound lease store (a second device then sees a live foreign
+    // claim instead of writing the same session).
+    DriveLeaseRegistry.provider = JsrBridgeRemoteDriveProvider(
+      registration: registration,
+      credentials: () async => networkSessions?.ensureFreshJwt(),
+    );
     final engine = DriveSyncEngine(
       provider: provider,
       store: _storeFactory(),
