@@ -290,8 +290,14 @@ jobs:
       # by app/build.gradle.kts into the (gitignored) build dir — no
       # key.properties dance. ANDROID_STRICT_RELEASE_SIGNING makes a
       # secret-less release build fail LOUDLY instead of debug-signing.
+      # gh-2736: through the shared bounded-retry action — one transient
+      # Maven Central 429 mid-build disables the repository for the rest
+      # of the Gradle invocation, and neither Gradle's internal budget
+      # (~3s) nor the flutter tool's 100ms re-entry outlives the window.
       - name: Build Android AAB
-        working-directory: flutter_app
+        uses: ./.github/actions/android-gradle-build-retry
+        with:
+          command: bundle exec fastlane android build_release
         env:
           # gh-1522: the AAB's versionName rides the derived tag version
           # (BUILD_NAME) — the committed pubspec is the static 0.0.0-dev
@@ -304,7 +310,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STRICT_RELEASE_SIGNING: 'true'
-        run: bundle exec fastlane android build_release
 
       - name: Verify AAB and validate bundle
         run: |
@@ -557,12 +562,22 @@ jobs:
       # with the SAME release key — only the applicationId differs), same
       # strict-signing posture: no silent debug-signed APKs. No Play
       # service account here — god never touches Play.
+      # gh-2736: through the shared bounded-retry action — THIS is the
+      # step that red'd the 2026-12-11 play leg (store row): one Maven
+      # Central 429 disabled the repository mid-build and
+      # :app_links:compileReleaseJavaWithJavac died on it; neither
+      # Gradle's ~3s internal budget nor the flutter tool's 100ms
+      # re-entry outlives the window. ONE variable ($FLAVOR, job-level
+      # env from the matrix) feeds BOTH the gradle flavor and the
+      # FA_FLAVOR dart-define; the gh-1522 version stamp rides the
+      # derived tag version (the committed pubspec stays 0.0.0-dev).
       - name: Build flavor APK
-        working-directory: flutter_app
+        uses: ./.github/actions/android-gradle-build-retry
+        with:
+          command: |-
+            flutter build apk --release --flavor "$FLAVOR" --dart-define=FA_FLAVOR="$FLAVOR" \
+              --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
         env:
-          # gh-1522: stamp the APK version strings from the derived tag
-          # version — the committed pubspec is the static 0.0.0-dev
-          # placeholder and never churns.
           BUILD_NUMBER: ${{ github.run_number }}
           BUILD_NAME: ${{ needs.version.outputs.version }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -570,12 +585,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_STRICT_RELEASE_SIGNING: 'true'
-        # ONE variable ($FLAVOR, job-level env from the matrix) feeds BOTH
-        # the gradle flavor and the FA_FLAVOR dart-define.
-        run: |
-          set -euo pipefail
-          flutter build apk --release --flavor "$FLAVOR" --dart-define=FA_FLAVOR="$FLAVOR" \
-            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
 
       - name: Verify flavor APK
         run: |
