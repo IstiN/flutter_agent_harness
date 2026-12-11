@@ -233,6 +233,26 @@ void main() {
       },
     );
 
+    test('revokeDevice DELETEs the encoded id with the account JWT', () async {
+      late http.Request captured;
+      final mock = MockClient((request) async {
+        captured = request;
+        return http.Response('', 204);
+      });
+      final deviceClient = FaNetworkClient(
+        baseUrl: Uri.parse('https://network.fa1.dev'),
+        httpClient: mock,
+        jwtToken: 'account-jwt',
+        sessionToken: '[REDACTED:Sensitive-Value]',
+      );
+
+      await deviceClient.revokeDevice('dev/1');
+
+      expect(captured.method, 'DELETE');
+      expect(captured.url.path, '/api/devices/dev%2F1');
+      expect(captured.headers['authorization'], 'Bearer account-jwt');
+    });
+
     test(
       'listDevices decodes the account envelope and revocation metadata',
       () async {

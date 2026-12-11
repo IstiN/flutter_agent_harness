@@ -482,7 +482,7 @@ class _FolderStrip extends StatelessWidget {
                             ),
                             if (selected)
                               Positioned(
-                                left: 0,
+                                right: 4,
                                 top:
                                     (LocalSessionsPanel.stripItemPitch -
                                         LocalSessionsPanel.stripCapsuleHeight) /

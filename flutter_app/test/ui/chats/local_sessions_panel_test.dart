@@ -336,14 +336,14 @@ void main() {
     expect(tester.getSize(design).height, LocalSessionsPanel.sessionRowPitch);
 
     // The selected folder wears the accent capsule flush to the strip's
-    // LEFT edge and its avatar re-renders as a rounded square (radius
+    // RIGHT edge and its avatar re-renders as a rounded square (radius
     // ~25% of the Ø50 avatar); the unselected one stays a circle.
     final capsule = tester.getRect(
       find.byKey(const ValueKey('localFolderSelectedCapsule')),
     );
     expect(capsule.width, LocalSessionsPanel.stripCapsuleWidth);
     expect(capsule.height, LocalSessionsPanel.stripCapsuleHeight);
-    expect(capsule.left, strip.left);
+    expect(capsule.right, moreOrLessEquals(strip.right - 4));
     final glassInset = MessengerGlassBodyInsets.topOf(
       tester.element(find.byKey(const ValueKey('localFoldersStrip'))),
     );

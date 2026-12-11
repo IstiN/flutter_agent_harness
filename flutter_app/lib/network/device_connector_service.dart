@@ -994,6 +994,20 @@ class DeviceConnectorService {
 
   /// Fetches the personal network's authoritative machine roster. Older
   /// enrollments without a personal network id have no REST roster to fetch.
+  /// Revokes [deviceId] from this account (`DELETE /api/devices/{id}`).
+  /// The caller refreshes the roster afterwards; the server drops the
+  /// device's roster rows on revoke.
+  Future<void> revokeDevice(String deviceId) async {
+    if (deviceId.isEmpty) {
+      throw ArgumentError.value(deviceId, 'deviceId', 'must not be empty');
+    }
+    final client = await sessionManager.accountClient();
+    if (client == null) {
+      throw StateError('not signed in — cannot remove the device');
+    }
+    await client.revokeDevice(deviceId);
+  }
+
   Future<List<DeviceInfo>> listNetworkDevices() async {
     final networkId = personalNetworkId;
     if (networkId == null || networkId.isEmpty) return const [];

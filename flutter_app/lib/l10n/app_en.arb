@@ -1555,6 +1555,36 @@
       }
     }
   },
+  "networkDeviceRemoveAction": "Remove device",
+  "@networkDeviceRemoveAction": {
+    "description": "Overflow-menu action revoking a remote account device"
+  },
+  "networkDeviceRemoveTitle": "Remove this device?",
+  "@networkDeviceRemoveTitle": {
+    "description": "Confirmation dialog title before revoking a device"
+  },
+  "networkDeviceRemoveBody": "{name} will be revoked from your account. Its sessions and roster rows stop syncing.",
+  "@networkDeviceRemoveBody": {
+    "description": "Confirmation dialog body naming the device to revoke",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "networkDeviceRemoveConfirm": "Remove",
+  "@networkDeviceRemoveConfirm": {
+    "description": "Destructive confirm button in the device-removal dialog"
+  },
+  "networkDeviceRemoveError": "Couldn’t remove the device: {error}",
+  "@networkDeviceRemoveError": {
+    "description": "Device-removal server or connectivity error",
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "noSessionsHint": "No sessions yet",
   "@noSessionsHint": {
     "description": "Muted hint under an expanded device node that has no agents or sessions"

@@ -178,7 +178,10 @@ final class MessengerAvatarStrip extends StatelessWidget {
                                 Positioned(
                                   // Keep the full 6pt capsule on-screen; a
                                   // zero inset clips it to an edge sliver.
-                                  left: 4,
+                                  // Right-edge placement (owner 2026-12-11):
+                                  // the selection marker sits on the side
+                                  // facing the content in every avatar strip.
+                                  right: 4,
                                   top:
                                       (MessengerDrilldownMetrics.itemPitch -
                                           MessengerDrilldownMetrics
