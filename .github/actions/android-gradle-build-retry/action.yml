@@ -1,0 +1,71 @@
+name: 'Android Gradle build (bounded retry)'
+description: >-
+  The ONE sanctioned Gradle-driving build step for the release legs:
+  runs the input build command with the gh-2736 bounded retry. Gradle's
+  dependency downloads have only a ~3s internal transient budget
+  (3 attempts, 1s→2s backoff — NetworkOperationBackOffAndRetry) and the
+  flutter tool's own retry re-runs 100ms later — both give up INSIDE a
+  real rate-limit window, and a 4xx download failure additionally
+  DISABLES the failing repository for the rest of the build ("Repository
+  MavenRepo is disabled due to earlier error"), so every later resolution
+  fails with it: gh-2736's play leg red'd exactly that way when a
+  transient Maven Central 429 hit the mid-build KGP-marker download and
+  `:app_links:compileReleaseJavaWithJavac` died on the disabled repo,
+  while the AAB/god siblings on other runners built green on the same
+  tree. The loop rides the window out (60s + 120s backoff across 3
+  attempts ≈ 3 min of ride-out, trivially inside the 45m job ceilings)
+  and fails loudly when the budget is spent. Each attempt is a fresh
+  Gradle invocation: a clean resolution state, partial artifacts already
+  in the Gradle cache. Guarded by test/ci_android_gradle_retry_guard_test.dart:
+  no build-mobile.yml run-step may drive a Gradle build bare.
+
+inputs:
+  working-directory:
+    description: 'Directory the build command runs in.'
+    required: false
+    default: flutter_app
+  command:
+    description: 'The Gradle-driving build command (e.g. flutter build apk --release --flavor store).'
+    required: true
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Gradle build (bounded retry, gh-2736)
+      working-directory: ${{ inputs.working-directory }}
+      shell: bash
+      env:
+        # Quote-safe transport: the command goes through the environment
+        # instead of an inline template expansion, which would break on
+        # the command's own double quotes ($FLAVOR dart-define etc.).
+        BUILD_COMMAND: ${{ inputs.command }}
+      run: |
+        set -euo pipefail
+        if [ -z "$BUILD_COMMAND" ]; then
+          echo "::error::android-gradle-build-retry: the command input is empty"
+          exit 1
+        fi
+        LOG_FILE="$(mktemp)"
+        for attempt in 1 2 3; do
+          # Backoff BEFORE the retried attempt: a failed Gradle build
+          # leaves a rate-limit window open — the fresh invocation is
+          # only useful once it has closed (gh-2736: the flutter tool's
+          # own 100ms re-entry failed inside the same window).
+          if [ "$attempt" = 2 ]; then
+            echo "::warning::Gradle build failed (attempt 1/3, full log above) — a transient upstream failure is the expected cause (gh-2736: a Maven Central 429 disables the repository for the rest of the build, so the retry must be a FRESH Gradle invocation); retrying in 60s"
+            sleep 60
+          fi
+          if [ "$attempt" = 3 ]; then
+            echo "::warning::Gradle build failed (attempt 2/3, full log above) — retrying with 120s backoff"
+            sleep 120
+          fi
+          echo "::notice::Gradle build attempt $attempt/3 — $BUILD_COMMAND"
+          if bash -ec "$BUILD_COMMAND" 2>&1 | tee "$LOG_FILE"; then
+            echo "✅ Gradle build green (attempt $attempt)"
+            rm -f "$LOG_FILE"
+            exit 0
+          fi
+        done
+        echo "::error::Gradle build failed after 3 attempts — the retry budget is spent; full log above. A transient upstream failure (Maven Central 429-class, gh-2736) that outlived the budget reds the leg loudly, as before"
+        rm -f "$LOG_FILE"
+        exit 1
