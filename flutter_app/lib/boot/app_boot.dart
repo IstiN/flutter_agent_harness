@@ -406,14 +406,12 @@ Future<BootStores> loadBootStores(
   BootSteps.begin('storage:networkMode');
   NetworkModeController? networkMode;
   NetworkSessionManager? networkSessions;
-  // A host-only build has NO network plane: no relay, no account
-  // memberships, no networks surface (owner: «сети нет в этой версии —
-  // значит всё, что с сетью связано, должно быть недоступно»). The flag
-  // `channels: host-only` is the profile's own statement of that.
-  final networkPlaneEnabled = !productConfig.hostOnlyChannels &&
-      (productConfig.isStock ||
-          productConfig.featureFlags.contains('faNetwork'));
-  if (networkPlaneEnabled) {
+  // The network plane also carries the HOST-SESSION ADOPTION (gh-2657): a
+  // host-only build still takes its identity from the AIIN host, so the
+  // plane object exists — but `accountNetworkSync` is off for the missing
+  // relay routes and the Networks/Devices/Channels surfaces are hidden.
+  if (productConfig.isStock ||
+      productConfig.featureFlags.contains('faNetwork')) {
     if (!productConfig.isStock &&
         (productConfig.apiEndpoint == null ||
             productConfig.authEndpoint == null)) {
