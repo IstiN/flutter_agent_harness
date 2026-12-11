@@ -1135,19 +1135,18 @@ final class FlutterSessionManager extends ChangeNotifier {
     // Wait for the FIRST settled pull (the drive announces it), then for at
     // most a couple more looks: the listing lands when the network answers,
     // not on a fixed schedule.
+    // A DEADLINE, not a count: the incognito boot gave up 0.3s before the
+    // listing became non-empty («0 persisted» at 11:42:20.97, «3 rows» at
+    // 11:42:21.30) and minted a fresh chat. 8.5s stays under the 10s boot
+    // watchdog, and the first-pull wait is spent from the same budget.
+    final deadline = DateTime.now().add(const Duration(milliseconds: 8500));
     try {
-      // Below the boot watchdog (10s): exceeding it made the watchdog fire,
-      // boot gave up and minted a fresh chat anyway.
-      await _firstRemoteContent.future.timeout(const Duration(seconds: 5));
+      await _firstRemoteContent.future.timeout(const Duration(seconds: 3));
     } on Object {
-      // No pull in ten seconds — fall through to the plain retries.
+      // No early pull — keep looking until the deadline.
     }
-    // Covers the case the first pull is not enough: the initial snapshot can
-    // land before the drive registration carries any files (the incognito
-    // boot listed 0 sessions, then showed 7 two seconds later and had
-    // already minted a new chat). Eight looks, 1.5s apart, 12s worst case.
-    for (var attempt = 0; attempt < 4; attempt++) {
-      await Future<void>.delayed(const Duration(seconds: 1));
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
       List<SessionMetadata> list;
       try {
         list = await _listAcrossRoots();
