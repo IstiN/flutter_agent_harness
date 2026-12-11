@@ -186,6 +186,14 @@ final class FlutterSessionManager extends ChangeNotifier {
     // listeners so the chat list catches up without an app restart.
     if (externalContentChanged != null) {
       _externalContentSub = externalContentChanged.listen((_) {
+        // The owner needs to see this line: without it a «nothing appeared
+        // on the other device» report cannot be told apart from «the pull
+        // never ran» or «it ran but the open chat keeps its own copy».
+        debugPrint(
+          '[fah][drive] remote content changed — listing invalidated '
+          '(active=${_sessions.keys.isEmpty ? 'none' : _sessions.length} '
+          'loaded)',
+        );
         invalidateListing();
         notifySessionListeners();
       });
