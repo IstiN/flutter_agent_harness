@@ -167,6 +167,20 @@ final class DriveSyncController extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Diagnostic counters for the sync log: how many files the mount knows,
+  /// how many are hydrated locally and how many writes sit in the queue.
+  /// Without them a «nothing appeared» report cannot be told apart from a
+  /// pull that saw nothing.
+  ({int files, int local, int pending}) get counters {
+    final snapshot = _snapshot;
+    if (snapshot == null) return (files: 0, local: 0, pending: 0);
+    return (
+      files: snapshot.files.length,
+      local: snapshot.files.values.where((s) => s.contentLocal).length,
+      pending: snapshot.pending.length,
+    );
+  }
+
   DriveSyncState get overallState {
     if (signedOut) {
       return const DriveSyncState.localOnly('signed out');

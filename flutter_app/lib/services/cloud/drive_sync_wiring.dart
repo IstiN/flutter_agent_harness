@@ -632,9 +632,11 @@ final class DriveSyncWiring extends ChangeNotifier
     DriveSyncController controller,
     Stopwatch watch,
   ) {
+    final c = controller.counters;
     _log(
       'drive pull ($kind): ${watch.elapsedMilliseconds}ms '
-      'state=${controller.overallState}'
+      'files=${c.files} local=${c.local} pending=${c.pending} '
+      'state=${controller.overallState.runtimeType}'
       '${controller.lastError == null ? '' : ' lastError=${controller.lastError}'}',
     );
   }

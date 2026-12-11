@@ -1140,8 +1140,12 @@ final class FlutterSessionManager extends ChangeNotifier {
     } on Object {
       // No pull in ten seconds — fall through to the plain retries.
     }
-    for (var attempt = 0; attempt < 4; attempt++) {
-      await Future<void>.delayed(const Duration(seconds: 1));
+    // Covers the case the first pull is not enough: the initial snapshot can
+    // land before the drive registration carries any files (the incognito
+    // boot listed 0 sessions, then showed 7 two seconds later and had
+    // already minted a new chat). Eight looks, 1.5s apart, 12s worst case.
+    for (var attempt = 0; attempt < 8; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
       List<SessionMetadata> list;
       try {
         list = await _listAcrossRoots();
