@@ -402,6 +402,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// Session ids whose «no metadata» skip was already logged.
   final Set<String> _noMetadataLogged = {};
 
+  /// Whether this run already replaced the boot's stopgap chat (once).
+  bool _stopgapReplaced = false;
+
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
   Map<String, String> _jsonlNames = const {};
@@ -1120,9 +1123,28 @@ class WideLayoutShellState extends State<WideLayoutShell>
         .where((m) => m.id == managed.id)
         .firstOrNull;
     if (metadata == null) {
-      // A session minted after the last listing has no metadata yet; say it
-      // once per id, not on every pull (a 12s tick of the same line buries
-      // the real diagnostics).
+      // A chat minted BEFORE the listing arrived (boot stopgap) has no
+      // metadata. When the mount then hands a real list, replace it with the
+      // real session instead of leaving a duplicate empty chat in one window
+      // and not in the other (the owner's 3-vs-4 mismatch). Once per run,
+      // only for a chat that is seconds old — never for a chat the user is
+      // actually working in.
+      if (!_stopgapReplaced &&
+          DateTime.now().difference(managed.createdAt) <
+              const Duration(minutes: 2)) {
+        final others = persistedSessions
+            .where((m) => m.id != managed.id)
+            .toList();
+        if (others.isNotEmpty) {
+          _stopgapReplaced = true;
+          debugPrint(
+            '[fah][drive] boot stopgap ${managed.id} replaced by '
+            '${others.first.id} (the listing arrived after boot)',
+          );
+          await _clonePersistedSession(managed.service, others.first);
+          return;
+        }
+      }
       if (_noMetadataLogged.add(managed.id)) {
         debugPrint(
           '[fah][drive] remote change: active ${managed.id} has no metadata — '
