@@ -422,6 +422,9 @@ Future<BootStores> loadBootStores(
       wallet: networkWallet,
       httpClient: createPlatformHttpClient(),
       pendingStore: FilePendingOAuthStore(env),
+      // `channels: host-only` means no relay plane: never ask for
+      // `/api/networks/mine` (it 404s on every start otherwise).
+      accountNetworkSync: !productConfig.hostOnlyChannels,
     );
     // A mobile browser handoff can relaunch the process after the dialog and
     // its in-flight Future are gone. Resume that callback BEFORE the ordinary

@@ -40,7 +40,9 @@ final class NetworkSessionManager extends ChangeNotifier {
     Future<Uri?> Function()? getInitialLink,
     PendingOAuthStore? pendingStore,
     DateTime Function()? clock,
-  }) : _baseUrl = baseUrl,
+    bool accountNetworkSync = true,
+  }) : _accountNetworkSync = accountNetworkSync,
+       _baseUrl = baseUrl,
        _authBaseUrl = authBaseUrl,
        _wallet = wallet,
        _http = httpClient ?? http.Client(),
@@ -519,6 +521,10 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// persists (once, inside [KeyWallet.syncAccountNetworks]) and notifies
   /// listeners.
   Future<void> syncAccountNetworks() async {
+    // A host-only build has no relay plane at all: the route 404s on every
+    // start (the owner watched it in devtools), so the boot does not even
+    // ask for it.
+    if (!_accountNetworkSync) return;
     final jwt = _jwt;
     if (jwt == null || jwt.isEmpty) return;
     // A backend without the route will not grow one mid-session: after the
@@ -546,6 +552,9 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// True once the backend answered 404 for `/api/networks/mine`: the route
   /// does not exist for this deployment, so the sync stops asking.
   bool _accountNetworksUnsupported = false;
+
+  /// Whether this build talks to the account-membership route at all.
+  final bool _accountNetworkSync;
 
   /// Signs in with the network account: `POST /api/dev/login` (the dev
   /// mock while the OAuth flow is pending) and holds the returned JWT in

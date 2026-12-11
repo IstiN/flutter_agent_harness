@@ -189,11 +189,17 @@ final class FlutterSessionManager extends ChangeNotifier {
         // The owner needs to see this line: without it a «nothing appeared
         // on the other device» report cannot be told apart from «the pull
         // never ran» or «it ran but the open chat keeps its own copy».
-        debugPrint(
-          '[fah][drive] remote content changed — listing invalidated '
-          '(active=${_sessions.keys.isEmpty ? 'none' : _sessions.length} '
-          'loaded)',
-        );
+        final now = DateTime.now();
+        if (_lastRemoteLog == null ||
+            now.difference(_lastRemoteLog!) > const Duration(minutes: 2)) {
+          _lastRemoteLog = now;
+          debugPrint(
+            '[fah][drive] remote content changed — listing invalidated '
+            '(${_sessions.length} loaded); further repeats are logged every '
+            'two minutes',
+          );
+        }
+        if (!_firstRemoteContent.isCompleted) _firstRemoteContent.complete();
         invalidateListing();
         notifySessionListeners();
       });
@@ -202,6 +208,15 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// gh-2699: the external "new session files may exist" signal.
   StreamSubscription<void>? _externalContentSub;
+
+  /// Completes on the FIRST remote-content signal of this process: the boot
+  /// session pick waits for it instead of guessing a delay (a fresh device
+  /// listed 0 sessions for seconds and minted a new chat).
+  final Completer<void> _firstRemoteContent = Completer<void>();
+
+  /// Throttle for the «remote content changed» line: the pull runs every
+  /// 12s and an unthrottled line buries everything else in the console.
+  DateTime? _lastRemoteLog;
 
   /// The default per-session load budget (64 MiB): beyond it the session
   /// file would balloon to many times its size as Dart objects and wedge a
@@ -1117,6 +1132,14 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// (the listing is a network round-trip; the app used to decide «creating
   /// fresh» before it finished). Four one-second looks, then give up.
   Future<SessionMetadata?> _awaitLateSessions() async {
+    // Wait for the FIRST settled pull (the drive announces it), then for at
+    // most a couple more looks: the listing lands when the network answers,
+    // not on a fixed schedule.
+    try {
+      await _firstRemoteContent.future.timeout(const Duration(seconds: 10));
+    } on Object {
+      // No pull in ten seconds — fall through to the plain retries.
+    }
     for (var attempt = 0; attempt < 4; attempt++) {
       await Future<void>.delayed(const Duration(seconds: 1));
       List<SessionMetadata> list;

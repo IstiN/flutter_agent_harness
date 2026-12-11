@@ -399,6 +399,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// ничего не появилось» — the pull ran, the open chat kept its own copy).
   StreamSubscription<void>? _remoteContentSub;
 
+  /// Session ids whose «no metadata» skip was already logged.
+  final Set<String> _noMetadataLogged = {};
+
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
   Map<String, String> _jsonlNames = const {};
@@ -1117,10 +1120,15 @@ class WideLayoutShellState extends State<WideLayoutShell>
         .where((m) => m.id == managed.id)
         .firstOrNull;
     if (metadata == null) {
-      debugPrint(
-        '[fah][drive] remote change: active ${managed.id} has no metadata — '
-        'skipped',
-      );
+      // A session minted after the last listing has no metadata yet; say it
+      // once per id, not on every pull (a 12s tick of the same line buries
+      // the real diagnostics).
+      if (_noMetadataLogged.add(managed.id)) {
+        debugPrint(
+          '[fah][drive] remote change: active ${managed.id} has no metadata — '
+          'skipped',
+        );
+      }
       return;
     }
     debugPrint(
