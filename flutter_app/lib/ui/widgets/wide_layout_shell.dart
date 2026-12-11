@@ -394,6 +394,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// reloaded whenever the manager changes (create/open/close).
   List<SessionMetadata> persistedSessions = const [];
 
+  /// A settled drive pull: the open chat re-reads its file so another
+  /// device's messages appear without a page reload (owner: «в другом окне
+  /// ничего не появилось» — the pull ran, the open chat kept its own copy).
+  StreamSubscription<void>? _remoteContentSub;
+
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
   Map<String, String> _jsonlNames = const {};
@@ -1040,6 +1045,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     final mode = ProductConfigScope.of(context).panelMode;
     if (panelRegistry.mode != mode) panelRegistry.mode = mode;
     _syncNetworkInboxEnabled();
+    _watchRemoteContent();
     final narrow = isNarrow;
     final wasNarrow = _wasNarrow;
     _wasNarrow = narrow;
@@ -1084,7 +1090,47 @@ class WideLayoutShellState extends State<WideLayoutShell>
   }
 
   @override
+  /// Subscribes once to the drive's settled pulls (idempotent).
+  void _watchRemoteContent() {
+    if (_remoteContentSub != null) return;
+    final controller = DriveSyncScope.maybeOf(context)?.controller;
+    if (controller == null) return;
+    _remoteContentSub = controller.contentPulled.listen((_) {
+      unawaited(_reloadActiveAfterRemoteChange());
+    });
+  }
+
+  /// Re-reads the ACTIVE chat when a pull brought remote content. A session
+  /// that is streaming owns its file — it is left alone and says so in the
+  /// log, so a «didn't appear» report can be read from the console.
+  Future<void> _reloadActiveAfterRemoteChange() async {
+    final managed = widget.manager.active;
+    if (managed == null) return;
+    if (managed.service.isStreaming) {
+      debugPrint(
+        '[fah][drive] remote change: active ${managed.id} is streaming — '
+        'left alone',
+      );
+      return;
+    }
+    final metadata = persistedSessions
+        .where((m) => m.id == managed.id)
+        .firstOrNull;
+    if (metadata == null) {
+      debugPrint(
+        '[fah][drive] remote change: active ${managed.id} has no metadata — '
+        'skipped',
+      );
+      return;
+    }
+    debugPrint(
+      '[fah][drive] remote change: reloading open session ${managed.id}',
+    );
+    await _clonePersistedSession(managed.service, metadata);
+  }
+
   void dispose() {
+    _remoteContentSub?.cancel();
     driveController?.dispose();
     kProductExtensions.removeListener(_onProductExtensionsLoaded);
     widget.manager.removeListener(_onManagerChanged);
