@@ -593,6 +593,13 @@ final class DriveSyncWiring extends ChangeNotifier
     }
   }
 
+  final Completer<void> _settled = Completer<void>();
+
+  /// Completes when the mount has its FIRST answer (a snapshot exists — even
+  /// an empty one). This is the event boot should wait for: a timeout is a
+  /// guess, and the incognito boot guessed 0.3s too early every time.
+  Future<void> get settled => _settled.future;
+
   /// How often an open app re-checks the cloud. The owner wrote in one
   /// window, switched to another and «ничего не появилось»: the mount only
   /// pulled at boot, so a second device never caught up while it stayed
@@ -632,6 +639,7 @@ final class DriveSyncWiring extends ChangeNotifier
     DriveSyncController controller,
     Stopwatch watch,
   ) {
+    if (!_settled.isCompleted && controller.hasAnswer) _settled.complete();
     final c = controller.counters;
     _log(
       'drive pull ($kind): ${watch.elapsedMilliseconds}ms '

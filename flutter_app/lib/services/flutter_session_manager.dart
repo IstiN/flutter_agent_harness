@@ -157,6 +157,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     sessionRootsResolver,
     SubagentParentResolver? parentResolver,
     Stream<void>? externalContentChanged,
+    Future<void>? driveSettled,
   }) : _sessionRootsResolver = sessionRootsResolver ?? allSessionRootsForEnv,
        _repo =
            repo ??
@@ -184,6 +185,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     // first pull) can materialize session files AFTER boot already listed
     // the raw namespace — each signal drops the cached listing and wakes
     // listeners so the chat list catches up without an app restart.
+    _driveSettled = driveSettled;
     if (externalContentChanged != null) {
       _externalContentSub = externalContentChanged.listen((_) {
         // The owner needs to see this line: without it a «nothing appeared
@@ -213,6 +215,10 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// session pick waits for it instead of guessing a delay (a fresh device
   /// listed 0 sessions for seconds and minted a new chat).
   final Completer<void> _firstRemoteContent = Completer<void>();
+
+  /// The drive's first ANSWER (an event, not a clock): boot waits for it
+  /// before deciding that there is no session to resume.
+  Future<void>? _driveSettled;
 
   /// Throttle for the «remote content changed» line: the pull runs every
   /// 12s and an unthrottled line buries everything else in the console.
@@ -1139,12 +1145,17 @@ final class FlutterSessionManager extends ChangeNotifier {
     // listing became non-empty («0 persisted» at 11:42:20.97, «3 rows» at
     // 11:42:21.30) and minted a fresh chat. 8.5s stays under the 10s boot
     // watchdog, and the first-pull wait is spent from the same budget.
-    final deadline = DateTime.now().add(const Duration(milliseconds: 8500));
+    // The EVENT: the mount's first answer (even an empty one). No clock on
+    // the normal path — the boot used to give up fractions of a second
+    // before the list arrived. The safety cap below only covers a mount
+    // that never answers at all.
     try {
-      await _firstRemoteContent.future.timeout(const Duration(seconds: 3));
+      await (_driveSettled ?? _firstRemoteContent.future)
+          .timeout(const Duration(seconds: 20));
     } on Object {
-      // No early pull — keep looking until the deadline.
+      // A mount that never answers must not wedge the boot.
     }
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 700));
       List<SessionMetadata> list;

@@ -167,6 +167,11 @@ final class DriveSyncController extends ChangeNotifier {
     super.dispose();
   }
 
+  /// Whether the mount has an answer at all (a snapshot exists): false only
+  /// while the first pull is in flight. Boot waits for this instead of a
+  /// timeout.
+  bool get hasAnswer => _snapshot != null;
+
   /// Diagnostic counters for the sync log: how many files the mount knows,
   /// how many are hydrated locally and how many writes sit in the queue.
   /// Without them a «nothing appeared» report cannot be told apart from a

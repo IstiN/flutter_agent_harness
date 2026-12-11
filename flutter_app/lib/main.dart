@@ -848,6 +848,7 @@ class _BootstrapScreenState extends State<BootstrapScreen> {
         // gh-2699: the boot listing may run before the Drive wiring
         // resolves; refresh it once the wiring's first pull settles.
         externalContentChanged: widget.driveSync?.remoteContentReady,
+        driveSettled: widget.driveSync?.settled,
       );
       BootSteps.mark('restore:manager');
       // Resume the day's session (or an untouched empty one) instead of
@@ -1169,6 +1170,7 @@ class _EmptyManagerHomeState extends State<_EmptyManagerHome> {
         // gh-2699: refresh the boot listing when the wiring's first pull
         // materializes the Drive-held sessions.
         externalContentChanged: widget.driveSync?.remoteContentReady,
+        driveSettled: widget.driveSync?.settled,
       );
       await manager.createSession(
         config: _EmptyManagerHome.placeholderConfig,
@@ -1320,6 +1322,7 @@ class SetupScreen extends StatelessWidget {
       // gh-2699: a connect on a second device can finish before the
       // wiring's first pull — refresh the listing when it lands.
       externalContentChanged: driveSync?.remoteContentReady,
+      driveSettled: driveSync?.settled,
     );
     // Inside the extension panel the relay serves the chat (no local
     // agent, no keys in the UI); null keeps the plain-web local path.
