@@ -248,8 +248,13 @@ final class WebOAuthReceiver implements OAuthCallbackReceiver {
     if (_completer.isCompleted) return;
     _poll?.cancel();
     _poll = null;
+    // Attempt the close UNCONDITIONALLY: after the proxy redirect the
+    // popup is cross-origin, and COOP makes the `.closed` probe used by
+    // [_isUsable] unreliable (Chrome logs "policy would block the
+    // window.closed call" and may answer a stale value). Closing a window
+    // this page opened is still allowed; only the probe is not.
     final popup = _popup;
-    if (popup != null && _isUsable(popup)) {
+    if (popup != null) {
       try {
         popup.close();
       } on Object {
@@ -278,7 +283,7 @@ final class WebOAuthReceiver implements OAuthCallbackReceiver {
     // Abandoned flows (initiate failed, timeout, …) must not leave a
     // stray blank popup behind; a completed flow already closed its own.
     final popup = _popup;
-    if (popup != null && _isUsable(popup)) {
+    if (popup != null) {
       try {
         popup.close();
       } on Object {
