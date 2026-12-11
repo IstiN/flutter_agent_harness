@@ -620,10 +620,14 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Widget? _deviceOptionsMenu(BuildContext context) {
-    if (_selectedDeviceId == null || !_selectedDeviceIsOwn) return null;
+    final deviceId = _selectedDeviceId;
+    if (deviceId == null) return null;
+    final own = _selectedDeviceIsOwn;
     return PopupMenuButton<String>(
       key: const ValueKey('deviceOptionsMenu'),
-      tooltip: context.l10n.networkDeviceRenameAction,
+      tooltip: own
+          ? context.l10n.networkDeviceRenameAction
+          : context.l10n.networkDeviceRemoveAction,
       iconSize: 20,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       icon: FaIcon(
@@ -631,15 +635,72 @@ class _DevicesPageState extends State<DevicesPage> {
         size: 20,
         color: FahColors.of(context).dim,
       ),
-      itemBuilder: (context) => [
-        PopupMenuItem<String>(
-          key: const ValueKey('deviceRenameMenuItem'),
-          value: 'rename',
-          child: Text(context.l10n.networkDeviceRenameAction),
-        ),
-      ],
-      onSelected: (_) => unawaited(_renameOwnDevice()),
+      itemBuilder: (context) => own
+          ? [
+              PopupMenuItem<String>(
+                key: const ValueKey('deviceRenameMenuItem'),
+                value: 'rename',
+                child: Text(context.l10n.networkDeviceRenameAction),
+              ),
+            ]
+          : [
+              PopupMenuItem<String>(
+                key: const ValueKey('deviceRemoveMenuItem'),
+                value: 'remove',
+                child: Text(context.l10n.networkDeviceRemoveAction),
+              ),
+            ],
+      onSelected: (value) => unawaited(
+        value == 'rename' ? _renameOwnDevice() : _confirmRemoveDevice(deviceId),
+      ),
     );
+  }
+
+  /// Revokes a remote account device after an explicit confirmation. The
+  /// own device keeps only Rename: removing itself from its own pane would
+  /// cut the socket mid-action (another device can remove it).
+  Future<void> _confirmRemoveDevice(String deviceId) async {
+    final l10n = context.l10n;
+    final label = _openDeviceTitle(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const ValueKey('deviceRemoveDialog'),
+        title: Text(l10n.networkDeviceRemoveTitle),
+        content: Text(l10n.networkDeviceRemoveBody(label)),
+        actions: [
+          FaButton(
+            key: const ValueKey('deviceRemoveCancel'),
+            label: l10n.commonCancel,
+            variant: FaButtonVariant.secondary,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          FaButton(
+            key: const ValueKey('deviceRemoveConfirm'),
+            label: l10n.networkDeviceRemoveConfirm,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.service.revokeDevice(deviceId);
+    } on Object catch (error) {
+      if (mounted) {
+        showFahErrorSnack(context, l10n.networkDeviceRemoveError('$error'));
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _remote.remove(deviceId);
+      _selectedDeviceId = null;
+      _selectedDeviceLabel = null;
+      _selectedDeviceIsOwn = false;
+      _selectedRemoteSessionId = null;
+    });
+    unawaited(_refreshRoster(widget.service));
   }
 
   @override

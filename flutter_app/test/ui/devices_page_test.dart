@@ -107,6 +107,23 @@ final class FakeDevicesService implements DeviceConnectorService {
     return rosterDevices;
   }
 
+  /// Device ids the page asked to revoke (the confirmation gate must pass
+  /// before the call lands).
+  final revokeRequests = <String>[];
+
+  /// Optional revoke failure seam.
+  Object? revokeError;
+
+  @override
+  Future<void> revokeDevice(String deviceId) async {
+    revokeRequests.add(deviceId);
+    if (revokeError case final error?) throw error;
+    rosterDevices = [
+      for (final device in rosterDevices)
+        if (device.deviceId != deviceId) device,
+    ];
+  }
+
   @override
   Future<String?> renameOwnDevice(String name) async {
     renameRequests.add(name);
@@ -367,6 +384,7 @@ void main() {
     // The accent must be fully inside the strip, not a screen-edge sliver.
     expect(capsuleRect.left, greaterThan(railRect.left));
     expect(capsuleRect.right, lessThanOrEqualTo(railRect.right));
+    expect(capsuleRect.right, moreOrLessEquals(railRect.right - 4));
     // The mini-strip itself stays avatar-only; names live in the header.
     expect(
       find.byWidgetPredicate(
@@ -998,7 +1016,7 @@ void main() {
     expect({openCard.hairline, idleCard.hairline}, {true, false});
 
     // The selected rail cell keys like the networks strip: the accent
-    // capsule flush to the rail's left edge, and the avatar squares up
+    // capsule flush to the rail's right edge, and the avatar squares up
     // (radius ~25%) — the unselected remote cell later stays a circle.
     expect(find.byKey(const ValueKey('deviceSelectedCapsule')), findsOneWidget);
     final capsule = tester.widget<Container>(
@@ -1398,6 +1416,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Studio'), findsOneWidget);
     expect(find.text('This device · Online'), findsOneWidget);
+  });
+
+  testWidgets('remote device overflow menu removes it after confirmation', (
+    tester,
+  ) async {
+    final service = FakeDevicesService(
+      initialPhase: DeviceConnectorPhase.online,
+      deviceId: 'dev-1',
+      rosterDevices: const [
+        DeviceInfo(
+          deviceId: 'dev-remote',
+          name: 'thinkpad',
+          friendlyName: 'Workstation',
+          presence: 'offline',
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(_wrap(devicesPage(service)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('deviceRow:dev-remote')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('deviceOptionsMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveMenuItem')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('deviceRemoveDialog')), findsOneWidget);
+    expect(service.revokeRequests, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveConfirm')));
+    await tester.pumpAndSettle();
+
+    expect(service.revokeRequests, ['dev-remote']);
+    expect(find.byKey(const ValueKey('deviceRemoveDialog')), findsNothing);
+    expect(find.byKey(const ValueKey('deviceRow:dev-remote')), findsNothing);
   });
 
   testWidgets('REST roster adds an offline remote before presence and live '

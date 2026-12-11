@@ -826,6 +826,18 @@ class FaNetworkClient {
     return DeviceRenameResult(deviceId: responseId, friendlyName: friendlyName);
   }
 
+  /// `DELETE /api/devices/{deviceId}` — revokes an account device
+  /// (docs/fa_network_connector.md §9). A revoked device can no longer
+  /// mint WS tickets or publish roster rows.
+  Future<void> revokeDevice(String deviceId) async {
+    await _request(
+      'DELETE',
+      '/api/devices/${Uri.encodeComponent(deviceId)}',
+      management: true,
+      expected: {200, 204},
+    );
+  }
+
   /// `GET /api/devices` — this account's enrolled machines, oldest first.
   Future<List<DeviceInfo>> listDevices() async {
     final res = await _request(
