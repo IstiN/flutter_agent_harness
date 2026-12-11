@@ -2900,6 +2900,25 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get networkDeviceRemoveAction => 'Remove device';
+
+  @override
+  String get networkDeviceRemoveTitle => 'Remove this device?';
+
+  @override
+  String networkDeviceRemoveBody(String name) {
+    return '$name will be revoked from your account. Its sessions and roster rows stop syncing.';
+  }
+
+  @override
+  String get networkDeviceRemoveConfirm => 'Remove';
+
+  @override
+  String networkDeviceRemoveError(String error) {
+    return 'Couldn’t remove the device: $error';
+  }
+
+  @override
   String get noSessionsHint => 'No sessions yet';
 
   @override

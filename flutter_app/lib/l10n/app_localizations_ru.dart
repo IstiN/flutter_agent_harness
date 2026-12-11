@@ -2931,6 +2931,25 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
+  String get networkDeviceRemoveAction => 'Удалить устройство';
+
+  @override
+  String get networkDeviceRemoveTitle => 'Удалить это устройство?';
+
+  @override
+  String networkDeviceRemoveBody(String name) {
+    return '$name будет отозвано из аккаунта. Его сессии и строки ростера перестанут синхронизироваться.';
+  }
+
+  @override
+  String get networkDeviceRemoveConfirm => 'Удалить';
+
+  @override
+  String networkDeviceRemoveError(String error) {
+    return 'Не удалось удалить устройство: $error';
+  }
+
+  @override
   String get noSessionsHint => 'Пока нет сессий';
 
   @override

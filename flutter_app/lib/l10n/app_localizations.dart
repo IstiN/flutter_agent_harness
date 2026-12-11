@@ -78,7 +78,8 @@ abstract class AppLocalizations {
   /// delegates.
   ///
   /// Returns a list of localizations delegates containing this delegate along with
-  /// GlobalMaterialLocalizations.delegates.
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
   ///
   /// Additional delegates can be added by appending to this list in
   /// MaterialApp. This list does not have to be used at all if a custom list
@@ -86,7 +87,9 @@ abstract class AppLocalizations {
   static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
       <LocalizationsDelegate<dynamic>>[
         delegate,
-        ...GlobalMaterialLocalizations.delegates,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
       ];
 
   /// A list of this localizations delegate's supported locales.
@@ -5176,6 +5179,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn’t rename the device: {error}'**
   String networkDeviceRenameError(String error);
+
+  /// Overflow-menu action revoking a remote account device
+  ///
+  /// In en, this message translates to:
+  /// **'Remove device'**
+  String get networkDeviceRemoveAction;
+
+  /// Confirmation dialog title before revoking a device
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this device?'**
+  String get networkDeviceRemoveTitle;
+
+  /// Confirmation dialog body naming the device to revoke
+  ///
+  /// In en, this message translates to:
+  /// **'{name} will be revoked from your account. Its sessions and roster rows stop syncing.'**
+  String networkDeviceRemoveBody(String name);
+
+  /// Destructive confirm button in the device-removal dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Remove'**
+  String get networkDeviceRemoveConfirm;
+
+  /// Device-removal server or connectivity error
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t remove the device: {error}'**
+  String networkDeviceRemoveError(String error);
 
   /// Muted hint under an expanded device node that has no agents or sessions
   ///
