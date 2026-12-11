@@ -615,11 +615,28 @@ final class DriveSyncWiring extends ChangeNotifier
   }
 
   Future<void> _pollOnce(DriveSyncController controller) async {
+    final watch = Stopwatch()..start();
     try {
       await controller.pull();
+      _logPull('periodic', controller, watch);
     } on Object catch (error) {
       _log('periodic drive pull failed: $error', level: 90);
     }
+  }
+
+  /// One compact line per pull: what the mount knows after it. The owner
+  /// asked for real logging — without this a «nothing appeared» report left
+  /// no trace at all of whether the pull ran, what it saw or what it skipped.
+  void _logPull(
+    String kind,
+    DriveSyncController controller,
+    Stopwatch watch,
+  ) {
+    _log(
+      'drive pull ($kind): ${watch.elapsedMilliseconds}ms '
+      'state=${controller.overallState}'
+      '${controller.lastError == null ? '' : ' lastError=${controller.lastError}'}',
+    );
   }
 
   /// gh-2699: best-effort first pull right after wiring. Never throws — a
@@ -628,8 +645,10 @@ final class DriveSyncWiring extends ChangeNotifier
   /// [DriveSyncController.contentPulled] bridge) so the host re-lists.
   Future<void> _initialPull(DriveSyncController controller) async {
     if (_disposed) return;
+    final watch = Stopwatch()..start();
     try {
       await controller.pull();
+      _logPull('initial', controller, watch);
     } on Object catch (error) {
       _log('initial drive pull failed: $error', level: 90);
     }
@@ -650,6 +669,10 @@ final class DriveSyncWiring extends ChangeNotifier
       await _engine?.refencePending(scope, identity);
       await _engine?.flush(scope, identity);
       await controller.refresh();
+      _log(
+        'drive flush done: state=${controller.overallState} '
+        'lastError=${controller.lastError}',
+      );
     } on Object catch (error) {
       _log('queued-write flush failed: $error', level: 900);
     }

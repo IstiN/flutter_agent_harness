@@ -25,7 +25,11 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   DriveSessionLeaseStore({
     required RemoteDriveProvider? Function() provider,
     DateTime Function()? now,
-    this.staleAfter = const Duration(seconds: 15),
+    // A dead device may hold a session for up to a minute; the previous 15s
+    // window forced a 5s heartbeat, and every beat is a create+upload pair
+    // on the wire (owner's HAR: 3289 lease uploads in 10 hours — the
+    // background load that made sync «тормозить»).
+    this.staleAfter = const Duration(seconds: 60),
   }) : _providerOf = provider,
        _now = now ?? DateTime.now;
 

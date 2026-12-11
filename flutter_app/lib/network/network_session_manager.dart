@@ -521,6 +521,10 @@ final class NetworkSessionManager extends ChangeNotifier {
   Future<void> syncAccountNetworks() async {
     final jwt = _jwt;
     if (jwt == null || jwt.isEmpty) return;
+    // A backend without the route will not grow one mid-session: after the
+    // first 404 there is nothing to retry, and the owner saw the dead
+    // `/api/networks/mine` call in devtools on every start.
+    if (_accountNetworksUnsupported) return;
     try {
       final items = await _newClient().listAccountNetworks();
       final changed = await _wallet.syncAccountNetworks(items);
@@ -532,9 +536,16 @@ final class NetworkSessionManager extends ChangeNotifier {
       );
       if (changed) notifyListeners();
     } on Object catch (e) {
+      if (e is FaNetworkException && e.statusCode == 404) {
+        _accountNetworksUnsupported = true;
+      }
       AppLog.i('fa_network', 'account network sync skipped: $e');
     }
   }
+
+  /// True once the backend answered 404 for `/api/networks/mine`: the route
+  /// does not exist for this deployment, so the sync stops asking.
+  bool _accountNetworksUnsupported = false;
 
   /// Signs in with the network account: `POST /api/dev/login` (the dev
   /// mock while the OAuth flow is pending) and holds the returned JWT in

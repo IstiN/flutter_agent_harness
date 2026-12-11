@@ -1280,7 +1280,9 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   void _startLeaseHeartbeat() {
     _leaseTimer?.cancel();
-    _leaseTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    // Paired with `staleAfter` (60s): a beat every 20s keeps the claim live
+    // while cutting the upload traffic to a quarter of the old 5s loop.
+    _leaseTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       final path = _heldLeasePath;
       final store = leaseStore;
       if (path == null || store == null) return;
