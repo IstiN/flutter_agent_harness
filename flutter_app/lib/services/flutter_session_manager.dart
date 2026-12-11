@@ -1136,7 +1136,9 @@ final class FlutterSessionManager extends ChangeNotifier {
     // most a couple more looks: the listing lands when the network answers,
     // not on a fixed schedule.
     try {
-      await _firstRemoteContent.future.timeout(const Duration(seconds: 10));
+      // Below the boot watchdog (10s): exceeding it made the watchdog fire,
+      // boot gave up and minted a fresh chat anyway.
+      await _firstRemoteContent.future.timeout(const Duration(seconds: 5));
     } on Object {
       // No pull in ten seconds — fall through to the plain retries.
     }
@@ -1144,8 +1146,8 @@ final class FlutterSessionManager extends ChangeNotifier {
     // land before the drive registration carries any files (the incognito
     // boot listed 0 sessions, then showed 7 two seconds later and had
     // already minted a new chat). Eight looks, 1.5s apart, 12s worst case.
-    for (var attempt = 0; attempt < 8; attempt++) {
-      await Future<void>.delayed(const Duration(milliseconds: 1500));
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
       List<SessionMetadata> list;
       try {
         list = await _listAcrossRoots();

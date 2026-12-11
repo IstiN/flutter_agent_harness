@@ -101,7 +101,15 @@ final class HydratingEnv extends ForwardingFs
   bool _inMount(String path) {
     if (!_driveWired) return false;
     if (sandboxRoot == '/') return path.startsWith('/');
-    return path == sandboxRoot || path.startsWith('$sandboxRoot/');
+    if (path == sandboxRoot || path.startsWith('$sandboxRoot/')) return true;
+    // The INNER drive-namespace form is ours too (`/drive/sessions/x` — what
+    // `absolutePath` hands back for the sessions root). It used to fall
+    // through as a passthrough, so every header read of a cloud-only session
+    // failed: `session_list_skip … Failed to read session header /drive/…`
+    // — and that session quietly vanished from the chat list (4 in one
+    // window, 3 in the other).
+    final drivePrefix = driveRoot == '/' ? '/' : '$driveRoot/';
+    return path == driveRoot || path.startsWith(drivePrefix);
   }
 
   /// Drops a leading drive-root segment: callers address the sandbox both by
