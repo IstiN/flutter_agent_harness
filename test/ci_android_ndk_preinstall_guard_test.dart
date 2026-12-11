@@ -113,6 +113,28 @@ final androidBuildSignatures = [
   RegExp(r'matrix\.cmd'),
 ];
 
+/// gh-2736: the Gradle-driving build commands moved INTO the shared
+/// bounded-retry composite (`with.command:` of
+/// ./.github/actions/android-gradle-build-retry) — a `uses:` step is a
+/// build step too, so the pre-install ordering keeps its meaning. The
+/// signatures below still decide: the action only counts when its
+/// command actually compiles the app.
+const gradleRetryAction = './.github/actions/android-gradle-build-retry';
+
+String? androidBuildScript(YamlMap step) {
+  final run = step['run'];
+  if (run is String) return run;
+  final uses = step['uses'];
+  if (uses is String && uses.startsWith(gradleRetryAction)) {
+    final withMap = step['with'];
+    if (withMap is YamlMap) {
+      final command = withMap['command'];
+      if (command is String) return command;
+    }
+  }
+  return null;
+}
+
 /// The action's extraction pattern for `flutter.ndkVersion` — the single
 /// source of truth lives in the gradle plugin bundled with the SDK
 /// flutter-action installed (FlutterExtension.kt, `val ndkVersion`).
@@ -251,9 +273,9 @@ void main() {
           for (var i = 0; i < steps.length; i++) {
             final step = steps[i] as YamlMap;
             if (step['uses'] == preinstallAction) preinstallIndexes.add(i);
-            final run = step['run'];
-            if (run is String &&
-                androidBuildSignatures.any((re) => re.hasMatch(run))) {
+            final buildScript = androidBuildScript(step);
+            if (buildScript != null &&
+                androidBuildSignatures.any((re) => re.hasMatch(buildScript))) {
               buildIndexes.add(i);
             }
           }

@@ -250,10 +250,32 @@ String? declaredPackageRoots(YamlMap step) {
 List<int> signatureIndexes(YamlList steps) => [
   for (var i = 0; i < steps.length; i++)
     if (hookBuildingSignatures.any(
-      (re) => re.hasMatch('${(steps[i] as YamlMap)['run'] ?? ''}'),
+      (re) => re.hasMatch(stepBuildScript(steps[i] as YamlMap) ?? ''),
     ))
       i,
 ];
+
+/// gh-2736: the Gradle-driving build commands moved INTO the shared
+/// bounded-retry composite (`with.command:` of
+/// ./.github/actions/android-gradle-build-retry) — a `uses:` step is a
+/// hook-building step too, or the AC3 prewarm-ordering precondition
+/// ("must contain a hook-building step") would void itself the moment a
+/// workflow adopts the retry action.
+const gradleRetryAction = './.github/actions/android-gradle-build-retry';
+
+String? stepBuildScript(YamlMap step) {
+  final run = step['run'];
+  if (run is String) return run;
+  final uses = step['uses'];
+  if (uses is String && uses.startsWith(gradleRetryAction)) {
+    final withMap = step['with'];
+    if (withMap is YamlMap) {
+      final command = withMap['command'];
+      if (command is String) return command;
+    }
+  }
+  return null;
+}
 
 void main() {
   group('gh-2072 — sqlite3 native-assets prewarm wiring', () {
@@ -683,7 +705,8 @@ void main() {
             final firstBuild = [
               for (var i = 0; i < steps.length; i++)
                 if (hookBuildingSignatures.any(
-                  (re) => re.hasMatch('${(steps[i] as YamlMap)['run'] ?? ''}'),
+                  (re) =>
+                      re.hasMatch(stepBuildScript(steps[i] as YamlMap) ?? ''),
                 ))
                   i,
             ].first;
