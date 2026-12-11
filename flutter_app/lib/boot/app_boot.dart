@@ -406,8 +406,14 @@ Future<BootStores> loadBootStores(
   BootSteps.begin('storage:networkMode');
   NetworkModeController? networkMode;
   NetworkSessionManager? networkSessions;
-  if (productConfig.isStock ||
-      productConfig.featureFlags.contains('faNetwork')) {
+  // A host-only build has NO network plane: no relay, no account
+  // memberships, no networks surface (owner: «сети нет в этой версии —
+  // значит всё, что с сетью связано, должно быть недоступно»). The flag
+  // `channels: host-only` is the profile's own statement of that.
+  final networkPlaneEnabled = !productConfig.hostOnlyChannels &&
+      (productConfig.isStock ||
+          productConfig.featureFlags.contains('faNetwork'));
+  if (networkPlaneEnabled) {
     if (!productConfig.isStock &&
         (productConfig.apiEndpoint == null ||
             productConfig.authEndpoint == null)) {
