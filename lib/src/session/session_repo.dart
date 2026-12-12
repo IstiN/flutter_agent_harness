@@ -2007,9 +2007,10 @@ final class JsonlSessionRepo implements SessionRepo {
       // file (transient ENOENT, permission, torn mid-write) is also a
       // skip — but a logged one, so the post-mortem sees what dropped
       // out of the listing instead of a silently shrinking sidebar.
-      if (error.code != SessionErrorCode.invalidSession) {
-        _logListSkip(entry.path, error);
-      }
+      // Invalid sessions were dropped SILENTLY (no log at all): a cloud
+      // file that does not parse simply never reaches the list, which is
+      // exactly the «3 chats instead of 4+» the owner keeps hitting.
+      _logListSkip(entry.path, error);
       return null;
     }
   }
