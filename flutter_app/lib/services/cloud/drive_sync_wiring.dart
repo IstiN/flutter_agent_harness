@@ -549,11 +549,21 @@ final class DriveSyncWiring extends ChangeNotifier
             if (drivePath == null) continue;
             if (snapshot.files.containsKey(drivePath.absolute)) continue;
             if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
+              _log(
+                'drive adopt: ${entry.path} skipped — ${entry.size} bytes '
+                'over the $_maxUploadBytes cap',
+                level: 90,
+              );
               skipped.add(entry.path);
               continue;
             }
             final bytes = await syncEnv.readBinaryFile(entry.path);
-            if (!bytes.isOk) continue;
+            if (!bytes.isOk) {
+              // A session the other device never receives had no trace
+              // before this line.
+              _log('drive adopt: ${entry.path} read failed — ${bytes.errorOrNull}');
+              continue;
+            }
             try {
               await engine.enqueueUpload(
                 scope,
@@ -567,6 +577,7 @@ final class DriveSyncWiring extends ChangeNotifier
               continue;
             }
             adopted++;
+            _log('drive adopt: ${entry.path} queued for upload');
           }
         }
       }

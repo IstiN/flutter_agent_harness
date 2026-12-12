@@ -238,11 +238,14 @@ String createSessionId() => uuidv7();
 /// Sorts by latest activity (file mtime), falling back to creation time so
 /// stable ordering is guaranteed even when mtimes are equal.
 int compareSessionActivity(SessionMetadata a, SessionMetadata b) {
+  // Stable by creation time: the mtime changes when a session is merely
+  // OPENED (a session_start record is appended), so clicking around made
+  // chats jump in the list although nothing was written by the user.
+  final result = b.createdAt.compareTo(a.createdAt);
+  if (result != 0) return result;
   final aTime = a.lastUpdatedAt ?? a.createdAt;
   final bTime = b.lastUpdatedAt ?? b.createdAt;
-  final result = bTime.compareTo(aTime);
-  if (result != 0) return result;
-  return b.createdAt.compareTo(a.createdAt);
+  return bTime.compareTo(aTime);
 }
 
 /// Orders sessions for display (issue #83): sessions from the [currentCwd]
