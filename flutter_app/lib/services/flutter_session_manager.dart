@@ -777,7 +777,7 @@ final class FlutterSessionManager extends ChangeNotifier {
       final metadata = (await _repo.list())
           .where((m) => m.id == id)
           .firstOrNull;
-      if (metadata != null) await _acquireDriveLease(metadata);
+      if (metadata != null) _attachRunLeaseWatcher(service, metadata);
     } on Object {
       // Lease lookup must never block session creation (fail-open).
     }
@@ -907,9 +907,11 @@ final class FlutterSessionManager extends ChangeNotifier {
     final oversized = _tooLarge(metadata);
     // Ownership lease (#428): a live lease means another host is
     // DRIVING this session — refuse before any second writer exists.
-    await _acquireDriveLease(metadata);
     final leaseMs = openWatch.elapsedMilliseconds;
     final service = await serviceFactory();
+    // Ownership follows the RUN, not the view: claim on run start, release
+    // on finish (the desktop+CLI model — watching is always allowed).
+    _attachRunLeaseWatcher(service, metadata);
     final factoryMs = openWatch.elapsedMilliseconds - leaseMs;
     await debugOpenSessionGate?.call(metadata.id);
     try {
@@ -1213,6 +1215,30 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// [LeaseRefusedException] (never a second writer), and a null store —
   /// possible only on web or a test-only construction now that every
   /// bootstrap wires [defaultLeaseStore] — proceeds but LOUDLY.
+  /// Session ids whose run currently holds the drive lease.
+  final Set<String> _heldRunLeaseIds = {};
+
+  /// Ownership belongs to whoever is DRIVING, never to whoever is VIEWING:
+  /// opening a chat claims nothing, starting a run claims it, finishing
+  /// releases it. That is the desktop+CLI model the owner described — you
+  /// can watch the CLI work and message it from another window.
+  void _attachRunLeaseWatcher(
+    AgentService service,
+    SessionMetadata metadata,
+  ) {
+    void sync() {
+      final streaming = service.isStreaming;
+      if (streaming && _heldRunLeaseIds.add(metadata.id)) {
+        unawaited(_acquireDriveLease(metadata));
+      } else if (!streaming && _heldRunLeaseIds.remove(metadata.id)) {
+        _releaseDriveLease();
+      }
+    }
+
+    service.addListener(sync);
+    sync();
+  }
+
   Future<void> _acquireDriveLease(SessionMetadata metadata) async {
     final store = leaseStore;
     if (store == null) {
