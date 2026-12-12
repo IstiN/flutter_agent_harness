@@ -151,12 +151,12 @@ class DevicesPage extends StatefulWidget {
   });
 
   /// The exact shared Networks strip geometry: 70pt column and pitch,
-  /// Ø50 avatars, and the ~6x51 accent selection capsule.
+  /// Ø50 avatars, and the accent selection frame around the avatar.
   static const double railWidth = MessengerDrilldownMetrics.stripWidth;
   static const double railItemPitch = MessengerDrilldownMetrics.itemPitch;
   static const double railAvatarSize = MessengerDrilldownMetrics.avatarSize;
-  static const double capsuleWidth = MessengerDrilldownMetrics.capsuleWidth;
-  static const double capsuleHeight = MessengerDrilldownMetrics.capsuleHeight;
+  static const double selectionFrameSize =
+      MessengerDrilldownMetrics.selectionFrameSize;
 
   /// The app-scope device connector service (one upstream socket, AC1).
   final DeviceConnectorService service;

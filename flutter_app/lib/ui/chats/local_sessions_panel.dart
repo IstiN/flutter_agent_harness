@@ -8,6 +8,7 @@ import 'package:fa/ui/chats/chat_list_entry.dart';
 import 'package:fa/ui/chats/chat_list_panel.dart' show chatListRelativeTime;
 import 'package:fa/ui/chats/local_session_folders.dart';
 import 'package:fa/ui/chats/messenger_list_row_style.dart';
+import 'package:fa/ui/chats/messenger_selection_frame.dart';
 import 'package:fa/ui/widgets/folder_avatar.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart';
 import 'package:fa/ui/widgets/session_search_field.dart';
@@ -16,8 +17,9 @@ import 'package:flutter/material.dart';
 
 /// The Local section's folder-first navigation (Telegram pattern): level 1
 /// is the standard [logo][name] folder list (persisted sessions grouped by
-/// cwd, most-recent first); level 2 opens the avatar-only strip (capsule on
-/// the drilled folder) with the Telegram-style session list beside it. Session state rides [ChatListController.localEntries]
+/// cwd, most-recent first); level 2 opens the avatar-only strip (accent
+/// frame on the drilled folder) with the Telegram-style session list beside
+/// it. Session state rides [ChatListController.localEntries]
 /// (FlutterSessionManager's single-flight listing) — this panel only
 /// projects it. Opening a session stays the shell's existing open flow.
 class LocalSessionsPanel extends StatefulWidget {
@@ -31,6 +33,7 @@ class LocalSessionsPanel extends StatefulWidget {
     this.onNew,
     this.onCollapse,
     this.onSettings,
+    this.onLocalMenu,
     this.compact = false,
     this.iconResolver,
   });
@@ -40,15 +43,13 @@ class LocalSessionsPanel extends StatefulWidget {
 
   // The level-2 avatar strip (Telegram pattern, owner pass): a
   // ~70pt avatar-only column on the left of the sidebar content; avatars
-  // Ø~50 circles on the 70pt pitch; the selected
-  // folder wears an accent capsule bar (~6x51, fully rounded) flush
-  // against the strip's LEFT edge and re-renders its avatar as a rounded
-  // square (radius ~25% of the size). No name labels at this level.
+  // Ø~50 circles on the 70pt pitch; the selected folder wears an accent
+  // FRAME around its avatar (no separate capsule/bar) and re-renders the
+  // avatar as a rounded square (radius ~25% of the size). No name labels.
   static const double stripWidth = 70;
   static const double stripItemPitch = 70;
   static const double stripAvatarSize = 50;
-  static const double stripCapsuleWidth = 6;
-  static const double stripCapsuleHeight = 51;
+  static const double stripSelectionFrameSize = MessengerSelectionFrame.size;
 
   final ChatListController controller;
   final bool compact;
@@ -64,6 +65,7 @@ class LocalSessionsPanel extends StatefulWidget {
   final VoidCallback? onNew;
   final VoidCallback? onCollapse;
   final VoidCallback? onSettings;
+  final Future<void> Function(ChatListEntry entry, Rect anchor)? onLocalMenu;
   final FolderIconResolver? iconResolver;
 
   @override
@@ -308,6 +310,8 @@ class _LocalSessionsPanelState extends State<LocalSessionsPanel> {
                             sessions: visibleSessions,
                             selectedSessionId: widget.selectedSessionId,
                             onOpenSession: widget.onOpenSession,
+                            compact: widget.compact,
+                            onLocalMenu: widget.onLocalMenu,
                             onVisibleSession:
                                 widget.controller.warmVisibleLocalEntry,
                           ),
@@ -436,7 +440,6 @@ class _FolderStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = FaDesignTokens.of(context);
     return SizedBox(
       key: const ValueKey('localFoldersStrip'),
       width: LocalSessionsPanel.stripWidth,
@@ -466,10 +469,13 @@ class _FolderStrip extends StatelessWidget {
                       color: Colors.transparent,
                       child: InkWell(
                         onTap: () => onOpen(folder.id),
-                        child: Stack(
-                          alignment: Alignment.center,
-                          children: [
-                            FutureBuilder<MemoryImage?>(
+                        child: Center(
+                          child: MessengerSelectionFrame(
+                            selected: selected,
+                            selectedKey: const ValueKey(
+                              'localFolderSelectedCapsule',
+                            ),
+                            child: FutureBuilder<MemoryImage?>(
                               future: iconResolver?.resolve(folder.id),
                               builder: (context, snapshot) => FolderAvatar(
                                 seed: folder.avatarSeed,
@@ -480,28 +486,7 @@ class _FolderStrip extends StatelessWidget {
                                 radiusFactor: selected ? 0.25 : 0.28,
                               ),
                             ),
-                            if (selected)
-                              Positioned(
-                                right: 4,
-                                top:
-                                    (LocalSessionsPanel.stripItemPitch -
-                                        LocalSessionsPanel.stripCapsuleHeight) /
-                                    2,
-                                child: Container(
-                                  key: const ValueKey(
-                                    'localFolderSelectedCapsule',
-                                  ),
-                                  width: LocalSessionsPanel.stripCapsuleWidth,
-                                  height: LocalSessionsPanel.stripCapsuleHeight,
-                                  decoration: BoxDecoration(
-                                    color: tokens.accent,
-                                    borderRadius: BorderRadius.circular(
-                                      LocalSessionsPanel.stripCapsuleWidth / 2,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+                          ),
                         ),
                       ),
                     ),
@@ -530,6 +515,7 @@ class LocalFolderSessionList extends StatelessWidget {
     this.onLocalMenu,
     this.onVisibleSession,
     this.bottomReserve = 0,
+    this.compact = false,
   });
 
   /// The folder's sessions, most recent first (the folder grouping's
@@ -543,9 +529,13 @@ class LocalFolderSessionList extends StatelessWidget {
   /// The empty-state copy; defaults to the Local panel's "no sessions".
   final String? emptyText;
 
-  /// Optional session-actions affordance (the chats sidebar's drill-down
-  /// keeps delete/rename reachable; the Local panel passes null).
+  /// Optional session-actions affordance (rename/delete through the
+  /// horizontal `⋯` menu; the compact Local panel keeps it always visible,
+  /// desktop reveals it on hover/focus).
   final Future<void> Function(ChatListEntry entry, Rect anchor)? onLocalMenu;
+
+  /// Compact hosts show the actions without requiring a mouse hover.
+  final bool compact;
 
   /// Lazy decoration request for a session row that reached the viewport.
   final ValueChanged<String>? onVisibleSession;
@@ -585,6 +575,7 @@ class LocalFolderSessionList extends StatelessWidget {
               entry.id.value != selectedSessionId,
           onOpen: () => onOpenSession(entry),
           onLocalMenu: onLocalMenu,
+          compact: compact,
         );
       },
     );
@@ -604,6 +595,7 @@ class LocalSessionRow extends StatefulWidget {
     required this.hairline,
     required this.onOpen,
     this.onLocalMenu,
+    this.compact = false,
   });
 
   final ChatListEntry entry;
@@ -611,8 +603,10 @@ class LocalSessionRow extends StatefulWidget {
   final bool hairline;
   final VoidCallback onOpen;
 
-  /// When set, hover/focus reveals the session-actions affordance.
+  /// When set, hover/focus reveals the session-actions affordance; compact
+  /// hosts show it permanently.
   final Future<void> Function(ChatListEntry entry, Rect anchor)? onLocalMenu;
+  final bool compact;
 
   @override
   State<LocalSessionRow> createState() => _LocalSessionRowState();
@@ -622,7 +616,7 @@ class _LocalSessionRowState extends State<LocalSessionRow> {
   bool _hovering = false;
   bool _focused = false;
 
-  bool get _showActions => _hovering || _focused;
+  bool get _showActions => widget.compact || _hovering || _focused;
 
   String _preview(BuildContext context) {
     final entry = widget.entry;

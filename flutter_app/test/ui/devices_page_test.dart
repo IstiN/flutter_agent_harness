@@ -378,13 +378,14 @@ void main() {
     expect(find.byType(VerticalDivider), findsNothing);
     expect(find.byKey(const ValueKey('deviceDrilldownBody')), findsOneWidget);
     final railRect = tester.getRect(find.byKey(const ValueKey('deviceRail')));
-    final capsuleRect = tester.getRect(
+    final frameRect = tester.getRect(
       find.byKey(const ValueKey('deviceSelectedCapsule')),
     );
-    // The accent must be fully inside the strip, not a screen-edge sliver.
-    expect(capsuleRect.left, greaterThan(railRect.left));
-    expect(capsuleRect.right, lessThanOrEqualTo(railRect.right));
-    expect(capsuleRect.right, moreOrLessEquals(railRect.right - 4));
+    // The accent frame is centered around the avatar, fully inside the rail.
+    expect(frameRect.left, greaterThan(railRect.left));
+    expect(frameRect.right, lessThanOrEqualTo(railRect.right));
+    expect(frameRect.center.dx, moreOrLessEquals(railRect.center.dx));
+    expect(frameRect.width, DevicesPage.selectionFrameSize);
     // The mini-strip itself stays avatar-only; names live in the header.
     expect(
       find.byWidgetPredicate(
@@ -1031,15 +1032,22 @@ void main() {
     // one row is last and therefore hairline-free.
     expect({openCard.hairline, idleCard.hairline}, {true, false});
 
-    // The selected rail cell keys like the networks strip: the accent
-    // capsule flush to the rail's right edge, and the avatar squares up
-    // (radius ~25%) — the unselected remote cell later stays a circle.
+    // The selected rail cell keys like the networks strip: an accent FRAME
+    // around the avatar (no separate capsule/bar), and the avatar squares
+    // up (radius ~25%) — the unselected remote cell later stays a circle.
     expect(find.byKey(const ValueKey('deviceSelectedCapsule')), findsOneWidget);
-    final capsule = tester.widget<Container>(
+    final frame = tester.widget<Container>(
       find.byKey(const ValueKey('deviceSelectedCapsule')),
     );
-    expect((capsule.decoration! as BoxDecoration).color, tokens.accent);
-    expect(capsule.constraints?.maxWidth, DevicesPage.capsuleWidth);
+    final frameDecoration = frame.decoration! as BoxDecoration;
+    final border = frameDecoration.border! as Border;
+    expect(border.top.color, tokens.accent);
+    expect(border.top.width, 2);
+    expect(frameDecoration.color, isNull);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('deviceSelectedCapsule'))),
+      const Size.square(DevicesPage.selectionFrameSize),
+    );
     expect(
       (avatarDecoration(tester, const ValueKey('deviceAvatar')).borderRadius),
       BorderRadius.circular(DevicesPage.railAvatarSize * 0.25),

@@ -55,6 +55,8 @@ Future<void> pumpPanel(
   String? folderId,
   String? sessionId,
   Future<void> Function(ChatListEntry)? onOpen,
+  Future<void> Function(ChatListEntry, Rect)? onLocalMenu,
+  bool compact = false,
 }) async {
   tester.view.devicePixelRatio = 1.0;
   tester.view.physicalSize = const Size(720, 800);
@@ -76,6 +78,8 @@ Future<void> pumpPanel(
             onSelectFolder: (id) => setState(() => openFolder = id),
             selectedSessionId: sessionId,
             onOpenSession: (e) => onOpen?.call(e) ?? Future.value(),
+            onLocalMenu: onLocalMenu,
+            compact: compact,
             onNew: () {},
           ),
         ),
@@ -335,26 +339,26 @@ void main() {
     // Telegram pitch: 70pt rows with hairline separators.
     expect(tester.getSize(design).height, LocalSessionsPanel.sessionRowPitch);
 
-    // The selected folder wears the accent capsule flush to the strip's
-    // RIGHT edge and its avatar re-renders as a rounded square (radius
-    // ~25% of the Ø50 avatar); the unselected one stays a circle.
-    final capsule = tester.getRect(
+    // The selected folder wears an accent FRAME centered around its avatar
+    // (no separate capsule/bar); the avatar re-renders as a rounded square
+    // (radius ~25% of the Ø50 avatar); the unselected one stays a circle.
+    final frame = tester.getRect(
       find.byKey(const ValueKey('localFolderSelectedCapsule')),
     );
-    expect(capsule.width, LocalSessionsPanel.stripCapsuleWidth);
-    expect(capsule.height, LocalSessionsPanel.stripCapsuleHeight);
-    expect(capsule.right, moreOrLessEquals(strip.right - 4));
+    expect(frame.width, LocalSessionsPanel.stripSelectionFrameSize);
+    expect(frame.height, LocalSessionsPanel.stripSelectionFrameSize);
+    expect(frame.center.dx, moreOrLessEquals(strip.center.dx));
     final glassInset = MessengerGlassBodyInsets.topOf(
       tester.element(find.byKey(const ValueKey('localFoldersStrip'))),
     );
     expect(glassInset, 52);
     expect(
-      capsule.center.dy,
+      frame.center.dy,
       inInclusiveRange(
         strip.top + glassInset,
         strip.top + glassInset + LocalSessionsPanel.stripItemPitch,
       ),
-      reason: 'the capsule rides the selected folder row',
+      reason: 'the frame rides the selected folder row',
     );
     final selectedAvatar = tester.widget<FolderAvatar>(
       find.descendant(
@@ -371,6 +375,34 @@ void main() {
       ),
     );
     expect(unselectedAvatar.circle, isTrue);
+  });
+
+  testWidgets('compact folder sessions expose a horizontal actions menu', (
+    tester,
+  ) async {
+    final c = await controller([entry('design', folderPath: '/work/fa')]);
+    ChatListEntry? menuEntry;
+    Rect? menuAnchor;
+    await pumpPanel(
+      tester,
+      c,
+      folderId: '/work/fa',
+      compact: true,
+      onLocalMenu: (entry, anchor) async {
+        menuEntry = entry;
+        menuAnchor = anchor;
+      },
+    );
+
+    final menu = find.byKey(const ValueKey('chatMenu-local:design'));
+    expect(menu, findsOneWidget);
+    final button = tester.widget<IconButton>(menu);
+    expect(button.icon, isA<Icon>());
+    expect((button.icon as Icon).icon, Icons.more_horiz);
+    await tester.tap(menu);
+    await tester.pump();
+    expect(menuEntry?.id.value, 'design');
+    expect(menuAnchor, isNotNull);
   });
 
   testWidgets('tapping a session row opens it through the shell callback '

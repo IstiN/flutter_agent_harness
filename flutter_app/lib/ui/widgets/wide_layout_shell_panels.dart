@@ -292,6 +292,7 @@ extension WideLayoutShellPanels on WideLayoutShellState {
       onSelectFolder: (folderId) => updateShell(() => localFolderId = folderId),
       selectedSessionId: selectedSessionId,
       onOpenSession: (entry) => unawaited(openLocalEntry(entry)),
+      onLocalMenu: showChatEntryMenu,
       onNew: FaDuoControlRail.isActive(context)
           ? null
           : () => unawaited(newSession()),
