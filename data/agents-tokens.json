@@ -152,17 +152,6 @@
   ],
   "issue-2470": [
     {
-      "leg": "dev",
-      "at": "2026-11-28T14:05:19Z",
-      "prompt": 288664,
-      "completion": 68677,
-      "total": 357341,
-      "cacheRead": 27253824,
-      "requests": 250,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
       "leg": "review",
       "at": "2026-11-28T14:25:11Z",
       "prompt": 92040,
@@ -186,17 +175,6 @@
     }
   ],
   "issue-2471": [
-    {
-      "leg": "dev",
-      "at": "2026-11-28T14:14:37Z",
-      "prompt": 2614802,
-      "completion": 84520,
-      "total": 2699322,
-      "cacheRead": 100249344,
-      "requests": 644,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
     {
       "leg": "review",
       "at": "2026-11-28T14:42:39Z",
@@ -6350,6 +6328,17 @@
       "completion": 6799,
       "total": 115082,
       "cacheRead": 1568064,
+      "requests": 16,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-12T14:25:04Z",
+      "prompt": 87902,
+      "completion": 11120,
+      "total": 99022,
+      "cacheRead": 1187776,
       "requests": 16,
       "source": "reported",
       "model": "glm-5.3-flash"
