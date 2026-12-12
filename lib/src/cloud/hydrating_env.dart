@@ -265,6 +265,14 @@ final class HydratingEnv extends ForwardingFs
       await eng.hydrate(sc, identity!, path);
       return const Ok(null);
     } on DriveProviderException catch (error) {
+      // The exact reason a session cannot be read — without this a chat
+      // silently drops out of the list («session_list_skip») and the other
+      // device shows one chat fewer.
+      // ignore: avoid_print
+      print(
+        '[fah][drive] hydrate failed for ${_sandboxPath(path)}: '
+        '${error.kind.name} — ${error.message}',
+      );
       return Err(
         FileError(
           FileErrorCode.unknown,
