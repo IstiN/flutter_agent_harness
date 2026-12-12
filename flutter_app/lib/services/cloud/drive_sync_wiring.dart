@@ -523,8 +523,10 @@ final class DriveSyncWiring extends ChangeNotifier
       final snapshot = await engine.store.load(scope.mountKey);
       final skipped = <String>{};
       var adopted = 0;
+      var alreadyInCloud = 0;
       final pending = <String>['/'];
       var visited = 0;
+      _log('drive adopt: pass started (mount=${scope.mountKey})');
       while (pending.isNotEmpty && visited < 4000) {
         final level = List.of(pending);
         pending.clear();
@@ -547,7 +549,10 @@ final class DriveSyncWiring extends ChangeNotifier
             if (entry.name == '.listing-index.json') continue;
             final drivePath = _drivePathFor(entry.path);
             if (drivePath == null) continue;
-            if (snapshot.files.containsKey(drivePath.absolute)) continue;
+            if (snapshot.files.containsKey(drivePath.absolute)) {
+              alreadyInCloud++;
+              continue;
+            }
             if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
               _log(
                 'drive adopt: ${entry.path} skipped — ${entry.size} bytes '
@@ -581,6 +586,10 @@ final class DriveSyncWiring extends ChangeNotifier
           }
         }
       }
+      _log(
+        'drive adopt: pass done — visited=$visited adopted=$adopted '
+        'alreadyInCloud=$alreadyInCloud skipped=${skipped.length}',
+      );
       if (adopted > 0) {
         await engine.flush(scope, identity);
         await controller.refresh();
