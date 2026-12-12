@@ -58,12 +58,13 @@ const workflowsDir = '.github/workflows';
 /// and at least one matrix entry pins a windows runner.
 List<FlutterActionSite> windowsFlutterActionSites() {
   final found = <FlutterActionSite>[];
-  for (final path in Directory(workflowsDir)
-      .listSync()
-      .where((e) => e.path.endsWith('.yml'))
-      .map((e) => e.path)
-      .toList()
-    ..sort()) {
+  for (final path
+      in Directory(workflowsDir)
+          .listSync()
+          .where((e) => e.path.endsWith('.yml'))
+          .map((e) => e.path)
+          .toList()
+        ..sort()) {
     final yaml = loadYaml(File(path).readAsStringSync()) as YamlMap;
     final jobs = yaml['jobs'] as YamlMap;
     for (final jobEntry in jobs.entries) {
@@ -77,15 +78,21 @@ List<FlutterActionSite> windowsFlutterActionSites() {
           continue;
         }
         final runsOn = job['runs-on'];
-        final directWindows =
-            runsOn is String && runsOn.contains('windows');
+        // Stringify BEFORE matching: list-form `runs-on: [windows-latest]`
+        // parses as a YamlList and a `is String` check would silently skip
+        // it — an unprotected windows site would land green (review round
+        // 1, PRRT_kwDOTXdlLc7DQ-ZB). '[self-hosted, macos-m5]' and
+        // 'ubuntu-latest' contain no 'windows' — no false positives.
+        final directWindows = '$runsOn'.contains('windows');
         if (directWindows || matrixTargetsWindows) {
-          found.add(FlutterActionSite(
-            path: path,
-            job: jobEntry.key as String,
-            stepIndex: i,
-            matrixDriven: matrixTargetsWindows,
-          ));
+          found.add(
+            FlutterActionSite(
+              path: path,
+              job: jobEntry.key as String,
+              stepIndex: i,
+              matrixDriven: matrixTargetsWindows,
+            ),
+          );
         }
       }
     }
@@ -152,30 +159,37 @@ void main() {
       'unzip provisioning step (gh-2742: 20261207+ windows image dropped '
       'unzip)', () {
     final sites = windowsFlutterActionSites();
-    expect(sites.map((s) => s.id), knownWindowsFlutterActionSites.toSet(),
-        reason: 'the windows flutter-action site map changed — update the '
-            'guard in the same PR (a dropped site may mean the protection '
-            'silently retired; a new site needs its provisioning step)');
+    expect(
+      sites.map((s) => s.id),
+      knownWindowsFlutterActionSites.toSet(),
+      reason:
+          'the windows flutter-action site map changed — update the '
+          'guard in the same PR (a dropped site may mean the protection '
+          'silently retired; a new site needs its provisioning step)',
+    );
 
     for (final site in sites) {
-      final yaml =
-          loadYaml(File(site.path).readAsStringSync()) as YamlMap;
-      final jobSteps = ((yaml['jobs'] as YamlMap)[site.job] as YamlMap)
-          ['steps'] as YamlList;
+      final yaml = loadYaml(File(site.path).readAsStringSync()) as YamlMap;
+      final jobSteps =
+          ((yaml['jobs'] as YamlMap)[site.job] as YamlMap)['steps'] as YamlList;
       final before = jobSteps
           .take(site.stepIndex)
           .map((s) => s as YamlMap)
           .where(provisionsUnzipViaChoco)
           .toList();
-      expect(before, isNotEmpty,
-          reason: '${site.id} installs Flutter via $flutterActionPrefix '
-              'at step ${site.stepIndex + 1} with NO unzip provisioning '
-              'before it — the 20261207+ windows-latest image ships no '
-              'unzip, so the action\'s setup.sh dies with exit 127 '
-              '(gh-2742). Add a `choco install -y unzip` step before the '
-              'action (gate shared-matrix sites with an `if:` that '
-              'mentions windows; drop the steps when flutter-action '
-              'releases the #409 tar.exe fallback and re-pin).');
+      expect(
+        before,
+        isNotEmpty,
+        reason:
+            '${site.id} installs Flutter via $flutterActionPrefix '
+            'at step ${site.stepIndex + 1} with NO unzip provisioning '
+            'before it — the 20261207+ windows-latest image ships no '
+            'unzip, so the action\'s setup.sh dies with exit 127 '
+            '(gh-2742). Add a `choco install -y unzip` step before the '
+            'action (gate shared-matrix sites with an `if:` that '
+            'mentions windows; drop the steps when flutter-action '
+            'releases the #409 tar.exe fallback and re-pin).',
+      );
     }
   });
 
@@ -183,8 +197,8 @@ void main() {
       'mentions windows)', () {
     for (final site in windowsFlutterActionSites()) {
       final yaml = loadYaml(File(site.path).readAsStringSync()) as YamlMap;
-      final jobSteps = ((yaml['jobs'] as YamlMap)[site.job] as YamlMap)
-          ['steps'] as YamlList;
+      final jobSteps =
+          ((yaml['jobs'] as YamlMap)[site.job] as YamlMap)['steps'] as YamlList;
       final provisioners = jobSteps
           .take(site.stepIndex)
           .map((s) => s as YamlMap)
@@ -193,10 +207,14 @@ void main() {
       for (final step in provisioners) {
         final gate = step['if'];
         if (gate is! String) continue; // unconditional: always fires
-        expect(gate.contains('windows'), isTrue,
-            reason: '${site.id} gates its unzip provisioning with '
-                '"$gate" — a gate that never fires on windows runners '
-                'leaves the windows leg in the missing-unzip roulette');
+        expect(
+          gate.contains('windows'),
+          isTrue,
+          reason:
+              '${site.id} gates its unzip provisioning with '
+              '"$gate" — a gate that never fires on windows runners '
+              'leaves the windows leg in the missing-unzip roulette',
+        );
       }
     }
   });
@@ -205,8 +223,8 @@ void main() {
     var provisioners = 0;
     for (final site in windowsFlutterActionSites()) {
       final yaml = loadYaml(File(site.path).readAsStringSync()) as YamlMap;
-      final jobSteps = ((yaml['jobs'] as YamlMap)[site.job] as YamlMap)
-          ['steps'] as YamlList;
+      final jobSteps =
+          ((yaml['jobs'] as YamlMap)[site.job] as YamlMap)['steps'] as YamlList;
       for (final s in jobSteps.take(site.stepIndex)) {
         final step = s as YamlMap;
         if (!provisionsUnzipViaChoco(step)) continue;
@@ -215,15 +233,20 @@ void main() {
         expect(
           run.contains('-y') || run.contains('--yes'),
           isTrue,
-          reason: 'choco install for unzip at ${site.id} is interactive — '
+          reason:
+              'choco install for unzip at ${site.id} is interactive — '
               'a prompt in CI hangs to the job ceiling instead of '
               'failing fast',
         );
       }
     }
-    expect(provisioners, greaterThan(0),
-        reason: 'no unzip provisioning step found anywhere — the guard '
-            'covers nothing');
+    expect(
+      provisioners,
+      greaterThan(0),
+      reason:
+          'no unzip provisioning step found anywhere — the guard '
+          'covers nothing',
+    );
   });
 }
 
