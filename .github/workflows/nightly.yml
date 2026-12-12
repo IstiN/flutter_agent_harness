@@ -201,6 +201,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # Provision unzip on the windows matrix target BEFORE
+      # flutter-action: the hosted windows-latest image (windows-2025,
+      # 20261207.335.1+) no longer ships unzip on PATH — Git for Windows
+      # 2.56.1.windows.2 dropped unzip.exe (actions/runner-images#15504,
+      # git-for-windows/git#6585) — and subosito/flutter-action v2.23.0
+      # extracts the SDK zip with a bare `unzip -q -o` in setup.sh:54, so
+      # the nightly windows leg died with exit 127 (gh-2742, first fired
+      # on the 2026-12-12 nightly). Shared-matrix step, gated to windows
+      # targets — ubuntu/macos still ship unzip and have no choco. Drop
+      # when flutter-action releases the #409 tar.exe fallback and
+      # re-pin; guarded by test/ci_windows_unzip_provision_guard_test.dart.
+      - name: Provision unzip (20261207+ windows image dropped it; flutter-action needs it)
+        if: contains(matrix.runner, 'windows')
+        run: choco install -y unzip
+
       # EXACT patch (the PR build legs use the floating '3.47.x'): the
       # golden baselines (issue #1856 leg below) are pixel-sensitive to
       # the engine's text stack, so the nightly renders them on the same
