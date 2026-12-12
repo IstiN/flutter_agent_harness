@@ -561,6 +561,9 @@ void main() {
           service,
           sessions: controller,
           onOpen: (entry) => opened.add(entry.id.value),
+          // Pin the clock to the fixture epoch: the 30-day offline-session
+          // retention drops idle rows once real time outgrows 2026-11-12.
+          now: () => DateTime.utc(2026, 11, 12, 9),
         ),
       ),
     );
@@ -722,7 +725,17 @@ void main() {
       deviceId: 'dev-1',
     );
 
-    await tester.pumpWidget(_wrap(devicesPage(service, sessions: controller)));
+    // Pin the clock to the fixture epoch: the 30-day offline-session
+    // retention drops idle rows once real time outgrows 2026-11-12.
+    await tester.pumpWidget(
+      _wrap(
+        devicesPage(
+          service,
+          sessions: controller,
+          now: () => DateTime.utc(2026, 11, 12, 9),
+        ),
+      ),
+    );
     await tester.pump();
     await tester.pump();
 
@@ -877,6 +890,9 @@ void main() {
           service,
           sessions: controller,
           onOpen: (entry) => opened.add(entry.id.value),
+          // Pin the clock to the fixture epoch: the 30-day offline-session
+          // retention drops idle rows once real time outgrows 2026-11-12.
+          now: () => DateTime.utc(2026, 11, 12, 9),
         ),
       ),
     );
@@ -2143,7 +2159,15 @@ void main() {
         deviceId: 'dev-own',
       );
       await tester.pumpWidget(
-        _wrap(devicesPage(service, sessions: controller)),
+        _wrap(
+          devicesPage(
+            service,
+            sessions: controller,
+            // Pin the clock to the fixture epoch: the 30-day offline-session
+            // retention drops idle rows once real time outgrows 2026-11-12.
+            now: () => DateTime.utc(2026, 11, 12, 9),
+          ),
+        ),
       );
       await tester.pump();
       await tester.pump();
