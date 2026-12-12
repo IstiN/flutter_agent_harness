@@ -281,11 +281,27 @@ extension WideLayoutShellSessionLifecycle on WideLayoutShellState {
       transport: transport,
     );
     try {
-      await Navigator.of(context).push(
-        MaterialPageRoute<void>(
-          builder: (_) => AttachedSessionScreen(
-            controller: controller,
-            ownerLease: error.lease,
+      // A fullscreen route hid the whole shell: the user lost the chat list
+      // and thought the sessions «не работают». The attached view is a
+      // bounded dialog over the normal shell — the rail and the other
+      // chats stay visible, and a click outside closes it.
+      await showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: 'close attached session',
+        pageBuilder: (dialogContext, _, __) => Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: 1100,
+              maxHeight: 760,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: AttachedSessionScreen(
+                controller: controller,
+                ownerLease: error.lease,
+              ),
+            ),
           ),
         ),
       );
