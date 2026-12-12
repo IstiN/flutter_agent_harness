@@ -37,6 +37,8 @@ const _coverage = <String, String>{
       'test/goldens/rail_golden_test.dart',
   'lib/ui/chats/messenger_drilldown_panel.dart':
       'test/goldens/rail_golden_test.dart',
+  'lib/ui/chats/messenger_selection_frame.dart':
+      'test/goldens/rail_golden_test.dart',
   'lib/ui/screens/skills_toggles_section.dart':
       'test/goldens/settings_golden_test.dart',
   'lib/ui/screens/settings_sections.dart':

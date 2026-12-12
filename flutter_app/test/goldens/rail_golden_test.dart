@@ -22,6 +22,7 @@ import 'package:fa/ui/chats/chat_list_panel.dart' show showChatNetworksDialog;
 import 'package:fa/ui/chats/local_chat_list_adapter.dart';
 import 'package:fa/ui/chats/local_sessions_panel.dart';
 import 'package:fa/ui/chats/messenger_drilldown_panel.dart';
+import 'package:fa/ui/chats/messenger_selection_frame.dart';
 import 'package:fa/ui/chats/networks_list_panel.dart';
 import 'package:fa/ui/network/device_roster_panel.dart';
 import 'package:fa/ui/network/devices_page.dart';
@@ -398,10 +399,7 @@ void main() {
         ),
       ),
     );
-    expect(
-      find.byKey(const ValueKey('productRailBrandRow')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('productRailBrandRow')), findsOneWidget);
     await expectGolden(tester, name);
   }
 
@@ -460,6 +458,14 @@ void main() {
         ),
       ]),
     );
+    final selectionFrame = tester.widget<MessengerSelectionFrame>(
+      find.ancestor(
+        of: find.byKey(const ValueKey('localFolderSelectedCapsule')),
+        matching: find.byType(MessengerSelectionFrame),
+      ),
+    );
+    expect(selectionFrame.selected, isTrue);
+    expect(MessengerSelectionFrame.borderWidth, 2);
   });
 
   testWidgets('Devices phone reuses the Networks list and drill-down', (

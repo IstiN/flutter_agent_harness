@@ -1027,7 +1027,7 @@ class _ConversationRowState extends State<_ConversationRow> {
           unawaited(widget.onLocalMenu!(entry, origin & box.size));
         },
         tooltip: context.l10n.chatMoreActions,
-        icon: const Icon(Icons.more_horiz, size: 17),
+        icon: const Icon(Icons.more_vert, size: 17),
         color: actionColor,
         visualDensity: VisualDensity.compact,
         constraints: const BoxConstraints(minWidth: 25, minHeight: 32),
