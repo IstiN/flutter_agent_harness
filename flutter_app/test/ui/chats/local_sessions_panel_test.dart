@@ -377,7 +377,7 @@ void main() {
     expect(unselectedAvatar.circle, isTrue);
   });
 
-  testWidgets('compact folder sessions expose a horizontal actions menu', (
+  testWidgets('compact folder sessions expose a vertical actions menu', (
     tester,
   ) async {
     final c = await controller([entry('design', folderPath: '/work/fa')]);
@@ -398,7 +398,7 @@ void main() {
     expect(menu, findsOneWidget);
     final button = tester.widget<IconButton>(menu);
     expect(button.icon, isA<Icon>());
-    expect((button.icon as Icon).icon, Icons.more_horiz);
+    expect((button.icon as Icon).icon, Icons.more_vert);
     await tester.tap(menu);
     await tester.pump();
     expect(menuEntry?.id.value, 'design');

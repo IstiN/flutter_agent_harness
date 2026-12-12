@@ -530,7 +530,7 @@ class LocalFolderSessionList extends StatelessWidget {
   final String? emptyText;
 
   /// Optional session-actions affordance (rename/delete through the
-  /// horizontal `⋯` menu; the compact Local panel keeps it always visible,
+  /// vertical `⋮` menu; the compact Local panel keeps it always visible,
   /// desktop reveals it on hover/focus).
   final Future<void> Function(ChatListEntry entry, Rect anchor)? onLocalMenu;
 
@@ -792,7 +792,7 @@ class _LocalSessionRowState extends State<LocalSessionRow> {
                                   unawaited(menu(entry, origin & box.size));
                                 },
                                 tooltip: context.l10n.chatMoreActions,
-                                icon: const Icon(Icons.more_horiz, size: 17),
+                                icon: const Icon(Icons.more_vert, size: 17),
                                 color: actionColor,
                                 visualDensity: VisualDensity.compact,
                                 constraints: const BoxConstraints(
