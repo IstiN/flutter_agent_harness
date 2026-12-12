@@ -654,14 +654,31 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The local listing: the default repo, or a merge across every session
   /// root (app-owned + mounted legacy; macOS App Group + fallback).
-  Future<List<SessionMetadata>> _listAcrossRoots() {
+  Future<List<SessionMetadata>> _listAcrossRoots() async {
     final roots = _sessionReadRoots();
-    if (roots.length <= 1) return _repo.list();
-    return mergeSessionsAcrossRoots(
+    if (roots.length <= 1) {
+      final listed = await _repo.list();
+      _logListing(roots, listed);
+      return listed;
+    }
+    final merged = await mergeSessionsAcrossRoots(
       roots: roots,
       listRoot: (root) async => root == sessionsRoot
           ? _repo.list()
           : JsonlSessionRepo(fs: env, sessionsRoot: root).list(),
+    );
+    _logListing(roots, merged);
+    return merged;
+  }
+
+  /// One compact line per listing pass: the roots and the ids that came
+  /// back. Comparing this line between two windows shows the missing
+  /// session immediately instead of a «3 vs 4» argument.
+  void _logListing(List<String> roots, List<SessionMetadata> sessions) {
+    debugPrint(
+      '[fah][sessions] list: roots=${roots.join(',')} '
+      'count=${sessions.length} '
+      'ids=${sessions.map((m) => m.id.substring(0, 13)).join(',')}',
     );
   }
 
