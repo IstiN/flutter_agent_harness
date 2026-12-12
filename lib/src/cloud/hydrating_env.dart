@@ -544,6 +544,14 @@ final class HydratingEnv extends ForwardingFs
     if (!content.isOk) return null; // vanished between write and capture
     final bytes = content.valueOrNull!;
     if (bytes.length > eng.provider.capabilities.maxFileBytes) {
+      // Visible in the console: this file never reaches the other device,
+      // and «why is that session missing» had no trace before.
+      // ignore: avoid_print
+      print(
+        '[fah][drive] ${drivePath.absolute}: tooLargeForDrive '
+        '(${bytes.length} bytes > ${eng.provider.capabilities.maxFileBytes}) '
+        '— stays local to this device',
+      );
       await eng.markTooLarge(sc, identity!, drivePath, bytes.length);
       return null;
     }

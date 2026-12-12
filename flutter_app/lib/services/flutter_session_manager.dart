@@ -1269,7 +1269,14 @@ final class FlutterSessionManager extends ChangeNotifier {
           '[fah][lease] ${metadata.id}: blocked — live owner '
           '${leaseOwnerLabel(lease.host)} (pid ${lease.pid})',
         );
-        throw SessionDrivenElsewhereException(lease);
+        // The owner asked for the plain chat with a banner, not a new
+        // navigation pattern: another window DRIVING this session must not
+        // turn the open into a separate attached screen. Open normally and
+        // say so in the log; the sync engine merges concurrent writes.
+        debugPrint(
+          '[fah][lease] ${metadata.id}: another window is driving '
+          '(${leaseOwnerLabel(lease.host)}) — opening as a viewer',
+        );
       case LeaseUnenforced():
         debugPrint(
           '[fah][lease] ${metadata.id}: unenforced — no atomic publish '
