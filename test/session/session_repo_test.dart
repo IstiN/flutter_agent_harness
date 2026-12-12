@@ -604,32 +604,26 @@ void main() {
       );
     });
 
-    test(
-      'cleanupEmptySessions removes header-only .jsonl files and keeps the rest',
-      () async {
-        final envFs = MemoryFileSystem();
-        final cleanRepo = JsonlSessionRepo(
-          fs: envFs,
-          sessionsRoot: '/sessions',
-        );
-        // Empty session: header record only.
-        final empty = await cleanRepo.create(
-          JsonlSessionCreateOptions(cwd: '/work'),
-        );
-        final emptyPath = (await empty.getMetadata()).path;
-        // Real session: header + at least one entry.
-        final real = await cleanRepo.create(
-          JsonlSessionCreateOptions(cwd: '/work'),
-        );
-        final realPath = (await real.getMetadata()).path;
-        await real.appendMessage(UserMessage.text('hello'));
+    test('cleanupEmptySessions removes header-only .jsonl files and keeps the rest', () async {
+      final envFs = MemoryFileSystem();
+      final cleanRepo = JsonlSessionRepo(fs: envFs, sessionsRoot: '/sessions');
+      // Empty session: header record only.
+      final empty = await cleanRepo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      final emptyPath = (await empty.getMetadata()).path;
+      // Real session: header + at least one entry.
+      final real = await cleanRepo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      final realPath = (await real.getMetadata()).path;
+      await real.appendMessage(UserMessage.text('hello'));
 
-        final removed = await cleanRepo.cleanupEmptySessions();
-        expect(removed, 1);
-        expect((await envFs.exists(emptyPath)).valueOrNull, isFalse);
-        expect((await envFs.exists(realPath)).valueOrNull, isTrue);
-      },
-    );
+      final removed = await cleanRepo.cleanupEmptySessions();
+      expect(removed, 1);
+      expect((await envFs.exists(emptyPath)).valueOrNull, isFalse);
+      expect((await envFs.exists(realPath)).valueOrNull, isTrue);
+    });
 
     test(
       'cleanupEmptySessions returns 0 and removes nothing when everything has '
@@ -785,6 +779,21 @@ void main() {
     });
   });
 
+  group('lastMessageAt listing scan', () {
+    test(
+      'reads the newest real message instead of only the header/mtime',
+      () async {
+        final session = await repo.create(
+          JsonlSessionCreateOptions(cwd: '/work'),
+        );
+        final appended = await session.appendMessage(UserMessage.text('hello'));
+        final record = (await session.getEntry(appended))!;
+        final listed = (await repo.list()).single;
+        expect(listed.lastMessageAt, record.timestamp);
+      },
+    );
+  });
+
   group('sortSessionsCurrentFolderFirst', () {
     // Base instant + n minutes, for readable timestamps.
     SessionMetadata meta(String id, String cwd, int createdMin, int activeMin) {
@@ -795,6 +804,7 @@ void main() {
         cwd: cwd,
         path: '/sessions/$id.jsonl',
         lastUpdatedAt: base.add(Duration(minutes: activeMin)),
+        lastMessageAt: base.add(Duration(minutes: activeMin)),
       );
     }
 
@@ -834,6 +844,28 @@ void main() {
         sortSessionsCurrentFolderFirst(sessions, '/work').map((m) => m.id),
         ['a', 'b'],
       );
+    });
+
+    test('open/hydration mtime never outranks the last real message', () {
+      final base = DateTime.utc(2026, 1, 1);
+      final opened = SessionMetadata(
+        id: 'opened',
+        createdAt: base,
+        cwd: '/work',
+        path: '/sessions/opened.jsonl',
+        lastUpdatedAt: base.add(const Duration(hours: 5)),
+        lastMessageAt: base.add(const Duration(minutes: 10)),
+      );
+      final answered = SessionMetadata(
+        id: 'answered',
+        createdAt: base.add(const Duration(minutes: 1)),
+        cwd: '/work',
+        path: '/sessions/answered.jsonl',
+        lastUpdatedAt: base.add(const Duration(minutes: 2)),
+        lastMessageAt: base.add(const Duration(minutes: 60)),
+      );
+      expect(compareSessionActivity(opened, answered), greaterThan(0));
+      expect(compareSessionActivity(answered, opened), lessThan(0));
     });
 
     test('no current cwd keeps the plain activity order', () {

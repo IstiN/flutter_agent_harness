@@ -197,6 +197,16 @@ void main() {
     final yesterday = DateTime.now().subtract(const Duration(days: 1));
     header['timestamp'] = yesterday.toIso8601String();
     lines[0] = jsonEncode(header);
+    // Age the records too: the listing now sorts by the newest real
+    // message, so backdating only the header no longer makes a session old.
+    for (var i = 1; i < lines.length; i++) {
+      if (lines[i].trim().isEmpty) continue;
+      final record = jsonDecode(lines[i]) as Map<String, dynamic>;
+      if (record.containsKey('timestamp')) {
+        record['timestamp'] = yesterday.toIso8601String();
+        lines[i] = jsonEncode(record);
+      }
+    }
     (await env.writeFile(metadata.path, lines.join('\n'))).getOrThrow();
     env.setMtime(metadata.path, yesterday.millisecondsSinceEpoch);
     return (await repo.list()).firstWhere((m) => m.id == metadata.id);
