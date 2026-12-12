@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-12T08:01:59.297Z",
+  "ticketKey": "gh-2740",
+  "headSha": "a1041a0eb05dd465e050a0b1417ff9b41a809cc0",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:1ce80169a8bb240a",
+      "size": 466
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:d2420eeb3ca842a8",
+      "size": 92837
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:ee711f8c7811efc2",
+      "size": 802814
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:27572bc77db98b01",
+      "size": 532
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:09c1337314887f45",
+      "size": 6432
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:60f76db8837d6756",
+      "size": 6236
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:feaaa46cba9223a7",
+      "size": 3441
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:6cc29f336a768a11",
+      "size": 2680
+    },
+    "request.md": {
+      "hash": "fnv1a64:c4ad7a7caafb330e",
+      "size": 694
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:3d429e3234304ecd",
+      "size": 604
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:8a64a0e8c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:a859639990acafe7",
+      "size": 753
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:c4ad7a7caafb330e",
+      "size": 694
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Correct, minimal fix for the gh-2740 ci-red: the seven Devices-page widget tests now pin `now:` on the existing `DevicesPage` clock seam instead of trusting the real clock, which makes the 30-day `deviceOfflineSessionRetention` drop deterministic on any run date. All 7 pins were verified against their fixtures (e.g. roster pin `2026-11-12T12:00Z` sits exactly on the live-row fixture; local pins are 9h after the `2026-11-12` fixture epoch), the two suites pass 55/55 on the pinned toolchain, the changelog entry follows the `changelog/entries/` convention (`check_changelog_entry.py` green), and no other unpinned `devicesPage` call site is retention-exposed — the remaining fixed-date fixtures are `busy`/`live`/`wake_on_dm` states or assert absence, so the time-bomb class is fully covered.\n\n**Key Issues**:\n- 💡 The PR description claims \"No product code touched / `lib/` untouched\", but the diff regenerates `flutter_app/lib/l10n/app_localizations.dart` (gen-l10n template drift). Verified behaviorally identical (same three delegates, disjoint types) — align the description or revert the hunk. Details in the inline comment.\n\n**Next Steps**:\n1. Fix the PR description (or revert the l10n hunk) so the stated scope matches the diff — no code change required; the merge is not gated on this.\n2. Ticket contract: gh-2740 is an auto-filed ci-red whose closure condition is the ref going green — the PR satisfies it (the 7 red tests are deterministic and pass); final closure remains CI-green on merge."
+    },
+    {
+      "id": "thread-2",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "📍 **`flutter_app/lib/l10n/app_localizations.dart:89`**\n\n💡 severity: SUGGESTION —\n💡 **SUGGESTION: PR description says \"No product code touched / `lib/` untouched\" — this hunk changes generated product code**\n\nThe diff includes `flutter_app/lib/l10n/app_localizations.dart`, a generated (`flutter gen-l10n`) product file, while the PR description states *\"No product code touched\"* and *\"Test-only change; `lib/` untouched\"*. The hunk itself was verified benign:\n\n- `GlobalMaterialLocalizations.delegates` (flutter_localizations, CI pins Flutter 3.50.0) expands to exactly the same three delegates as the removed lines (`GlobalCupertinoLocalizations.delegate`, `GlobalMaterialLocalizations.delegate`, `GlobalWidgetsLocalizations.delegate`); the types are disjoint, so localization resolution is identical.\n- Compiles on the pinned toolchain and the two Devices suites pass 55/55 with this file in place (`flutter test test/ui/devices_page_test.dart test/ui/devices_friendly_ux_test.dart`).\n\nSo this looks like accidental `gen-l10n` template drift from a newer Flutter, included silently. Either revert this hunk to keep the PR strictly test-only (matching its description), or keep it and update the PR description to mention the regenerated localization file — the current description would make a future reviewer/bisect skip the only `lib/` change in the diff."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-12:eeb2595f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-12",
+      "updatedAt": "2026-12-12",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Correct, minimal fix for the gh-2740 ci-red: the seven Devices-page widget tests now pin `now:` on the existing `DevicesPage` clock seam instead of trusting the real clock, which makes the 30-day `deviceOfflineSessionRetention` drop deterministic on any run date. All 7 pins were verified against their fixtures (e.g. roster pin `2026-11-12T12:00Z` sits exactly on the live-row fixture; local pins are 9h after the `2026-11-12` fixture epoch), the two suites pass 55/55 on the pinned toolchain, the changelog entry follows the `changelog/entries/` convention (`check_changelog_entry.py` green), and no other unpinned `devicesPage` call site is retention-exposed — the remaining fixed-date fixtures are `busy`/`live`/`wake_on_dm` states or assert absence, so the time-bomb class is fully covered.\n\n**Key Issues**:\n- 💡 The PR description claims \"No product code touched / `lib/` untouched\", but the diff regenerates `flutter_app/lib/l10n/app_localizations.dart` (gen-l10n template drift). Verified behaviorally identical (same three delegates, disjoint types) — align the description or revert the hunk. Details in the inline comment.\n\n**Next Steps**:\n1. Fix the PR description (or revert the l10n hunk) so the stated scope matches the diff — no code change required; the merge is not gated on this.\n2. Ticket contract: gh-2740 is an auto-filed ci-red whose closure condition is the ref going green — the PR satisfies it (the 7 red tests are deterministic and pass); final closure remains CI-green on merge."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-12:40155822",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-12",
+      "updatedAt": "2026-12-12",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "📍 **`flutter_app/lib/l10n/app_localizations.dart:89`**\n\n💡 severity: SUGGESTION —\n💡 **SUGGESTION: PR description says \"No product code touched / `lib/` untouched\" — this hunk changes generated product code**\n\nThe diff includes `flutter_app/lib/l10n/app_localizations.dart`, a generated (`flutter gen-l10n`) product file, while the PR description states *\"No product code touched\"* and *\"Test-only change; `lib/` untouched\"*. The hunk itself was verified benign:\n\n- `GlobalMaterialLocalizations.delegates` (flutter_localizations, CI pins Flutter 3.50.0) expands to exactly the same three delegates as the removed lines (`GlobalCupertinoLocalizations.delegate`, `GlobalMaterialLocalizations.delegate`, `GlobalWidgetsLocalizations.delegate`); the types are disjoint, so localization resolution is identical.\n- Compiles on the pinned toolchain and the two Devices suites pass 55/55 with this file in place (`flutter test test/ui/devices_page_test.dart test/ui/devices_friendly_ux_test.dart`).\n\nSo this looks like accidental `gen-l10n` template drift from a newer Flutter, included silently. Either revert this hunk to keep the PR strictly test-only (matching its description), or keep it and update the PR description to mention the regenerated localization file — the current description would make a future reviewer/bisect skip the only `lib/` change in the diff."
+    }
+  ]
+}
