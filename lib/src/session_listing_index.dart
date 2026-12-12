@@ -91,6 +91,7 @@ final class SessionListingIndexEntry {
     required this.createdAtIso,
     required this.cwd,
     this.lastUpdatedAtMs,
+    this.lastMessageAtMs,
     this.parentSessionPath,
     this.metadata,
     this.name,
@@ -123,6 +124,9 @@ final class SessionListingIndexEntry {
   /// Header-record timestamp when known; drives the newest-first order.
   final int? lastUpdatedAtMs;
 
+  /// Newest user/assistant message timestamp (epoch ms), never open/hydrate.
+  final int? lastMessageAtMs;
+
   /// Parent session path from the header (subagent chains).
   final String? parentSessionPath;
 
@@ -146,6 +150,7 @@ final class SessionListingIndexEntry {
     createdAtIso: createdAtIso,
     cwd: cwd,
     lastUpdatedAtMs: lastUpdatedAtMs,
+    lastMessageAtMs: lastMessageAtMs,
     parentSessionPath: parentSessionPath,
     metadata: metadata,
     name: name,
@@ -194,6 +199,7 @@ final class SessionListingIndexEntry {
       return null;
     }
     final lastUpdated = json['lastUpdatedAt'];
+    final lastMessage = json['lastMessageAt'];
     final parent = json['parent'];
     final meta = json['meta'];
     final name = json['name'];
@@ -206,6 +212,7 @@ final class SessionListingIndexEntry {
       createdAtIso: createdAt,
       cwd: cwd,
       lastUpdatedAtMs: lastUpdated is int ? lastUpdated : null,
+      lastMessageAtMs: lastMessage is int ? lastMessage : null,
       parentSessionPath: parent is String ? parent : null,
       metadata: meta is Map<String, dynamic> ? meta : null,
       name: name is String ? name : null,
@@ -223,6 +230,7 @@ final class SessionListingIndexEntry {
     'createdAt': createdAtIso,
     'cwd': cwd,
     'lastUpdatedAt': ?lastUpdatedAtMs,
+    'lastMessageAt': ?lastMessageAtMs,
     'parent': ?parentSessionPath,
     'meta': ?metadata,
     'name': ?name,
@@ -234,7 +242,7 @@ final class SessionListingIndexEntry {
 final class SessionListingIndex {
   /// The schema version this build reads and writes. An index written by
   /// another version is ignored (cold scan) — never guessed at.
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
 
   /// Creates an index snapshot.
   SessionListingIndex({
@@ -300,10 +308,7 @@ final class SessionListingIndex {
     final dirs = json['dirs'];
     final rows = json['entries'];
     final writtenAt = json['writtenAt'];
-    if (version is! int ||
-        dirs is! Map ||
-        rows is! List ||
-        writtenAt is! int) {
+    if (version is! int || dirs is! Map || rows is! List || writtenAt is! int) {
       return null;
     }
     final dirStats = <String, ListingDirStats>{};
@@ -374,7 +379,8 @@ final class SessionListingIndexStore {
         return null; // torn / foreign content — cold scan, never a crash.
       }
       final index = SessionListingIndex.fromJson(decoded);
-      if (index == null || index.version != SessionListingIndex.currentVersion) {
+      if (index == null ||
+          index.version != SessionListingIndex.currentVersion) {
         return null;
       }
       return index;
@@ -387,7 +393,11 @@ final class SessionListingIndexStore {
   /// over the final name (renamable backends), or a direct write of the
   /// final name otherwise. Returns true when a write was observed
   /// successful; any failure is swallowed (cache-only concern).
-  Future<bool> write(FileSystem fs, String root, SessionListingIndex index) async {
+  Future<bool> write(
+    FileSystem fs,
+    String root,
+    SessionListingIndex index,
+  ) async {
     try {
       final finalPath = await _finalPath(fs, root);
       final tmpPath = '$finalPath$_tmpSuffix';

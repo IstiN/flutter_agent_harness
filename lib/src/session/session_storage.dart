@@ -75,6 +75,7 @@ final class SessionMetadata {
     required this.cwd,
     required this.path,
     this.lastUpdatedAt,
+    this.lastMessageAt,
     this.parentSessionPath,
     this.metadata,
     this.sizeBytes,
@@ -97,6 +98,11 @@ final class SessionMetadata {
   /// Populated from the filesystem when sessions are listed; it lets the UI
   /// sort and display by latest activity rather than creation time.
   final DateTime? lastUpdatedAt;
+
+  /// Timestamp of the newest user/assistant message, if one was found by
+  /// the bounded listing scan. Unlike [lastUpdatedAt] this never moves on
+  /// open, hydration, session_start or tool/ledger writes.
+  final DateTime? lastMessageAt;
 
   /// Path of the session this one was forked from, if any.
   final String? parentSessionPath;

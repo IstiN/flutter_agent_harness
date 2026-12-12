@@ -13,6 +13,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:meta/meta.dart';
+
 import '../env/execution_env.dart';
 import '../env/session_parse_executor.dart';
 import '../exceptions.dart';
@@ -235,14 +236,17 @@ String? decodeSessionCwd(String slug) {
 /// Creates a new session id (time-ordered uuidv7).
 String createSessionId() => uuidv7();
 
-/// Sorts by latest activity (file mtime), falling back to creation time so
-/// stable ordering is guaranteed even when mtimes are equal.
+/// Sorts by the newest USER/ASSISTANT message, not file mtime: opening,
+/// hydrating or appending tool/ledger records never reorders a chat.
+/// Creation time and then id make the order total and deterministic.
 int compareSessionActivity(SessionMetadata a, SessionMetadata b) {
-  final aTime = a.lastUpdatedAt ?? a.createdAt;
-  final bTime = b.lastUpdatedAt ?? b.createdAt;
+  final aTime = a.lastMessageAt ?? a.createdAt;
+  final bTime = b.lastMessageAt ?? b.createdAt;
   final result = bTime.compareTo(aTime);
   if (result != 0) return result;
-  return b.createdAt.compareTo(a.createdAt);
+  final created = b.createdAt.compareTo(a.createdAt);
+  if (created != 0) return created;
+  return a.id.compareTo(b.id);
 }
 
 /// Orders sessions for display (issue #83): sessions from the [currentCwd]
@@ -1561,6 +1565,7 @@ final class JsonlSessionRepo implements SessionRepo {
           createdAtIso: metadata.createdAt.toIso8601String(),
           cwd: metadata.cwd,
           lastUpdatedAtMs: metadata.lastUpdatedAt?.millisecondsSinceEpoch,
+          lastMessageAtMs: metadata.lastMessageAt?.millisecondsSinceEpoch,
           parentSessionPath: metadata.parentSessionPath,
           metadata: metadata.metadata,
           hasParts: hasParts,
@@ -1611,6 +1616,7 @@ final class JsonlSessionRepo implements SessionRepo {
         createdAtIso: metadata.createdAt.toIso8601String(),
         cwd: metadata.cwd,
         lastUpdatedAtMs: metadata.lastUpdatedAt?.millisecondsSinceEpoch,
+        lastMessageAtMs: metadata.lastMessageAt?.millisecondsSinceEpoch,
         parentSessionPath: metadata.parentSessionPath,
         metadata: metadata.metadata,
         hasParts: _lastListingParts?[metadata.path] ?? false,
@@ -1635,6 +1641,9 @@ final class JsonlSessionRepo implements SessionRepo {
         lastUpdatedAt: entry.lastUpdatedAtMs == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(entry.lastUpdatedAtMs!),
+        lastMessageAt: entry.lastMessageAtMs == null
+            ? null
+            : DateTime.fromMillisecondsSinceEpoch(entry.lastMessageAtMs!),
         parentSessionPath: entry.parentSessionPath,
         metadata: entry.metadata,
         sizeBytes: entry.sizeBytes,
@@ -1772,6 +1781,8 @@ final class JsonlSessionRepo implements SessionRepo {
         createdAtIso: createdAt.toIso8601String(),
         cwd: cwd,
         lastUpdatedAtMs: file.mtimeMs,
+        lastMessageAtMs: (await _readLastMessageAt(filePath))
+            ?.millisecondsSinceEpoch,
         parentSessionPath: parentSessionPath,
         metadata: metadata,
       );
@@ -1990,13 +2001,49 @@ final class JsonlSessionRepo implements SessionRepo {
     'Failed to list session directory $dir',
   );
 
+  /// Newest real chat timestamp near the file tail. Bounded to eight
+  /// blocks: huge tool/ledger tails must not turn listing into a full scan.
+  Future<DateTime?> _readLastMessageAt(String path) async {
+    try {
+      final reader = SessionChunkReader(fs: _fs, path: path);
+      var chunk = await reader.readTail();
+      for (var pass = 0; pass < 8; pass++) {
+        for (final entry in chunk.entries.reversed) {
+          if (entry.record case MessageRecord(:final message)) {
+            if (message.role == 'user' || message.role == 'assistant') {
+              return entry.record.timestamp;
+            }
+          }
+        }
+        if (!chunk.hasOlder) return null;
+        chunk = await reader.readBlockBefore(chunk.firstOffset);
+      }
+    } on Object {
+      // A timestamp is an optional sort hint, never a reason to drop the
+      // session itself from the listing.
+    }
+    return null;
+  }
+
   Future<SessionMetadata?> _tryLoadSessionMetadata(FileInfo entry) async {
     try {
-      return await loadJsonlSessionMetadata(
+      final metadata = await loadJsonlSessionMetadata(
         _fs,
         entry.path,
         lastUpdatedAt: DateTime.fromMillisecondsSinceEpoch(entry.mtimeMs),
         sizeBytes: entry.size,
+      );
+      final lastMessage = await _readLastMessageAt(entry.path);
+      return SessionMetadata(
+        id: metadata.id,
+        createdAt: metadata.createdAt,
+        cwd: metadata.cwd,
+        path: metadata.path,
+        lastUpdatedAt: metadata.lastUpdatedAt,
+        lastMessageAt: lastMessage,
+        parentSessionPath: metadata.parentSessionPath,
+        metadata: metadata.metadata,
+        sizeBytes: metadata.sizeBytes,
       );
     } on SessionException catch (error) {
       // A header that parses but is not a session (receipts, foreign

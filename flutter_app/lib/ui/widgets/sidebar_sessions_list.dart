@@ -245,36 +245,47 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     // Live sessions plus the persisted ones not currently open — the full
     // on-disk history stays reachable from the sidebar, like the mobile
     // chat sheet's persisted tail.
-    final entries = <SessionEntry>[
-      for (final session in live)
-        SessionEntry(
-          id: session.id,
-          // Hosted sessions: the manager slot's stamps are pinned at boot;
-          // after a broadcast session switch the persisted metadata (the
-          // SW poll) carries the LIVE session's real times. Without this
-          // the active dot's row never changes its label.
-          createdAt: persistedById[session.id]?.createdAt ?? session.createdAt,
-          lastUpdatedAt:
-              persistedById[session.id]?.lastUpdatedAt ?? session.lastUpdatedAt,
-          cwd: persistedCwdById[session.id] ?? session.service.env.sessionCwd,
-          live: session,
-        ),
-      for (final metadata in widget.persistedSessions)
-        if (!liveIds.contains(metadata.id))
-          SessionEntry(
-            id: metadata.id,
-            createdAt: metadata.createdAt,
-            lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
-            cwd: metadata.cwd,
-            persisted: metadata,
-          ),
-      // STABLE order: sort by CREATION time, not activity. An activity sort
-      // reshuffles the list on every switch — the just-archived session's
-      // file mtime bumps to now and the re-keyed live slot gets a fresh
-      // stamp, so the row you clicked teleports ("сессии прыгают").
-      // Creation time never changes: clicking moves only the dot, a new
-      // session still lands on top.
-    ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final entries =
+        <SessionEntry>[
+          for (final session in live)
+            SessionEntry(
+              id: session.id,
+              // Hosted sessions: the manager slot's stamps are pinned at boot;
+              // after a broadcast session switch the persisted metadata (the
+              // SW poll) carries the LIVE session's real times. Without this
+              // the active dot's row never changes its label.
+              createdAt:
+                  persistedById[session.id]?.createdAt ?? session.createdAt,
+              lastUpdatedAt:
+                  persistedById[session.id]?.lastUpdatedAt ??
+                  session.lastUpdatedAt,
+              lastMessageAt: persistedById[session.id]?.lastMessageAt,
+              cwd:
+                  persistedCwdById[session.id] ??
+                  session.service.env.sessionCwd,
+              live: session,
+            ),
+          for (final metadata in widget.persistedSessions)
+            if (!liveIds.contains(metadata.id))
+              SessionEntry(
+                id: metadata.id,
+                createdAt: metadata.createdAt,
+                lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
+                lastMessageAt: metadata.lastMessageAt,
+                cwd: metadata.cwd,
+                persisted: metadata,
+              ),
+          // Newest REAL message first. File mtime is deliberately excluded:
+          // opening, hydration and tool/ledger writes must not move a row.
+          // createdAt + id are the deterministic fallback for empty sessions.
+        ]..sort((a, b) {
+          final byMessage = (b.lastMessageAt ?? b.createdAt).compareTo(
+            a.lastMessageAt ?? a.createdAt,
+          );
+          if (byMessage != 0) return byMessage;
+          final byCreation = b.createdAt.compareTo(a.createdAt);
+          return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
+        });
     // Live search (issue #200): a pure filter over the in-memory
     // projection — zero I/O. Name matches rank first; a blank query
     // keeps the list exactly as it was.
@@ -543,6 +554,7 @@ final class SessionEntry {
     required this.id,
     required this.createdAt,
     required this.lastUpdatedAt,
+    this.lastMessageAt,
     this.cwd,
     this.live,
     this.persisted,
@@ -554,6 +566,10 @@ final class SessionEntry {
   /// When the session was last modified. Drives sorting and the "Today /
   /// Yesterday / May 7" group headers so active sessions stay on top.
   final DateTime lastUpdatedAt;
+
+  /// Newest user/assistant message; the only timestamp that reorders the
+  /// sidebar. Null for a new session until its first real message.
+  final DateTime? lastMessageAt;
 
   /// The session's working directory at creation time (CLI sessions store
   /// the host cwd; macOS app sessions store the Fa sandbox root). Drives
