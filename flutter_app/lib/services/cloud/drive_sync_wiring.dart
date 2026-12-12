@@ -8,7 +8,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart'
-    show ChangeNotifier, kIsWeb, visibleForTesting;
+    show ChangeNotifier, debugPrint, kIsWeb, visibleForTesting;
 import 'package:flutter/widgets.dart'
     show
         BuildContext,
@@ -526,7 +526,7 @@ final class DriveSyncWiring extends ChangeNotifier
       var alreadyInCloud = 0;
       final pending = <String>['/'];
       var visited = 0;
-      _log('drive adopt: pass started (mount=${scope.mountKey})');
+      debugPrint('[fah][drive] adopt: pass started (mount=${scope.mountKey})');
       while (pending.isNotEmpty && visited < 4000) {
         final level = List.of(pending);
         pending.clear();
@@ -554,10 +554,9 @@ final class DriveSyncWiring extends ChangeNotifier
               continue;
             }
             if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
-              _log(
-                'drive adopt: ${entry.path} skipped — ${entry.size} bytes '
-                'over the $_maxUploadBytes cap',
-                level: 90,
+              debugPrint(
+                '[fah][drive] adopt: ${entry.path} skipped — ${entry.size} '
+                'bytes over the $_maxUploadBytes cap',
               );
               skipped.add(entry.path);
               continue;
@@ -566,7 +565,7 @@ final class DriveSyncWiring extends ChangeNotifier
             if (!bytes.isOk) {
               // A session the other device never receives had no trace
               // before this line.
-              _log('drive adopt: ${entry.path} read failed — ${bytes.errorOrNull}');
+              debugPrint('[fah][drive] adopt: ${entry.path} read failed — ${bytes.errorOrNull}');
               continue;
             }
             try {
@@ -582,21 +581,21 @@ final class DriveSyncWiring extends ChangeNotifier
               continue;
             }
             adopted++;
-            _log('drive adopt: ${entry.path} queued for upload');
+            debugPrint('[fah][drive] adopt: ${entry.path} queued for upload');
           }
         }
       }
-      _log(
-        'drive adopt: pass done — visited=$visited adopted=$adopted '
+      debugPrint(
+        '[fah][drive] adopt: pass done — visited=$visited adopted=$adopted '
         'alreadyInCloud=$alreadyInCloud skipped=${skipped.length}',
       );
       if (adopted > 0) {
         await engine.flush(scope, identity);
         await controller.refresh();
-        _log('drive adopt: $adopted local-only file(s) uploaded');
+        debugPrint('[fah][drive] adopt: $adopted local-only file(s) uploaded');
       }
       if (skipped.isNotEmpty) {
-        _log('drive adopt: ${skipped.length} path(s) skipped');
+        debugPrint('[fah][drive] adopt: ${skipped.length} path(s) skipped');
       }
     } on Object catch (error) {
       _log('drive adopt skipped: $error', level: 900);
@@ -661,8 +660,8 @@ final class DriveSyncWiring extends ChangeNotifier
   ) {
     if (!_settled.isCompleted && controller.hasAnswer) _settled.complete();
     final c = controller.counters;
-    _log(
-      'drive pull ($kind): ${watch.elapsedMilliseconds}ms '
+    debugPrint(
+      '[fah][drive] pull ($kind): ${watch.elapsedMilliseconds}ms '
       'files=${c.files} local=${c.local} pending=${c.pending} '
       'state=${controller.overallState.runtimeType}'
       '${controller.lastError == null ? '' : ' lastError=${controller.lastError}'}',
