@@ -140,17 +140,6 @@
   "pr-2468": [
     {
       "leg": "rework",
-      "at": "2026-11-28T13:52:00Z",
-      "prompt": 936958,
-      "completion": 79374,
-      "total": 1016332,
-      "cacheRead": 26559808,
-      "requests": 235,
-      "source": "",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "rework",
       "at": "2026-11-28T14:57:25Z",
       "prompt": 826074,
       "completion": 26294,
@@ -6351,6 +6340,17 @@
       "total": 80267,
       "cacheRead": 1009344,
       "requests": 25,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-12T13:53:33Z",
+      "prompt": 108283,
+      "completion": 6799,
+      "total": 115082,
+      "cacheRead": 1568064,
+      "requests": 16,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
