@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-12T13:49:30.030Z",
+  "ticketKey": "gh-2742",
+  "headSha": "829213c9525c9653d6581fac986357cfad478d16",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:798387bae227b16b",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:8ce14f169d79faaf",
+      "size": 7702
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aaa1171e3a1a4b10",
+      "size": 3341
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:7035f8f253485b3f",
+      "size": 2879
+    },
+    "request.md": {
+      "hash": "fnv1a64:74b070c12de2e32f",
+      "size": 657
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:3f7b4fad441578d5",
+      "size": 831
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:fce04514c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:6b415ae03286f62d",
+      "size": 716
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:74b070c12de2e32f",
+      "size": 657
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7DQ-ZB",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/ci_windows_unzip_provision_guard_test.dart:81",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the new guard silently ignores list-valued `runs-on` — a future unprotected windows site can land green**\n\n`windowsFlutterActionSites()` only recognizes a windows runner when `runs-on` is a `String`:\n\n```dart\nfinal runsOn = job['runs-on'];\nfinal directWindows =\n    runsOn is String && runsOn.contains('windows');\n```\n\nA job written in list form — `runs-on: [windows-latest]` (or `[self-hosted, windows]`) — parses as a `YamlList`, so **both** detection paths miss it: `directWindows` requires a `String`, and `matrixPinsWindowsRunner` additionally requires the string to contain `matrix.`. The consequence is exactly the failure mode the guard's header says it must prevent (\"a future windows-runner flutter-action site must red here, not re-enter the missing-unzip roulette\"): the site is invisible to `windowsFlutterActionSites()`, so the `knownWindowsFlutterActionSites` set assertion still compares {3 known} == {3 known} and **passes** with an unprotected windows flutter-action site in the tree.\n\nEmpirically probed on this head: a scratch workflow with `runs-on: [windows-latest]` + `subosito/flutter-action@…` and **no provisioning step** → guard stays green (3 passed, 0 failed). The same scratch with scalar `runs-on: windows-latest` correctly reds the site-set assertion — so the hole is specific to list form. List form is a natural future spelling in this repo (the macos rows already use list runners: `runner: [self-hosted, macos-m5]`).\n\nOne-line fix — stringify before matching (no false positives: `[self-hosted, macos-m5]` and `ubuntu-latest` contain no `windows`):\n\n```dart\nfinal directWindows = '$runsOn'.contains('windows');\n```\n\n`matrixPinsWindowsRunner` needs no change (matrix interpolation is only expressible as a string `runs-on`). Suggested verification: re-add the scratch `runs-on: [windows-latest]` probe after the fix — the site-set assertion must red, then remove the probe."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7DQ-aA",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "test/ci_windows_unzip_provision_guard_test.dart:61",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: file is not `dart format`-clean**\n\n`dart format --output=none --set-exit-if-changed test/ci_windows_unzip_provision_guard_test.dart` exits 1 — ~15 lines reflow (e.g. the `for (final path in …)` cascade at line 61 and the `found.add(FlutterActionSite(…))` call at line 83 don't match the formatter's canonical shape). AGENTS.md lists \"analyze + format clean\" as a standing invariant and `scripts/pre-commit` self-heals staged Dart files, so this file was committed with the hook bypassed. Analyzer is clean and the code is behaviorally identical — just run `dart format test/ci_windows_unzip_provision_guard_test.dart` before merging so the next contributor's pre-commit doesn't produce format noise on this file."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-12:3d476848",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-12",
+      "updatedAt": "2026-12-12",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the new guard silently ignores list-valued `runs-on` — a future unprotected windows site can land green**\n\n`windowsFlutterActionSites()` only recognizes a windows runner when `runs-on` is a `String`:\n\n```dart\nfinal runsOn = job['runs-on'];\nfinal directWindows =\n    runsOn is String && runsOn.contains('windows');\n```\n\nA job written in list form — `runs-on: [windows-latest]` (or `[self-hosted, windows]`) — parses as a `YamlList`, so **both** detection paths miss it: `directWindows` requires a `String`, and `matrixPinsWindowsRunner` additionally requires the string to contain `matrix.`. The consequence is exactly the failure mode the guard's header says it must prevent (\"a future windows-runner flutter-action site must red here, not re-enter the missing-unzip roulette\"): the site is invisible to `windowsFlutterActionSites()`, so the `knownWindowsFlutterActionSites` set assertion still compares {3 known} == {3 known} and **passes** with an unprotected windows flutter-action site in the tree.\n\nEmpirically probed on this head: a scratch workflow with `runs-on: [windows-latest]` + `subosito/flutter-action@…` and **no provisioning step** → guard stays green (3 passed, 0 failed). The same scratch with scalar `runs-on: windows-latest` correctly reds the site-set assertion — so the hole is specific to list form. List form is a natural future spelling in this repo (the macos rows already use list runners: `runner: [self-hosted, macos-m5]`).\n\nOne-line fix — stringify before matching (no false positives: `[self-hosted, macos-m5]` and `ubuntu-latest` contain no `windows`):\n\n```dart\nfinal directWindows = '$runsOn'.contains('windows');\n```\n\n`matrixPinsWindowsRunner` needs no change (matrix interpolation is only expressible as a string `runs-on`). Suggested verification: re-add the scratch `runs-on: [windows-latest]` probe after the fix — the site-set assertion must red, then remove the probe."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-12:9de2703b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-12",
+      "updatedAt": "2026-12-12",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: file is not `dart format`-clean**\n\n`dart format --output=none --set-exit-if-changed test/ci_windows_unzip_provision_guard_test.dart` exits 1 — ~15 lines reflow (e.g. the `for (final path in …)` cascade at line 61 and the `found.add(FlutterActionSite(…))` call at line 83 don't match the formatter's canonical shape). AGENTS.md lists \"analyze + format clean\" as a standing invariant and `scripts/pre-commit` self-heals staged Dart files, so this file was committed with the hook bypassed. Analyzer is clean and the code is behaviorally identical — just run `dart format test/ci_windows_unzip_provision_guard_test.dart` before merging so the next contributor's pre-commit doesn't produce format noise on this file."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-12:6e118a77",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-12",
+      "updatedAt": "2026-12-12",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The root-cause fix is correct and verified: all three windows flutter-action sites (`build-windows.yml:build-windows`, `ci.yml:flutter-app-lock-smoke`, `nightly.yml:build-release` — an enumeration of all 28 flutter-action sites repo-wide confirms exactly these are windows-capable) now provision unzip via the preinstalled Chocolatey before the action, the `contains(matrix.runner, 'windows')` gates reference the right matrix keys, and the new guard test passes 3/3 with a clean analyzer. One important issue in the guard itself gates approval: its site scan ignores list-valued `runs-on`, so a future unprotected windows site can land silently green — the exact failure mode the guard exists to prevent.\n\n**Key Issues**:\n- ⚠️ `test/ci_windows_unzip_provision_guard_test.dart:80` — `directWindows` accepts only `String` `runs-on`; `runs-on: [windows-latest]` is invisible to the scan and the known-sites assertion cannot red on it (empirically probed both forms). One-line fix: `'$runsOn'.contains('windows')`.\n- 🪶 `test/ci_windows_unzip_provision_guard_test.dart:61` — not `dart format`-clean (AGENTS.md \"analyze + format clean\" invariant; pre-commit self-heal bypassed).\n\n**Next Steps**:\n1. Stringify the `runs-on` match in `windowsFlutterActionSites()` and re-probe: a scratch `runs-on: [windows-latest]` flutter-action site must red the known-sites assertion.\n2. `dart format test/ci_windows_unzip_provision_guard_test.dart`.\n\nNote for future rounds: the workflow comments correctly instruct dropping these steps when flutter-action ships the #409 tar.exe fallback; if a future *self-hosted* windows row is added, confirm choco exists on that image (hosted images ship it, self-hosted images may not)."
+    }
+  ]
+}
