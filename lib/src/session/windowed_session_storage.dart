@@ -314,6 +314,34 @@ final class WindowedSessionStorage
     return _aboveCount = total - _entries.length - below;
   }
 
+  /// Whether an actual user/assistant message exists above the window.
+  ///
+  /// The record count includes model changes, ledger entries and tool
+  /// bookkeeping, so `countAbove() > 0` does NOT mean there is an earlier
+  /// chat message to show. This bounded read proves the negative for short
+  /// sessions (their whole older prefix fits in a few chunks). `null` means
+  /// the cap was reached before a message or the file top was found; callers
+  /// must keep the ordinary generic paging affordance in that case.
+  Future<bool?> hasChatAbove({int maxChunks = 8}) async {
+    if (!hasOlder) return false;
+    var anchor = _windowTopOffset ?? -1;
+    if (anchor < 0) return false;
+    for (var pass = 0; pass < maxChunks; pass++) {
+      final chunk = await _reader.readBlockBefore(anchor);
+      for (final entry in chunk.entries) {
+        if (entry.record case MessageRecord(:final message)) {
+          if (message.role == 'user' || message.role == 'assistant') {
+            return true;
+          }
+        }
+      }
+      final next = chunk.firstOffset;
+      if (!chunk.hasOlder || next >= anchor) return false;
+      anchor = next;
+    }
+    return null;
+  }
+
   /// File records below the window — the "Load newer" banner count.
   /// `null` while unknown (after a [jumpToOffset]); `0` at the tail.
   int? get countBelow => _belowCount;
