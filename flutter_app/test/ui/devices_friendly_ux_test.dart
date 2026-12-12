@@ -266,7 +266,17 @@ void main() {
       _entry(id, title: id, folderPath: '/work/flutter_agent'),
     ]);
 
-    await tester.pumpWidget(_wrap(devicesPage(service, sessions: sessions)));
+    // Pin the clock to the fixture epoch: the 30-day offline-session
+    // retention drops idle rows once real time outgrows 2026-11-12.
+    await tester.pumpWidget(
+      _wrap(
+        devicesPage(
+          service,
+          sessions: sessions,
+          now: () => DateTime.utc(2026, 11, 12, 9),
+        ),
+      ),
+    );
     await tester.pump();
 
     final card = tester.widget<DeviceSessionCard>(
@@ -424,7 +434,12 @@ void main() {
       ),
     );
 
-    await tester.pumpWidget(_wrap(devicesPage(service)));
+    // Pin the clock just after the roster's last activities: the offline-row
+    // fixture (2026-11-11T12:00Z) would cross the 30-day retention once real
+    // time outgrows 2026-12-11 and be dropped from the tree.
+    await tester.pumpWidget(
+      _wrap(devicesPage(service, now: () => DateTime.utc(2026, 11, 12, 12))),
+    );
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('deviceRow:dev-named')));
     await tester.pump();
@@ -563,7 +578,17 @@ void main() {
       for (var i = 0; i < 1261; i++) _entry('own-$i', title: 'Session $i'),
     ]);
 
-    await tester.pumpWidget(_wrap(devicesPage(service, sessions: sessions)));
+    // Pin the clock to the fixture epoch: the 30-day offline-session
+    // retention drops idle rows once real time outgrows 2026-11-12.
+    await tester.pumpWidget(
+      _wrap(
+        devicesPage(
+          service,
+          sessions: sessions,
+          now: () => DateTime.utc(2026, 11, 12, 9),
+        ),
+      ),
+    );
     await tester.pump();
     await tester.pump();
 
