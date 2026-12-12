@@ -123,6 +123,9 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
+  List<SessionMetadata>? _activitySessions;
+  String? _activityFingerprint;
+
   void _onChanged() {
     if (mounted) setState(() {});
   }
@@ -145,6 +148,23 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     widget.manager.addListener(_onChanged);
     widget.sessionNamesStore?.addListener(_onChanged);
     HardwareKeyboard.instance.addHandler(_onKey);
+    unawaited(_warmLastMessages());
+  }
+
+  Future<void> _warmLastMessages() async {
+    final sessions = widget.persistedSessions;
+    final fingerprint = sessions
+        .map(
+          (m) =>
+              '${m.id}:${m.sizeBytes}:${m.lastUpdatedAt?.millisecondsSinceEpoch}',
+        )
+        .join('|');
+    if (fingerprint == _activityFingerprint) return;
+    _activityFingerprint = fingerprint;
+    if (sessions.isEmpty) return;
+    final enriched = await widget.manager.withLastMessages(sessions);
+    if (!mounted || fingerprint != _activityFingerprint) return;
+    setState(() => _activitySessions = enriched);
   }
 
   @override
@@ -160,6 +180,7 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
       oldWidget.sessionNamesStore?.removeListener(_onChanged);
       widget.sessionNamesStore?.addListener(_onChanged);
     }
+    unawaited(_warmLastMessages());
   }
 
   @override
@@ -233,15 +254,14 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   // ---------------------------------------------------------------------------
 
   Widget _buildExpanded(FahColors colors) {
+    final persistedSessions = _activitySessions ?? widget.persistedSessions;
     final live = widget.manager.sessions;
     final liveIds = live.map((s) => s.id).toSet();
     // A session keeps the folder it was created in: the live env reports
     // the app's CURRENT mount for every session, so prefer the persisted
     // metadata's cwd — otherwise a tile's folder flips when it opens.
-    final persistedCwdById = {
-      for (final m in widget.persistedSessions) m.id: m.cwd,
-    };
-    final persistedById = {for (final m in widget.persistedSessions) m.id: m};
+    final persistedCwdById = {for (final m in persistedSessions) m.id: m.cwd};
+    final persistedById = {for (final m in persistedSessions) m.id: m};
     // Live sessions plus the persisted ones not currently open — the full
     // on-disk history stays reachable from the sidebar, like the mobile
     // chat sheet's persisted tail.
@@ -265,7 +285,7 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
                   session.service.env.sessionCwd,
               live: session,
             ),
-          for (final metadata in widget.persistedSessions)
+          for (final metadata in persistedSessions)
             if (!liveIds.contains(metadata.id))
               SessionEntry(
                 id: metadata.id,

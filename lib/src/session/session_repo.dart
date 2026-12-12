@@ -1565,7 +1565,6 @@ final class JsonlSessionRepo implements SessionRepo {
           createdAtIso: metadata.createdAt.toIso8601String(),
           cwd: metadata.cwd,
           lastUpdatedAtMs: metadata.lastUpdatedAt?.millisecondsSinceEpoch,
-          lastMessageAtMs: metadata.lastMessageAt?.millisecondsSinceEpoch,
           parentSessionPath: metadata.parentSessionPath,
           metadata: metadata.metadata,
           hasParts: hasParts,
@@ -1616,7 +1615,6 @@ final class JsonlSessionRepo implements SessionRepo {
         createdAtIso: metadata.createdAt.toIso8601String(),
         cwd: metadata.cwd,
         lastUpdatedAtMs: metadata.lastUpdatedAt?.millisecondsSinceEpoch,
-        lastMessageAtMs: metadata.lastMessageAt?.millisecondsSinceEpoch,
         parentSessionPath: metadata.parentSessionPath,
         metadata: metadata.metadata,
         hasParts: _lastListingParts?[metadata.path] ?? false,
@@ -1641,9 +1639,6 @@ final class JsonlSessionRepo implements SessionRepo {
         lastUpdatedAt: entry.lastUpdatedAtMs == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(entry.lastUpdatedAtMs!),
-        lastMessageAt: entry.lastMessageAtMs == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(entry.lastMessageAtMs!),
         parentSessionPath: entry.parentSessionPath,
         metadata: entry.metadata,
         sizeBytes: entry.sizeBytes,
@@ -1781,8 +1776,6 @@ final class JsonlSessionRepo implements SessionRepo {
         createdAtIso: createdAt.toIso8601String(),
         cwd: cwd,
         lastUpdatedAtMs: file.mtimeMs,
-        lastMessageAtMs: (await _readLastMessageAt(filePath))
-            ?.millisecondsSinceEpoch,
         parentSessionPath: parentSessionPath,
         metadata: metadata,
       );
@@ -2003,7 +1996,7 @@ final class JsonlSessionRepo implements SessionRepo {
 
   /// Newest real chat timestamp near the file tail. Bounded to eight
   /// blocks: huge tool/ledger tails must not turn listing into a full scan.
-  Future<DateTime?> _readLastMessageAt(String path) async {
+  Future<DateTime?> readLastMessageAt(String path) async {
     try {
       final reader = SessionChunkReader(fs: _fs, path: path);
       var chunk = await reader.readTail();
@@ -2027,23 +2020,11 @@ final class JsonlSessionRepo implements SessionRepo {
 
   Future<SessionMetadata?> _tryLoadSessionMetadata(FileInfo entry) async {
     try {
-      final metadata = await loadJsonlSessionMetadata(
+      return await loadJsonlSessionMetadata(
         _fs,
         entry.path,
         lastUpdatedAt: DateTime.fromMillisecondsSinceEpoch(entry.mtimeMs),
         sizeBytes: entry.size,
-      );
-      final lastMessage = await _readLastMessageAt(entry.path);
-      return SessionMetadata(
-        id: metadata.id,
-        createdAt: metadata.createdAt,
-        cwd: metadata.cwd,
-        path: metadata.path,
-        lastUpdatedAt: metadata.lastUpdatedAt,
-        lastMessageAt: lastMessage,
-        parentSessionPath: metadata.parentSessionPath,
-        metadata: metadata.metadata,
-        sizeBytes: metadata.sizeBytes,
       );
     } on SessionException catch (error) {
       // A header that parses but is not a session (receipts, foreign

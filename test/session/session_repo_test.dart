@@ -604,26 +604,32 @@ void main() {
       );
     });
 
-    test('cleanupEmptySessions removes header-only .jsonl files and keeps the rest', () async {
-      final envFs = MemoryFileSystem();
-      final cleanRepo = JsonlSessionRepo(fs: envFs, sessionsRoot: '/sessions');
-      // Empty session: header record only.
-      final empty = await cleanRepo.create(
-        JsonlSessionCreateOptions(cwd: '/work'),
-      );
-      final emptyPath = (await empty.getMetadata()).path;
-      // Real session: header + at least one entry.
-      final real = await cleanRepo.create(
-        JsonlSessionCreateOptions(cwd: '/work'),
-      );
-      final realPath = (await real.getMetadata()).path;
-      await real.appendMessage(UserMessage.text('hello'));
+    test(
+      'cleanupEmptySessions removes header-only .jsonl files and keeps the rest',
+      () async {
+        final envFs = MemoryFileSystem();
+        final cleanRepo = JsonlSessionRepo(
+          fs: envFs,
+          sessionsRoot: '/sessions',
+        );
+        // Empty session: header record only.
+        final empty = await cleanRepo.create(
+          JsonlSessionCreateOptions(cwd: '/work'),
+        );
+        final emptyPath = (await empty.getMetadata()).path;
+        // Real session: header + at least one entry.
+        final real = await cleanRepo.create(
+          JsonlSessionCreateOptions(cwd: '/work'),
+        );
+        final realPath = (await real.getMetadata()).path;
+        await real.appendMessage(UserMessage.text('hello'));
 
-      final removed = await cleanRepo.cleanupEmptySessions();
-      expect(removed, 1);
-      expect((await envFs.exists(emptyPath)).valueOrNull, isFalse);
-      expect((await envFs.exists(realPath)).valueOrNull, isTrue);
-    });
+        final removed = await cleanRepo.cleanupEmptySessions();
+        expect(removed, 1);
+        expect((await envFs.exists(emptyPath)).valueOrNull, isFalse);
+        expect((await envFs.exists(realPath)).valueOrNull, isTrue);
+      },
+    );
 
     test(
       'cleanupEmptySessions returns 0 and removes nothing when everything has '
@@ -788,8 +794,9 @@ void main() {
         );
         final appended = await session.appendMessage(UserMessage.text('hello'));
         final record = (await session.getEntry(appended))!;
-        final listed = (await repo.list()).single;
-        expect(listed.lastMessageAt, record.timestamp);
+        final metadata = await session.getMetadata();
+        final lastMessage = await repo.readLastMessageAt(metadata.path);
+        expect(lastMessage, record.timestamp);
       },
     );
   });
