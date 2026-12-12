@@ -871,8 +871,8 @@ void main() {
         lastUpdatedAt: base.add(const Duration(minutes: 2)),
         lastMessageAt: base.add(const Duration(minutes: 60)),
       );
-      expect(compareSessionActivity(opened, answered), greaterThan(0));
-      expect(compareSessionActivity(answered, opened), lessThan(0));
+      expect(compareSessionLastMessage(opened, answered), greaterThan(0));
+      expect(compareSessionLastMessage(answered, opened), lessThan(0));
     });
 
     test('no current cwd keeps the plain activity order', () {

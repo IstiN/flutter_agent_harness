@@ -236,10 +236,20 @@ String? decodeSessionCwd(String slug) {
 /// Creates a new session id (time-ordered uuidv7).
 String createSessionId() => uuidv7();
 
-/// Sorts by the newest USER/ASSISTANT message, not file mtime: opening,
-/// hydrating or appending tool/ledger records never reorders a chat.
-/// Creation time and then id make the order total and deterministic.
+/// CLI/library activity order: file mtime first, creation time as tiebreak.
+/// Kept for /resume and /sessions compatibility — the sidebar has its own
+/// last-message comparator below.
 int compareSessionActivity(SessionMetadata a, SessionMetadata b) {
+  final aTime = a.lastUpdatedAt ?? a.createdAt;
+  final bTime = b.lastUpdatedAt ?? b.createdAt;
+  final result = bTime.compareTo(aTime);
+  if (result != 0) return result;
+  return b.createdAt.compareTo(a.createdAt);
+}
+
+/// Sidebar order: newest USER/ASSISTANT message, never open/hydration mtime.
+/// Creation time and id make the order total and deterministic.
+int compareSessionLastMessage(SessionMetadata a, SessionMetadata b) {
   final aTime = a.lastMessageAt ?? a.createdAt;
   final bTime = b.lastMessageAt ?? b.createdAt;
   final result = bTime.compareTo(aTime);

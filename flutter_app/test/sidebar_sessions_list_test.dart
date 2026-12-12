@@ -255,6 +255,28 @@ void main() {
     expect(await manager.readSessionNames([meta]), isEmpty);
   });
 
+  test(
+    'withLastMessages reuses the fingerprint and refreshes on append',
+    () async {
+      final created = await persistSession(userText: 'first');
+      Future<SessionMetadata> listed() async =>
+          (await repo.list()).firstWhere((m) => m.id == created.id);
+
+      final first = (await manager.withLastMessages([await listed()])).single;
+      expect(first.lastMessageAt, isNotNull);
+      final cached = (await manager.withLastMessages([await listed()])).single;
+      expect(cached.lastMessageAt, first.lastMessageAt);
+
+      final session = await repo.open(created);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await session.appendMessage(UserMessage.text('second'));
+      final refreshed = (await manager.withLastMessages([
+        await listed(),
+      ])).single;
+      expect(refreshed.lastMessageAt!.isAfter(first.lastMessageAt!), isTrue);
+    },
+  );
+
   testWidgets('shows the session_info name; the app-local rename wins', (
     tester,
   ) async {

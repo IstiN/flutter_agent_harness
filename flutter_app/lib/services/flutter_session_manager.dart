@@ -664,31 +664,36 @@ final class FlutterSessionManager extends ChangeNotifier {
   Future<List<SessionMetadata>> withLastMessages(
     List<SessionMetadata> sessions,
   ) async {
-    final enriched = <SessionMetadata>[];
-    for (final session in sessions) {
-      final size = session.sizeBytes;
-      final mtime = session.lastUpdatedAt?.millisecondsSinceEpoch;
-      final cached = _lastMessageCache[session.id];
-      final at = cached != null && cached.size == size && cached.mtime == mtime
-          ? cached.at
-          : await _repo.readLastMessageAt(session.path);
-      _lastMessageCache[session.id] = (size: size, mtime: mtime, at: at);
-      enriched.add(
-        SessionMetadata(
-          id: session.id,
-          createdAt: session.createdAt,
-          cwd: session.cwd,
-          path: session.path,
-          lastUpdatedAt: session.lastUpdatedAt,
-          lastMessageAt: at,
-          parentSessionPath: session.parentSessionPath,
-          metadata: session.metadata,
-          sizeBytes: session.sizeBytes,
-        ),
-      );
-    }
-    return enriched;
+    final enriched = await Future.wait(sessions.map(_withLastMessage));
+    return enriched..sort(compareSessionLastMessage);
   }
+
+  Future<SessionMetadata> _withLastMessage(SessionMetadata session) async {
+    final size = session.sizeBytes;
+    final mtime = session.lastUpdatedAt?.millisecondsSinceEpoch;
+    final cached = _lastMessageCache[session.id];
+    if (cached != null && cached.size == size && cached.mtime == mtime) {
+      return _sessionWithLastMessage(session, cached.at);
+    }
+    final at = await _repo.readLastMessageAt(session.path);
+    _lastMessageCache[session.id] = (size: size, mtime: mtime, at: at);
+    return _sessionWithLastMessage(session, at);
+  }
+
+  SessionMetadata _sessionWithLastMessage(
+    SessionMetadata session,
+    DateTime? at,
+  ) => SessionMetadata(
+    id: session.id,
+    createdAt: session.createdAt,
+    cwd: session.cwd,
+    path: session.path,
+    lastUpdatedAt: session.lastUpdatedAt,
+    lastMessageAt: at,
+    parentSessionPath: session.parentSessionPath,
+    metadata: session.metadata,
+    sizeBytes: session.sizeBytes,
+  );
 
   /// The active session id, if any.
   String? get activeId => _activeId;
