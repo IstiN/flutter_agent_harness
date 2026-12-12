@@ -676,7 +676,7 @@ final class DriveSyncEngine {
   ) async => (
     state: current.copyWith(
       remoteRevision: remote.revision,
-      remoteSha256: null,
+      clearRemoteSha256: true,
       status: DriveSyncStatus.synced,
       dirty: false,
       lastSyncedAt: now(),

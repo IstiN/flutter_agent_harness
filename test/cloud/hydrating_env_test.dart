@@ -239,6 +239,17 @@ void main() {
       final afterHydrate = (await env.listDir('/sessions/----/')).getOrThrow();
       expect(afterHydrate.map((e) => e.name), contains('a.jsonl'));
       expect(provider.downloadCalls, 1);
+
+      // Existing-device cache loss: the snapshot still says contentLocal,
+      // but the inner FILE is gone. The cloud row must become a placeholder,
+      // not disappear from the session listing until site data is cleared.
+      await inner.remove('/drive/sessions/----/a.jsonl');
+      final afterCacheLoss = (await env.listDir(
+        '/sessions/----/',
+      )).getOrThrow();
+      expect(afterCacheLoss.map((e) => e.name), contains('a.jsonl'));
+      (await env.readTextFile('/sessions/----/a.jsonl')).getOrThrow();
+      expect(provider.downloadCalls, 2, reason: 'the visible row re-hydrates');
     },
   );
 

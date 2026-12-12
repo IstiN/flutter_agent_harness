@@ -244,10 +244,26 @@ final class HydratingEnv extends ForwardingFs
     return false;
   }
 
+  Future<bool> _isPendingDelete(DrivePath path) async {
+    final snapshot = await _snapshot();
+    if (snapshot == null) return false;
+    return snapshot.pending.any(
+      (op) => op.delete && op.path.absolute == path.absolute,
+    );
+  }
+
   /// True when the path is a placeholder: known to the drive, bytes absent.
   Future<bool> _isPlaceholder(DrivePath path) async {
+    if (await _isPendingDelete(path)) return false;
     final state = await _stateFor(path);
-    return state != null && !state.contentLocal;
+    if (state == null) return false;
+    if (!state.contentLocal) return true;
+    // A remote tombstone keeps a synced row but clears remoteSha256. Only a
+    // row with a proven remote content hash may be re-hydrated after local
+    // cache loss — otherwise deleted files would resurrect.
+    if (state.remoteSha256 == null) return false;
+    final local = await delegate.exists(path.absolute);
+    return !(local.isOk && local.valueOrNull == true);
   }
 
   /// Hydrates a placeholder through the engine before content is read (I1).
@@ -257,9 +273,16 @@ final class HydratingEnv extends ForwardingFs
     final eng = engine!;
     final sc = scope!;
     final state = await _stateFor(path);
-    if (state == null || state.contentLocal || state.isDirectory) {
-      // Local content (hydrated or written here) — nothing to fetch.
-      return const Ok(null);
+    if (state == null || state.isDirectory) return const Ok(null);
+    if (await _isPendingDelete(path)) return const Ok(null);
+    if (state.contentLocal) {
+      // A stale cache claim is not proof of bytes. Let the engine's own
+      // self-heal re-download when the inner file disappeared; otherwise
+      // listing shows nothing and the read dies with a plain notFound.
+      final local = await delegate.exists(mapPath(_sandboxPath(path)));
+      if (local.isOk && local.valueOrNull == true) return const Ok(null);
+      // remoteSha256==null is the deleted fence: keep the local notFound.
+      if (state.remoteSha256 == null) return const Ok(null);
     }
     try {
       await eng.hydrate(sc, identity!, path);
@@ -313,7 +336,12 @@ final class HydratingEnv extends ForwardingFs
         if (state == null || !state.contentLocal) return inner;
         return Ok(_withCloudMtime(inner.valueOrNull!, state));
       }
-      if (state != null && !state.contentLocal) {
+      if (state != null &&
+          (!state.contentLocal || state.remoteSha256 != null) &&
+          !await _isPendingDelete(drivePath)) {
+        // The inner stat already failed: a stale contentLocal claim must
+        // still expose the cloud file, never a false «not found». A queued
+        // delete is the opposite case: the old name must stay gone.
         return Ok(_placeholderInfo(aligned, state));
       }
       // Cloud-only directory: no inner counterpart, no entry of its own.
@@ -342,6 +370,10 @@ final class HydratingEnv extends ForwardingFs
         for (final info in inner.valueOrNull!) info.name: info,
     };
     final prefix = '${drivePath.absolute}/';
+    final pendingDeletes = snapshot.pending
+        .where((op) => op.delete)
+        .map((op) => op.path.absolute)
+        .toSet();
     // A directory that exists ONLY in the cloud has no inner counterpart, so
     // a failed inner listing is not a failure of this call: the platform
     // keeps directories implicit (gh-2618) and the entries below ARE the
@@ -349,31 +381,18 @@ final class HydratingEnv extends ForwardingFs
     // for every cloud-only session folder and rendered an empty list.
     var cloudOnly = false;
     for (final entry in snapshot.files.entries) {
-      final state = entry.value;
-      if (entry.key.startsWith(prefix)) cloudOnly = true;
-      if (state.contentLocal && inner.isOk) {
-        // Hydrated rows come from the inner env, but their local mtime is
-        // the moment the bytes were written — the sidebar then showed every
-        // synced session as «сейчас» on a device that had synced, while a
-        // fresh device (nothing local) showed the real dates.
-        if (!entry.key.startsWith(prefix)) continue;
-        final relative = entry.key.substring(prefix.length);
-        if (relative.isEmpty || relative.contains('/')) continue;
-        final local = children[relative];
-        if (local == null) continue;
-        children[relative] = _withCloudMtime(local, state);
+      if (!entry.key.startsWith(prefix) || pendingDeletes.contains(entry.key)) {
         continue;
       }
-      if (!entry.key.startsWith(prefix)) continue;
+      cloudOnly = true;
+      final state = entry.value;
       final relative = entry.key.substring(prefix.length);
       if (relative.isEmpty) continue;
       final separator = relative.indexOf('/');
       if (separator >= 0) {
-        // gh-2618 follow-up: a cloud-only directory tree has no local
-        // counterpart, so an intermediate segment must present as a
-        // directory placeholder — otherwise `listDir` hides the whole tree
-        // on a fresh device (the cross-device session list enumerated
-        // nothing and every session directory read as «No such directory»).
+        // A cloud descendant proves its intermediate directory even when a
+        // stale `contentLocal` row has no inner counterpart. Never skip the
+        // segment merely because the row claims to be local.
         final segment = relative.substring(0, separator);
         children.putIfAbsent(
           segment,
@@ -381,7 +400,18 @@ final class HydratingEnv extends ForwardingFs
         );
         continue;
       }
-      children[relative] = _placeholderInfo('$aligned/$relative', state);
+      final local = children[relative];
+      if (state.contentLocal && inner.isOk && local != null) {
+        // A real local file uses its own bytes and the cloud mtime.
+        children[relative] = _withCloudMtime(local, state);
+      } else if (!state.contentLocal || state.remoteSha256 != null) {
+        // `contentLocal` is a CACHE CLAIM, not a reason to hide the cloud
+        // row: after eviction/corruption the inner file may be gone. The
+        // placeholder re-hydrates on read; skipping it made 13 sessions
+        // disappear on an existing device while a clean profile saw all.
+        // A null remote hash is the deleted fence and must stay hidden.
+        children[relative] = _placeholderInfo('$aligned/$relative', state);
+      }
     }
     if (cloudOnly || children.isNotEmpty) {
       final infos = children.values.toList()
