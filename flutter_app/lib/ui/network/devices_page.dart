@@ -630,8 +630,8 @@ class _DevicesPageState extends State<DevicesPage> {
           : context.l10n.networkDeviceRemoveAction,
       iconSize: 20,
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      icon: Icon(
-        Icons.more_vert_rounded,
+      icon: FaIcon(
+        FaSemanticIcon.moreVert,
         size: 20,
         color: FahColors.of(context).dim,
       ),

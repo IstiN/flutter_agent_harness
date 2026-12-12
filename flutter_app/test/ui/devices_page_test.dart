@@ -1434,6 +1434,13 @@ void main() {
     expect(find.byKey(const ValueKey('devicePaneTitle')), findsNothing);
     expect(find.byKey(const ValueKey('devicePaneSubtitle')), findsNothing);
     expect(find.byKey(const ValueKey('deviceOptionsMenu')), findsOneWidget);
+    final optionsIcon = tester.widget<FaIcon>(
+      find.descendant(
+        of: find.byKey(const ValueKey('deviceOptionsMenu')),
+        matching: find.byType(FaIcon),
+      ),
+    );
+    expect(optionsIcon.icon, FaSemanticIcon.moreVert);
     expect(find.byKey(const ValueKey('renameOwnDeviceButton')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('deviceBackButton')));
