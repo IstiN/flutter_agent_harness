@@ -274,16 +274,17 @@ void main() {
     );
     expect(find.text('quiet-net'), findsNothing);
 
-    // The drilled network wears a full accent capsule INSIDE the strip's
-    // left edge (never a clipped screen-edge sliver); its avatar re-renders
-    // as a rounded square (radius ~25%) and the other stays a circle.
-    final capsule = tester.getRect(
+    // The drilled network wears an accent FRAME centered around its avatar
+    // (no separate capsule/bar); its avatar re-renders as a rounded square
+    // (radius ~25%) and the other stays a circle.
+    final frame = tester.getRect(
       find.byKey(const ValueKey('networkSelectedCapsule')),
     );
-    expect(capsule.width, ChatNetworksPanel.capsuleWidth);
-    expect(capsule.height, ChatNetworksPanel.capsuleHeight);
-    expect(capsule.left, greaterThan(strip.left));
-    expect(capsule.right, lessThanOrEqualTo(strip.right));
+    expect(frame.width, ChatNetworksPanel.selectionFrameSize);
+    expect(frame.height, ChatNetworksPanel.selectionFrameSize);
+    expect(frame.center.dx, moreOrLessEquals(strip.center.dx));
+    expect(frame.left, greaterThan(strip.left));
+    expect(frame.right, lessThanOrEqualTo(strip.right));
     final selectedAvatar = tester.widget<FolderAvatar>(
       find.descendant(
         of: find.byKey(const ValueKey('chatNetworkRow-net1')),

@@ -49,13 +49,13 @@ class ChatNetworksPanel extends StatefulWidget {
 
   /// The compact strip's geometry (the Local folder strip's contract):
   /// ~70pt avatar-only column (level 2), Ø~50 avatars on a ~70pt pitch,
-  /// accent capsule ~6x51 inset inside the strip's left edge. Level 1 (no
-  /// network open) is the standard [logo][name] list.
+  /// accent frame around the selected avatar. Level 1 (no network open) is
+  /// the standard [logo][name] list.
   static const double stripWidth = MessengerDrilldownMetrics.stripWidth;
   static const double stripItemPitch = MessengerDrilldownMetrics.itemPitch;
   static const double stripAvatarSize = MessengerDrilldownMetrics.avatarSize;
-  static const double capsuleWidth = MessengerDrilldownMetrics.capsuleWidth;
-  static const double capsuleHeight = MessengerDrilldownMetrics.capsuleHeight;
+  static const double selectionFrameSize =
+      MessengerDrilldownMetrics.selectionFrameSize;
 
   /// The session manager (wallet memberships + live sessions). Null (no
   /// network wiring) renders the empty state, like the old menu's guest
