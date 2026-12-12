@@ -246,6 +246,8 @@ final class DriveSyncWiring extends ChangeNotifier
   void dispose() {
     _disposed = true;
     _pollTimer?.cancel();
+    _contentSub?.cancel();
+    _contentSub = null;
     unawaited(_contentPulledSub?.cancel());
     _contentPulledSub = null;
     kProductExtensions.removeListener(_onExtensionsChanged);
@@ -483,6 +485,21 @@ final class DriveSyncWiring extends ChangeNotifier
     // deterministic) and then signal hosts to refresh cached listings.
     await _initialPull(controller);
     _startPolling(controller);
+    // Adopt when the mount ACTUALLY has an answer, not at wiring time: the
+    // first snapshot can be empty (registration not ready), and an adopt
+    // pass then silently uploads nothing — exactly the session that exists
+    // only on one device. Also log from the controller's own signal, since
+    // its internal timer does most of the pulls.
+    _contentSub ??= controller.contentPulled.listen((_) {
+      final c = controller.counters;
+      debugPrint(
+        '[fah][drive] settled pull: files=${c.files} local=${c.local} '
+        'pending=${c.pending}',
+      );
+      if (_adoptedOnce) return;
+      _adoptedOnce = true;
+      unawaited(_adoptLocalOnly(controller));
+    });
     await _adoptLocalOnly(controller);
     _log(
       'Files = Drive wired (mode: ${syncConfig.mode.name}, '
@@ -626,6 +643,10 @@ final class DriveSyncWiring extends ChangeNotifier
   static const Duration pollInterval = Duration(seconds: 12);
 
   bool _polling = false;
+
+  /// The adopt pass runs once the mount has a real answer.
+  bool _adoptedOnce = false;
+  StreamSubscription<void>? _contentSub;
 
   /// Starts the background pull loop (idempotent, cancelled on dispose).
   void _startPolling(DriveSyncController controller) {
