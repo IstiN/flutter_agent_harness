@@ -4,6 +4,7 @@
 
 import 'package:fa/ui/chats/local_sessions_panel.dart' show LocalSessionsPanel;
 import 'package:fa/ui/chats/messenger_list_row_style.dart';
+import 'package:fa/ui/chats/messenger_selection_frame.dart';
 import 'package:fa/ui/widgets/messenger_section_header.dart'
     show MessengerGlassBodyInsets;
 import 'package:fa_ui/fa_ui.dart';
@@ -14,8 +15,9 @@ abstract final class MessengerDrilldownMetrics {
   static const double stripWidth = 70;
   static const double itemPitch = 70;
   static const double avatarSize = 50;
-  static const double capsuleWidth = 6;
-  static const double capsuleHeight = 51;
+  static const double selectionFrameSize = MessengerSelectionFrame.size;
+  static const double selectionFrameBorderWidth =
+      MessengerSelectionFrame.borderWidth;
 }
 
 /// One identity in a [MessengerAvatarList] or [MessengerAvatarStrip].
@@ -141,7 +143,6 @@ final class MessengerAvatarStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = FaDesignTokens.of(context);
     return SizedBox(
       key: stripKey,
       width: MessengerDrilldownMetrics.stripWidth,
@@ -170,39 +171,12 @@ final class MessengerAvatarStrip extends StatelessWidget {
                         onTap: () => onOpen(item.id),
                         child: Tooltip(
                           message: item.label,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              item.avatar(selected),
-                              if (selected)
-                                Positioned(
-                                  // Keep the full 6pt capsule on-screen; a
-                                  // zero inset clips it to an edge sliver.
-                                  // Right-edge placement (owner 2026-12-11):
-                                  // the selection marker sits on the side
-                                  // facing the content in every avatar strip.
-                                  right: 4,
-                                  top:
-                                      (MessengerDrilldownMetrics.itemPitch -
-                                          MessengerDrilldownMetrics
-                                              .capsuleHeight) /
-                                      2,
-                                  child: Container(
-                                    key: selectedCapsuleKey,
-                                    width:
-                                        MessengerDrilldownMetrics.capsuleWidth,
-                                    height:
-                                        MessengerDrilldownMetrics.capsuleHeight,
-                                    decoration: BoxDecoration(
-                                      color: tokens.accent,
-                                      borderRadius: BorderRadius.circular(
-                                        MessengerDrilldownMetrics.capsuleWidth /
-                                            2,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
+                          child: Center(
+                            child: MessengerSelectionFrame(
+                              selected: selected,
+                              selectedKey: selectedCapsuleKey,
+                              child: item.avatar(selected),
+                            ),
                           ),
                         ),
                       ),
