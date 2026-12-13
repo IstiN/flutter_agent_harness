@@ -656,6 +656,23 @@ class _DevicesPageState extends State<DevicesPage> {
     );
   }
 
+  /// Exact remote target for a destructive action. Unlike `_resolveSelected`
+  /// this has NO own-card fallback: a vanished selection returns null.
+  _DeviceEntry? _removalTarget(String deviceId) {
+    for (final device in _deviceEntries(
+      context,
+      null,
+      widget.service.ownDevice,
+    )) {
+      if (!device.isOwn &&
+          (device.id == deviceId ||
+              device.memberDeviceIds.contains(deviceId))) {
+        return device;
+      }
+    }
+    return null;
+  }
+
   /// Revokes a remote account device after an explicit confirmation. A
   /// grouped machine card carries a synthetic `machine:<host>` id, which is
   /// NOT an enrollment: revoke every real member id instead of DELETE-ing
@@ -663,14 +680,13 @@ class _DevicesPageState extends State<DevicesPage> {
   /// device keeps only Rename: removing itself from its own pane would cut
   /// the socket mid-action (another device can remove it).
   Future<void> _confirmRemoveDevice(String deviceId) async {
-    final selected = _resolveSelected(
-      _deviceEntries(context, null, widget.service.ownDevice),
-    );
-    final enrollmentIds = selected.memberDeviceIds.isEmpty
-        ? <String>[deviceId]
-        : selected.memberDeviceIds.toList(growable: false);
+    final selected = _removalTarget(deviceId);
+    if (selected == null) {
+      unawaited(_refreshRoster(widget.service));
+      return;
+    }
     final l10n = context.l10n;
-    final label = _openDeviceTitle(context);
+    final label = selected.label;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -693,17 +709,19 @@ class _DevicesPageState extends State<DevicesPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    Object? revokeError;
-    for (final enrollmentId in enrollmentIds) {
-      try {
-        await widget.service.revokeDevice(enrollmentId);
-      } on Object catch (error) {
-        // Keep revoking the other members of a grouped machine so one
-        // already-missing/stale enrollment cannot strand the remaining
-        // clones. Surface the first real failure after the best-effort pass.
-        revokeError ??= error;
-      }
+    // Re-validate AFTER the dialog too: a roster invalidation can retire the
+    // remote while confirmation is open. Never use `_resolveSelected` here —
+    // its ordinary UI fallback is the own card, which must never become a
+    // destructive revocation target.
+    final currentTarget = _removalTarget(deviceId);
+    if (currentTarget == null) {
+      unawaited(_refreshRoster(widget.service));
+      return;
     }
+    final enrollmentIds = currentTarget.memberDeviceIds.isEmpty
+        ? <String>[deviceId]
+        : currentTarget.memberDeviceIds.toList(growable: false);
+    final revokeError = await _revokeEnrollments(enrollmentIds);
     if (revokeError != null) {
       if (mounted) {
         showFahErrorSnack(
@@ -725,6 +743,21 @@ class _DevicesPageState extends State<DevicesPage> {
       _selectedRemoteSessionId = null;
     });
     unawaited(_refreshRoster(widget.service));
+  }
+
+  /// Best-effort revoke of every enrollment in a grouped machine. One stale
+  /// member must not strand the others; the first real error is surfaced
+  /// after all ids have been attempted.
+  Future<Object?> _revokeEnrollments(List<String> enrollmentIds) async {
+    Object? firstError;
+    for (final enrollmentId in enrollmentIds) {
+      try {
+        await widget.service.revokeDevice(enrollmentId);
+      } on Object catch (error) {
+        firstError ??= error;
+      }
+    }
+    return firstError;
   }
 
   @override

@@ -75,6 +75,16 @@ void main() {
       expect(entry.title, isNot(contains(id)));
       expect(entry.deviceName, 'mymac');
       expect(shortNetworkAgentId('vladimir-klyshevich'), 'vladimir-klyshevich');
+      expect(
+        const NetworkInboxItem(
+          kind: ChatListEntryKind.networkChannel,
+          networkId: 'net',
+          id: 'general',
+          title: '',
+        ).toEntry().title,
+        '',
+        reason: 'the agent UUID fallback never invents channel titles',
+      );
       // Legacy servers sent the raw id as title; treat it as unknown too.
       expect(
         const NetworkInboxItem(

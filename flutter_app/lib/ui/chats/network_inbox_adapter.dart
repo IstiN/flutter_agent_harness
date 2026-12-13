@@ -72,7 +72,9 @@ final class NetworkInboxItem {
       // fa_network 0bb1f2f sends the friendly session title and an empty
       // title when it is unknown. Never fill the row with the full UUID;
       // the short id is only the honest last-resort label.
-      title: rawTitle.isEmpty || rawTitle == id
+      title:
+          kind == ChatListEntryKind.networkAgent &&
+              (rawTitle.isEmpty || rawTitle == id)
           ? shortNetworkAgentId(id)
           : rawTitle,
       deviceId: deviceId,
