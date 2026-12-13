@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-13T06:52:46.279Z",
+  "ticketKey": "pr-2747",
+  "headSha": "26170126ff4c9073ad3f1242fcecc7f773dd2231",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:5e15d4f0646355da",
+      "size": 12301
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:8685f8af0f9fa91a",
+      "size": 5036
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:781c45f6e927bc46",
+      "size": 2030
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:18ff135f17087bdb",
+      "size": 3348
+    },
+    "request.md": {
+      "hash": "fnv1a64:f841f90129ead195",
+      "size": 3011
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:dfd0f3dc573e762a",
+      "size": 785
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:d3edfd99c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:4fc489b0a29f8695",
+      "size": 3090
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:f841f90129ead195",
+      "size": 3011
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7DamYZ",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "scripts/release_draft_twin_dedupe.sh:94",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `RELEASE_TWIN_DEDUPE_TRIES=1` silently re-arms the exact gh-2746 hole**\n\nThe sampling contract documented in `docs/ci.md` is: sample until the roster shows the job's OWN marker draft **AND two samples were taken**. Nothing enforces that floor: with `RELEASE_TWIN_DEDUPE_TRIES=1` the loop ends after the single immediate listing, `own_visible` is true, and the twin judgment proceeds off exactly the stale single-sample roster that let all three v1.0.871 twins keep themselves — with no warning anywhere.\n\nDefaults are safe (3 tries) and nothing in the repo sets the knob today, so this is hardening rather than a bug:\n\n```sh\n# scripts/release_draft_twin_dedupe.sh:94\ntries=\"${RELEASE_TWIN_DEDUPE_TRIES:-3}\"\n[ \"$tries\" -ge 2 ] || tries=2   # or fail loud, like the malformed-identity check above\n```\n\nThat keeps the documented two-sample contract honest for any future caller that tunes the budget down."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7DamZA",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "docs/ci.md:334",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: broken inline-code span renders a non-existent script name**\n\nLines 334–335 split the code span across a newline:\n\n```markdown\n... and `release_attach_or_create\n.sh`'s E3 lost-create path ...\n```\n\nGFM renders a code-span newline as a space, so the doc shows `release_attach_or_create .sh` — a file that does not exist. Rewrap so the name stays on one line, e.g. \"…and the E3 lost-create path of `release_attach_or_create.sh` (before `upload_all`, …)\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-13:0573573c",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `RELEASE_TWIN_DEDUPE_TRIES=1` silently re-arms the exact gh-2746 hole**\n\nThe sampling contract documented in `docs/ci.md` is: sample until the roster shows the job's OWN marker draft **AND two samples were taken**. Nothing enforces that floor: with `RELEASE_TWIN_DEDUPE_TRIES=1` the loop ends after the single immediate listing, `own_visible` is true, and the twin judgment proceeds off exactly the stale single-sample roster that let all three v1.0.871 twins keep themselves — with no warning anywhere.\n\nDefaults are safe (3 tries) and nothing in the repo sets the knob today, so this is hardening rather than a bug:\n\n```sh\n# scripts/release_draft_twin_dedupe.sh:94\ntries=\"${RELEASE_TWIN_DEDUPE_TRIES:-3}\"\n[ \"$tries\" -ge 2 ] || tries=2   # or fail loud, like the malformed-identity check above\n```\n\nThat keeps the documented two-sample contract honest for any future caller that tunes the budget down."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-13:1a86fe79",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: broken inline-code span renders a non-existent script name**\n\nLines 334–335 split the code span across a newline:\n\n```markdown\n... and `release_attach_or_create\n.sh`'s E3 lost-create path ...\n```\n\nGFM renders a code-span newline as a space, so the doc shows `release_attach_or_create .sh` — a file that does not exist. Rewrap so the name stays on one line, e.g. \"…and the E3 lost-create path of `release_attach_or_create.sh` (before `upload_all`, …)\"."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-13:cec874ed",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Correct, well-tested root-cause fix for the gh-2746 twin-draft incident: the dedupe now samples the roster (own-create visibility + a settle) and judges on the union, and both failure-boundary exits dedupe too — 5 new reproduction tests green, shellcheck clean, no blocking or important findings.\n\n**Key Issues**:\n- 💡 `scripts/release_draft_twin_dedupe.sh:94` — `RELEASE_TWIN_DEDUPE_TRIES=1` silently re-arms the single-sample judgment this PR fixes; clamp or fail loud below 2 tries.\n- 🪶 `docs/ci.md:334` — inline-code span split across a newline renders the non-existent name `release_attach_or_create .sh`.\n\n**Digest (real, no thread needed)**:\n1. `scripts/release_draft_twin_dedupe.sh:100-127` — the settle is a fixed ~2s gamble: siblings surfacing slower than `tries × sleep` still survive create-time dedupe (accepted residual — documented best-effort, daily sweeper backstop, env knobs).\n2. `test/release_draft_twin_dedupe_test.dart` — fixture never pins `RELEASE_TWIN_DEDUPE_SLEEP=0`; each dedupe-invoking test pays ~2s of real sleep.\n3. `scripts/release_draft_twin_dedupe.sh` — the own-marker jq filter now lives in two places (sampling check + `mine_ids`); marker-semantics edits must touch both.\n\n**Ticket check**: closes gh-2746 at the source; leaving the daily sweeper unchanged is justified in the PR notes (the gh-2318 early reclaim worked as designed), and the per-draft \"failed tag trains\" prose count is cosmetic and explicitly out of scope.\n\n**Next Steps**:\n1. Optional: clamp `RELEASE_TWIN_DEDUPE_TRIES` to ≥ 2 (or fail loud) — see inline thread.\n2. Rewrap the `docs/ci.md` code span — see inline thread."
+    }
+  ]
+}
