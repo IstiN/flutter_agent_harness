@@ -96,7 +96,7 @@ dependencies:
   # R1 and Flutter GPU presentation, and the current QuickJS isolate fixes.
   # It requires quickjs_runtime ^0.4.9; the vendored 0.4.9 below supplies
   # that API with the Android libpthread linker fix applied.
-  js_widget_runtime: 0.4.208
+  js_widget_runtime: 0.4.211
 
   # The fa_widgets catalog validator — the SAME rule engine the catalog CI
   # runs (issue #1045): publish pre-flight imports it so a manifest that
