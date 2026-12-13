@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-13T19:48:40.078Z",
+  "ticketKey": "gh-2755",
+  "headSha": "f987bed9a58c5bc54c2ea0f6e30ff70eebab08e0",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:2890eb1f43a3baaf",
+      "size": 189
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:9f73cd02fe9ac397",
+      "size": 157014
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:1655bf4daaead9e9",
+      "size": 3591537
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:2998eb79f0c42cc2",
+      "size": 1114
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:a81434b9cf90acfd",
+      "size": 3848
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:34b227a8891e2682",
+      "size": 3457
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:bc010d0af4f05b79",
+      "size": 1900
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:ec5097713b54960a",
+      "size": 2871
+    },
+    "request.md": {
+      "hash": "fnv1a64:3899019dc988c3ff",
+      "size": 653
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:6fb7faee1184764e",
+      "size": 534
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:797fb541c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:2239a3407426a121",
+      "size": 712
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:3899019dc988c3ff",
+      "size": 653
+    }
+  },
+  "comments": [
+    {
+      "id": "thread-1",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Recovery-only PR (gh-2755, v1.0.877 ci-red): one machine-generated memory note, no product-code change. Every claim in the note was verified against the repo — `in_flight()` at `scripts/release_macos_app_assets.sh:281` indeed counts ANY in-progress build-macos run (zombie-poisoning claim accurate), the gh-1903 read-only adopt-watch (\"no cancel\") and the `published-immutable` rc-0/no-dispatch path (script lines 269/315/421-422) match, `ci.yml:5716` macos-app `timeout-minutes: 200` and `build-macos.yml:1295` `timeout-minutes: 45` match, and `release_macos_app_assets_selftest.sh:436-437` + `:422-423` cover exactly the two incident shapes cited. Live check: run 49124654333 is `completed/success` — the ticket's closure criterion (ref green) is met. No secrets in the note; format matches sibling notes under `.fah/memory/notes/`.\n\n**Key Issues**: none blocking/important. Ranked digest (non-gating):\n- PR description says \"No commits: zero diff warranted\" but the PR ships one commit (the memory note) — wording inaccuracy only; the recovery itself indeed needed no code change.\n- The `in_flight()` liveness/sweeper follow-up is explicitly \"not filed\" (note + PR description) — file the follow-up issue so the known limitation does not rot in memory only.\n\n**Next Steps**:\n1. Merge as-is — APPROVE, no rework lap required.\n2. File the follow-up issue for `in_flight()` liveness (job `startedAt` vs `timeout-minutes`) or a build-macos sweeper.\n3. Close gh-2755 once the green ref is confirmed on the default branch view."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-13:719e3b8f",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: Recovery-only PR (gh-2755, v1.0.877 ci-red): one machine-generated memory note, no product-code change. Every claim in the note was verified against the repo — `in_flight()` at `scripts/release_macos_app_assets.sh:281` indeed counts ANY in-progress build-macos run (zombie-poisoning claim accurate), the gh-1903 read-only adopt-watch (\"no cancel\") and the `published-immutable` rc-0/no-dispatch path (script lines 269/315/421-422) match, `ci.yml:5716` macos-app `timeout-minutes: 200` and `build-macos.yml:1295` `timeout-minutes: 45` match, and `release_macos_app_assets_selftest.sh:436-437` + `:422-423` cover exactly the two incident shapes cited. Live check: run 49124654333 is `completed/success` — the ticket's closure criterion (ref green) is met. No secrets in the note; format matches sibling notes under `.fah/memory/notes/`.\n\n**Key Issues**: none blocking/important. Ranked digest (non-gating):\n- PR description says \"No commits: zero diff warranted\" but the PR ships one commit (the memory note) — wording inaccuracy only; the recovery itself indeed needed no code change.\n- The `in_flight()` liveness/sweeper follow-up is explicitly \"not filed\" (note + PR description) — file the follow-up issue so the known limitation does not rot in memory only.\n\n**Next Steps**:\n1. Merge as-is — APPROVE, no rework lap required.\n2. File the follow-up issue for `in_flight()` liveness (job `startedAt` vs `timeout-minutes`) or a build-macos sweeper.\n3. Close gh-2755 once the green ref is confirmed on the default branch view."
+    }
+  ]
+}
