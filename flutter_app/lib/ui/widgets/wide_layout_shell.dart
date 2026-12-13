@@ -1605,7 +1605,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
           if (entry case FaProductRailApp appEntry)
             MessengerRailDestination(
               rowKey: ValueKey('productRailApp-${appEntry.appId}'),
-              icon: Icons.extension_outlined,
+              icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.apps),
               iconWidget: productRailIconWidget(appEntry.icon),
               label: panelRailLabel(appEntry),
               selected:
@@ -1697,7 +1697,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
             MessengerNavRailItem(
               destination: MessengerRailDestination(
                 rowKey: ValueKey('productRailApp-${appEntry.appId}'),
-                icon: Icons.extension_outlined,
+                icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.apps),
                 iconWidget: productRailIconWidget(appEntry.icon),
                 label: panelRailLabel(appEntry),
                 // gh-2620 review T8: the row reflects the open panel —
