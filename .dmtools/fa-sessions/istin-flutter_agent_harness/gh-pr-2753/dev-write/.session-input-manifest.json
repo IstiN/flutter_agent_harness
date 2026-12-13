@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-13T13:13:46.849Z",
+  "ticketKey": "pr-2753",
+  "headSha": "727d9472950cb20ebaa7d6246e84385cab71bb84",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:2890eb1f43a3baaf",
+      "size": 189
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:a3ca4e811ee3c192",
+      "size": 149910
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:945dc9ee1f59da8c",
+      "size": 3595589
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:daf067f9f0c42cc2",
+      "size": 1114
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:f3b7515879639061",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:eedea9d17d07d01c",
+      "size": 6297
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:60df58fd3582554e",
+      "size": 2502
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:845d40a4bdbae9ef",
+      "size": 6327
+    },
+    "request.md": {
+      "hash": "fnv1a64:bbbae2f3078bbccd",
+      "size": 5981
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:797e88feb6164731",
+      "size": 762
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:b4d6589bc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:ea00a1a209244e57",
+      "size": 6097
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:bbbae2f3078bbccd",
+      "size": 5981
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7DdmWl",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".gitattributes:13",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `test/site/goldens/` twins stay in ordinary Git — same byte-compare class as `omp_ref/`**\n\nThe scoped attributes cover the app/fa_ui/PTY golden families (596 PNGs — verified all strict-canonical pointers), but a fourth committed golden family remains raw in Git: `test/site/goldens/site-mobile/*.png` (4 files, ~2 MB, incl. a 1.4 MB PNG). `scripts/site_mobile_check.mjs` byte-compares against them in `site-mobile.yml`, and they are regenerated via its own `--update-goldens` flow — exactly the \"every new revision grows the ordinary pack\" pattern this PR moves the other families off of.\n\nNo breakage — raw blobs keep working — but if the intent is \"all golden-class snapshots ride LFS,\" consider adding:\n\n```gitattributes\ntest/site/goldens/**/*.png filter=lfs diff=lfs merge=lfs -text\n```\n\nplus the same conversion commit treatment (byte-identical SHA-256 check + strict pointer validation), or an explicit note in `docs/agents/golden-tests.md` that this family is deliberately excluded. Fine to defer to a follow-up if intentional."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7DdmZK",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": ".gitignore:90",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: the comment promises a re-include that isn't there**\n\n> \"The committed omp_ref regression twins are re-included below.\"\n\nThere is no re-include below — `test/integration/screenshots/*.png` is the ignore itself, and `omp_ref/` survives only because a non-recursive `dir/*.png` pattern does not match subdirectories. The behavior is correct (verified: 4 committed `omp_ref` PNGs stay tracked and pointer-converted), but the comment implies a `!test/integration/screenshots/omp_ref/` negation exists. Suggest:\n\n```\n# Visual-test outputs (contain timestamps, regenerated each run) are CI\n# artifacts. The committed omp_ref/ regression twins are NOT matched by\n# these non-recursive patterns and stay tracked (LFS pointers).\n```\n\nso a future editor doesn't \"helpfully\" add a recursive ignore or a redundant negation."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-13:42341d10",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: `test/site/goldens/` twins stay in ordinary Git — same byte-compare class as `omp_ref/`**\n\nThe scoped attributes cover the app/fa_ui/PTY golden families (596 PNGs — verified all strict-canonical pointers), but a fourth committed golden family remains raw in Git: `test/site/goldens/site-mobile/*.png` (4 files, ~2 MB, incl. a 1.4 MB PNG). `scripts/site_mobile_check.mjs` byte-compares against them in `site-mobile.yml`, and they are regenerated via its own `--update-goldens` flow — exactly the \"every new revision grows the ordinary pack\" pattern this PR moves the other families off of.\n\nNo breakage — raw blobs keep working — but if the intent is \"all golden-class snapshots ride LFS,\" consider adding:\n\n```gitattributes\ntest/site/goldens/**/*.png filter=lfs diff=lfs merge=lfs -text\n```\n\nplus the same conversion commit treatment (byte-identical SHA-256 check + strict pointer validation), or an explicit note in `docs/agents/golden-tests.md` that this family is deliberately excluded. Fine to defer to a follow-up if intentional."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-13:85fa1afc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: the comment promises a re-include that isn't there**\n\n> \"The committed omp_ref regression twins are re-included below.\"\n\nThere is no re-include below — `test/integration/screenshots/*.png` is the ignore itself, and `omp_ref/` survives only because a non-recursive `dir/*.png` pattern does not match subdirectories. The behavior is correct (verified: 4 committed `omp_ref` PNGs stay tracked and pointer-converted), but the comment implies a `!test/integration/screenshots/omp_ref/` negation exists. Suggest:\n\n```\n# Visual-test outputs (contain timestamps, regenerated each run) are CI\n# artifacts. The committed omp_ref/ regression twins are NOT matched by\n# these non-recursive patterns and stay tracked (LFS pointers).\n```\n\nso a future editor doesn't \"helpfully\" add a recursive ignore or a redundant negation."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-13:3cd195e0",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-13",
+      "updatedAt": "2026-12-13",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: LFS migration is complete and consistent: 596/596 scoped PNGs are strict-canonical pointers (verified), every CI consumer got a scoped materialize step, the factory now rejects non-pointer staged goldens, and the pointer-only checkout gate fails with clear remediation. Two minor polish items posted; a few advisory notes below.\n\n**Key Issues**:\n- 💡 `test/site/goldens/site-mobile/` (4 PNGs, ~2 MB) remains raw in Git — same byte-compare golden class as `omp_ref/`, left out of the scoped attributes.\n- 🪶 `.gitignore:90` comment claims the `omp_ref/` twins are \"re-included below\" — no re-include exists; they survive via the non-recursive pattern only.\n\n**Digest** (advisory, no action required for merge):\n- `flutter_app/test/goldens/goldens/session_search_sidebar_{empty,results}.png` — the `[golden-regen]` commit re-captures two baselines whose drift predates this PR (tiny deltas: 4,116 / 2,083 raw bytes, same 1280×800 frames). Since pristine `main` fails the same two tests, suspect time-dependent sidebar ordering from #2745 — worth a determinism check, or those baselines will re-drift after every regen.\n- `golden-regen.yml:207` — the guard's pathspec `flutter_app/test/goldens/**/*.png` requires ≥1 directory segment (git pathspec, not gitignore glob), so a hypothetical depth-1 PNG would escape the factory pointer assertion while still getting the LFS filter from `.gitattributes`. No such files today (all goldens sit at depth ≥2) — latent only.\n- `.github/actions/materialize-goldens/action.yml` — `brew install git-lfs` runs unversioned on self-hosted macOS runners on every golden job; pre-installing/pinning git-lfs on the m5 images would remove brew from the hot path.\n\n**Next Steps**:\n1. Optional: extend the LFS scope to `test/site/goldens/**/*.png` (or document the exclusion).\n2. Optional: fix the `.gitignore` comment wording.\n3. No blocking or important issues found — this is safe to merge as-is."
+    }
+  ]
+}
