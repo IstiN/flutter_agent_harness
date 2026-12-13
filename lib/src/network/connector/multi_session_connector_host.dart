@@ -605,6 +605,7 @@ final class MultiSessionConnectorHost {
     _phase = state;
     _catalogPoller?.setActive(state == ConnectorLinkState.connected);
     if (state == ConnectorLinkState.connected) {
+      _roster.resetPublishedBaseline();
       _queueLiveRoster(fullSnapshot: true);
     }
   }

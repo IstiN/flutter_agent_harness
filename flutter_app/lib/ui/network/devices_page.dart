@@ -656,10 +656,19 @@ class _DevicesPageState extends State<DevicesPage> {
     );
   }
 
-  /// Revokes a remote account device after an explicit confirmation. The
-  /// own device keeps only Rename: removing itself from its own pane would
-  /// cut the socket mid-action (another device can remove it).
+  /// Revokes a remote account device after an explicit confirmation. A
+  /// grouped machine card carries a synthetic `machine:<host>` id, which is
+  /// NOT an enrollment: revoke every real member id instead of DELETE-ing
+  /// the synthetic key (which the server correctly answers 404). The own
+  /// device keeps only Rename: removing itself from its own pane would cut
+  /// the socket mid-action (another device can remove it).
   Future<void> _confirmRemoveDevice(String deviceId) async {
+    final selected = _resolveSelected(
+      _deviceEntries(context, null, widget.service.ownDevice),
+    );
+    final enrollmentIds = selected.memberDeviceIds.isEmpty
+        ? <String>[deviceId]
+        : selected.memberDeviceIds.toList(growable: false);
     final l10n = context.l10n;
     final label = _openDeviceTitle(context);
     final confirmed = await showDialog<bool>(
@@ -684,17 +693,32 @@ class _DevicesPageState extends State<DevicesPage> {
       ),
     );
     if (confirmed != true || !mounted) return;
-    try {
-      await widget.service.revokeDevice(deviceId);
-    } on Object catch (error) {
-      if (mounted) {
-        showFahErrorSnack(context, l10n.networkDeviceRemoveError('$error'));
+    Object? revokeError;
+    for (final enrollmentId in enrollmentIds) {
+      try {
+        await widget.service.revokeDevice(enrollmentId);
+      } on Object catch (error) {
+        // Keep revoking the other members of a grouped machine so one
+        // already-missing/stale enrollment cannot strand the remaining
+        // clones. Surface the first real failure after the best-effort pass.
+        revokeError ??= error;
       }
+    }
+    if (revokeError != null) {
+      if (mounted) {
+        showFahErrorSnack(
+          context,
+          l10n.networkDeviceRemoveError('$revokeError'),
+        );
+      }
+      unawaited(_refreshRoster(widget.service));
       return;
     }
     if (!mounted) return;
     setState(() {
-      _remote.remove(deviceId);
+      for (final enrollmentId in enrollmentIds) {
+        _remote.remove(enrollmentId);
+      }
       _selectedDeviceId = null;
       _selectedDeviceLabel = null;
       _selectedDeviceIsOwn = false;

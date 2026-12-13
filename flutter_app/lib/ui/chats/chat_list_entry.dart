@@ -112,6 +112,8 @@ final class ChatListEntry {
     this.localMessageCount,
     this.lastEnvelope,
     this.dmChannelId,
+    this.deviceId,
+    this.deviceName,
   });
 
   final ChatEntryId id;
@@ -148,6 +150,11 @@ final class ChatListEntry {
   /// for channels and entries without DM history.
   final String? dmChannelId;
 
+  /// Origin device identity and friendly label for a network agent row.
+  /// These disambiguate the same agent id reached through two enrollments.
+  final String? deviceId;
+  final String? deviceName;
+
   ChatListEntry copyWith({bool? pinned, int? unreadCount}) => ChatListEntry(
     id: id,
     kind: kind,
@@ -171,5 +178,7 @@ final class ChatListEntry {
     localMessageCount: localMessageCount,
     lastEnvelope: lastEnvelope,
     dmChannelId: dmChannelId,
+    deviceId: deviceId,
+    deviceName: deviceName,
   );
 }

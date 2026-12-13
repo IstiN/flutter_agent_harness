@@ -964,7 +964,14 @@ class _ConversationRowState extends State<_ConversationRow> {
   String? _networkName() {
     final entry = widget.entry;
     if (entry.kind == ChatListEntryKind.localAgent) return null;
-    return entry.networkName ?? entry.networkId;
+    final networkName = entry.networkName?.trim() ?? '';
+    if (networkName.isNotEmpty) return networkName;
+    final networkId = entry.networkId?.trim() ?? '';
+    if (networkId.isNotEmpty) return networkId;
+    // Agent DMs live outside named channel networks. The server-provided
+    // friendly device label distinguishes the same agent id on two machines.
+    final deviceName = entry.deviceName?.trim() ?? '';
+    return deviceName.isEmpty ? null : deviceName;
   }
 
   String _rawPreview(BuildContext context) {
