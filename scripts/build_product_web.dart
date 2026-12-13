@@ -782,7 +782,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
           FaProductRailApp app => {
             'type': 'app',
             'id': app.appId,
-            if (app.title case final title?) 'title': title,
+            'title': ?app.title,
             if (app.dock != FaProductPanelDock.auto) 'dock': app.dock.name,
             if (app.present) 'present': true,
             if (app.icon case final icon?)
