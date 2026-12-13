@@ -651,6 +651,7 @@ final class NetworkPresenceController
   void _handleUpstreamState(ConnectorLinkState state) {
     _setPhase(state);
     if (state == ConnectorLinkState.connected) {
+      _roster.resetPublishedBaseline();
       _queueLiveRoster();
     }
   }

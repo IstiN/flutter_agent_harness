@@ -12,6 +12,8 @@ final class NetworkInboxItem {
     this.lastEnvelope,
     this.presence,
     this.dmChannelId,
+    this.deviceId,
+    this.deviceName,
   });
 
   final ChatListEntryKind kind;
@@ -28,6 +30,10 @@ final class NetworkInboxItem {
   /// DM thread id for an agent row — the `PATCH .../read` target.
   final String? dmChannelId;
 
+  /// Origin enrollment and friendly device label for an agent DM thread.
+  final String? deviceId;
+  final String? deviceName;
+
   factory NetworkInboxItem.fromJson(Map<String, dynamic> json) {
     final kind = json['kind'] == 'channel'
         ? ChatListEntryKind.networkChannel
@@ -40,6 +46,8 @@ final class NetworkInboxItem {
       lastActivity: DateTime.tryParse(json['lastActivity'] as String? ?? ''),
       unreadCount: (json['unreadCount'] as num?)?.toInt(),
       dmChannelId: json['dmChannelId'] as String?,
+      deviceId: json['deviceId'] as String?,
+      deviceName: json['deviceName'] as String?,
       lastEnvelope: json['lastEnvelope'] is Map
           ? NetworkEnvelopeRef.fromJson(
               (json['lastEnvelope'] as Map).cast<String, dynamic>(),
@@ -54,22 +62,44 @@ final class NetworkInboxItem {
     );
   }
 
-  ChatListEntry toEntry({String? networkName}) => ChatListEntry(
-    id: ChatEntryId.network(kind, networkId: networkId, id: id),
-    kind: kind,
-    networkId: networkId,
-    networkName: networkName,
-    title: title,
-    createdAt:
-        lastActivity ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-    lastActivity: lastActivity,
-    unreadCount: unreadCount,
-    presence: presence,
-    lastEnvelope: lastEnvelope,
-    dmChannelId: dmChannelId,
-    // The aggregate payload is opaque. A preview arrives only after the
-    // detail/decryption integration; it is never fabricated here.
-  );
+  ChatListEntry toEntry({String? networkName}) {
+    final rawTitle = title.trim();
+    return ChatListEntry(
+      id: ChatEntryId.network(kind, networkId: networkId, id: id),
+      kind: kind,
+      networkId: networkId,
+      networkName: networkName,
+      // fa_network 0bb1f2f sends the friendly session title and an empty
+      // title when it is unknown. Never fill the row with the full UUID;
+      // the short id is only the honest last-resort label.
+      title:
+          kind == ChatListEntryKind.networkAgent &&
+              (rawTitle.isEmpty || rawTitle == id)
+          ? shortNetworkAgentId(id)
+          : rawTitle,
+      deviceId: deviceId,
+      deviceName: deviceName,
+      createdAt:
+          lastActivity ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      lastActivity: lastActivity,
+      unreadCount: unreadCount,
+      presence: presence,
+      lastEnvelope: lastEnvelope,
+      dmChannelId: dmChannelId,
+      // The aggregate payload is opaque. A preview arrives only after the
+      // detail/decryption integration; it is never fabricated here.
+    );
+  }
+}
+
+/// Last-resort agent label when the roster has no human session title.
+/// Opaque session UUIDs are abbreviated; an already-human mailbox/agent id
+/// (for example `vladimir-klyshevich`) is kept verbatim.
+String shortNetworkAgentId(String id) {
+  final isUuid = RegExp(
+    r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$',
+  ).hasMatch(id);
+  return isUuid ? '${id.substring(0, 8)}…' : id;
 }
 
 /// Aggregate page envelope, including the forward pagination cursor.

@@ -603,5 +603,31 @@ void fingerprintStability() {
       await h.timers.elapse(rosterPatchMinInterval);
       expect(h.patches, hasLength(2));
     });
+
+    test(
+      'resetPublishedBaseline forces a full snapshot after a server reset',
+      () async {
+        final h = Harness();
+        addTearDown(h.limiter.close);
+        h.limiter.enqueue(sessions: [session('s-1', 'live')]);
+        await h.timers.elapse(rosterPatchDebounce);
+        expect(h.patches, hasLength(1));
+
+        // The daemon can stay connected while the server's in-memory roster
+        // is replaced on deploy. Re-queuing the identical row is a local no-op
+        // until the reconnect explicitly invalidates the accepted baseline.
+        h.limiter.enqueue(sessions: [session('s-1', 'live')]);
+        await h.timers.elapse(rosterPatchDebounce);
+        await h.timers.elapse(rosterPatchMinInterval);
+        expect(h.patches, hasLength(1));
+
+        h.limiter.resetPublishedBaseline();
+        h.limiter.enqueue(sessions: [session('s-1', 'live')]);
+        await h.timers.elapse(rosterPatchDebounce);
+        await h.timers.elapse(rosterPatchMinInterval);
+        expect(h.patches, hasLength(2));
+        expect(h.rows('sessions').single['id'], 's-1');
+      },
+    );
   });
 }
