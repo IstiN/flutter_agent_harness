@@ -1989,6 +1989,28 @@ void main() {
     });
 
     test(
+      'a rail app title survives into the emitted runtime profile',
+      () async {
+        final json = _profile()
+          ..['rail'] = [
+            {'type': 'app', 'id': 'keys', 'title': 'Ключи', 'present': true},
+          ];
+        final emitted = await buildEmitted(json, 'branded-rail-app-title');
+        final rail = emitted['rail'] as List<Object?>;
+        expect(rail.single, {
+          'type': 'app',
+          'id': 'keys',
+          'title': 'Ключи',
+          'present': true,
+        });
+        expect(
+          FaProductConfig.fromJson(emitted).rail!.single,
+          isA<FaProductRailApp>().having((e) => e.title, 'title', 'Ключи'),
+        );
+      },
+    );
+
+    test(
       'a malformed staged svg fails the build with the reason (AC2)',
       () async {
         File('${temp.path}/evil.svg').writeAsStringSync(
