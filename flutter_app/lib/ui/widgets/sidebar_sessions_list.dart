@@ -16,7 +16,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show
         SessionMetadata,
-        compareSessionLastMessage,
         groupSessionsByParent,
         isSubagentSession,
         subagentParentId;
@@ -297,7 +296,7 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
       // Newest REAL message first. File mtime is deliberately excluded:
       // opening, hydration and tool/ledger writes must not move a row.
       // createdAt + id are the deterministic fallback for empty sessions.
-    ]..sort(compareSessionLastMessage);
+    ]..sort(_compareSessionEntriesByLastMessage);
     // Live search (issue #200): a pure filter over the in-memory
     // projection — zero I/O. Name matches rank first; a blank query
     // keeps the list exactly as it was.
@@ -590,6 +589,15 @@ final class SessionEntry {
   final String? cwd;
   final FlutterManagedSession? live;
   final SessionMetadata? persisted;
+}
+
+int _compareSessionEntriesByLastMessage(SessionEntry a, SessionEntry b) {
+  final byMessage = (b.lastMessageAt ?? b.createdAt).compareTo(
+    a.lastMessageAt ?? a.createdAt,
+  );
+  if (byMessage != 0) return byMessage;
+  final byCreation = b.createdAt.compareTo(a.createdAt);
+  return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
 }
 
 /// tile (a parent heads its subagent children: [childCount] > 0 plus the
