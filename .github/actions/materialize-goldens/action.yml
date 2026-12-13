@@ -1,0 +1,40 @@
+name: 'Materialize golden PNGs from Git LFS'
+description: >-
+  Install git-lfs when a self-hosted macOS runner needs it, initialize the
+  checkout, and explicitly pull only the golden paths consumed by the job.
+
+inputs:
+  include:
+    description: 'Comma-separated git-lfs path patterns; empty pulls all LFS files.'
+    required: false
+    default: ''
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Initialize Git LFS
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! command -v git-lfs >/dev/null 2>&1; then
+          if [[ '${{ runner.os }}' == 'macOS' ]] && command -v brew >/dev/null 2>&1; then
+            brew install git-lfs
+          else
+            echo '::error::git-lfs is required to materialize golden PNGs; install it and re-run this job'
+            exit 1
+          fi
+        fi
+        git lfs install --local
+        git lfs version
+
+    - name: Pull golden PNG objects
+      shell: bash
+      env:
+        INCLUDE: ${{ inputs.include }}
+      run: |
+        set -euo pipefail
+        if [[ -n "$INCLUDE" ]]; then
+          git lfs pull --include="$INCLUDE"
+        else
+          git lfs pull
+        fi

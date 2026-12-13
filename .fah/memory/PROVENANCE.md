@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **797 live notes and
+The project-memory corpus under `.fah/memory/` holds **798 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -27,16 +27,21 @@ bundle/CI bootstrap requirements), two with the gh-2660 rework laps
 media/rework contract), one with the gh-2651 fix (n_1033_5bfd — the
 fa_ui chat-history streaming verdict: the list layer is proven stable
 in-repo; the drop lives in yoclip_player's out-of-tree fa_chat_adapter),
-and one with the gh-2715 CI-recovery rework lap (n_1034_350a — the
+one with the gh-2715 CI-recovery rework lap (n_1034_350a — the
 `vpinned` pointer-release ground truth + the `gh run rerun --failed`
-tag-train recovery addendum):
-**797** live notes total. This record is
+tag-train recovery addendum), and one with the gh-2753 rework lap
+(n_1035_ca4d — the factory
+dev-review lane's PR↔ticket discovery gotcha: the matcher reads the PR
+title/head branch only, never the body, so a PR linked to an epic only
+through body text is invisible to the epic's lane and its
+"no verdict found" gate fails — carry the ticket key in the PR title):
+**798** live notes total. This record is
 documentation pinned by `test/memory/provenance_record_test.dart` — update
 both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 797 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- 798 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
   - gh-2626 baseline: 791 live (790 restored keepers + 1 post-revisit
     re-add).
   - +2 post-restore additions (gh-2635, PR #2652 rework): n_1031_7fb8
@@ -51,6 +56,10 @@ both together.
     the `vpinned` pointer-release ground truth + the
     `gh run rerun --failed` tag-train recovery playbook) — landed with
     PR #2716.
+  - +1 gh-2753 PR-rework addition: n_1035_ca4d (the factory dev-review
+    lane's PR↔ticket matcher reads the PR title/head branch only —
+    epic-linked work must carry the ticket key in the PR title) —
+    landed with PR #2753.
 - gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).

@@ -200,6 +200,10 @@ jobs:
             cmd: flutter build windows --release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/materialize-goldens
+        if: matrix.target == 'macos'
+        with:
+          include: flutter_app/test/goldens/**
 
       # Provision unzip on the windows matrix target BEFORE
       # flutter-action: the hosted windows-latest image (windows-2025,

@@ -118,7 +118,9 @@ tests are done: coverage first (`test/goldens/` + `golden_guard_test.dart`
 map), real fonts (`ensureGoldenFonts`), full frames (1280x800 / 390x844),
 determinism, eyes on pixels after `--update-goldens`, green
 `flutter test test/goldens` + `scripts/check_goldens.py` (orphan snapshots
-hard-fail). Full rules: `docs/agents/golden-tests.md`.
+hard-fail). Golden PNGs use Git LFS: install `git-lfs`, then `git lfs install &&
+git lfs pull` before testing. Full rules and remediation:
+`docs/agents/golden-tests.md`.
 
 ## Prompts live outside Dart code
 
