@@ -154,6 +154,10 @@ lost their DM link in that storm). Client rules, pinned by
 - Roster PATCH: both hosts write through one `RosterPatchLimiter` — at least
   2 s between PATCHes per device process, `Retry-After` or a jittered
   cooldown on 429, pending rows merged into the next flush, never dropped.
+  Every NEW upstream connection first calls `resetPublishedBaseline()`:
+  the no-op filter compares against locally accepted rows, but the server's
+  roster projection is in-memory and can be empty after a deploy, so an
+  unchanged local catalog must still be re-sent as one full snapshot.
 - App: one `DeviceConnectorService` per process (`claimShared`/`release`).
 - Acceptance: `upstream_eviction_test.dart` — two clients against a
   one-socket-per-device fake server decay from 80 to ≤ 3 dials/min per

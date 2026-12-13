@@ -445,6 +445,8 @@ final class InboxItem {
     this.lastEnvelope,
     this.presence,
     this.dmChannelId,
+    this.deviceId,
+    this.deviceName,
   });
 
   /// OpenAPI kind: `channel` or `agent`.
@@ -459,6 +461,11 @@ final class InboxItem {
 
   /// DM thread id (`dm:user:<uid>:<agentId>@<deviceId>`) from an agent row.
   final String? dmChannelId;
+
+  /// Origin enrollment and friendly device label for an agent DM thread.
+  /// Null for channel rows and older servers.
+  final String? deviceId;
+  final String? deviceName;
 
   factory InboxItem.fromJson(Map<String, Object?> json) => InboxItem(
     kind: _str(json['kind']),
@@ -476,6 +483,8 @@ final class InboxItem {
         ? Presence.parse(json['presence'])
         : null,
     dmChannelId: _strOrNull(json['dmChannelId']),
+    deviceId: _strOrNull(json['deviceId']),
+    deviceName: _strOrNull(json['deviceName']),
   );
 }
 

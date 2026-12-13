@@ -43,6 +43,8 @@ void main() {
           'title': 'network_poc',
           'unreadCount': 4,
           'dmChannelId': 'dm:user:7:agent-1@dev',
+          'deviceId': 'dev',
+          'deviceName': 'mymac',
         },
       ],
     });
@@ -51,7 +53,50 @@ void main() {
     final entry = page.items.single.toEntry();
     expect(entry.unreadCount, 4);
     expect(entry.dmChannelId, 'dm:user:7:agent-1@dev');
+    expect(entry.deviceId, 'dev');
+    expect(entry.deviceName, 'mymac');
+    expect(entry.title, 'network_poc');
   });
+
+  test(
+    'agent without a session title falls back to a short id, never a hash',
+    () {
+      const id = '01a1ceda-c767-7e9e-b16b-203817f2a9c2';
+      const item = NetworkInboxItem(
+        kind: ChatListEntryKind.networkAgent,
+        networkId: '',
+        id: id,
+        title: '',
+        deviceId: 'dev',
+        deviceName: 'mymac',
+      );
+      final entry = item.toEntry();
+      expect(entry.title, '01a1ceda…');
+      expect(entry.title, isNot(contains(id)));
+      expect(entry.deviceName, 'mymac');
+      expect(shortNetworkAgentId('vladimir-klyshevich'), 'vladimir-klyshevich');
+      expect(
+        const NetworkInboxItem(
+          kind: ChatListEntryKind.networkChannel,
+          networkId: 'net',
+          id: 'general',
+          title: '',
+        ).toEntry().title,
+        '',
+        reason: 'the agent UUID fallback never invents channel titles',
+      );
+      // Legacy servers sent the raw id as title; treat it as unknown too.
+      expect(
+        const NetworkInboxItem(
+          kind: ChatListEntryKind.networkAgent,
+          networkId: '',
+          id: id,
+          title: id,
+        ).toEntry().title,
+        '01a1ceda…',
+      );
+    },
+  );
 
   test('fixture kind filtering is local and transport-independent', () async {
     final adapter = FixtureNetworkInboxAdapter(
