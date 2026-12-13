@@ -966,13 +966,12 @@ class JsAppEngine {
     Map<String, String> headers,
   ) async {
     final requestHeaders = _hostSessionHeaders(uri, headers);
-    final response = switch (method.toUpperCase()) {
-      'POST' => await http.post(uri, headers: requestHeaders),
-      'DELETE' => await http.delete(uri, headers: requestHeaders),
-      'PUT' => await http.put(uri, headers: requestHeaders),
-      'PATCH' => await http.patch(uri, headers: requestHeaders),
-      _ => await http.get(uri, headers: requestHeaders),
-    };
+    // One request builder for every verb (gh-2620 added DELETE/PUT/PATCH
+    // for the product API) instead of a per-method switch with an
+    // uncovered arm per verb.
+    final request = http.Request(method.toUpperCase(), uri)
+      ..headers.addAll(requestHeaders);
+    final response = await http.Response.fromStream(await request.send());
     return response.body;
   }
 

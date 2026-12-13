@@ -212,40 +212,38 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       _toggleResolvedPanelApp(entry, PanelKind.flutter, embedded.title);
       return;
     }
-    final info =
-        panelJsrApps[entry.appId] ??
-        runningApps
-            .where((presentation) => presentation.app.id == entry.appId)
-            .firstOrNull
-            ?.app;
-    if (info != null) {
-      panelJsrApps[entry.appId] = info;
-      await _openResolvedRailApp(entry, info);
-      return;
-    }
+    final info = panelJsrApps[entry.appId] ?? await _resolveRailJsrApp(entry);
+    if (!mounted || info == null) return;
+    panelJsrApps[entry.appId] = info;
+    await _openResolvedRailApp(entry, info);
+  }
+
+  /// Resolves a JSR rail app from the running presentations first, then from
+  /// the store — [AppsStore.findInstalledApp] seeds the bundled apps, so the
+  /// product's FIRST Apps surface can be a rail tap.
+  Future<JsAppInfo?> _resolveRailJsrApp(FaProductRailApp entry) async {
+    final running = runningApps
+        .where((presentation) => presentation.app.id == entry.appId)
+        .firstOrNull
+        ?.app;
+    if (running != null) return running;
     final service = widget.manager.active?.service;
-    if (service == null) return;
+    if (service == null) return null;
     try {
-      final store = AppsStore(service.env);
-      // A rail tap may be the product's FIRST Apps surface. Seed bundled
-      // JSR apps here too — waiting for the launcher grid made a valid rail
-      // entry look uninstalled until the user opened Apps once.
-      await store.seedBundledApps();
-      final apps = await store.listApps();
-      final resolved = apps.where((app) => app.id == entry.appId).singleOrNull;
-      if (!mounted) return;
+      final resolved = await AppsStore(
+        service.env,
+      ).findInstalledApp(entry.appId);
       if (resolved == null) {
         AppLog.i(
           'panels',
           'rail app "${entry.appId}" is neither a flutterApps id nor an '
               'installed JSR app — nothing to dock',
         );
-        return;
       }
-      panelJsrApps[entry.appId] = resolved;
-      await _openResolvedRailApp(entry, resolved);
+      return resolved;
     } on Object catch (error) {
       AppLog.i('panels', 'rail app "${entry.appId}" lookup failed: $error');
+      return null;
     }
   }
 

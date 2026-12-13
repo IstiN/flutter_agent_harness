@@ -235,8 +235,9 @@ class JsTileWidgetInfo {
     // to the supported range.
     var widthCells = defaultWidthCells;
     var heightCells = defaultHeightCells;
-    final match = RegExp(r'^(\d+)x(\d+)$')
-        .firstMatch(json['size']?.toString() ?? '');
+    final match = RegExp(
+      r'^(\d+)x(\d+)$',
+    ).firstMatch(json['size']?.toString() ?? '');
     if (match != null) {
       final declaredW = int.tryParse(match.group(1)!) ?? defaultWidthCells;
       final declaredH = int.tryParse(match.group(2)!) ?? defaultHeightCells;
@@ -737,8 +738,9 @@ class AppsStore {
   /// (unchanged manifest + i18n refs + bootable surfaces) returns the
   /// cached model with zero re-parses (issue #866 AC3).
   Future<JsAppInfo?> _listAppDir(String id) async {
-    final raw = (await _env.readTextFile(AppStorage.manifestPath(id)))
-        .valueOrNull;
+    final raw = (await _env.readTextFile(
+      AppStorage.manifestPath(id),
+    )).valueOrNull;
     if (raw == null) return null; // half-created folder — healer's domain
     final hash = _digest(raw);
     // gh-1614 I2 (listed ⇒ bootable): probe the exact files the boot
@@ -925,8 +927,9 @@ class AppsStore {
     JsAppInfo app,
     MapEntry<String, String> entry,
   ) async {
-    final current = (await _env.readTextFile('${app.dir}/${entry.key}'))
-        .valueOrNull;
+    final current = (await _env.readTextFile(
+      '${app.dir}/${entry.key}',
+    )).valueOrNull;
     return current != null && _digest(current) == entry.value;
   }
 
@@ -981,6 +984,19 @@ class AppsStore {
     if (hashesChanged) {
       await _env.writeFile(demoSeedsFile, jsonEncode(hashes));
     }
+  }
+
+  /// Looks up ONE installed app by id, seeding the product-bundled apps
+  /// first (gh-2620: a product rail tap may be the FIRST Apps surface — a
+  /// valid rail entry looked uninstalled until the user opened the launcher
+  /// grid once). Null when no such app is installed; a broken bundled app
+  /// does not throw here, it lands in [failedSeeds].
+  Future<JsAppInfo?> findInstalledApp(String appId) async {
+    await seedBundledApps();
+    for (final app in await listApps()) {
+      if (app.id == appId) return app;
+    }
+    return null;
   }
 
   /// Demo app ids whose last seed attempt failed, mapped to the error text
@@ -1221,8 +1237,9 @@ class AppsStore {
           'path (no "..", no absolute form). Fix the manifest '
           '"widget"."entry" or reinstall the app.';
     }
-    if (!((await _env.exists(AppStorage.entryPath(id, tileEntry)))
-            .valueOrNull ??
+    if (!((await _env.exists(
+          AppStorage.entryPath(id, tileEntry),
+        )).valueOrNull ??
         false)) {
       return _missingEntryMessage(id, entry: tileEntry);
     }
