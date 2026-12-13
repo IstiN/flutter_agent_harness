@@ -240,14 +240,11 @@ String createSessionId() => uuidv7();
 /// Kept for /resume and /sessions compatibility — the sidebar has its own
 /// last-message comparator below.
 int compareSessionActivity(SessionMetadata a, SessionMetadata b) {
-  // Stable by creation time: the mtime changes when a session is merely
-  // OPENED (a session_start record is appended), so clicking around made
-  // chats jump in the list although nothing was written by the user.
-  final result = b.createdAt.compareTo(a.createdAt);
-  if (result != 0) return result;
   final aTime = a.lastUpdatedAt ?? a.createdAt;
   final bTime = b.lastUpdatedAt ?? b.createdAt;
-  return bTime.compareTo(aTime);
+  final result = bTime.compareTo(aTime);
+  if (result != 0) return result;
+  return b.createdAt.compareTo(a.createdAt);
 }
 
 /// Sidebar order: newest USER/ASSISTANT message, never open/hydration mtime.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fa/services/attached_session_controller.dart';
 import 'package:fa/services/cli_session_presence.dart';
 import 'package:fa/ui/screens/attached_session_screen.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -94,6 +95,51 @@ void main() {
       wrap: (child) => child,
     );
     await expectGolden(tester, 'attached_session_owner_banner');
+    controller.dispose();
+  });
+
+  testWidgets('attached session is a bounded dialog over the shell', (
+    tester,
+  ) async {
+    final controller = AttachedSessionController(
+      sessionId: 'sess-dialog',
+      title: 'flutter_agent',
+      transport: _FixedTransport([
+        const AttachedMessage(role: AttachedMessageRole.user, text: 'status?'),
+      ]),
+    );
+    await pumpGolden(
+      tester,
+      Builder(
+        builder: (context) => Center(
+          child: FilledButton(
+            onPressed: () => showGeneralDialog<void>(
+              context: context,
+              barrierDismissible: true,
+              barrierLabel: 'close attached session',
+              pageBuilder: (dialogContext, _, __) => Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: 1100,
+                    maxHeight: 760,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: AttachedSessionScreen(controller: controller),
+                  ),
+                ),
+              ),
+            ),
+            child: const Text('open attached'),
+          ),
+        ),
+      ),
+      size: const Size(1280, 800),
+      wrap: (child) => child,
+    );
+    await tester.tap(find.text('open attached'));
+    await tester.pumpAndSettle();
+    await expectGolden(tester, 'attached_session_dialog');
     controller.dispose();
   });
 }

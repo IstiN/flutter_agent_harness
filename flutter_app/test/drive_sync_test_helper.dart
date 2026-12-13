@@ -22,15 +22,17 @@ Future<DriveSyncController> makeDriveStatusController({
   required ExecutionEnv env,
   required DriveSyncStatus status,
   String details = 'provider detail',
+  DrivePath? path,
 }) async {
   final store = MemoryDriveSyncStore();
   final scope = testDriveScope;
+  final drivePath = path ?? testDrivePath;
   final pending =
       status != DriveSyncStatus.synced && status != DriveSyncStatus.localOnly
       ? [
           DriveOperationRecord(
             operationId: 'op-golden-1',
-            path: testDrivePath,
+            path: drivePath,
             bytes: Uint8List.fromList('local'.codeUnits),
             sha256: cryptoSha256('local'.codeUnits),
             fingerprint: 'fingerprint',
@@ -43,8 +45,8 @@ Future<DriveSyncController> makeDriveStatusController({
       : const <DriveOperationRecord>[];
   final snapshot = DriveWorkspaceSnapshot.empty(scope.mountKey).copyWith(
     files: {
-      testDrivePath.absolute: DriveFileState(
-        collisionKey: testDrivePath.collisionKey,
+      drivePath.absolute: DriveFileState(
+        collisionKey: drivePath.collisionKey,
         localRevision: 2,
         localSha256: cryptoSha256('local'.codeUnits),
         remoteRevision: 'r1',

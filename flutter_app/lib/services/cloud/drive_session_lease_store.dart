@@ -38,11 +38,11 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   /// extension has not registered — every method then fails open).
   final RemoteDriveProvider? Function() _providerOf;
 
-  /// The claim this process created, so the 5s heartbeat is ONE upload
-  /// instead of list+download+upload (three round-trips every five
-  /// seconds was visible on a slow link).
-  String? _claimId;
-  String? _claimRevision;
+  /// Claims created by this process, keyed by normalized lease path. Several
+  /// sessions may stream concurrently in one manager (and the web store is a
+  /// singleton), so a single cached claim would release/refresh the wrong
+  /// session.
+  final Map<String, _DriveLeaseClaim> _claims = {};
   final DateTime Function() _now;
 
   /// How old a heartbeat may be before its owner counts as dead.
@@ -81,11 +81,19 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   }
 
   Future<DriveItemMeta?> _find(String leasePath) async {
-    final page = await _provider.list(_parentOf(leasePath), limit: 200);
-    for (final item in page.items) {
-      if (!item.isFolder && item.path == leasePath) return item;
+    var offset = 0;
+    while (true) {
+      final page = await _provider.list(
+        _parentOf(leasePath),
+        limit: 100,
+        offset: offset,
+      );
+      for (final item in page.items) {
+        if (!item.isFolder && item.path == leasePath) return item;
+      }
+      if (!page.hasMore || page.items.isEmpty) return null;
+      offset += page.items.length;
     }
-    return null;
   }
 
   Future<SessionLease?> _read(DriveItemMeta item) async {
@@ -100,8 +108,6 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
     if (decoded is! Map) return null;
     return SessionLease.fromJson(decoded.cast<String, dynamic>());
   }
-
-  SessionLease? _lastLease;
 
   SessionLease _renewed(SessionLease lease) => SessionLease(
     host: lease.host,
@@ -135,10 +141,7 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
         baseRevision: baseRevision,
       ),
     );
-    final meta = await handle.upload(Stream<List<int>>.value(bytes));
-    _claimId = meta.id;
-    _claimRevision = meta.revision;
-    return meta;
+    return handle.upload(Stream<List<int>>.value(bytes));
   }
 
   @override
@@ -197,8 +200,8 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
           }
         }
         try {
-          await _write(path, claim);
-          _lastLease = claim;
+          final meta = await _write(path, claim);
+          _claims[path] = _DriveLeaseClaim(meta.id, meta.revision, claim);
           return LeaseAcquired(claim);
         } on Object {
           // Someone claimed it between our read and our create.
@@ -218,20 +221,18 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   @override
   Future<LeaseBeat> heartbeat(String sessionFilePath, String bootId) async {
     final path = leasePathFor(sessionFilePath);
-    final cachedId = _claimId;
-    if (cachedId != null) {
-      // Steady state: ONE call. A revision that moved means someone else
-      // acted on the claim — fall through to the careful path.
+    final cached = _claims[path];
+    if (cached != null) {
+      // The path is the cache key; re-check bootId before using the fast
+      // path so one session can never refresh another session's claim.
+      if (cached.lease.bootId != bootId) return LeaseBeatLost(cached.lease);
       try {
-        final lease = _lastLease;
-        if (lease == null) throw StateError('no cached claim');
-        final next = _renewed(lease);
-        await _write(path, next, baseRevision: _claimRevision);
-        _lastLease = next;
+        final next = _renewed(cached.lease);
+        final meta = await _write(path, next, baseRevision: cached.revision);
+        _claims[path] = _DriveLeaseClaim(meta.id, meta.revision, next);
         return const LeaseBeatRenewed();
       } on Object {
-        _claimId = null;
-        _claimRevision = null;
+        _claims.remove(path);
       }
     }
     try {
@@ -241,8 +242,8 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       if (lease == null) return const LeaseBeatRenewed();
       if (lease.bootId != bootId) return LeaseBeatLost(lease);
       final renewed = _renewed(lease);
-      await _write(path, renewed, baseRevision: item.revision);
-      _lastLease = renewed;
+      final meta = await _write(path, renewed, baseRevision: item.revision);
+      _claims[path] = _DriveLeaseClaim(meta.id, meta.revision, renewed);
       return const LeaseBeatRenewed();
     } on Object catch (error) {
       return LeaseBeatIoFailed(
@@ -253,21 +254,21 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
 
   @override
   Future<void> release(String sessionFilePath, String bootId) async {
-    final cachedId = _claimId;
-    if (cachedId != null) {
+    final path = leasePathFor(sessionFilePath);
+    final cached = _claims[path];
+    if (cached != null) {
+      // Never delete another boot's claim through the cached fast path.
+      if (cached.lease.bootId != bootId) return;
       try {
-        await _provider.delete(cachedId, baseRevision: _claimRevision);
-        _claimId = null;
-        _claimRevision = null;
-        _lastLease = null;
+        await _provider.delete(cached.id, baseRevision: cached.revision);
+        _claims.remove(path);
         return;
       } on Object {
-        _claimId = null;
-        _claimRevision = null;
+        _claims.remove(path);
       }
     }
     try {
-      final item = await _find(leasePathFor(sessionFilePath));
+      final item = await _find(path);
       if (item == null) return;
       final lease = await _read(item);
       // Never delete a claim that is not ours.
@@ -277,4 +278,12 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       // Best effort: a claim we cannot delete expires by staleness.
     }
   }
+}
+
+final class _DriveLeaseClaim {
+  const _DriveLeaseClaim(this.id, this.revision, this.lease);
+
+  final String id;
+  final String revision;
+  final SessionLease lease;
 }

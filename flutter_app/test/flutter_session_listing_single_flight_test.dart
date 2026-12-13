@@ -32,6 +32,20 @@ final class _Store {
 }
 
 void main() {
+  test('a short foreign session id cannot crash the listing log', () async {
+    final store = _Store();
+    final manager = FlutterSessionManager(
+      env: store.env,
+      sessionsRoot: '/sessions',
+      repo: store.repo,
+      sessionRootsResolver: (env, root) => [root, '/legacy'],
+    );
+    await store.repo.create(
+      const JsonlSessionCreateOptions(id: 'abc', cwd: '/work'),
+    );
+    expect((await manager.listPersistedSessions()).single.id, 'abc');
+  });
+
   test('AC5 — two concurrent loads share ONE repo listing', () async {
     final store = _Store();
     final manager = FlutterSessionManager(

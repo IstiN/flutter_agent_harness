@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fa/services/cloud/drive_session_lease_store.dart';
+import 'package:fa/services/flutter_session_manager.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,6 +16,19 @@ final class _FakeDrive implements RemoteDriveProvider {
 
   void _guard() {
     if (offline) throw StateError('drive offline');
+  }
+
+  void seedFile(String path) {
+    final id = 'seed-${++_seq}';
+    _meta[path] = DriveItemMeta(
+      id: id,
+      path: path,
+      name: path.split('/').last,
+      isFolder: false,
+      size: 1,
+      revision: 'seed-$_seq',
+    );
+    _bytes[id] = Uint8List.fromList([0]);
   }
 
   @override
@@ -33,11 +47,17 @@ final class _FakeDrive implements RemoteDriveProvider {
   }) async {
     _guard();
     final prefix = folderPath == '/' ? '/' : '$folderPath/';
+    final all = [
+      for (final entry in _meta.entries)
+        if (entry.key.startsWith(prefix)) entry.value,
+    ];
+    final start = offset > all.length ? all.length : offset;
+    final end = limit == null || start + limit > all.length
+        ? all.length
+        : start + limit;
     return DriveListResult(
-      items: [
-        for (final entry in _meta.entries)
-          if (entry.key.startsWith(prefix)) entry.value,
-      ],
+      items: all.sublist(start, end),
+      hasMore: end < all.length,
     );
   }
 
@@ -134,10 +154,8 @@ final class _FakeHandle implements DriveUploadHandle {
 void main() {
   late _FakeDrive drive;
   late DateTime clock;
-  DriveSessionLeaseStore store() => DriveSessionLeaseStore(
-    provider: () => drive,
-    now: () => clock,
-  );
+  DriveSessionLeaseStore store() =>
+      DriveSessionLeaseStore(provider: () => drive, now: () => clock);
 
   setUp(() {
     drive = _FakeDrive();
@@ -156,12 +174,15 @@ void main() {
     pid: 1,
   );
 
-  test('a second driver is blocked while the first holds a live lease', () async {
-    final a = store();
-    final b = store();
-    expect(await acquire(a, bootId: 'A'), isA<LeaseAcquired>());
-    expect(await acquire(b, bootId: 'B'), isA<LeaseBlocked>());
-  });
+  test(
+    'a second driver is blocked while the first holds a live lease',
+    () async {
+      final a = store();
+      final b = store();
+      expect(await acquire(a, bootId: 'A'), isA<LeaseAcquired>());
+      expect(await acquire(b, bootId: 'B'), isA<LeaseBlocked>());
+    },
+  );
 
   test('the heartbeat keeps the lease alive; release hands it over', () async {
     final a = store();
@@ -189,10 +210,7 @@ void main() {
     await acquire(a, bootId: 'A');
     await store().release('/sessions/s1.jsonl', 'A');
     await acquire(store(), bootId: 'B');
-    expect(
-      await a.heartbeat('/sessions/s1.jsonl', 'A'),
-      isA<LeaseBeatLost>(),
-    );
+    expect(await a.heartbeat('/sessions/s1.jsonl', 'A'), isA<LeaseBeatLost>());
   });
 
   test('heartbeat and release work through the sidecar path', () async {
@@ -216,6 +234,46 @@ void main() {
       (await store().inspect('/sessions/s1.jsonl')).state,
       LeaseState.free,
     );
+  });
+
+  test('two sessions in one store keep independent cached claims', () async {
+    final a = store();
+    await acquire(a, bootId: 'A', path: '/sessions/s1.jsonl');
+    await acquire(a, bootId: 'A', path: '/sessions/s2.jsonl');
+    await a.release('/sessions/s1.jsonl', 'A');
+
+    expect((await a.inspect('/sessions/s2.jsonl')).state, LeaseState.live);
+    expect(
+      await a.heartbeat('/sessions/s2.jsonl', 'A'),
+      isA<LeaseBeatRenewed>(),
+    );
+    expect(
+      await acquire(store(), bootId: 'B', path: '/sessions/s2.jsonl'),
+      isA<LeaseBlocked>(),
+    );
+  });
+
+  test('lease lookup paginates beyond the 100-item platform cap', () async {
+    for (var i = 0; i < 120; i++) {
+      drive.seedFile('/sessions/a-$i.jsonl');
+    }
+    final a = store();
+    await acquire(a, bootId: 'A');
+    expect((await a.inspect('/sessions/s1.jsonl')).state, LeaseState.live);
+    expect(await acquire(store(), bootId: 'B'), isA<LeaseBlocked>());
+  });
+
+  test('heartbeat cadence stays inside each store staleness budget', () {
+    final fileStore = FileSessionLeaseStore(env: MemoryExecutionEnv());
+    expect(
+      sessionLeaseHeartbeatInterval(fileStore),
+      const Duration(seconds: 5),
+    );
+    expect(
+      sessionLeaseHeartbeatInterval(fileStore) < fileStore.staleAfter,
+      isTrue,
+    );
+    expect(sessionLeaseHeartbeatInterval(store()), const Duration(seconds: 20));
   });
 
   test('the claim lives next to the session in the drive namespace', () {

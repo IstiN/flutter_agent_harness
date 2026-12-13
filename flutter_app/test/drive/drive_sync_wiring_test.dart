@@ -408,6 +408,8 @@ void main() {
       // week (and the whole memory store) stayed on one device forever.
       await inner.writeFile('/sessions/old.jsonl', '{"type":"session"}\n');
       await inner.writeFile('/memory/notes.md', 'legacy note');
+      await inner.writeFile('/last_connection.json', '{}');
+      await inner.writeFile('/sessions/last_active_session.json', '{}');
       final wrapped = DriveSyncWiring.wrapIfNeeded(
         _ainProduct(),
         inner,
@@ -423,7 +425,8 @@ void main() {
           invoke: (method, args) async {
             switch (method) {
               case 'openUpload':
-                uploadPaths['up-adopt'] = (args as Map)['path'] as String? ?? '?';
+                uploadPaths['up-adopt'] =
+                    (args as Map)['path'] as String? ?? '?';
                 return {'uploadId': 'up-adopt'};
               case 'commitUpload':
                 final path = uploadPaths[(args as Map)['uploadId']] ?? '?';
@@ -441,7 +444,12 @@ void main() {
         deviceId: 'device-ut',
       );
       await wiring.start();
-      expect(committed, containsAll(<String>['/sessions/old.jsonl', '/memory/notes.md']));
+      expect(
+        committed,
+        containsAll(<String>['/sessions/old.jsonl', '/memory/notes.md']),
+      );
+      expect(committed, isNot(contains('/last_connection.json')));
+      expect(committed, isNot(contains('/sessions/last_active_session.json')));
       wiring.dispose();
     },
   );

@@ -144,6 +144,13 @@ final class LeaseRefusedException implements Exception {
 SessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
     kIsWeb ? DriveLeaseRegistry.store : FileSessionLeaseStore(env: env);
 
+/// Heartbeat cadence sized to the backing store's staleness budget.
+/// File leases expire after 15s; drive leases allow a quieter 20s cadence.
+Duration sessionLeaseHeartbeatInterval(SessionLeaseStore store) =>
+    store is DriveSessionLeaseStore
+    ? const Duration(seconds: 20)
+    : const Duration(seconds: 5);
+
 final class FlutterSessionManager extends ChangeNotifier {
   /// Creates a session manager.
   FlutterSessionManager({
@@ -265,11 +272,12 @@ final class FlutterSessionManager extends ChangeNotifier {
   final List<String> Function(ExecutionEnv env, String defaultRoot)
   _sessionRootsResolver;
 
-  /// The sidecar path of the lease this manager holds, if driving leased.
-  String? _heldLeasePath;
-  Timer? _leaseRetryTimer;
+  /// Sidecar paths by session id. Multiple runs may stream concurrently, so
+  /// ownership and retries must never overwrite another session's lease.
+  final Map<String, String> _heldLeasePaths = {};
+  final Map<String, Timer> _leaseRetryTimers = {};
 
-  /// Heartbeat keeping our lease live while a managed session is open.
+  /// One heartbeat loop refreshes every currently held session lease.
   Timer? _leaseTimer;
 
   /// Per-manager lease identity (E3): pid recycling cannot impersonate a
@@ -678,7 +686,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     debugPrint(
       '[fah][sessions] list: roots=${roots.join(',')} '
       'count=${sessions.length} '
-      'ids=${sessions.map((m) => m.id.substring(0, 13)).join(',')}',
+      'ids=${sessions.map((m) => m.id.length > 13 ? m.id.substring(0, 13) : m.id).join(',')}',
     );
   }
 
@@ -1165,9 +1173,7 @@ final class FlutterSessionManager extends ChangeNotifier {
       // chat instead of opening the owner's («no reusable session
       // (n/a persisted) — creating fresh»). Wait a bounded moment for the
       // cloud only when a drive mount is actually decorating the env.
-      final late = env is HydratingEnv
-          ? await _awaitLateSessions()
-          : null;
+      final late = env is HydratingEnv ? await _awaitLateSessions() : null;
       if (late != null) {
         debugPrint(
           '[fah][sessions] boot: cloud sessions arrived — resuming '
@@ -1210,8 +1216,9 @@ final class FlutterSessionManager extends ChangeNotifier {
     // before the list arrived. The safety cap below only covers a mount
     // that never answers at all.
     try {
-      await (_driveSettled ?? _firstRemoteContent.future)
-          .timeout(const Duration(seconds: 20));
+      await (_driveSettled ?? _firstRemoteContent.future).timeout(
+        const Duration(milliseconds: 6500),
+      );
     } on Object {
       // A mount that never answers must not wedge the boot.
     }
@@ -1263,16 +1270,13 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// opening a chat claims nothing, starting a run claims it, finishing
   /// releases it. That is the desktop+CLI model the owner described — you
   /// can watch the CLI work and message it from another window.
-  void _attachRunLeaseWatcher(
-    AgentService service,
-    SessionMetadata metadata,
-  ) {
+  void _attachRunLeaseWatcher(AgentService service, SessionMetadata metadata) {
     void sync() {
       final streaming = service.isStreaming;
       if (streaming && _heldRunLeaseIds.add(metadata.id)) {
         unawaited(_acquireDriveLease(metadata));
       } else if (!streaming && _heldRunLeaseIds.remove(metadata.id)) {
-        _releaseDriveLease();
+        _releaseDriveLeaseForId(metadata.id);
       }
     }
 
@@ -1303,7 +1307,8 @@ final class FlutterSessionManager extends ChangeNotifier {
     switch (result) {
       case LeaseAcquired():
         debugPrint('[fah][lease] ${metadata.id}: acquired');
-        _heldLeasePath = store.sidecarPath(metadata.path);
+        _heldLeasePaths[metadata.id] = store.sidecarPath(metadata.path);
+        _leaseRetryTimers.remove(metadata.id)?.cancel();
         _startLeaseHeartbeat();
       case LeaseBlocked(:final lease):
         debugPrint(
@@ -1362,20 +1367,20 @@ final class FlutterSessionManager extends ChangeNotifier {
     await store.release(path, previous.bootId);
   }
 
-  /// Keeps our lease live while the managed session is open (5s cadence,
-  /// inside the 15s staleness window).
-  /// Background retries for a session whose claim could not be taken yet
-  /// (the drive extension registers after boot). Stops on success, on a
-  /// foreign live claim, or after the budget — never spins forever, never
-  /// blocks opening the session.
+  /// Background retries for a session whose claim could not be taken yet.
+  /// Each session has an independent retry timer and claim slot.
   void _scheduleDriveLeaseRetry(SessionMetadata metadata) {
     final store = leaseStore;
     if (store is! DriveSessionLeaseStore) return;
-    _leaseRetryTimer?.cancel();
+    _leaseRetryTimers.remove(metadata.id)?.cancel();
     var attempts = 0;
-    _leaseRetryTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
-      if (attempts++ >= 30 || _heldLeasePath != null || leaseStore == null) {
+    late Timer timer;
+    timer = Timer.periodic(const Duration(seconds: 2), (_) {
+      if (attempts++ >= 30 ||
+          _heldLeasePaths.containsKey(metadata.id) ||
+          leaseStore == null) {
         timer.cancel();
+        _leaseRetryTimers.remove(metadata.id);
         return;
       }
       unawaited(() async {
@@ -1389,10 +1394,11 @@ final class FlutterSessionManager extends ChangeNotifier {
           );
           switch (result) {
             case LeaseAcquired():
-              if (_heldLeasePath != null) return;
-              _heldLeasePath = store.sidecarPath(metadata.path);
-              _startLeaseHeartbeat();
               timer.cancel();
+              _leaseRetryTimers.remove(metadata.id);
+              if (_heldLeasePaths.containsKey(metadata.id)) return;
+              _heldLeasePaths[metadata.id] = store.sidecarPath(metadata.path);
+              _startLeaseHeartbeat();
               debugPrint('[fah][lease] ${metadata.id}: acquired on retry');
             case LeaseBlocked():
               debugPrint(
@@ -1400,6 +1406,7 @@ final class FlutterSessionManager extends ChangeNotifier {
                 'foreign owner holds the session',
               );
               timer.cancel();
+              _leaseRetryTimers.remove(metadata.id);
             case LeaseUnenforced():
               break;
             case LeaseRefused(:final reason):
@@ -1408,38 +1415,59 @@ final class FlutterSessionManager extends ChangeNotifier {
                 '(${reason.name})',
               );
               timer.cancel();
+              _leaseRetryTimers.remove(metadata.id);
           }
         } on Object {
           // Keep retrying until the budget runs out.
         }
       }());
     });
+    _leaseRetryTimers[metadata.id] = timer;
   }
 
   void _startLeaseHeartbeat() {
-    _leaseTimer?.cancel();
-    // Paired with `staleAfter` (60s): a beat every 20s keeps the claim live
-    // while cutting the upload traffic to a quarter of the old 5s loop.
-    _leaseTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      final path = _heldLeasePath;
-      final store = leaseStore;
-      if (path == null || store == null) return;
-      unawaited(store.heartbeat(path, _leaseBootId));
+    if (_leaseTimer != null || _heldLeasePaths.isEmpty) return;
+    final store = leaseStore;
+    if (store == null) return;
+    _leaseTimer = Timer.periodic(sessionLeaseHeartbeatInterval(store), (_) {
+      final currentStore = leaseStore;
+      if (currentStore == null) return;
+      for (final path in List<String>.of(_heldLeasePaths.values)) {
+        unawaited(currentStore.heartbeat(path, _leaseBootId));
+      }
     });
   }
 
-  /// Releases OUR lease (graceful close) and stops the heartbeat.
-  void _releaseDriveLease() {
-    _leaseTimer?.cancel();
-    _leaseTimer = null;
-    _leaseRetryTimer?.cancel();
-    _leaseRetryTimer = null;
-    final path = _heldLeasePath;
-    _heldLeasePath = null;
+  /// Releases one run's lease without touching any other active session.
+  void _releaseDriveLeaseForId(String sessionId) {
+    _leaseRetryTimers.remove(sessionId)?.cancel();
+    final path = _heldLeasePaths.remove(sessionId);
     final store = leaseStore;
     if (path != null && store != null) {
       unawaited(store.release(path, _leaseBootId));
     }
+    if (_heldLeasePaths.isEmpty) {
+      _leaseTimer?.cancel();
+      _leaseTimer = null;
+    }
+  }
+
+  void _releaseAllDriveLeases() {
+    for (final timer in _leaseRetryTimers.values) {
+      timer.cancel();
+    }
+    _leaseRetryTimers.clear();
+    _leaseTimer?.cancel();
+    _leaseTimer = null;
+    final store = leaseStore;
+    if (store == null) {
+      _heldLeasePaths.clear();
+      return;
+    }
+    for (final path in _heldLeasePaths.values) {
+      unawaited(store.release(path, _leaseBootId));
+    }
+    _heldLeasePaths.clear();
   }
 
   /// Walks away from the manager: releases the held drive lease and
@@ -1449,7 +1477,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   @override
   void dispose() {
     _externalContentSub?.cancel();
-    _releaseDriveLease();
+    _releaseAllDriveLeases();
     super.dispose();
   }
 
@@ -1457,7 +1485,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   Future<void> closeSession(String sessionId, {bool deleteFile = false}) async {
     final managed = _sessions.remove(sessionId);
     if (managed == null) return;
-    if (_heldLeasePath != null) _releaseDriveLease();
+    _releaseDriveLeaseForId(sessionId);
     managed.service.abort();
     if (deleteFile) {
       // Issue #2053 AC5: the listing cache is stale the moment the file

@@ -162,6 +162,7 @@ final class DriveSyncWiring extends ChangeNotifier
   DriveSyncController? _controller;
   DriveSyncEngine? _engine;
   CloudIdentity? _identity;
+
   /// Upload ceiling resolved from the extension quota (0 = unknown → the
   /// substrate default governs).
   int _maxUploadBytes = 0;
@@ -566,6 +567,7 @@ final class DriveSyncWiring extends ChangeNotifier
             if (entry.name == '.listing-index.json') continue;
             final drivePath = _drivePathFor(entry.path);
             if (drivePath == null) continue;
+            if (HydratingEnv.isServicePath(drivePath.relativePath)) continue;
             if (snapshot.files.containsKey(drivePath.absolute)) {
               alreadyInCloud++;
               continue;
@@ -582,7 +584,9 @@ final class DriveSyncWiring extends ChangeNotifier
             if (!bytes.isOk) {
               // A session the other device never receives had no trace
               // before this line.
-              debugPrint('[fah][drive] adopt: ${entry.path} read failed — ${bytes.errorOrNull}');
+              debugPrint(
+                '[fah][drive] adopt: ${entry.path} read failed — ${bytes.errorOrNull}',
+              );
               continue;
             }
             try {
@@ -655,9 +659,7 @@ final class DriveSyncWiring extends ChangeNotifier
     _pollTimer = Timer.periodic(pollInterval, (_) {
       if (_disposed || _polling) return;
       _polling = true;
-      unawaited(
-        _pollOnce(controller).whenComplete(() => _polling = false),
-      );
+      unawaited(_pollOnce(controller).whenComplete(() => _polling = false));
     });
   }
 
@@ -674,11 +676,7 @@ final class DriveSyncWiring extends ChangeNotifier
   /// One compact line per pull: what the mount knows after it. The owner
   /// asked for real logging — without this a «nothing appeared» report left
   /// no trace at all of whether the pull ran, what it saw or what it skipped.
-  void _logPull(
-    String kind,
-    DriveSyncController controller,
-    Stopwatch watch,
-  ) {
+  void _logPull(String kind, DriveSyncController controller, Stopwatch watch) {
     if (!_settled.isCompleted && controller.hasAnswer) _settled.complete();
     final c = controller.counters;
     debugPrint(
