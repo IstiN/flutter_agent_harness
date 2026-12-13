@@ -1,29 +1,5 @@
 {
-  "pr-2529": [
-    {
-      "leg": "review",
-      "at": "2026-11-29T14:35:27Z",
-      "prompt": 108161,
-      "completion": 25354,
-      "total": 133515,
-      "cacheRead": 2997056,
-      "requests": 64,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-2531": [
-    {
-      "leg": "review",
-      "at": "2026-11-29T15:25:55Z",
-      "prompt": 121018,
-      "completion": 27117,
-      "total": 148135,
-      "cacheRead": 2998272,
-      "requests": 65,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
     {
       "leg": "review",
       "at": "2026-11-29T19:21:20Z",
@@ -36,31 +12,7 @@
       "model": "glm-5.3-flash"
     }
   ],
-  "pr-2532": [
-    {
-      "leg": "review",
-      "at": "2026-11-29T17:11:55Z",
-      "prompt": 164562,
-      "completion": 27962,
-      "total": 192524,
-      "cacheRead": 3522304,
-      "requests": 66,
-      "source": "",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-2535": [
-    {
-      "leg": "review",
-      "at": "2026-11-29T17:48:18Z",
-      "prompt": 76180,
-      "completion": 39466,
-      "total": 115646,
-      "cacheRead": 5559104,
-      "requests": 81,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
     {
       "leg": "review",
       "at": "2026-11-29T19:25:56Z",
@@ -74,17 +26,6 @@
     }
   ],
   "pr-2534": [
-    {
-      "leg": "review",
-      "at": "2026-11-29T17:52:21Z",
-      "prompt": 146006,
-      "completion": 31873,
-      "total": 177879,
-      "cacheRead": 3557632,
-      "requests": 66,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
     {
       "leg": "review",
       "at": "2026-11-30T01:13:25Z",
@@ -5464,6 +5405,19 @@
       "total": 132219,
       "cacheRead": 4312704,
       "requests": 76,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    }
+  ],
+  "issue-2755": [
+    {
+      "leg": "dev",
+      "at": "2026-12-13T19:00:11Z",
+      "prompt": 81194,
+      "completion": 25746,
+      "total": 106940,
+      "cacheRead": 2225664,
+      "requests": 44,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
