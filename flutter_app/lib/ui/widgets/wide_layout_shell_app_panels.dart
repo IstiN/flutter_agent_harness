@@ -548,6 +548,6 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     for (final app in product.flutterApps) {
       if (app.id == entry.appId) return app.title;
     }
-    return panelJsrApps[entry.appId]?.name ?? entry.appId;
+    return entry.title ?? panelJsrApps[entry.appId]?.name ?? entry.appId;
   }
 }

@@ -1315,6 +1315,7 @@ void main() {
           {
             'type': 'app',
             'id': 'pricing',
+            'title': 'Models & pricing',
             'dock': 'left',
             'icon': 'payments',
             'present': true,
@@ -1323,6 +1324,7 @@ void main() {
       });
       final app = config.rail!.single as FaProductRailApp;
       expect(app.appId, 'pricing');
+      expect(app.title, 'Models & pricing');
       expect(app.dock, FaProductPanelDock.left);
       expect(app.icon, isA<FaProductMaterialIcon>());
       expect((app.icon as FaProductMaterialIcon).name, 'payments');

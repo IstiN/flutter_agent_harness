@@ -156,12 +156,16 @@ final class FaProductSvgIconRef extends FaProductRailIcon {
 final class FaProductRailApp extends FaProductRailEntry {
   const FaProductRailApp({
     required this.appId,
+    this.title,
     this.dock = FaProductPanelDock.auto,
     this.icon,
     this.present = false,
   });
 
   final String appId;
+
+  /// Optional display label before the installed app's manifest is loaded.
+  final String? title;
 
   /// [FaProductPanelDock.auto] (the shell picks the dock on wide windows)
   /// is also the value for an omitted `dock` field.
@@ -929,8 +933,13 @@ final class FaProductConfig {
       where: 'rail[$index] app',
     );
     if (!iconOk) return null;
+    final rawTitle = entry['title'];
+    final title = rawTitle is String && rawTitle.trim().isNotEmpty
+        ? rawTitle.trim()
+        : null;
     return FaProductRailApp(
       appId: id,
+      title: title,
       dock: dock,
       icon: icon,
       present: entry['present'] == true,
