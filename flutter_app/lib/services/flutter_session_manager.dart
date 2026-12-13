@@ -654,6 +654,47 @@ final class FlutterSessionManager extends ChangeNotifier {
     return _repo.sessionNamesQuick(sessions);
   }
 
+  /// Last-real-message cache for the VISIBLE sidebar rows. The repo listing
+  /// stays header/stat-only; only the UI asks for this bounded decoration.
+  final Map<String, ({int? size, int? mtime, DateTime? at})> _lastMessageCache =
+      {};
+
+  /// Adds last-user/assistant timestamps without doing work per listing.
+  /// A row is re-read only after its size/mtime fingerprint changes.
+  Future<List<SessionMetadata>> withLastMessages(
+    List<SessionMetadata> sessions,
+  ) async {
+    final enriched = await _repo.mapBounded(sessions, _withLastMessage);
+    return enriched..sort(compareSessionLastMessage);
+  }
+
+  Future<SessionMetadata> _withLastMessage(SessionMetadata session) async {
+    final size = session.sizeBytes;
+    final mtime = session.lastUpdatedAt?.millisecondsSinceEpoch;
+    final cached = _lastMessageCache[session.id];
+    if (cached != null && cached.size == size && cached.mtime == mtime) {
+      return _sessionWithLastMessage(session, cached.at);
+    }
+    final at = await _repo.readLastMessageAt(session.path);
+    _lastMessageCache[session.id] = (size: size, mtime: mtime, at: at);
+    return _sessionWithLastMessage(session, at);
+  }
+
+  SessionMetadata _sessionWithLastMessage(
+    SessionMetadata session,
+    DateTime? at,
+  ) => SessionMetadata(
+    id: session.id,
+    createdAt: session.createdAt,
+    cwd: session.cwd,
+    path: session.path,
+    lastUpdatedAt: session.lastUpdatedAt,
+    lastMessageAt: at,
+    parentSessionPath: session.parentSessionPath,
+    metadata: session.metadata,
+    sizeBytes: session.sizeBytes,
+  );
+
   /// The active session id, if any.
   String? get activeId => _activeId;
 
