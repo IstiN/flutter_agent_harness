@@ -87,8 +87,10 @@ test_tool_call.sh
 # swept the authoring env's .cursor/skills/ onto the branch once).
 .cursor/
 
-# Visual-test screen-text twins (contain timestamps, regenerated each run).
+# Visual-test outputs (contain timestamps, regenerated each run) are CI
+# artifacts. The committed omp_ref regression twins are re-included below.
 test/integration/screenshots/*.txt
+test/integration/screenshots/*.png
 # crap4dart profiling
 profile-reports/
 .crap_profile_temp/

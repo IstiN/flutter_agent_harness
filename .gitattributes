@@ -5,3 +5,9 @@
 # told otherwise -- pin the endings for every checkout.
 *.bat   text eol=crlf
 *.cmd   text eol=crlf
+
+# Golden pixels live in Git LFS; ordinary Git stores only their pointers.
+# Keep these rules scoped to the snapshots and committed PTY references.
+flutter_app/test/goldens/**/*.png filter=lfs diff=lfs merge=lfs -text
+packages/fa_ui/test/**/goldens/**/*.png filter=lfs diff=lfs merge=lfs -text
+test/integration/screenshots/**/*.png filter=lfs diff=lfs merge=lfs -text

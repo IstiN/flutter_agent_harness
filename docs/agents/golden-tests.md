@@ -2,6 +2,42 @@
 
 > Moved verbatim from `AGENTS.md` (gh-2181 — the slim-AGENTS.md card). Canonical reference; the slim AGENTS.md carries the one-line summary and points here.
 
+## Git LFS is required for golden pixels
+
+Golden PNGs under `flutter_app/test/goldens/`, `packages/fa_ui/test/**/goldens/`,
+and the committed `test/integration/screenshots/omp_ref/` references are Git
+LFS objects. Install [Git LFS](https://git-lfs.com/) once (`brew install
+git-lfs` on macOS), then run `git lfs install`. A normal `git clone` now
+materializes the PNGs automatically; no bucket credentials or extra secrets
+are needed.
+
+For an existing checkout, or after fetching a branch that changed goldens:
+
+```bash
+git lfs pull
+```
+
+A clone made without `git-lfs` can fail checkout with a missing
+`git-lfs filter-process` error. A clone made with `GIT_LFS_SKIP_SMUDGE=1`
+instead contains small text pointers, not pixels. In either case install Git
+LFS, run `git lfs install && git lfs pull`, and then rerun the tests.
+`python3 scripts/check_goldens.py --quick` also detects pointer-only files and
+prints this remediation instead of attempting a misleading pixel comparison.
+`git lfs ls-files` lists tracked pointers; `git lfs fsck` verifies materialized
+objects.
+
+After `--update-goldens`, review the actual materialized PNGs as before and
+`git add` the changes. The scoped `.gitattributes` clean filter converts them
+to LFS pointers automatically—never edit pointer files by hand and never run
+`git lfs migrate` on shared history. The `golden-regen` factory uses the same
+filter and rejects any staged golden PNG that is not an LFS pointer.
+
+Root-level `test/integration/screenshots/*.png` files are different: they are
+runtime PTY outputs, not committed baselines. They are gitignored and uploaded
+as the existing `cli-visual-screenshots-pr` and
+`cli-visual-settings-screenshots` CI artifacts. Only the `omp_ref/` reference
+twins remain committed.
+
 ## Golden tests are MANDATORY for UI work
 
 Any change to `flutter_app/lib/` UI code is INCOMPLETE until its golden

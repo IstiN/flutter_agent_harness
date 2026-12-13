@@ -55,6 +55,9 @@ jobs:
       artifact: ${{ steps.artifact.outputs.produced }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: flutter_app/test/goldens/**
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           flutter-version: '3.50.0'
@@ -168,6 +171,9 @@ jobs:
           # shard-rebalance.yml: a PAT push re-fires the other PR workflows;
           # a GITHUB_TOKEN push would silently leave the new head unchecked.
           token: ${{ secrets.RELEASE_PAT }}
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: flutter_app/test/goldens/**
       - name: Download re-captured goldens
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -198,6 +204,14 @@ jobs:
           mkdir -p "$destination"
           cp -R "$source"/. "$destination"/
           git add -A -- "$destination"
+          # The factory must never reintroduce raw PNG blobs. Check the staged
+          # blob (not the materialized working tree) for every changed golden.
+          while IFS= read -r -d '' path; do
+            if ! git show ":$path" | git lfs pointer --check --strict --stdin; then
+              echo "::error file=$path::staged golden is not a canonical Git LFS pointer"
+              exit 1
+            fi
+          done < <(git diff --cached --name-only --diff-filter=ACMR -z -- 'flutter_app/test/goldens/**/*.png')
           if git diff --cached --quiet -- "$destination"; then
             echo 'changed=false' >> "$GITHUB_OUTPUT"
             echo '::notice::re-capture is byte-identical; no baseline commit needed'
