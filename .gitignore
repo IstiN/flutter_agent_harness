@@ -88,8 +88,10 @@ test_tool_call.sh
 .cursor/
 
 # Visual-test outputs (contain timestamps, regenerated each run) are CI
-# artifacts. The committed omp_ref/ regression twins are NOT matched by
-# these non-recursive patterns and stay tracked (LFS pointers).
+# artifacts. These non-recursive patterns never match the committed
+# omp_ref/ regression twins; the explicit negation at the bottom of this
+# file keeps them tracked (as LFS pointers) even if a recursive ignore
+# lands here later.
 test/integration/screenshots/*.txt
 test/integration/screenshots/*.png
 # crap4dart profiling
