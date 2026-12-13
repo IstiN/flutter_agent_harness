@@ -88,7 +88,8 @@ test_tool_call.sh
 .cursor/
 
 # Visual-test outputs (contain timestamps, regenerated each run) are CI
-# artifacts. The committed omp_ref regression twins are re-included below.
+# artifacts. The committed omp_ref/ regression twins are NOT matched by
+# these non-recursive patterns and stay tracked (LFS pointers).
 test/integration/screenshots/*.txt
 test/integration/screenshots/*.png
 # crap4dart profiling
