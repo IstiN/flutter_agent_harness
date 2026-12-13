@@ -982,6 +982,10 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+      - uses: ./.github/actions/materialize-goldens
+        if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
+        with:
+          include: test/integration/screenshots/omp_ref/**
 
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
         if: needs.changes.outputs.core == 'true' || needs.changes.outputs.shared == 'true'
@@ -1272,6 +1276,9 @@ jobs:
       FA_PROVIDERS_QUEUE: '[{"provider_type":"zai","provider_config":{"baseUrl":"https://api.z.ai/api/coding/paas/v4","model":"glm-5.3-flash","apiKeyEnv":"ZAI_CODE_KEY"}}]'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: test/integration/screenshots/omp_ref/**
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1
         with:
           sdk: stable
@@ -1780,6 +1787,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: test/integration/screenshots/omp_ref/**
       # arm64: no official linux-arm64 release tarball (x64-only manifest) —
       # subosito/flutter-action cannot fetch stable here. Git bootstrap
       # (same as the flutter-tests leg): flutter_tools pulls the official
@@ -2461,6 +2471,9 @@ jobs:
       golden-reg: ${{ steps.golden-reg.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: flutter_app/test/goldens/**
       # EXACT patch — the golden baselines are pixel-sensitive to the
       # engine's text stack; capture and verification both pin 3.50.0.
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
@@ -3162,6 +3175,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: test/integration/screenshots/omp_ref/**
 
       # arm64 git bootstrap (no official linux-arm64 Flutter tarball) — same
       # as the flutter-tests and pty-visual legs.
