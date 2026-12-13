@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart'
     show
         SessionMetadata,
+        compareSessionLastMessage,
         groupSessionsByParent,
         isSubagentSession,
         subagentParentId;
@@ -268,47 +269,35 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     // Live sessions plus the persisted ones not currently open — the full
     // on-disk history stays reachable from the sidebar, like the mobile
     // chat sheet's persisted tail.
-    final entries =
-        <SessionEntry>[
-          for (final session in live)
-            SessionEntry(
-              id: session.id,
-              // Hosted sessions: the manager slot's stamps are pinned at boot;
-              // after a broadcast session switch the persisted metadata (the
-              // SW poll) carries the LIVE session's real times. Without this
-              // the active dot's row never changes its label.
-              createdAt:
-                  persistedById[session.id]?.createdAt ?? session.createdAt,
-              lastUpdatedAt:
-                  persistedById[session.id]?.lastUpdatedAt ??
-                  session.lastUpdatedAt,
-              lastMessageAt: persistedById[session.id]?.lastMessageAt,
-              cwd:
-                  persistedCwdById[session.id] ??
-                  session.service.env.sessionCwd,
-              live: session,
-            ),
-          for (final metadata in persistedSessions)
-            if (!liveIds.contains(metadata.id))
-              SessionEntry(
-                id: metadata.id,
-                createdAt: metadata.createdAt,
-                lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
-                lastMessageAt: metadata.lastMessageAt,
-                cwd: metadata.cwd,
-                persisted: metadata,
-              ),
-          // Newest REAL message first. File mtime is deliberately excluded:
-          // opening, hydration and tool/ledger writes must not move a row.
-          // createdAt + id are the deterministic fallback for empty sessions.
-        ]..sort((a, b) {
-          final byMessage = (b.lastMessageAt ?? b.createdAt).compareTo(
-            a.lastMessageAt ?? a.createdAt,
-          );
-          if (byMessage != 0) return byMessage;
-          final byCreation = b.createdAt.compareTo(a.createdAt);
-          return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
-        });
+    final entries = <SessionEntry>[
+      for (final session in live)
+        SessionEntry(
+          id: session.id,
+          // Hosted sessions: the manager slot's stamps are pinned at boot;
+          // after a broadcast session switch the persisted metadata (the
+          // SW poll) carries the LIVE session's real times. Without this
+          // the active dot's row never changes its label.
+          createdAt: persistedById[session.id]?.createdAt ?? session.createdAt,
+          lastUpdatedAt:
+              persistedById[session.id]?.lastUpdatedAt ?? session.lastUpdatedAt,
+          lastMessageAt: persistedById[session.id]?.lastMessageAt,
+          cwd: persistedCwdById[session.id] ?? session.service.env.sessionCwd,
+          live: session,
+        ),
+      for (final metadata in persistedSessions)
+        if (!liveIds.contains(metadata.id))
+          SessionEntry(
+            id: metadata.id,
+            createdAt: metadata.createdAt,
+            lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
+            lastMessageAt: metadata.lastMessageAt,
+            cwd: metadata.cwd,
+            persisted: metadata,
+          ),
+      // Newest REAL message first. File mtime is deliberately excluded:
+      // opening, hydration and tool/ledger writes must not move a row.
+      // createdAt + id are the deterministic fallback for empty sessions.
+    ]..sort(compareSessionLastMessage);
     // Live search (issue #200): a pure filter over the in-memory
     // projection — zero I/O. Name matches rank first; a blank query
     // keeps the list exactly as it was.
