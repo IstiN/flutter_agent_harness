@@ -41,6 +41,12 @@ PTY_SOURCE_DIRS = [
     os.path.join(APP_DIR, "test", "cli_visual"),
     os.path.join(REPO_ROOT, "test", "cli"),
 ]
+LFS_ROOTS = [
+    GOLDEN_TESTS_DIR,
+    os.path.join(REPO_ROOT, "packages", "fa_ui", "test"),
+    PTY_SHOTS_DIR,
+]
+LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1\n"
 
 # Single-line quoted string literal carrying an interpolation (multi-line
 # scanning would mispair on apostrophes inside comments; golden names are
@@ -166,6 +172,23 @@ def find_pty_orphans() -> list[str]:
     return orphans
 
 
+def find_unmaterialized_lfs_pngs() -> list[str]:
+    """Return scoped PNGs that are LFS pointer text instead of pixels."""
+    pointers = []
+    for base in LFS_ROOTS:
+        if not os.path.isdir(base):
+            continue
+        for root, _dirs, files in os.walk(base):
+            for name in files:
+                if not name.endswith(".png"):
+                    continue
+                path = os.path.join(root, name)
+                with open(path, "rb") as fh:
+                    if fh.read(len(LFS_POINTER_PREFIX)) == LFS_POINTER_PREFIX:
+                        pointers.append(os.path.relpath(path, REPO_ROOT))
+    return sorted(pointers)
+
+
 def main() -> int:
     quick = "--quick" in sys.argv
 
@@ -173,6 +196,19 @@ def main() -> int:
         return fail(f"flutter_app not found at {APP_DIR}")
     if not os.path.isfile(GUARD_TEST):
         return fail("test/goldens/golden_guard_test.dart is missing")
+
+    lfs_pointers = find_unmaterialized_lfs_pngs()
+    if lfs_pointers:
+        print("ERROR: golden PNGs are Git LFS pointers, not materialized pixels:")
+        for name in lfs_pointers[:5]:
+            print(f"  - {name}")
+        if len(lfs_pointers) > 5:
+            print(f"  … and {len(lfs_pointers) - 5} more")
+        print("\nInstall Git LFS (https://git-lfs.com/), then run:")
+        print("  git lfs install")
+        print("  git lfs pull")
+        print("Do not regenerate snapshots to fix a pointer-only checkout.")
+        return 1
 
     if not os.path.isdir(GOLDENS_DIR) or not any(
         f.endswith(".png") for f in os.listdir(GOLDENS_DIR)

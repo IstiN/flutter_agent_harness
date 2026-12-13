@@ -58,6 +58,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The committed REG goldens are LFS pointers — materialize the scoped
+      # family before the byte-compare (same recipe as the golden CI jobs).
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: test/site/goldens/**
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -113,6 +118,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Same scoped materialization — the re-bake reads the committed
+      # pointers as its baseline and writes back strict LFS pointers.
+      - uses: ./.github/actions/materialize-goldens
+        with:
+          include: test/site/goldens/**
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
