@@ -19,7 +19,6 @@ import 'package:fa/services/provider_registry.dart';
 import 'package:fa/ui/app_theme.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/wide_layout_shell.dart';
-import 'package:fa/ui/widgets/wide_layout_shell_app_panels.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';

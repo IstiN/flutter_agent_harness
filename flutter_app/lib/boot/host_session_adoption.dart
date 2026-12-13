@@ -218,6 +218,39 @@ String? adoptedHostAccessSecret({
   );
 }
 
+/// Adds the adopted host session to requests inside its configured API
+/// prefix. A JSR app only opts in with `keys: true`; the token stays in
+/// Dart instead of crossing into app JavaScript. Existing Authorization
+/// headers, other origins, other path prefixes, and stock profiles are
+/// left untouched.
+Map<String, String> withAdoptedHostSessionAuth({
+  required FaProductConfig productConfig,
+  required Uri requestUrl,
+  required Map<String, String> headers,
+  required bool allowed,
+  HostSessionBridge? bridge,
+}) {
+  if (!allowed ||
+      headers.keys.any((key) => key.toLowerCase() == 'authorization')) {
+    return headers;
+  }
+  final base = productConfig.hostConnection?.baseUrl;
+  if (base == null || requestUrl.origin != base.origin) return headers;
+  final basePath = base.path.replaceFirst(RegExp(r'/+$'), '');
+  if (basePath.isNotEmpty &&
+      basePath != '/' &&
+      requestUrl.path != basePath &&
+      !requestUrl.path.startsWith('$basePath/')) {
+    return headers;
+  }
+  final token = adoptedHostAccessSecret(
+    productConfig: productConfig,
+    bridge: bridge,
+  );
+  if (token == null) return headers;
+  return {...headers, 'Authorization': 'Bearer $token'};
+}
+
 /// Decodes a stored value: shared_preferences on web persists each key
 /// as `jsonEncode(value)`, so a string token arrives quoted. Accepts the
 /// quoted form and the raw form; null/empty/garbage → null.

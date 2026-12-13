@@ -18,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fa/apps/app_storage.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/boot/host_session_adoption.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/app_log.dart';
 import 'package:fa/services/calendar_service.dart';
@@ -26,6 +27,7 @@ import 'package:fa/services/health_service.dart';
 import 'package:fa/services/home_service.dart';
 import 'package:fa/services/media_tools.dart';
 import 'package:fa/services/notify_service.dart';
+import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/services/video_service.dart';
 import 'package:fa/services/video_tool.dart';
 
@@ -963,12 +965,29 @@ class JsAppEngine {
     String method,
     Map<String, String> headers,
   ) async {
+    final requestHeaders = _hostSessionHeaders(uri, headers);
     final response = switch (method.toUpperCase()) {
-      'POST' => await http.post(uri, headers: headers),
-      _ => await http.get(uri, headers: headers),
+      'POST' => await http.post(uri, headers: requestHeaders),
+      'DELETE' => await http.delete(uri, headers: requestHeaders),
+      'PUT' => await http.put(uri, headers: requestHeaders),
+      'PATCH' => await http.patch(uri, headers: requestHeaders),
+      _ => await http.get(uri, headers: requestHeaders),
     };
     return response.body;
   }
+
+  /// A product-bundled app with `keys: true` may call the configured host
+  /// API without ever receiving the adopted JWT itself. Stock products
+  /// have no sessionAdopt configuration and therefore never add a header.
+  Map<String, String> _hostSessionHeaders(
+    Uri uri,
+    Map<String, String> headers,
+  ) => withAdoptedHostSessionAuth(
+    productConfig: loadInjectedProductConfig(),
+    requestUrl: uri,
+    headers: headers,
+    allowed: permissions.keys,
+  );
 
   // --- jsr.loadAsset ---------------------------------------------------------
 

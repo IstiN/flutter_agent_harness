@@ -84,6 +84,91 @@ const _adoptKeys = {
 void main() {
   setUpAll(() {});
 
+  group('adoptedHostAccessSecret', () {
+    test('exposes the declared key in raw and web-quoted forms', () {
+      final product = _hostOnlyProduct(sessionAdopt: _adoptKeys);
+      final bridge = _MapBridge({'flutter.ainAccess': 'raw-token'});
+      expect(
+        adoptedHostAccessSecret(productConfig: product, bridge: bridge),
+        'raw-token',
+      );
+      bridge.values['flutter.ainAccess'] = jsonEncode('quoted-token');
+      expect(
+        adoptedHostAccessSecret(productConfig: product, bridge: bridge),
+        'quoted-token',
+      );
+    });
+
+    test('stock and empty host sessions expose nothing', () {
+      expect(
+        adoptedHostAccessSecret(productConfig: FaProductConfig.stock),
+        isNull,
+      );
+      expect(
+        adoptedHostAccessSecret(
+          productConfig: _hostOnlyProduct(sessionAdopt: _adoptKeys),
+          bridge: _MapBridge({'flutter.ainAccess': ' '}),
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('withAdoptedHostSessionAuth', () {
+    final product = _hostOnlyProduct(sessionAdopt: _adoptKeys);
+    final bridge = _MapBridge({'flutter.ainAccess': 'host-jwt'});
+
+    test('attaches the adopted token only inside the host API prefix', () {
+      final headers = withAdoptedHostSessionAuth(
+        productConfig: product,
+        requestUrl: Uri.parse('https://api.example/v1/keys?days=30'),
+        headers: const {'Accept': 'application/json'},
+        allowed: true,
+        bridge: bridge,
+      );
+      expect(headers, {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer host-jwt',
+      });
+    });
+
+    test('keeps tokens out of JS and rejects disallowed or foreign calls', () {
+      for (final testCase in [
+        (allowed: false, url: 'https://api.example/v1/keys'),
+        (allowed: true, url: 'https://api.example/v1x'),
+        (allowed: true, url: 'https://evil.example/v1/keys'),
+      ]) {
+        final headers = withAdoptedHostSessionAuth(
+          productConfig: product,
+          requestUrl: Uri.parse(testCase.url),
+          headers: const {'Accept': 'application/json'},
+          allowed: testCase.allowed,
+          bridge: bridge,
+        );
+        expect(headers.containsKey('Authorization'), isFalse);
+      }
+      final stock = withAdoptedHostSessionAuth(
+        productConfig: FaProductConfig.stock,
+        requestUrl: Uri.parse('https://api.example/v1/keys'),
+        headers: const {},
+        allowed: true,
+        bridge: bridge,
+      );
+      expect(stock, isEmpty);
+    });
+
+    test('preserves an explicit app Authorization header', () {
+      final headers = withAdoptedHostSessionAuth(
+        productConfig: product,
+        requestUrl: Uri.parse('https://api.example/v1/keys'),
+        headers: const {'authorization': 'Bearer app-key'},
+        allowed: true,
+        bridge: bridge,
+      );
+      expect(headers, {'authorization': 'Bearer app-key'});
+    });
+  });
+
   group('adoptedHostAccount (the parser)', () {
     test('builds the wallet account from a fresh JWT pair', () {
       final access = jwt({
