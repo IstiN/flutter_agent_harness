@@ -776,6 +776,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
             'title': ?balance.title,
             'icon': ?balance.icon,
             'topUpUrl': balance.topUpUrl.toString(),
+            'appId': ?balance.appId,
           },
           FaProductRailLink() => {
             'type': 'link',

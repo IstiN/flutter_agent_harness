@@ -114,7 +114,12 @@ final class FaProductRailLink extends FaProductRailEntry {
 /// [topUpUrl] — the host's purchase page — in the external browser. Stock
 /// profiles declare no such entry, render nothing and never fetch.
 final class FaProductRailBalance extends FaProductRailEntry {
-  const FaProductRailBalance({required this.topUpUrl, this.title, this.icon});
+  const FaProductRailBalance({
+    required this.topUpUrl,
+    this.title,
+    this.icon,
+    this.appId,
+  });
 
   /// Optional row label; the shell falls back to `Balance` when omitted.
   final String? title;
@@ -124,6 +129,11 @@ final class FaProductRailBalance extends FaProductRailEntry {
 
   /// Absolute http(s) purchase page opened by the top-up tap.
   final Uri topUpUrl;
+
+  /// Optional bundled JSR app to open on the balance tap (the host's balance
+  /// mini app: packages + top-up history). When null the tap opens
+  /// [topUpUrl] externally instead.
+  final String? appId;
 }
 
 /// The stock session-filter group (All/Unread/Local/Networks/Channels/
@@ -1229,12 +1239,15 @@ final class FaProductConfig {
     final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
     final title = entry['title'];
     final icon = entry['icon'];
+    final appId = entry['appId'];
     final validTitle =
         title == null || (title is String && title.trim().isNotEmpty);
     final validIcon =
         icon == null ||
         (icon is String && faProductRailIconNames.contains(icon));
-    if (uri == null || !validTitle || !validIcon) {
+    final validAppId =
+        appId == null || (appId is String && appId.trim().isNotEmpty);
+    if (uri == null || !validTitle || !validIcon || !validAppId) {
       warn(
         'product rail[$index] balance dropped: expected an absolute http(s) '
         'topUpUrl, an optional non-empty title, and an icon from '
@@ -1246,6 +1259,7 @@ final class FaProductConfig {
       topUpUrl: uri,
       title: title is String ? title.trim() : null,
       icon: icon as String?,
+      appId: appId is String ? appId.trim() : null,
     );
   }
 

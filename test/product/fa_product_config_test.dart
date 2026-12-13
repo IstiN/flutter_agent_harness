@@ -1149,7 +1149,20 @@ void main() {
       expect(balance.title, 'Баланс');
       expect(balance.icon, 'payments');
       expect(balance.topUpUrl, Uri.parse('https://www.aiin.by/app/'));
+      expect(balance.appId, isNull);
       expect(FaProductConfig.stock.railBalance, isNull);
+
+      final withApp = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {
+            'type': 'balance',
+            'topUpUrl': 'https://www.aiin.by/app/',
+            'appId': 'balance',
+          },
+        ],
+      });
+      expect(withApp.railBalance!.appId, 'balance');
 
       final warnings = <String>[];
       final dropped = FaProductConfig.fromJson({

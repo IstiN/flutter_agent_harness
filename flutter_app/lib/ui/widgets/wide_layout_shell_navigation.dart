@@ -130,7 +130,7 @@ extension WideLayoutShellNavigation on WideLayoutShellState {
       ),
       onTap: () {
         Navigator.of(sheetContext).pop();
-        unawaited(launchExternal(entry.topUpUrl, 'rail balance top-up'));
+        unawaited(openBalanceDestination(entry));
       },
     );
   }

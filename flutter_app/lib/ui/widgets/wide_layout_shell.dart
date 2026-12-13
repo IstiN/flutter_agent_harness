@@ -1707,9 +1707,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
             ProductRailBalanceRow(
               entry: balance,
               controller: hostBalance,
-              onTopUp: () => unawaited(
-                launchExternal(balance.topUpUrl, 'rail balance top-up'),
-              ),
+              onTopUp: () => unawaited(openBalanceDestination(balance)),
             ),
           );
         case FaProductRailSessionFilters():
@@ -1738,6 +1736,17 @@ class WideLayoutShellState extends State<WideLayoutShell>
       }
     }
     return rows;
+  }
+
+  /// The balance row's tap: a declared bundled balance app opens in the
+  /// standard app presentation (packages + top-up history in-product);
+  /// otherwise the host's purchase page opens externally.
+  Future<void> openBalanceDestination(FaProductRailBalance entry) async {
+    if (entry.appId case final appId?) {
+      await togglePanelApp(FaProductRailApp(appId: appId, present: true));
+      return;
+    }
+    await launchExternal(entry.topUpUrl, 'rail balance top-up');
   }
 
   /// The rail brand tile's tap for the profile's `brand.logoClick`: the
