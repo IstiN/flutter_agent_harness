@@ -220,8 +220,16 @@ extension AgentServiceHistory on AgentService {
     // A model/ledger record is not an earlier chat message. Prove the
     // negative before putting a "Load earlier" button over two messages.
     if (await windowed.hasChatAbove() == false) {
+      // An explicit metadata request still fills the terminal banner's
+      // total N even when there is no earlier CHAT message. Ordinary
+      // paging/open never reaches this whole-file count by itself.
+      try {
+        await windowed.countRecords();
+      } on Object {
+        // A failed count leaves the banner without N, not a broken chat.
+      }
       if (gen != loadGeneration) return;
-      if (historyAboveCountValue != 0) {
+      if (historyAboveCountValue != 0 || windowed.cachedTotalRecords != null) {
         historyAboveCountValue = 0;
         notify();
       }

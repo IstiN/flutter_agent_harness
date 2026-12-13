@@ -103,19 +103,16 @@ final class JsrDriveSyncProvider implements DriveSyncProvider {
       // sessions as absent (owner report — two devices, 0 sessions). Page
       // until a short page, with a hard stop so a misbehaving backend can
       // never spin here.
-      final items = <DriveItemMeta>[];
-      var offset = 0;
-      for (var page = 0; page < _maxListPages; page++) {
-        final result = await _bridge.list(
+      final items = await listDrivePages(
+        (offset, pageSize) => _bridge.list(
           extensionPath,
           recursive: true,
-          limit: _listPageSize,
+          limit: pageSize,
           offset: offset,
-        );
-        items.addAll(result.items);
-        if (result.items.length < _listPageSize) break;
-        offset += result.items.length;
-      }
+        ),
+        pageSize: _listPageSize,
+        maxPages: _maxListPages,
+      );
       return DriveResult.ok(_itemsFromMetas(items));
     } on DriveProviderError catch (error) {
       return DriveResult.failure(_failureFor(error));

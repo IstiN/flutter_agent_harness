@@ -76,6 +76,31 @@ Map<String, Object?> itemJson({
 };
 
 void main() {
+  test('sync provider walks every listing page', () async {
+    var calls = 0;
+    final all = [
+      for (var i = 0; i < 150; i++)
+        itemJson(id: 'f$i', path: '/sessions/f$i.jsonl'),
+    ];
+    final provider = JsrDriveSyncProvider(
+      registration: fakeReg((method, args) async {
+        expect(method, 'list');
+        calls++;
+        final map = args as Map;
+        final offset = map['offset'] as int? ?? 0;
+        final limit = map['limit'] as int? ?? 100;
+        final page = all.skip(offset).take(limit).toList();
+        return {'items': page, 'hasMore': offset + page.length < all.length};
+      }),
+      credentials: () async => 'jwt',
+    );
+    final result = await provider.list(
+      DriveListRequest(scope: scopeValue, path: DrivePath.parse('/drive')),
+    );
+    expect(result.value, hasLength(150));
+    expect(calls, 2);
+  });
+
   test('BR4: sync provider forwards fresh credentials on every call', () async {
     var token = 'jwt-one';
     final seen = <Object?>[];

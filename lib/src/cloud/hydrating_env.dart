@@ -118,10 +118,9 @@ final class HydratingEnv extends ForwardingFs
   /// Without this the second form resolved to `/drive/drive/sessions/x` and
   /// every aligned lookup silently missed every placeholder.
   String _stripDriveRootSegment(String relative) {
-    final segment = driveRoot.replaceFirst(RegExp('^/+'), '').replaceAll(
-      RegExp('/+\$'),
-      '',
-    );
+    final segment = driveRoot
+        .replaceFirst(RegExp('^/+'), '')
+        .replaceAll(RegExp('/+\$'), '');
     if (segment.isEmpty) return relative;
     if (relative == segment) return '';
     final prefixed = '$segment/';
@@ -329,28 +328,26 @@ final class HydratingEnv extends ForwardingFs
   Future<Result<FileInfo, FileError>> fileInfo(String path) async {
     final aligned = _withoutTrailingSlash(path);
     final drivePath = _drivePath(aligned);
-    if (drivePath != null) {
-      final inner = await delegate.fileInfo(mapPath(path));
-      final state = await _stateFor(drivePath);
-      if (inner.isOk) {
-        if (state == null || !state.contentLocal) return inner;
-        return Ok(_withCloudMtime(inner.valueOrNull!, state));
-      }
-      if (state != null &&
-          (!state.contentLocal || state.remoteSha256 != null) &&
-          !await _isPendingDelete(drivePath)) {
-        // The inner stat already failed: a stale contentLocal claim must
-        // still expose the cloud file, never a false «not found». A queued
-        // delete is the opposite case: the old name must stay gone.
-        return Ok(_placeholderInfo(aligned, state));
-      }
-      // Cloud-only directory: no inner counterpart, no entry of its own.
-      if (await _hasCloudDescendant(drivePath)) {
-        return Ok(_directoryPlaceholder(aligned));
-      }
-      return inner;
+    if (drivePath == null) return delegate.fileInfo(path);
+    final inner = await delegate.fileInfo(mapPath(path));
+    final state = await _stateFor(drivePath);
+    if (inner.isOk) {
+      if (state == null || !state.contentLocal) return inner;
+      return Ok(_withCloudMtime(inner.valueOrNull!, state));
     }
-    return delegate.fileInfo(path);
+    if (state != null &&
+        (!state.contentLocal || state.remoteSha256 != null) &&
+        !await _isPendingDelete(drivePath)) {
+      // The inner stat already failed: a stale contentLocal claim must
+      // still expose the cloud file, never a false «not found». A queued
+      // delete is the opposite case: the old name must stay gone.
+      return Ok(_placeholderInfo(aligned, state));
+    }
+    // Cloud-only directory: no inner counterpart, no entry of its own.
+    if (await _hasCloudDescendant(drivePath)) {
+      return Ok(_directoryPlaceholder(aligned));
+    }
+    return inner;
   }
 
   @override
@@ -385,33 +382,13 @@ final class HydratingEnv extends ForwardingFs
         continue;
       }
       cloudOnly = true;
-      final state = entry.value;
-      final relative = entry.key.substring(prefix.length);
-      if (relative.isEmpty) continue;
-      final separator = relative.indexOf('/');
-      if (separator >= 0) {
-        // A cloud descendant proves its intermediate directory even when a
-        // stale `contentLocal` row has no inner counterpart. Never skip the
-        // segment merely because the row claims to be local.
-        final segment = relative.substring(0, separator);
-        children.putIfAbsent(
-          segment,
-          () => _directoryPlaceholder('$aligned/$segment'),
-        );
-        continue;
-      }
-      final local = children[relative];
-      if (state.contentLocal && inner.isOk && local != null) {
-        // A real local file uses its own bytes and the cloud mtime.
-        children[relative] = _withCloudMtime(local, state);
-      } else if (!state.contentLocal || state.remoteSha256 != null) {
-        // `contentLocal` is a CACHE CLAIM, not a reason to hide the cloud
-        // row: after eviction/corruption the inner file may be gone. The
-        // placeholder re-hydrates on read; skipping it made 13 sessions
-        // disappear on an existing device while a clean profile saw all.
-        // A null remote hash is the deleted fence and must stay hidden.
-        children[relative] = _placeholderInfo('$aligned/$relative', state);
-      }
+      _mergeCloudChild(
+        children,
+        aligned: aligned,
+        relative: entry.key.substring(prefix.length),
+        state: entry.value,
+        inner: inner,
+      );
     }
     if (cloudOnly || children.isNotEmpty) {
       final infos = children.values.toList()
@@ -421,13 +398,44 @@ final class HydratingEnv extends ForwardingFs
     return inner;
   }
 
+  void _mergeCloudChild(
+    Map<String, FileInfo> children, {
+    required String aligned,
+    required String relative,
+    required DriveFileState state,
+    required Result<List<FileInfo>, FileError> inner,
+  }) {
+    if (relative.isEmpty) return;
+    final separator = relative.indexOf('/');
+    if (separator >= 0) {
+      // A cloud descendant proves its intermediate directory even when a
+      // stale contentLocal row has no inner counterpart.
+      final segment = relative.substring(0, separator);
+      children.putIfAbsent(
+        segment,
+        () => _directoryPlaceholder('$aligned/$segment'),
+      );
+      return;
+    }
+    final local = children[relative];
+    if (state.contentLocal && inner.isOk && local != null) {
+      children[relative] = _withCloudMtime(local, state);
+      return;
+    }
+    if (!state.contentLocal || state.remoteSha256 != null) {
+      // contentLocal is a cache claim, not a reason to hide a cloud row.
+      children[relative] = _placeholderInfo('$aligned/$relative', state);
+    }
+  }
+
   /// gh-2631 R5.3: a directory placeholder presents as a directory — the
   /// Files row renders a folder, never a zero-byte file.
   /// [info] carries the CLOUD modification time when the drive knows it: a
   /// hydration write stamps «now», which made the session list read
   /// «сейчас» for every synced conversation.
   FileInfo _withCloudMtime(FileInfo info, DriveFileState state) {
-    final cloud = state.modifiedAt?.millisecondsSinceEpoch ??
+    final cloud =
+        state.modifiedAt?.millisecondsSinceEpoch ??
         state.lastSyncedAt?.millisecondsSinceEpoch;
     if (cloud == null || cloud == info.mtimeMs) return info;
     return FileInfo(

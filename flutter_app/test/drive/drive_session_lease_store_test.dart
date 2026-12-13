@@ -13,6 +13,8 @@ final class _FakeDrive implements RemoteDriveProvider {
   final Map<String, Uint8List> _bytes = <String, Uint8List>{};
   int _seq = 0;
   bool offline = false;
+  bool forceHasMore = false;
+  int listCalls = 0;
 
   void _guard() {
     if (offline) throw StateError('drive offline');
@@ -46,18 +48,31 @@ final class _FakeDrive implements RemoteDriveProvider {
     int offset = 0,
   }) async {
     _guard();
+    listCalls++;
     final prefix = folderPath == '/' ? '/' : '$folderPath/';
     final all = [
       for (final entry in _meta.entries)
         if (entry.key.startsWith(prefix)) entry.value,
     ];
-    final start = offset > all.length ? all.length : offset;
-    final end = limit == null || start + limit > all.length
+    if (forceHasMore && all.isNotEmpty) {
+      return DriveListResult(
+        items: List.filled(100, all.first),
+        hasMore: true,
+      );
+    }
+    final start = forceHasMore
+        ? 0
+        : offset > all.length
+        ? all.length
+        : offset;
+    final end = forceHasMore
+        ? all.length
+        : limit == null || start + limit > all.length
         ? all.length
         : start + limit;
     return DriveListResult(
       items: all.sublist(start, end),
-      hasMore: end < all.length,
+      hasMore: forceHasMore || end < all.length,
     );
   }
 
@@ -261,6 +276,13 @@ void main() {
     await acquire(a, bootId: 'A');
     expect((await a.inspect('/sessions/s1.jsonl')).state, LeaseState.live);
     expect(await acquire(store(), bootId: 'B'), isA<LeaseBlocked>());
+  });
+
+  test('a misbehaving backend stops after 200 lease-list pages', () async {
+    drive.seedFile('/sessions/a.jsonl');
+    drive.forceHasMore = true;
+    await store().inspect('/sessions/s1.jsonl');
+    expect(drive.listCalls, 200);
   });
 
   test('heartbeat cadence stays inside each store staleness budget', () {

@@ -414,19 +414,16 @@ final class JsrBridgeRemoteDriveProvider implements RemoteDriveProvider {
     if (limit == null) {
       const pageSize = 100;
       const maxPages = 200;
-      final pages = <DriveItemMeta>[];
-      var cursor = offset;
-      for (var page = 0; page < maxPages; page++) {
-        final one = await _listPage(
+      final pages = await listDrivePages(
+        (cursor, size) => _listPage(
           folderPath,
           recursive: recursive,
-          limit: pageSize,
+          limit: size,
           offset: cursor,
-        );
-        pages.addAll(one.items);
-        if (one.items.length < pageSize) break;
-        cursor += one.items.length;
-      }
+        ),
+        pageSize: pageSize,
+        maxPages: maxPages,
+      );
       return DriveListResult(items: pages);
     }
     return _listPage(

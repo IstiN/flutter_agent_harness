@@ -81,19 +81,15 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
   }
 
   Future<DriveItemMeta?> _find(String leasePath) async {
-    var offset = 0;
-    while (true) {
-      final page = await _provider.list(
-        _parentOf(leasePath),
-        limit: 100,
-        offset: offset,
-      );
-      for (final item in page.items) {
-        if (!item.isFolder && item.path == leasePath) return item;
-      }
-      if (!page.hasMore || page.items.isEmpty) return null;
-      offset += page.items.length;
+    final items = await listDrivePages(
+      (offset, pageSize) =>
+          _provider.list(_parentOf(leasePath), limit: pageSize, offset: offset),
+      requireHasMore: true,
+    );
+    for (final item in items) {
+      if (!item.isFolder && item.path == leasePath) return item;
     }
+    return null;
   }
 
   Future<SessionLease?> _read(DriveItemMeta item) async {

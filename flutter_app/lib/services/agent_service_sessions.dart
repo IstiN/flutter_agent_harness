@@ -287,7 +287,23 @@ extension AgentServiceSessions on AgentService {
     // bounded chat-edge probe is different: it hides the false "Load
     // earlier" button when only service records sit above a short chat.
     if (session.getStorage() case final WindowedSessionStorage windowed) {
-      unawaited(refreshHistoryAboveAfterWindowMove(windowed, gen));
+      final count = windowed.hasOlder ? null : 0;
+      if (gen == loadGeneration && historyAboveCountValue != count) {
+        historyAboveCountValue = count;
+        notify();
+      }
+      // Tiny sessions are cheap to inspect and get the precise
+      // service-records-only answer immediately. For large transcripts the
+      // probe stays on the explicit history action — never an 8-chunk scan
+      // just because the user opened a chat.
+      final size = metadata.sizeBytes;
+      if (allowFullOpenFallback &&
+          windowed.hasOlder &&
+          size != null &&
+          size <= 256 * 1024 &&
+          gen == loadGeneration) {
+        unawaited(refreshHistoryAboveAfterWindowMove(windowed, gen));
+      }
     }
   }
 
