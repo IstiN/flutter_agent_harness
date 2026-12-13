@@ -126,6 +126,9 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   List<SessionMetadata>? _activitySessions;
   String? _activityFingerprint;
 
+  List<SessionMetadata> get _visiblePersistedSessions =>
+      _activitySessions ?? widget.persistedSessions;
+
   void _onChanged() {
     if (mounted) setState(() {});
   }
@@ -254,7 +257,7 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   // ---------------------------------------------------------------------------
 
   Widget _buildExpanded(FahColors colors) {
-    final persistedSessions = _activitySessions ?? widget.persistedSessions;
+    final persistedSessions = _visiblePersistedSessions;
     final live = widget.manager.sessions;
     final liveIds = live.map((s) => s.id).toSet();
     // A session keeps the folder it was created in: the live env reports
