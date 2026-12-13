@@ -152,6 +152,14 @@ while :; do
   # either way the caller uploads into the winner's release.
   if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
     echo "release create failed but $tag now exists — lost the view→create race, the winner owns the release"
+    # gh-2746: a FAILED create can still have LANDED server-side (the
+    # gh-2432 ghost shape) — and retries can land SEVERAL same-marker
+    # ghosts — so the re-view succeeding does not prove the existing
+    # release is a sibling's winner. Dedupe here too: it only ever
+    # deletes drafts carrying OUR exact marker, so a genuine sibling is
+    # untouched. Best-effort; the daily sweeper remains the backstop.
+    bash "$(dirname "$0")/release_draft_twin_dedupe.sh" "$tag" ||
+      echo "::warning::release twin dedupe blipped on the race-loss exit — the daily sweeper reclaims any leftover (gh-2372)" >&2
     echo "✅ lazy draft ready for $tag (owner $identity) — publish is provenance-owned (gh-1801)"
     exit 0
   fi

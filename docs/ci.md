@@ -317,6 +317,23 @@ No orphan drafts, one naming scheme, a truthful `Latest`, useful notes:
   the sweeper is the backstop) except for a malformed identity, which
   fails loud like the marker-stamping scripts. Pinned by
   `test/release_draft_twin_dedupe_test.dart`.
+- **Twin-dedupe roster sampling** (gh-2746) — the dedupe's winner
+  election needs a roster that actually shows the twins: the immediate
+  post-create listing is NOT read-after-write fresh (v1.0.871: three
+  same-second sibling creates of one run all survived because every
+  job's single sample missed the siblings — and gh-2432's landed-500
+  ghosts can stay invisible past the retry boundary). The dedupe now
+  samples the roster up to `RELEASE_TWIN_DEDUPE_TRIES` (default 3)
+  listings, `RELEASE_TWIN_DEDUPE_SLEEP` (default 2s) apart, until it
+  shows the job's OWN marker draft AND two samples were taken, and
+  judges `mine` + winner on the UNION of the samples; a roster that
+  never shows the own create is stale — keep everything, warn loud
+  (deleting off a roster that cannot see our create is never safe). The
+  failure-boundary exits that previously skipped the dedupe now run it
+  too: `release_lazy_draft.sh`'s race-loss exit (a FAILED create that
+  landed — several same-marker ghosts) and `release_attach_or_create
+  .sh`'s E3 lost-create path (before `upload_all`, so assets never bury
+  in a doomed ghost).
 - **Daily sweeper** — the `sweep-drafts` job in `daily-publish.yml` runs
   `scripts/sweep_stale_drafts.sh` on **every** daily invocation (leg
   results and change-gating never gate hygiene): drafts older than 24h
