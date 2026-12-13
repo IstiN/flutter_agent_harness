@@ -323,7 +323,8 @@ No orphan drafts, one naming scheme, a truthful `Latest`, useful notes:
   same-second sibling creates of one run all survived because every
   job's single sample missed the siblings — and gh-2432's landed-500
   ghosts can stay invisible past the retry boundary). The dedupe now
-  samples the roster up to `RELEASE_TWIN_DEDUPE_TRIES` (default 3)
+  samples the roster up to `RELEASE_TWIN_DEDUPE_TRIES` (default 3; a
+  value below 2 is clamped up to the two-sample floor, with a warning)
   listings, `RELEASE_TWIN_DEDUPE_SLEEP` (default 2s) apart, until it
   shows the job's OWN marker draft AND two samples were taken, and
   judges `mine` + winner on the UNION of the samples; a roster that
@@ -331,9 +332,9 @@ No orphan drafts, one naming scheme, a truthful `Latest`, useful notes:
   (deleting off a roster that cannot see our create is never safe). The
   failure-boundary exits that previously skipped the dedupe now run it
   too: `release_lazy_draft.sh`'s race-loss exit (a FAILED create that
-  landed — several same-marker ghosts) and `release_attach_or_create
-  .sh`'s E3 lost-create path (before `upload_all`, so assets never bury
-  in a doomed ghost).
+  landed — several same-marker ghosts) and the E3 lost-create path of
+  `release_attach_or_create.sh` (before `upload_all`, so assets never
+  bury in a doomed ghost).
 - **Daily sweeper** — the `sweep-drafts` job in `daily-publish.yml` runs
   `scripts/sweep_stale_drafts.sh` on **every** daily invocation (leg
   results and change-gating never gate hygiene): drafts older than 24h

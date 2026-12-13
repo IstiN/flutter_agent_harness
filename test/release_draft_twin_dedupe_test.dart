@@ -95,6 +95,9 @@ TwinRun runTwinFixture(
   // the stale post-create index: sample 1 can miss the same-second
   // drafts that sample 2 (the settled roster = releases.json) reveals.
   List<List<Map<String, Object>>> rosterSeq = const [],
+  // Extra env for the script under test (e.g. the gh-2746 sampling
+  // knobs) — merged last, so these win over the fixed hermetic set.
+  Map<String, String> env = const {},
 }) {
   final dir = Directory(
     '${_fixtureRoot.path}/twin-$name-${DateTime.now().microsecondsSinceEpoch}',
@@ -259,7 +262,7 @@ exit 0
   // gh-2372 fixtures pass an explicit leg-suffixed identity; null falls
   // back to the script's own run/job default (mirrors production).
   final draftIdentity = identity ?? 'run/$githubRunId/job/$githubJob';
-  final env = <String, String>{
+  final scriptEnv = <String, String>{
     'PATH': '${bin.path}:${Platform.environment['PATH']!}',
     'HOME': dir.path,
     'GITHUB_REPOSITORY': 'OWNER/REPO',
@@ -272,13 +275,14 @@ exit 0
     'RELEASE_DRAFT_IDENTITY': draftIdentity,
     // This session exports a real GH_TOKEN; keep fixtures hermetic.
     'GH_TOKEN': 'pat-token-for-test',
+    ...env,
   };
   final scriptPath = File(script).absolute.path;
   final res = Process.runSync(
     'bash',
     [scriptPath, ...args],
     workingDirectory: work,
-    environment: env,
+    environment: scriptEnv,
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
   );
@@ -827,6 +831,70 @@ void main() {
             'the election and self-delete; the v1.0.871 twins all kept '
             'themselves because each first sample showed only its own '
             'draft',
+      );
+      expect(
+        r.log.join('\n'),
+        isNot(contains('releases/500')),
+        reason: 'the winner is never touched',
+      );
+    },
+  );
+
+  test(
+    'gh-2746 rework: RELEASE_TWIN_DEDUPE_TRIES=1 is clamped to the documented two-sample floor — a tuned-down budget can never re-arm the single-sample judgment',
+    () {
+      final r = runTwinFixture(
+        'scripts/release_draft_twin_dedupe.sh',
+        args: const [tag],
+        name: 'dedupe-tries-floor-clamped',
+        tag: tag,
+        roster: [
+          release(500, tag: tag, draft: true, marker: winnerMarker),
+          release(1001, tag: tag, draft: true, marker: mine),
+        ],
+        // Sample 1: only OUR draft is visible — the sibling (the older
+        // winner, id 500) has not surfaced yet. This is exactly the
+        // v1.0.871 shape a single-sample judgment misjudges as "keep".
+        rosterSeq: [
+          [release(1001, tag: tag, draft: true, marker: mine)],
+        ],
+        // The tuning hazard from the review thread: a caller pins the
+        // sampling budget below the documented two-sample contract
+        // floor (docs/ci.md: "two samples were taken").
+        env: const {
+          'RELEASE_TWIN_DEDUPE_TRIES': '1',
+          'RELEASE_TWIN_DEDUPE_SLEEP': '0',
+        },
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(
+        r.output,
+        contains('::warning::'),
+        reason:
+            'the clamp must be loud — a silently repaired budget is the '
+            '"no warning anywhere" half of the finding',
+      );
+      final listings = r.log
+          .where(
+            (l) =>
+                l.contains('repos/OWNER/REPO/releases') &&
+                !l.contains('-X DELETE'),
+          )
+          .toList();
+      expect(
+        listings.length,
+        greaterThanOrEqualTo(2),
+        reason:
+            'the clamped floor must still take the settle sample — a '
+            'single listing is the gh-2746 hole',
+      );
+      expect(
+        r.log.join('\n'),
+        contains('api -X DELETE repos/OWNER/REPO/releases/1001'),
+        reason:
+            'the settled roster surfaces the older pipeline winner — we '
+            'lose the election and self-delete; a single-sample judgment '
+            'would have kept our draft (the exact v1.0.871 hole)',
       );
       expect(
         r.log.join('\n'),

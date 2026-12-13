@@ -62,7 +62,8 @@
 # Env: GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_JOB (Actions defaults),
 #      RELEASE_DRAFT_IDENTITY (optional leg-suffixed override, same as
 #      release_lazy_draft.sh / release_draft_guard.sh),
-#      RELEASE_TWIN_DEDUPE_TRIES (default 3) / RELEASE_TWIN_DEDUPE_SLEEP
+#      RELEASE_TWIN_DEDUPE_TRIES (default 3, floor 2 — lower values are
+#      clamped up with a warning) / RELEASE_TWIN_DEDUPE_SLEEP
 #      (default 2s) — the roster sampling budget (gh-2746),
 #      DAILY_PUBLISH_ASSIGNEE (default ai-teammate), GH_TOKEN/GITHUB_TOKEN.
 set -euo pipefail
@@ -92,6 +93,15 @@ printf '%s' "$identity" | grep -Eq '^run/[0-9]+/job/[A-Za-z0-9_-]+$' || {
 # stale (nothing of ours can be judged off it): keep everything, warn loud,
 # leave the daily sweeper as the backstop.
 tries="${RELEASE_TWIN_DEDUPE_TRIES:-3}"
+# gh-2746 contract floor: the twin judgment is only valid off >= 2
+# samples (the settle is what makes same-second siblings surface). A
+# caller tuning the budget below the floor would silently re-arm the
+# single-sample judgment that let all three v1.0.871 twins keep
+# themselves — clamp instead, and say so (gh-2746 review).
+if [ "$tries" -lt 2 ]; then
+  echo "::warning::release twin dedupe: RELEASE_TWIN_DEDUPE_TRIES=$tries is below the two-sample contract floor — clamped to 2 (gh-2746)" >&2
+  tries=2
+fi
 sleep_s="${RELEASE_TWIN_DEDUPE_SLEEP:-2}"
 rosters="$(mktemp "${TMPDIR:-/tmp}/release-twin-rosters.XXXXXX")"
 trap 'rm -f "$rosters"' EXIT
