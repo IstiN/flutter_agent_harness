@@ -331,10 +331,24 @@ final class HydratingEnv extends ForwardingFs
     if (drivePath == null) return delegate.fileInfo(path);
     final inner = await delegate.fileInfo(mapPath(path));
     final state = await _stateFor(drivePath);
-    if (inner.isOk) {
-      if (state == null || !state.contentLocal) return inner;
-      return Ok(_withCloudMtime(inner.valueOrNull!, state));
-    }
+    if (inner.isOk) return _presentCloudFileInfo(inner, state);
+    return _missingCloudFileInfo(aligned, drivePath, inner, state);
+  }
+
+  Result<FileInfo, FileError> _presentCloudFileInfo(
+    Result<FileInfo, FileError> inner,
+    DriveFileState? state,
+  ) {
+    if (state == null || !state.contentLocal) return inner;
+    return Ok(_withCloudMtime(inner.valueOrNull!, state));
+  }
+
+  Future<Result<FileInfo, FileError>> _missingCloudFileInfo(
+    String aligned,
+    DrivePath drivePath,
+    Result<FileInfo, FileError> inner,
+    DriveFileState? state,
+  ) async {
     if (state != null &&
         (!state.contentLocal || state.remoteSha256 != null) &&
         !await _isPendingDelete(drivePath)) {

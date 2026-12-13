@@ -407,4 +407,56 @@ void main() {
       );
     },
   );
+
+  group('directory sync aggregation', () {
+    DriveFileState row(
+      DriveSyncStatus status, {
+      bool dirty = false,
+      DateTime? syncedAt,
+      String? details,
+    }) => DriveFileState(
+      collisionKey: 'collision',
+      localRevision: 3,
+      remoteRevision: 'remote-3',
+      status: status,
+      dirty: dirty,
+      providerDetails: details,
+      lastSyncedAt: syncedAt,
+    );
+
+    test('no tracked descendants and local-only rows stay local', () {
+      expect(
+        DriveSyncController.aggregateDriveDirectoryState(const []).status,
+        DriveSyncStatus.localOnly,
+      );
+      expect(
+        DriveSyncController.aggregateDriveDirectoryState([
+          row(DriveSyncStatus.localOnly),
+        ]).status,
+        DriveSyncStatus.localOnly,
+      );
+    });
+
+    test('synced folders are synced and expose the latest sync time', () {
+      final older = DateTime.utc(2026, 1, 1);
+      final newer = DateTime.utc(2026, 1, 2);
+      final state = DriveSyncController.aggregateDriveDirectoryState([
+        row(DriveSyncStatus.synced, syncedAt: older),
+        row(DriveSyncStatus.synced, syncedAt: newer),
+      ]);
+      expect(state.status, DriveSyncStatus.synced);
+      expect(state.lastSyncedAt, newer);
+      expect(state.remoteRevision, 'remote-3');
+    });
+
+    test('the dominant conflict carries dirty and provider details', () {
+      final state = DriveSyncController.aggregateDriveDirectoryState([
+        row(DriveSyncStatus.synced),
+        row(DriveSyncStatus.conflict, dirty: true, details: 'remote wins'),
+      ]);
+      expect(state.status, DriveSyncStatus.conflict);
+      expect(state.dirty, isTrue);
+      expect(state.providerDetails, 'remote wins');
+    });
+  });
 }

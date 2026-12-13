@@ -276,6 +276,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// ownership and retries must never overwrite another session's lease.
   final Map<String, String> _heldLeasePaths = {};
   final Map<String, Timer> _leaseRetryTimers = {};
+  final Map<String, int> _leaseRetryAttempts = {};
 
   /// One heartbeat loop refreshes every currently held session lease.
   Timer? _leaseTimer;
@@ -1097,12 +1098,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     required Future<AgentService> Function() createFactory,
     required FutureOr<AgentService> Function() openFactory,
   }) async {
-    // The last ACTIVE session wins over the newest file: the user may have
-    // switched back to an older chat (or a fresh empty session may have been
-    // minted after it) — reopen the conversation they actually left.
     final lastActiveId = await _readLastActiveId();
-    // Cache the merged list once — findReusableSession also needs it,
-    // and a redundant list scans every app-owned and legacy directory.
     List<SessionMetadata>? cachedList;
     if (lastActiveId != null) {
       try {
@@ -1115,21 +1111,22 @@ final class FlutterSessionManager extends ChangeNotifier {
             '[fah][sessions] boot: resuming last active '
             '$lastActiveId (${cachedList.length} persisted)',
           );
-          return await openSession(
+          final opened = await _tryOpenBootCandidate(
             metadata,
             config: config,
-            serviceFactory: openFactory,
+            openFactory: openFactory,
+          );
+          if (opened != null) return opened;
+        } else {
+          debugPrint(
+            '[fah][sessions] boot: last active $lastActiveId is gone '
+            '(${cachedList.length} persisted) — picking reusable',
           );
         }
-        debugPrint(
-          '[fah][sessions] boot: last active $lastActiveId is gone '
-          '(${cachedList.length} persisted) — picking reusable',
-        );
       } on Object catch (error) {
-        // Unreadable list/load — fall through to the reusable pick.
         debugPrint(
           '[fah][sessions] boot: last active $lastActiveId failed to '
-          'list/load ($error) — picking reusable',
+          'list ($error) — picking reusable',
         );
       }
     } else {
@@ -1138,92 +1135,122 @@ final class FlutterSessionManager extends ChangeNotifier {
       );
     }
     final reusable = await findReusableSession(cachedSessionList: cachedList);
+    return _openReusableOrFresh(
+      reusable,
+      cachedList: cachedList,
+      config: config,
+      createFactory: createFactory,
+      openFactory: openFactory,
+    );
+  }
+
+  Future<FlutterManagedSession> _openReusableOrFresh(
+    SessionMetadata? reusable, {
+    required List<SessionMetadata>? cachedList,
+    required AgentConfig config,
+    required Future<AgentService> Function() createFactory,
+    required FutureOr<AgentService> Function() openFactory,
+  }) async {
     if (reusable != null) {
-      if (_tooLarge(reusable)) {
+      if (!_tooLarge(reusable)) {
+        debugPrint(
+          '[fah][sessions] boot: reusable pick ${reusable.id} '
+          '(created ${reusable.createdAt.toLocal()})',
+        );
+        final opened = await _tryOpenBootCandidate(
+          reusable,
+          config: config,
+          openFactory: openFactory,
+        );
+        if (opened != null) return opened;
+      } else {
         debugPrint(
           '[fah][sessions] boot: reusable pick ${reusable.id} is '
           '${reusable.sizeBytes} bytes — over the load budget, creating '
           'a fresh session',
         );
-      } else {
-        debugPrint(
-          '[fah][sessions] boot: reusable pick ${reusable.id} '
-          '(created ${reusable.createdAt.toLocal()})',
-        );
-        try {
-          return await openSession(
-            reusable,
-            config: config,
-            serviceFactory: openFactory,
-          );
-        } on Object catch (error) {
-          // The session failed to load (corrupt file, storage error) — fall
-          // through to a fresh session rather than blocking the boot.
-          debugPrint(
-            '[fah][sessions] boot: reusable pick ${reusable.id} failed to '
-            'load ($error) — creating a fresh session',
-          );
-        }
       }
     } else {
-      // The drive listing hydrates in the background. On a device that has
-      // never synced, the first list is empty for a second or two and boot
-      // minted a fresh session — every new device silently started a new
-      // chat instead of opening the owner's («no reusable session
-      // (n/a persisted) — creating fresh»). Wait a bounded moment for the
-      // cloud only when a drive mount is actually decorating the env.
-      final late = env is HydratingEnv ? await _awaitLateSessions() : null;
-      if (late != null) {
-        debugPrint(
-          '[fah][sessions] boot: cloud sessions arrived — resuming '
-          '${late.id} instead of creating fresh',
-        );
-        try {
-          return await openSession(
-            late,
-            config: config,
-            serviceFactory: openFactory,
-          );
-        } on Object catch (error) {
-          debugPrint(
-            '[fah][sessions] boot: cloud pick ${late.id} failed to load '
-            '($error) — creating a fresh session',
-          );
-        }
-      }
-      debugPrint(
-        '[fah][sessions] boot: no reusable session '
-        '(${cachedList?.length ?? 'n/a'} persisted) — creating fresh',
+      final late = await _openLateCloudSession(
+        config: config,
+        openFactory: openFactory,
       );
+      if (late != null) return late;
     }
+    debugPrint(
+      '[fah][sessions] boot: no reusable session '
+      '(${cachedList?.length ?? 'n/a'} persisted) — creating fresh',
+    );
     return createSession(config: config, serviceFactory: createFactory);
   }
 
-  /// Bounded wait for sessions that land from the drive right after boot
-  /// (the listing is a network round-trip; the app used to decide «creating
-  /// fresh» before it finished). Four one-second looks, then give up.
-  Future<SessionMetadata?> _awaitLateSessions() async {
-    // Wait for the FIRST settled pull (the drive announces it), then for at
-    // most a couple more looks: the listing lands when the network answers,
-    // not on a fixed schedule.
-    // A DEADLINE, not a count: the incognito boot gave up 0.3s before the
-    // listing became non-empty («0 persisted» at 11:42:20.97, «3 rows» at
-    // 11:42:21.30) and minted a fresh chat. 8.5s stays under the 10s boot
-    // watchdog, and the first-pull wait is spent from the same budget.
-    // The EVENT: the mount's first answer (even an empty one). No clock on
-    // the normal path — the boot used to give up fractions of a second
-    // before the list arrived. The safety cap below only covers a mount
-    // that never answers at all.
+  Future<FlutterManagedSession?> _openLateCloudSession({
+    required AgentConfig config,
+    required FutureOr<AgentService> Function() openFactory,
+  }) async {
+    if (env is! HydratingEnv) return null;
+    final metadata = await _awaitLateSessions();
+    if (metadata == null) return null;
+    debugPrint(
+      '[fah][sessions] boot: cloud sessions arrived — resuming '
+      '${metadata.id} instead of creating fresh',
+    );
+    return _tryOpenBootCandidate(
+      metadata,
+      config: config,
+      openFactory: openFactory,
+    );
+  }
+
+  Future<FlutterManagedSession?> _tryOpenBootCandidate(
+    SessionMetadata metadata, {
+    required AgentConfig config,
+    required FutureOr<AgentService> Function() openFactory,
+  }) async {
+    try {
+      return await openSession(
+        metadata,
+        config: config,
+        serviceFactory: openFactory,
+      );
+    } on Object catch (error) {
+      debugPrint(
+        '[fah][sessions] boot: pick ${metadata.id} failed to load '
+        '($error) — creating a fresh session',
+      );
+      return null;
+    }
+  }
+
+  @visibleForTesting
+  Future<SessionMetadata?> debugAwaitLateSessions({
+    Duration initialTimeout = const Duration(milliseconds: 6500),
+    Duration pollInterval = const Duration(milliseconds: 700),
+    Duration pollWindow = const Duration(seconds: 2),
+  }) => _awaitLateSessions(
+    initialTimeout: initialTimeout,
+    pollInterval: pollInterval,
+    pollWindow: pollWindow,
+  );
+
+  /// Waits for the first settled pull, then polls inside the remaining
+  /// two-second budget. The production cap is 8.5 seconds, below the 10s
+  /// boot watchdog; tests inject shorter durations without changing it.
+  Future<SessionMetadata?> _awaitLateSessions({
+    Duration initialTimeout = const Duration(milliseconds: 6500),
+    Duration pollInterval = const Duration(milliseconds: 700),
+    Duration pollWindow = const Duration(seconds: 2),
+  }) async {
     try {
       await (_driveSettled ?? _firstRemoteContent.future).timeout(
-        const Duration(milliseconds: 6500),
+        initialTimeout,
       );
     } on Object {
       // A mount that never answers must not wedge the boot.
     }
-    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    final deadline = DateTime.now().add(pollWindow);
     while (DateTime.now().isBefore(deadline)) {
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await Future<void>.delayed(pollInterval);
       List<SessionMetadata> list;
       try {
         list = await _listAcrossRoots();
@@ -1341,59 +1368,72 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// Background retries for a session whose claim could not be taken yet.
   /// Each session has an independent retry timer and claim slot.
   void _scheduleDriveLeaseRetry(SessionMetadata metadata) {
+    if (leaseStore is! DriveSessionLeaseStore) return;
+    _stopDriveLeaseRetry(metadata.id);
+    _leaseRetryAttempts[metadata.id] = 0;
+    _leaseRetryTimers[metadata.id] = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => unawaited(debugDriveLeaseRetry(metadata)),
+    );
+  }
+
+  /// One bounded retry tick, public only as a deterministic test seam.
+  @visibleForTesting
+  Future<void> debugDriveLeaseRetry(SessionMetadata metadata) async {
     final store = leaseStore;
-    if (store is! DriveSessionLeaseStore) return;
-    _leaseRetryTimers.remove(metadata.id)?.cancel();
-    var attempts = 0;
-    late Timer timer;
-    timer = Timer.periodic(const Duration(seconds: 2), (_) {
-      if (attempts++ >= 30 ||
-          _heldLeasePaths.containsKey(metadata.id) ||
-          leaseStore == null) {
-        timer.cancel();
-        _leaseRetryTimers.remove(metadata.id);
-        return;
-      }
-      unawaited(() async {
-        try {
-          final result = await store.acquire(
-            sessionFilePath: metadata.path,
-            sessionId: metadata.id,
-            host: 'app',
-            bootId: _leaseBootId,
-            pid: appHostPid(),
-          );
-          switch (result) {
-            case LeaseAcquired():
-              timer.cancel();
-              _leaseRetryTimers.remove(metadata.id);
-              if (_heldLeasePaths.containsKey(metadata.id)) return;
-              _heldLeasePaths[metadata.id] = store.sidecarPath(metadata.path);
-              _startLeaseHeartbeat();
-              debugPrint('[fah][lease] ${metadata.id}: acquired on retry');
-            case LeaseBlocked():
-              debugPrint(
-                '[fah][lease] ${metadata.id}: blocked on retry — a live '
-                'foreign owner holds the session',
-              );
-              timer.cancel();
-              _leaseRetryTimers.remove(metadata.id);
-            case LeaseUnenforced():
-              break;
-            case LeaseRefused(:final reason):
-              debugPrint(
-                '[fah][lease] ${metadata.id}: retry refused '
-                '(${reason.name})',
-              );
-              timer.cancel();
-              _leaseRetryTimers.remove(metadata.id);
-          }
-        } on Object {
-          // Keep retrying until the budget runs out.
-        }
-      }());
-    });
-    _leaseRetryTimers[metadata.id] = timer;
+    final attempts = (_leaseRetryAttempts[metadata.id] ?? 0) + 1;
+    _leaseRetryAttempts[metadata.id] = attempts;
+    if (attempts > 30 ||
+        _heldLeasePaths.containsKey(metadata.id) ||
+        store == null) {
+      _stopDriveLeaseRetry(metadata.id);
+      return;
+    }
+    try {
+      final result = await store.acquire(
+        sessionFilePath: metadata.path,
+        sessionId: metadata.id,
+        host: 'app',
+        bootId: _leaseBootId,
+        pid: appHostPid(),
+      );
+      _applyDriveLeaseRetryResult(metadata, store, result);
+    } on Object {
+      // Keep retrying until the budget runs out.
+    }
+  }
+
+  void _applyDriveLeaseRetryResult(
+    SessionMetadata metadata,
+    SessionLeaseStore store,
+    LeaseAcquire result,
+  ) {
+    switch (result) {
+      case LeaseAcquired():
+        _stopDriveLeaseRetry(metadata.id);
+        if (_heldLeasePaths.containsKey(metadata.id)) return;
+        _heldLeasePaths[metadata.id] = store.sidecarPath(metadata.path);
+        _startLeaseHeartbeat();
+        debugPrint('[fah][lease] ${metadata.id}: acquired on retry');
+      case LeaseBlocked():
+        debugPrint(
+          '[fah][lease] ${metadata.id}: blocked on retry — a live '
+          'foreign owner holds the session',
+        );
+        _stopDriveLeaseRetry(metadata.id);
+      case LeaseUnenforced():
+        break;
+      case LeaseRefused(:final reason):
+        debugPrint(
+          '[fah][lease] ${metadata.id}: retry refused (${reason.name})',
+        );
+        _stopDriveLeaseRetry(metadata.id);
+    }
+  }
+
+  void _stopDriveLeaseRetry(String sessionId) {
+    _leaseRetryTimers.remove(sessionId)?.cancel();
+    _leaseRetryAttempts.remove(sessionId);
   }
 
   void _startLeaseHeartbeat() {
@@ -1411,7 +1451,7 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// Releases one run's lease without touching any other active session.
   void _releaseDriveLeaseForId(String sessionId) {
-    _leaseRetryTimers.remove(sessionId)?.cancel();
+    _stopDriveLeaseRetry(sessionId);
     final path = _heldLeasePaths.remove(sessionId);
     final store = leaseStore;
     if (path != null && store != null) {
@@ -1428,6 +1468,7 @@ final class FlutterSessionManager extends ChangeNotifier {
       timer.cancel();
     }
     _leaseRetryTimers.clear();
+    _leaseRetryAttempts.clear();
     _leaseTimer?.cancel();
     _leaseTimer = null;
     final store = leaseStore;

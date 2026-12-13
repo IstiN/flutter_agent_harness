@@ -1095,7 +1095,6 @@ class WideLayoutShellState extends State<WideLayoutShell>
     if (route.isActive && route.isCurrent) navigator.pop();
   }
 
-  @override
   /// Subscribes once to the drive's settled pulls (idempotent).
   void _watchRemoteContent() {
     if (_remoteContentSub != null) return;
@@ -1105,6 +1104,10 @@ class WideLayoutShellState extends State<WideLayoutShell>
       unawaited(_reloadActiveAfterRemoteChange());
     });
   }
+
+  @visibleForTesting
+  Future<void> debugReloadActiveAfterRemoteChange() =>
+      _reloadActiveAfterRemoteChange();
 
   /// Re-reads the ACTIVE chat when a pull brought remote content. A session
   /// that is streaming owns its file — it is left alone and says so in the
@@ -1159,6 +1162,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     await _clonePersistedSession(managed.service, metadata);
   }
 
+  @override
   void dispose() {
     _remoteContentSub?.cancel();
     driveController?.dispose();

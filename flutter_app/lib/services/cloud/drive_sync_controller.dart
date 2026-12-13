@@ -266,13 +266,25 @@ final class DriveSyncController extends ChangeNotifier {
         ? path.absolute.substring(0, path.absolute.length - 1)
         : path.absolute;
     final prefix = '$base/';
-    final rows = <DriveFileState>[
-      for (final entry in _snapshot?.files.entries ??
-          const <MapEntry<String, DriveFileState>>[])
+    return aggregateDriveDirectoryState(<DriveFileState>[
+      for (final entry
+          in _snapshot?.files.entries ??
+              const <MapEntry<String, DriveFileState>>[])
         if (entry.key.startsWith(prefix)) entry.value,
-    ];
+    ]);
+  }
+
+  /// Aggregates directory descendants independently of the mounted
+  /// controller so every severity and the empty case have direct unit
+  /// coverage. Synced is a real terminal state here (unlike the overall
+  /// band's error-priority scan): without it a fully synced folder looked
+  /// local-only.
+  @visibleForTesting
+  static DriveSyncState aggregateDriveDirectoryState(
+    Iterable<DriveFileState> rows,
+  ) {
     if (rows.isEmpty) return const DriveSyncState.localOnly();
-    for (final status in _overallPriority) {
+    for (final status in [..._overallPriority, DriveSyncStatus.synced]) {
       final hit = rows.where((row) => row.status == status);
       if (hit.isEmpty) continue;
       final first = hit.first;
@@ -286,10 +298,7 @@ final class DriveSyncController extends ChangeNotifier {
         lastSyncedAt: hit
             .map((row) => row.lastSyncedAt)
             .whereType<DateTime>()
-            .fold<DateTime?>(
-              null,
-              (a, b) => a == null || b.isAfter(a) ? b : a,
-            ),
+            .fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a),
       );
     }
     return const DriveSyncState.localOnly();

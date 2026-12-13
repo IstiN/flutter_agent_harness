@@ -182,10 +182,8 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
       for (var attempt = 0; attempt < 2; attempt++) {
         final item = await _find(path);
         if (item != null) {
-          final lease = await _read(item);
-          if (lease != null && lease.bootId != bootId && _isLive(lease)) {
-            return LeaseBlocked(lease);
-          }
+          final lease = await _foreignLiveLease(item, bootId);
+          if (lease != null) return LeaseBlocked(lease);
           // Ours, or stale: drop it and claim with create-if-absent. A
           // delete that loses the race means someone else just acted on
           // the claim — look again instead of claiming blind.
@@ -202,16 +200,26 @@ final class DriveSessionLeaseStore implements SessionLeaseStore {
         } on Object {
           // Someone claimed it between our read and our create.
           final rival = await _find(path);
-          final lease = rival == null ? null : await _read(rival);
-          if (lease != null && lease.bootId != bootId && _isLive(lease)) {
-            return LeaseBlocked(lease);
-          }
+          final lease = await _foreignLiveLease(rival, bootId);
+          if (lease != null) return LeaseBlocked(lease);
         }
       }
       return LeaseUnenforced(claim);
     } on Object {
       return LeaseUnenforced(claim);
     }
+  }
+
+  Future<SessionLease?> _foreignLiveLease(
+    DriveItemMeta? item,
+    String bootId,
+  ) async {
+    if (item == null) return null;
+    final lease = await _read(item);
+    if (lease == null || lease.bootId == bootId || !_isLive(lease)) {
+      return null;
+    }
+    return lease;
   }
 
   @override

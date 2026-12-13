@@ -434,6 +434,58 @@ void main() {
       expect(launcher.launches, isEmpty);
     },
   );
+
+  testWidgets('a settled pull replaces the recent boot stopgap', (
+    tester,
+  ) async {
+    final (shell, env, _) = await pumpDriveShell(tester);
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final session = await repo.create(
+      const JsonlSessionCreateOptions(id: 'remote-session', cwd: '/work'),
+    );
+    await session.appendMessage(UserMessage.text('from the other device'));
+    shell.persistedSessions = [await session.getMetadata()];
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    await tester.pump();
+
+    expect(shell.widget.manager.active?.id, 'remote-session');
+    expect(shell.pendingOpenId, isNull);
+    shell.widget.manager.active?.service.dispose();
+  });
+
+  testWidgets('a settled pull reloads the matching active metadata', (
+    tester,
+  ) async {
+    final (shell, env, _) = await pumpDriveShell(tester);
+    final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+    final session = await repo.create(
+      const JsonlSessionCreateOptions(id: 'product-session', cwd: '/work'),
+    );
+    await session.appendMessage(UserMessage.text('remote update'));
+    shell.persistedSessions = [await session.getMetadata()];
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    await tester.pump();
+
+    expect(shell.widget.manager.active?.id, 'product-session');
+    expect(shell.pendingOpenId, isNull);
+    shell.widget.manager.active?.service.dispose();
+  });
+
+  testWidgets('missing metadata and no active session are quiet skips', (
+    tester,
+  ) async {
+    final (shell, _, _) = await pumpDriveShell(tester);
+    shell.persistedSessions = const [];
+
+    await shell.debugReloadActiveAfterRemoteChange();
+    await shell.debugReloadActiveAfterRemoteChange();
+    await shell.widget.manager.closeSession('product-session');
+    await shell.debugReloadActiveAfterRemoteChange();
+
+    expect(shell.widget.manager.active, isNull);
+  });
 }
 
 /// Mock seam for `url_launcher` (the dev dependency

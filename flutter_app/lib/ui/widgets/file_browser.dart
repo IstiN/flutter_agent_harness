@@ -697,9 +697,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
           .toList();
       final dirs = visible.where((e) => e.kind == FileKind.directory).toList()
         ..sort(byName);
-      final files = visible
-          .where((e) => e.kind != FileKind.directory)
-          .toList()
+      final files = visible.where((e) => e.kind != FileKind.directory).toList()
         ..sort(byName);
       setState(() {
         _entries = [...dirs, ...files];
@@ -1060,10 +1058,9 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   Widget _buildDriveSyncStatus(DriveSyncController controller) {
     final state = controller.overallState;
     final colors = FahColors.of(context);
-    final conflict = controller.firstConflict;
     // gh-2631 R3/AC6: error bands name the provider detail — the quota
     // band carries the actual limit, the re-auth band the stale-fence
-    // reason. Conflict rows keep their action buttons instead.
+    // reason. Conflicts auto-resolve remotely and never show version choices.
     final detail = _driveBandDetail(state);
     final statusRow = SizedBox(
       height: 28,
@@ -1098,7 +1095,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     );
     return SizedBox(
       key: const ValueKey('fileBrowserDriveSyncStatus'),
-      height: _driveStatusHeight(conflict, detail: detail != null),
+      height: _driveStatusHeight(detail: detail != null),
       child: Column(
         children: [
           statusRow,
@@ -1119,36 +1116,6 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          if (conflict != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FaButton(
-                      key: const ValueKey('driveConflictUseRemote'),
-                      label: context.l10n.driveConflictUseRemote,
-                      dense: true,
-                      variant: FaButtonVariant.secondary,
-                      onPressed: () => unawaited(
-                        _resolveDriveConflict(controller, keepLocal: false),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FaButton(
-                      key: const ValueKey('driveConflictKeepLocal'),
-                      label: context.l10n.driveConflictKeepLocal,
-                      dense: true,
-                      onPressed: () => unawaited(
-                        _resolveDriveConflict(controller, keepLocal: true),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
         ],
       ),
     );
@@ -1159,10 +1126,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
       ? FaSemanticIcon.checkCircle
       : FaSemanticIcon.sync;
 
-  static double _driveStatusHeight(
-    DrivePath? conflict, {
-    bool detail = false,
-  }) => conflict == null ? (detail ? 50 : 28) : (detail ? 98 : 76);
+  static double _driveStatusHeight({bool detail = false}) => detail ? 50 : 28;
 
   /// The band's secondary line: the provider detail of the dominant error
   /// status (the quota limit, the stale-fence reason, the permanent
@@ -1188,25 +1152,6 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
         color: FahColors.of(context).text.withValues(alpha: .65),
       ),
     );
-  }
-
-  Future<void> _resolveDriveConflict(
-    DriveSyncController controller, {
-    required bool keepLocal,
-  }) async {
-    final conflict = controller.firstConflict;
-    if (conflict == null) return;
-    try {
-      if (keepLocal) {
-        await controller.resolveKeepLocal(conflict);
-        await controller.flush();
-      } else {
-        await controller.resolveAcceptRemote(conflict);
-      }
-      await _load();
-    } on Object catch (error) {
-      if (mounted) _showSnack('$error', error: true);
-    }
   }
 
   Future<void> _syncDrive(DriveSyncController controller) async {

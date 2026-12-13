@@ -101,6 +101,21 @@ abstract interface class DriveSyncWiringFacade {
   bool get awaitingIdentity;
 }
 
+enum _AdoptEntryOutcome { ignored, alreadyInCloud, adopted, skipped }
+
+final class _AdoptStats {
+  final counts = <_AdoptEntryOutcome, int>{};
+  final skippedPaths = <String>{};
+  var visited = 0;
+
+  int operator [](_AdoptEntryOutcome outcome) => counts[outcome] ?? 0;
+
+  void record(_AdoptEntryOutcome outcome, String path) {
+    if (outcome == _AdoptEntryOutcome.skipped) skippedPaths.add(path);
+    counts[outcome] = (counts[outcome] ?? 0) + 1;
+  }
+}
+
 /// Owns the gh-2631 sync stack for one app process. Constructed by boot
 /// AFTER the network session manager exists; [start] resolves the JSR drive
 /// registration (readiness: retried on every [kProductExtensions]
@@ -539,88 +554,119 @@ final class DriveSyncWiring extends ChangeNotifier
     try {
       final scope = _scopeFor(identity);
       final snapshot = await engine.store.load(scope.mountKey);
-      final skipped = <String>{};
-      var adopted = 0;
-      var alreadyInCloud = 0;
-      final pending = <String>['/'];
-      var visited = 0;
       debugPrint('[fah][drive] adopt: pass started (mount=${scope.mountKey})');
-      while (pending.isNotEmpty && visited < 4000) {
-        final level = List.of(pending);
-        pending.clear();
-        for (final dir in level) {
-          visited++;
-          final listed = await syncEnv.listDir(dir);
-          if (!listed.isOk) continue;
-          for (final entry in listed.valueOrNull ?? const <FileInfo>[]) {
-            final top = entry.name;
-            if (dir == '/' && _adoptSkipTop.contains(top)) continue;
-            if (entry.kind == FileKind.directory) {
-              if (pending.length > 200) {
-                skipped.add(entry.path);
-                continue;
-              }
-              pending.add(entry.path);
-              continue;
-            }
-            // The listing index is a derived sidecar: the repo rebuilds it.
-            if (entry.name == '.listing-index.json') continue;
-            final drivePath = _drivePathFor(entry.path);
-            if (drivePath == null) continue;
-            if (HydratingEnv.isServicePath(drivePath.relativePath)) continue;
-            if (snapshot.files.containsKey(drivePath.absolute)) {
-              alreadyInCloud++;
-              continue;
-            }
-            if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
-              debugPrint(
-                '[fah][drive] adopt: ${entry.path} skipped — ${entry.size} '
-                'bytes over the $_maxUploadBytes cap',
-              );
-              skipped.add(entry.path);
-              continue;
-            }
-            final bytes = await syncEnv.readBinaryFile(entry.path);
-            if (!bytes.isOk) {
-              // A session the other device never receives had no trace
-              // before this line.
-              debugPrint(
-                '[fah][drive] adopt: ${entry.path} read failed — ${bytes.errorOrNull}',
-              );
-              continue;
-            }
-            try {
-              await engine.enqueueUpload(
-                scope,
-                identity,
-                drivePath,
-                bytes.valueOrNull!,
-              );
-            } on Object catch (error) {
-              _log('drive adopt: ${entry.path} skipped ($error)', level: 900);
-              skipped.add(entry.path);
-              continue;
-            }
-            adopted++;
-            debugPrint('[fah][drive] adopt: ${entry.path} queued for upload');
-          }
-        }
-      }
+      final stats = await _walkLocalOnly(engine, scope, identity, snapshot);
+      final adopted = stats[_AdoptEntryOutcome.adopted];
       debugPrint(
-        '[fah][drive] adopt: pass done — visited=$visited adopted=$adopted '
-        'alreadyInCloud=$alreadyInCloud skipped=${skipped.length}',
+        '[fah][drive] adopt: pass done — visited=${stats.visited} '
+        'adopted=$adopted '
+        'alreadyInCloud=${stats[_AdoptEntryOutcome.alreadyInCloud]} '
+        'skipped=${stats.skippedPaths.length}',
       );
       if (adopted > 0) {
         await engine.flush(scope, identity);
         await controller.refresh();
         debugPrint('[fah][drive] adopt: $adopted local-only file(s) uploaded');
       }
-      if (skipped.isNotEmpty) {
-        debugPrint('[fah][drive] adopt: ${skipped.length} path(s) skipped');
+      if (stats.skippedPaths.isNotEmpty) {
+        debugPrint(
+          '[fah][drive] adopt: ${stats.skippedPaths.length} path(s) skipped',
+        );
       }
     } on Object catch (error) {
       _log('drive adopt skipped: $error', level: 900);
     }
+  }
+
+  Future<_AdoptStats> _walkLocalOnly(
+    DriveSyncEngine engine,
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+  ) async {
+    final stats = _AdoptStats();
+    final pending = <String>['/'];
+    while (pending.isNotEmpty && stats.visited < 4000) {
+      final level = List.of(pending);
+      pending.clear();
+      for (final dir in level) {
+        stats.visited++;
+        final listed = await syncEnv.listDir(dir);
+        if (!listed.isOk) continue;
+        for (final entry in listed.valueOrNull ?? const <FileInfo>[]) {
+          if (dir == '/' && _adoptSkipTop.contains(entry.name)) continue;
+          if (entry.kind == FileKind.directory) {
+            if (pending.length > 200) {
+              stats.record(_AdoptEntryOutcome.skipped, entry.path);
+            } else {
+              pending.add(entry.path);
+            }
+            continue;
+          }
+          final outcome = await _adoptFileEntry(
+            engine,
+            scope,
+            identity,
+            snapshot,
+            entry,
+          );
+          stats.record(outcome, entry.path);
+        }
+      }
+    }
+    return stats;
+  }
+
+  DrivePath? _adoptableDrivePath(FileInfo entry) {
+    // The listing index is a derived sidecar: the repo rebuilds it.
+    if (entry.name == '.listing-index.json') return null;
+    final drivePath = _drivePathFor(entry.path);
+    if (drivePath == null ||
+        HydratingEnv.isServicePath(drivePath.relativePath)) {
+      return null;
+    }
+    return drivePath;
+  }
+
+  Future<_AdoptEntryOutcome> _adoptFileEntry(
+    DriveSyncEngine engine,
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DriveWorkspaceSnapshot snapshot,
+    FileInfo entry,
+  ) async {
+    final drivePath = _adoptableDrivePath(entry);
+    if (drivePath == null) return _AdoptEntryOutcome.ignored;
+    if (snapshot.files.containsKey(drivePath.absolute)) {
+      return _AdoptEntryOutcome.alreadyInCloud;
+    }
+    if (_maxUploadBytes > 0 && entry.size > _maxUploadBytes) {
+      debugPrint(
+        '[fah][drive] adopt: ${entry.path} skipped — ${entry.size} '
+        'bytes over the $_maxUploadBytes cap',
+      );
+      return _AdoptEntryOutcome.skipped;
+    }
+    final bytes = await syncEnv.readBinaryFile(entry.path);
+    if (!bytes.isOk) {
+      debugPrint(
+        '[fah][drive] adopt: ${entry.path} read failed — ${bytes.errorOrNull}',
+      );
+      return _AdoptEntryOutcome.ignored;
+    }
+    try {
+      await engine.enqueueUpload(
+        scope,
+        identity,
+        drivePath,
+        bytes.valueOrNull!,
+      );
+    } on Object catch (error) {
+      _log('drive adopt: ${entry.path} skipped ($error)', level: 900);
+      return _AdoptEntryOutcome.skipped;
+    }
+    debugPrint('[fah][drive] adopt: ${entry.path} queued for upload');
+    return _AdoptEntryOutcome.adopted;
   }
 
   /// The mount's own drive path for a sandbox path (`/sessions/a.jsonl` →

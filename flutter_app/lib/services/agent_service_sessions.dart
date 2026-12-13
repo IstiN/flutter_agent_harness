@@ -281,21 +281,29 @@ extension AgentServiceSessions on AgentService {
           '${openSw.elapsedMilliseconds}ms '
           '(${viewBranch?.length ?? 0} records in view)',
     );
-    // Record counts are decorative and may require a whole-file newline
-    // scan. They load only with an explicit history action, never as an
-    // automatic O(file-size) tail to opening a multi-GiB transcript. The
-    // bounded chat-edge probe is different: it hides the false "Load
-    // earlier" button when only service records sit above a short chat.
+    _primeWindowedHistoryEdge(
+      metadata,
+      session,
+      gen: gen,
+      allowFullOpenFallback: allowFullOpenFallback,
+    );
+  }
+
+  /// Sets the terminal zero only when the tail is the whole session. Small
+  /// transcripts may probe the service-only edge; large ones keep record
+  /// counts and older chunks strictly on an explicit history action.
+  void _primeWindowedHistoryEdge(
+    SessionMetadata metadata,
+    Session session, {
+    required int gen,
+    required bool allowFullOpenFallback,
+  }) {
     if (session.getStorage() case final WindowedSessionStorage windowed) {
       final count = windowed.hasOlder ? null : 0;
       if (gen == loadGeneration && historyAboveCountValue != count) {
         historyAboveCountValue = count;
         notify();
       }
-      // Tiny sessions are cheap to inspect and get the precise
-      // service-records-only answer immediately. For large transcripts the
-      // probe stays on the explicit history action — never an 8-chunk scan
-      // just because the user opened a chat.
       final size = metadata.sizeBytes;
       if (allowFullOpenFallback &&
           windowed.hasOlder &&
