@@ -529,4 +529,77 @@ void main() {
       );
     });
   });
+
+  group('isNoOpCompactionPass: gh-2759 receipt truth (UT-05)', () {
+    AutoCompactorPass pass({
+      int before = 100,
+      int after = 100,
+      String? fallback,
+      bool ok = true,
+      int hidden = 0,
+      int summarized = 0,
+    }) => AutoCompactorPass(
+      pass: 1,
+      tokensBefore: before,
+      tokensAfter: after,
+      fallback: fallback,
+      ok: ok,
+      hiddenRecords: hidden,
+      summarizedMessages: summarized,
+    );
+
+    test('a durable checkpoint is never a no-op — even flat, hidden-less, '
+        'summary-less (the incident receipt)', () async {
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'structured·ckpt')),
+        isFalse,
+        reason:
+            'AC2: a persisted compact_checkpoint is a real state '
+            'change even when the stale basis kept the estimate flat',
+      );
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'structured·ckpt-escalation')),
+        isFalse,
+      );
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'structured·hand-over')),
+        isFalse,
+      );
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'structured·hide', hidden: 0)),
+        isFalse,
+        reason: 'an ok structured hide appended state',
+      );
+    });
+
+    test('flat zeros stay quiet for passes that appended nothing', () async {
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'structured·hide-lru')),
+        isFalse,
+        reason: 'hide-lru appended evictions',
+      );
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'structured·skipped-judge-latch')),
+        isTrue,
+        reason:
+            'a designed skip appended nothing — flat zeros are '
+            'honest',
+      );
+      expect(isNoOpCompactionPass(pass(fallback: 'smol')), isTrue);
+      expect(isNoOpCompactionPass(pass(fallback: null)), isTrue);
+    });
+
+    test('real work never reads as a no-op', () async {
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'smol', after: 40, summarized: 5)),
+        isFalse,
+      );
+      expect(
+        isNoOpCompactionPass(pass(fallback: 'smol', after: 40, hidden: 3)),
+        isFalse,
+      );
+      // A failure is reported as a failure, never as a no-op.
+      expect(isNoOpCompactionPass(pass(ok: false)), isFalse);
+    });
+  });
 }

@@ -880,7 +880,15 @@ final class Session {
     bool level0Blocks = true,
   }) async {
     final entries = await getEntries();
-    final seqs = RecordSeqIndex(entries);
+    // gh-2759: the same branch-complete basis the compaction engine
+    // uses — below-window records (classic-dropped first, then the kept
+    // path) join the resident entries, so structured markers, hidden
+    // indexes and tag alignment resolve records the resident window
+    // does not hold. Aliases stay cosmetic; durable identity is ids.
+    final seqs = RecordSeqIndex.branchComplete(
+      branch: [...classicHidden, ...path],
+      entries: entries,
+    );
     final rows = <ChatTranscriptRow>[];
     final aligned = <int?>[];
     // Every projected message reports the record it projects from (its
@@ -1150,14 +1158,18 @@ final class Session {
   /// anchor is vouchable — the 183k-on-a-27k-branch phantom class. Same
   /// rule the resume calibration prices by
   /// (`AgentCliSessionCommands._pricesContextInFull`).
+  ///
+  /// gh-2759 (the AnchorBoundary correction): the per-open exemption
+  /// above cannot shield an anchor from a fold appended THIS OPEN. A
+  /// fresh pre-fold anchor prices the whole pre-fold request; after the
+  /// checkpoint lands the projection no longer renders that request, so
+  /// on a mid-chain path every anchor at or before the newest fold
+  /// boundary resets (fresh or loaded) while genuine post-boundary
+  /// anchors keep the gh-2237 exemption. Without this, the post-fold
+  /// basis stays flat at the pre-fold estimate and the pass gate summons
+  /// a second summarizer over an already-folded context.
   Set<String> _staleUsageAnchorEntryIds(List<SessionRecord> path) {
     if (path.isEmpty) return const {};
-    if (!_prefixIsComplete(path)) {
-      return {
-        for (final entry in path)
-          if (!_appendedSinceOpen.contains(entry.id)) entry.id,
-      };
-    }
     var boundary = -1;
     for (var i = 0; i < path.length; i++) {
       final entry = path[i];
@@ -1166,6 +1178,27 @@ final class Session {
           entry is CompactCheckpointRecord) {
         boundary = i;
       }
+    }
+    if (!_prefixIsComplete(path)) {
+      // gh-2759: a fold appended THIS OPEN advances the anchor boundary
+      // even on a mid-chain path. Every anchor at or before the new
+      // boundary priced the PRE-fold projection — the per-open freshness
+      // exemption vouches for anchors whose request this projection
+      // produced, and after the fold it no longer renders that request.
+      // Anchors genuinely after the boundary stay vouchable (the
+      // gh-2237 live-turn rule); loaded anchors after it keep the
+      // truncation curation below.
+      if (boundary >= 0 && _appendedSinceOpen.contains(path[boundary].id)) {
+        return {
+          for (var i = 0; i <= boundary; i++) path[i].id,
+          for (var i = boundary + 1; i < path.length; i++)
+            if (!_appendedSinceOpen.contains(path[i].id)) path[i].id,
+        };
+      }
+      return {
+        for (final entry in path)
+          if (!_appendedSinceOpen.contains(entry.id)) entry.id,
+      };
     }
     if (boundary < 0) return const {};
     return {for (var i = 0; i < boundary; i++) path[i].id};
