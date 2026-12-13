@@ -22,7 +22,10 @@ import 'package:fa/ui/apps/messenger_app_panel.dart';
 import 'package:fa/ui/apps/running_apps_dock.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
 import 'package:fa/ui/widgets/messenger_navigation_controls.dart';
+import 'package:fa/ui/widgets/product_brand.dart' show ProductConfigScope;
 import 'package:fa_ui/fa_ui.dart';
+import 'package:flutter_agent_harness/flutter_agent_harness.dart'
+    show FaProductRailApp;
 import 'package:flutter/material.dart';
 
 import 'wide_layout_shell.dart';
@@ -182,7 +185,7 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
         child: ListenableBuilder(
           listenable: chatController,
           builder: (context, _) {
-            final destinations = railDestinations();
+            final destinations = railDestinations(includeProductApps: true);
             // Devices takes Activity's primary slot (owner call): the
             // remote-machines surface is the daily driver, Activity stays
             // one tap away in the More sheet. Guests have no Devices
@@ -192,6 +195,12 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
                   destination.rowKey ==
                   const ValueKey('messengerPrimaryNav-devices'),
             );
+            final productAppKeys = <String>{
+              for (final entry
+                  in ProductConfigScope.of(context).rail ?? const [])
+                if (entry case FaProductRailApp appEntry)
+                  'productRailApp-${appEntry.appId}',
+            };
             final primaryKeys = <String>{
               'chatFilter-all',
               'messengerPrimaryNav-local',
@@ -201,6 +210,7 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
               else
                 'messengerPrimaryNav-activity',
               'messengerPrimaryNav-apps',
+              ...productAppKeys,
             };
             final overflowOrder = <String>[
               'chatFilter-channels',
@@ -221,10 +231,9 @@ extension WideLayoutShellPresentation on WideLayoutShellState {
             // Five primary destinations plus More are the phone contract;
             // wider narrow screens promote Channels from overflow before
             // Unread and Settings as capacity grows.
-            final slotCapacity = (dockWidth / 64).floor().clamp(
-              6,
-              destinations.length,
-            );
+            final slotCapacity = math
+                .max(primaryKeys.length + 1, (dockWidth / 64).floor())
+                .clamp(6, destinations.length);
             final visibleOverflowCount = slotCapacity >= destinations.length
                 ? overflowOrder.length
                 : slotCapacity - primaryKeys.length - 1;

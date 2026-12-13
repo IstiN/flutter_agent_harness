@@ -1487,7 +1487,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// stays a filter, the chats toolbar keeps it). The wide rail consumes
   /// Settings through its pinned bottom slot; the phone dock consumes the
   /// same descriptor as a direct destination.
-  List<MessengerRailDestination> railDestinations() {
+  List<MessengerRailDestination> railDestinations({
+    bool includeProductApps = false,
+  }) {
     final filter = chatController.filter;
     final chatsSelected = section == WideShellSection.chats;
     var unreadChats = 0;
@@ -1598,6 +1600,20 @@ class WideLayoutShellState extends State<WideLayoutShell>
         Icons.grid_view_rounded,
         context.l10n.appsGridTitle,
       ),
+      if (includeProductApps)
+        for (final entry in ProductConfigScope.of(context).rail ?? const [])
+          if (entry case FaProductRailApp appEntry)
+            MessengerRailDestination(
+              rowKey: ValueKey('productRailApp-${appEntry.appId}'),
+              icon: Icons.extension_outlined,
+              iconWidget: productRailIconWidget(appEntry.icon),
+              label: panelRailLabel(appEntry),
+              selected:
+                  (appEntry.present &&
+                      appPresentation?.app.id == appEntry.appId) ||
+                  panelRegistry.isOpen(appEntry.appId),
+              onTap: (_) => unawaited(togglePanelApp(appEntry)),
+            ),
       MessengerRailDestination(
         rowKey: const ValueKey('messengerPrimaryNav-settings'),
         icon: Icons.settings_outlined,

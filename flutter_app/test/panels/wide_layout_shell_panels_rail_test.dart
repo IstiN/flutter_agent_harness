@@ -101,8 +101,9 @@ Future<void> _pumpShell(
   WidgetTester tester, {
   required FaProductConfig productConfig,
   Future<void> Function(ExecutionEnv env)? arrange,
+  Size size = const Size(1280, 800),
 }) async {
-  tester.view.physicalSize = const Size(1280, 800);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   final env = MemoryExecutionEnv();
@@ -221,6 +222,48 @@ void main() {
     expect(state.panelRegistry.placements, isEmpty);
     expect(find.byKey(const ValueKey('panelDock-left')), findsNothing);
     expect(find.byKey(const ValueKey('panelDock-right')), findsNothing);
+    final closing = state.dismissPresentedSurface();
+    await tester.pumpAndSettle();
+    await closing;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('product apps ride the narrow bottom navigation', (tester) async {
+    await _pumpShell(
+      tester,
+      size: const Size(390, 844),
+      productConfig: const FaProductConfig(
+        productId: 'present-narrow',
+        displayName: 'Present',
+        rail: [FaProductRailApp(appId: 'pricing', present: true)],
+      ),
+      arrange: (env) async {
+        await env.createDir('apps/pricing');
+        await env.writeFile(
+          'apps/pricing/manifest.json',
+          '{"id":"pricing","name":"Pricing","version":"1.0.0","icon":"📦"}',
+        );
+        await env.writeFile(
+          'apps/pricing/widget.js',
+          "jsr.render({type:'text',data:'ok'});",
+        );
+      },
+    );
+    final state = tester.state<WideLayoutShellState>(
+      find.byType(WideLayoutShell),
+    );
+    expect(find.byKey(const ValueKey('narrowShellNavigation')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('productRailApp-pricing')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('productRailApp-pricing')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    expect(state.appPresentation?.app.id, 'pricing');
+    expect(state.panelRegistry.placements, isEmpty);
     final closing = state.dismissPresentedSurface();
     await tester.pumpAndSettle();
     await closing;
