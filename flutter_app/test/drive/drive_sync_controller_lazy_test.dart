@@ -325,6 +325,17 @@ void main() {
           expectedStorageRevision: snapshot.storageRevision,
         );
         await controller.refresh();
+        if (status == DriveSyncStatus.conflict) {
+          // A conflict is never a question for the user any more:
+          // refresh() accepts the remote revision silently (owner
+          // requirement — no «keep local / use remote» prompt).
+          expect(
+            controller.overallState.status,
+            isNot(DriveSyncStatus.conflict),
+            reason: 'conflicts are auto-resolved on refresh',
+          );
+          continue;
+        }
         expect(
           controller.overallState.status,
           status,

@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 
 import 'package:fa/services/agent_service.dart';
+import 'package:fa/services/cloud/drive_lease_registry.dart';
+import 'package:fa/services/cloud/drive_session_lease_store.dart';
 import 'package:fa/services/session_parse_factory.dart';
 import 'package:fa/services/session_listing.dart';
 import 'package:fa/services/session_lease_host_stub.dart'
@@ -139,8 +141,8 @@ final class LeaseRefusedException implements Exception {
 /// the app became a second writer on a live-leased session. Web has no
 /// atomic publish (E5) and stays unenforced by design. Every production
 /// construction site must pass `leaseStore: defaultLeaseStore(env)`.
-FileSessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
-    kIsWeb ? null : FileSessionLeaseStore(env: env);
+SessionLeaseStore? defaultLeaseStore(ExecutionEnv env) =>
+    kIsWeb ? DriveLeaseRegistry.store : FileSessionLeaseStore(env: env);
 
 final class FlutterSessionManager extends ChangeNotifier {
   /// Creates a session manager.
@@ -155,6 +157,7 @@ final class FlutterSessionManager extends ChangeNotifier {
     sessionRootsResolver,
     SubagentParentResolver? parentResolver,
     Stream<void>? externalContentChanged,
+    Future<void>? driveSettled,
   }) : _sessionRootsResolver = sessionRootsResolver ?? allSessionRootsForEnv,
        _repo =
            repo ??
@@ -182,8 +185,23 @@ final class FlutterSessionManager extends ChangeNotifier {
     // first pull) can materialize session files AFTER boot already listed
     // the raw namespace — each signal drops the cached listing and wakes
     // listeners so the chat list catches up without an app restart.
+    _driveSettled = driveSettled;
     if (externalContentChanged != null) {
       _externalContentSub = externalContentChanged.listen((_) {
+        // The owner needs to see this line: without it a «nothing appeared
+        // on the other device» report cannot be told apart from «the pull
+        // never ran» or «it ran but the open chat keeps its own copy».
+        final now = DateTime.now();
+        if (_lastRemoteLog == null ||
+            now.difference(_lastRemoteLog!) > const Duration(minutes: 2)) {
+          _lastRemoteLog = now;
+          debugPrint(
+            '[fah][drive] remote content changed — listing invalidated '
+            '(${_sessions.length} loaded); further repeats are logged every '
+            'two minutes',
+          );
+        }
+        if (!_firstRemoteContent.isCompleted) _firstRemoteContent.complete();
         invalidateListing();
         notifySessionListeners();
       });
@@ -192,6 +210,19 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// gh-2699: the external "new session files may exist" signal.
   StreamSubscription<void>? _externalContentSub;
+
+  /// Completes on the FIRST remote-content signal of this process: the boot
+  /// session pick waits for it instead of guessing a delay (a fresh device
+  /// listed 0 sessions for seconds and minted a new chat).
+  final Completer<void> _firstRemoteContent = Completer<void>();
+
+  /// The drive's first ANSWER (an event, not a clock): boot waits for it
+  /// before deciding that there is no session to resume.
+  Future<void>? _driveSettled;
+
+  /// Throttle for the «remote content changed» line: the pull runs every
+  /// 12s and an unthrottled line buries everything else in the console.
+  DateTime? _lastRemoteLog;
 
   /// The default per-session load budget (64 MiB): beyond it the session
   /// file would balloon to many times its size as Dart objects and wedge a
@@ -219,7 +250,7 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The ownership-lease store (from the shared env); null disables
   /// enforcement (tests, web) — the app then behaves exactly as before.
-  final FileSessionLeaseStore? leaseStore;
+  final SessionLeaseStore? leaseStore;
 
   /// Whether the persisted-session listing merges the shared macOS App
   /// Group root with [sessionsRoot]. Tests pass false to stay hermetic —
@@ -236,6 +267,7 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The sidecar path of the lease this manager holds, if driving leased.
   String? _heldLeasePath;
+  Timer? _leaseRetryTimer;
 
   /// Heartbeat keeping our lease live while a managed session is open.
   Timer? _leaseTimer;
@@ -622,14 +654,31 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// The local listing: the default repo, or a merge across every session
   /// root (app-owned + mounted legacy; macOS App Group + fallback).
-  Future<List<SessionMetadata>> _listAcrossRoots() {
+  Future<List<SessionMetadata>> _listAcrossRoots() async {
     final roots = _sessionReadRoots();
-    if (roots.length <= 1) return _repo.list();
-    return mergeSessionsAcrossRoots(
+    if (roots.length <= 1) {
+      final listed = await _repo.list();
+      _logListing(roots, listed);
+      return listed;
+    }
+    final merged = await mergeSessionsAcrossRoots(
       roots: roots,
       listRoot: (root) async => root == sessionsRoot
           ? _repo.list()
           : JsonlSessionRepo(fs: env, sessionsRoot: root).list(),
+    );
+    _logListing(roots, merged);
+    return merged;
+  }
+
+  /// One compact line per listing pass: the roots and the ids that came
+  /// back. Comparing this line between two windows shows the missing
+  /// session immediately instead of a «3 vs 4» argument.
+  void _logListing(List<String> roots, List<SessionMetadata> sessions) {
+    debugPrint(
+      '[fah][sessions] list: roots=${roots.join(',')} '
+      'count=${sessions.length} '
+      'ids=${sessions.map((m) => m.id.substring(0, 13)).join(',')}',
     );
   }
 
@@ -769,7 +818,7 @@ final class FlutterSessionManager extends ChangeNotifier {
       final metadata = (await _repo.list())
           .where((m) => m.id == id)
           .firstOrNull;
-      if (metadata != null) await _acquireDriveLease(metadata);
+      if (metadata != null) _attachRunLeaseWatcher(service, metadata);
     } on Object {
       // Lease lookup must never block session creation (fail-open).
     }
@@ -899,9 +948,11 @@ final class FlutterSessionManager extends ChangeNotifier {
     final oversized = _tooLarge(metadata);
     // Ownership lease (#428): a live lease means another host is
     // DRIVING this session — refuse before any second writer exists.
-    await _acquireDriveLease(metadata);
     final leaseMs = openWatch.elapsedMilliseconds;
     final service = await serviceFactory();
+    // Ownership follows the RUN, not the view: claim on run start, release
+    // on finish (the desktop+CLI model — watching is always allowed).
+    _attachRunLeaseWatcher(service, metadata);
     final factoryMs = openWatch.elapsedMilliseconds - leaseMs;
     await debugOpenSessionGate?.call(metadata.id);
     try {
@@ -1108,12 +1159,76 @@ final class FlutterSessionManager extends ChangeNotifier {
         }
       }
     } else {
+      // The drive listing hydrates in the background. On a device that has
+      // never synced, the first list is empty for a second or two and boot
+      // minted a fresh session — every new device silently started a new
+      // chat instead of opening the owner's («no reusable session
+      // (n/a persisted) — creating fresh»). Wait a bounded moment for the
+      // cloud only when a drive mount is actually decorating the env.
+      final late = env is HydratingEnv
+          ? await _awaitLateSessions()
+          : null;
+      if (late != null) {
+        debugPrint(
+          '[fah][sessions] boot: cloud sessions arrived — resuming '
+          '${late.id} instead of creating fresh',
+        );
+        try {
+          return await openSession(
+            late,
+            config: config,
+            serviceFactory: openFactory,
+          );
+        } on Object catch (error) {
+          debugPrint(
+            '[fah][sessions] boot: cloud pick ${late.id} failed to load '
+            '($error) — creating a fresh session',
+          );
+        }
+      }
       debugPrint(
         '[fah][sessions] boot: no reusable session '
         '(${cachedList?.length ?? 'n/a'} persisted) — creating fresh',
       );
     }
     return createSession(config: config, serviceFactory: createFactory);
+  }
+
+  /// Bounded wait for sessions that land from the drive right after boot
+  /// (the listing is a network round-trip; the app used to decide «creating
+  /// fresh» before it finished). Four one-second looks, then give up.
+  Future<SessionMetadata?> _awaitLateSessions() async {
+    // Wait for the FIRST settled pull (the drive announces it), then for at
+    // most a couple more looks: the listing lands when the network answers,
+    // not on a fixed schedule.
+    // A DEADLINE, not a count: the incognito boot gave up 0.3s before the
+    // listing became non-empty («0 persisted» at 11:42:20.97, «3 rows» at
+    // 11:42:21.30) and minted a fresh chat. 8.5s stays under the 10s boot
+    // watchdog, and the first-pull wait is spent from the same budget.
+    // The EVENT: the mount's first answer (even an empty one). No clock on
+    // the normal path — the boot used to give up fractions of a second
+    // before the list arrived. The safety cap below only covers a mount
+    // that never answers at all.
+    try {
+      await (_driveSettled ?? _firstRemoteContent.future)
+          .timeout(const Duration(seconds: 20));
+    } on Object {
+      // A mount that never answers must not wedge the boot.
+    }
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      List<SessionMetadata> list;
+      try {
+        list = await _listAcrossRoots();
+      } on Object {
+        continue;
+      }
+      if (list.isEmpty) continue;
+      final reusable = await findReusableSession(cachedSessionList: list);
+      if (reusable != null && !_tooLarge(reusable)) return reusable;
+    }
+    return null;
   }
 
   /// Switches the active session without aborting its run.
@@ -1141,6 +1256,30 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// [LeaseRefusedException] (never a second writer), and a null store —
   /// possible only on web or a test-only construction now that every
   /// bootstrap wires [defaultLeaseStore] — proceeds but LOUDLY.
+  /// Session ids whose run currently holds the drive lease.
+  final Set<String> _heldRunLeaseIds = {};
+
+  /// Ownership belongs to whoever is DRIVING, never to whoever is VIEWING:
+  /// opening a chat claims nothing, starting a run claims it, finishing
+  /// releases it. That is the desktop+CLI model the owner described — you
+  /// can watch the CLI work and message it from another window.
+  void _attachRunLeaseWatcher(
+    AgentService service,
+    SessionMetadata metadata,
+  ) {
+    void sync() {
+      final streaming = service.isStreaming;
+      if (streaming && _heldRunLeaseIds.add(metadata.id)) {
+        unawaited(_acquireDriveLease(metadata));
+      } else if (!streaming && _heldRunLeaseIds.remove(metadata.id)) {
+        _releaseDriveLease();
+      }
+    }
+
+    service.addListener(sync);
+    sync();
+  }
+
   Future<void> _acquireDriveLease(SessionMetadata metadata) async {
     final store = leaseStore;
     if (store == null) {
@@ -1171,12 +1310,23 @@ final class FlutterSessionManager extends ChangeNotifier {
           '[fah][lease] ${metadata.id}: blocked — live owner '
           '${leaseOwnerLabel(lease.host)} (pid ${lease.pid})',
         );
-        throw SessionDrivenElsewhereException(lease);
+        // The owner asked for the plain chat with a banner, not a new
+        // navigation pattern: another window DRIVING this session must not
+        // turn the open into a separate attached screen. Open normally and
+        // say so in the log; the sync engine merges concurrent writes.
+        debugPrint(
+          '[fah][lease] ${metadata.id}: another window is driving '
+          '(${leaseOwnerLabel(lease.host)}) — opening as a viewer',
+        );
       case LeaseUnenforced():
         debugPrint(
           '[fah][lease] ${metadata.id}: unenforced — no atomic publish '
           'backend (E5); driving without enforcement',
         );
+        // The drive registration lands AFTER boot, so a session resumed at
+        // start-up would never take its claim. Retry in the background
+        // until the claim is taken (or a foreign claim blocks it).
+        _scheduleDriveLeaseRetry(metadata);
       case LeaseRefused(:final reason):
         debugPrint(
           '[fah][lease] ${metadata.id}: REFUSED — lease store cannot '
@@ -1189,7 +1339,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   /// Releases only a previous single-process app's lease. Live CLI leases
   /// and other hosts remain strictly non-takeover ownership boundaries.
   Future<void> _releasePreviousSingleProcessLease(
-    FileSessionLeaseStore store,
+    SessionLeaseStore store,
     SessionMetadata metadata,
   ) async {
     if (!singleProcessAppHost()) return;
@@ -1214,9 +1364,63 @@ final class FlutterSessionManager extends ChangeNotifier {
 
   /// Keeps our lease live while the managed session is open (5s cadence,
   /// inside the 15s staleness window).
+  /// Background retries for a session whose claim could not be taken yet
+  /// (the drive extension registers after boot). Stops on success, on a
+  /// foreign live claim, or after the budget — never spins forever, never
+  /// blocks opening the session.
+  void _scheduleDriveLeaseRetry(SessionMetadata metadata) {
+    final store = leaseStore;
+    if (store is! DriveSessionLeaseStore) return;
+    _leaseRetryTimer?.cancel();
+    var attempts = 0;
+    _leaseRetryTimer = Timer.periodic(const Duration(seconds: 2), (timer) {
+      if (attempts++ >= 30 || _heldLeasePath != null || leaseStore == null) {
+        timer.cancel();
+        return;
+      }
+      unawaited(() async {
+        try {
+          final result = await store.acquire(
+            sessionFilePath: metadata.path,
+            sessionId: metadata.id,
+            host: 'app',
+            bootId: _leaseBootId,
+            pid: appHostPid(),
+          );
+          switch (result) {
+            case LeaseAcquired():
+              if (_heldLeasePath != null) return;
+              _heldLeasePath = store.sidecarPath(metadata.path);
+              _startLeaseHeartbeat();
+              timer.cancel();
+              debugPrint('[fah][lease] ${metadata.id}: acquired on retry');
+            case LeaseBlocked():
+              debugPrint(
+                '[fah][lease] ${metadata.id}: blocked on retry — a live '
+                'foreign owner holds the session',
+              );
+              timer.cancel();
+            case LeaseUnenforced():
+              break;
+            case LeaseRefused(:final reason):
+              debugPrint(
+                '[fah][lease] ${metadata.id}: retry refused '
+                '(${reason.name})',
+              );
+              timer.cancel();
+          }
+        } on Object {
+          // Keep retrying until the budget runs out.
+        }
+      }());
+    });
+  }
+
   void _startLeaseHeartbeat() {
     _leaseTimer?.cancel();
-    _leaseTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    // Paired with `staleAfter` (60s): a beat every 20s keeps the claim live
+    // while cutting the upload traffic to a quarter of the old 5s loop.
+    _leaseTimer = Timer.periodic(const Duration(seconds: 20), (_) {
       final path = _heldLeasePath;
       final store = leaseStore;
       if (path == null || store == null) return;
@@ -1228,6 +1432,8 @@ final class FlutterSessionManager extends ChangeNotifier {
   void _releaseDriveLease() {
     _leaseTimer?.cancel();
     _leaseTimer = null;
+    _leaseRetryTimer?.cancel();
+    _leaseRetryTimer = null;
     final path = _heldLeasePath;
     _heldLeasePath = null;
     final store = leaseStore;

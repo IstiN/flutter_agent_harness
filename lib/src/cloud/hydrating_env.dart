@@ -101,7 +101,44 @@ final class HydratingEnv extends ForwardingFs
   bool _inMount(String path) {
     if (!_driveWired) return false;
     if (sandboxRoot == '/') return path.startsWith('/');
-    return path == sandboxRoot || path.startsWith('$sandboxRoot/');
+    if (path == sandboxRoot || path.startsWith('$sandboxRoot/')) return true;
+    // The INNER drive-namespace form is ours too (`/drive/sessions/x` — what
+    // `absolutePath` hands back for the sessions root). It used to fall
+    // through as a passthrough, so every header read of a cloud-only session
+    // failed: `session_list_skip … Failed to read session header /drive/…`
+    // — and that session quietly vanished from the chat list (4 in one
+    // window, 3 in the other).
+    final drivePrefix = driveRoot == '/' ? '/' : '$driveRoot/';
+    return path == driveRoot || path.startsWith(drivePrefix);
+  }
+
+  /// Drops a leading drive-root segment: callers address the sandbox both by
+  /// its own path (`/sessions/x`) and by the INNER env's mapped path
+  /// (`/drive/sessions/x` — `absolutePath`/`mapPath` hand that form back).
+  /// Without this the second form resolved to `/drive/drive/sessions/x` and
+  /// every aligned lookup silently missed every placeholder.
+  String _stripDriveRootSegment(String relative) {
+    final segment = driveRoot.replaceFirst(RegExp('^/+'), '').replaceAll(
+      RegExp('/+\$'),
+      '',
+    );
+    if (segment.isEmpty) return relative;
+    if (relative == segment) return '';
+    final prefixed = '$segment/';
+    if (relative.startsWith(prefixed)) {
+      return relative.substring(prefixed.length);
+    }
+    return relative;
+  }
+
+  /// Strips trailing separators (`/sessions/x/` → `/sessions/x`), keeping
+  /// the filesystem root itself intact.
+  static String _withoutTrailingSlash(String path) {
+    var trimmed = path;
+    while (trimmed.length > 1 && trimmed.endsWith('/')) {
+      trimmed = trimmed.substring(0, trimmed.length - 1);
+    }
+    return trimmed;
   }
 
   /// The mounted path relative to [sandboxRoot]: `/sessions/a/b.md` →
@@ -119,7 +156,12 @@ final class HydratingEnv extends ForwardingFs
     final eng = engine;
     final sc = scope;
     if (!_inMount(path) || eng == null || sc == null) return null;
-    final relative = _relativeOf(path);
+    final relative = _stripDriveRootSegment(_relativeOf(path));
+    // Harness bookkeeping is local-only: `.fah` holds bash-job logs and
+    // runtime state (75 such files reached the owner's cloud), and the
+    // derived `.listing-index.json` is rewritten on every listing, so
+    // syncing it re-opens a conflict forever. Both stay out of the mount.
+    if (_isServicePath(relative)) return null;
     try {
       return relative.isEmpty
           ? DrivePath.parse(driveRoot)
@@ -129,6 +171,28 @@ final class HydratingEnv extends ForwardingFs
       // names) keep such files local-only: capture and hydration skip them.
       return null;
     }
+  }
+
+  /// Exposed for tests: whether [relative] (mount-relative) is local-only
+  /// state that never syncs.
+  static bool isServicePath(String relative) => _isServicePath(relative);
+
+  /// Whether [relative] (mount-relative) is harness bookkeeping that never
+  /// syncs.
+  static bool _isServicePath(String relative) {
+    if (relative.isEmpty) return false;
+    final segments = relative.split('/');
+    if (segments.first == '.fah') return true;
+    final name = segments.last;
+    if (name == '.listing-index.json' || name == '.listing-index.json.tmp') {
+      return true;
+    }
+    // Per-DEVICE state, not workspace content: every boot rewrites the
+    // device's last active session and host connection, so syncing them
+    // manufactured a conflict on each device without the owner touching
+    // anything («Conflict — choose a version», count 2 in a fresh incognito
+    // window).
+    return name == 'last_active_session.json' || name == 'last_connection.json';
   }
 
   String _sandboxPath(DrivePath path) {
@@ -144,9 +208,14 @@ final class HydratingEnv extends ForwardingFs
   @override
   String mapPath(String path) {
     if (!_inMount(path)) return path;
-    if (path == sandboxRoot) return driveRoot;
-    final rest = sandboxRoot == '/' ? path : path.substring(sandboxRoot.length);
-    return rest.startsWith('/') ? '$driveRoot$rest' : '$driveRoot/$rest';
+    // Idempotent: callers also address files by the INNER form
+    // (`/drive/sessions/x`, what `absolutePath` returned for the sessions
+    // root) — prefixing the drive root again produced `/drive/drive/…`,
+    // which the inner env does not have ("No such file" on every header
+    // read of a cloud-only session).
+    final rest = _stripDriveRootSegment(_relativeOf(path));
+    if (rest.isEmpty) return driveRoot;
+    return '$driveRoot/$rest';
   }
 
   /// Loads the drive snapshot, or null when drive is not wired.
@@ -162,10 +231,39 @@ final class HydratingEnv extends ForwardingFs
     return snapshot?.files[path.absolute];
   }
 
+  /// True when the drive snapshot holds any entry BELOW [path] — the
+  /// evidence that this directory exists in the cloud even though the
+  /// platform never stores directories explicitly.
+  Future<bool> _hasCloudDescendant(DrivePath path) async {
+    final snapshot = await _snapshot();
+    if (snapshot == null) return false;
+    final prefix = '${path.absolute}/';
+    for (final key in snapshot.files.keys) {
+      if (key.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
+  Future<bool> _isPendingDelete(DrivePath path) async {
+    final snapshot = await _snapshot();
+    if (snapshot == null) return false;
+    return snapshot.pending.any(
+      (op) => op.delete && op.path.absolute == path.absolute,
+    );
+  }
+
   /// True when the path is a placeholder: known to the drive, bytes absent.
   Future<bool> _isPlaceholder(DrivePath path) async {
+    if (await _isPendingDelete(path)) return false;
     final state = await _stateFor(path);
-    return state != null && !state.contentLocal;
+    if (state == null) return false;
+    if (!state.contentLocal) return true;
+    // A remote tombstone keeps a synced row but clears remoteSha256. Only a
+    // row with a proven remote content hash may be re-hydrated after local
+    // cache loss — otherwise deleted files would resurrect.
+    if (state.remoteSha256 == null) return false;
+    final local = await delegate.exists(path.absolute);
+    return !(local.isOk && local.valueOrNull == true);
   }
 
   /// Hydrates a placeholder through the engine before content is read (I1).
@@ -175,14 +273,29 @@ final class HydratingEnv extends ForwardingFs
     final eng = engine!;
     final sc = scope!;
     final state = await _stateFor(path);
-    if (state == null || state.contentLocal || state.isDirectory) {
-      // Local content (hydrated or written here) — nothing to fetch.
-      return const Ok(null);
+    if (state == null || state.isDirectory) return const Ok(null);
+    if (await _isPendingDelete(path)) return const Ok(null);
+    if (state.contentLocal) {
+      // A stale cache claim is not proof of bytes. Let the engine's own
+      // self-heal re-download when the inner file disappeared; otherwise
+      // listing shows nothing and the read dies with a plain notFound.
+      final local = await delegate.exists(mapPath(_sandboxPath(path)));
+      if (local.isOk && local.valueOrNull == true) return const Ok(null);
+      // remoteSha256==null is the deleted fence: keep the local notFound.
+      if (state.remoteSha256 == null) return const Ok(null);
     }
     try {
       await eng.hydrate(sc, identity!, path);
       return const Ok(null);
     } on DriveProviderException catch (error) {
+      // The exact reason a session cannot be read — without this a chat
+      // silently drops out of the list («session_list_skip») and the other
+      // device shows one chat fewer.
+      // ignore: avoid_print
+      print(
+        '[fah][drive] hydrate failed for ${_sandboxPath(path)}: '
+        '${error.kind.name} — ${error.message}',
+      );
       return Err(
         FileError(
           FileErrorCode.unknown,
@@ -198,8 +311,15 @@ final class HydratingEnv extends ForwardingFs
 
   @override
   Future<Result<bool, FileError>> exists(String path) async {
-    final drivePath = _drivePath(path);
+    final drivePath = _drivePath(_withoutTrailingSlash(path));
     if (drivePath != null && await _isPlaceholder(drivePath)) {
+      return const Ok(true);
+    }
+    // A directory that exists ONLY in the cloud has no entry of its own (the
+    // platform keeps directories implicit): its placeholders below ARE the
+    // evidence. Without this the session repo's root guard answered "no
+    // sessions root" and the tree was never walked.
+    if (drivePath != null && await _hasCloudDescendant(drivePath)) {
       return const Ok(true);
     }
     return delegate.exists(mapPath(path));
@@ -207,13 +327,26 @@ final class HydratingEnv extends ForwardingFs
 
   @override
   Future<Result<FileInfo, FileError>> fileInfo(String path) async {
-    final drivePath = _drivePath(path);
+    final aligned = _withoutTrailingSlash(path);
+    final drivePath = _drivePath(aligned);
     if (drivePath != null) {
       final inner = await delegate.fileInfo(mapPath(path));
-      if (inner.isOk) return inner;
       final state = await _stateFor(drivePath);
-      if (state != null && !state.contentLocal) {
-        return Ok(_placeholderInfo(path, state));
+      if (inner.isOk) {
+        if (state == null || !state.contentLocal) return inner;
+        return Ok(_withCloudMtime(inner.valueOrNull!, state));
+      }
+      if (state != null &&
+          (!state.contentLocal || state.remoteSha256 != null) &&
+          !await _isPendingDelete(drivePath)) {
+        // The inner stat already failed: a stale contentLocal claim must
+        // still expose the cloud file, never a false «not found». A queued
+        // delete is the opposite case: the old name must stay gone.
+        return Ok(_placeholderInfo(aligned, state));
+      }
+      // Cloud-only directory: no inner counterpart, no entry of its own.
+      if (await _hasCloudDescendant(drivePath)) {
+        return Ok(_directoryPlaceholder(aligned));
       }
       return inner;
     }
@@ -222,7 +355,12 @@ final class HydratingEnv extends ForwardingFs
 
   @override
   Future<Result<List<FileInfo>, FileError>> listDir(String path) async {
-    final drivePath = _drivePath(path);
+    // Callers legitimately probe with a trailing slash
+    // (`/sessions/<dir>/`): a `DrivePath` rejects the empty final segment, so
+    // the aligned lookup silently fell back to the inner env and reported
+    // «No such directory» for a directory that exists only in the cloud.
+    final aligned = _withoutTrailingSlash(path);
+    final drivePath = _drivePath(aligned);
     if (drivePath == null) return delegate.listDir(mapPath(path));
     final snapshot = await _snapshot();
     if (snapshot == null) return delegate.listDir(mapPath(path));
@@ -232,15 +370,50 @@ final class HydratingEnv extends ForwardingFs
         for (final info in inner.valueOrNull!) info.name: info,
     };
     final prefix = '${drivePath.absolute}/';
+    final pendingDeletes = snapshot.pending
+        .where((op) => op.delete)
+        .map((op) => op.path.absolute)
+        .toSet();
+    // A directory that exists ONLY in the cloud has no inner counterpart, so
+    // a failed inner listing is not a failure of this call: the platform
+    // keeps directories implicit (gh-2618) and the entries below ARE the
+    // directory. Without this the session repo logged «No such directory»
+    // for every cloud-only session folder and rendered an empty list.
+    var cloudOnly = false;
     for (final entry in snapshot.files.entries) {
+      if (!entry.key.startsWith(prefix) || pendingDeletes.contains(entry.key)) {
+        continue;
+      }
+      cloudOnly = true;
       final state = entry.value;
-      if (state.contentLocal) continue; // hydrated rows: inner env lists them
-      if (!entry.key.startsWith(prefix)) continue;
       final relative = entry.key.substring(prefix.length);
-      if (relative.isEmpty || relative.contains('/')) continue;
-      children[relative] = _placeholderInfo('$path/$relative', state);
+      if (relative.isEmpty) continue;
+      final separator = relative.indexOf('/');
+      if (separator >= 0) {
+        // A cloud descendant proves its intermediate directory even when a
+        // stale `contentLocal` row has no inner counterpart. Never skip the
+        // segment merely because the row claims to be local.
+        final segment = relative.substring(0, separator);
+        children.putIfAbsent(
+          segment,
+          () => _directoryPlaceholder('$aligned/$segment'),
+        );
+        continue;
+      }
+      final local = children[relative];
+      if (state.contentLocal && inner.isOk && local != null) {
+        // A real local file uses its own bytes and the cloud mtime.
+        children[relative] = _withCloudMtime(local, state);
+      } else if (!state.contentLocal || state.remoteSha256 != null) {
+        // `contentLocal` is a CACHE CLAIM, not a reason to hide the cloud
+        // row: after eviction/corruption the inner file may be gone. The
+        // placeholder re-hydrates on read; skipping it made 13 sessions
+        // disappear on an existing device while a clean profile saw all.
+        // A null remote hash is the deleted fence and must stay hidden.
+        children[relative] = _placeholderInfo('$aligned/$relative', state);
+      }
     }
-    if (children.isNotEmpty) {
+    if (cloudOnly || children.isNotEmpty) {
       final infos = children.values.toList()
         ..sort((a, b) => a.name.compareTo(b.name));
       return Ok(infos);
@@ -250,6 +423,22 @@ final class HydratingEnv extends ForwardingFs
 
   /// gh-2631 R5.3: a directory placeholder presents as a directory — the
   /// Files row renders a folder, never a zero-byte file.
+  /// [info] carries the CLOUD modification time when the drive knows it: a
+  /// hydration write stamps «now», which made the session list read
+  /// «сейчас» for every synced conversation.
+  FileInfo _withCloudMtime(FileInfo info, DriveFileState state) {
+    final cloud = state.modifiedAt?.millisecondsSinceEpoch ??
+        state.lastSyncedAt?.millisecondsSinceEpoch;
+    if (cloud == null || cloud == info.mtimeMs) return info;
+    return FileInfo(
+      name: info.name,
+      path: info.path,
+      kind: info.kind,
+      size: info.size,
+      mtimeMs: cloud,
+    );
+  }
+
   FileInfo _placeholderInfo(String sandboxPath, DriveFileState state) =>
       FileInfo(
         name: sandboxPath.split('/').last,
@@ -261,6 +450,18 @@ final class HydratingEnv extends ForwardingFs
             state.lastSyncedAt?.millisecondsSinceEpoch ??
             0,
       );
+
+  /// A cloud-only intermediate directory: synthesized from the placeholder
+  /// paths below it (the platform keeps directories implicit — no entry of
+  /// its own), so a fresh device sees the tree instead of «No such
+  /// directory».
+  FileInfo _directoryPlaceholder(String sandboxPath) => FileInfo(
+    name: sandboxPath.split('/').last,
+    path: sandboxPath,
+    kind: FileKind.directory,
+    size: 0,
+    mtimeMs: 0,
+  );
 
   // ── content: hydrate placeholders first (I1) ──
 
@@ -381,6 +582,14 @@ final class HydratingEnv extends ForwardingFs
     if (!content.isOk) return null; // vanished between write and capture
     final bytes = content.valueOrNull!;
     if (bytes.length > eng.provider.capabilities.maxFileBytes) {
+      // Visible in the console: this file never reaches the other device,
+      // and «why is that session missing» had no trace before.
+      // ignore: avoid_print
+      print(
+        '[fah][drive] ${drivePath.absolute}: tooLargeForDrive '
+        '(${bytes.length} bytes > ${eng.provider.capabilities.maxFileBytes}) '
+        '— stays local to this device',
+      );
       await eng.markTooLarge(sc, identity!, drivePath, bytes.length);
       return null;
     }

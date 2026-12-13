@@ -283,7 +283,12 @@ extension AgentServiceSessions on AgentService {
     );
     // Record counts are decorative and may require a whole-file newline
     // scan. They load only with an explicit history action, never as an
-    // automatic O(file-size) tail to opening a multi-GiB transcript.
+    // automatic O(file-size) tail to opening a multi-GiB transcript. The
+    // bounded chat-edge probe is different: it hides the false "Load
+    // earlier" button when only service records sit above a short chat.
+    if (session.getStorage() case final WindowedSessionStorage windowed) {
+      unawaited(refreshHistoryAboveAfterWindowMove(windowed, gen));
+    }
   }
 
   /// Stage 1 of [loadSession]: the post-idle generation check, the

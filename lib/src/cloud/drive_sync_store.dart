@@ -162,6 +162,7 @@ final class DriveFileState {
     String? localSha256,
     String? remoteRevision,
     String? remoteSha256,
+    bool clearRemoteSha256 = false,
     DriveSyncStatus? status,
     bool? dirty,
     String? providerDetails,
@@ -178,7 +179,9 @@ final class DriveFileState {
     localRevision: localRevision ?? this.localRevision,
     localSha256: localSha256 ?? this.localSha256,
     remoteRevision: remoteRevision ?? this.remoteRevision,
-    remoteSha256: remoteSha256 ?? this.remoteSha256,
+    remoteSha256: clearRemoteSha256
+        ? null
+        : (remoteSha256 ?? this.remoteSha256),
     status: status ?? this.status,
     dirty: dirty ?? this.dirty,
     providerDetails: providerDetails ?? this.providerDetails,

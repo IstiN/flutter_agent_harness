@@ -217,6 +217,16 @@ extension AgentServiceHistory on AgentService {
     final windowed = _windowed;
     if (windowed == null) return;
     final gen = loadGeneration;
+    // A model/ledger record is not an earlier chat message. Prove the
+    // negative before putting a "Load earlier" button over two messages.
+    if (await windowed.hasChatAbove() == false) {
+      if (gen != loadGeneration) return;
+      if (historyAboveCountValue != 0) {
+        historyAboveCountValue = 0;
+        notify();
+      }
+      return;
+    }
     // Best-effort: this runs unawaited (background banner count), so a
     // read failure here would escape as an unhandled zone error. A
     // failed count just leaves the count null - the banner renders
@@ -248,6 +258,14 @@ extension AgentServiceHistory on AgentService {
     WindowedSessionStorage windowed,
     int gen,
   ) async {
+    final chatAbove = await windowed.hasChatAbove();
+    if (gen != loadGeneration) return;
+    if (chatAbove == false) {
+      if (historyAboveCountValue == 0) return;
+      historyAboveCountValue = 0;
+      notify();
+      return;
+    }
     if (windowed.cachedTotalRecords != null) {
       await _refreshHistoryAbove();
       return;

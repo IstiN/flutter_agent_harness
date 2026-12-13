@@ -27,6 +27,14 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  test('the mount backing folder predicate is the mount root only', () {
+    // The «drive» folder at the root IS the cloud mount itself; a user
+    // folder of the same name deeper in the tree must keep showing.
+    expect(isDriveMountRoot(DrivePath.parse('/drive')), isTrue);
+    expect(isDriveMountRoot(DrivePath.parse('/drive/sessions')), isFalse);
+    expect(isDriveMountRoot(null), isFalse);
+  });
+
   testWidgets('stock Files has no cloud action, status row or provider', (
     tester,
   ) async {
@@ -114,7 +122,7 @@ void main() {
     }
   });
 
-  testWidgets('conflict action offers explicit keep-local/use-remote choices', (
+  testWidgets('conflicts auto-resolve without a version-choice prompt', (
     tester,
   ) async {
     final env = MemoryExecutionEnv();
@@ -123,20 +131,11 @@ void main() {
       status: DriveSyncStatus.conflict,
     );
     await pump(tester, env, controller);
-    expect(find.text('Conflict — choose a version'), findsOneWidget);
-    await tester.tap(find.text('Conflict — choose a version'));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('driveConflictUseRemote')),
-      findsOneWidget,
-    );
-    expect(
-      find.byKey(const ValueKey('driveConflictKeepLocal')),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('driveConflictKeepLocal')));
-    await tester.pumpAndSettle();
-    // No-op provider throws instead of silently claiming a successful upload.
+    expect(find.text('Conflict — choose a version'), findsNothing);
+    expect(find.byKey(const ValueKey('driveConflictUseRemote')), findsNothing);
+    expect(find.byKey(const ValueKey('driveConflictKeepLocal')), findsNothing);
+    // The no-op provider fails the automatic remote resolution; the error is
+    // surfaced instead of asking the owner the same question on every open.
     expect(controller.lastError, isNotNull);
   });
 }

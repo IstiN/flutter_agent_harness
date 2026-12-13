@@ -40,7 +40,9 @@ final class NetworkSessionManager extends ChangeNotifier {
     Future<Uri?> Function()? getInitialLink,
     PendingOAuthStore? pendingStore,
     DateTime Function()? clock,
-  }) : _baseUrl = baseUrl,
+    bool accountNetworkSync = true,
+  }) : _accountNetworkSync = accountNetworkSync,
+       _baseUrl = baseUrl,
        _authBaseUrl = authBaseUrl,
        _wallet = wallet,
        _http = httpClient ?? http.Client(),
@@ -154,6 +156,31 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// marks the session expired instead of hiding it.
   bool get sessionExpired => _sessionExpired;
   bool _sessionExpired = false;
+
+  /// True when the stored account's refresh pair was rejected with a
+  /// TERMINAL status (400/401/403): server-side the pair is dead for good,
+  /// so no amount of retrying revives it — only a fresh sign-in (or a
+  /// re-adoption of the host app's session on host-only products) does.
+  /// Distinct from [sessionExpired], which also covers transient offline
+  /// failures where the pair is still valid.
+  bool get sessionTerminallyRejected => _refreshRejectedAccount != null;
+
+  /// Drops a terminally rejected wallet account (the dead pair) so the boot
+  /// adoption can seed the host app's fresh pair: host-only products have
+  /// no reachable in-app sign-in, so a dead wallet would otherwise be a
+  /// permanent dead end that also keeps replaying the consumed token. A
+  /// no-op unless [sessionTerminallyRejected] — a transient failure keeps
+  /// the account and the "session expired" note.
+  Future<void> dropRejectedAccount() async {
+    if (_refreshRejectedAccount == null) return;
+    _refreshRejectedAccount = null;
+    _jwt = null;
+    _accountLogin = null;
+    _sessionExpired = false;
+    _adoptedSessionWriter = null;
+    await _wallet.clearAccount();
+    notifyListeners();
+  }
 
   /// The OAuth providers the server has configured
   /// (`GET /api/oauth-proxy/providers`) — the sign-in dialog falls back
@@ -494,8 +521,16 @@ final class NetworkSessionManager extends ChangeNotifier {
   /// persists (once, inside [KeyWallet.syncAccountNetworks]) and notifies
   /// listeners.
   Future<void> syncAccountNetworks() async {
+    // A host-only build has no relay plane at all: the route 404s on every
+    // start (the owner watched it in devtools), so the boot does not even
+    // ask for it.
+    if (!_accountNetworkSync) return;
     final jwt = _jwt;
     if (jwt == null || jwt.isEmpty) return;
+    // A backend without the route will not grow one mid-session: after the
+    // first 404 there is nothing to retry, and the owner saw the dead
+    // `/api/networks/mine` call in devtools on every start.
+    if (_accountNetworksUnsupported) return;
     try {
       final items = await _newClient().listAccountNetworks();
       final changed = await _wallet.syncAccountNetworks(items);
@@ -507,9 +542,19 @@ final class NetworkSessionManager extends ChangeNotifier {
       );
       if (changed) notifyListeners();
     } on Object catch (e) {
+      if (e is FaNetworkException && e.statusCode == 404) {
+        _accountNetworksUnsupported = true;
+      }
       AppLog.i('fa_network', 'account network sync skipped: $e');
     }
   }
+
+  /// True once the backend answered 404 for `/api/networks/mine`: the route
+  /// does not exist for this deployment, so the sync stops asking.
+  bool _accountNetworksUnsupported = false;
+
+  /// Whether this build talks to the account-membership route at all.
+  final bool _accountNetworkSync;
 
   /// Signs in with the network account: `POST /api/dev/login` (the dev
   /// mock while the OAuth flow is pending) and holds the returned JWT in

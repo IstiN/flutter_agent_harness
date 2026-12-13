@@ -71,13 +71,17 @@ void main() {
     return (engine, store, inner);
   }
 
-  HydratingEnv envFor(ExecutionEnv inner, DriveSyncEngine engine) =>
-      HydratingEnv(
-        inner: inner,
-        engine: engine,
-        scope: scope,
-        identity: identity,
-      );
+  HydratingEnv envFor(
+    ExecutionEnv inner,
+    DriveSyncEngine engine, {
+    String sandboxRoot = '/sessions',
+  }) => HydratingEnv(
+    inner: inner,
+    engine: engine,
+    scope: scope,
+    identity: identity,
+    sandboxRoot: sandboxRoot,
+  );
 
   /// Whole-sandbox mount (`sandboxRoot: '/'`) — the owner's scope decision:
   /// `sessions/` + `apps/` + `memory/` + uploads all map into `/drive`.
@@ -191,6 +195,61 @@ void main() {
         reason: 'a placeholder exists as a cloud-only file',
       );
       expect(provider.downloadCalls, 0, reason: 'metadata never hydrates');
+    },
+  );
+
+  test(
+    'a cloud-only directory tree lists its intermediate directory (fresh '
+    'device sees /sessions/<dir> instead of «No such directory»)',
+    () async {
+      final provider = LazyFakeProvider()
+        ..seed(
+          DrivePath.parse('/drive/sessions/----/a.jsonl'),
+          bytesOf('{"type":"message"}'),
+        );
+      final (engine, _, inner) = await wired(provider: provider);
+      await engine.pull(scope, identity);
+      final env = envFor(inner, engine, sandboxRoot: '/');
+
+      final listing = (await env.listDir('/sessions')).getOrThrow();
+      expect(listing.map((e) => e.name), contains('----'));
+      final dir = listing.firstWhere((e) => e.name == '----');
+      expect(dir.kind, FileKind.directory);
+      expect(dir.path, '/sessions/----');
+
+      // The session repo may probe with a trailing slash.
+      final nestedSlash = (await env.listDir('/sessions/----/')).getOrThrow();
+      expect(nestedSlash.map((e) => e.name), contains('a.jsonl'));
+
+      final nested = (await env.listDir('/sessions/----')).getOrThrow();
+      expect(nested.map((e) => e.name), contains('a.jsonl'));
+      // The production shape: the file WAS downloaded, its parent directory
+      // has no inner counterpart (the web env stores the bytes, the platform
+      // keeps directories implicit) — the listing must still answer, never
+      // «No such directory».
+      await inner.remove('/drive/sessions/----', recursive: true);
+      final afterInnerDirLoss =
+          (await env.listDir('/sessions/----/')).getOrThrow();
+      expect(afterInnerDirLoss.map((e) => e.name), contains('a.jsonl'));
+
+      // A hydrated file must not vanish from the listing (contentLocal rows
+      // are skipped as «inner env lists them» — that assumption is what
+      // breaks when the directory itself is cloud-only).
+      (await env.readTextFile('/sessions/----/a.jsonl')).getOrThrow();
+      final afterHydrate = (await env.listDir('/sessions/----/')).getOrThrow();
+      expect(afterHydrate.map((e) => e.name), contains('a.jsonl'));
+      expect(provider.downloadCalls, 1);
+
+      // Existing-device cache loss: the snapshot still says contentLocal,
+      // but the inner FILE is gone. The cloud row must become a placeholder,
+      // not disappear from the session listing until site data is cleared.
+      await inner.remove('/drive/sessions/----/a.jsonl');
+      final afterCacheLoss = (await env.listDir(
+        '/sessions/----/',
+      )).getOrThrow();
+      expect(afterCacheLoss.map((e) => e.name), contains('a.jsonl'));
+      (await env.readTextFile('/sessions/----/a.jsonl')).getOrThrow();
+      expect(provider.downloadCalls, 2, reason: 'the visible row re-hydrates');
     },
   );
 

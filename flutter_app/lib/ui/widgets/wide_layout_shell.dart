@@ -394,6 +394,17 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// reloaded whenever the manager changes (create/open/close).
   List<SessionMetadata> persistedSessions = const [];
 
+  /// A settled drive pull: the open chat re-reads its file so another
+  /// device's messages appear without a page reload (owner: «в другом окне
+  /// ничего не появилось» — the pull ran, the open chat kept its own copy).
+  StreamSubscription<void>? _remoteContentSub;
+
+  /// Session ids whose «no metadata» skip was already logged.
+  final Set<String> _noMetadataLogged = {};
+
+  /// Whether this run already replaced the boot's stopgap chat (once).
+  bool _stopgapReplaced = false;
+
   /// The CLI-written `session_info` names for [persistedSessions] (and the
   /// live ones sharing their ids), reloaded together with the metadata.
   Map<String, String> _jsonlNames = const {};
@@ -739,7 +750,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
   void _onNetworkSessionsChanged() {
     chatController.updateNetworkNames(_networkNames());
     final manager = widget.networkSessions;
-    final enabled = manager?.hasAccount == true;
+    final enabled = networksVisible && manager?.hasAccount == true;
     if (enabled && !_networkInboxEnabled) {
       // Sign-in after boot: bring the device online without waiting for
       // the Devices page to be opened.
@@ -975,7 +986,13 @@ class WideLayoutShellState extends State<WideLayoutShell>
     kProductExtensions.addListener(_onProductExtensionsLoaded);
     _subscribeToActiveService();
     _subscribeToNamesStore();
-    _networkInboxEnabled = widget.networkSessions?.hasAccount == true;
+    // The network chat projection starts in `didChangeDependencies`: a
+    // host-only product (`channels: host-only`) hides every Networks surface
+    // by contract (gh-2391 addendum 5), and an account alone used to start the
+    // projection anyway — the chat list opened on «Network chats are
+    // unavailable» with a dead retry. The product config lives in an
+    // InheritedWidget, so it is unreadable during `initState`.
+    _networkInboxEnabled = false;
     activityController = ActivityController(
       manager: widget.manager,
       namesStore: widget.sessionNamesStore ?? namesStore,
@@ -1033,6 +1050,8 @@ class WideLayoutShellState extends State<WideLayoutShell>
     // any viewport (gh-2620 AC5 config path — I3 in the first review).
     final mode = ProductConfigScope.of(context).panelMode;
     if (panelRegistry.mode != mode) panelRegistry.mode = mode;
+    _syncNetworkInboxEnabled();
+    _watchRemoteContent();
     final narrow = isNarrow;
     final wasNarrow = _wasNarrow;
     _wasNarrow = narrow;
@@ -1041,6 +1060,24 @@ class WideLayoutShellState extends State<WideLayoutShell>
         _foldNarrowChatIntoWide();
       });
     }
+  }
+
+  /// Starts or stops the network chat projection to match BOTH the product's
+  /// channels contract and the signed-in account (host-only products never
+  /// run it — see `_networkInboxEnabled`).
+  void _syncNetworkInboxEnabled() {
+    // A caller-injected projection (tests, embedded hosts) owns the adapter:
+    // never swap it for the HTTP one.
+    if (widget.networkInboxAdapter != null) return;
+    final manager = widget.networkSessions;
+    final enabled = networksVisible && manager?.hasAccount == true;
+    if (enabled == _networkInboxEnabled) return;
+    _networkInboxEnabled = enabled;
+    unawaited(
+      chatController.replaceNetworkAdapter(
+        enabled ? NetworkInboxHttpAdapter(sessionManager: manager!) : null,
+      ),
+    );
   }
 
   /// A phone chat is a route above the shell. Once the same window becomes
@@ -1059,7 +1096,71 @@ class WideLayoutShellState extends State<WideLayoutShell>
   }
 
   @override
+  /// Subscribes once to the drive's settled pulls (idempotent).
+  void _watchRemoteContent() {
+    if (_remoteContentSub != null) return;
+    final controller = DriveSyncScope.maybeOf(context)?.controller;
+    if (controller == null) return;
+    _remoteContentSub = controller.contentPulled.listen((_) {
+      unawaited(_reloadActiveAfterRemoteChange());
+    });
+  }
+
+  /// Re-reads the ACTIVE chat when a pull brought remote content. A session
+  /// that is streaming owns its file — it is left alone and says so in the
+  /// log, so a «didn't appear» report can be read from the console.
+  Future<void> _reloadActiveAfterRemoteChange() async {
+    final managed = widget.manager.active;
+    if (managed == null) return;
+    if (managed.service.isStreaming) {
+      debugPrint(
+        '[fah][drive] remote change: active ${managed.id} is streaming — '
+        'left alone',
+      );
+      return;
+    }
+    final metadata = persistedSessions
+        .where((m) => m.id == managed.id)
+        .firstOrNull;
+    if (metadata == null) {
+      // A chat minted BEFORE the listing arrived (boot stopgap) has no
+      // metadata. When the mount then hands a real list, replace it with the
+      // real session instead of leaving a duplicate empty chat in one window
+      // and not in the other (the owner's 3-vs-4 mismatch). Once per run,
+      // only for a chat that is seconds old — never for a chat the user is
+      // actually working in.
+      if (!_stopgapReplaced &&
+          DateTime.now().difference(managed.createdAt) <
+              const Duration(minutes: 2)) {
+        final others = persistedSessions
+            .where((m) => m.id != managed.id)
+            .toList();
+        if (others.isNotEmpty) {
+          _stopgapReplaced = true;
+          debugPrint(
+            '[fah][drive] boot stopgap ${managed.id} replaced by '
+            '${others.first.id} (the listing arrived after boot)',
+          );
+          await _clonePersistedSession(managed.service, others.first);
+          return;
+        }
+      }
+      if (_noMetadataLogged.add(managed.id)) {
+        debugPrint(
+          '[fah][drive] remote change: active ${managed.id} has no metadata — '
+          'skipped',
+        );
+      }
+      return;
+    }
+    debugPrint(
+      '[fah][drive] remote change: reloading open session ${managed.id}',
+    );
+    await _clonePersistedSession(managed.service, metadata);
+  }
+
   void dispose() {
+    _remoteContentSub?.cancel();
     driveController?.dispose();
     kProductExtensions.removeListener(_onProductExtensionsLoaded);
     widget.manager.removeListener(_onManagerChanged);
@@ -1572,7 +1673,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
       // The DEVICES section (issue #2062 chunk 16): signed-in accounts
       // only — guests have no machines to show. Same rail semantics as
       // Local/Activity (a root section destination).
-      if (widget.networkSessions?.hasAccount ?? false)
+      // A host-only profile has no network service at all (the owner's
+      // AIN build: `/api/networks/mine` answers 404), so a signed-in
+      // account still saw a «Устройства» section that could only open an
+      // empty page. The policy flag hides it with the Networks surface.
+      if (networksVisible && (widget.networkSessions?.hasAccount ?? false))
         MessengerRailDestination(
           rowKey: const ValueKey('messengerPrimaryNav-devices'),
           icon: FaIconThemeData.of(context).resolve(FaSemanticIcon.devices),

@@ -240,11 +240,14 @@ String createSessionId() => uuidv7();
 /// Kept for /resume and /sessions compatibility — the sidebar has its own
 /// last-message comparator below.
 int compareSessionActivity(SessionMetadata a, SessionMetadata b) {
+  // Stable by creation time: the mtime changes when a session is merely
+  // OPENED (a session_start record is appended), so clicking around made
+  // chats jump in the list although nothing was written by the user.
+  final result = b.createdAt.compareTo(a.createdAt);
+  if (result != 0) return result;
   final aTime = a.lastUpdatedAt ?? a.createdAt;
   final bTime = b.lastUpdatedAt ?? b.createdAt;
-  final result = bTime.compareTo(aTime);
-  if (result != 0) return result;
-  return b.createdAt.compareTo(a.createdAt);
+  return bTime.compareTo(aTime);
 }
 
 /// Sidebar order: newest USER/ASSISTANT message, never open/hydration mtime.
@@ -2048,9 +2051,10 @@ final class JsonlSessionRepo implements SessionRepo {
       // file (transient ENOENT, permission, torn mid-write) is also a
       // skip — but a logged one, so the post-mortem sees what dropped
       // out of the listing instead of a silently shrinking sidebar.
-      if (error.code != SessionErrorCode.invalidSession) {
-        _logListSkip(entry.path, error);
-      }
+      // Invalid sessions were dropped SILENTLY (no log at all): a cloud
+      // file that does not parse simply never reaches the list, which is
+      // exactly the «3 chats instead of 4+» the owner keeps hitting.
+      _logListSkip(entry.path, error);
       return null;
     }
   }
