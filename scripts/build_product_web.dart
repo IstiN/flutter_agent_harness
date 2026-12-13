@@ -771,6 +771,13 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
         switch (entry) {
           FaProductRailBrand() => {'type': 'brand'},
           FaProductRailSessionFilters() => {'type': 'sessionFilters'},
+          FaProductRailBalance balance => {
+            'type': 'balance',
+            'title': ?balance.title,
+            'icon': ?balance.icon,
+            'topUpUrl': balance.topUpUrl.toString(),
+            'appId': ?balance.appId,
+          },
           FaProductRailLink() => {
             'type': 'link',
             'label': entry.label,
@@ -782,7 +789,9 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
           FaProductRailApp app => {
             'type': 'app',
             'id': app.appId,
+            'title': ?app.title,
             if (app.dock != FaProductPanelDock.auto) 'dock': app.dock.name,
+            if (app.present) 'present': true,
             if (app.icon case final icon?)
               'icon': switch (icon) {
                 FaProductMaterialIcon(:final name) => name,
@@ -791,6 +800,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
           },
         },
     ],
+  if (config.bundledApps.isNotEmpty) 'bundledApps': config.bundledApps,
   // gh-2620: embedded Flutter modules are build-time declarations; the
   // declared shape rides the runtime profile verbatim. Stock (empty) stays
   // absent, and `panels` only when the product forces single mode (I2).

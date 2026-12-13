@@ -62,6 +62,7 @@ const Set<String> faProductRailIconNames = {
   'storefront',
   'support_agent',
   'terminal',
+  'vpn_key',
   'work',
 };
 
@@ -105,6 +106,34 @@ final class FaProductRailLink extends FaProductRailEntry {
 
   /// One of [faProductRailIconNames]; null renders icon-less.
   final String? icon;
+}
+
+/// A live host-balance row: the shell reads `{hostConnection.baseUrl}/balance`
+/// with the adopted host session (the JWT never leaves Dart) and shows the
+/// amount in the wide rail and in the narrow More sheet. The tap opens
+/// [topUpUrl] — the host's purchase page — in the external browser. Stock
+/// profiles declare no such entry, render nothing and never fetch.
+final class FaProductRailBalance extends FaProductRailEntry {
+  const FaProductRailBalance({
+    required this.topUpUrl,
+    this.title,
+    this.icon,
+    this.appId,
+  });
+
+  /// Optional row label; the shell falls back to `Balance` when omitted.
+  final String? title;
+
+  /// One of [faProductRailIconNames]; null uses the payments glyph.
+  final String? icon;
+
+  /// Absolute http(s) purchase page opened by the top-up tap.
+  final Uri topUpUrl;
+
+  /// Optional bundled JSR app to open on the balance tap (the host's balance
+  /// mini app: packages + top-up history). When null the tap opens
+  /// [topUpUrl] externally instead.
+  final String? appId;
 }
 
 /// The stock session-filter group (All/Unread/Local/Networks/Channels/
@@ -155,11 +184,16 @@ final class FaProductSvgIconRef extends FaProductRailIcon {
 final class FaProductRailApp extends FaProductRailEntry {
   const FaProductRailApp({
     required this.appId,
+    this.title,
     this.dock = FaProductPanelDock.auto,
     this.icon,
+    this.present = false,
   });
 
   final String appId;
+
+  /// Optional display label before the installed app's manifest is loaded.
+  final String? title;
 
   /// [FaProductPanelDock.auto] (the shell picks the dock on wide windows)
   /// is also the value for an omitted `dock` field.
@@ -167,6 +201,10 @@ final class FaProductRailApp extends FaProductRailEntry {
 
   /// Null renders icon-less (like rail links).
   final FaProductRailIcon? icon;
+
+  /// Open the JSR app through the standard Apps presentation (icon, pin,
+  /// fullscreen and app actions) instead of the dock-specific panel chrome.
+  final bool present;
 }
 
 /// One declarative embedded Flutter module (gh-2620 `flutterApps`): the
@@ -246,6 +284,7 @@ final class FaProductConfig {
     this.logoClick = FaProductLogoClick.chat,
     this.rail,
     this.flutterApps = const <FaProductFlutterApp>[],
+    this.bundledApps = const <String>[],
     this.panelMode = FaProductPanelMode.auto,
     this.featureFlags = const {},
     this.driveAliases = const {},
@@ -280,6 +319,7 @@ final class FaProductConfig {
       logoClick = FaProductLogoClick.chat,
       rail = null,
       flutterApps = const <FaProductFlutterApp>[],
+      bundledApps = const <String>[],
       panelMode = FaProductPanelMode.auto,
       featureFlags = const {},
       driveAliases = const {},
@@ -363,9 +403,23 @@ final class FaProductConfig {
   bool get railHasSessionFilters =>
       rail?.any((entry) => entry is FaProductRailSessionFilters) ?? false;
 
+  /// The declared host-balance row, if any (null on stock profiles — the
+  /// shell then renders nothing and never fetches `/balance`).
+  FaProductRailBalance? get railBalance {
+    for (final entry in rail ?? const <FaProductRailEntry>[]) {
+      if (entry is FaProductRailBalance) return entry;
+    }
+    return null;
+  }
+
   /// The embedded Flutter modules (gh-2620 `flutterApps`): empty on stock
   /// and undeclared profiles — the block is build-time only (I3).
   final List<FaProductFlutterApp> flutterApps;
+
+  /// JSR app ids bundled under `assets/apps/<id>` and seeded into the
+  /// product's ordinary Apps directory. These remain real manifest/widget
+  /// applications — never embedded Flutter modules or runtime downloads.
+  final List<String> bundledApps;
 
   /// The panel mode (gh-2620 `panels`): stock and undeclared = [FaProductPanelMode.auto].
   final FaProductPanelMode panelMode;
@@ -717,6 +771,7 @@ final class FaProductConfig {
       logoClick: logoClick,
       rail: rail,
       flutterApps: flutterApps,
+      bundledApps: _parseStringList(json['bundledApps']),
       panelMode: panelMode,
       featureFlags: Set.unmodifiable(flags),
       driveAliases: Set.unmodifiable(aliases),
@@ -856,6 +911,8 @@ final class FaProductConfig {
         return const FaProductRailSessionFilters();
       case 'link':
         return _parseRailLink(entry, index: index, warn: warn);
+      case 'balance':
+        return _parseRailBalance(entry, index: index, warn: warn);
       case 'app':
         return _parseUniqueRailApp(
           entry,
@@ -915,7 +972,17 @@ final class FaProductConfig {
       where: 'rail[$index] app',
     );
     if (!iconOk) return null;
-    return FaProductRailApp(appId: id, dock: dock, icon: icon);
+    final rawTitle = entry['title'];
+    final title = rawTitle is String && rawTitle.trim().isNotEmpty
+        ? rawTitle.trim()
+        : null;
+    return FaProductRailApp(
+      appId: id,
+      title: title,
+      dock: dock,
+      icon: icon,
+      present: entry['present'] == true,
+    );
   }
 
   /// The rail-app `dock` field: "left"/"right"/"auto" (default auto);
@@ -1158,6 +1225,42 @@ final class FaProductConfig {
       return null;
     }
     return FaProductRailLink(label: label, url: uri, icon: icon as String?);
+  }
+
+  /// One `balance` rail entry: only [FaProductRailBalance.topUpUrl] is
+  /// mandatory — the amount itself is fetched at runtime, never declared in
+  /// the profile. A malformed entry drops with a warning like a bad link.
+  static FaProductRailBalance? _parseRailBalance(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawUrl = entry['topUpUrl'];
+    final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
+    final title = entry['title'];
+    final icon = entry['icon'];
+    final appId = entry['appId'];
+    final validTitle =
+        title == null || (title is String && title.trim().isNotEmpty);
+    final validIcon =
+        icon == null ||
+        (icon is String && faProductRailIconNames.contains(icon));
+    final validAppId =
+        appId == null || (appId is String && appId.trim().isNotEmpty);
+    if (uri == null || !validTitle || !validIcon || !validAppId) {
+      warn(
+        'product rail[$index] balance dropped: expected an absolute http(s) '
+        'topUpUrl, an optional non-empty title, and an icon from '
+        'faProductRailIconNames',
+      );
+      return null;
+    }
+    return FaProductRailBalance(
+      topUpUrl: uri,
+      title: title is String ? title.trim() : null,
+      icon: icon as String?,
+      appId: appId is String ? appId.trim() : null,
+    );
   }
 
   /// The `brand` section (gh-2567): today only `logoClick`. Anything

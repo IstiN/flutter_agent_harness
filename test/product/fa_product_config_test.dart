@@ -12,6 +12,7 @@ void main() {
         expect(config.cloudSyncEnabled, isFalse);
         expect(config.storageNamespace(1), isNull);
         expect(config.featureFlags, isEmpty);
+        expect(config.bundledApps, isEmpty);
         expect(config.driveEndpoint, isNull);
         expect(config.sessionEndpoint, isNull);
       },
@@ -58,6 +59,14 @@ void main() {
         expect(config.storageNamespace(3), 'fa-product:host-product:schema:3');
       },
     );
+
+    test('bundledApps is a trimmed list of product-owned JSR app ids', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'bundledApps': [' pricing ', 'keys', '', 42],
+      });
+      expect(config.bundledApps, ['pricing', 'keys']);
+    });
 
     test(
       'onboarding provider and host locale defaults are public metadata',
@@ -1124,6 +1133,60 @@ void main() {
       );
     });
 
+    test('parses a balance entry and drops malformed ones', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {
+            'type': 'balance',
+            'title': ' Баланс ',
+            'icon': 'payments',
+            'topUpUrl': ' https://www.aiin.by/app/ ',
+          },
+        ],
+      });
+      final balance = config.railBalance!;
+      expect(balance.title, 'Баланс');
+      expect(balance.icon, 'payments');
+      expect(balance.topUpUrl, Uri.parse('https://www.aiin.by/app/'));
+      expect(balance.appId, isNull);
+      expect(FaProductConfig.stock.railBalance, isNull);
+
+      final withApp = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {
+            'type': 'balance',
+            'topUpUrl': 'https://www.aiin.by/app/',
+            'appId': 'balance',
+          },
+        ],
+      });
+      expect(withApp.railBalance!.appId, 'balance');
+
+      final warnings = <String>[];
+      final dropped = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {'type': 'balance'},
+          {'type': 'balance', 'topUpUrl': 'not-a-url'},
+          {
+            'type': 'balance',
+            'topUpUrl': 'https://example.com/buy',
+            'icon': 'not_an_icon',
+          },
+          {'type': 'balance', 'topUpUrl': 'https://example.com/buy'},
+        ],
+      }, onWarning: warnings.add);
+      expect(dropped.rail, hasLength(1));
+      expect(
+        dropped.railBalance!.topUpUrl,
+        Uri.parse('https://example.com/buy'),
+      );
+      expect(dropped.railBalance!.title, isNull);
+      expect(warnings.length, 3);
+    });
+
     test(
       'rail links drop malformed entries with warnings, keeping the rest',
       () {
@@ -1303,14 +1366,23 @@ void main() {
         'productId': 'p',
         'displayName': 'Test',
         'rail': [
-          {'type': 'app', 'id': 'pricing', 'dock': 'left', 'icon': 'payments'},
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'title': 'Models & pricing',
+            'dock': 'left',
+            'icon': 'payments',
+            'present': true,
+          },
         ],
       });
       final app = config.rail!.single as FaProductRailApp;
       expect(app.appId, 'pricing');
+      expect(app.title, 'Models & pricing');
       expect(app.dock, FaProductPanelDock.left);
       expect(app.icon, isA<FaProductMaterialIcon>());
       expect((app.icon as FaProductMaterialIcon).name, 'payments');
+      expect(app.present, isTrue);
     });
 
     test('dock defaults to auto and may be omitted with the icon', () {
@@ -1324,6 +1396,7 @@ void main() {
       final app = config.rail!.single as FaProductRailApp;
       expect(app.dock, FaProductPanelDock.auto);
       expect(app.icon, isNull);
+      expect(app.present, isFalse);
     });
 
     test('an svg rail icon carries the sanitized source', () {

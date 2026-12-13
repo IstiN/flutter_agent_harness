@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/services/host_balance.dart';
+import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/l10n/app_localizations.dart';
@@ -65,6 +67,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         FaProductConfig,
         LocalDriveStore,
         FaProductLogoClickKind,
+        FaProductRailBalance,
         FaProductRailBrand,
         FaProductRailApp,
         FaProductRailLink,
@@ -422,6 +425,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Internal: shared across the wide_layout_shell facade files.
   late final AppLauncherController appLauncherController;
+
+  /// Live host balance behind the rail `balance` entry (see
+  /// [ProductRailBalanceRow]); the refresh no-ops when the profile declares
+  /// no host connection, and stock profiles declare no entry at all.
+  final HostBalanceController hostBalance = HostBalanceController();
   final TextEditingController activitySearchController =
       TextEditingController();
 
@@ -999,6 +1007,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     );
     appLauncherController = AppLauncherController();
     appsStore = widget.appsStore ?? AppsStore(widget.manager.env);
+    if (loadInjectedProductConfig().railBalance != null) {
+      unawaited(hostBalance.refresh());
+    }
     chatController = ChatListController(
       localAdapter: _makeLocalChatAdapter(),
       pinStore:
@@ -1176,6 +1187,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     activityController.dispose();
     chatController.dispose();
     appLauncherController.dispose();
+    hostBalance.dispose();
     activitySearchController.dispose();
     presentationReveal.dispose();
     panelRegistry.removeListener(_onPanelsChanged);
@@ -1592,7 +1604,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
   /// stays a filter, the chats toolbar keeps it). The wide rail consumes
   /// Settings through its pinned bottom slot; the phone dock consumes the
   /// same descriptor as a direct destination.
-  List<MessengerRailDestination> railDestinations() {
+  List<MessengerRailDestination> railDestinations({
+    bool includeProductApps = false,
+  }) {
     final filter = chatController.filter;
     final chatsSelected = section == WideShellSection.chats;
     var unreadChats = 0;
@@ -1707,6 +1721,22 @@ class WideLayoutShellState extends State<WideLayoutShell>
         Icons.grid_view_rounded,
         context.l10n.appsGridTitle,
       ),
+      if (includeProductApps)
+        for (final entry in ProductConfigScope.of(context).rail ?? const [])
+          if (entry case FaProductRailApp appEntry)
+            MessengerRailDestination(
+              rowKey: ValueKey('productRailApp-${appEntry.appId}'),
+              icon:
+                  productRailIconData(appEntry.icon) ??
+                  FaIconThemeData.of(context).resolve(FaSemanticIcon.apps),
+              iconWidget: productRailIconWidget(appEntry.icon),
+              label: panelRailLabel(appEntry),
+              selected:
+                  (appEntry.present &&
+                      appPresentation?.app.id == appEntry.appId) ||
+                  panelRegistry.isOpen(appEntry.appId),
+              onTap: (_) => unawaited(togglePanelApp(appEntry)),
+            ),
       MessengerRailDestination(
         rowKey: const ValueKey('messengerPrimaryNav-settings'),
         icon: Icons.settings_outlined,
@@ -1779,6 +1809,16 @@ class WideLayoutShellState extends State<WideLayoutShell>
               ),
             ),
           );
+        // A live host balance (the amount is fetched at runtime); the row
+        // IS the top-up action — one rail tap opens the purchase page.
+        case FaProductRailBalance balance:
+          rows.add(
+            ProductRailBalanceRow(
+              entry: balance,
+              controller: hostBalance,
+              onTopUp: () => unawaited(openBalanceDestination(balance)),
+            ),
+          );
         case FaProductRailSessionFilters():
           rows.addAll([
             for (final destination in stock)
@@ -1790,7 +1830,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
             MessengerNavRailItem(
               destination: MessengerRailDestination(
                 rowKey: ValueKey('productRailApp-${appEntry.appId}'),
-                icon: Icons.extension_outlined,
+                icon:
+                    productRailIconData(appEntry.icon) ??
+                    FaIconThemeData.of(context).resolve(FaSemanticIcon.apps),
                 iconWidget: productRailIconWidget(appEntry.icon),
                 label: panelRailLabel(appEntry),
                 // gh-2620 review T8: the row reflects the open panel —
@@ -1803,6 +1845,17 @@ class WideLayoutShellState extends State<WideLayoutShell>
       }
     }
     return rows;
+  }
+
+  /// The balance row's tap: a declared bundled balance app opens in the
+  /// standard app presentation (packages + top-up history in-product);
+  /// otherwise the host's purchase page opens externally.
+  Future<void> openBalanceDestination(FaProductRailBalance entry) async {
+    if (entry.appId case final appId?) {
+      await togglePanelApp(FaProductRailApp(appId: appId, present: true));
+      return;
+    }
+    await launchExternal(entry.topUpUrl, 'rail balance top-up');
   }
 
   /// The rail brand tile's tap for the profile's `brand.logoClick`: the

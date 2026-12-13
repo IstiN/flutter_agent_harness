@@ -1969,7 +1969,13 @@ void main() {
     test('a material-name rail app icon rides unvalidated as a name', () async {
       final json = _profile()
         ..['rail'] = [
-          {'type': 'app', 'id': 'crm', 'dock': 'right', 'icon': 'payments'},
+          {
+            'type': 'app',
+            'id': 'crm',
+            'dock': 'right',
+            'icon': 'payments',
+            'present': true,
+          },
         ];
       final emitted = await buildEmitted(json, 'branded-panels-material');
       final rail = emitted['rail'] as List<Object?>;
@@ -1978,7 +1984,57 @@ void main() {
         'id': 'crm',
         'dock': 'right',
         'icon': 'payments',
+        'present': true,
       });
+    });
+
+    test(
+      'a rail app title survives into the emitted runtime profile',
+      () async {
+        final json = _profile()
+          ..['rail'] = [
+            {'type': 'app', 'id': 'keys', 'title': 'Ключи', 'present': true},
+          ];
+        final emitted = await buildEmitted(json, 'branded-rail-app-title');
+        final rail = emitted['rail'] as List<Object?>;
+        expect(rail.single, {
+          'type': 'app',
+          'id': 'keys',
+          'title': 'Ключи',
+          'present': true,
+        });
+        expect(
+          FaProductConfig.fromJson(emitted).rail!.single,
+          isA<FaProductRailApp>().having((e) => e.title, 'title', 'Ключи'),
+        );
+      },
+    );
+
+    test('a rail balance entry rides the emitted runtime profile', () async {
+      final json = _profile()
+        ..['rail'] = [
+          {
+            'type': 'balance',
+            'title': 'Баланс',
+            'icon': 'payments',
+            'topUpUrl': 'https://www.aiin.by/app/',
+            'appId': 'balance',
+          },
+        ];
+      final emitted = await buildEmitted(json, 'branded-rail-balance');
+      expect(emitted['rail'], [
+        {
+          'type': 'balance',
+          'title': 'Баланс',
+          'icon': 'payments',
+          'topUpUrl': 'https://www.aiin.by/app/',
+          'appId': 'balance',
+        },
+      ]);
+      final balance = FaProductConfig.fromJson(emitted).railBalance!;
+      expect(balance.title, 'Баланс');
+      expect(balance.topUpUrl, Uri.parse('https://www.aiin.by/app/'));
+      expect(balance.appId, 'balance');
     });
 
     test(
@@ -2053,6 +2109,7 @@ void main() {
     test('flutterApps ride the emitted profile; stock emits neither', () async {
       final json = _profile()
         ..['panels'] = 'single'
+        ..['bundledApps'] = ['pricing', 'keys']
         ..['flutterApps'] = [
           {
             'id': 'clock',
@@ -2067,8 +2124,10 @@ void main() {
       expect(apps, hasLength(1));
       expect((apps.single as Map<String, Object?>)['entry'], 'clockPanelEntry');
       expect(emitted['panels'], 'single');
+      expect(emitted['bundledApps'], ['pricing', 'keys']);
       final plain = await buildEmitted(_profile(), 'branded-panels-plain');
       expect(plain.containsKey('flutterApps'), isFalse);
+      expect(plain.containsKey('bundledApps'), isFalse);
       expect(plain.containsKey('panels'), isFalse);
     });
   });
