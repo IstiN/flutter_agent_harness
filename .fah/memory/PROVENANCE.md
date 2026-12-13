@@ -1,6 +1,6 @@
 # Provenance — restored project memory (PR #2619) + gh-2626 revisit
 
-The project-memory corpus under `.fah/memory/` holds **798 live notes and
+The project-memory corpus under `.fah/memory/` holds **799 live notes and
 172 tombstones**. The original corpus (955 live notes and 6 tombstones) was
 restored by `MemoryHistoryRecovery` + `MemoryFileMirror.projectTo` from the
 pre-gh-2185 project memory (gh-2607, "zero silent losses" auditable from
@@ -34,14 +34,20 @@ tag-train recovery addendum), and one with the gh-2753 rework lap
 dev-review lane's PR↔ticket discovery gotcha: the matcher reads the PR
 title/head branch only, never the body, so a PR linked to an epic only
 through body text is invisible to the epic's lane and its
-"no verdict found" gate fails — carry the ticket key in the PR title):
-**798** live notes total. This record is
+"no verdict found" gate fails — carry the ticket key in the PR title),
+and one with the gh-2755 ci-red recovery (n_1036_5eff — the
+dead-fa-m5 zombie recipe: a self-hosted runner killed mid-job hangs its
+job `in_progress` forever (timeout-minutes is runner-enforced), the
+gh-1903 read-only watcher burns its 200-min bound, `in_flight()` then
+makes every next train adopt-watch the corpse — `gh run cancel` the
+child + `gh run rerun --failed` the tag train):
+**799** live notes total. This record is
 documentation pinned by `test/memory/provenance_record_test.dart` — update
 both together.
 
 ## Counts (after the gh-2626 revisit)
 
-- 798 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
+- 799 live notes (`notes/`) + 172 tombstones (`deleted/`); no id collisions.
   - gh-2626 baseline: 791 live (790 restored keepers + 1 post-revisit
     re-add).
   - +2 post-restore additions (gh-2635, PR #2652 rework): n_1031_7fb8
@@ -60,6 +66,12 @@ both together.
     lane's PR↔ticket matcher reads the PR title/head branch only —
     epic-linked work must carry the ticket key in the PR title) —
     landed with PR #2753.
+  - +1 gh-2755 ci-red recovery addition: n_1036_5eff (the dead-fa-m5
+    zombie recipe: self-hosted `timeout-minutes` is runner-enforced, so a
+    runner killed mid-job hangs its job `in_progress` forever; the
+    gh-1903 read-only watcher burns its full bound and `in_flight()`
+    makes every next train adopt-watch the corpse — cancel the child,
+    `gh run rerun --failed` the tag train) — landed with PR #2756.
 - gh-2626 pass: 164 permanent deletions + 2 delete-then-re-add
   (n_0451_138e, n_0452_49a4); 3 notes kept with open questions for the
   owner (see the revisit report).
