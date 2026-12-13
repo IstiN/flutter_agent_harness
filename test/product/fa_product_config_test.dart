@@ -99,8 +99,9 @@ void main() {
 
     test('cloud remains off without the explicit flag or an endpoint', () {
       expect(
-        FaProductConfig.fromJson(_valid(featureFlags: <Object?>[]))
-            .cloudSyncEnabled,
+        FaProductConfig.fromJson(
+          _valid(featureFlags: <Object?>[]),
+        ).cloudSyncEnabled,
         isFalse,
       );
       expect(
@@ -280,26 +281,29 @@ void main() {
       },
     );
 
-    test('account namespace uses immutable subject, isolates switches, hides raw ids', () {
-      final config = FaProductConfig.fromJson(_valid());
-      const a = CloudIdentity(
-        tenantId: 'tenant-a',
-        subject: 'subject-a',
-        deviceId: 'device-a',
-        authGeneration: 1,
-      );
-      const b = CloudIdentity(
-        tenantId: 'tenant-a',
-        subject: 'subject-b',
-        deviceId: 'device-a',
-        authGeneration: 1,
-      );
-      final aNamespace = config.accountNamespace(a, 1);
-      expect(aNamespace, isNot(config.accountNamespace(b, 1)));
-      expect(aNamespace, isNot(contains('tenant-a')));
-      expect(aNamespace, isNot(contains('subject-a')));
-      expect(aNamespace, config.accountNamespace(a.nextGeneration(), 1));
-    });
+    test(
+      'account namespace uses immutable subject, isolates switches, hides raw ids',
+      () {
+        final config = FaProductConfig.fromJson(_valid());
+        const a = CloudIdentity(
+          tenantId: 'tenant-a',
+          subject: 'subject-a',
+          deviceId: 'device-a',
+          authGeneration: 1,
+        );
+        const b = CloudIdentity(
+          tenantId: 'tenant-a',
+          subject: 'subject-b',
+          deviceId: 'device-a',
+          authGeneration: 1,
+        );
+        final aNamespace = config.accountNamespace(a, 1);
+        expect(aNamespace, isNot(config.accountNamespace(b, 1)));
+        expect(aNamespace, isNot(contains('tenant-a')));
+        expect(aNamespace, isNot(contains('subject-a')));
+        expect(aNamespace, config.accountNamespace(a.nextGeneration(), 1));
+      },
+    );
 
     test(
       'generation advance fences old work without moving the account cache',
@@ -1002,13 +1006,17 @@ void main() {
         expect(FaProductConfig.stock.headerLinks, isEmpty);
         expect(FaProductConfig.fromJson(_valid()).headerLinks, isEmpty);
         expect(
-          FaProductConfig.fromJson({..._valid(), 'headerLinks': null})
-              .headerLinks,
+          FaProductConfig.fromJson({
+            ..._valid(),
+            'headerLinks': null,
+          }).headerLinks,
           isEmpty,
         );
         expect(
-          FaProductConfig.fromJson({..._valid(), 'headerLinks': <Object?>[]})
-              .headerLinks,
+          FaProductConfig.fromJson({
+            ..._valid(),
+            'headerLinks': <Object?>[],
+          }).headerLinks,
           isEmpty,
         );
       },
@@ -1304,7 +1312,13 @@ void main() {
         'productId': 'p',
         'displayName': 'Test',
         'rail': [
-          {'type': 'app', 'id': 'pricing', 'dock': 'left', 'icon': 'payments'},
+          {
+            'type': 'app',
+            'id': 'pricing',
+            'dock': 'left',
+            'icon': 'payments',
+            'present': true,
+          },
         ],
       });
       final app = config.rail!.single as FaProductRailApp;
@@ -1312,6 +1326,7 @@ void main() {
       expect(app.dock, FaProductPanelDock.left);
       expect(app.icon, isA<FaProductMaterialIcon>());
       expect((app.icon as FaProductMaterialIcon).name, 'payments');
+      expect(app.present, isTrue);
     });
 
     test('dock defaults to auto and may be omitted with the icon', () {
@@ -1325,6 +1340,7 @@ void main() {
       final app = config.rail!.single as FaProductRailApp;
       expect(app.dock, FaProductPanelDock.auto);
       expect(app.icon, isNull);
+      expect(app.present, isFalse);
     });
 
     test('an svg rail icon carries the sanitized source', () {

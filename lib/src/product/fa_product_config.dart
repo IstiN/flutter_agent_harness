@@ -158,6 +158,7 @@ final class FaProductRailApp extends FaProductRailEntry {
     required this.appId,
     this.dock = FaProductPanelDock.auto,
     this.icon,
+    this.present = false,
   });
 
   final String appId;
@@ -168,6 +169,10 @@ final class FaProductRailApp extends FaProductRailEntry {
 
   /// Null renders icon-less (like rail links).
   final FaProductRailIcon? icon;
+
+  /// Open the JSR app through the standard Apps presentation (icon, pin,
+  /// fullscreen and app actions) instead of the dock-specific panel chrome.
+  final bool present;
 }
 
 /// One declarative embedded Flutter module (gh-2620 `flutterApps`): the
@@ -924,7 +929,12 @@ final class FaProductConfig {
       where: 'rail[$index] app',
     );
     if (!iconOk) return null;
-    return FaProductRailApp(appId: id, dock: dock, icon: icon);
+    return FaProductRailApp(
+      appId: id,
+      dock: dock,
+      icon: icon,
+      present: entry['present'] == true,
+    );
   }
 
   /// The rail-app `dock` field: "left"/"right"/"auto" (default auto);

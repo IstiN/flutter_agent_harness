@@ -1969,7 +1969,13 @@ void main() {
     test('a material-name rail app icon rides unvalidated as a name', () async {
       final json = _profile()
         ..['rail'] = [
-          {'type': 'app', 'id': 'crm', 'dock': 'right', 'icon': 'payments'},
+          {
+            'type': 'app',
+            'id': 'crm',
+            'dock': 'right',
+            'icon': 'payments',
+            'present': true,
+          },
         ];
       final emitted = await buildEmitted(json, 'branded-panels-material');
       final rail = emitted['rail'] as List<Object?>;
@@ -1978,6 +1984,7 @@ void main() {
         'id': 'crm',
         'dock': 'right',
         'icon': 'payments',
+        'present': true,
       });
     });
 

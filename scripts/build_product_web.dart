@@ -783,6 +783,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
             'type': 'app',
             'id': app.appId,
             if (app.dock != FaProductPanelDock.auto) 'dock': app.dock.name,
+            if (app.present) 'present': true,
             if (app.icon case final icon?)
               'icon': switch (icon) {
                 FaProductMaterialIcon(:final name) => name,
