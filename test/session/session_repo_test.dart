@@ -785,6 +785,109 @@ void main() {
     });
   });
 
+  group('lastMessageAt listing scan', () {
+    test(
+      'reads the newest real message instead of only the header/mtime',
+      () async {
+        final session = await repo.create(
+          JsonlSessionCreateOptions(cwd: '/work'),
+        );
+        final appended = await session.appendMessage(UserMessage.text('hello'));
+        final record = (await session.getEntry(appended))!;
+        final metadata = await session.getMetadata();
+        final lastMessage = await repo.readLastMessageAt(metadata.path);
+        expect(lastMessage, record.timestamp);
+      },
+    );
+
+    test('skips tool messages and walks older tail blocks', () async {
+      final session = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      final appended = await session.appendMessage(UserMessage.text('real'));
+      final expected = (await session.getEntry(appended))!.timestamp;
+      final payload = List.filled(512, 'x').join();
+      for (var i = 0; i < 8; i++) {
+        await session.appendMessage(
+          ToolResultMessage(
+            toolCallId: 'call_$i',
+            toolName: 'bash',
+            content: [TextContent(text: payload)],
+            isError: false,
+            timestamp: DateTime.now().toUtc(),
+          ),
+        );
+      }
+      final metadata = await session.getMetadata();
+      expect(
+        await repo.readLastMessageAt(metadata.path, blockBytes: 1024),
+        expected,
+      );
+    });
+
+    test(
+      'stops after eight blocks instead of scanning the whole file',
+      () async {
+        final session = await repo.create(
+          JsonlSessionCreateOptions(cwd: '/work'),
+        );
+        await session.appendMessage(UserMessage.text('older than the scan'));
+        final payload = List.filled(512, 'x').join();
+        for (var i = 0; i < 300; i++) {
+          await session.appendMessage(
+            ToolResultMessage(
+              toolCallId: 'call_$i',
+              toolName: 'bash',
+              content: [TextContent(text: payload)],
+              isError: false,
+              timestamp: DateTime.now().toUtc(),
+            ),
+          );
+        }
+        final metadata = await session.getMetadata();
+        expect(
+          await repo.readLastMessageAt(metadata.path, blockBytes: 256),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'a corrupt tail is non-fatal and preserves the valid timestamp',
+      () async {
+        final session = await repo.create(
+          JsonlSessionCreateOptions(cwd: '/work'),
+        );
+        final appended = await session.appendMessage(UserMessage.text('hello'));
+        final expected = (await session.getEntry(appended))!.timestamp;
+        final metadata = await session.getMetadata();
+        await fs.appendFile(metadata.path, '{broken json\n');
+        expect(await repo.readLastMessageAt(metadata.path), expected);
+        expect((await repo.list()).map((m) => m.id), contains(metadata.id));
+        expect(await repo.readLastMessageAt('/sessions/missing.jsonl'), isNull);
+      },
+    );
+
+    test(
+      'mapBounded preserves order with at most 16 tasks in flight',
+      () async {
+        var active = 0;
+        var maxActive = 0;
+        final values = List<int>.generate(40, (i) => i);
+        final result = await repo.mapBounded(values, (value) async {
+          active++;
+          if (active > maxActive) maxActive = active;
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+          active--;
+          return value * 2;
+        });
+        expect(result, values.map((v) => v * 2));
+        expect(maxActive, greaterThan(1));
+        expect(maxActive, lessThanOrEqualTo(16));
+      },
+    );
+  });
+
   group('sortSessionsCurrentFolderFirst', () {
     // Base instant + n minutes, for readable timestamps.
     SessionMetadata meta(String id, String cwd, int createdMin, int activeMin) {
@@ -795,6 +898,7 @@ void main() {
         cwd: cwd,
         path: '/sessions/$id.jsonl',
         lastUpdatedAt: base.add(Duration(minutes: activeMin)),
+        lastMessageAt: base.add(Duration(minutes: activeMin)),
       );
     }
 
@@ -834,6 +938,28 @@ void main() {
         sortSessionsCurrentFolderFirst(sessions, '/work').map((m) => m.id),
         ['a', 'b'],
       );
+    });
+
+    test('open/hydration mtime never outranks the last real message', () {
+      final base = DateTime.utc(2026, 1, 1);
+      final opened = SessionMetadata(
+        id: 'opened',
+        createdAt: base,
+        cwd: '/work',
+        path: '/sessions/opened.jsonl',
+        lastUpdatedAt: base.add(const Duration(hours: 5)),
+        lastMessageAt: base.add(const Duration(minutes: 10)),
+      );
+      final answered = SessionMetadata(
+        id: 'answered',
+        createdAt: base.add(const Duration(minutes: 1)),
+        cwd: '/work',
+        path: '/sessions/answered.jsonl',
+        lastUpdatedAt: base.add(const Duration(minutes: 2)),
+        lastMessageAt: base.add(const Duration(minutes: 60)),
+      );
+      expect(compareSessionLastMessage(opened, answered), greaterThan(0));
+      expect(compareSessionLastMessage(answered, opened), lessThan(0));
     });
 
     test('no current cwd keeps the plain activity order', () {

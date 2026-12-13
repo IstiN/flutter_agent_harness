@@ -197,6 +197,16 @@ void main() {
     final yesterday = DateTime.now().subtract(const Duration(days: 1));
     header['timestamp'] = yesterday.toIso8601String();
     lines[0] = jsonEncode(header);
+    // Age the records too: the listing now sorts by the newest real
+    // message, so backdating only the header no longer makes a session old.
+    for (var i = 1; i < lines.length; i++) {
+      if (lines[i].trim().isEmpty) continue;
+      final record = jsonDecode(lines[i]) as Map<String, dynamic>;
+      if (record.containsKey('timestamp')) {
+        record['timestamp'] = yesterday.toIso8601String();
+        lines[i] = jsonEncode(record);
+      }
+    }
     (await env.writeFile(metadata.path, lines.join('\n'))).getOrThrow();
     env.setMtime(metadata.path, yesterday.millisecondsSinceEpoch);
     return (await repo.list()).firstWhere((m) => m.id == metadata.id);
@@ -244,6 +254,36 @@ void main() {
     final meta = await persistSession(userText: 'hi');
     expect(await manager.readSessionNames([meta]), isEmpty);
   });
+
+  test('withLastMessages keeps a stale row when its tail read fails', () async {
+    final stale = await persistSession(userText: 'will disappear');
+    await env.remove(stale.path);
+    final enriched = await manager.withLastMessages([stale]);
+    expect(enriched.single.id, stale.id);
+    expect(enriched.single.lastMessageAt, isNull);
+  });
+
+  test(
+    'withLastMessages reuses the fingerprint and refreshes on append',
+    () async {
+      final created = await persistSession(userText: 'first');
+      Future<SessionMetadata> listed() async =>
+          (await repo.list()).firstWhere((m) => m.id == created.id);
+
+      final first = (await manager.withLastMessages([await listed()])).single;
+      expect(first.lastMessageAt, isNotNull);
+      final cached = (await manager.withLastMessages([await listed()])).single;
+      expect(cached.lastMessageAt, first.lastMessageAt);
+
+      final session = await repo.open(created);
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await session.appendMessage(UserMessage.text('second'));
+      final refreshed = (await manager.withLastMessages([
+        await listed(),
+      ])).single;
+      expect(refreshed.lastMessageAt!.isAfter(first.lastMessageAt!), isTrue);
+    },
+  );
 
   testWidgets('shows the session_info name; the app-local rename wins', (
     tester,

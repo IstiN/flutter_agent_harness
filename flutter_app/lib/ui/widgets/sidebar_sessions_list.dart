@@ -123,6 +123,12 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
 
+  List<SessionMetadata>? _activitySessions;
+  String? _activityFingerprint;
+
+  List<SessionMetadata> get _visiblePersistedSessions =>
+      _activitySessions ?? widget.persistedSessions;
+
   void _onChanged() {
     if (mounted) setState(() {});
   }
@@ -145,6 +151,23 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     widget.manager.addListener(_onChanged);
     widget.sessionNamesStore?.addListener(_onChanged);
     HardwareKeyboard.instance.addHandler(_onKey);
+    unawaited(_warmLastMessages());
+  }
+
+  Future<void> _warmLastMessages() async {
+    final sessions = widget.persistedSessions;
+    final fingerprint = sessions
+        .map(
+          (m) =>
+              '${m.id}:${m.sizeBytes}:${m.lastUpdatedAt?.millisecondsSinceEpoch}',
+        )
+        .join('|');
+    if (fingerprint == _activityFingerprint) return;
+    _activityFingerprint = fingerprint;
+    if (sessions.isEmpty) return;
+    final enriched = await widget.manager.withLastMessages(sessions);
+    if (!mounted || fingerprint != _activityFingerprint) return;
+    setState(() => _activitySessions = enriched);
   }
 
   @override
@@ -160,6 +183,7 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
       oldWidget.sessionNamesStore?.removeListener(_onChanged);
       widget.sessionNamesStore?.addListener(_onChanged);
     }
+    unawaited(_warmLastMessages());
   }
 
   @override
@@ -233,15 +257,14 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   // ---------------------------------------------------------------------------
 
   Widget _buildExpanded(FahColors colors) {
+    final persistedSessions = _visiblePersistedSessions;
     final live = widget.manager.sessions;
     final liveIds = live.map((s) => s.id).toSet();
     // A session keeps the folder it was created in: the live env reports
     // the app's CURRENT mount for every session, so prefer the persisted
     // metadata's cwd — otherwise a tile's folder flips when it opens.
-    final persistedCwdById = {
-      for (final m in widget.persistedSessions) m.id: m.cwd,
-    };
-    final persistedById = {for (final m in widget.persistedSessions) m.id: m};
+    final persistedCwdById = {for (final m in persistedSessions) m.id: m.cwd};
+    final persistedById = {for (final m in persistedSessions) m.id: m};
     // Live sessions plus the persisted ones not currently open — the full
     // on-disk history stays reachable from the sidebar, like the mobile
     // chat sheet's persisted tail.
@@ -256,25 +279,24 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
           createdAt: persistedById[session.id]?.createdAt ?? session.createdAt,
           lastUpdatedAt:
               persistedById[session.id]?.lastUpdatedAt ?? session.lastUpdatedAt,
+          lastMessageAt: persistedById[session.id]?.lastMessageAt,
           cwd: persistedCwdById[session.id] ?? session.service.env.sessionCwd,
           live: session,
         ),
-      for (final metadata in widget.persistedSessions)
+      for (final metadata in persistedSessions)
         if (!liveIds.contains(metadata.id))
           SessionEntry(
             id: metadata.id,
             createdAt: metadata.createdAt,
             lastUpdatedAt: metadata.lastUpdatedAt ?? metadata.createdAt,
+            lastMessageAt: metadata.lastMessageAt,
             cwd: metadata.cwd,
             persisted: metadata,
           ),
-      // STABLE order: sort by CREATION time, not activity. An activity sort
-      // reshuffles the list on every switch — the just-archived session's
-      // file mtime bumps to now and the re-keyed live slot gets a fresh
-      // stamp, so the row you clicked teleports ("сессии прыгают").
-      // Creation time never changes: clicking moves only the dot, a new
-      // session still lands on top.
-    ]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      // Newest REAL message first. File mtime is deliberately excluded:
+      // opening, hydration and tool/ledger writes must not move a row.
+      // createdAt + id are the deterministic fallback for empty sessions.
+    ]..sort(_compareSessionEntriesByLastMessage);
     // Live search (issue #200): a pure filter over the in-memory
     // projection — zero I/O. Name matches rank first; a blank query
     // keeps the list exactly as it was.
@@ -425,7 +447,7 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     final entry = row.entry!;
     final tile = SessionTile(
       title: _titleFor(entry, subagent: row.isChild),
-      subtitle: sessionTileSubtitle(entry.lastUpdatedAt),
+      subtitle: sessionTileSubtitle(entry.lastMessageAt ?? entry.createdAt),
       // The folder basename IS the group header — a per-tile cwd label
       // would duplicate it.
       cwd: null,
@@ -543,6 +565,7 @@ final class SessionEntry {
     required this.id,
     required this.createdAt,
     required this.lastUpdatedAt,
+    this.lastMessageAt,
     this.cwd,
     this.live,
     this.persisted,
@@ -555,6 +578,10 @@ final class SessionEntry {
   /// Yesterday / May 7" group headers so active sessions stay on top.
   final DateTime lastUpdatedAt;
 
+  /// Newest user/assistant message; the only timestamp that reorders the
+  /// sidebar. Null for a new session until its first real message.
+  final DateTime? lastMessageAt;
+
   /// The session's working directory at creation time (CLI sessions store
   /// the host cwd; macOS app sessions store the Fa sandbox root). Drives
   /// the folder label rendered next to the title so the user can tell at
@@ -562,6 +589,15 @@ final class SessionEntry {
   final String? cwd;
   final FlutterManagedSession? live;
   final SessionMetadata? persisted;
+}
+
+int _compareSessionEntriesByLastMessage(SessionEntry a, SessionEntry b) {
+  final byMessage = (b.lastMessageAt ?? b.createdAt).compareTo(
+    a.lastMessageAt ?? a.createdAt,
+  );
+  if (byMessage != 0) return byMessage;
+  final byCreation = b.createdAt.compareTo(a.createdAt);
+  return byCreation != 0 ? byCreation : a.id.compareTo(b.id);
 }
 
 /// tile (a parent heads its subagent children: [childCount] > 0 plus the
