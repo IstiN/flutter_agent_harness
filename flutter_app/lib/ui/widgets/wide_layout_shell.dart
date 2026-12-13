@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 
 import 'package:fa/apps/app_tile_host.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/services/host_balance.dart';
+import 'package:fa/services/product_config_loader.dart';
 import 'package:fa/apps/js_app_engine.dart' show JsAppEngine;
 import 'package:fa/apps/js_app_navigation.dart';
 import 'package:fa/l10n/app_localizations.dart';
@@ -65,6 +67,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart'
         FaProductConfig,
         LocalDriveStore,
         FaProductLogoClickKind,
+        FaProductRailBalance,
         FaProductRailBrand,
         FaProductRailApp,
         FaProductRailLink,
@@ -411,6 +414,11 @@ class WideLayoutShellState extends State<WideLayoutShell>
 
   /// Internal: shared across the wide_layout_shell facade files.
   late final AppLauncherController appLauncherController;
+
+  /// Live host balance behind the rail `balance` entry (see
+  /// [ProductRailBalanceRow]); the refresh no-ops when the profile declares
+  /// no host connection, and stock profiles declare no entry at all.
+  final HostBalanceController hostBalance = HostBalanceController();
   final TextEditingController activitySearchController =
       TextEditingController();
 
@@ -982,6 +990,9 @@ class WideLayoutShellState extends State<WideLayoutShell>
     );
     appLauncherController = AppLauncherController();
     appsStore = widget.appsStore ?? AppsStore(widget.manager.env);
+    if (loadInjectedProductConfig().railBalance != null) {
+      unawaited(hostBalance.refresh());
+    }
     chatController = ChatListController(
       localAdapter: _makeLocalChatAdapter(),
       pinStore:
@@ -1071,6 +1082,7 @@ class WideLayoutShellState extends State<WideLayoutShell>
     activityController.dispose();
     chatController.dispose();
     appLauncherController.dispose();
+    hostBalance.dispose();
     activitySearchController.dispose();
     presentationReveal.dispose();
     panelRegistry.removeListener(_onPanelsChanged);
@@ -1685,6 +1697,18 @@ class WideLayoutShellState extends State<WideLayoutShell>
                 label: link.label,
                 selected: false,
                 onTap: (_) => unawaited(launchExternal(link.url, 'rail link')),
+              ),
+            ),
+          );
+        // A live host balance (the amount is fetched at runtime); the row
+        // IS the top-up action — one rail tap opens the purchase page.
+        case FaProductRailBalance balance:
+          rows.add(
+            ProductRailBalanceRow(
+              entry: balance,
+              controller: hostBalance,
+              onTopUp: () => unawaited(
+                launchExternal(balance.topUpUrl, 'rail balance top-up'),
               ),
             ),
           );

@@ -1133,6 +1133,47 @@ void main() {
       );
     });
 
+    test('parses a balance entry and drops malformed ones', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {
+            'type': 'balance',
+            'title': ' Баланс ',
+            'icon': 'payments',
+            'topUpUrl': ' https://www.aiin.by/app/ ',
+          },
+        ],
+      });
+      final balance = config.railBalance!;
+      expect(balance.title, 'Баланс');
+      expect(balance.icon, 'payments');
+      expect(balance.topUpUrl, Uri.parse('https://www.aiin.by/app/'));
+      expect(FaProductConfig.stock.railBalance, isNull);
+
+      final warnings = <String>[];
+      final dropped = FaProductConfig.fromJson({
+        ..._valid(),
+        'rail': [
+          {'type': 'balance'},
+          {'type': 'balance', 'topUpUrl': 'not-a-url'},
+          {
+            'type': 'balance',
+            'topUpUrl': 'https://example.com/buy',
+            'icon': 'not_an_icon',
+          },
+          {'type': 'balance', 'topUpUrl': 'https://example.com/buy'},
+        ],
+      }, onWarning: warnings.add);
+      expect(dropped.rail, hasLength(1));
+      expect(
+        dropped.railBalance!.topUpUrl,
+        Uri.parse('https://example.com/buy'),
+      );
+      expect(dropped.railBalance!.title, isNull);
+      expect(warnings.length, 3);
+    });
+
     test(
       'rail links drop malformed entries with warnings, keeping the rest',
       () {

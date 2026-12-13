@@ -1,6 +1,7 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 
 import 'package:fa/ui/widgets/messenger_nav_rail.dart';
+import 'package:fa/services/host_balance.dart';
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:fa/ui/widgets/product_rail.dart';
 import 'package:fa_ui/fa_ui.dart' show FaVisualDirection, buildFaTheme;
@@ -64,6 +65,34 @@ void main() {
       );
       expect(productRailIconData(null), isNull);
     });
+  });
+
+  group('ProductRailBalanceRow', () {
+    testWidgets(
+      'renders the title and the live amount; the row is the top-up',
+      (tester) async {
+        final controller = HostBalanceController()..debugAmount(500.971502);
+        var topUps = 0;
+        await tester.pumpWidget(
+          _wrap(
+            ProductRailBalanceRow(
+              entry: FaProductRailBalance(
+                topUpUrl: Uri.parse('https://www.aiin.by/app/'),
+                title: 'Баланс',
+              ),
+              controller: controller,
+              onTopUp: () => topUps++,
+            ),
+          ),
+        );
+        expect(find.text('Баланс'), findsOneWidget);
+        expect(find.text('500.97 BYN'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('productRailBalanceRow')));
+        expect(topUps, 1);
+        controller.dispose();
+      },
+    );
   });
 
   group('ProductRailBrandRow', () {

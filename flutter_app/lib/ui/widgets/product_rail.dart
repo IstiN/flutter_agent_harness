@@ -1,8 +1,10 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 
 import 'package:fa/ui/widgets/fa_mark.dart' show FaBrandTile;
+import 'package:fa/services/host_balance.dart';
 import 'package:fa/ui/widgets/messenger_nav_rail.dart' show MessengerNavRail;
 import 'package:fa/ui/widgets/product_brand.dart';
+import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -66,6 +68,77 @@ IconData? productRailIconData(FaProductRailIcon? icon) => switch (icon) {
   FaProductMaterialIcon(:final name) => productRailIcon(name),
   _ => null,
 };
+
+/// The live host-balance row (a `balance` rail entry): the product icon and
+/// title sit above the amount fetched by [HostBalanceController], and the
+/// whole row is the top-up action (the host's purchase page opens
+/// externally). Rendered only when the profile declares the entry, so stock
+/// shells never see it and never fetch.
+class ProductRailBalanceRow extends StatelessWidget {
+  const ProductRailBalanceRow({
+    super.key,
+    required this.entry,
+    required this.controller,
+    required this.onTopUp,
+  });
+
+  final FaProductRailBalance entry;
+  final HostBalanceController controller;
+  final VoidCallback onTopUp;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = FaDesignTokens.of(context);
+    final title = entry.title ?? 'Balance';
+    return SizedBox(
+      key: const ValueKey('productRailBalanceRow'),
+      width: MessengerNavRail.width,
+      child: Semantics(
+        button: true,
+        label: title,
+        child: InkWell(
+          onTap: onTopUp,
+          borderRadius: BorderRadius.circular(12),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  productRailIcon(entry.icon ?? 'payments') ??
+                      productRailIcon('payments')!,
+                  size: 22,
+                  color: tokens.ink2,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: tokens.ink2, fontSize: 11),
+                ),
+                const SizedBox(height: 2),
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (context, _) => Text(
+                    controller.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.ink1,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The rail icon for a gh-2620 app entry: a Material name resolves through
 /// [productRailIcon]; a `{svg}` source renders through `flutter_svg` —

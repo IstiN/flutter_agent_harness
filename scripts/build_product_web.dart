@@ -771,6 +771,12 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
         switch (entry) {
           FaProductRailBrand() => {'type': 'brand'},
           FaProductRailSessionFilters() => {'type': 'sessionFilters'},
+          FaProductRailBalance balance => {
+            'type': 'balance',
+            'title': ?balance.title,
+            'icon': ?balance.icon,
+            'topUpUrl': balance.topUpUrl.toString(),
+          },
           FaProductRailLink() => {
             'type': 'link',
             'label': entry.label,

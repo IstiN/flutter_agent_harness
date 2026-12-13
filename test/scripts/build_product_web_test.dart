@@ -2010,6 +2010,30 @@ void main() {
       },
     );
 
+    test('a rail balance entry rides the emitted runtime profile', () async {
+      final json = _profile()
+        ..['rail'] = [
+          {
+            'type': 'balance',
+            'title': 'Баланс',
+            'icon': 'payments',
+            'topUpUrl': 'https://www.aiin.by/app/',
+          },
+        ];
+      final emitted = await buildEmitted(json, 'branded-rail-balance');
+      expect(emitted['rail'], [
+        {
+          'type': 'balance',
+          'title': 'Баланс',
+          'icon': 'payments',
+          'topUpUrl': 'https://www.aiin.by/app/',
+        },
+      ]);
+      final balance = FaProductConfig.fromJson(emitted).railBalance!;
+      expect(balance.title, 'Баланс');
+      expect(balance.topUpUrl, Uri.parse('https://www.aiin.by/app/'));
+    });
+
     test(
       'a malformed staged svg fails the build with the reason (AC2)',
       () async {

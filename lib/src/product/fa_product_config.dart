@@ -108,6 +108,24 @@ final class FaProductRailLink extends FaProductRailEntry {
   final String? icon;
 }
 
+/// A live host-balance row: the shell reads `{hostConnection.baseUrl}/balance`
+/// with the adopted host session (the JWT never leaves Dart) and shows the
+/// amount in the wide rail and in the narrow More sheet. The tap opens
+/// [topUpUrl] — the host's purchase page — in the external browser. Stock
+/// profiles declare no such entry, render nothing and never fetch.
+final class FaProductRailBalance extends FaProductRailEntry {
+  const FaProductRailBalance({required this.topUpUrl, this.title, this.icon});
+
+  /// Optional row label; the shell falls back to `Balance` when omitted.
+  final String? title;
+
+  /// One of [faProductRailIconNames]; null uses the payments glyph.
+  final String? icon;
+
+  /// Absolute http(s) purchase page opened by the top-up tap.
+  final Uri topUpUrl;
+}
+
 /// The stock session-filter group (All/Unread/Local/Networks/Channels/
 /// Activity/Apps semantics — whatever the shell offers today). Absent from
 /// the profile's `rail` list only when the host wants a product-only rail.
@@ -374,6 +392,15 @@ final class FaProductConfig {
   /// Whether the rail renders the stock session-filter group.
   bool get railHasSessionFilters =>
       rail?.any((entry) => entry is FaProductRailSessionFilters) ?? false;
+
+  /// The declared host-balance row, if any (null on stock profiles — the
+  /// shell then renders nothing and never fetches `/balance`).
+  FaProductRailBalance? get railBalance {
+    for (final entry in rail ?? const <FaProductRailEntry>[]) {
+      if (entry is FaProductRailBalance) return entry;
+    }
+    return null;
+  }
 
   /// The embedded Flutter modules (gh-2620 `flutterApps`): empty on stock
   /// and undeclared profiles — the block is build-time only (I3).
@@ -874,6 +901,8 @@ final class FaProductConfig {
         return const FaProductRailSessionFilters();
       case 'link':
         return _parseRailLink(entry, index: index, warn: warn);
+      case 'balance':
+        return _parseRailBalance(entry, index: index, warn: warn);
       case 'app':
         return _parseUniqueRailApp(
           entry,
@@ -1186,6 +1215,38 @@ final class FaProductConfig {
       return null;
     }
     return FaProductRailLink(label: label, url: uri, icon: icon as String?);
+  }
+
+  /// One `balance` rail entry: only [FaProductRailBalance.topUpUrl] is
+  /// mandatory — the amount itself is fetched at runtime, never declared in
+  /// the profile. A malformed entry drops with a warning like a bad link.
+  static FaProductRailBalance? _parseRailBalance(
+    Map<dynamic, dynamic> entry, {
+    required int index,
+    required void Function(String message) warn,
+  }) {
+    final rawUrl = entry['topUpUrl'];
+    final uri = _headerLinkUri(rawUrl is String ? rawUrl.trim() : '');
+    final title = entry['title'];
+    final icon = entry['icon'];
+    final validTitle =
+        title == null || (title is String && title.trim().isNotEmpty);
+    final validIcon =
+        icon == null ||
+        (icon is String && faProductRailIconNames.contains(icon));
+    if (uri == null || !validTitle || !validIcon) {
+      warn(
+        'product rail[$index] balance dropped: expected an absolute http(s) '
+        'topUpUrl, an optional non-empty title, and an icon from '
+        'faProductRailIconNames',
+      );
+      return null;
+    }
+    return FaProductRailBalance(
+      topUpUrl: uri,
+      title: title is String ? title.trim() : null,
+      icon: icon as String?,
+    );
   }
 
   /// The `brand` section (gh-2567): today only `logoClick`. Anything
