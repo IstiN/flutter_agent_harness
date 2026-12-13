@@ -2053,6 +2053,7 @@ void main() {
     test('flutterApps ride the emitted profile; stock emits neither', () async {
       final json = _profile()
         ..['panels'] = 'single'
+        ..['bundledApps'] = ['pricing', 'keys']
         ..['flutterApps'] = [
           {
             'id': 'clock',
@@ -2067,8 +2068,10 @@ void main() {
       expect(apps, hasLength(1));
       expect((apps.single as Map<String, Object?>)['entry'], 'clockPanelEntry');
       expect(emitted['panels'], 'single');
+      expect(emitted['bundledApps'], ['pricing', 'keys']);
       final plain = await buildEmitted(_profile(), 'branded-panels-plain');
       expect(plain.containsKey('flutterApps'), isFalse);
+      expect(plain.containsKey('bundledApps'), isFalse);
       expect(plain.containsKey('panels'), isFalse);
     });
   });

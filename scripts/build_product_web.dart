@@ -791,6 +791,7 @@ Map<String, Object?> _publicProfile(FaProductConfig config) => {
           },
         },
     ],
+  if (config.bundledApps.isNotEmpty) 'bundledApps': config.bundledApps,
   // gh-2620: embedded Flutter modules are build-time declarations; the
   // declared shape rides the runtime profile verbatim. Stock (empty) stays
   // absent, and `panels` only when the product forces single mode (I2).
