@@ -44,6 +44,28 @@ void main() {
     });
   });
 
+  group('productRailIconData', () {
+    test('resolves the declared Material glyph for the narrow dock', () {
+      expect(
+        productRailIconData(const FaProductMaterialIcon('sell')),
+        Icons.sell_outlined,
+      );
+      expect(
+        productRailIconData(const FaProductMaterialIcon('vpn_key')),
+        Icons.vpn_key_outlined,
+      );
+    });
+
+    test('svg artwork and unknown names fall back to the caller glyph', () {
+      expect(productRailIconData(const FaProductSvgIconRef('<svg/>')), isNull);
+      expect(
+        productRailIconData(const FaProductMaterialIcon('not_an_icon')),
+        isNull,
+      );
+      expect(productRailIconData(null), isNull);
+    });
+  });
+
   group('ProductRailBrandRow', () {
     testWidgets('renders the product brand tile in the rail row geometry', (
       tester,

@@ -56,6 +56,17 @@ const Map<String, IconData> _productRailIcons = {
 IconData? productRailIcon(String? name) =>
     name == null ? null : _productRailIcons[name];
 
+/// The plain [IconData] for a gh-2620 app entry's Material icon name —
+/// needed where only an [IconData] fits: the narrow bottom navigation
+/// renders `Icon(destination.icon)` and never sees [productRailIconWidget],
+/// so a product app with `icon: "sell"` showed the generic fallback glyph
+/// there while the wide rail drew the declared one. SVG artwork and unknown
+/// names resolve to null, letting the caller use its generic app glyph.
+IconData? productRailIconData(FaProductRailIcon? icon) => switch (icon) {
+  FaProductMaterialIcon(:final name) => productRailIcon(name),
+  _ => null,
+};
+
 /// The rail icon for a gh-2620 app entry: a Material name resolves through
 /// [productRailIcon]; a `{svg}` source renders through `flutter_svg` —
 /// the source is the build-staged sanitized markup (I4: nothing else ever
