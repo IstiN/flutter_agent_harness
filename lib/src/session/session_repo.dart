@@ -1423,7 +1423,7 @@ final class JsonlSessionRepo implements SessionRepo {
     while (pending.isNotEmpty) {
       final level = List.of(pending);
       pending.clear();
-      final discovered = await _mapBounded(level, _listDirOrNull);
+      final discovered = await mapBounded(level, _listDirOrNull);
       for (var i = 0; i < discovered.length; i++) {
         final entries = discovered[i];
         // A directory that failed to list is skipped (logged) — the walk
@@ -1514,7 +1514,7 @@ final class JsonlSessionRepo implements SessionRepo {
         stale.add(file);
       }
     }
-    final fresh = await _mapBounded<FileInfo, SessionMetadata?>(
+    final fresh = await mapBounded<FileInfo, SessionMetadata?>(
       stale,
       _tryLoadSessionMetadata,
     );
@@ -1604,7 +1604,7 @@ final class JsonlSessionRepo implements SessionRepo {
   Future<List<SessionMetadata>> _loadSessionMetadataBatch(
     List<FileInfo> files,
   ) async {
-    final loaded = await _mapBounded<FileInfo, SessionMetadata?>(
+    final loaded = await mapBounded<FileInfo, SessionMetadata?>(
       files,
       _tryLoadSessionMetadata,
     );
@@ -1968,7 +1968,7 @@ final class JsonlSessionRepo implements SessionRepo {
   /// Runs [task] over [items] with at most [_listConcurrency] in flight;
   /// results keep input order. A failing task fails the whole batch (the
   /// caller's error text names its item).
-  Future<List<R>> _mapBounded<T, R>(
+  Future<List<R>> mapBounded<T, R>(
     List<T> items,
     Future<R> Function(T) task,
   ) async {
@@ -2006,10 +2006,13 @@ final class JsonlSessionRepo implements SessionRepo {
 
   /// Newest real chat timestamp near the file tail. Bounded to eight
   /// blocks: huge tool/ledger tails must not turn listing into a full scan.
-  Future<DateTime?> readLastMessageAt(String path) async {
+  Future<DateTime?> readLastMessageAt(
+    String path, {
+    int blockBytes = defaultChunkBytes,
+  }) async {
     try {
       final reader = SessionChunkReader(fs: _fs, path: path);
-      var chunk = await reader.readTail();
+      var chunk = await reader.readTail(maxBytes: blockBytes);
       for (var pass = 0; pass < 8; pass++) {
         for (final entry in chunk.entries.reversed) {
           if (entry.record case MessageRecord(:final message)) {
@@ -2019,7 +2022,10 @@ final class JsonlSessionRepo implements SessionRepo {
           }
         }
         if (!chunk.hasOlder) return null;
-        chunk = await reader.readBlockBefore(chunk.firstOffset);
+        chunk = await reader.readBlockBefore(
+          chunk.firstOffset,
+          maxBytes: blockBytes,
+        );
       }
     } on Object {
       // A timestamp is an optional sort hint, never a reason to drop the

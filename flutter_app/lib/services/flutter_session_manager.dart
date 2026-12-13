@@ -664,7 +664,7 @@ final class FlutterSessionManager extends ChangeNotifier {
   Future<List<SessionMetadata>> withLastMessages(
     List<SessionMetadata> sessions,
   ) async {
-    final enriched = await Future.wait(sessions.map(_withLastMessage));
+    final enriched = await _repo.mapBounded(sessions, _withLastMessage);
     return enriched..sort(compareSessionLastMessage);
   }
 

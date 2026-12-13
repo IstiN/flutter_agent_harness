@@ -447,7 +447,7 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
     final entry = row.entry!;
     final tile = SessionTile(
       title: _titleFor(entry, subagent: row.isChild),
-      subtitle: sessionTileSubtitle(entry.lastUpdatedAt),
+      subtitle: sessionTileSubtitle(entry.lastMessageAt ?? entry.createdAt),
       // The folder basename IS the group header — a per-tile cwd label
       // would duplicate it.
       cwd: null,

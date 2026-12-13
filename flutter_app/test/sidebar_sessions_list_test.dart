@@ -255,6 +255,14 @@ void main() {
     expect(await manager.readSessionNames([meta]), isEmpty);
   });
 
+  test('withLastMessages keeps a stale row when its tail read fails', () async {
+    final stale = await persistSession(userText: 'will disappear');
+    await env.remove(stale.path);
+    final enriched = await manager.withLastMessages([stale]);
+    expect(enriched.single.id, stale.id);
+    expect(enriched.single.lastMessageAt, isNull);
+  });
+
   test(
     'withLastMessages reuses the fingerprint and refreshes on append',
     () async {
