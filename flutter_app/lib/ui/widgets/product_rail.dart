@@ -1,8 +1,7 @@
 // Copyright (c) 2026, the Flutter Agent Harness authors.
 
 import 'package:fa/ui/widgets/fa_mark.dart' show FaBrandTile;
-import 'package:fa/ui/widgets/messenger_nav_rail.dart'
-    show MessengerNavRail;
+import 'package:fa/ui/widgets/messenger_nav_rail.dart' show MessengerNavRail;
 import 'package:fa/ui/widgets/product_brand.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -50,6 +49,7 @@ const Map<String, IconData> _productRailIcons = {
   'storefront': Icons.storefront_outlined,
   'support_agent': Icons.support_agent_outlined,
   'terminal': Icons.terminal,
+  'vpn_key': Icons.vpn_key_outlined,
   'work': Icons.work_outline_rounded,
 };
 

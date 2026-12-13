@@ -2,11 +2,14 @@
 // Use of this source code is governed by a MIT license that can be found
 // in the LICENSE file.
 
+import 'package:fa/apps/app_icon.dart';
 import 'package:fa/l10n/l10n_ext.dart';
 import 'package:fa/ui/apps/presentation_panel_card.dart';
+import 'package:fa/ui/widgets/product_rail.dart';
 import 'package:fa_ui/fa_ui.dart';
 import 'package:flutter/material.dart';
 
+import 'flutter_panel_app.dart';
 import 'panel_app.dart';
 
 /// Which side of the chat the host renders on (the registry's [PanelDock]
@@ -31,6 +34,7 @@ class PanelHost extends StatelessWidget {
     required this.onToggleCollapse,
     required this.onClose,
     required this.onResize,
+    this.onPresent,
   });
 
   final PanelDockSide dock;
@@ -40,6 +44,10 @@ class PanelHost extends StatelessWidget {
   final VoidCallback onSwap;
   final VoidCallback onToggleCollapse;
   final VoidCallback onClose;
+
+  /// Opens the real JSR app in the shell's standard presentation surface.
+  /// Null for embedded modules, which have no independent Apps entry.
+  final VoidCallback? onPresent;
 
   /// Called with the NEW width during a drag (the registry clamps).
   final ValueChanged<double> onResize;
@@ -55,7 +63,9 @@ class PanelHost extends StatelessWidget {
           _PanelHeader(
             key: const ValueKey('panelHostHeader'),
             title: app.title,
+            leading: _panelAppIcon(context, app),
             collapsed: collapsed,
+            onPresent: onPresent,
             onSwap: onSwap,
             onToggleCollapse: onToggleCollapse,
             onClose: onClose,
@@ -106,11 +116,26 @@ class PanelHost extends StatelessWidget {
   }
 }
 
+Widget? _panelAppIcon(BuildContext context, PanelApp app) {
+  if (app is JsrPanelApp) {
+    return AppIcon(app: app.app, env: app.env, size: 22);
+  }
+  if (app is FlutterPanelApp) {
+    return productRailIconWidget(
+      app.entry.icon,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+  }
+  return null;
+}
+
 final class _PanelHeader extends StatelessWidget {
   const _PanelHeader({
     super.key,
     required this.title,
+    required this.leading,
     required this.collapsed,
+    required this.onPresent,
     required this.onSwap,
     required this.onToggleCollapse,
     required this.onClose,
@@ -120,7 +145,9 @@ final class _PanelHeader extends StatelessWidget {
   });
 
   final String title;
+  final Widget? leading;
   final bool collapsed;
+  final VoidCallback? onPresent;
   final VoidCallback onSwap;
   final VoidCallback onToggleCollapse;
   final VoidCallback onClose;
@@ -130,39 +157,67 @@ final class _PanelHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return SizedBox(
-      height: 40,
+      height: 48,
       child: Row(
         children: [
+          if (leading != null) ...[
+            const SizedBox(width: 8),
+            leading!,
+            const SizedBox(width: 8),
+          ] else
+            const SizedBox(width: 12),
           Expanded(
             child: Text(
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.labelLarge,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
-          IconButton(
-            key: const ValueKey('panelHostSwap'),
-            tooltip: swapTooltip,
-            icon: const Icon(Icons.swap_horiz, size: 18),
-            onPressed: onSwap,
-          ),
-          IconButton(
-            key: const ValueKey('panelHostCollapse'),
-            tooltip: collapseTooltip,
-            icon: Icon(
-              collapsed ? Icons.chevron_right : Icons.expand_more,
-              size: 18,
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHighest.withValues(alpha: .58),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: colors.outlineVariant),
             ),
-            onPressed: onToggleCollapse,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (onPresent != null)
+                  IconButton(
+                    key: const ValueKey('panelHostPresent'),
+                    tooltip: context.l10n.appsFullTooltip,
+                    icon: const Icon(Icons.open_in_full, size: 17),
+                    onPressed: onPresent,
+                  ),
+                IconButton(
+                  key: const ValueKey('panelHostSwap'),
+                  tooltip: swapTooltip,
+                  icon: const Icon(Icons.swap_horiz, size: 18),
+                  onPressed: onSwap,
+                ),
+                IconButton(
+                  key: const ValueKey('panelHostCollapse'),
+                  tooltip: collapseTooltip,
+                  icon: Icon(
+                    collapsed ? Icons.chevron_right : Icons.expand_more,
+                    size: 18,
+                  ),
+                  onPressed: onToggleCollapse,
+                ),
+                IconButton(
+                  key: const ValueKey('panelHostClose'),
+                  tooltip: closeTooltip,
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: onClose,
+                ),
+              ],
+            ),
           ),
-          IconButton(
-            key: const ValueKey('panelHostClose'),
-            tooltip: closeTooltip,
-            icon: const Icon(Icons.close, size: 18),
-            onPressed: onClose,
-          ),
+          const SizedBox(width: 4),
         ],
       ),
     );

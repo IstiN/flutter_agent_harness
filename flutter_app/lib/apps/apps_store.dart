@@ -9,6 +9,7 @@ import 'package:fa/apps/app_storage.dart';
 import 'package:fa/apps/catalog_service.dart';
 import 'package:fa/apps/manifest_i18n.dart';
 import 'package:fa/services/app_log.dart';
+import 'package:fa/services/product_config_loader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -234,9 +235,8 @@ class JsTileWidgetInfo {
     // to the supported range.
     var widthCells = defaultWidthCells;
     var heightCells = defaultHeightCells;
-    final match = RegExp(
-      r'^(\d+)x(\d+)$',
-    ).firstMatch(json['size']?.toString() ?? '');
+    final match = RegExp(r'^(\d+)x(\d+)$')
+        .firstMatch(json['size']?.toString() ?? '');
     if (match != null) {
       final declaredW = int.tryParse(match.group(1)!) ?? defaultWidthCells;
       final declaredH = int.tryParse(match.group(2)!) ?? defaultHeightCells;
@@ -631,9 +631,10 @@ class AppsStore {
   AppsStore(
     this._env, {
     Future<String> Function(String path)? readAsset,
-    this.seedDemoIds = demoAppIds,
+    List<String>? seedDemoIds,
     String? platform,
-  }) : platform = platform ?? currentFaPlatform,
+  }) : seedDemoIds = seedDemoIds ?? loadInjectedProductConfig().bundledApps,
+       platform = platform ?? currentFaPlatform,
        _readAsset = readAsset ?? rootBundle.loadString;
 
   /// Asset root that USED TO hold the bundled demo apps (see pubspec.yaml).
@@ -646,7 +647,8 @@ class AppsStore {
   /// `isDemo` checks and the demo-restore flow simply never match.
   static const List<String> demoAppIds = [];
 
-  /// The demo apps this store seeds (see [seedBundledApps]).
+  /// The apps this store seeds (see [seedBundledApps]). Null constructor
+  /// input resolves the product profile's `bundledApps`; stock stays empty.
   final List<String> seedDemoIds;
 
   final ExecutionEnv _env;
@@ -735,9 +737,8 @@ class AppsStore {
   /// (unchanged manifest + i18n refs + bootable surfaces) returns the
   /// cached model with zero re-parses (issue #866 AC3).
   Future<JsAppInfo?> _listAppDir(String id) async {
-    final raw = (await _env.readTextFile(
-      AppStorage.manifestPath(id),
-    )).valueOrNull;
+    final raw = (await _env.readTextFile(AppStorage.manifestPath(id)))
+        .valueOrNull;
     if (raw == null) return null; // half-created folder — healer's domain
     final hash = _digest(raw);
     // gh-1614 I2 (listed ⇒ bootable): probe the exact files the boot
@@ -924,9 +925,8 @@ class AppsStore {
     JsAppInfo app,
     MapEntry<String, String> entry,
   ) async {
-    final current = (await _env.readTextFile(
-      '${app.dir}/${entry.key}',
-    )).valueOrNull;
+    final current = (await _env.readTextFile('${app.dir}/${entry.key}'))
+        .valueOrNull;
     return current != null && _digest(current) == entry.value;
   }
 
@@ -1221,9 +1221,8 @@ class AppsStore {
           'path (no "..", no absolute form). Fix the manifest '
           '"widget"."entry" or reinstall the app.';
     }
-    if (!((await _env.exists(
-          AppStorage.entryPath(id, tileEntry),
-        )).valueOrNull ??
+    if (!((await _env.exists(AppStorage.entryPath(id, tileEntry)))
+            .valueOrNull ??
         false)) {
       return _missingEntryMessage(id, entry: tileEntry);
     }

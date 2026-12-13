@@ -62,6 +62,7 @@ const Set<String> faProductRailIconNames = {
   'storefront',
   'support_agent',
   'terminal',
+  'vpn_key',
   'work',
 };
 
@@ -246,6 +247,7 @@ final class FaProductConfig {
     this.logoClick = FaProductLogoClick.chat,
     this.rail,
     this.flutterApps = const <FaProductFlutterApp>[],
+    this.bundledApps = const <String>[],
     this.panelMode = FaProductPanelMode.auto,
     this.featureFlags = const {},
     this.driveAliases = const {},
@@ -280,6 +282,7 @@ final class FaProductConfig {
       logoClick = FaProductLogoClick.chat,
       rail = null,
       flutterApps = const <FaProductFlutterApp>[],
+      bundledApps = const <String>[],
       panelMode = FaProductPanelMode.auto,
       featureFlags = const {},
       driveAliases = const {},
@@ -366,6 +369,11 @@ final class FaProductConfig {
   /// The embedded Flutter modules (gh-2620 `flutterApps`): empty on stock
   /// and undeclared profiles — the block is build-time only (I3).
   final List<FaProductFlutterApp> flutterApps;
+
+  /// JSR app ids bundled under `assets/apps/<id>` and seeded into the
+  /// product's ordinary Apps directory. These remain real manifest/widget
+  /// applications — never embedded Flutter modules or runtime downloads.
+  final List<String> bundledApps;
 
   /// The panel mode (gh-2620 `panels`): stock and undeclared = [FaProductPanelMode.auto].
   final FaProductPanelMode panelMode;
@@ -717,6 +725,7 @@ final class FaProductConfig {
       logoClick: logoClick,
       rail: rail,
       flutterApps: flutterApps,
+      bundledApps: _parseStringList(json['bundledApps']),
       panelMode: panelMode,
       featureFlags: Set.unmodifiable(flags),
       driveAliases: Set.unmodifiable(aliases),

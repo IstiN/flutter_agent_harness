@@ -204,6 +204,20 @@ void reattachAdoptedHostSessionWriter({
   }
 }
 
+/// The adopted access token exposed to product-bundled JSR apps through
+/// the permission-gated `jsr.fa.keys` bridge. The profile names the storage
+/// key, never the credential; stock products have no value to expose.
+String? adoptedHostAccessSecret({
+  required FaProductConfig productConfig,
+  HostSessionBridge? bridge,
+}) {
+  final adopt = productConfig.hostConnection?.sessionAdopt;
+  if (adopt == null) return null;
+  return _storedValue(
+    (bridge ?? platformHostSessionBridge).read(adopt.accessKey),
+  );
+}
+
 /// Decodes a stored value: shared_preferences on web persists each key
 /// as `jsonEncode(value)`, so a string token arrives quoted. Accepts the
 /// quoted form and the raw form; null/empty/garbage → null.

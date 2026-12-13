@@ -12,6 +12,7 @@ void main() {
         expect(config.cloudSyncEnabled, isFalse);
         expect(config.storageNamespace(1), isNull);
         expect(config.featureFlags, isEmpty);
+        expect(config.bundledApps, isEmpty);
         expect(config.driveEndpoint, isNull);
         expect(config.sessionEndpoint, isNull);
       },
@@ -59,6 +60,14 @@ void main() {
       },
     );
 
+    test('bundledApps is a trimmed list of product-owned JSR app ids', () {
+      final config = FaProductConfig.fromJson({
+        ..._valid(),
+        'bundledApps': [' pricing ', 'keys', '', 42],
+      });
+      expect(config.bundledApps, ['pricing', 'keys']);
+    });
+
     test(
       'onboarding provider and host locale defaults are public metadata',
       () {
@@ -90,9 +99,8 @@ void main() {
 
     test('cloud remains off without the explicit flag or an endpoint', () {
       expect(
-        FaProductConfig.fromJson(
-          _valid(featureFlags: <Object?>[]),
-        ).cloudSyncEnabled,
+        FaProductConfig.fromJson(_valid(featureFlags: <Object?>[]))
+            .cloudSyncEnabled,
         isFalse,
       );
       expect(
@@ -272,29 +280,26 @@ void main() {
       },
     );
 
-    test(
-      'account namespace uses immutable subject, isolates switches, hides raw ids',
-      () {
-        final config = FaProductConfig.fromJson(_valid());
-        const a = CloudIdentity(
-          tenantId: 'tenant-a',
-          subject: 'subject-a',
-          deviceId: 'device-a',
-          authGeneration: 1,
-        );
-        const b = CloudIdentity(
-          tenantId: 'tenant-a',
-          subject: 'subject-b',
-          deviceId: 'device-a',
-          authGeneration: 1,
-        );
-        final aNamespace = config.accountNamespace(a, 1);
-        expect(aNamespace, isNot(config.accountNamespace(b, 1)));
-        expect(aNamespace, isNot(contains('tenant-a')));
-        expect(aNamespace, isNot(contains('subject-a')));
-        expect(aNamespace, config.accountNamespace(a.nextGeneration(), 1));
-      },
-    );
+    test('account namespace uses immutable subject, isolates switches, hides raw ids', () {
+      final config = FaProductConfig.fromJson(_valid());
+      const a = CloudIdentity(
+        tenantId: 'tenant-a',
+        subject: 'subject-a',
+        deviceId: 'device-a',
+        authGeneration: 1,
+      );
+      const b = CloudIdentity(
+        tenantId: 'tenant-a',
+        subject: 'subject-b',
+        deviceId: 'device-a',
+        authGeneration: 1,
+      );
+      final aNamespace = config.accountNamespace(a, 1);
+      expect(aNamespace, isNot(config.accountNamespace(b, 1)));
+      expect(aNamespace, isNot(contains('tenant-a')));
+      expect(aNamespace, isNot(contains('subject-a')));
+      expect(aNamespace, config.accountNamespace(a.nextGeneration(), 1));
+    });
 
     test(
       'generation advance fences old work without moving the account cache',
@@ -997,17 +1002,13 @@ void main() {
         expect(FaProductConfig.stock.headerLinks, isEmpty);
         expect(FaProductConfig.fromJson(_valid()).headerLinks, isEmpty);
         expect(
-          FaProductConfig.fromJson({
-            ..._valid(),
-            'headerLinks': null,
-          }).headerLinks,
+          FaProductConfig.fromJson({..._valid(), 'headerLinks': null})
+              .headerLinks,
           isEmpty,
         );
         expect(
-          FaProductConfig.fromJson({
-            ..._valid(),
-            'headerLinks': <Object?>[],
-          }).headerLinks,
+          FaProductConfig.fromJson({..._valid(), 'headerLinks': <Object?>[]})
+              .headerLinks,
           isEmpty,
         );
       },

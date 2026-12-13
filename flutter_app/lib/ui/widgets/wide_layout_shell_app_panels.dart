@@ -169,12 +169,26 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
         panelChatMinWidth -
         (otherDock?.width ?? 0) -
         (presentationConsumes ? presentationWidth : 0);
+    final jsrInfo = panelJsrApps[placement.appId];
+    final service = widget.manager.active?.service;
+    final present = jsAppPanelPresenter;
     return PanelHost(
       key: ValueKey('panelDock-${side.name}'),
       dock: side,
       app: app,
       width: placement.width,
       collapsed: placement.collapsed,
+      onPresent: jsrInfo == null || service == null || present == null
+          ? null
+          : () => unawaited(
+              present(
+                context: context,
+                app: jsrInfo,
+                service: service,
+                appService: service,
+                permissionsStore: _panelPermissionsStore(service),
+              ),
+            ),
       onSwap: () => panelRegistry.swap(placement.appId),
       onToggleCollapse: () =>
           panelRegistry.setCollapsed(placement.appId, !placement.collapsed),
@@ -212,7 +226,12 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     final service = widget.manager.active?.service;
     if (service == null) return;
     try {
-      final apps = await AppsStore(service.env).listApps();
+      final store = AppsStore(service.env);
+      // A rail tap may be the product's FIRST Apps surface. Seed bundled
+      // JSR apps here too — waiting for the launcher grid made a valid rail
+      // entry look uninstalled until the user opened Apps once.
+      await store.seedBundledApps();
+      final apps = await store.listApps();
       final resolved = apps.where((app) => app.id == entry.appId).singleOrNull;
       if (!mounted) return;
       if (resolved == null) {
@@ -244,9 +263,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       panelRegistry.resolveDock(entry.dock, entry.appId),
       declared: _declaredDocksFor(
         entry.appId,
-        embedded: ProductConfigScope.of(
-          context,
-        ).flutterApps.where((app) => app.id == entry.appId).singleOrNull,
+        embedded: ProductConfigScope.of(context).flutterApps
+            .where((app) => app.id == entry.appId)
+            .singleOrNull,
       ),
     );
     if (resolvedDock == PanelDock.right && appPresentation != null) {
@@ -385,9 +404,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
       'right' => FaProductPanelDock.right,
       _ => FaProductPanelDock.left,
     };
-    final embedded = ProductConfigScope.of(
-      context,
-    ).flutterApps.where((app) => app.id == appId).singleOrNull;
+    final embedded = ProductConfigScope.of(context).flutterApps
+        .where((app) => app.id == appId)
+        .singleOrNull;
     final kind = embedded != null ? PanelKind.flutter : PanelKind.jsr;
     final blocked = kind == PanelKind.jsr
         ? await _resolvePanelJsrApp(appId)
@@ -450,9 +469,9 @@ extension WideLayoutShellAppPanels on WideLayoutShellState {
     // cannot relocate itself outside its product declaration).
     final declared = _declaredDocksFor(
       appId,
-      embedded: ProductConfigScope.of(
-        context,
-      ).flutterApps.where((app) => app.id == appId).singleOrNull,
+      embedded: ProductConfigScope.of(context).flutterApps
+          .where((app) => app.id == appId)
+          .singleOrNull,
     );
     final requested = switch (side) {
       PanelDock.left => FaProductPanelDock.left,

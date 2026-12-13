@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:fa/analytics/product_analytics_bridge.dart';
+import 'package:fa/boot/host_session_adoption.dart';
 import 'package:fa_ui/fa_ui.dart'
     show
         FaApprovalModeController,
@@ -1387,8 +1388,14 @@ class AgentService extends ChangeNotifier
   /// `request_secret` grants) — the read surface behind the JS apps'
   /// `jsr.fa.keys.list/get` bridge. Empty for services built around a
   /// pre-constructed [Agent].
-  Map<String, String> hostSecrets() =>
-      secretsEnv?.secretsSnapshot() ?? const {};
+  Map<String, String> hostSecrets() {
+    final snapshot = secretsEnv?.secretsSnapshot() ?? const <String, String>{};
+    final product = loadInjectedProductConfig();
+    final adopt = product.hostConnection?.sessionAdopt;
+    final access = adoptedHostAccessSecret(productConfig: product);
+    if (adopt == null || access == null) return snapshot;
+    return {...snapshot, adopt.accessKey: access};
+  }
 
   /// Persists and activates a credential the user granted through a
   /// host-rendered prompt: saved into the Keys store, injected into the
