@@ -878,6 +878,42 @@ void main() {
     expect(find.text('Child agent'), findsNothing);
   });
 
+  testWidgets('network agents show friendly titles and device labels', (
+    tester,
+  ) async {
+    const uuid = '01a1ceda-c767-7e9e-b16b-203817f2a9c2';
+    final controller = await makeController(
+      const [],
+      network: FixtureNetworkInboxAdapter(
+        items: const [
+          NetworkInboxItem(
+            kind: ChatListEntryKind.networkAgent,
+            networkId: '',
+            id: uuid,
+            title: '',
+            deviceId: 'dev-a',
+            deviceName: 'mymac',
+          ),
+          NetworkInboxItem(
+            kind: ChatListEntryKind.networkAgent,
+            networkId: '',
+            id: 'agent-2',
+            title: 'network-redesign',
+            deviceId: 'dev-b',
+            deviceName: 'EPBYGROW03B0',
+          ),
+        ],
+      ),
+    );
+    await pumpPanel(tester, controller);
+
+    expect(find.text('01a1ceda…'), findsOneWidget);
+    expect(find.textContaining(uuid), findsNothing);
+    expect(find.text('mymac'), findsOneWidget);
+    expect(find.text('network-redesign'), findsOneWidget);
+    expect(find.text('EPBYGROW03B0'), findsOneWidget);
+  });
+
   testWidgets(
     'Local network facet shows flat local agent rows and excludes network rows',
     (tester) async {
@@ -1341,4 +1377,3 @@ void main() {
     expect(controller.filter, ChatListFilter.all);
   });
 }
-

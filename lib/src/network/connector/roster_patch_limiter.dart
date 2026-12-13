@@ -179,6 +179,16 @@ final class RosterPatchLimiter {
   bool get inThrottleCooldown =>
       _notBefore != null && _clock.now().isBefore(_notBefore!);
 
+  /// Forgets the locally accepted no-op baseline. Called on every new
+  /// upstream connection before the full-snapshot enqueue: the server's
+  /// roster projection is in-memory and may have been rebuilt by a deploy
+  /// while this process kept its own `_published*` maps. Without this reset
+  /// the no-op filter suppresses the very rows the fresh server needs.
+  void resetPublishedBaseline() {
+    _publishedAgents.clear();
+    _publishedSessions.clear();
+  }
+
   /// Merges [agents]/[sessions] into the pending set (latest entry per
   /// agent name / session id wins) and schedules one debounced flush.
   void enqueue({

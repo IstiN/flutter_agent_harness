@@ -1485,6 +1485,135 @@ void main() {
     expect(find.byKey(const ValueKey('deviceRow:dev-remote')), findsNothing);
   });
 
+  testWidgets('grouped machine removal revokes every real enrollment id', (
+    tester,
+  ) async {
+    final service = FakeDevicesService(
+      initialPhase: DeviceConnectorPhase.online,
+      deviceId: 'dev-1',
+      rosterDevices: const [
+        DeviceInfo(deviceId: 'dev-web-a', name: 'web'),
+        DeviceInfo(deviceId: 'dev-web-b', name: 'web'),
+      ],
+    );
+
+    await tester.pumpWidget(_wrap(devicesPage(service)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('deviceRow:machine:web')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('deviceOptionsMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveMenuItem')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveConfirm')));
+    await tester.pumpAndSettle();
+
+    expect(service.revokeRequests, ['dev-web-a', 'dev-web-b']);
+    expect(service.revokeRequests, isNot(contains('machine:web')));
+    expect(find.byKey(const ValueKey('deviceRow:machine:web')), findsNothing);
+  });
+
+  testWidgets('one failed member does not stop grouped removal attempts', (
+    tester,
+  ) async {
+    final service = FakeDevicesService(
+      initialPhase: DeviceConnectorPhase.online,
+      deviceId: 'dev-1',
+      rosterDevices: const [
+        DeviceInfo(deviceId: 'dev-web-a', name: 'web'),
+        DeviceInfo(deviceId: 'dev-web-b', name: 'web'),
+      ],
+    )..revokeError = StateError('stale enrollment');
+
+    await tester.pumpWidget(_wrap(devicesPage(service)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('deviceRow:machine:web')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceOptionsMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveMenuItem')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveConfirm')));
+    await tester.pumpAndSettle();
+
+    expect(service.revokeRequests, ['dev-web-a', 'dev-web-b']);
+    expect(find.textContaining('stale enrollment'), findsOneWidget);
+  });
+
+  testWidgets('stale removal target never falls back to the own device', (
+    tester,
+  ) async {
+    final service = FakeDevicesService(
+      initialPhase: DeviceConnectorPhase.online,
+      deviceId: 'dev-own',
+      ownDevice: const DeviceInfo(deviceId: 'dev-own', name: 'mymac'),
+      rosterDevices: const [
+        DeviceInfo(deviceId: 'dev-remote', name: 'thinkpad'),
+      ],
+    );
+
+    await tester.pumpWidget(_wrap(devicesPage(service)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('deviceRow:dev-remote')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceOptionsMenu')));
+    await tester.pumpAndSettle();
+
+    // The remote disappears while its options menu is open. The destructive
+    // action must NOT re-resolve through `_resolveSelected`, whose ordinary
+    // UI fallback is the own card.
+    service.rosterDevices = const [];
+    service.emitRoster(
+      _devicesEnvelope(network: 'net-personal', devices: const []),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveMenuItem')));
+    await tester.pumpAndSettle();
+    if (find
+        .byKey(const ValueKey('deviceRemoveDialog'))
+        .evaluate()
+        .isNotEmpty) {
+      await tester.tap(find.byKey(const ValueKey('deviceRemoveConfirm')));
+      await tester.pumpAndSettle();
+    }
+
+    expect(service.revokeRequests, isEmpty);
+    expect(find.byKey(const ValueKey('deviceRemoveDialog')), findsNothing);
+  });
+
+  testWidgets('remote removed while confirming is never revoked', (
+    tester,
+  ) async {
+    final service = FakeDevicesService(
+      initialPhase: DeviceConnectorPhase.online,
+      deviceId: 'dev-own',
+      ownDevice: const DeviceInfo(deviceId: 'dev-own', name: 'mymac'),
+      rosterDevices: const [
+        DeviceInfo(deviceId: 'dev-remote', name: 'thinkpad'),
+      ],
+    );
+
+    await tester.pumpWidget(_wrap(devicesPage(service)));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('deviceRow:dev-remote')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceOptionsMenu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveMenuItem')));
+    await tester.pumpAndSettle();
+
+    service.rosterDevices = const [];
+    service.emitRoster(
+      _devicesEnvelope(network: 'net-personal', devices: const []),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('deviceRemoveConfirm')));
+    await tester.pumpAndSettle();
+
+    expect(service.revokeRequests, isEmpty);
+  });
+
   testWidgets('REST roster adds an offline remote before presence and live '
       'frames update the same friendly-named node', (tester) async {
     final service = FakeDevicesService(
