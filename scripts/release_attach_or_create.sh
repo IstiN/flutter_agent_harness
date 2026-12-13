@@ -198,6 +198,12 @@ fi
 # E3 idempotency: the create may have lost the view→create race — the
 # winner's release now exists. Attach instead of failing (a failing
 # create would fire the guard against the winner's in-flight draft).
+# gh-2746: a FAILED create can still have LANDED as our own ghost twin
+# (the gh-2432 shape) — dedupe BEFORE upload_all so the assets land on
+# the surviving object and are never buried in a draft the dedupe then
+# deletes. Best-effort; the daily sweeper remains the backstop.
+bash "$(dirname "$0")/release_draft_twin_dedupe.sh" "$tag" ||
+  echo "::warning::release twin dedupe blipped on the lost-create path — the daily sweeper reclaims any leftover (gh-2372)" >&2
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
   upload_all
   echo "✅ lost the create race — attached ${#assets[@]} asset(s) to the concurrently created release $tag"

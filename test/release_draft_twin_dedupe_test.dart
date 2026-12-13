@@ -87,6 +87,17 @@ TwinRun runTwinFixture(
   String? winnerBody,
   String? releaseState,
   List<String> resolvedAssets = const [],
+  // gh-2746: `gh release create` fails (HTTP 500) — the landed-500 ghost
+  // shape: the create fails but the draft lands server-side invisible.
+  bool createFails = false,
+  // gh-2746: roster snapshots for the LISTING calls (`gh api
+  // .../releases`), popped per call before releases.json serves. Models
+  // the stale post-create index: sample 1 can miss the same-second
+  // drafts that sample 2 (the settled roster = releases.json) reveals.
+  List<List<Map<String, Object>>> rosterSeq = const [],
+  // Extra env for the script under test (e.g. the gh-2746 sampling
+  // knobs) — merged last, so these win over the fixed hermetic set.
+  Map<String, String> env = const {},
 }) {
   final dir = Directory(
     '${_fixtureRoot.path}/twin-$name-${DateTime.now().microsecondsSinceEpoch}',
@@ -96,6 +107,18 @@ TwinRun runTwinFixture(
 
   File('${dir.path}/releases.json').writeAsStringSync(_rosterJson(roster));
   if (deleteFails) File('${dir.path}/delete-fails').writeAsStringSync('x');
+  if (createFails) {
+    File('${dir.path}/create-fails').writeAsStringSync('x');
+  }
+  if (rosterSeq.isNotEmpty) {
+    final seq = Directory('${dir.path}/roster-seq')
+      ..createSync(recursive: true);
+    for (var i = 0; i < rosterSeq.length; i++) {
+      File(
+        '${seq.path}/${i + 1}.json',
+      ).writeAsStringSync(_rosterJson(rosterSeq[i]));
+    }
+  }
   // Post-create view world (gh-2372 rework): the scripted plain-view
   // sequence models the race window (missing = the pre-create view, the
   // sibling's object is not visible yet) and the structured answers model
@@ -164,6 +187,12 @@ if [ "$1" = "release" ] && [ "$2" = "view" ]; then
   exit 0
 fi
 if [ "$1" = "release" ] && [ "$2" = "create" ]; then
+  if [ -s "$GH_STUB_DIR/create-fails" ]; then
+    # gh-2746: the landed-500 shape — the API errors but the draft may
+    # still land server-side (invisible to the views until it settles).
+    echo "gh: HTTP 500 (stub: create server error)" >&2
+    exit 1
+  fi
   prev=""
   for a in "$@"; do
     if [ "$prev" = "--notes-file" ] && [ -f "$a" ]; then
@@ -182,7 +211,18 @@ if [ "$1" = "api" ] && [ "$2" = "-X" ] && [ "$3" = "DELETE" ]; then
 fi
 if [ "$1" = "api" ]; then
   case "$*" in
-    *repos/OWNER/REPO/releases*) cat "$GH_STUB_DIR/releases.json" ;;
+    *repos/OWNER/REPO/releases*)
+      # gh-2746: sequenced roster snapshots — one file per listing call,
+      # popped in order; exhausted/absent falls back to releases.json
+      # (the settled roster).
+      seq_first=$(ls "$GH_STUB_DIR"/roster-seq/*.json 2>/dev/null | sort | head -1)
+      if [ -n "$seq_first" ]; then
+        cat "$seq_first"
+        rm -f "$seq_first"
+      else
+        cat "$GH_STUB_DIR/releases.json"
+      fi
+      ;;
     *) : ;;
   esac
   exit 0
@@ -222,7 +262,7 @@ exit 0
   // gh-2372 fixtures pass an explicit leg-suffixed identity; null falls
   // back to the script's own run/job default (mirrors production).
   final draftIdentity = identity ?? 'run/$githubRunId/job/$githubJob';
-  final env = <String, String>{
+  final scriptEnv = <String, String>{
     'PATH': '${bin.path}:${Platform.environment['PATH']!}',
     'HOME': dir.path,
     'GITHUB_REPOSITORY': 'OWNER/REPO',
@@ -235,13 +275,14 @@ exit 0
     'RELEASE_DRAFT_IDENTITY': draftIdentity,
     // This session exports a real GH_TOKEN; keep fixtures hermetic.
     'GH_TOKEN': 'pat-token-for-test',
+    ...env,
   };
   final scriptPath = File(script).absolute.path;
   final res = Process.runSync(
     'bash',
     [scriptPath, ...args],
     workingDirectory: work,
-    environment: env,
+    environment: scriptEnv,
     stdoutEncoding: utf8,
     stderrEncoding: utf8,
   );
@@ -585,8 +626,7 @@ void main() {
       expect(
         deletes.join('\n'),
         contains('releases/1001'),
-        reason:
-            'the newer same-marker twin (the retry mint) is deleted by id',
+        reason: 'the newer same-marker twin (the retry mint) is deleted by id',
       );
       expect(deletes, hasLength(1), reason: r.log.join('\n'));
       expect(
@@ -709,6 +749,271 @@ void main() {
             'exiting green with them buried in the deleted draft regresses '
             'the gh-2372 rework attach contract',
       );
+    },
+  );
+
+  // ── gh-2746: the post-create listing is not read-after-write fresh ──────
+  // Three same-second sibling creates of one run (v1.0.871: 3 drafts, one
+  // second) each judged a STALE roster: the election never saw the sibling
+  // drafts, every job kept its twin, and the daily sweep had to reclaim all
+  // three (re-filing the recurring sweep issue). The dedupe must sample the
+  // roster until it shows the job's OWN create plus at least one settle
+  // before judging, and judge on the union of the samples.
+  test(
+    'gh-2746: the first sample misses our OWN create (stale index) — the settle samples must surface it before any judgment',
+    () {
+      final r = runTwinFixture(
+        'scripts/release_draft_twin_dedupe.sh',
+        args: const [tag],
+        name: 'dedupe-stale-sample-own-invisible',
+        tag: tag,
+        roster: [
+          release(500, tag: tag, draft: true, marker: winnerMarker),
+          release(1001, tag: tag, draft: true, marker: mine),
+        ],
+        // Sample 1: the stale roster — our create is not visible yet.
+        rosterSeq: const [[]],
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      final listings = r.log
+          .where(
+            (l) =>
+                l.contains('repos/OWNER/REPO/releases') &&
+                !l.contains('-X DELETE'),
+          )
+          .toList();
+      expect(
+        listings.length,
+        greaterThanOrEqualTo(2),
+        reason:
+            'a single immediate listing is the gh-2746 hole — at least '
+            'two samples (a settle) must precede any twin judgment',
+      );
+      expect(
+        r.log.join('\n'),
+        contains('api -X DELETE repos/OWNER/REPO/releases/1001'),
+        reason:
+            'once the settled roster surfaces the older pipeline winner '
+            '(id 500), OUR twin is self-deleted',
+      );
+      expect(
+        r.log.join('\n'),
+        isNot(contains('releases/500')),
+        reason: 'the winner is never touched',
+      );
+    },
+  );
+
+  test(
+    'gh-2746: the first sample misses the SIBLING (same-second create) — the election must judge the settled roster',
+    () {
+      final r = runTwinFixture(
+        'scripts/release_draft_twin_dedupe.sh',
+        args: const [tag],
+        name: 'dedupe-stale-sample-sibling-invisible',
+        tag: tag,
+        roster: [
+          release(500, tag: tag, draft: true, marker: winnerMarker),
+          release(1001, tag: tag, draft: true, marker: mine),
+        ],
+        // Sample 1: only OUR draft is visible — the sibling's (the older
+        // winner, id 500) has not surfaced yet.
+        rosterSeq: [
+          [release(1001, tag: tag, draft: true, marker: mine)],
+        ],
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(
+        r.log.join('\n'),
+        contains('api -X DELETE repos/OWNER/REPO/releases/1001'),
+        reason:
+            'the settled roster shows the older pipeline draft — we lost '
+            'the election and self-delete; the v1.0.871 twins all kept '
+            'themselves because each first sample showed only its own '
+            'draft',
+      );
+      expect(
+        r.log.join('\n'),
+        isNot(contains('releases/500')),
+        reason: 'the winner is never touched',
+      );
+    },
+  );
+
+  test(
+    'gh-2746 rework: RELEASE_TWIN_DEDUPE_TRIES=1 is clamped to the documented two-sample floor — a tuned-down budget can never re-arm the single-sample judgment',
+    () {
+      final r = runTwinFixture(
+        'scripts/release_draft_twin_dedupe.sh',
+        args: const [tag],
+        name: 'dedupe-tries-floor-clamped',
+        tag: tag,
+        roster: [
+          release(500, tag: tag, draft: true, marker: winnerMarker),
+          release(1001, tag: tag, draft: true, marker: mine),
+        ],
+        // Sample 1: only OUR draft is visible — the sibling (the older
+        // winner, id 500) has not surfaced yet. This is exactly the
+        // v1.0.871 shape a single-sample judgment misjudges as "keep".
+        rosterSeq: [
+          [release(1001, tag: tag, draft: true, marker: mine)],
+        ],
+        // The tuning hazard from the review thread: a caller pins the
+        // sampling budget below the documented two-sample contract
+        // floor (docs/ci.md: "two samples were taken").
+        env: const {
+          'RELEASE_TWIN_DEDUPE_TRIES': '1',
+          'RELEASE_TWIN_DEDUPE_SLEEP': '0',
+        },
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(
+        r.output,
+        contains('::warning::'),
+        reason:
+            'the clamp must be loud — a silently repaired budget is the '
+            '"no warning anywhere" half of the finding',
+      );
+      final listings = r.log
+          .where(
+            (l) =>
+                l.contains('repos/OWNER/REPO/releases') &&
+                !l.contains('-X DELETE'),
+          )
+          .toList();
+      expect(
+        listings.length,
+        greaterThanOrEqualTo(2),
+        reason:
+            'the clamped floor must still take the settle sample — a '
+            'single listing is the gh-2746 hole',
+      );
+      expect(
+        r.log.join('\n'),
+        contains('api -X DELETE repos/OWNER/REPO/releases/1001'),
+        reason:
+            'the settled roster surfaces the older pipeline winner — we '
+            'lose the election and self-delete; a single-sample judgment '
+            'would have kept our draft (the exact v1.0.871 hole)',
+      );
+      expect(
+        r.log.join('\n'),
+        isNot(contains('releases/500')),
+        reason: 'the winner is never touched',
+      );
+    },
+  );
+
+  test(
+    'gh-2746: our own draft never surfacing in any sample is a stale roster — keep everything, warn loud, stay best-effort',
+    () {
+      // A roster without our own just-created draft can never support a
+      // twin judgment (the old script silently concluded "nothing to
+      // clean" on exactly these calls). Keep the draft for the sweeper,
+      // but say why.
+      final r = runTwinFixture(
+        'scripts/release_draft_twin_dedupe.sh',
+        args: const [tag],
+        name: 'dedupe-own-never-surfaces',
+        tag: tag,
+        roster: [release(500, tag: tag, draft: true, marker: winnerMarker)],
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(
+        r.output,
+        contains('::warning::'),
+        reason:
+            'a roster that never shows our own create is stale — a silent '
+            'success here is the gh-2746 early-exit hole',
+      );
+      expect(
+        r.log.where((l) => l.contains('-X DELETE')),
+        isEmpty,
+        reason: 'never delete off a roster that cannot see our own create',
+      );
+    },
+  );
+
+  test(
+    'gh-2746: the lazy-draft race-loss exit (a FAILED create that landed) runs the twin dedupe — landed-500 ghost twins are deduped there too',
+    () {
+      // Both create attempts 500 (each landed server-side, invisible);
+      // the failure-boundary re-view then finds the release and the old
+      // script exited green WITHOUT ever calling the dedupe — every
+      // landed ghost twin survived (the v1.0.871 shape).
+      final r = runTwinFixture(
+        'scripts/release_lazy_draft.sh',
+        args: const [tag],
+        name: 'lazy-race-loss-dedupes-ghosts',
+        tag: tag,
+        roster: [
+          release(100, tag: tag, draft: true, marker: mine),
+          release(1001, tag: tag, draft: true, marker: mine),
+        ],
+        rosterSeq: const [[]],
+        createFails: true,
+        viewSeq: const ['missing', 'exists'],
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      expect(r.output, contains('✅ lazy draft ready'));
+      final deletes = r.log
+          .where((l) => l.contains('-X DELETE repos/OWNER/REPO/releases/'))
+          .toList();
+      expect(deletes, hasLength(1), reason: r.log.join('\n'));
+      expect(
+        deletes.single.endsWith('/1001'),
+        isTrue,
+        reason:
+            'the newer landed ghost twin is self-deleted on the '
+            'race-loss exit (the gh-2432 own-marker election); the '
+            'oldest own draft (id 100, first-created) stays the vessel',
+      );
+    },
+  );
+
+  test(
+    'gh-2746: the attach-path lost-create (FAILED create that landed) dedupes its ghost BEFORE attaching — assets never bury in a doomed draft',
+    () {
+      final r = runTwinFixture(
+        'scripts/release_attach_or_create.sh',
+        args: const [tag, 'fa-fake.tar.gz'],
+        name: 'attach-race-loss-dedupes-ghost-first',
+        tag: tag,
+        roster: [
+          release(500, tag: tag, draft: true, marker: winnerMarker),
+          release(1001, tag: tag, draft: true, marker: mine),
+        ],
+        rosterSeq: const [[]],
+        createFails: true,
+        viewSeq: const ['missing', 'exists'],
+        winnerBody: 'Release $tag\n<!-- release-draft-owner: $winnerMarker -->',
+        resolvedAssets: const [],
+      );
+      expect(r.exitCode, 0, reason: r.output);
+      final deleteIdx = r.log.indexWhere(
+        (l) => l.contains('-X DELETE repos/OWNER/REPO/releases/1001'),
+      );
+      final uploadIdx = r.log.indexWhere(
+        (l) => l.contains('release upload $tag fa-fake.tar.gz'),
+      );
+      expect(
+        deleteIdx,
+        greaterThanOrEqualTo(0),
+        reason: 'our landed ghost dies against the older pipeline winner',
+      );
+      expect(
+        uploadIdx,
+        greaterThanOrEqualTo(0),
+        reason: 'the assets land on the winner (upload_all runs)',
+      );
+      expect(
+        deleteIdx,
+        lessThan(uploadIdx),
+        reason:
+            'the dedupe must run BEFORE upload_all — assets uploaded '
+            'into the ghost would die with it',
+      );
+      expect(r.output, contains('lost the create race'));
     },
   );
 }
