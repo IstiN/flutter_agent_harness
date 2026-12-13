@@ -65,9 +65,9 @@ void main() {
       // n_1031_7fb8, n_1032_5279) + 2 gh-2660 rework additions
       // (n_1031_c8e6, n_1032_3008) + 1 gh-2651 fix addition
       // (n_1033_5bfd) + 1 gh-2715 PR-rework addition (n_1034_350a) +
-      // 1 gh-2753 rework addition (n_1035_ca4d) — see PROVENANCE.md
-      // "Counts".
-      expect(_count(content, RegExp(r'(\d+) live notes')), 798);
+      // 1 gh-2753 rework addition (n_1035_ca4d) + 1 gh-2755 ci-red
+      // recovery recipe (n_1036_5eff) — see PROVENANCE.md "Counts".
+      expect(_count(content, RegExp(r'(\d+) live notes')), 799);
       expect(_count(content, RegExp(r'(\d+) tombstones')), 172);
     });
 
@@ -210,8 +210,9 @@ void main() {
       // n_1031_7fb8, n_1032_5279) + 2 gh-2660 rework additions
       // (n_1031_c8e6, n_1032_3008) + 1 gh-2651 fix addition
       // (n_1033_5bfd) + 1 gh-2715 PR-rework addition (n_1034_350a) + 1
-      // gh-2753 rework addition (n_1035_ca4d).
-      expect(notes.length, 798, reason: '798 unique live ids');
+      // gh-2753 rework addition (n_1035_ca4d) + 1 gh-2755 ci-red
+      // recovery recipe (n_1036_5eff).
+      expect(notes.length, 799, reason: '799 unique live ids');
       expect(
         notes.contains('n_0452_49a4'),
         isTrue,
