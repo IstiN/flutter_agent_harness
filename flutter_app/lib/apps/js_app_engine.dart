@@ -18,6 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fa/apps/app_storage.dart';
 import 'package:fa/apps/apps_store.dart';
+import 'package:fa/apps/js_fetch_http.dart';
 import 'package:fa/boot/host_session_adoption.dart';
 import 'package:fa/services/asr_service.dart';
 import 'package:fa/services/app_log.dart';
@@ -943,15 +944,21 @@ class JsAppEngine {
     String id,
     String url,
     String method,
-    Map<String, String> headers,
-  ) async {
+    Map<String, String> headers, [
+    String? body,
+  ]) async {
     if (!permissions.network) {
       _resolve?.call(id, {'__error': _denied('network')});
       return;
     }
     try {
-      final body = await _fetchViaHttp(Uri.parse(url), method, headers);
-      _resolve?.call(id, jsonDecode(body));
+      final responseBody = await _fetchViaHttp(
+        Uri.parse(url),
+        method,
+        headers,
+        body,
+      );
+      _resolve?.call(id, jsonDecode(responseBody));
     } on Object catch (error) {
       _resolve?.call(id, {'__error': error.toString()});
     }
@@ -963,17 +970,9 @@ class JsAppEngine {
   Future<String> _fetchViaHttp(
     Uri uri,
     String method,
-    Map<String, String> headers,
-  ) async {
-    final requestHeaders = _hostSessionHeaders(uri, headers);
-    // One request builder for every verb (gh-2620 added DELETE/PUT/PATCH
-    // for the product API) instead of a per-method switch with an
-    // uncovered arm per verb.
-    final request = http.Request(method.toUpperCase(), uri)
-      ..headers.addAll(requestHeaders);
-    final response = await http.Response.fromStream(await request.send());
-    return response.body;
-  }
+    Map<String, String> headers, [
+    String? body,
+  ]) => fetchJsonViaHttp(uri, method, _hostSessionHeaders(uri, headers), body);
 
   /// A product-bundled app with `keys: true` may call the configured host
   /// API without ever receiving the adopted JWT itself. Stock products
