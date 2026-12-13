@@ -10,7 +10,7 @@
 //            bar height constant while open, Esc (not backdrop tap) refocuses;
 //   AC3      every header anchor jump lands with the section heading visible
 //            (not under the header) at 360px and at desktop width;
-//   AC5/REG  desktop 1280px full-page screenshots byte-compare against the
+//   AC5/REG  desktop 1280px full-page screenshots compare against the
 //            committed goldens in test/site/goldens/site-mobile/ (REG-D1);
 //   E2/E3/E5 landscape panel fits, rotate-to-desktop auto-closes,
 //            prefers-reduced-motion keeps the menu functional;
@@ -34,7 +34,7 @@
 //   node scripts/site_mobile_check.mjs --update-goldens                  (re-bake AC5 goldens,
 //     same convention as `flutter test --update-goldens` for the store shots)
 //     ⚠️ bake ONLY with the pinned Playwright Chromium (no CHROMIUM_PATH):
-//     CI byte-compares against that browser; system-Chromium goldens fail.
+//     CI compares against that browser; system-Chromium goldens fail.
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -48,6 +48,7 @@ try {
 } catch {
   ({ chromium } = require('playwright-core'));
 }
+const { getComparator } = require('playwright-core/lib/utils');
 
 const UPDATE_GOLDENS = process.argv.includes('--update-goldens');
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -98,14 +99,17 @@ async function shot(page, name) {
   await page.screenshot({ path: path.join(SHOTS, `${name}.png`), fullPage: false });
 }
 
-// REG golden discipline shared by every byte-compare leg (gh-756 full-page
-// and gh-881 first-viewport alike): bake only under the pinned Playwright
-// Chromium, compare otherwise.
-function compareGolden(goldenPath, actual, label) {
+// REG golden discipline: bake only under the pinned Playwright Chromium.
+// Every golden is byte-strict except the full-page index: two NORMAL runs
+// alternated only 1/255 channel raster values (206348 / 11165440 pixels =
+// 1.848096%, identical 1280x8723 geometry). Pixelmatch 0.005 with ZERO
+// pixels allowed above threshold tolerates that sub-perceptual noise while
+// dimensions, text, layout, and any meaningful pixel change still fail.
+function compareGolden(goldenPath, actual, label, tolerantRaster = false) {
   if (UPDATE_GOLDENS) {
     if (process.env.CHROMIUM_PATH) {
       console.error(
-        'REFUSING to re-bake goldens under CHROMIUM_PATH: CI byte-compares\n' +
+        'REFUSING to re-bake goldens under CHROMIUM_PATH: CI compares\n' +
         'against the pinned Playwright Chromium (no CHROMIUM_PATH). System\n' +
         'Chromium rasterizes the site\'s system font stacks differently and\n' +
         'would bake goldens that fail the leg. Install the pinned browser\n' +
@@ -128,12 +132,26 @@ function compareGolden(goldenPath, actual, label) {
     return;
   }
   const same = expected.equals(actual);
+  let rasterOnly = false;
+  let mismatch = '';
+  if (!same && tolerantRaster) {
+    const result = getComparator('image/png')(actual, expected, {
+      threshold: 0.005, maxDiffPixels: 0,
+    });
+    rasterOnly = !result;
+    mismatch = result ? result.errorMessage : '';
+  }
   if (!same && SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
     writeFileSync(path.join(SHOTS, `REG-${path.basename(goldenPath)}`), actual);
   }
-  ok(`${label} golden byte-compare (${expected.length} bytes)`, same,
-    same ? '' : `differs from ${path.relative(root, goldenPath)} — if the change is intended, re-bake with --update-goldens (pinned Playwright Chromium, NO CHROMIUM_PATH)`);
+  if (rasterOnly) {
+    console.log('  note index bytes differ; pixelmatch 0.005 found no meaningful pixel changes');
+  }
+  const pass = same || rasterOnly;
+  const mode = tolerantRaster ? 'pixel-compare' : 'byte-compare';
+  ok(`${label} golden ${mode} (${expected.length} bytes)`, pass,
+    pass ? '' : `${mismatch ? mismatch + ' ' : ''}differs from ${path.relative(root, goldenPath)} — if the change is intended, re-bake with --update-goldens (pinned Playwright Chromium, NO CHROMIUM_PATH)`);
 }
 
 async function launch() {
@@ -258,6 +276,7 @@ async function main() {
 
   // ── AC2: disclosure menu — tap/Esc, a11y, all links, constant bar height ─
   let menuLinkCount = 0;
+  let menuBenchVisible = false;
   console.log('AC2 — header disclosure menu');
   {
     const ctx = await browser.newContext();
@@ -293,10 +312,12 @@ async function main() {
       // so adding a nav link on main cannot go red again.
       const linkInfos = await page.$$eval('#nav-menu a', (as) =>
         as.map((a) => ({ href: a.getAttribute('href') || '', vis: a.offsetParent !== null })));
-      menuLinkCount = linkInfos.length;
-      ok(`@${w} all header links reachable (found ${menuLinkCount})`,
+      menuBenchVisible = linkInfos.some((l) => l.href === '#benchmarks' && l.vis);
+      menuLinkCount = linkInfos.filter((l) => l.vis).length;
+      ok(`@${w} all visible header links reachable (found ${menuLinkCount})`,
         menuLinkCount >= 10 &&
-        linkInfos.every((l) => l.href.length > 0 && l.vis));
+        linkInfos.every((l) => l.href.length > 0) &&
+        linkInfos.every((l) => l.vis || l.href === '#benchmarks'));
       await shot(page, `menu-open@${w}x${h}`);
 
       // Landscape guard (E2): panel must not eat the viewport.
@@ -446,8 +467,11 @@ async function main() {
       ok(`E6 no-JS @${w}: no visible toggle`, !(await pageN.locator('.nav-toggle').isVisible()));
       const wrapped = await pageN.$$eval('.nav-links a, .nav-ext a', (as) =>
         as.map((a) => ({ vis: a.offsetParent !== null, w: Math.round(a.getBoundingClientRect().width) })));
+      const noJsBenchVisible = await pageN.locator('.nav-links a[href="#benchmarks"]').isVisible();
+      const expectedWrapped = menuLinkCount +
+        (!menuBenchVisible && noJsBenchVisible ? 1 : 0);
       ok(`E6 no-JS @${w}: all ${wrapped.length} links visible (wrapped)`,
-        wrapped.length === menuLinkCount && wrapped.length >= 10 &&
+        wrapped.length === expectedWrapped && wrapped.length >= 10 &&
         wrapped.every((l) => l.vis && l.w > 0));
       const noscroll = await pageN.evaluate(() =>
         document.documentElement.scrollWidth <= window.innerWidth);
@@ -466,7 +490,7 @@ async function main() {
       await page.goto(`${BASE}/index.html`, { waitUntil: 'load' });
       await page.waitForTimeout(200);
       const hrefs = await page.$$eval('#nav-menu a[href^="#"]', (as) =>
-        as.map((a) => a.getAttribute('href')));
+        as.filter((a) => !a.hidden).map((a) => a.getAttribute('href')));
       for (const href of hrefs) {
         await page.evaluate(() => window.scrollTo(0, 0));
         const collapsed = w <= MENU_MAX_WIDTH; // menu collapse breakpoint (see MENU_MAX_WIDTH above)
@@ -497,7 +521,7 @@ async function main() {
     await ctx.close();
   }
 
-  // ── AC5/REG-D1: desktop goldens byte-compare ─────────────────────────────
+  // ── AC5/REG-D1: desktop golden comparison ────────────────────────────────
   // Full-page 1280px captures of index/privacy against committed goldens.
   // Animations neutralized (reduced-motion context: the site renders the
   // terminal reel statically, reveals render visible, the caret is frozen).
@@ -505,7 +529,7 @@ async function main() {
   // system-Chromium captures rasterize the font stacks differently; baking
   // under CHROMIUM_PATH is refused above.
   if (process.env.CHROMIUM_PATH) {
-    console.log('  note CHROMIUM_PATH set — golden byte-compares are only guaranteed '
+    console.log('  note CHROMIUM_PATH set — golden comparisons are only guaranteed '
       + 'against the pinned Playwright Chromium; expect REG diffs here.');
   }
   console.log('AC5/REG-D1 — desktop screenshot goldens');
@@ -523,7 +547,7 @@ async function main() {
       await page.waitForTimeout(500);
       const actual = await page.screenshot({ fullPage: true, animations: 'disabled' });
       await ctx.close();
-      compareGolden(goldenPath, actual, `${p} desktop`);
+      compareGolden(goldenPath, actual, `${p} desktop`, p === 'index.html');
     }
   }
 
@@ -622,13 +646,10 @@ async function main() {
     await ctxN.close();
   }
 
-  // gh-182: the homepage Benchmarks section — the nav targets it and
-  // the section links resolve (the ticket's link/target check, page
-  // half; the row-level half — every rendered result row links its run
-  // — is pinned in bench/leaderboard/test_pbench_leaderboard.py, since
-  // rows render at deploy time and the source page ships the
-  // placeholder).
-  console.log('gh-182 — homepage Benchmarks section (link/target)');
+  // gh-182 + empty-state UX: the source page ships the placeholder, so the
+  // section/nav stay in the DOM but are hidden. A populated deploy response
+  // must reveal both and preserve the original anchor-jump/link contract.
+  console.log('gh-182 — homepage Benchmarks empty and populated states');
   {
     const ctxB = await browser.newContext();
     const pageB = await ctxB.newPage();
@@ -639,14 +660,35 @@ async function main() {
       await pageB.locator('#benchmarks').count() === 1);
     ok('header nav Bench link targets the section',
       await pageB.locator('.nav-links a[href="#benchmarks"]').count() === 1);
+    ok('empty placeholder hides the section',
+      !(await pageB.locator('#benchmarks').isVisible()));
+    ok('empty placeholder hides the header Bench link',
+      !(await pageB.locator('.nav-links a[href="#benchmarks"]').isVisible()));
     const hrefs = await pageB.$$eval('#benchmarks a', (as) =>
       as.map((a) => a.getAttribute('href')));
     ok('section links resolve (in-page anchor or ./results page)',
       hrefs.length > 0 && hrefs.every((h) => h && (h.startsWith('#') || h.startsWith('./'))));
     ok('section body present (placeholder or rendered rows)',
       await pageB.locator('#benchmarks p, #benchmarks table').count() > 0);
-    // The anchor jump must land the heading below the sticky header
-    // (same AC3 discipline as the other homepage sections).
+
+    const sourceIndex = readFileSync(path.join(root, 'site', 'index.html'), 'utf8');
+    const populatedIndex = sourceIndex.replace(
+      /(<!-- benchmarks:begin \(gh-182\) -->)[\s\S]*?(<!-- benchmarks:end \(gh-182\) -->)/,
+      '$1\n<table class="matrix"><tbody><tr><td><a href="./programbench.html#fixture-run">fixture result</a></td></tr></tbody></table>\n$2',
+    );
+    ok('populated fixture replaces only the marked region',
+      populatedIndex !== sourceIndex && !populatedIndex.includes('No benchmark results recorded yet'));
+    await pageB.route(`${BASE}/index.html`, (route) => route.fulfill({
+      status: 200, contentType: 'text/html', body: populatedIndex,
+    }));
+    await pageB.goto(`${BASE}/index.html`, { waitUntil: 'load' });
+    await pageB.waitForTimeout(200);
+    ok('ledger content reveals the section',
+      await pageB.locator('#benchmarks').isVisible());
+    ok('ledger content reveals the header Bench link',
+      await pageB.locator('.nav-links a[href="#benchmarks"]').isVisible());
+    // The populated anchor jump must land the heading below the sticky
+    // header (same AC3 discipline as the other homepage sections).
     await pageB.evaluate(() => window.scrollTo(0, 0));
     await pageB.click('.nav-links a[href="#benchmarks"]');
     await waitScrollSettled(pageB);
