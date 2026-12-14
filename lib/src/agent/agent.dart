@@ -905,7 +905,14 @@ class Agent {
   Context _createContextSnapshot() {
     return Context(
       systemPrompt: _state.systemPrompt.isEmpty ? null : _state.systemPrompt,
-      messages: List.of(_state._messages),
+      // gh-2763: the failed repetition payload is quarantined from every
+      // model-bound request — the message keeps its transcript position
+      // (display + session forensics) but rides the wire as an empty
+      // assistant turn, which the adapters' serializers drop. Real user
+      // input is the only thing that starts the next answer.
+      messages: List.of(
+        _state._messages.map(quarantineRepetitionPayload),
+      ),
       tools: List.of(_state._tools),
     );
   }

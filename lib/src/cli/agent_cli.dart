@@ -2436,6 +2436,21 @@ class AgentCli {
   @internal
   bool runAbortRequested = false;
 
+  /// gh-2763: the settled turn failed with a catalogued non-replayable
+  /// repetition-loop verdict (`finish_reason: repeat`). Set in
+  /// [runPrompt] when the last assistant message carries the structured
+  /// verdict, read by [afterRun] for the failed-turn recovery framing
+  /// (`recovering context after a failed repetition turn` → one existing
+  /// post-run pass → honest result), reset with the fresh turn in
+  /// [beginUserPrompt].
+  @internal
+  bool repetitionLoopFailureTurn = false;
+
+  /// gh-2763: the current real user turn's start clock — the recovery
+  /// diagnostic's elapsed basis. Null while no real turn is active.
+  @internal
+  DateTime? repetitionFailureAt;
+
   /// gh-1929: a submit's pre-flight compaction was cancelled by the user
   /// (the prompt was never sent) — the TUI submit boundary consumes this
   /// to hand the typed text back to the composer

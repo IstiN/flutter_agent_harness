@@ -498,15 +498,17 @@ final class _DriveState {
 /// overflow — those policies own them).
 ErrorEvent _midAnswerEvent(ErrorEvent event) {
   final error = event.error;
-  // Issue #312: a classified non-terminal finish_reason mid-answer gets
-  // the same hygiene wrap (the transcript already holds the deltas); a
-  // TERMINAL verdict (content_filter family) keeps its verbatim story.
+  // Issue #312: a classified finish_reason mid-answer gets the same
+  // hygiene wrap (the transcript already holds the deltas); TERMINAL
+  // (content_filter family) and NON-REPLAYABLE (gh-2763 repetition loop)
+  // verdicts keep their verbatim story — the repetition error is the
+  // host's own UX, never a "stream died" story.
   final retryClass = finishReasonRetryClass(error);
   final retryable =
       event.reason == StopReason.error &&
       (isRateLimitOrQuota(error, retryAfter: event.retryAfter) ||
           isTransientTransportError(error) ||
-          (retryClass != null && retryClass != FinishReasonClass.terminal));
+          (retryClass != null && finishReasonClassReplays(retryClass)));
   if (!retryable) return event;
   return ErrorEvent(
     reason: event.reason,
@@ -678,7 +680,10 @@ final class _AttemptBuffer {
     }
     final retryClass = finishReasonRetryClass(event.error);
     if (retryClass != null
-        ? retryClass != FinishReasonClass.terminal
+        ? // gh-2763: the shared replay predicate — only transient/unknown
+          // rebuild the answer; terminal (policy) and nonReplayable
+          // (repetition loop) are final here too.
+          finishReasonClassReplays(retryClass)
         : isTransientTransportError(event.error)) {
       // Not forwarded: same retry path, but the in-place policy (no key
       // rotation) — see [_onRetryable]. A classified finish_reason

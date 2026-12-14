@@ -811,6 +811,18 @@ void main() {
       );
       expect(classify(_err(m, 'something entirely novel')).kind, isNull);
     });
+
+    test('gh-2763: the repetition loop (finish_reason repeat) never '
+        'advances the queue — the verdict surfaces verbatim', () {
+      expect(
+        classify(
+          _err(m, 'Provider finish_reason: repeat', rawStopReason: 'repeat'),
+        ).kind,
+        isNull,
+        reason: 'a different model is not an escape hatch for a '
+            'repetition verdict; no rotation, no cooldown',
+      );
+    });
   });
 
   group('buildProviderQueueChain', () {

@@ -137,6 +137,7 @@ extension AgentCliRun on AgentCli {
         );
       }
       final lastMessage = agent.state.messages.lastOrNull;
+      armRepetitionFailureFrom(lastMessage);
       final finished = await settleAfterPrompt(
         lastMessage,
         isAutoContinue: isAutoContinue,
@@ -185,6 +186,10 @@ extension AgentCliRun on AgentCli {
     }
     if (isAutoContinue) return;
     overWindowAutoResumed = false;
+    // gh-2763: every real user turn starts with a clean repetition
+    // verdict and a fresh turn clock (the recovery diagnostic's elapsed).
+    repetitionLoopFailureTurn = false;
+    repetitionFailureAt = DateTime.now();
     // A fresh user text clears the over-window badge: the new run starts
     // clean, and only THIS run's folds may badge it (issue #438 E1).
     autoFoldCount = 0;
@@ -403,6 +408,20 @@ extension AgentCliRun on AgentCli {
     io.writeln(tuiWarning('warning: $message'));
     logDiagnostic('job log guard: $message');
   }
+  /// gh-2763: a settled catalogued repetition verdict arms the
+  /// failed-turn recovery framing for [afterRun] — the verdict is the
+  /// structured one only, never prose matching. Shared by the REPL
+  /// settle ([runPrompt]) and the headless drive ([runHeadless]); the
+  /// headless clock uses a plain `=` so a reused instance's second run
+  /// measures its own turn, not the first run's.
+  @internal
+  void armRepetitionFailureFrom(Message? lastMessage) {
+    if (lastMessage is! AssistantMessage) return;
+    if (!isNonReplayableFinishFailure(lastMessage)) return;
+    repetitionLoopFailureTurn = true;
+    repetitionFailureAt = DateTime.now();
+  }
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> afterRun() async {
@@ -418,10 +437,40 @@ extension AgentCliRun on AgentCli {
     // state rides the trailing leg or the shutdown flush instead; when
     // the window is open the gate skips the encode entirely.
     await persistJobBoard();
+    // gh-2763 failed-turn recovery: a repetition turn below the
+    // compaction trigger ends failed immediately (no announce, no pass);
+    // at/over the trigger the ONE existing post-run pass runs under the
+    // explicit failed-turn framing. The turn stays failed either way —
+    // compaction is recovery bookkeeping, never a resurrection.
+    final recoveringRepetition = repetitionLoopFailureTurn;
+    var recoveryAnnounced = false;
     try {
       // GOAL #2394 (D9): the post-run call runs under the `compacting`
       // gate — a prompt arriving meanwhile waits for it.
-      await handOverTrigger.gate.run(() => maybeAutoCompact(postRun: true));
+      final compacted = await handOverTrigger.gate.run(
+        () => maybeAutoCompact(
+          postRun: true,
+          // The announce fires INSIDE the trigger decision — only when a
+          // pass will actually run (AC6's exact output order; below the
+          // trigger nothing is printed and nothing runs, AC7).
+          onTriggered: recoveringRepetition
+              ? () {
+                  recoveryAnnounced = true;
+                  io.writeln(
+                    style.dim(
+                      'recovering context after a failed repetition turn',
+                    ),
+                  );
+                }
+              : null,
+        ),
+      );
+      if (recoveringRepetition) {
+        _settleRepetitionRecovery(
+          announced: recoveryAnnounced,
+          reliefSucceeded: compacted,
+        );
+      }
     } on CancelledException {
       // Abort during the POST-RUN compaction window (issue #1085 round-4
       // review): the turn has already settled and reported its outcome —
@@ -429,7 +478,52 @@ extension AgentCliRun on AgentCli {
       // spurious `error: CancelledException` line over a finished turn.
       // The dim note is the receipt; the next prompt starts clean.
       renderUserCancel('compaction interrupted');
+      if (recoveringRepetition) {
+        _settleRepetitionRecovery(
+          announced: recoveryAnnounced,
+          reliefSucceeded: false,
+          cancelled: true,
+        );
+      }
     }
+  }
+
+  /// gh-2763: the honest tail of a repetition turn's recovery bookkeeping
+  /// — the completion/skip/failure line plus the bounded diagnostic
+  /// record (provider/model/raw reason/attempt count/elapsed/outcome;
+  /// no answer text). The repetition error stays the primary verdict.
+  void _settleRepetitionRecovery({
+    required bool announced,
+    required bool reliefSucceeded,
+    bool cancelled = false,
+  }) {
+    final outcome = cancelled
+        ? 'cancelled'
+        : !announced
+        ? 'below-trigger'
+        : reliefSucceeded
+        ? 'pass'
+        : 'pass-failed';
+    final elapsed = repetitionFailureAt == null
+        ? null
+        : DateTime.now().difference(repetitionFailureAt!);
+    logDiagnostic(
+      'repetition turn recovery sid=$logSid '
+      'provider=${agent.state.model.provider} '
+      'model=${agent.state.model.id} raw=repeat attempts=1 '
+      '${elapsed == null ? '' : 'elapsed_ms=${elapsed.inMilliseconds} '}'
+      'recovery=$outcome',
+    );
+    if (!announced) return; // below the trigger: failed turn, no framing.
+    io.writeln(
+      style.dim(
+        cancelled
+            ? 'context recovery failed; original turn failed'
+            : reliefSucceeded
+            ? 'context recovery complete; original turn failed'
+            : 'context recovery incomplete; original turn failed',
+      ),
+    );
   }
   /// gh-1556: the armed deadline rides along as `FA_DEADLINE_EPOCH_MS`, so
   /// a mid-session `/timer` adjustment is picked up by the next command —

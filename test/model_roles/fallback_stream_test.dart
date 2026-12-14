@@ -1376,6 +1376,71 @@ void main() {
         ]);
       });
 
+      test('gh-2763: a repeat finish_reason never retries and never '
+          'fails over — verbatim verdict, one call', () async {
+        final a = _model('openai', 'gpt-a');
+        final b = _model('openai', 'gpt-b');
+        final probe = _Probe({
+          'v-a': [finishTurn(a, raw: 'repeat')],
+        });
+        final w = wrapper([
+          entry(probe, a, ['v-a']),
+          entry(probe, b, ['v-b']),
+        ]);
+
+        final events = await run(w);
+
+        expect(probe.calls, ['v-a'],
+            reason: 'no in-place retry, no rotation, no queue-style advance');
+        expect(events, [
+          'start:${a.id}',
+          'error(error):${a.id}:Provider finish_reason: repeat',
+        ]);
+        expect(notices, isEmpty);
+      });
+
+      test('gh-2763: a mid-answer repeat stands verbatim — no mid-answer '
+          'wrap, no replay', () async {
+        final a = _model('openai', 'gpt-a');
+        final partial = _msg(a);
+        final probe = _Probe({
+          'v-a': [
+            [
+              StartEvent(partial: partial),
+              TextStartEvent(contentIndex: 0, partial: partial),
+              TextDeltaEvent(contentIndex: 0, delta: 'half', partial: partial),
+              ErrorEvent(
+                reason: StopReason.error,
+                error: _msg(
+                  a,
+                  stop: StopReason.error,
+                  error: 'Provider finish_reason: repeat',
+                  raw: 'repeat',
+                ),
+              ),
+            ],
+          ],
+        });
+        final w = wrapper([
+          entry(probe, a, ['v-a']),
+        ]);
+
+        final events = await run(w);
+
+        expect(probe.calls, ['v-a']);
+        expect(
+          events,
+          [
+            'start:${a.id}',
+            'textStart',
+            'delta:half',
+            'error(error):${a.id}:Provider finish_reason: repeat',
+          ],
+          reason: 'the structured repetition verdict reaches the host '
+              'unwrapped — the host owns the repetition UX',
+        );
+      });
+
       test('a provider failing every call fails over to the next entry '
           '(E2)', () async {
         final a = _model('openai', 'gpt-a');

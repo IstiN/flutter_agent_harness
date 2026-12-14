@@ -90,6 +90,12 @@ enum ProviderErrorCategory {
   /// finish_reason family (`network_error`).
   network,
 
+  /// The catalogued repetition-loop finish family (gh-2763): the
+  /// provider stopped a repetitive answer and the partial was NOT
+  /// replayed. Final for the answer — recovery is context recovery plus
+  /// a real user submission, never a same-context retry.
+  repetitionLoop,
+
   /// Alive-but-silence: connect / first-byte / mid-stream idle stall
   /// (the gh-1395 taxonomy).
   stall,
@@ -247,43 +253,29 @@ ClassifiedProviderError classifyProviderFailure(
   // [finishReasonRetryClass] keys on, so console and policy agree.
   // gh-2476: the message may carry the provider's own detail after the
   // ` — provider said: ` separator (or a newline) — the classification
-  // word is everything BEFORE it, never the payload.
-  if (rawMessage.startsWith('Provider finish_reason: ')) {
-    final rest = rawMessage.substring('Provider finish_reason: '.length);
-    final separatorAt = rest.indexOf(providerErrorDetailSeparator);
-    final raw = (separatorAt >= 0 ? rest.substring(0, separatorAt) : rest)
-        .split('\n')
-        .first
-        .trim();
-    final reasonClass = classifyFinishReason(raw);
-    if (reasonClass == FinishReasonClass.terminal) {
-      return ClassifiedProviderError._(
-        ProviderErrorCategory.contentFilter,
-        line(
-          'content filter',
-          "the provider's content filter blocked this response",
-          'rephrase the request or switch models',
-        ),
-        '${ProviderErrorCategory.contentFilter.name}:$compact',
-      );
-    }
-    if (reasonClass == FinishReasonClass.transient) {
-      return ClassifiedProviderError._(
-        ProviderErrorCategory.network,
-        line(
-          'network',
-          'the provider reported a network-level failure',
-          'check connectivity; transient failures replay automatically',
-        ),
-        '${ProviderErrorCategory.network.name}:$compact',
-      );
-    }
-    // Unknown finish_reason word: unclassified passthrough (never a wrong
-    // category — the #312 cataloguing hook owns the vocabulary).
+  // word is everything BEFORE it, never the payload. Extracted (and the
+  // legacy wrapped shape below) to keep this function's complexity under
+  // the CRAP ratchet.
+  final family = _finishFamilyFailure(rawMessage, compact, line);
+  if (family != null) return family;
+
+  // gh-2763 AC5 defensive rendering: a LEGACY/wrapped repetition error —
+  // the incident's own shape `Provider retry chain exhausted … (last:
+  // Provider finish_reason: repeat)` — must name repetition, never the
+  // exhaustion story. Only the catalogued non-replayable word promotes;
+  // other embedded finish words keep today's classification.
+  final embedded = _embeddedNonReplayableWord(compact);
+  if (embedded != null) {
     return ClassifiedProviderError._(
-      ProviderErrorCategory.unclassified,
-      'error: $compact',
-      '${ProviderErrorCategory.unclassified.name}:$compact',
+      ProviderErrorCategory.repetitionLoop,
+      line(
+        'repetition loop',
+        'provider stopped a repetition loop (finish_reason: $embedded); '
+            'the partial answer was not replayed',
+        'rephrase or start a new request; the context recovers '
+            'automatically when needed',
+      ),
+      '${ProviderErrorCategory.repetitionLoop.name}:$compact',
     );
   }
 
@@ -304,4 +296,91 @@ ClassifiedProviderError classifyProviderFailure(
     'error: $compact',
     '${ProviderErrorCategory.unclassified.name}:$compact',
   );
+}
+
+/// The head-of-message `Provider finish_reason: <word>` family: the
+/// classification word is everything before the gh-2476 detail
+/// separator (or a newline), never the payload. `null` when the message
+/// is not in this family — the caller falls through to the other nets
+/// (including the gh-2763 embedded-marker scan).
+ClassifiedProviderError? _finishFamilyFailure(
+  String rawMessage,
+  String compact,
+  String Function(String, String, String) line,
+) {
+  if (!rawMessage.startsWith('Provider finish_reason: ')) return null;
+  final rest = rawMessage.substring('Provider finish_reason: '.length);
+  final separatorAt = rest.indexOf(providerErrorDetailSeparator);
+  final raw = (separatorAt >= 0 ? rest.substring(0, separatorAt) : rest)
+      .split('\n')
+      .first
+      .trim();
+  final reasonClass = classifyFinishReason(raw);
+  if (reasonClass == FinishReasonClass.terminal) {
+    return ClassifiedProviderError._(
+      ProviderErrorCategory.contentFilter,
+      line(
+        'content filter',
+        "the provider's content filter blocked this response",
+        'rephrase the request or switch models',
+      ),
+      '${ProviderErrorCategory.contentFilter.name}:$compact',
+    );
+  }
+  if (reasonClass == FinishReasonClass.transient) {
+    return ClassifiedProviderError._(
+      ProviderErrorCategory.network,
+      line(
+        'network',
+        'the provider reported a network-level failure',
+        'check connectivity; transient failures replay automatically',
+      ),
+      '${ProviderErrorCategory.network.name}:$compact',
+    );
+  }
+  // gh-2763: the catalogued repetition loop. The fixed template names
+  // the loop, the raw word and the no-replay fact; the provider's own
+  // detail never enters the line (it stays in the bounded, redacted
+  // diagnostic channel).
+  if (reasonClass == FinishReasonClass.nonReplayable) {
+    return ClassifiedProviderError._(
+      ProviderErrorCategory.repetitionLoop,
+      line(
+        'repetition loop',
+        'provider stopped a repetition loop (finish_reason: $raw); '
+            'the partial answer was not replayed',
+        'rephrase or start a new request; the context recovers '
+            'automatically when needed',
+      ),
+      '${ProviderErrorCategory.repetitionLoop.name}:$compact',
+    );
+  }
+  // Unknown finish_reason word: unclassified passthrough (never a wrong
+  // category — the #312 cataloguing hook owns the vocabulary).
+  return ClassifiedProviderError._(
+    ProviderErrorCategory.unclassified,
+    'error: $compact',
+    '${ProviderErrorCategory.unclassified.name}:$compact',
+  );
+}
+
+/// gh-2763 AC5: the catalogued non-replayable word embedded anywhere in
+/// a compacted message (the legacy wrapped exhaustion shape's
+/// `(last: Provider finish_reason: repeat)` tail), or `null`. The word
+/// ends at the wrapper's closing paren, the detail separator, a quote or
+/// a newline — never the payload after it.
+String? _embeddedNonReplayableWord(String compact) {
+  const marker = 'Provider finish_reason: ';
+  final at = compact.indexOf(marker);
+  if (at < 0) return null;
+  final rest = compact.substring(at + marker.length);
+  var end = rest.length;
+  for (final stop in const ['\n', ')', "'", providerErrorDetailSeparator]) {
+    final i = rest.indexOf(stop);
+    if (i >= 0 && i < end) end = i;
+  }
+  final word = rest.substring(0, end).trim();
+  return classifyFinishReason(word) == FinishReasonClass.nonReplayable
+      ? word
+      : null;
 }

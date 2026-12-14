@@ -326,6 +326,7 @@ extension AgentCliRunOrchestration on AgentCli {
       // exhausted the window mid-task abandoned it and exited — the
       // freed window was never used.
       final lastMessage = agent.state.messages.lastOrNull;
+      armRepetitionFailureFrom(lastMessage);
       final finished = await settleAfterPrompt(
         lastMessage,
         isAutoContinue: false,
