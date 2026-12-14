@@ -332,6 +332,16 @@ Map<String, bool> _parseToolsEntries(Map<Object?, Object?> node) {
       );
     }
     final value = entry.value;
+    if ((key == 'webFetch' || key == 'webSearch') && value is Map) {
+      // Product host endpoint metadata, not an availability switch. The
+      // product parser applies its HTTPS/credential rules separately; this
+      // parser must not reject the map while validating ordinary tool gates.
+      final url = value['url'];
+      if (url is! String || url.trim().isEmpty) {
+        throw ConfigException('"tools.$key.url" must be a non-empty string');
+      }
+      continue;
+    }
     if (key == 'mcp' && value is Map) {
       for (final serverEntry in value.entries) {
         final server = serverEntry.key;

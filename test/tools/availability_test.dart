@@ -61,6 +61,28 @@ void main() {
       );
     });
 
+    test('host web endpoint maps are metadata, not availability switches', () {
+      final config = _fromYamlDoc(
+        'tools:\n'
+        '  web_search: false\n'
+        '  webFetch:\n'
+        '    url: https://api.aiin.by/v1/web/fetch\n'
+        '  webSearch:\n'
+        '    url: https://api.aiin.by/v1/search/perplexity\n',
+      );
+      expect(config.tools, {'web_search': false});
+      expect(
+        () => _fromYamlDoc('tools:\n  webFetch: {}\n'),
+        throwsA(
+          isA<ConfigException>().having(
+            (e) => e.message,
+            'message',
+            '"tools.webFetch.url" must be a non-empty string',
+          ),
+        ),
+      );
+    });
+
     test('nested mcp map flattens to mcp:<server> keys', () {
       final config = _fromYamlDoc(
         'tools:\n'

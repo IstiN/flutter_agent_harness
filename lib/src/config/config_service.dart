@@ -746,6 +746,12 @@ final class ConfigService {
     ConfigScope? scope,
   }) async {
     final segments = _parseKey(key);
+    if (_isHostWebToolSection(segments) && _tryDecodeJson(value) is! Map) {
+      throw ConfigException(
+        '"${segments.join('.')}" expects a JSON object with an HTTPS url, '
+        'for example {"url":"https://api.aiin.by/v1/web/fetch"}',
+      );
+    }
     if (value.trim().isEmpty) {
       throw ConfigException(
         'empty value for "$key" — removing a key is a manual file edit',
@@ -764,7 +770,30 @@ final class ConfigService {
     // — `customProviders`, the `roles:` chains, `redact:` lists); any
     // other value is the single scalar line `upsertYamlPath` always wrote.
     final leafLines = configLeafLines(value, depth: segments.length - 1);
-    final edited = upsertYamlPath(text, segments, leafLines);
+    String edited;
+    try {
+      edited = upsertYamlPath(text, segments, leafLines);
+    } on ConfigException {
+      final canRepair = _isHostWebToolUrl(segments);
+      final parent = canRepair
+          ? _walk(_tryParse(text), segments.sublist(0, 2))
+          : null;
+      if (!canRepair ||
+          parent == null ||
+          parent is YamlMap ||
+          parent is YamlList) {
+        rethrow;
+      }
+      // Older agent runs could write `tools.webFetch: true`, after which the
+      // documented `tools.webFetch.url` correction could not descend into the
+      // scalar. Replace only that legacy host-transport scalar, preserving
+      // every sibling under `tools:`.
+      edited = upsertYamlPath(
+        removeYamlPath(text, segments.sublist(0, 2)),
+        segments,
+        leafLines,
+      );
+    }
     // New or previously newline-less files still end with a newline.
     final normalized = edited.isEmpty || edited.endsWith('\n')
         ? edited
@@ -1010,6 +1039,20 @@ final class ConfigService {
     _ => '$value',
   };
 }
+
+bool _isHostWebToolName(String value) =>
+    value == 'webFetch' || value == 'webSearch';
+
+bool _isHostWebToolSection(List<String> segments) =>
+    segments.length == 2 &&
+    segments.first == 'tools' &&
+    _isHostWebToolName(segments[1]);
+
+bool _isHostWebToolUrl(List<String> segments) =>
+    segments.length == 3 &&
+    segments.first == 'tools' &&
+    _isHostWebToolName(segments[1]) &&
+    segments[2] == 'url';
 
 /// Renders [raw] as a YAML scalar: booleans/numbers verbatim, plain-safe
 /// strings unquoted, everything else JSON-quoted (a JSON string is a valid
