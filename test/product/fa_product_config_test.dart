@@ -395,6 +395,55 @@ void main() {
       expect(FaProductConfig.fromJson(_valid()).hostConnection, isNull);
     });
 
+    test('parses same-origin Swagger tools and path exclusions', () {
+      final config = FaProductConfig.fromJson(
+        _valid(
+          featureFlags: <Object?>[],
+          hostConnection: _hostConnection(
+            tools: {
+              'namespace': 'ain',
+              'swaggerUrl': 'https://api.example/billing/swagger/doc.json',
+              'excludePaths': ['/v1/chat/completions'],
+            },
+          ),
+        ),
+      );
+      final tools = config.hostConnection!.tools!;
+      expect(tools.namespace, 'ain');
+      expect(
+        tools.swaggerUrl,
+        Uri.parse('https://api.example/billing/swagger/doc.json'),
+      );
+      expect(tools.excludePaths, {'/v1/chat/completions'});
+    });
+
+    test('Swagger tools reject unsafe namespaces, origins and paths', () {
+      for (final tools in [
+        {'namespace': 'AIIN', 'swaggerUrl': 'https://api.example/spec.json'},
+        {'namespace': 'ain', 'swaggerUrl': 'https://other.example/spec.json'},
+        {
+          'namespace': 'ain',
+          'swaggerUrl': 'https://api.example/spec.json?token=x',
+        },
+        {
+          'namespace': 'ain',
+          'swaggerUrl': 'https://api.example/spec.json',
+          'excludePaths': ['../admin'],
+        },
+      ]) {
+        expect(
+          () => FaProductConfig.fromJson(
+            _valid(
+              featureFlags: <Object?>[],
+              hostConnection: _hostConnection(tools: tools),
+            ),
+          ),
+          throwsFormatException,
+          reason: '$tools',
+        );
+      }
+    });
+
     test('baseUrl must exist, be a secure endpoint, and carry no query', () {
       for (final bad in [
         _hostConnection(baseUrl: 'ftp://api.example/v1'),
@@ -954,19 +1003,16 @@ void main() {
       );
     });
 
-    test('the product profile never round-trips through ToolsConfig', () {
-      // Two envelopes, two parsers: product.json is FaProductConfig-only.
-      // ToolsConfig's strict {"tools": {"<id>": bool}} would throw on the
-      // host tools map — the isolation this test pins (ain review note).
+    test('host endpoint maps do not become availability switches', () {
+      // Product endpoint metadata and tool availability share the envelope
+      // key but not semantics: the availability parser ignores the endpoint
+      // map while FaProductConfig applies its own HTTPS/secret validation.
       final profile = _valid()
         ..['tools'] = {
           'webSearch': {'url': 'https://api.aiin.by/v1/search/perplexity'},
         };
       expect(FaProductConfig.fromJson(profile).productId, 'host-product');
-      expect(
-        () => ToolsConfig.fromJson(profile),
-        throwsA(isA<ConfigException>()),
-      );
+      expect(ToolsConfig.fromJson(profile).isEmpty, isTrue);
     });
   });
 
@@ -1724,6 +1770,7 @@ Map<String, Object?> _hostConnection({
     'url': 'https://app.example/',
   },
   Object? sessionAdopt,
+  Object? tools,
   Object? apiKeyValue,
 }) {
   final json = <String, Object?>{
@@ -1735,6 +1782,7 @@ Map<String, Object?> _hostConnection({
     'mediaSlots': ?mediaSlots,
     'quota': ?quota,
     'sessionAdopt': ?sessionAdopt,
+    'tools': ?tools,
   };
   // Placed at the TOP level of the section object (never a URL field) so
   // the recursive secret rejection is what fires.

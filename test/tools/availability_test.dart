@@ -473,6 +473,9 @@ void main() {
       expect(toolAvailabilityIdOf('web_fetch'), 'web_search');
       expect(toolAvailabilityIdOf('task_send'), 'task');
       expect(toolAvailabilityIdOf('read'), 'read');
+      expect(toolAvailabilityIdOf('hostapi.ain.get_balance'), 'ain');
+      expect(toolAvailabilityIdOf('hostapi.acme.post_keys_id'), 'acme');
+      expect(toolAvailabilityIdOf('hostapi.ain.not-valid'), isNull);
       expect(toolAvailabilityIdOf('no_such_tool'), isNull);
     });
   });

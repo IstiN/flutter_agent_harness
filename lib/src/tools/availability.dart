@@ -223,10 +223,22 @@ final _toolIdByName = <String, String>{
       name: name == id || coreToolFamilies.containsKey(name) ? name : id,
 };
 
+final _hostApiToolNamePattern = RegExp(
+  r'^hostapi\.([a-z][a-z0-9_]{0,31})\.[a-z0-9_]+$',
+);
+
 /// The availability id gating [toolName], or null when the name is
 /// outside every host-agnostic family (unknown names, host-specific
-/// tools, dynamic MCP tools).
-String? toolAvailabilityIdOf(String toolName) => _toolIdByName[toolName];
+/// tools, dynamic MCP tools). Swagger host tools use
+/// `hostapi.<namespace>.<operation>`: their namespace is the dynamic
+/// family id, so `others` groups them and one user toggle governs the
+/// whole generated surface without a hard-coded operation list.
+String? toolAvailabilityIdOf(String toolName) {
+  final direct = _toolIdByName[toolName];
+  if (direct != null) return direct;
+  final host = _hostApiToolNamePattern.firstMatch(toolName);
+  return host?.group(1);
+}
 
 /// Prefix of the flattened per-server MCP keys (`mcp:<server>`).
 const _mcpPrefix = 'mcp:';

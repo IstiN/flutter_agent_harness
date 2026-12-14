@@ -36,6 +36,7 @@ import 'agent_service_host_builder.dart';
 import 'agent_service_skills.dart';
 import 'agent_service_lifecycle.dart';
 import 'agent_service_office_readiness.dart';
+import 'agent_service_host_api.dart';
 import 'agent_service_background.dart';
 import 'agent_service_config.dart';
 import 'agent_service_deltas.dart';
@@ -1125,6 +1126,9 @@ class AgentService extends ChangeNotifier
     );
     // gh-2653: shared Office readiness machine (post-availability wiring).
     attachOfficeReadiness();
+    // Product host Swagger family: late-registers into this service and
+    // every clone through this same withEnv path, with one shared spec cache.
+    startHostApiTools();
     // Durable facts from past sessions join the prompt asynchronously
     // (memory stores initialize lazily; recompose on arrival).
     unawaited(refreshMemorySection());

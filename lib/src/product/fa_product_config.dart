@@ -1599,6 +1599,26 @@ final class HostQuotaConfig {
   final Uri? url;
 }
 
+/// Swagger-generated host API tools. Only a namespace and a same-origin
+/// document are declared: credentials remain exclusively in the adopted
+/// host-session bridge, never in this profile.
+final class HostToolsConfig {
+  const HostToolsConfig._({
+    required this.namespace,
+    required this.swaggerUrl,
+    required this.excludePaths,
+  });
+
+  /// Availability group and tool-name component (`hostapi.<namespace>.*`).
+  final String namespace;
+
+  /// Same-origin Swagger 2.0 document fetched at runtime.
+  final Uri swaggerUrl;
+
+  /// Operations whose callback/proxy/internal paths are not agent tools.
+  final Set<String> excludePaths;
+}
+
 /// The host-session bridge section of a product profile (issue #2391):
 /// WHERE the signed-in host page publishes a scoped, revocable API key of
 /// the product's own API, plus the product's model defaults. Names a
@@ -1614,6 +1634,7 @@ final class HostConnectionConfig {
     required this.modelRoles,
     required this.mediaSlots,
     this.quota,
+    this.tools,
   });
 
   /// Parses and validates the `hostConnection` profile section. [apiEndpoint]
@@ -1725,6 +1746,7 @@ final class HostConnectionConfig {
       }
       quota = HostQuotaConfig._(status: status, errorCode: errorCode, url: url);
     }
+    final tools = _hostTools(json['tools'], baseUrl);
     return HostConnectionConfig._(
       name: name,
       baseUrl: baseUrl,
@@ -1737,6 +1759,63 @@ final class HostConnectionConfig {
       modelRoles: Map.unmodifiable(roles),
       mediaSlots: Map.unmodifiable(slots),
       quota: quota,
+      tools: tools,
+    );
+  }
+
+  /// Parses the optional Swagger-generated host API tool surface. The spec
+  /// stays on the API origin so a profile cannot turn the adopted session
+  /// into a credential-forwarding bridge for another service.
+  static HostToolsConfig? _hostTools(Object? value, Uri baseUrl) {
+    if (value == null) return null;
+    if (value is! Map) throw const FormatException('hostConnection.tools map');
+    final namespace = value['namespace'];
+    if (namespace is! String ||
+        !RegExp(r'^[a-z][a-z0-9_]{0,31}$').hasMatch(namespace)) {
+      throw const FormatException(
+        'hostConnection.tools.namespace must be lower snake case (1..32)',
+      );
+    }
+    final rawUrl = value['swaggerUrl'];
+    final swaggerUrl = rawUrl is String ? Uri.tryParse(rawUrl) : null;
+    if (swaggerUrl == null ||
+        swaggerUrl.scheme != 'https' ||
+        swaggerUrl.host.isEmpty ||
+        swaggerUrl.origin != baseUrl.origin ||
+        swaggerUrl.hasQuery ||
+        swaggerUrl.hasFragment ||
+        swaggerUrl.userInfo.isNotEmpty) {
+      throw const FormatException(
+        'hostConnection.tools.swaggerUrl must be same-origin HTTPS without '
+        'query, fragment or userinfo',
+      );
+    }
+    final rawExcludes = value['excludePaths'];
+    final excludes = <String>{};
+    if (rawExcludes != null) {
+      if (rawExcludes is! List || rawExcludes.length > 128) {
+        throw const FormatException(
+          'hostConnection.tools.excludePaths must be a list of at most 128',
+        );
+      }
+      for (final path in rawExcludes) {
+        if (path is! String ||
+            !path.startsWith('/') ||
+            path.contains('..') ||
+            path.contains('\\') ||
+            path.contains('?') ||
+            path.contains('#')) {
+          throw const FormatException(
+            'hostConnection.tools.excludePaths entries must be API paths',
+          );
+        }
+        excludes.add(path);
+      }
+    }
+    return HostToolsConfig._(
+      namespace: namespace,
+      swaggerUrl: swaggerUrl,
+      excludePaths: Set.unmodifiable(excludes),
     );
   }
 
@@ -1802,6 +1881,9 @@ final class HostConnectionConfig {
 
   /// The terminal quota-notice shape, when declared.
   final HostQuotaConfig? quota;
+
+  /// Swagger-generated API tools, absent on stock/existing profiles.
+  final HostToolsConfig? tools;
 
   static Uri _baseUrl(Object? value, Uri apiEndpoint) {
     if (value is! String) {

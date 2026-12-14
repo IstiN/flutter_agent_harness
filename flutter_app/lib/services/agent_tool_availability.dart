@@ -349,8 +349,9 @@ Map<String, ToolCapability> _capabilitiesFor(
   final wired = <String>{
     for (final tool in tools) ?toolAvailabilityIdOf(tool.name),
   };
+  final ids = <String>{...knownToolIds, ...wired};
   return {
-    for (final id in knownToolIds)
+    for (final id in ids)
       id: wired.contains(id)
           ? const ToolCapability.available()
           : ToolCapability.absent(reason(id)),
