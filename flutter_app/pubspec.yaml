@@ -354,15 +354,6 @@ flutter:
     - assets/wasm/LICENSE.quickjs
     - assets/wasm/LICENSE.lua
     - assets/wasm/ATTRIBUTION.md
-    - assets/apps/balance/icon.svg
-    - assets/apps/balance/manifest.json
-    - assets/apps/balance/widget.js
-    - assets/apps/keys/icon.svg
-    - assets/apps/keys/manifest.json
-    - assets/apps/keys/widget.js
-    - assets/apps/pricing/icon.svg
-    - assets/apps/pricing/manifest.json
-    - assets/apps/pricing/widget.js
     - assets/fonts/
 
   fonts:
