@@ -49,6 +49,33 @@ Model _model() => const Model(
 
 const _measured = OverheadCalibration(1.0, measured: true);
 
+/// gh-2763 regime fixtures (see the tests): window 500 / reserve 600 —
+/// the regime threshold pins below zero, so a fresh session IS the
+/// soft-window regime from its first prompt (the heavy-reserve shape).
+const _regimeSettings = CompactionSettings(
+  enabled: true,
+  reserveTokens: 600,
+  keepRecentTokens: 400,
+);
+const _regimeWindow = 500;
+
+/// The IT-6 regime twin rides its own arithmetic (probed; the CLI's real
+/// fixed request overhead is ≈1057 est tokens even on tinyPrompt): the
+/// 2000-char prompt (~500 est) is the turn, a seeded old exchange
+/// (~300 est) survives the boot (walk budget = window − reserve −
+/// overhead ≈ 443) and gives the relief's trim valve real tokens to
+/// drop. Window 1900 / reserve 400: the regime threshold (1500) holds
+/// at overhead+turn (1557), the post-turn request (≈2007) crosses the
+/// window, and the valve's kept set (marker 64 + carried turn 500 +
+/// partial 150 + overhead 1057 ≈ 1771) lands back under it — the
+/// framing reads recovery=pass.
+const _regimePassSettings = CompactionSettings(
+  enabled: true,
+  reserveTokens: 400,
+  keepRecentTokens: 400,
+);
+const _regimePassWindow = 1900;
+
 List<AssistantMessageEvent> repeatTurn() {
   final partial = testAssistant(content: [const TextContent(text: _canary)]);
   final failure = AssistantMessage(
@@ -267,5 +294,149 @@ void main() {
       reason: 'degraded recovery must not lie',
     );
     expect(out, contains('finish_reason: repeat'));
+  });
+
+  // gh-2763 review round 2 (F3 regime twin): the soft-window regime's
+  // hide-only relief IS the recovery pass — the framing must wrap it
+  // exactly like the default-config fold does. Fixture arithmetic (the
+  // measured chars/4 calibration, probed: tinyPrompt + no tools is
+  // ~9 est tokens, the 100-char prompt ~25, a 10-canary partial ~190.
+  // Window 500 / reserve 600 → the regime threshold pins below zero, so
+  // a fresh session IS the regime from its first prompt (reserve >
+  // window is the documented heavy-reserve shape). The relief's real
+  // tokens come from a BUSTER tool result: the turn calls `bash`, the
+  // fake shell answers ~180 chars (~450 est) — one result that alone
+  // crosses the buster floor (window − 64) — so the emergency tier's
+  // stale hide folds it deterministically (no LM pass) and the framing
+  // reads recovery=pass. A turn with no such result stays under the
+  // window: the stand-down branch, no announce, recovery=below-trigger.
+
+  Model regimeModel({int window = _regimeWindow}) => Model(
+    id: 'test-model',
+    api: 'test-api',
+    provider: 'test-provider',
+    baseUrl: 'https://example.test',
+    contextWindow: window,
+    maxTokens: 4096,
+  );
+
+  AgentCli buildRegimeCli(
+    FakeStreamFunction stream, {
+    required String home,
+    bool withRead = false,
+    int window = _regimeWindow,
+    CompactionSettings settings = _regimeSettings,
+    String? sessionName,
+  }) => AgentCli(
+    config: AgentCliConfig(
+      systemPrompt: tinyPrompt,
+      runtimeTools: withRead ? tinyTools(const ['read']) : tinyTools(const []),
+      model: regimeModel(window: window),
+      apiKey: '[REDACTED:Sensitive-Value]',
+      env: env,
+      sessionRoot: '/sessions',
+      sessionName: sessionName,
+      homeDir: home,
+      skillsAccess: SkillsAccess.granted,
+      providerKind: 'openai-completions',
+      compactionEngine: CompactionEngine.classic,
+      compactionSettings: settings,
+      initialOverheadCalibration: _measured,
+      headless: const HeadlessConfig(compactOnExit: false),
+    ),
+    io: io,
+    streamFunction: stream.call,
+  );
+
+  test(
+    'IT-6 regime twin: over the window in the soft-window regime — '
+    'the framing wraps the hide-only relief, recovery=pass, exit 1',
+    () async {
+      // Seed ONE droppable old exchange (~600 est) on a pinned session;
+      // the run itself is the regime fixture above (a fresh-name boot
+      // would re-open the same session file here).
+      final seedIo = FakeCliIO();
+      final seedCli = buildRegimeCli(
+        FakeStreamFunction([textTurn('seed answer')]),
+        home: '/home/regime-pass',
+        window: _regimePassWindow,
+        settings: _regimePassSettings,
+        sessionName: 'gh2763-regime-pass',
+      );
+      await seedCli.runHeadless('seed');
+      await seedIo.close();
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      final sessions = await repo.list(cwd: '/work');
+      final session = await repo.open(sessions.single);
+      await session.appendMessage(UserMessage.text('old ${'x' * 1200}'));
+      await session.appendMessage(
+        AssistantMessage(
+          content: const [TextContent(text: 'old answer')],
+          api: 'test-api',
+          provider: 'test-provider',
+          model: 'test-model',
+          usage: Usage.zero,
+          stopReason: StopReason.stop,
+          timestamp: DateTime.utc(2026),
+        ),
+      );
+      final stream = FakeStreamFunction([repeatTurnWith('x' * 600)]);
+      final cli = buildRegimeCli(
+        stream,
+        home: '/home/regime-pass',
+        window: _regimePassWindow,
+        settings: _regimePassSettings,
+        sessionName: 'gh2763-regime-pass',
+      );
+      final exitCode = await cli.runHeadless('a' * 2000);
+
+      final out = io.out.toString();
+      expect(exitCode, 1, reason: 'the turn stays failed despite relief');
+      expect(
+        out,
+        contains('recovering context after a failed repetition turn'),
+      );
+      expect(out, contains('context recovery complete; original turn failed'));
+      // The exact order: repetition error → announce → honest tail.
+      final errorAt = out.indexOf('finish_reason: repeat');
+      final announceAt = out.indexOf('recovering context after');
+      final doneAt = out.indexOf('context recovery complete');
+      expect(errorAt, greaterThanOrEqualTo(0));
+      expect(announceAt, greaterThan(errorAt));
+      expect(doneAt, greaterThan(announceAt));
+      // AC2: the failed ANSWER ran exactly once — the relief is the
+      // hide-only cut, never a re-ask of the turn.
+      expect(stream.contexts.where((c) => c.messages.length > 1).length, 1);
+      // The diagnostic names the regime recovery outcome honestly.
+      final diag =
+          (await env.readTextFile(
+            '/home/regime-pass/.fah/logs/fa.log',
+          )).valueOrNull ??
+          '';
+      // ignore: avoid_print
+      print('DIAG>>$diag<<');
+      expect(diag, contains('recovery=pass'));
+      expect(diag, isNot(contains('recovery=below-trigger')));
+    },
+  );
+
+  test('IT-7 regime twin: regime but below the window — the stand-down '
+      'branch prints no announce and runs no pass', () async {
+    final stream = FakeStreamFunction([repeatTurn()]);
+    final cli = buildRegimeCli(stream, home: '/home/regime-below');
+    final exitCode = await cli.runHeadless('a' * 300);
+
+    final out = io.out.toString();
+    expect(exitCode, 1);
+    expect(out, contains('finish_reason: repeat'));
+    expect(out, isNot(contains('recovering context')));
+    expect(out, isNot(contains('context recovery complete')));
+    expect(stream.calls, 1, reason: 'zero recovery passes below the window');
+    final diag =
+        (await env.readTextFile(
+          '/home/regime-below/.fah/logs/fa.log',
+        )).valueOrNull ??
+        '';
+    expect(diag, contains('recovery=below-trigger'));
   });
 }
