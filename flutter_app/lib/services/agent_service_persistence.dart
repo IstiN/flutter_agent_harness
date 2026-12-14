@@ -45,7 +45,10 @@ extension AgentServicePersistence on AgentService {
       final file = sessionFile;
       if (file == null) return;
       final info = (await env.fileInfo(file)).valueOrNull;
-      if (info != null) sessionWatchBytes = info.size;
+      if (info != null) {
+        sessionWatchBytes = info.size;
+        sessionWatchMtimeMs = info.mtimeMs;
+      }
     }());
     unawaited(
       persist().catchError((Object _) {

@@ -2027,6 +2027,11 @@ class AgentService extends ChangeNotifier
   /// Internal: shared across the agent_service facade files.
   int sessionWatchBytes = -1;
 
+  /// Last observed mtime: a same-size repair/rewrite is still a session
+  /// change and must reproject just like an append.
+  /// Internal: shared across the agent_service facade files.
+  int sessionWatchMtimeMs = -1;
+
   /// Internal: shared across the agent_service facade files.
   final bool watchExternalSessions;
 

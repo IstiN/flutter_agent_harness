@@ -578,6 +578,11 @@ extension AgentServiceSessions on AgentService {
     final file = sessionFile;
     if (file == null) return;
     sessionWatchBytes = -1;
+    sessionWatchMtimeMs = -1;
+    // Prime immediately, not on the first two-second tick. Drive's initial
+    // pull can repair the file during that gap; taking the baseline AFTER
+    // the repair made the stale in-memory projection permanent.
+    unawaited(_checkSessionFileGrew());
     sessionWatchTimer = Timer.periodic(const Duration(seconds: 2), (_) {
       unawaited(_checkSessionFileGrew());
     });
@@ -594,10 +599,16 @@ extension AgentServiceSessions on AgentService {
     if (disposed || info == null) return;
     if (sessionWatchBytes < 0) {
       sessionWatchBytes = info.size;
+      sessionWatchMtimeMs = info.mtimeMs;
       return;
     }
-    if (info.size > sessionWatchBytes) {
+    final mtimeChanged =
+        sessionWatchMtimeMs >= 0 &&
+        info.mtimeMs != 0 &&
+        info.mtimeMs != sessionWatchMtimeMs;
+    if (info.size != sessionWatchBytes || mtimeChanged) {
       sessionWatchBytes = info.size;
+      sessionWatchMtimeMs = info.mtimeMs;
       await _reloadExternalMessages();
       // The reload await is another async gap (gh-2391 follow-up): the
       // service can be disposed mid-reload — nothing after dispose may
