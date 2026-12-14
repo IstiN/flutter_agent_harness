@@ -437,21 +437,37 @@ void main() {
       expect(c.consoleLine.length, lessThan(300));
     });
 
-    test('a legacy wrapped/exhaustion story naming repeat still '
-        'classifies as repetition via the head word', () {
-      // Defensive formatting: a legacy chain wrapped the verdict into an
-      // exhaustion story — the head-word classification still names
-      // repetition, never "endpoint kept failing".
+    test('a legacy wrapped/exhaustion story naming repeat renders the '
+        'repetition template, never the exhaustion story (AC5)', () {
+      // AC5 defensive formatting: the incident session's own legacy
+      // shape — the verdict wrapped into an exhaustion story — must name
+      // repetition, never `endpoint kept failing`. Reachable when a
+      // resumed/upgraded session re-renders a stored error.
       const legacy =
           'Provider retry chain exhausted after 3 attempt(s) over 238s - '
           'the endpoint kept failing (last: Provider finish_reason: repeat)';
       final c = classifyProviderFailure(legacy);
-      // The head is NOT the `Provider finish_reason: ` family (the
-      // exhaustion wrapper won), so this stays unclassified passthrough —
-      // pinned so the normal path's "no exhaustion story" invariant is
-      // observable against the legacy shape.
-      expect(c.category, ProviderErrorCategory.unclassified);
-      expect(c.consoleLine, contains('exhausted'));
+      expect(c.category, ProviderErrorCategory.repetitionLoop);
+      expect(c.consoleLine, contains('repetition loop'));
+      expect(c.consoleLine, contains('finish_reason: repeat'));
+      for (final forbidden in [
+        'exhausted',
+        'the endpoint kept failing',
+        'attempt(s)',
+        '238s',
+      ]) {
+        expect(c.consoleLine, isNot(contains(forbidden)));
+      }
+    });
+
+    test('an embedded NON-replayable-incompatible finish word does not '
+        'promote the message to repetition', () {
+      const wrapped =
+          'Provider retry chain exhausted after 2 attempt(s) - the '
+          'endpoint kept failing (last: Provider finish_reason: '
+          'network_error)';
+      final c = classifyProviderFailure(wrapped);
+      expect(c.category, isNot(ProviderErrorCategory.repetitionLoop));
     });
 
     test('non-repeat lookalikes stay outside the repetition category', () {

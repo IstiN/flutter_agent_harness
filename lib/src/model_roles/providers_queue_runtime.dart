@@ -68,10 +68,11 @@ QueueDeath? classifyQueueDeath(ErrorEvent event) {
   // Content_filter family (terminal finish_reason class, issue #312)
   // and the catalogued repetition loop (gh-2763 nonReplayable class):
   // never a queue death — the error surfaces verbatim. A different
-  // model is not an escape hatch for either verdict.
+  // model is not an escape hatch for either verdict. The negation of the
+  // ONE shared replay predicate (gh-2763): a future fifth finish class
+  // cannot silently advance the queue from a hand-rolled copy.
   final retryClass = finishReasonRetryClass(event.error);
-  if (retryClass == FinishReasonClass.terminal ||
-      retryClass == FinishReasonClass.nonReplayable) {
+  if (retryClass != null && !finishReasonClassReplays(retryClass)) {
     return null;
   }
 

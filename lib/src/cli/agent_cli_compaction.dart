@@ -720,7 +720,13 @@ extension AgentCliCompactionRun on AgentCli {
     // ...and at or over the window (in the regime) the pass is the
     // hide-only relief — the owner's live test: skipping there grew the
     // context to 114% with no pass ever running.
-    if (_softWindow) return _softWindowRelief(tokens);
+    // gh-2763: the failed-turn recovery framing wraps the soft-window
+    // relief too — the regime's hide-only cut IS the recovery pass, so
+    // the announce must fire when it will actually run (never on the
+    // skip branches below), and the outcome line reads the verdict.
+    if (_softWindow) {
+      return _softWindowRelief(tokens, onTriggered: onTriggered);
+    }
     // gh-2423 C3: the honest near-limit notice rides the trigger's own
     // basis, ahead of the hard/soft gates — once per compaction cycle.
     // It sits AFTER both regime branches on purpose (gh-2411 × gh-2423):
@@ -1005,7 +1011,11 @@ extension AgentCliCompactionRun on AgentCli {
   /// [maybeAutoCompact] returns here, before its own hide snapshot and
   /// notice, so the pass is never reported twice; a pass that hid
   /// nothing prints none.
-  Future<bool> _softWindowRelief(int tokens, {Session? session}) async {
+  Future<bool> _softWindowRelief(
+    int tokens, {
+    Session? session,
+    void Function()? onTriggered,
+  }) async {
     // gh-241 follow-up #5 (F3/R6): the relief is an in-memory cut — an
     // UNMEASURED estimate never makes it, at the first prompt's pre-flight
     // as little as at boot. The request goes out as is (provider truth
@@ -1027,6 +1037,9 @@ extension AgentCliCompactionRun on AgentCli {
       );
       return false;
     }
+    // gh-2763: the announce fires only after every skip branch — a
+    // pass will actually run now.
+    onTriggered?.call();
     final relieved = await relieveOverWindow(
       agent.state.messages,
       session: session,

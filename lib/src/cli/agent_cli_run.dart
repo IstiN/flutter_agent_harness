@@ -137,13 +137,7 @@ extension AgentCliRun on AgentCli {
         );
       }
       final lastMessage = agent.state.messages.lastOrNull;
-      // gh-2763: a settled catalogued repetition verdict arms the
-      // failed-turn recovery framing for [afterRun] — the verdict is the
-      // structured one only, never prose matching.
-      if (lastMessage is AssistantMessage &&
-          isNonReplayableFinishFailure(lastMessage)) {
-        repetitionLoopFailureTurn = true;
-      }
+      armRepetitionFailureFrom(lastMessage);
       final finished = await settleAfterPrompt(
         lastMessage,
         isAutoContinue: isAutoContinue,
@@ -414,6 +408,20 @@ extension AgentCliRun on AgentCli {
     io.writeln(tuiWarning('warning: $message'));
     logDiagnostic('job log guard: $message');
   }
+  /// gh-2763: a settled catalogued repetition verdict arms the
+  /// failed-turn recovery framing for [afterRun] — the verdict is the
+  /// structured one only, never prose matching. Shared by the REPL
+  /// settle ([runPrompt]) and the headless drive ([runHeadless]); the
+  /// headless clock uses a plain `=` so a reused instance's second run
+  /// measures its own turn, not the first run's.
+  @internal
+  void armRepetitionFailureFrom(Message? lastMessage) {
+    if (lastMessage is! AssistantMessage) return;
+    if (!isNonReplayableFinishFailure(lastMessage)) return;
+    repetitionLoopFailureTurn = true;
+    repetitionFailureAt = DateTime.now();
+  }
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> afterRun() async {
