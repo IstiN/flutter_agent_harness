@@ -10,6 +10,7 @@
 library;
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:flutter_agent_harness/src/compaction/structured/engine.dart';
 import 'package:flutter_agent_harness/src/compaction/structured/expand_tool.dart';
 import 'package:flutter_agent_harness/src/compaction/structured/projection.dart';
 import 'package:test/test.dart';
@@ -489,6 +490,198 @@ void main() {
       final roomy = await controllerFor(session, turnBudgetTokens: 10 * 1024);
       expect(await expand(roomy, target), contains('yyyy'));
       expect(roomy.spentTokens, greaterThan(0));
+    },
+  );
+
+  test(
+    'gh-2759 rework: a below-window covered marker id resolves its exact '
+    'records — the marker numbering IS the expand numbering',
+    () async {
+      // The incident shape: a tiny-caps windowed resume whose
+      // scrollback slides the newest side out — the live turn's records
+      // land below the resident window (`_appendedBelow`), invisible to
+      // `getEntries()`.
+      final seed = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+      for (var i = 0; i < 24; i++) {
+        await seed.appendMessage(UserMessage.text('old question $i'));
+        await seed.appendMessage(
+          AssistantMessage(
+            content: [TextContent(text: 'old answer $i')],
+            api: 'anthropic-messages',
+            provider: 'p',
+            model: 'm1',
+            usage: Usage.zero,
+            stopReason: StopReason.stop,
+            timestamp: DateTime.utc(2026),
+          ),
+        );
+      }
+      final storage = await WindowedSessionStorage.open(
+        fs,
+        (await seed.getMetadata()).path,
+        chunkRecords: 4,
+        residentRecords: 8,
+      );
+      await storage.loadOlder();
+      final session = Session(storage);
+
+      // The live turn, appended through the windowed session.
+      await session.appendMessage(UserMessage.text('fix the crash'));
+      await session.appendMessage(
+        AssistantMessage(
+          content: [
+            TextContent(text: 'looking'),
+            ToolCall(id: 'c1', name: 'read', arguments: const {}),
+          ],
+          api: 'anthropic-messages',
+          provider: 'p',
+          model: 'm1',
+          usage: Usage.zero,
+          stopReason: StopReason.stop,
+          timestamp: DateTime.utc(2026),
+        ),
+      );
+      await session.appendMessage(
+        ToolResultMessage(
+          toolCallId: 'c1',
+          toolName: 'read',
+          content: [TextContent(text: 'payload-from-below\n${'m' * 1200}')],
+          isError: false,
+          timestamp: DateTime.utc(2026),
+        ),
+      );
+      await session.appendMessage(UserMessage.text('and the linter'));
+      await session.appendMessage(
+        AssistantMessage(
+          content: [
+            TextContent(text: 'linting'),
+            ToolCall(id: 'c2', name: 'read', arguments: const {}),
+          ],
+          api: 'anthropic-messages',
+          provider: 'p',
+          model: 'm1',
+          usage: Usage.zero,
+          stopReason: StopReason.stop,
+          timestamp: DateTime.utc(2026),
+        ),
+      );
+      await session.appendMessage(
+        ToolResultMessage(
+          toolCallId: 'c2',
+          toolName: 'read',
+          content: [TextContent(text: 'scan done\n${'x' * 800}')],
+          isError: false,
+          timestamp: DateTime.utc(2026),
+        ),
+      );
+      await session.appendMessage(
+        AssistantMessage(
+          content: [TextContent(text: 'mid analysis')],
+          api: 'anthropic-messages',
+          provider: 'p',
+          model: 'm1',
+          usage: Usage.zero,
+          stopReason: StopReason.stop,
+          timestamp: DateTime.utc(2026),
+        ),
+      );
+      await session.appendMessage(UserMessage.text('now the report'));
+
+      final state = AgentState(
+        model: _model,
+        messages: await session.buildContextMessages(),
+      );
+      final settings = CompactionSettings(
+        enabled: true,
+        reserveTokens: 200,
+        keepRecentTokens: 200,
+      );
+      var summarizerCalls = 0;
+      final compactor = StructuredCompactor(
+        session: session,
+        state: state,
+        window: 800,
+        settings: settings,
+        judge: (ledger, [token]) async => '[]',
+        summarize: (request) async {
+          summarizerCalls++;
+          return SummarizationResult.success('checkpoint: folded');
+        },
+        checkpointPrompt: 'CHECKPOINT INSTRUCTIONS',
+      );
+      expect(await compactor.run(), isTrue);
+      expect(summarizerCalls, greaterThanOrEqualTo(1));
+
+      // The marker the model sees names the covered span in the
+      // projection's own numbering. Take the FIRST (largest) checkpoint
+      // marker.
+      String markerText = '';
+      for (final m in state.messages) {
+        if (m is UserMessage && m.content is String) {
+          for (final line in (m.content as String).split('\n')) {
+            if (markerText.isEmpty &&
+                line.startsWith('[') &&
+                line.contains(':ckpt·')) {
+              markerText = line;
+            }
+          }
+        }
+      }
+      expect(markerText, isNotEmpty,
+          reason: 'fixture check: a checkpoint marker is rendered');
+      final covered = RegExp(r'covers:([0-9,\-]+)').firstMatch(markerText)![1]!;
+      expect(covered.isNotEmpty, isTrue,
+          reason: 'fixture check: the marker names its covered records '
+              '(branch-complete projection)');
+
+      // The actuator keyed on those numbers must resolve the SAME
+      // records: the first covered span expands to exactly the records
+      // the marker names — never to the resident-window lookalikes.
+      final basis = (await session.buildTranscriptProjection()).index;
+      final resident = RecordSeqIndex(await session.getEntries());
+      final firstSpan = covered.split(',').first;
+      final firstSeq = int.parse(firstSpan.split('-').first);
+
+      String textOf(SessionRecord record) {
+        if (record is! MessageRecord) return '';
+        final message = record.message;
+        if (message is UserMessage) {
+          return message.content is String ? message.content as String : '';
+        }
+        if (message is AssistantMessage) {
+          return [
+            for (final c in message.content) if (c is TextContent) c.text,
+          ].join();
+        }
+        if (message is ToolResultMessage) {
+          return [
+            for (final c in message.content) if (c is TextContent) c.text,
+          ].join();
+        }
+        return '';
+      }
+
+      final coveredRecord = basis.recordAt(firstSeq)!;
+      expect(coveredRecord.id, isNot(resident.recordAt(firstSeq)?.id ?? ''),
+          reason: 'fixture check: the marker numbering and the resident '
+              'window actually disagree at this seq');
+      final coveredText = textOf(coveredRecord);
+      expect(coveredText, isNotEmpty);
+
+      final target = covered;
+      final controller = await controllerFor(session);
+      final expanded = await expand(controller, target);
+      expect(expanded, contains(coveredText),
+          reason: 'the marker id expands to the record it names');
+      final lookalike = resident.recordAt(firstSeq);
+      if (lookalike != null) {
+        final lookalikeText = textOf(lookalike);
+        if (lookalikeText.isNotEmpty && lookalikeText != coveredText) {
+          expect(expanded, isNot(contains(lookalikeText)),
+              reason: 'the resident-window lookalike must never answer a '
+                  'covered marker id (the silent wrong-record case)');
+        }
+      }
     },
   );
 }
