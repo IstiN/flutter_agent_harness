@@ -196,6 +196,15 @@ class AgentService extends ChangeNotifier
   /// withEnv uses null to mean the stock, unavailable browser shell relay.
   final WebSearchConfig? webSearchConfig;
 
+  /// Production provider functions close over this service's session id for
+  /// prompt-cache affinity. Clones must rebuild that closure for their own
+  /// session; injected test stream functions are deliberately reused.
+  final bool _recreateStreamFunctionOnClone;
+
+  /// Internal clone seam shared by the facade's session extension.
+  bool get shouldRecreateStreamFunctionOnClone =>
+      _recreateStreamFunctionOnClone;
+
   AgentService({
     required this.agent,
     required this.env,
@@ -279,6 +288,7 @@ class AgentService extends ChangeNotifier
        // outlook.* family stays absent unless a test wires the tools
        // itself (gh-2639).
        officeApi = null,
+       _recreateStreamFunctionOnClone = false,
        // ignore: prefer_initializing_formals
        contextWindowCap = contextWindowCap,
        // ignore: prefer_initializing_formals
@@ -644,6 +654,7 @@ class AgentService extends ChangeNotifier
     SecretRedactor? redactor,
     this.webSearchConfig,
     StreamFunction? streamFunction,
+    bool? recreateStreamFunctionOnClone,
     bool watchExternalSessions = true,
     bool includeSharedSessionRoots = true,
     MediaKeyResolver? resolveSecretName,
@@ -695,6 +706,8 @@ class AgentService extends ChangeNotifier
        // ignore: prefer_initializing_formals
        trajectoryRequestBlobTtlDays = trajectoryRequestBlobTtlDays,
        config = config,
+       _recreateStreamFunctionOnClone =
+           recreateStreamFunctionOnClone ?? streamFunction == null,
        skillsAccessValue = initialSkillsAccess ?? SkillsAccess.granted,
        skillToggles = initialSkillToggles,
        _bootOperativeSkills = operativeSkills,

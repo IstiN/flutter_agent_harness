@@ -188,15 +188,19 @@ extension AgentServiceSessions on AgentService {
         'Cannot clone an AgentService built from a pre-constructed Agent',
       );
     }
-    // Reuse the current stream function so test doubles keep working; a real
-    // service would recreate it from the provider kind.
+    // Injected test streams stay reused. Production streams are rebuilt:
+    // their prompt-cache affinity closure must point at the new session, not
+    // the parent service's session id.
     return AgentService.withEnv(
       env: envOverride ?? env,
       config: config,
       sessionsRoot: sessionsRoot,
       redactor: redactor,
       webSearchConfig: webSearchConfig,
-      streamFunction: agent.streamFunction,
+      streamFunction: shouldRecreateStreamFunctionOnClone
+          ? streamFunctionFor(config)
+          : agent.streamFunction,
+      recreateStreamFunctionOnClone: shouldRecreateStreamFunctionOnClone,
       // Clones inherit the external-watch setting (tests disable it).
       watchExternalSessions: watchExternalSessions,
       includeSharedSessionRoots: includeSharedSessionRoots,
