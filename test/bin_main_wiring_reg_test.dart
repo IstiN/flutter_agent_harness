@@ -66,6 +66,10 @@ const _requiredReferences = <String, List<String>>{
     // argument silently re-opens the two-terminal co-drive hole while
     // every manually injected AgentCli test stays green.
     'leaseStore: FileSessionLeaseStore(env: cliEnv)',
+    // gh-2764 review digest (E12): the tty diagnostic resolves the real
+    // controlling terminal — TTY first, SSH_TTY fallback — so the banner
+    // is honest on ssh-launched sessions instead of always `unknown`.
+    "leaseTerminal:\n            Platform.environment['TTY'] ?? Platform.environment['SSH_TTY'],",
   ],
   'lib/src/cli/session_commands.dart': [
     // gh-968 (AC-R3): resume prices the FIRST request (parity budget).
@@ -101,6 +105,7 @@ String _executableSource() {
       if (next != 'fah_hub_plugin.dart') visit(next);
     }
   }
+
   visit('fah.dart');
   return buffer.toString();
 }

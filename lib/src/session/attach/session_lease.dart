@@ -661,7 +661,12 @@ String sanitizeOneLine(String raw) {
     ' ',
   );
   final noCsi = noOsc.replaceAll(RegExp('\u001b\\[[0-9;?]*[@-~]'), ' ');
-  final flattened = noCsi.replaceAll(RegExp('[\u0000-\u001f\u007f]'), ' ');
+  // C1 controls (U+0080-U+009F) too — the 8-bit CSI introducer U+009B
+  // hides in UTF-8 hosts (gh-2764 review digest).
+  final flattened = noCsi.replaceAll(
+    RegExp('[\u0000-\u001f\u007f\u0080-\u009f]'),
+    ' ',
+  );
   return flattened.replaceAll(RegExp(' {2,}'), ' ').trim();
 }
 

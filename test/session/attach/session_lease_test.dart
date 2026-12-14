@@ -331,6 +331,10 @@ void main() {
       expect(sanitizeOneLine('a\x1b[31mb'), 'a b');
       expect(sanitizeOneLine('host\nname'), 'host name');
       expect(sanitizeOneLine('tty\r\ninject'), 'tty inject');
+      // C1 controls (U+0080-U+009F) hide in UTF-8 hosts — the 8-bit CSI
+      // introducer U+009B must not survive either (review digest).
+      expect(sanitizeOneLine('a\u009bb'), 'a b');
+      expect(sanitizeOneLine('a\u0085b'), 'a b');
       expect(sanitizeOneLine('bell\x07x'), 'bell x');
       expect(sanitizeOneLine('csi\x1b[2Jx'), 'csi x');
       expect(sanitizeOneLine('osc\x1b]0;title\x07x'), 'osc x');

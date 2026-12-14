@@ -569,6 +569,23 @@ void main() {
       expect(compactionRows.single.text, contains('folded the early history'));
       expect(compactionRows.single.text, contains('481783'));
 
+      // Review digest (AC7): a compaction record with an empty summary
+      // and no token statistic is still a fold — never silently hidden.
+      await env.appendFile(
+        path,
+        '{"id":"cc-empty","parentId":"m0",'
+        '"timestamp":"2026-12-14T17:00:00.000Z","type":"compaction",'
+        '"summary":"","tokensBefore":0}\n',
+      );
+      await pumpEventQueue(times: 20);
+      final emptyFoldRows = [
+        for (final event in events)
+          ...event.appended.where(
+            (row) => row.role == AttachedMessageRole.system,
+          ),
+      ];
+      expect(emptyFoldRows.last.text, contains('compaction'));
+
       await sub.cancel();
       await source.dispose();
     });

@@ -434,7 +434,8 @@ final class FileSessionEventSource implements SessionEventSource {
     final stats = tokens is int && tokens > 0
         ? ' — ~$tokens tokens folded'
         : '';
-    if (summary.isEmpty && stats.isEmpty) return null;
+    // A fold with an empty summary and no statistic is still a fold —
+    // never silently hidden (AC7, review digest).
     return AttachedMessage(
       role: AttachedMessageRole.system,
       text:

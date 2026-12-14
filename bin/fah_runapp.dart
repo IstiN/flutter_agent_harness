@@ -1867,7 +1867,11 @@ Future<void> runApp(List<String> args) async {
         // two-terminal co-drive hole (REG-1 pins it in
         // test/bin_main_wiring_reg_test.dart).
         leaseStore: FileSessionLeaseStore(env: cliEnv),
-        leaseTerminal: Platform.environment['TTY'],
+        // Diagnostic-only tty metadata (AC3, E12): ssh sets SSH_TTY, most
+        // local terminals set TTY — prefer the direct one, fall back to
+        // the ssh one, else the banner renders `tty unknown`.
+        leaseTerminal:
+            Platform.environment['TTY'] ?? Platform.environment['SSH_TTY'],
         processId: pid,
         // Sleep prevention (issue #325, oh-my-pi port): one assertion for
         // the whole session — caffeinate on macOS (bound to our pid by
