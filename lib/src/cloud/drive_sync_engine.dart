@@ -898,10 +898,11 @@ final class DriveSyncEngine {
         providerDetails: error.message,
         retryAt: state.retryAt,
       );
-      await store.save(
-        snapshot.copyWith(files: files),
-        expectedStorageRevision: snapshot.storageRevision,
-      );
+      // Parallel hydrations can fail together. The error row must merge into
+      // the latest store revision just like the success row above; saving the
+      // stale snapshot would otherwise hide the real provider error behind a
+      // DriveStoreConcurrencyException and abort the owning agent turn.
+      await _saveMerged(scope, path, files[path.absolute]!);
       rethrow;
     }
   }

@@ -509,6 +509,40 @@ void main() {
   );
 
   test(
+    'parallel hydration errors merge into the latest store revision',
+    () async {
+      final remote = DownloadFailProvider();
+      final store = MemoryDriveSyncStore();
+      final engine = DriveSyncEngine(
+        provider: remote,
+        store: store,
+        env: MemoryExecutionEnv(),
+        mode: DriveSyncMode.lazy,
+      );
+      final missingA = DrivePath.parse('/drive/missing/a.txt');
+      final missingB = DrivePath.parse('/drive/missing/b.txt');
+      remote.seed(scope, missingA, _bytes('a'));
+      remote.seed(scope, missingB, _bytes('b'));
+      await engine.pull(scope, identity);
+
+      await Future.wait([
+        expectLater(
+          engine.hydrate(scope, identity, missingA),
+          throwsA(isA<DriveProviderException>()),
+        ),
+        expectLater(
+          engine.hydrate(scope, identity, missingB),
+          throwsA(isA<DriveProviderException>()),
+        ),
+      ]);
+
+      final snapshot = await store.load(scope.mountKey);
+      expect(snapshot.files[missingA.absolute]!.providerDetails, 'not found');
+      expect(snapshot.files[missingB.absolute]!.providerDetails, 'not found');
+    },
+  );
+
+  test(
     'CAS prevents two tabs from silently losing each other pending edits',
     () async {
       final store = MemoryDriveSyncStore();
@@ -731,6 +765,16 @@ final class _OperationRecord {
   const _OperationRecord(this.fingerprint, this.item);
   final String fingerprint;
   final RemoteDriveItem item;
+}
+
+final class DownloadFailProvider extends FakeRemoteDriveProvider {
+  @override
+  Future<DriveResult<RemoteDriveDownload>> download(
+    DriveMountScope scope,
+    DrivePath path,
+  ) async => const DriveResult.failure(
+    DriveProviderException(DriveErrorKind.notFound, 'not found'),
+  );
 }
 
 final class FakeRemoteDriveProvider implements DriveSyncProvider {
