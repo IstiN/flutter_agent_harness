@@ -373,6 +373,11 @@ void main() {
             'key': 'host_agent_session',
           },
           'defaultModel': 'host/flash',
+          'tools': {
+            'namespace': 'ain',
+            'swaggerUrl': 'https://api.example/billing/swagger/doc.json',
+            'excludePaths': ['/v1/chat/completions'],
+          },
           'modelRoles': {'default': 'host/flash', 'smol': 'host/flash'},
           'mediaSlots': {
             'imageGeneration': {'model': 'host/image_gen'},
@@ -381,6 +386,7 @@ void main() {
         });
         final js = File('$output/product_config.js').readAsStringSync();
         expect(js, contains('"sessionBridge"'));
+        expect(js, contains('"swaggerUrl"'));
         expect(js.contains('sk-'), isFalse);
       },
     );
@@ -2188,6 +2194,11 @@ Map<String, Object?> _profile({
       'baseUrl': 'https://api.example/v1',
       'sessionBridge': {'storage': 'localStorage', 'key': 'host_agent_session'},
       'defaultModel': 'host/flash',
+      'tools': {
+        'namespace': 'ain',
+        'swaggerUrl': 'https://api.example/billing/swagger/doc.json',
+        'excludePaths': ['/v1/chat/completions'],
+      },
       'modelRoles': {'default': 'host/flash', 'smol': 'host/flash'},
       'mediaSlots': {
         'imageGeneration': {'model': 'host/image_gen'},

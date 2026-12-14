@@ -907,6 +907,12 @@ Map<String, Object?> _publicHostConnection(HostConnectionConfig host) => {
       'refreshKey': host.sessionAdopt!.refreshKey,
     },
   'defaultModel': host.defaultModel,
+  if (host.tools != null)
+    'tools': {
+      'namespace': host.tools!.namespace,
+      'swaggerUrl': host.tools!.swaggerUrl.toString(),
+      'excludePaths': host.tools!.excludePaths.toList()..sort(),
+    },
   if (host.modelRoles.isNotEmpty)
     'modelRoles': Map<String, Object?>.of(host.modelRoles),
   if (host.mediaSlots.isNotEmpty)
