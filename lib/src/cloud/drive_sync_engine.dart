@@ -241,6 +241,10 @@ final class DriveSyncEngine {
   ) async {
     _checkIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
+    // Production wiring flushes BEFORE the initial pull. Restore any stale
+    // sandbox copy from the durable outbox before an upload can clear the
+    // pending operation (and before the open session projects that copy).
+    await _repairPendingUploads(snapshot);
     while (snapshot.pending.isNotEmpty) {
       final operation = snapshot.pending.first;
       if (operation.authGeneration != identity.authGeneration) {
@@ -594,6 +598,20 @@ final class DriveSyncEngine {
     final (:state, bytes: _) = await _pullRemoteDelete(path, current, remote);
     final DrivePullMutation mutation = (path: path, bytes: null);
     return (key: path.absolute, state: state, mutation: mutation);
+  }
+
+  /// Replays every stale pending upload into the sandbox immediately. Pull
+  /// uses the same per-path repair through its deferred-after-CAS mutation
+  /// list; flush needs it synchronously BEFORE the outbox is drained.
+  Future<void> _repairPendingUploads(DriveWorkspaceSnapshot snapshot) async {
+    final paths = <String, DrivePath>{
+      for (final operation in snapshot.pending)
+        if (!operation.delete) operation.path.absolute: operation.path,
+    };
+    for (final path in paths.values) {
+      final repair = await _pendingBytesRepair(snapshot, path);
+      if (repair != null) await _writeLocal(path, repair.bytes!);
+    }
   }
 
   /// Returns the newest pending upload bytes when the sandbox copy does not

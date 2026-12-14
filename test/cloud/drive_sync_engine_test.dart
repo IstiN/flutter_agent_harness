@@ -286,6 +286,40 @@ void main() {
     );
   }
 
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: flush heals stale sandbox bytes before upload',
+      () async {
+        final remote = _FullListingRemoteDriveProvider();
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: MemoryDriveSyncStore(),
+          env: env,
+          mode: mode,
+          operationId: () => 'op-flush-repair-1',
+        );
+        await engine.enqueueUpload(
+          scope,
+          identity,
+          path,
+          _bytes('pending-full'),
+        );
+        (await env.writeFile(path.absolute, 'stale')).getOrThrow();
+
+        // No preceding pull: production wiring starts flush first.
+        final flushed = await engine.flush(scope, identity);
+
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'pending-full',
+        );
+        expect(remote.textAt(scope, path), 'pending-full');
+        expect(flushed.pending, isEmpty);
+      },
+    );
+  }
+
   test(
     'two devices never overwrite silently: conflict is durable and retry is parked',
     () async {
