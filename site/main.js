@@ -16,6 +16,20 @@
   var reduced = window.matchMedia &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  /* ── Empty benchmarks ─────────────────────────────────────────────── */
+  // The marked region is rendered at deploy time. Keep the section and its
+  // header link out of the way only while that region has the empty-state
+  // copy; real ledger rows make both visible without touching the renderer.
+  var benchmarks = document.getElementById('benchmarks');
+  var benchmarksLink = document.querySelector('.nav-links a[href="#benchmarks"]');
+  if (benchmarks) {
+    var benchmarksEmpty = benchmarks.textContent.indexOf(
+      'No benchmark results recorded yet'
+    ) !== -1;
+    benchmarks.hidden = benchmarksEmpty;
+    if (benchmarksLink) { benchmarksLink.hidden = benchmarksEmpty; }
+  }
+
   function lineEl(cls, text) {
     var div = document.createElement('div');
     div.className = cls;

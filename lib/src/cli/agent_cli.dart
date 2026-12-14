@@ -316,6 +316,7 @@ export 'agent_cli_compaction.dart'
         EffectiveCompactionSettings,
         EffectiveContextWindow,
         formatCompactionReport,
+        isNoOpCompactionPass,
         MemoryLlmSlotResolution,
         OverWindowContinuation,
         OverWindowGuardRelief,

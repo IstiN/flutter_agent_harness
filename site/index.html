@@ -171,6 +171,14 @@
         },
         {
           "@type": "Question",
+          "name": "Can I run Fa headless on a Linux server or CI runner?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. Install with curl -fsSL \"https://fa1.dev/install.sh\" | sh, then use fa -p \"your prompt\" for a one-shot headless run or fa serve to run the agent service. Linux is a first-class CLI target for servers and CI, and the project's own runners are Linux-based. Ready-made x86_64 and arm64 archives ship in every release."
+          }
+        },
+        {
+          "@type": "Question",
           "name": "How do I install the Chrome extension?",
           "acceptedAnswer": {
             "@type": "Answer",
@@ -281,8 +289,8 @@
       <p class="lede">
         Fa is a coding agent with a real tool loop — a sandboxed shell, git,
         interpreters, and a file browser — built on a pure-Dart core that runs
-        on iOS, Android, web, desktop, in your terminal, in Chrome, and in
-        Outlook. Same harness, same tools, everywhere. This page is the
+        on iOS, Android, web, macOS, Windows, Linux, in your terminal, in
+        Chrome, and in Outlook. Same harness, same tools, everywhere. This page is the
         proof: the app below runs
         entirely in your browser.
       </p>
@@ -295,6 +303,10 @@
   <!-- #app-store-hero:end -->
         <a class="btn btn-primary" href="#install">Install the CLI</a>
         <a class="btn btn-primary" href="#demo">▶ Try it in your browser</a>
+      </div>
+      <aside class="hero-downloads" aria-labelledby="hero-downloads-title">
+        <h2 class="download-title" id="hero-downloads-title">Downloads by platform</h2>
+        <div class="download-grid">
         <a class="btn btn-beta" href="https://testflight.apple.com/join/En1eC9UK" target="_blank" rel="noopener">
           <svg class="beta-mark" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 3.87-2.48 1.28 0 2.48.88 3.29.88.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg>
           Join the public beta on TestFlight
@@ -355,9 +367,8 @@
         <a class="btn" href="#addons">
           Outlook add-in
         </a>
-        <a class="btn" href="https://github.com/IstiN/flutter_agent_harness" rel="noopener">GitHub</a>
-        <a class="btn" href="https://pub.dev/packages/flutter_agent_harness" rel="noopener">pub.dev</a>
-      </div>
+        </div>
+      </aside>
       <div class="term install-term">
         <div class="term-bar">
           <span class="dot" aria-hidden="true"></span><span class="dot" aria-hidden="true"></span><span class="dot" aria-hidden="true"></span>
@@ -417,7 +428,10 @@
       non-interactive: it detects your OS and architecture, downloads a
       prebuilt binary from the latest
       <a href="https://github.com/IstiN/flutter_agent_harness/releases/latest" rel="noopener">GitHub Release</a>,
-      puts it on your PATH, and exits. On macOS it also strips Gatekeeper
+      puts it on your PATH, and exits. Every release ships ready-made Linux
+      archives on the release page: <a href="https://github.com/IstiN/flutter_agent_harness/releases/latest"><code>fa-linux-x64.tar.gz</code></a>
+      (x86_64) and <a href="https://github.com/IstiN/flutter_agent_harness/releases/latest"><code>fa-linux-arm64.tar.gz</code></a>
+      (arm64). On macOS it also strips Gatekeeper
       quarantine and re-signs the binary ad-hoc so it runs without a manual
       security override. Run the separate setup wizard afterward to configure
       your provider, model, and API key.
@@ -599,58 +613,59 @@ flutter run</pre>
       <code>ExecutionEnv</code>: browser memory FS, phone sandbox, or your
       host shell.
     </p>
-    <div class="matrix-wrap">
+    <p class="matrix-hint">Scroll horizontally to compare every platform →</p>
+    <div class="matrix-wrap" tabindex="0" role="region" aria-label="Platform capability comparison; scroll horizontally on small screens">
       <table class="matrix matrix-caps">
         <thead>
           <tr>
             <th>Capability</th>
-            <th>Browser</th><th>macOS</th><th>iOS</th><th>Android</th><th>Windows</th>
+            <th>Browser</th><th>macOS</th><th>iOS</th><th>Android</th><th>Windows</th><th>Linux</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td>Agent loop, tools, sessions, compaction</td>
-            <td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td>
+            <td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td>
           </tr>
           <tr>
             <td>Chat UI + file browser</td>
-            <td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓<span class="muted">⁴</span></td>
+            <td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓<span class="muted">⁴</span></td><td class="yes">✓<span class="muted">⁴</span></td>
           </tr>
           <tr>
             <td>Shell: curl, jq, rg, sed, awk, tar, zip, diff, patch…</td>
-            <td>pure-Dart builtins</td><td>host shell</td><td>WASI binaries</td><td>WASI binaries</td><td>host shell</td>
+            <td>pure-Dart builtins</td><td>host shell</td><td>WASI binaries</td><td>WASI binaries</td><td>host shell</td><td>host shell</td>
           </tr>
           <tr>
             <td>python3 + pip (pure-python wheels)</td>
-            <td>pyodide <span class="muted">CDN¹</span></td><td>host</td><td>CPython 3.14 <span class="muted">WASI</span></td><td>CPython 3.14 <span class="muted">WASI</span></td><td>host</td>
+            <td>pyodide <span class="muted">CDN¹</span></td><td>host</td><td>CPython 3.14 <span class="muted">WASI</span></td><td>CPython 3.14 <span class="muted">WASI</span></td><td>host</td><td>host</td>
           </tr>
           <tr>
             <td>sqlite3</td>
-            <td>sql.js <span class="muted">CDN¹</span></td><td>host</td><td>WASI</td><td>WASI</td><td>host</td>
+            <td>sql.js <span class="muted">CDN¹</span></td><td>host</td><td>WASI</td><td>WASI</td><td>host</td><td>host</td>
           </tr>
           <tr>
             <td>JavaScript (qjs) / lua</td>
-            <td>qjs <span class="muted">CDN¹</span> · lua <span class="no">—</span></td><td>host</td><td>qjs + lua <span class="muted">WASI</span></td><td>qjs + lua <span class="muted">WASI</span></td><td>host</td>
+            <td>qjs <span class="muted">CDN¹</span> · lua <span class="no">—</span></td><td>host</td><td>qjs + lua <span class="muted">WASI</span></td><td>qjs + lua <span class="muted">WASI</span></td><td>host</td><td>host</td>
           </tr>
           <tr>
             <td>git — local ops</td>
-            <td class="yes">✓ <span class="muted">dart_git</span></td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td>
+            <td class="yes">✓ <span class="muted">dart_git</span></td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td>
           </tr>
           <tr>
             <td>git — clone / push (remote)</td>
-            <td class="no">— <span class="muted">CORS²</span></td><td class="yes">✓</td><td class="yes">✓ <span class="muted">HTTP+SSH</span></td><td class="yes">✓ <span class="muted">HTTP+SSH</span></td><td class="yes">✓</td>
+            <td class="no">— <span class="muted">CORS²</span></td><td class="yes">✓</td><td class="yes">✓ <span class="muted">HTTP+SSH</span></td><td class="yes">✓ <span class="muted">HTTP+SSH</span></td><td class="yes">✓</td><td class="yes">✓</td>
           </tr>
           <tr>
             <td>ssh / scp / sftp · dig / whois</td>
-            <td class="part">~ <span class="muted">DoH+RDAP³</span></td><td class="yes">✓ <span class="muted">host</span></td><td class="yes">✓ <span class="muted">builtins</span></td><td class="yes">✓ <span class="muted">builtins</span></td><td class="part">~ <span class="muted">ssh⁵</span></td>
+            <td class="part">~ <span class="muted">DoH+RDAP³</span></td><td class="yes">✓ <span class="muted">host</span></td><td class="yes">✓ <span class="muted">builtins</span></td><td class="yes">✓ <span class="muted">builtins</span></td><td class="part">~ <span class="muted">ssh⁵</span></td><td class="yes">✓ <span class="muted">host</span></td>
           </tr>
           <tr>
             <td>File upload + persistence</td>
-            <td>IndexedDB <span class="muted">(upload UI)</span></td><td>host FS</td><td>app sandbox</td><td>app sandbox</td><td>host FS</td>
+            <td>IndexedDB <span class="muted">(upload UI)</span></td><td>host FS</td><td>app sandbox</td><td>app sandbox</td><td>host FS</td><td>host FS</td>
           </tr>
           <tr>
             <td>Secrets — env injection + redaction</td>
-            <td class="yes">✓ <span class="muted">in-memory</span></td><td class="yes">✓ <span class="muted">.env</span></td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓ <span class="muted">.env</span></td>
+            <td class="yes">✓ <span class="muted">in-memory</span></td><td class="yes">✓ <span class="muted">.env</span></td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓ <span class="muted">.env</span></td><td class="yes">✓ <span class="muted">.env</span></td>
           </tr>
         </tbody>
       </table>
@@ -658,10 +673,11 @@ flutter run</pre>
     <p class="matrix-notes">
       <span class="yes">✓</span> full support · <span class="part">~</span> partial /
       host-dependent · <span class="no">—</span> not possible on the platform.<br>
-      ¹ Web interpreters (pyodide, quickjs-emscripten, sql.js) lazy-load from jsDelivr on first use.
-      ² Browsers can't reach remote git (CORS) — local repos work fully.
-      ³ No raw TCP in browsers: DNS-over-HTTPS and RDAP whois work; ssh/scp/sftp report unavailable.
-      ⁴ Windows and Linux share the tested desktop code path; manual testing happens on macOS + iOS simulator.
+      ¹ Web interpreters (pyodide, quickjs-emscripten, sql.js) lazy-load from jsDelivr on first use.<br>
+      ² Browsers can't reach remote git (CORS) — local repos work fully.<br>
+      ³ No raw TCP in browsers: DNS-over-HTTPS and RDAP whois work; ssh/scp/sftp report unavailable.<br>
+      ⁴ Desktop Linux shares the Windows code path; the Linux CLI is first-class for servers and CI.
+      Manual app testing happens on macOS and the iOS simulator.<br>
       ⁵ Windows has no stock dig/whois; ssh/scp/sftp work via the built-in dartssh2 client on platforms with the Dart builtins, or the host OpenSSH client on desktop.
     </p>
   </section>
@@ -674,7 +690,7 @@ flutter run</pre>
       Two hosts ship straight off this site, built from the same pure-Dart
       core. Both are static artifacts — no server, no account.
     </p>
-    <div class="grid">
+    <div class="grid grid-2">
       <article class="card">
         <p class="card-glyph" aria-hidden="true">◇</p>
         <h3>Chrome extension (MV3)</h3>
@@ -829,6 +845,14 @@ flutter run</pre>
         the setup wizard to pick a provider and key. You can also install via
         <code>dart pub global activate flutter_agent_harness</code> from
         pub.dev if you already have the Dart SDK.</p>
+      </details>
+      <details class="faq-item" id="faq-linux-headless">
+        <summary>Can I run Fa headless on a Linux server or CI runner?</summary>
+        <p>Yes. Install with <code>curl -fsSL "https://fa1.dev/install.sh" | sh</code>,
+        then use <code>fa -p "your prompt"</code> for a one-shot headless run
+        or <code>fa serve</code> to run the agent service. Linux is a first-class
+        CLI target for servers and CI, and the project's own runners are
+        Linux-based. Ready-made x86_64 and arm64 archives ship in every release.</p>
       </details>
       <details class="faq-item" id="faq-extension">
         <summary>How do I install the Chrome extension?</summary>

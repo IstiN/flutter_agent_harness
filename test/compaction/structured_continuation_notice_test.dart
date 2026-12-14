@@ -1,5 +1,6 @@
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/src/compaction/structured/continuation_notice.dart';
+import 'package:flutter_agent_harness/src/compaction/structured/projection.dart';
 import 'package:test/test.dart';
 
 /// Issue #438 AC4 — the continuation notice names what a fold hid: record
@@ -51,7 +52,7 @@ void main() {
       messageRecord('r4', UserMessage.text('continue')),
     ];
 
-    final line = hiddenRecoverablesSummary(entries);
+    final line = hiddenRecoverablesSummary(RecordSeqIndex(entries));
 
     expect(line, contains('compact_expand'));
     expect(line, contains('records 2–4'));
@@ -68,7 +69,7 @@ void main() {
         hiddenRange('h$h', ['r${h * 3 - 2}', 'r${h * 3 - 1}', 'r${h * 3}']),
     ];
 
-    final line = hiddenRecoverablesSummary(entries, maxSpans: 3);
+    final line = hiddenRecoverablesSummary(RecordSeqIndex(entries), maxSpans: 3);
 
     // First and last spans shown, the middle ones collapsed.
     expect(line, contains('records 2–4'));
@@ -83,7 +84,7 @@ void main() {
       messageRecord('r1', UserMessage.text('fix the login crash')),
     ];
 
-    expect(hiddenRecoverablesSummary(entries), isEmpty);
+    expect(hiddenRecoverablesSummary(RecordSeqIndex(entries)), isEmpty);
   });
 
   test('AC-red: a hidden range whose targets partially slid out of a '
@@ -101,7 +102,7 @@ void main() {
       messageRecord('r3', UserMessage.text('kept two')),
     ];
 
-    final line = hiddenRecoverablesSummary(entries);
+    final line = hiddenRecoverablesSummary(RecordSeqIndex(entries));
 
     // The surviving span still renders (from the ids that remain), the
     // missing one is skipped, and nothing throws.

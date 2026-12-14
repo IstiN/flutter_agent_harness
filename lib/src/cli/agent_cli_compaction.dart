@@ -47,6 +47,29 @@ typedef ContinuedPassesRanLastFailure = ({
   String? lastFailure,
 });
 
+/// gh-2759 receipt truth (PF2/AC2, UT-05): whether a completed pass may
+/// honestly be reported as a no-op. Flat tokens + zero hides + zero
+/// summaries is decisive ONLY when the pass appended nothing — a pass
+/// that persisted a durable checkpoint (a structured hide, a
+/// `compact_checkpoint`, a merged hand-over) changed the session file
+/// even when the estimate did not move, and reporting it `no-op`
+/// contradicts the durable state the next resume will load.
+///
+/// `structured·skipped-judge-latch` is the one structured label that
+/// appends nothing (a designed skip, issue #2274), so it keeps the
+/// flat-token no-op shape.
+bool isNoOpCompactionPass(AutoCompactorPass pass) {
+  if (!pass.ok) return false; // failures report as failures, never no-op
+  final label = pass.fallback ?? '';
+  final wroteState =
+      label.startsWith('structured·') &&
+      label != 'structured·skipped-judge-latch';
+  if (wroteState) return false;
+  return pass.tokensAfter == pass.tokensBefore &&
+      pass.hiddenRecords == 0 &&
+      pass.summarizedMessages == 0;
+}
+
 /// [AutoCompactorHooks] impl that drives the CLI TUI / stderr and the
 /// diagnostic log file (`~/.fah/logs/fa.log`). One per run; cheap to
 /// allocate.
@@ -315,9 +338,7 @@ class _AutoCompactorCliHooks implements AutoCompactorHooks {
       );
       return;
     }
-    if (pass.tokensAfter == pass.tokensBefore &&
-        pass.hiddenRecords == 0 &&
-        pass.summarizedMessages == 0) {
+    if (isNoOpCompactionPass(pass)) {
       // No-op pass (already compacted at the leaf): nothing changed —
       // stay quiet instead of printing a fake "N tokens summarized".
       // Honest zeros print only when nothing happened; a pass that hid
@@ -1920,7 +1941,13 @@ extension OverWindowContinuation on AgentCli {
     final session = this.session;
     final recoverables = session == null
         ? ''
-        : hiddenRecoverablesSummary(await session.getEntries());
+        : hiddenRecoverablesSummary(
+            // gh-2759 rework: the SAME branch-complete basis the context
+            // markers were rendered with — the notice names compact_expand
+            // spans, so it must not number the resident window while the
+            // markers number the full branch.
+            (await session.buildTranscriptProjection()).index,
+          );
     // The notice CLASS follows the stop that armed the funnel
     // ([contextStopIsProbableOverflow]): the guard's "request was NOT
     // sent" story would be false for a probable-overflow refusal, which
