@@ -3,9 +3,11 @@
 // in the LICENSE file.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:fa_ui/src/providers/add_provider_picker.dart';
 import 'package:fa_ui/src/providers/connection.dart' show FaChatModelConfig;
@@ -505,6 +507,12 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
   List<String> _endpointModels = const [];
   var _modelsLoading = false;
 
+  /// Per-model price labels ("prompt/completion BYN per 1M tokens"), keyed
+  /// by model id, fetched best-effort from the endpoint's `/models` catalog
+  /// and shown as the picker row subtitle. Empty when the endpoint reports
+  /// no price metadata (most third-party endpoints).
+  var _priceLabels = const <String, String>{};
+
   /// Whether the list answered from the bundled offline catalog (the live
   /// fetch failed) — drives the picker's provenance note.
   var _fromBundledCatalog = false;
@@ -585,7 +593,10 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     // The fetch resolves the provider key through the inherited saved-keys
     // scope — unavailable during initState, so it runs after the frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_fetchEndpointModels());
+      if (mounted) {
+        unawaited(_fetchEndpointModels());
+        unawaited(_fetchPriceLabels());
+      }
     });
   }
 
@@ -649,7 +660,63 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
     }
   }
 
-  /// The media capabilities the fetched model ids suggest, in [MediaSlot.all]
+  /// Best-effort price metadata: GET the endpoint's `/models` and read each
+  /// model's BYN-per-1M-token prices into picker row subtitles. Independent
+  /// of [_fetchEndpointModels] so a price failure never blanks the id list.
+  Future<void> _fetchPriceLabels() async {
+    final baseUrl = _baseUrl;
+    if (baseUrl.isEmpty) return;
+    try {
+      final key =
+          widget.apiKeyOverride ??
+          resolveProviderKey(
+            widget.provider,
+            registry: widget.registry,
+            keysStore: SessionKeysScope.maybeOf(context),
+          );
+      final uri = Uri.parse('$baseUrl/models');
+      final response = await http.get(uri, headers: {
+        'Accept': 'application/json',
+        if (key.isNotEmpty) 'Authorization': 'Bearer $key',
+      });
+      if (response.statusCode != 200) return;
+      final decoded = jsonDecode(response.body);
+      final models = decoded is Map<String, dynamic> ? decoded['models'] : null;
+      if (models is! List) return;
+      final labels = <String, String>{};
+      for (final m in models) {
+        if (m is! Map<String, dynamic>) continue;
+        final alias = m['alias'] ?? m['id'];
+        if (alias is! String) continue;
+        final label = _priceLabel(m);
+        if (label.isNotEmpty) labels[alias] = label;
+      }
+      if (!mounted) return;
+      setState(() => _priceLabels = labels);
+    } on Object {
+      // Price metadata is best-effort: a fetch/parse failure leaves the
+      // picker subtitles empty without touching the model id list.
+    }
+  }
+
+  /// Formats one model's price as "prompt/completion BYN" per 1M tokens,
+  /// or "Free" for a free model. Empty when the model carries no price info.
+  String _priceLabel(Map<String, dynamic> m) {
+    if (m['free'] == true) return 'Free';
+    final price = m['price'];
+    if (price is! Map<String, dynamic>) return '';
+    final prompt = price['prompt_byn_1m'];
+    final completion = price['completion_byn_1m'];
+    if (prompt == null && completion == null) return '';
+    return '${_fmtPrice(prompt)}/${_fmtPrice(completion)} BYN';
+  }
+
+  String _fmtPrice(dynamic v) {
+    final n = v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+    return n.toStringAsFixed(n < 1 ? 2 : 1);
+  }
+
+
   /// order. Empty when nothing was fetched or nothing matched — the hints
   /// stay hidden rather than claiming "no support". Always empty in the
   /// generic role flow (no slot). Slots marked unsupported (issue #2085)
@@ -776,6 +843,7 @@ class _MediaSlotModelPageState extends State<MediaSlotModelPage> {
                 loading: _modelsLoading,
                 fromBundledCatalog: _fromBundledCatalog,
                 emptyReason: _endpointModelsEmptyReason,
+                priceLabels: _priceLabels,
               ),
               if (widget.slot == MediaSlot.audioTts) ...[
                 const SizedBox(height: 16),

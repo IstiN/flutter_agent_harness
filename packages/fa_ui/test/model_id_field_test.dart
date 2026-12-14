@@ -243,4 +243,29 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets('gh-2749: price labels render as the model row subtitle', (
+    tester,
+  ) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FaModelListPicker(
+            controller: controller,
+            models: const ['aiin/aiin_flash', 'aiin/aiin_pro'],
+            loading: false,
+            priceLabels: const {
+              'aiin/aiin_flash': '0.15/0.60 BYN',
+              'aiin/aiin_pro': 'Free',
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('0.15/0.60 BYN'), findsOneWidget);
+    expect(find.text('Free'), findsOneWidget);
+  });
 }
