@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:flutter_agent_harness/src/cloud/hydrating_env.dart';
 import 'package:test/test.dart';
 
 import 'drive_sync_lazy_test.dart';
@@ -43,7 +42,9 @@ void main() {
     for (var i = 0; i < 3; i++) {
       final id = '01a2503$i-ef7f-7d77-b1b7-dc3cc78062$i';
       provider.seed(
-        DrivePath.parse('/drive/sessions/----/2026-12-07T14-16-3$i-356_$id.jsonl'),
+        DrivePath.parse(
+          '/drive/sessions/----/2026-12-07T14-16-3$i-356_$id.jsonl',
+        ),
         bytesOf('${header(id)}\n${message(id)}\n'),
       );
     }
@@ -65,11 +66,9 @@ void main() {
       sandboxRoot: '/',
     );
 
-    final sub = (await env.listDir('/sessions/----')).valueOrNull;
-    final read = await env.readTextFile(
-      '/sessions/----/2026-12-07T14-16-30-356_01a25030-ef7f-7d77-b1b7-dc3cc780620.jsonl',
+    print(
+      'absolutePath /sessions = ${(await env.absolutePath('/sessions')).valueOrNull}',
     );
-    print('absolutePath /sessions = ${(await env.absolutePath('/sessions')).valueOrNull}');
     final logs = <String>[];
     final repo = JsonlSessionRepo(
       fs: env,
@@ -78,10 +77,13 @@ void main() {
     );
     final listed = await repo.list();
     expect(logs.where((l) => l.contains('session_list_skip')), isEmpty);
-    expect(listed.map((m) => m.id), containsAll(<String>[
-      '01a25030-ef7f-7d77-b1b7-dc3cc780620',
-      '01a25031-ef7f-7d77-b1b7-dc3cc780621',
-      '01a25032-ef7f-7d77-b1b7-dc3cc780622',
-    ]));
+    expect(
+      listed.map((m) => m.id),
+      containsAll(<String>[
+        '01a25030-ef7f-7d77-b1b7-dc3cc780620',
+        '01a25031-ef7f-7d77-b1b7-dc3cc780621',
+        '01a25032-ef7f-7d77-b1b7-dc3cc780622',
+      ]),
+    );
   });
 }
