@@ -92,6 +92,14 @@ void main() {
         expect(state.bootConfig!.baseUrl, 'https://api.ain.example/v1');
         expect(state.bootConfig!.modelId, 'ain/aiin_flash');
         expect(state.bootConfig!.apiKey, 'bridged-key');
+        // The host profile must not hard-code text-only: the branded alias
+        // resolves to image input through the shared capability heuristic.
+        expect(state.bootConfig!.supportsImages, isNull);
+        expect(state.bootConfig!.toModel().input, contains('image'));
+        expect(
+          state.configFor('ain/aiin_pro').toModel().input,
+          contains('image'),
+        );
       },
     );
 

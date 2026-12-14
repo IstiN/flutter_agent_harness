@@ -59,7 +59,11 @@ final class HostSessionState {
     modelId: modelId,
     baseUrl: provider.baseUrl,
     apiKey: bridgedKey,
-    supportsImages: false,
+    // Null keeps the endpoint/picker and model-id capability verdicts
+    // intact. The previous explicit false blinded every branded model:
+    // AIIN Flash dropped attached images before the request despite the
+    // host /models catalog declaring text+image input.
+    supportsImages: null,
   );
 }
 
