@@ -9,6 +9,7 @@
 /// (`inspect <n>`). Rendering lives in `trajectory_tui.dart`; this file
 /// only resolves the active session and prints.
 library;
+
 import 'package:meta/meta.dart';
 import '../agent/agent_loop_events.dart';
 import '../agent/finalize_gate.dart';

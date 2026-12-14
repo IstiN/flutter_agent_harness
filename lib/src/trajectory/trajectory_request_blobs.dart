@@ -62,21 +62,20 @@ final class TrajectoryRequestBlobStore {
   /// total size, [ttlDays] its age — the rotation policy sweeps only when
   /// a write crosses the budget or a sweep hour elapses, so a healthy
   /// session never pays a per-request directory walk.
+  ///
+  /// The private named formals (`this._env` …) keep the call-site names
+  /// (`env:`, `sessionId:`, `bootId:`) while initializing the fields
+  /// directly — the old `// ignore: prefer_initializing_formals` lines
+  /// detach from their initializers under `dart format` and resurface as
+  /// fatal analyzer infos (gh-2764 review lap).
   TrajectoryRequestBlobStore({
-    required ExecutionEnv env,
-    required String? Function() sessionId,
-    String? bootId,
+    required this._env,
+    required this._sessionId,
+    this._bootId,
     this.maxBytes = trajectoryRequestBlobMaxBytes,
     this.ttlDays = trajectoryRequestBlobTtlDays,
     DateTime Function()? clock,
-  }) :
-       // ignore: prefer_initializing_formals
-       _env = env,
-       // ignore: prefer_initializing_formals
-       _sessionId = sessionId,
-       // ignore: prefer_initializing_formals
-       _bootId = bootId,
-       _clock = clock ?? DateTime.now;
+  }) : _clock = clock ?? DateTime.now;
 
   final ExecutionEnv _env;
   final String? Function() _sessionId;

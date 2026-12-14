@@ -118,38 +118,37 @@ void main() {
     return (cli: cli, calls: calls);
   }
 
-  test(
-    'blocked: the second interactive opener stands down before the '
-    'resume cap — zero provider calls, zero transcript bytes',
-    () async {
-      final path = await seedOverWindow('two-phase-target');
-      await seedLiveLease(path);
-      final before = (await env.readTextFile(path)).valueOrNull;
-      final (:cli, calls: calls) = countingCli('two-phase-target');
+  test('blocked: the second interactive opener stands down before the '
+      'resume cap — zero provider calls, zero transcript bytes', () async {
+    final path = await seedOverWindow('two-phase-target');
+    await seedLiveLease(path);
+    final before = (await env.readTextFile(path)).valueOrNull;
+    final (:cli, calls: calls) = countingCli('two-phase-target');
 
-      final run = cli.run();
-      for (var i = 0; i < 5000 && !out().contains('ALREADY DRIVEN'); i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      expect(out(), contains('ALREADY DRIVEN'), reason: 'viewer mode');
-      expect(cli.viewer, isNotNull);
+    final run = cli.run();
+    for (var i = 0; i < 5000 && !out().contains('ALREADY DRIVEN'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(out(), contains('ALREADY DRIVEN'), reason: 'viewer mode');
+    expect(cli.viewer, isNotNull);
 
-      // The pre-claim cap NEVER ran: no summarizer request, no compaction
-      // write, byte-identical transcript.
-      expect(calls, isEmpty, reason: 'zero provider calls pre-claim');
-      expect(_capRan(out()), isFalse,
-          reason: 'the pre-claim boot cap never ran for a viewer');
-      expect(
-        (await env.readTextFile(path)).valueOrNull,
-        before,
-        reason: 'the viewer wrote zero transcript bytes',
-      );
+    // The pre-claim cap NEVER ran: no summarizer request, no compaction
+    // write, byte-identical transcript.
+    expect(calls, isEmpty, reason: 'zero provider calls pre-claim');
+    expect(
+      _capRan(out()),
+      isFalse,
+      reason: 'the pre-claim boot cap never ran for a viewer',
+    );
+    expect(
+      (await env.readTextFile(path)).valueOrNull,
+      before,
+      reason: 'the viewer wrote zero transcript bytes',
+    );
 
-      io.sendLine('/exit');
-      await run;
-    },
-    timeout: const Timeout.factor(4),
-  );
+    io.sendLine('/exit');
+    await run;
+  }, timeout: const Timeout.factor(4));
 
   test('free: the first opener claims first, then caps once', () async {
     final path = await seedOverWindow('two-phase-target');
@@ -157,20 +156,25 @@ void main() {
     final (:cli, calls: calls) = countingCli('two-phase-target');
 
     final run = cli.run();
-    for (var i = 0;
-        i < 5000 &&
-            !((await env.readTextFile(store.sidecarPath(path)))
-                    .valueOrNull
-                    ?.contains('"pid":4242') ??
-                false);
-        i++) {
+    for (
+      var i = 0;
+      i < 5000 &&
+          !((await env.readTextFile(
+                store.sidecarPath(path),
+              )).valueOrNull?.contains('"pid":4242') ??
+              false);
+      i++
+    ) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     // The claim landed (we own the sidecar) and the owner cap ran after
     // it: its receipt is visible, with zero provider calls (the
     // trigger..window regime defers the durable compaction).
-    expect(_capRan(out()), isTrue,
-        reason: 'the owner boot cap ran after the claim');
+    expect(
+      _capRan(out()),
+      isTrue,
+      reason: 'the owner boot cap ran after the claim',
+    );
     expect(calls, isEmpty, reason: 'the deferred cap regime is LM-free');
     expect(
       (await env.readTextFile(path)).valueOrNull,
@@ -192,12 +196,205 @@ void main() {
 
     expect(exit, 3, reason: 'a live owner blocks the headless run');
     expect(calls, isEmpty, reason: 'no provider call, no cap pass');
-    expect(_capRan(out()), isFalse,
-        reason: 'the headless blocked run never caps');
+    expect(
+      _capRan(out()),
+      isFalse,
+      reason: 'the headless blocked run never caps',
+    );
     expect(
       (await env.readTextFile(path)).valueOrNull,
       before,
       reason: 'the blocked run wrote zero transcript bytes',
     );
   }, timeout: const Timeout.factor(4));
+
+  /// A previous run's stale job entry (pid-less = nothing to verify →
+  /// the boot reconcile drops it and rewrites the manifest). The file is
+  /// the pre-claim owner-effect observable for the review round: a
+  /// viewer/blocked open must leave the shared `running.json` untouched
+  /// — taking the file over is owner work.
+  Future<String> seedStaleJobManifest() async {
+    const manifestPath = '/work/.fah/bash_jobs/running.json';
+    await env.writeFile(
+      manifestPath,
+      '[{"id":"stale-previous-run","command":"prev-run-job","pid":null}]',
+    );
+    return manifestPath;
+  }
+
+  test(
+    'blocked: a viewer runs zero owner-side boot work — no plugin-ready '
+    'hooks, no job-manifest reconcile (review: AC1 ordering letter)',
+    () async {
+      final path = await seedOverWindow('two-phase-target');
+      await seedLiveLease(path);
+      final manifestPath = await seedStaleJobManifest();
+      final (:cli, calls: calls) = countingCli('two-phase-target');
+
+      var pluginReady = 0;
+      cli.pluginSessionReadyListeners.add(() => pluginReady++);
+
+      final run = cli.run();
+      for (var i = 0; i < 5000 && !out().contains('ALREADY DRIVEN'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(out(), contains('ALREADY DRIVEN'), reason: 'viewer mode');
+      expect(cli.viewer, isNotNull);
+      expect(calls, isEmpty);
+
+      // The pre-claim owner effects NEVER ran for the viewer.
+      expect(
+        pluginReady,
+        0,
+        reason:
+            'plugin session-ready hooks never fire for a session '
+            'this process does not drive',
+      );
+      final manifest = (await env.readTextFile(manifestPath)).valueOrNull;
+      expect(
+        manifest,
+        contains('stale-previous-run'),
+        reason:
+            'the viewer never reconciles the shared job manifest — '
+            'the stale entry stays for the driving owner to reap',
+      );
+
+      io.sendLine('/exit');
+      await run;
+    },
+    timeout: const Timeout.factor(4),
+  );
+
+  test('headless blocked: exit 3 before any plugin hook or manifest '
+      'reconcile (review: AC1 ordering letter)', () async {
+    final path = await seedOverWindow('two-phase-target');
+    await seedLiveLease(path);
+    final manifestPath = await seedStaleJobManifest();
+    final (:cli, calls: calls) = countingCli('two-phase-target');
+
+    var pluginReady = 0;
+    cli.pluginSessionReadyListeners.add(() => pluginReady++);
+
+    final exit = await cli.runHeadless('wake');
+
+    expect(exit, 3, reason: 'a live owner blocks the headless run');
+    expect(
+      pluginReady,
+      0,
+      reason: 'the blocked run fires no plugin session-ready hooks',
+    );
+    expect(
+      (await env.readTextFile(manifestPath)).valueOrNull,
+      contains('stale-previous-run'),
+      reason: 'the blocked run never takes the shared job manifest over',
+    );
+    expect(calls, isEmpty);
+  }, timeout: const Timeout.factor(4));
+
+  test(
+    'free: the owner boot still fires the plugin hook and reaps the '
+    'stale entry — after the claim (review: the reorder loses nothing)',
+    () async {
+      final path = await seedOverWindow('two-phase-target');
+      final manifestPath = await seedStaleJobManifest();
+      final (:cli, calls: calls) = countingCli('two-phase-target');
+
+      var pluginReady = 0;
+      cli.pluginSessionReadyListeners.add(() => pluginReady++);
+
+      final run = cli.run();
+      for (
+        var i = 0;
+        i < 5000 &&
+            !((await env.readTextFile(
+                  store.sidecarPath(path),
+                )).valueOrNull?.contains('"pid":4242') ??
+                false);
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(_capRan(out()), isTrue, reason: 'the owner boot cap ran');
+      expect(
+        pluginReady,
+        1,
+        reason: 'the owner boot publishes session readiness exactly once',
+      );
+      expect(
+        (await env.readTextFile(manifestPath)).valueOrNull,
+        isNot(contains('stale-previous-run')),
+        reason: 'the owner boot reconciles the shared job manifest',
+      );
+
+      io.sendLine('/exit');
+      await run;
+    },
+    timeout: const Timeout.factor(4),
+  );
+
+  /// A headless-rig CLI whose stream answers EVERY request with one text
+  /// turn — the boot cap / pre-flight compaction calls and the prompt
+  /// itself all settle (a resumed over-trigger session needs more than
+  /// the fixed two-turn fake [countingCli] uses).
+  AgentCli answeringHeadlessCli(int pid) {
+    final io = FakeCliIO();
+    return AgentCli(
+      config: AgentCliConfig(
+        model: testModelDef(),
+        apiKey: '[REDACTED:Sensitive-Value]',
+        env: env,
+        sessionRoot: '/sessions',
+        sessionName: 'headless-release',
+        providerKind: 'openai-completions',
+        compactionEngine: CompactionEngine.classic,
+        skillsAccess: SkillsAccess.granted,
+        initialOverheadCalibration: const OverheadCalibration(
+          1.0,
+          measured: true,
+        ),
+        leaseStore: store,
+        processId: pid,
+      ),
+      io: io,
+      streamFunction: (model, context, {cancelToken}) => FakeStreamFunction([
+        textTurn('answer'),
+      ]).call(model, context, cancelToken: cancelToken),
+    );
+  }
+
+  test(
+    'headless: a graceful run releases its lease — the immediate '
+    '`--session` resume is not blocked (gh-2764 review, CI PTY ACH.3)',
+    () async {
+      final path = await seedOverWindow('headless-release');
+      final firstCli = answeringHeadlessCli(4242);
+
+      final first = await firstCli.runHeadless('wake');
+      expect(first, 0, reason: 'the first run drives and settles cleanly');
+
+      // A graceful headless exit must release the lease the interactive
+      // teardown releases (#428 "release OUR lease (graceful exit)"): the
+      // sidecar is gone right after run 1.
+      expect(
+        (await env.fileInfo(store.sidecarPath(path))).valueOrNull,
+        isNull,
+        reason:
+            'run 1 released its lease on exit — no stale sidecar left '
+            'looking live',
+      );
+
+      // The resume run (herdr ACH.3: `fa --session <id>` right after the
+      // pane dies) must NOT read a live lease: a blocked acquire here is
+      // exit 3, and a wake loop loses every sub-staleAfter resume.
+      final secondExit = await answeringHeadlessCli(4243).runHeadless('wake');
+      expect(
+        secondExit,
+        0,
+        reason:
+            'the immediate resume re-claims the released lease — '
+            'never the blocked banner (exit 3)',
+      );
+    },
+    timeout: const Timeout.factor(4),
+  );
 }

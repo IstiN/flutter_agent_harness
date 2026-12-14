@@ -33,15 +33,23 @@ extension AgentCliRunOrchestration on AgentCli {
     // gh-2764 two-phase open: the load defers its resume cap — the
     // claim below happens BEFORE any owner effect.
     session = await initializeSession(deferResumeCap: true);
-    notifyPluginSessionReady();
-    // Restart honesty (issue #450): jobs in the manifest were left
-    // running by the previous run — count them, then take the file over.
-    // gh-2413: AFTER the session opens — the reconcile adopts only this
-    // session's owner-tagged entries, so it needs the session id.
-    await waiting.captureLostJobs();
     // Ownership lease (#428): claim before anything can drive — a live
     // lease flips this boot into viewer mode (no takeover exists).
     await requireLeaseClaim();
+    // gh-2764 (AC1, review round 2): EVERYTHING below the claim is
+    // owner-only. Plugin session-ready hooks and the job-manifest
+    // reconcile (a `running.json` lock + rewrite, orphan reaping, log
+    // pruning) never run for a viewer/blocked open — they mutate
+    // owner-side state of a session this process will not drive.
+    if (viewer == null) {
+      notifyPluginSessionReady();
+      // Restart honesty (issue #450): jobs in the manifest were left
+      // running by the previous run — count them, then take the file
+      // over. gh-2413: AFTER the session opens — the reconcile adopts
+      // only this session's owner-tagged entries, so it needs the
+      // session id.
+      await waiting.captureLostJobs();
+    }
     // gh-2764 (AC1): the deferred resume cap is an OWNER effect — it
     // runs now, after the claim, and never for a viewer.
     await capResumedContextIfOwner();
@@ -183,14 +191,18 @@ extension AgentCliRunOrchestration on AgentCli {
     // headless gate below decides drive/viewer/refuse BEFORE any owner
     // effect.
     session = await initializeSession(deferResumeCap: true);
-    notifyPluginSessionReady();
     // Ownership lease (#428, E7): a headless run NEVER spawns a second
     // writer over a live lease — it refuses with the banner (exit 3) so
     // wake loops reopen interactively instead of fighting the owner.
-    // Restart honesty (issue #450): detached jobs from the previous run.
-    await waiting.captureLostJobs();
     final leaseExit = await resolveHeadlessLeaseGate();
     if (leaseExit != null) return leaseExit;
+    // gh-2764 (AC1, review round 2): the blocked (exit 3) and refused
+    // (exit 4) arms return above — everything below is owner-only.
+    // Plugin session-ready hooks and the job-manifest reconcile never
+    // run for a run this process will not drive.
+    notifyPluginSessionReady();
+    // Restart honesty (issue #450): detached jobs from the previous run.
+    await waiting.captureLostJobs();
     // gh-2764 (AC1): the owner cap runs after the claim, never for a
     // blocked (exit 3) run.
     await capResumedContextIfOwner();
@@ -394,6 +406,12 @@ extension AgentCliRunOrchestration on AgentCli {
       // gh-2097: drain the diagnostic-append chain — a headless exit
       // must not leave compaction pass lines in flight.
       await flushDiagnosticLog();
+      // gh-2764 review (CI PTY ACH.3): a graceful headless exit releases
+      // OUR lease exactly like the interactive teardown (#428) — the
+      // leaked sidecar reads LIVE for staleAfter (~15s), so an immediate
+      // `fa --session <id>` resume (herdr's wake loop) was refused with
+      // the banner (exit 3) instead of re-claiming.
+      await releaseSessionLease();
       // gh-1589: the seal is the LAST session action of the run — every
       // deliberate flush has landed, and any straggler write from here
       // (a late settle's registry snapshot, a lost usage record) is

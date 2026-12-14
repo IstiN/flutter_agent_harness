@@ -536,7 +536,14 @@ const leaseBeatAlarmEvery = 3;
 /// What a viewer may do with a slash command (gh-2764 UT-5/AC2). The
 /// policy is central: every dispatch path asks THIS verdict, so a new
 /// driver-shaped command lands on the safe side by default.
-@internal
+///
+/// Deliberately NOT `@internal`: the rework lap publishes the gate
+/// through `agent_cli.dart`'s export show-clause (the facade files
+/// resolve it there, the policy test imports the barrel), and
+/// `--fatal-warnings` rejects re-exported internal members
+/// (`invalid_export_of_internal_element`) — the file's own precedent
+/// (`viewerRowText`/`viewerBacklogSlice`/`viewerStaleNotice`) is
+/// exported-and-public.
 enum ViewerCommandVerdict {
   /// Read-only/local display — safe for a viewer.
   allowed,
@@ -556,7 +563,6 @@ enum ViewerCommandVerdict {
 /// model/provider/key changes, modes, approvals, settings, skills,
 /// agent runners — is refused. Unknown commands refuse too: a viewer has
 /// no business executing commands the driver owns.
-@internal
 ViewerCommandVerdict viewerCommandPolicy(String command) {
   final normalized = command.toLowerCase();
   const local = {'/exit', '/help', '/stats', '/tasks', '/transcript'};
@@ -577,13 +583,11 @@ ViewerCommandVerdict viewerCommandPolicy(String command) {
 
 /// The one loud refusal line for a viewer's denied command: names the
 /// command, states why, and hands both escape routes (gh-2764 AC3/E10).
-@internal
 String viewerCommandRefusal(String command) =>
     'viewer: $command drives the session of the agent already running '
     'here — refused. Type /reset for a new independent session (or run '
     'bare `fa`); close and reopen this session to drive it yourself '
     'once the owner is done.';
-
 
 /// Plain text of one transcript row as a viewer renders it (styles are
 /// applied by the caller; dimming and bolding are presentation). The

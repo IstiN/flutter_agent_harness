@@ -99,13 +99,16 @@ extension WireServeBoot on AgentCli {
     // gh-2764 two-phase open: the load defers its resume cap — the
     // claim below decides serve/viewer/refuse BEFORE any owner effect.
     session = await initializeSession(deferResumeCap: true);
-    notifyPluginSessionReady();
-    // Restart honesty (issue #450) — after the session opens so the
-    // gh-2413 owner filter knows which entries are this session's.
-    await waiting.captureLostJobs();
     final claim = await claimSessionLeaseHeadless();
     switch (claim) {
       case HeadlessLeaseClaimAcquired():
+        // gh-2764 (AC1, review round 2): owner-only boot work lives in
+        // the acquired arm ONLY — the blocked/refused arms never fire
+        // plugin hooks nor take the shared job manifest over.
+        notifyPluginSessionReady();
+        // Restart honesty (issue #450) — after the session opens so the
+        // gh-2413 owner filter knows which entries are this session's.
+        await waiting.captureLostJobs();
         // gh-2764 (AC1): the owner cap runs after the claim.
         await capResumedContextIfOwner();
         break;

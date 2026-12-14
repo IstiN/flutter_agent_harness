@@ -143,8 +143,11 @@ final class FileSessionEventSource implements SessionEventSource {
         await _reanchorRanged(sessionId, path, info, ranged, controller);
         return;
       }
-      final chunk = (await ranged.readRange(path, start, info.size))
-          .valueOrNull;
+      final chunk = (await ranged.readRange(
+        path,
+        start,
+        info.size,
+      )).valueOrNull;
       if (chunk == null) return; // transient: keep cursor and anchor
       // Only complete lines (through the last \n) are consumed; a torn
       // tail stays for the next poll (delivered exactly once).
@@ -158,12 +161,7 @@ final class FileSessionEventSource implements SessionEventSource {
         _lastLineStart[sessionId] = lastProbe.start;
         _lastLineProbe[sessionId] = lastProbe.probe;
       }
-      await _emitParsed(
-        sessionId,
-        controller,
-        lines,
-        reanchored: false,
-      );
+      await _emitParsed(sessionId, controller, lines, reanchored: false);
     }
   }
 
@@ -186,13 +184,20 @@ final class FileSessionEventSource implements SessionEventSource {
         lineStart + probe.length,
       );
       final bytes = checked.valueOrNull;
-      if (bytes == null || !_bytesEqual(bytes, probe)) return false;
+      // gh-2764 review: null = transient read hiccup — keep the current
+      // state (the contract above). Only a genuine mismatch detects the
+      // rewrite: while the recorded EOF holds, a short read at this
+      // range cannot happen unless the file actually shrank.
+      if (bytes == null) return true;
+      if (!_bytesEqual(bytes, probe)) return false;
     }
     final head = _headProbe[sessionId];
     if (head != null) {
       final checked = await ranged.readRange(path, 0, head.length);
       final bytes = checked.valueOrNull;
-      if (bytes == null || !_bytesEqual(bytes, head)) return false;
+      // Same contract for the head probe (gh-2764 review).
+      if (bytes == null) return true;
+      if (!_bytesEqual(bytes, head)) return false;
     }
     return true;
   }
@@ -209,8 +214,7 @@ final class FileSessionEventSource implements SessionEventSource {
     final from = info.size <= _tailBudgetBytes
         ? 0
         : info.size - _tailBudgetBytes;
-    final bytes = (await ranged.readRange(path, from, info.size))
-        .valueOrNull;
+    final bytes = (await ranged.readRange(path, from, info.size)).valueOrNull;
     if (bytes == null) return; // retry on the next poll, no cursor yet
     final scan = _scanCompleteLines(bytes, from);
     _deliveredBytes[sessionId] = scan.cursor;
@@ -241,8 +245,7 @@ final class FileSessionEventSource implements SessionEventSource {
     final from = info.size <= _tailBudgetBytes
         ? 0
         : info.size - _tailBudgetBytes;
-    final bytes = (await ranged.readRange(path, from, info.size))
-        .valueOrNull;
+    final bytes = (await ranged.readRange(path, from, info.size)).valueOrNull;
     if (bytes == null) return; // transient: keep the dead cursor + anchor
     final scan = _scanCompleteLines(bytes, from);
     final resume = _resumeIndex(scan.lines, _lastRecordIds[sessionId]);
@@ -428,11 +431,14 @@ final class FileSessionEventSource implements SessionEventSource {
   AttachedMessage? _compactionRow(Map<String, dynamic> json) {
     final summary = (json['summary'] as String?)?.trim() ?? '';
     final tokens = json['tokensBefore'];
-    final stats = tokens is int && tokens > 0 ? ' — ~$tokens tokens folded' : '';
+    final stats = tokens is int && tokens > 0
+        ? ' — ~$tokens tokens folded'
+        : '';
     if (summary.isEmpty && stats.isEmpty) return null;
     return AttachedMessage(
       role: AttachedMessageRole.system,
-      text: 'compaction: ${summary.isEmpty ? 'context folded' : summary}'
+      text:
+          'compaction: ${summary.isEmpty ? 'context folded' : summary}'
           '$stats',
     );
   }

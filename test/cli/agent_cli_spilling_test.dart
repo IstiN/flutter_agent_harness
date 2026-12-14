@@ -461,6 +461,14 @@ String _normalize(String jsonl) => jsonl
       ),
       (_) => 'UUID',
     )
+    // gh-2764 (AC8): request-blob file names carry a per-boot id
+    // (`<bootId>-<n>.json`, process-unique writes) — run-varying exactly
+    // like the ids/timestamps above; the `<n>.json` sequence tail stays
+    // compared.
+    .replaceAllMapped(
+      RegExp(r'(requests/)\d+-[0-9a-z]+-(\d+\.json)'),
+      (m) => '${m.group(1)}BOOT-${m.group(2)}',
+    )
     .replaceAllMapped(RegExp(r'"timestamp":"[^"]*"'), (_) => '"timestamp":"T"')
     .replaceAllMapped(RegExp(r'"timestamp":\d+'), (_) => '"timestamp":0')
     // gh-1241: the usage segment-start marker's informational `at` stamp

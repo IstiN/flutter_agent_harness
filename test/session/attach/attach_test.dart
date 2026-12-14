@@ -556,9 +556,15 @@ void main() {
 
       final compactionRows = [
         for (final event in events)
-          ...event.appended.where((row) => row.role == AttachedMessageRole.system),
+          ...event.appended.where(
+            (row) => row.role == AttachedMessageRole.system,
+          ),
       ];
-      expect(compactionRows, hasLength(1), reason: 'the marker is not filtered');
+      expect(
+        compactionRows,
+        hasLength(1),
+        reason: 'the marker is not filtered',
+      );
       expect(compactionRows.single.text, contains('folded the early history'));
       expect(compactionRows.single.text, contains('481783'));
 
@@ -597,7 +603,9 @@ void main() {
 
       final checkpointRows = [
         for (final event in events)
-          ...event.appended.where((row) => row.role == AttachedMessageRole.system),
+          ...event.appended.where(
+            (row) => row.role == AttachedMessageRole.system,
+          ),
       ];
       expect(checkpointRows, hasLength(1));
       expect(checkpointRows.single.text, contains('cc-90d1dc52'));
@@ -637,10 +645,16 @@ void main() {
       await created.appendMessage(UserMessage.text('one more row'));
       await pumpEventQueue(times: 40);
 
-      expect(env2.wholeFileReads, wholeAfterBaseline,
-          reason: 'no poll re-read the whole session after the baseline');
-      expect(env2.rangedReads, greaterThan(0),
-          reason: 'appends ride ranged reads');
+      expect(
+        env2.wholeFileReads,
+        wholeAfterBaseline,
+        reason: 'no poll re-read the whole session after the baseline',
+      );
+      expect(
+        env2.rangedReads,
+        greaterThan(0),
+        reason: 'appends ride ranged reads',
+      );
       expect(
         events.last.appended.single.text,
         contains('one more row'),
@@ -667,12 +681,7 @@ void main() {
       // Swap two delivered records BEFORE the last one (equal byte
       // count, equal line count — a pure in-place content swap the old
       // count-based cursor could never see).
-      final swapped = [
-        ...lines.take(2),
-        lines[3],
-        lines[2],
-        ...lines.skip(4),
-      ];
+      final swapped = [...lines.take(2), lines[3], lines[2], ...lines.skip(4)];
       await env.writeFile(path, '${swapped.join('\n')}\n');
       await pumpEventQueue(times: 40);
 
@@ -680,6 +689,110 @@ void main() {
       expect(reanchors, hasLength(1), reason: 'the rewrite is detected');
       // Nothing new was unseen: the swap touched only delivered rows.
       expect(reanchors.single.appended, isEmpty);
+
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test('gh-2764 (review): a transient null line-probe read keeps the '
+        'state — no spurious re-anchor (equal-size idle poll)', () async {
+      final created = await _seedSession(env, 'sess-hicup-line', 4);
+      final path = (await created.getMetadata()).path;
+
+      final flaky = _FlakyRangeEnv(env);
+      final source = _zeroPollSource(flaky, 'sess-hicup-line', path);
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-hicup-line').listen(events.add);
+      await pumpEventQueue(times: 20);
+      expect(events, hasLength(1)); // backlog m0..m3, probes armed
+
+      // Idle session (equal size): the next probe read fails transiently.
+      // The contract (file_attachment.dart, _probesIntact): "Null/short
+      // reads keep the current state — a transient read failure never
+      // invents a rewrite."
+      flaky.failNextRangeReads = 1;
+      await pumpEventQueue(times: 40);
+      expect(
+        events,
+        hasLength(1),
+        reason:
+            'a null probe read keeps the state — no spurious '
+            'sessionReanchorNotice',
+      );
+
+      // The hiccup poisons nothing: a real append still streams cleanly.
+      await created.appendMessage(_numberedMessage(4));
+      await pumpEventQueue(times: 40);
+      expect(events, hasLength(2));
+      expect(events.last.reanchored, isFalse);
+      expect(events.last.appended.single.text, 'm4');
+
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test('gh-2764 (review): a transient null head-probe read keeps the '
+        'state — no spurious re-anchor (equal-size idle poll)', () async {
+      final created = await _seedSession(env, 'sess-hicup-head', 4);
+      final path = (await created.getMetadata()).path;
+
+      final flaky = _FlakyRangeEnv(env);
+      final source = _zeroPollSource(flaky, 'sess-hicup-head', path);
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-hicup-head').listen(events.add);
+      await pumpEventQueue(times: 20);
+      expect(events, hasLength(1)); // backlog m0..m3, both probes armed
+
+      // Fail ONLY the head probe (one clean line-probe read passes,
+      // then the head read hicups): the head arm must keep the state
+      // exactly like the line arm.
+      flaky.passNextRangeReads = 1;
+      flaky.failNextRangeReads = 1;
+      await pumpEventQueue(times: 40);
+      expect(
+        events,
+        hasLength(1),
+        reason:
+            'a null head-probe read keeps the state — no spurious '
+            'sessionReanchorNotice',
+      );
+
+      await created.appendMessage(_numberedMessage(4));
+      await pumpEventQueue(times: 40);
+      expect(events, hasLength(2));
+      expect(events.last.reanchored, isFalse);
+      expect(events.last.appended.single.text, 'm4');
+
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test('gh-2764 (review): a transient null probe read during an append '
+        'poll keeps the cursor — the append rides the normal path', () async {
+      final created = await _seedSession(env, 'sess-hicup-append', 4);
+      final path = (await created.getMetadata()).path;
+
+      final flaky = _FlakyRangeEnv(env);
+      final source = _zeroPollSource(flaky, 'sess-hicup-append', path);
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-hicup-append').listen(events.add);
+      await pumpEventQueue(times: 20);
+      expect(events, hasLength(1)); // backlog m0..m3
+
+      // The owner appends; the FIRST probe read of that poll round fails
+      // transiently. The append branch must keep the cursor and deliver
+      // the chunk through the normal append path — never re-anchor.
+      flaky.failNextRangeReads = 1;
+      await created.appendMessage(_numberedMessage(4));
+      await pumpEventQueue(times: 40);
+      expect(
+        events.last.reanchored,
+        isFalse,
+        reason:
+            'a null probe read during an append poll keeps the '
+            'cursor — the delivery is a plain append',
+      );
+      expect(events.last.appended.single.text, 'm4');
 
       await sub.cancel();
       await source.dispose();
@@ -814,7 +927,7 @@ Message _numberedMessage(int i) => i.isEven
 /// A watcher on [path] whose zero poll interval lets the test drive each
 /// poll round with pumpEventQueue instead of wall-clock waits.
 FileSessionEventSource _zeroPollSource(
-  MemoryExecutionEnv env,
+  ExecutionEnv env,
   String sessionId,
   String path,
 ) => FileSessionEventSource(
@@ -823,11 +936,40 @@ FileSessionEventSource _zeroPollSource(
   pollInterval: Duration.zero,
 );
 
+/// A memory env whose next [failNextRangeReads] ranged reads fail
+/// transiently, optionally after [passNextRangeReads] clean reads —
+/// the ranged poll must keep its cursor/anchor state instead of
+/// inventing a rewrite from a read hiccup (gh-2764 review).
+final class _FlakyRangeEnv extends ForwardingFs with ForwardingRangedReadFs {
+  _FlakyRangeEnv(super.delegate);
+
+  int failNextRangeReads = 0;
+  int passNextRangeReads = 0;
+
+  @override
+  Future<Result<Uint8List, FileError>> readRange(
+    String path,
+    int start,
+    int end,
+  ) async {
+    if (passNextRangeReads > 0) {
+      passNextRangeReads--;
+      return super.readRange(path, start, end);
+    }
+    if (failNextRangeReads > 0) {
+      failNextRangeReads--;
+      return Err(
+        FileError(FileErrorCode.unknown, 'transient read hiccup', path: path),
+      );
+    }
+    return super.readRange(path, start, end);
+  }
+}
+
 /// A memory env that counts whole-file vs ranged reads — the gated
 /// filesystem for the bounded-transport test (IT-6): a marathon history
 /// must never be re-read whole per poll.
-final class _CountingReadEnv extends ForwardingFs
-    with ForwardingRangedReadFs {
+final class _CountingReadEnv extends ForwardingFs with ForwardingRangedReadFs {
   _CountingReadEnv(super.delegate);
 
   int wholeFileReads = 0;
