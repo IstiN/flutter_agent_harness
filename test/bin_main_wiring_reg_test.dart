@@ -59,6 +59,14 @@ const _requiredReferences = <String, List<String>>{
     // resolution wired into the run config.
     'resolveStreamThinking',
   ],
+  'bin/fah_runapp.dart': [
+    // gh-2764 (AC1/REG-1): the production CLI boot wires the real lease
+    // store — nullable config is a test/web seam only. The exact
+    // construction pins BOTH the injection and the env: deleting the
+    // argument silently re-opens the two-terminal co-drive hole while
+    // every manually injected AgentCli test stays green.
+    'leaseStore: FileSessionLeaseStore(env: cliEnv)',
+  ],
   'lib/src/cli/session_commands.dart': [
     // gh-968 (AC-R3): resume prices the FIRST request (parity budget).
     'resumeParityBudget',

@@ -201,6 +201,19 @@ extension AgentCliInput on AgentCli {
       );
       return;
     }
+    // gh-2764 (AC2, the machine-started-run gate): a viewer starts NO
+    // provider turn — background completions, inbox wakes, scheduled
+    // fires and job notices all funnel here, and none of them may drive
+    // an attached session.
+    if (viewer != null) {
+      io.writeln(
+        style.dim(
+          'viewer: skipped a machine-started run — the driving agent '
+          'owns this session; your composer text rides its mailbox',
+        ),
+      );
+      return;
+    }
     // The run committed: expire whatever the previous run left behind
     // unless this run IS the skill invocation that just armed fresh grants
     // (issue #2268). A busy-refused start clears nothing — the active run's

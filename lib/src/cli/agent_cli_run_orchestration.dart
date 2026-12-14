@@ -30,7 +30,9 @@ extension AgentCliRunOrchestration on AgentCli {
     // serves the last fetched lists instantly at boot; the live refresh
     // revalidates on the first menu open (stale entries) — no boot HTTP.
     await loadPersistedModelCache();
-    session = await initializeSession();
+    // gh-2764 two-phase open: the load defers its resume cap — the
+    // claim below happens BEFORE any owner effect.
+    session = await initializeSession(deferResumeCap: true);
     notifyPluginSessionReady();
     // Restart honesty (issue #450): jobs in the manifest were left
     // running by the previous run — count them, then take the file over.
@@ -40,6 +42,9 @@ extension AgentCliRunOrchestration on AgentCli {
     // Ownership lease (#428): claim before anything can drive — a live
     // lease flips this boot into viewer mode (no takeover exists).
     await requireLeaseClaim();
+    // gh-2764 (AC1): the deferred resume cap is an OWNER effect — it
+    // runs now, after the claim, and never for a viewer.
+    await capResumedContextIfOwner();
     // gh-1241: NO segment marker here — an idle owner boot must add zero
     // session bytes (issue #428 invariant); the marker lands lazily at the
     // first drive ([runPrompt]) instead.
@@ -174,7 +179,10 @@ extension AgentCliRunOrchestration on AgentCli {
     // Cube cache restore, mirroring [run]'s boot (the headless run sees the
     // same cached trees a REPL session would).
     await cubeBootRestore();
-    session = await initializeSession();
+    // gh-2764 two-phase open: the load defers its resume cap — the
+    // headless gate below decides drive/viewer/refuse BEFORE any owner
+    // effect.
+    session = await initializeSession(deferResumeCap: true);
     notifyPluginSessionReady();
     // Ownership lease (#428, E7): a headless run NEVER spawns a second
     // writer over a live lease — it refuses with the banner (exit 3) so
@@ -183,6 +191,9 @@ extension AgentCliRunOrchestration on AgentCli {
     await waiting.captureLostJobs();
     final leaseExit = await resolveHeadlessLeaseGate();
     if (leaseExit != null) return leaseExit;
+    // gh-2764 (AC1): the owner cap runs after the claim, never for a
+    // blocked (exit 3) run.
+    await capResumedContextIfOwner();
     // Headless has no REPL mailbox sync; project this session explicitly.
     await startNetworkPresenceFor(this);
     // gh-1241: the owner opens a usage segment (viewer never appends).

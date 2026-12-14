@@ -136,6 +136,9 @@ extension AgentServiceLifecycle on AgentService {
     return requestBlobStore ??= TrajectoryRequestBlobStore(
       env: env,
       sessionId: () => session?.cachedId,
+      // gh-2764 (AC8): process-unique blob names (the app may coexist
+      // with a CLI writer on the same session directory).
+      bootId: FileSessionLeaseStore.newBootId(),
       maxBytes: trajectoryRequestBlobMaxBytes,
       ttlDays: trajectoryRequestBlobTtlDays,
     );

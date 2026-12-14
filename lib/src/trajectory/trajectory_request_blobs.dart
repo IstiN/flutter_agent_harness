@@ -65,6 +65,7 @@ final class TrajectoryRequestBlobStore {
   TrajectoryRequestBlobStore({
     required ExecutionEnv env,
     required String? Function() sessionId,
+    String? bootId,
     this.maxBytes = trajectoryRequestBlobMaxBytes,
     this.ttlDays = trajectoryRequestBlobTtlDays,
     DateTime Function()? clock,
@@ -73,10 +74,20 @@ final class TrajectoryRequestBlobStore {
        _env = env,
        // ignore: prefer_initializing_formals
        _sessionId = sessionId,
+       // ignore: prefer_initializing_formals
+       _bootId = bootId,
        _clock = clock ?? DateTime.now;
 
   final ExecutionEnv _env;
   final String? Function() _sessionId;
+
+  /// Per-process-start identity (gh-2764 AC8): when set, new blobs are
+  /// named `<bootId>-<n>.json` — two process-local stores writing the
+  /// same session can never select the same final path (the incident:
+  /// both writers chose `28449.json`). Null keeps the legacy numeric
+  /// `<n>.json` naming (existing hosts/tests); legacy files of either
+  /// scheme stay readable and the TTL/budget sweeps cover both.
+  final String? _bootId;
   final DateTime Function() _clock;
 
   /// Per-session blob-dir byte budget.
@@ -121,15 +132,18 @@ final class TrajectoryRequestBlobStore {
       _counterSession = sid;
       _counter = 0;
     }
-    if (_counter == 0) {
+    if (_counter == 0 && _bootId == null) {
       // Sequence numbers must survive a process restart on a resumed
       // session: probe the dir once and continue past the highest
       // existing file (a failed probe starts at 1 — worst case a legacy
-      // file of the same name is superseded, never merged).
+      // file of the same name is superseded, never merged). A
+      // bootId-qualified writer skips the probe entirely: its names
+      // cannot collide (gh-2764 AC8), so it starts its own sequence at 1.
       _counter = await _maxExistingSequence(sid);
     }
     _counter++;
-    final file = '${trajectoryRequestBlobDir(sid)}/$_counter.json';
+    final stem = _bootId == null ? '$_counter' : '$_bootId-$_counter';
+    final file = '${trajectoryRequestBlobDir(sid)}/$stem.json';
     final written = await _env.writeBinaryFile(file, utf8.encode(payload));
     if (written.isErr) return null;
     await _maybeSweep(payload.length);

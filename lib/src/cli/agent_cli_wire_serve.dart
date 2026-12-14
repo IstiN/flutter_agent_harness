@@ -96,7 +96,9 @@ extension WireServeBoot on AgentCli {
     // gh-2632: the serve leg's wall clock starts at the boot.
     runUsage.markStart(waitingClock());
     await cubeBootRestore();
-    session = await initializeSession();
+    // gh-2764 two-phase open: the load defers its resume cap — the
+    // claim below decides serve/viewer/refuse BEFORE any owner effect.
+    session = await initializeSession(deferResumeCap: true);
     notifyPluginSessionReady();
     // Restart honesty (issue #450) — after the session opens so the
     // gh-2413 owner filter knows which entries are this session's.
@@ -104,9 +106,13 @@ extension WireServeBoot on AgentCli {
     final claim = await claimSessionLeaseHeadless();
     switch (claim) {
       case HeadlessLeaseClaimAcquired():
+        // gh-2764 (AC1): the owner cap runs after the claim.
+        await capResumedContextIfOwner();
         break;
-      case HeadlessLeaseClaimBlocked(:final lease):
-        io.writeln(viewerBannerText(lease, stale: false));
+      case HeadlessLeaseClaimBlocked(:final lease, :final sessionPath):
+        io.writeln(
+          viewerBannerText(lease, stale: false, sessionPath: sessionPath),
+        );
         pumpSub();
         return null;
       case HeadlessLeaseClaimRefused(:final reason):

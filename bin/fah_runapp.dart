@@ -1860,6 +1860,14 @@ Future<void> runApp(List<String> args) async {
           root: sessionRoot,
           pidAlive: probePidAlive,
         ),
+        // gh-2764 (AC1): the production CLI owns session ownership — the
+        // nullable config field is a test/web seam only. This is the REAL
+        // composition root for interactive line mode, TUI, headless and
+        // wire-serve alike; removing this argument re-opens the
+        // two-terminal co-drive hole (REG-1 pins it in
+        // test/bin_main_wiring_reg_test.dart).
+        leaseStore: FileSessionLeaseStore(env: cliEnv),
+        leaseTerminal: Platform.environment['TTY'],
         processId: pid,
         // Sleep prevention (issue #325, oh-my-pi port): one assertion for
         // the whole session — caffeinate on macOS (bound to our pid by

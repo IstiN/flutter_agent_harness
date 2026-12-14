@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'package:flutter_agent_harness/io.dart';
@@ -521,9 +522,165 @@ void main() {
 
       await env.writeFile(path, '${complete.join('\n')}\n');
       await pumpEventQueue(times: 40);
+      // gh-2764: the byte-cursor transport classifies a torn line's
+      // completion as what it is — an append — not a rewrite. The #2256
+      // invariant still holds: m1 is delivered EXACTLY ONCE, no freeze.
       expect(events, hasLength(2));
-      expect(events.last.reanchored, isTrue);
       expect(events.last.appended.single.text, 'm1');
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test('gh-2764 (AC7): a compaction record surfaces as a visible system '
+        'row instead of being filtered', () async {
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      final created = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work', id: 'sess-compaction'),
+      );
+      await created.appendMessage(UserMessage.text('before the fold'));
+      await created.appendCompaction(
+        summary: 'folded the early history',
+        firstKeptEntryId: 'm0',
+        tokensBefore: 481783,
+      );
+      final path = (await created.getMetadata()).path;
+
+      final source = FileSessionEventSource(
+        env: env,
+        resolvePath: (id) async => id == 'sess-compaction' ? path : null,
+        pollInterval: Duration.zero,
+      );
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-compaction').listen(events.add);
+      await pumpEventQueue(times: 20);
+
+      final compactionRows = [
+        for (final event in events)
+          ...event.appended.where((row) => row.role == AttachedMessageRole.system),
+      ];
+      expect(compactionRows, hasLength(1), reason: 'the marker is not filtered');
+      expect(compactionRows.single.text, contains('folded the early history'));
+      expect(compactionRows.single.text, contains('481783'));
+
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test('gh-2764 (AC7): a compact_checkpoint surfaces with its identity '
+        '(id, parent, covered count)', () async {
+      final repo = JsonlSessionRepo(fs: env, sessionsRoot: '/sessions');
+      final created = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work', id: 'sess-checkpoint'),
+      );
+      await created.appendMessage(UserMessage.text('old row'));
+      final path = (await created.getMetadata()).path;
+      // The structured compactor writes `compact_checkpoint` records
+      // directly; seed one verbatim (identity fields pinned by the
+      // incident report).
+      await env.appendFile(
+        path,
+        '{"id":"cc-90d1dc52","parentId":"21c2635a",'
+        '"timestamp":"2026-12-14T16:54:03.000Z","type":"compact_checkpoint",'
+        '"firstRecordId":"m0","lastRecordId":"m429",'
+        '"text":"folded 430 records",'
+        '"coversRecordIds":["m0","m1","m2"],"flattenedRecordIds":[]}\n',
+      );
+
+      final source = FileSessionEventSource(
+        env: env,
+        resolvePath: (id) async => id == 'sess-checkpoint' ? path : null,
+        pollInterval: Duration.zero,
+      );
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-checkpoint').listen(events.add);
+      await pumpEventQueue(times: 20);
+
+      final checkpointRows = [
+        for (final event in events)
+          ...event.appended.where((row) => row.role == AttachedMessageRole.system),
+      ];
+      expect(checkpointRows, hasLength(1));
+      expect(checkpointRows.single.text, contains('cc-90d1dc52'));
+      expect(checkpointRows.single.text, contains('21c2635a'));
+      expect(checkpointRows.single.text, contains('through m429'));
+      expect(checkpointRows.single.text, contains('3 record(s) folded'));
+
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test('gh-2764 (AC7/IT-6): steady-state polls stay bounded — appended '
+        'bytes are read incrementally, never the whole file', () async {
+      final env2 = _CountingReadEnv(MemoryExecutionEnv(cwd: '/work'));
+      final repo = JsonlSessionRepo(fs: env2, sessionsRoot: '/sessions');
+      final created = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work', id: 'sess-marathon'),
+      );
+      // A marathon backlog: the baseline poll reads a bounded tail, and
+      // a later append must NOT re-read the whole file.
+      for (var i = 0; i < 400; i++) {
+        await created.appendMessage(UserMessage.text('row$i ${'x' * 200}'));
+      }
+      final path = (await created.getMetadata()).path;
+
+      final source = FileSessionEventSource(
+        env: env2,
+        resolvePath: (id) async => id == 'sess-marathon' ? path : null,
+        pollInterval: Duration.zero,
+      );
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-marathon').listen(events.add);
+      await pumpEventQueue(times: 20);
+      final backlogCount = events.fold<int>(0, (a, e) => a + e.appended.length);
+
+      final wholeAfterBaseline = env2.wholeFileReads;
+      await created.appendMessage(UserMessage.text('one more row'));
+      await pumpEventQueue(times: 40);
+
+      expect(env2.wholeFileReads, wholeAfterBaseline,
+          reason: 'no poll re-read the whole session after the baseline');
+      expect(env2.rangedReads, greaterThan(0),
+          reason: 'appends ride ranged reads');
+      expect(
+        events.last.appended.single.text,
+        contains('one more row'),
+        reason: 'the appended row is still delivered',
+      );
+      expect(backlogCount, greaterThan(0));
+
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test('gh-2764 (E8): an equal-size rewrite under the watch still '
+        're-anchors (probe detects the content swap)', () async {
+      final created = await _seedSession(env, 'sess-equal', 4);
+      final path = (await created.getMetadata()).path;
+      final lines = (await env.readTextLines(path)).valueOrNull!;
+
+      final source = _zeroPollSource(env, 'sess-equal', path);
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-equal').listen(events.add);
+      await pumpEventQueue(times: 20);
+      expect(events, hasLength(1)); // backlog m0..m3
+
+      // Swap two delivered records BEFORE the last one (equal byte
+      // count, equal line count — a pure in-place content swap the old
+      // count-based cursor could never see).
+      final swapped = [
+        ...lines.take(2),
+        lines[3],
+        lines[2],
+        ...lines.skip(4),
+      ];
+      await env.writeFile(path, '${swapped.join('\n')}\n');
+      await pumpEventQueue(times: 40);
+
+      final reanchors = events.where((e) => e.reanchored).toList();
+      expect(reanchors, hasLength(1), reason: 'the rewrite is detected');
+      // Nothing new was unseen: the swap touched only delivered rows.
+      expect(reanchors.single.appended, isEmpty);
+
       await sub.cancel();
       await source.dispose();
     });
@@ -665,3 +822,33 @@ FileSessionEventSource _zeroPollSource(
   resolvePath: (id) async => id == sessionId ? path : null,
   pollInterval: Duration.zero,
 );
+
+/// A memory env that counts whole-file vs ranged reads — the gated
+/// filesystem for the bounded-transport test (IT-6): a marathon history
+/// must never be re-read whole per poll.
+final class _CountingReadEnv extends ForwardingFs
+    with ForwardingRangedReadFs {
+  _CountingReadEnv(super.delegate);
+
+  int wholeFileReads = 0;
+  int rangedReads = 0;
+
+  @override
+  Future<Result<List<String>, FileError>> readTextLines(
+    String path, {
+    int? maxLines,
+  }) {
+    wholeFileReads++;
+    return super.readTextLines(path, maxLines: maxLines);
+  }
+
+  @override
+  Future<Result<Uint8List, FileError>> readRange(
+    String path,
+    int start,
+    int end,
+  ) {
+    rangedReads++;
+    return super.readRange(path, start, end);
+  }
+}

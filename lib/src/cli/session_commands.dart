@@ -209,7 +209,10 @@ extension AgentCliSessionCommands on AgentCli {
     // tree for the SAME project re-pays the boot for nothing.
     if (cwdChanged) await loadAgentContext();
     final previousSession = session;
-    session = await loadSession(metadata);
+    // gh-2764 two-phase open: the switch defers the resume cap — the
+    // re-claim below decides drive/viewer/refuse BEFORE any owner
+    // effect on the target session.
+    session = await loadSession(metadata, capResume: false);
     notifyPluginSessionReady();
     syncMailboxPrefix();
     // herdr pane state (issue #1481): in-process session switch — re-report
@@ -220,6 +223,9 @@ extension AgentCliSessionCommands on AgentCli {
     // the previous session, never an unleased drive.
     await reclaimAfterSwitch(previousSession);
     await printViewerBannerIfAny();
+    // gh-2764 (AC1): the deferred resume cap is an OWNER effect — after
+    // the claim, never for a viewer.
+    await capResumedContextIfOwner();
     // gh-1241: NO eager marker — a switch that never drives must leave the
     // resumed chain byte-untouched; the segment opens lazily at the first
     // drive ([runPrompt]).
@@ -507,7 +513,7 @@ extension AgentCliSessionCommands on AgentCli {
 
   /// Internal: shared across the agent_cli facade files.
   @internal
-  Future<Session> initializeSession() async {
+  Future<Session> initializeSession({bool deferResumeCap = false}) async {
     // gh-241 follow-up #5b: one boot line naming the setting that won —
     // the project `.fah/config.yaml` or the user file (both boot paths:
     // interactive and headless).
@@ -570,11 +576,13 @@ extension AgentCliSessionCommands on AgentCli {
             ),
           );
         }
-        return loadSession(metadata);
+        return loadSession(metadata, capResume: !deferResumeCap);
       }
       return createSession(name: name);
     }
-    if (metadata != null) return loadSession(metadata);
+    if (metadata != null) {
+      return loadSession(metadata, capResume: !deferResumeCap);
+    }
     if (config.resume) {
       io.writeln(
         style.dim('no sessions to resume in this folder — starting a new one'),
@@ -830,13 +838,16 @@ extension AgentCliSessionCommands on AgentCli {
 
   /// Internal: shared across the agent_cli facade files.
   @internal
-  Future<Session> loadSession(SessionMetadata metadata) async {
+  Future<Session> loadSession(
+    SessionMetadata metadata, {
+    bool capResume = true,
+  }) async {
     // The wake gate (see [sessionLoadsInFlight]): no inbox/scheduled
     // wake may start a run while this load walks — the half-loaded agent
     // cannot survive an over-window guard (the goal_builder incident).
     sessionLoadsInFlight++;
     try {
-      return await _loadSessionInner(metadata);
+      return await _loadSessionInner(metadata, capResume: capResume);
     } finally {
       sessionLoadsInFlight--;
     }
@@ -1194,7 +1205,10 @@ extension AgentCliSessionCommands on AgentCli {
     resumeTailNotice = line;
   }
 
-  Future<Session> _loadSessionInner(SessionMetadata metadata) async {
+  Future<Session> _loadSessionInner(
+    SessionMetadata metadata, {
+    bool capResume = true,
+  }) async {
     resumeTailNotice = null;
     final bootSw = Stopwatch()..start();
     // A loaded session was minted by another run (or an earlier flow):
@@ -1311,7 +1325,15 @@ extension AgentCliSessionCommands on AgentCli {
     // provider/model binding, not the launch default — otherwise every
     // boot of a non-default-provider session bills (or 401s against) the
     // wrong endpoint before the restore lands.
-    await capResumedContext(session);
+    // gh-2764 two-phase open: with [capResume] false the boot cap is
+    // DEFERRED to after the lease claim ([capResumedContextIfOwner]) —
+    // a second opener of a driven session must stand down as a viewer
+    // before any owner effect, and a viewer never caps at all.
+    if (capResume) {
+      await capResumedContext(session);
+    } else {
+      resumeCapPending = true;
+    }
     return session;
   }
 
