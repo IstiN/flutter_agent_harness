@@ -460,6 +460,172 @@ void main() {
       },
     );
   });
+
+  group('UT-6 — gh-2759 AnchorBoundary: a fresh fold resets pre-fold '
+      'anchors even on a mid-chain path (UT-03/UT-04 table)', () {
+    /// The incident prefix: a windowed resume whose resident tail cut
+    /// the head (mid-chain path), a fresh pre-fold usage anchor, then a
+    /// checkpoint appended THIS open. Table axes: anchor position
+    /// (pre/at/post boundary) × freshness (fresh/loaded) × prefix
+    /// (complete/incomplete).
+    Future<Session> windowedIncident({
+      required bool appendPostBoundaryAnchor,
+    }) async {
+      final seed = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+      for (var i = 0; i < 800; i++) {
+        await seed.appendMessage(UserMessage.text('m$i'));
+      }
+      await seed.appendMessage(
+        _assistant(
+          'looking',
+          calls: [ToolCall(id: 'c1', name: 'read', arguments: const {})],
+        ),
+      );
+      await seed.appendMessage(_result('c1', 'read', 'x' * 400));
+      final meta = await seed.getMetadata();
+      final resumed = await repo.open(meta, windowed: true);
+      // The field sequence: the boundary walk exhausts maxPages — the
+      // resident tail is a valid budget-truncated resume, the head is
+      // non-resident (mid-chain path).
+      expect(
+        await resumed.ensureCompactionBoundaryResident(maxPages: 1),
+        isFalse,
+        reason: 'fixture check: maxPages exhaustion cuts the head',
+      );
+      // The live turn: fresh pre-fold anchor + checkpoint (this open).
+      await resumed.appendMessage(
+        _assistant('mid analysis', anchorTokens: 700),
+      );
+      await resumed.appendMessage(_assistant('wrapping up'));
+      await resumed.appendMessage(UserMessage.text('now the report'));
+      await resumed.appendCompactCheckpoint(
+        firstRecordId: 'missing-head',
+        lastRecordId: 'missing-head',
+        text: 'checkpoint: folded',
+        coversRecordIds: const [],
+        flattenedRecordIds: const [],
+      );
+      if (appendPostBoundaryAnchor) {
+        await resumed.appendMessage(
+          _assistant('post-fold turn', anchorTokens: 90),
+        );
+      }
+      return resumed;
+    }
+
+    Set<String> vouchedAnchors(List<Message> messages) => {
+      for (final m in messages)
+        if (m is AssistantMessage && m.usage.totalTokens > 0)
+          m.content.whereType<TextContent>().map((b) => b.text).join(),
+    };
+
+    test('E3 — incomplete prefix × fresh boundary × fresh pre-boundary '
+        'anchor: the anchor resets and the basis shrinks (AC3)', () async {
+      final session = await windowedIncident(appendPostBoundaryAnchor: false);
+      final branch = await session.getBranch();
+      expect(
+        branch.first.parentId,
+        isNotNull,
+        reason: 'fixture check: mid-chain path (head cut)',
+      );
+      final state = AgentState(
+        model: _model,
+        messages: await session.buildContextMessages(),
+      );
+      expect(
+        vouchedAnchors(state.messages),
+        isEmpty,
+        reason:
+            'the pre-fold fresh anchor cannot survive the fresh '
+            'boundary — per-open freshness does not vouch a request '
+            'the projection no longer renders',
+      );
+      expect(
+        estimateContextTokens(state.messages).tokens,
+        lessThan(700),
+        reason:
+            'AC3: post-fold estimate strictly below the pre-fold '
+            '700 anchor on a shrinking projection',
+      );
+    });
+
+    test(
+      'E4 — incomplete prefix × fresh boundary × fresh post-boundary '
+      'anchor: the anchor stays vouchable (AC4, gh-2237 preserved)',
+      () async {
+        final session = await windowedIncident(appendPostBoundaryAnchor: true);
+        final state = AgentState(
+          model: _model,
+          messages: await session.buildContextMessages(),
+        );
+        expect(
+          vouchedAnchors(state.messages),
+          {'post-fold turn'},
+          reason:
+              'a genuine post-boundary anchor priced a request this '
+              'projection produced — boundary invalidation stops at '
+              'the boundary',
+        );
+      },
+    );
+
+    test('E3 twin — incomplete prefix × LOADED boundary × fresh anchor: '
+        'the fresh anchor stays vouchable (the gh-2237 resume rule)', () async {
+      // Boundary appended this open? No — the boundary must be LOADED:
+      // append the checkpoint on the seed session, then resume and add
+      // a fresh anchor without any new fold.
+      final seed = await repo.create(JsonlSessionCreateOptions(cwd: '/work'));
+      for (var i = 0; i < 12; i++) {
+        await seed.appendMessage(UserMessage.text('m$i'));
+      }
+      await seed.appendCompactCheckpoint(
+        firstRecordId: 'missing-head',
+        lastRecordId: 'missing-head',
+        text: 'checkpoint: folded',
+        coversRecordIds: const [],
+        flattenedRecordIds: const [],
+      );
+      final meta = await seed.getMetadata();
+      final resumed = await repo.open(meta, windowed: true);
+      await resumed.appendMessage(
+        _assistant('fresh live turn', anchorTokens: 640),
+      );
+      final state = AgentState(
+        model: _model,
+        messages: await resumed.buildContextMessages(),
+      );
+      expect(
+        vouchedAnchors(state.messages),
+        {'fresh live turn'},
+        reason:
+            'no fold landed this open — the fresh anchor stays '
+            'vouchable exactly as gh-2237 ruled (no reverse '
+            'divergence)',
+      );
+    });
+
+    test('complete prefix × fresh checkpoint: pre-boundary fresh anchors '
+        'reset, post-boundary anchors survive (PF3 at the root)', () async {
+      final session = await repo.create(
+        JsonlSessionCreateOptions(cwd: '/work'),
+      );
+      await session.appendMessage(UserMessage.text('ask'));
+      await session.appendMessage(_assistant('pre-fold', anchorTokens: 800));
+      await session.appendCompactCheckpoint(
+        firstRecordId: 'nowhere',
+        lastRecordId: 'nowhere',
+        text: 'checkpoint: folded',
+        coversRecordIds: const [],
+        flattenedRecordIds: const [],
+      );
+      await session.appendMessage(_assistant('post-fold', anchorTokens: 60));
+      final state = AgentState(
+        model: _model,
+        messages: await session.buildContextMessages(),
+      );
+      expect(vouchedAnchors(state.messages), {'post-fold'});
+    });
+  });
 }
 
 /// A [StructuredCompactorHooks] probe recording completed passes.

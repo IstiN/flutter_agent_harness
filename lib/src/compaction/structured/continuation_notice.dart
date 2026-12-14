@@ -19,11 +19,15 @@ import 'projection.dart' show RecordSeqIndex, markerKindFor;
 /// Builds the recoverables line for the session's hidden ranges, or the
 /// empty string when nothing is hidden (classic compaction leaves no
 /// hidden ranges — the notice then stays as it was).
-String hiddenRecoverablesSummary(
-  List<SessionRecord> entries, {
-  int maxSpans = 3,
-}) {
-  final seqs = RecordSeqIndex(entries);
+///
+/// gh-2759 rework: the span numbers are `compact_expand` targets — they
+/// must come from the SAME branch-complete index the context markers
+/// (`[a-b:ckpt…]`, "the expand id IS the range") were rendered with, so
+/// pass the marker basis's index (see `expand_tool`); the entries scan
+/// rides the index's own union, which holds the below-window fold
+/// records the resident `getEntries()` misses.
+String hiddenRecoverablesSummary(RecordSeqIndex seqs, {int maxSpans = 3}) {
+  final entries = seqs.entries;
   final spans = <String>[];
   for (final hidden in entries.whereType<HiddenRangeRecord>()) {
     final nums = [for (final id in hidden.recordIds) ?seqs.seqOf(id)]..sort();
