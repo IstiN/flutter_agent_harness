@@ -15,17 +15,6 @@
   "pr-2550": [
     {
       "leg": "review",
-      "at": "2026-11-30T12:57:11Z",
-      "prompt": 64012,
-      "completion": 17591,
-      "total": 81603,
-      "cacheRead": 1765056,
-      "requests": 44,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-30T13:59:01Z",
       "prompt": 46216,
       "completion": 12749,
@@ -5309,6 +5298,17 @@
       "total": 323434,
       "cacheRead": 15279424,
       "requests": 161,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-14T13:18:27Z",
+      "prompt": 72532,
+      "completion": 25171,
+      "total": 97703,
+      "cacheRead": 2478144,
+      "requests": 52,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
