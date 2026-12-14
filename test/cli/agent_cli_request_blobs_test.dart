@@ -148,7 +148,14 @@ void main() {
     final dir = trajectoryRequestBlobDir(await _sessionId(rig));
     final listing = await rig.env.listDir(dir);
     expect(listing.valueOrNull!.length, 1);
-    expect(listing.valueOrNull!.single.name, '2.json');
+    // gh-2764 (AC8): the CLI threads its lease boot id into the store, so
+    // new blobs are named `<bootId>-<n>.json` — the rotation survivor is
+    // still this boot's SECOND request (the 1-byte budget swept the first).
+    expect(
+      listing.valueOrNull!.single.name,
+      matches(RegExp(r'^\d{10,}-[0-9a-z]+-2\.json$')),
+      reason: 'the newest (second) blob survives, bootId-qualified (AC8)',
+    );
   });
 
   test(

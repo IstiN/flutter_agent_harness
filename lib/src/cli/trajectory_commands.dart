@@ -9,6 +9,7 @@
 /// (`inspect <n>`). Rendering lives in `trajectory_tui.dart`; this file
 /// only resolves the active session and prints.
 library;
+
 import 'package:meta/meta.dart';
 import '../agent/agent_loop_events.dart';
 import '../agent/finalize_gate.dart';
@@ -208,6 +209,9 @@ extension AgentCliTrajectoryCommands on AgentCli {
           await (requestBlobStore ??= TrajectoryRequestBlobStore(
             env: coreToolEnv,
             sessionId: () => session.cachedId,
+            // gh-2764 (AC8): process-unique blob names — two concurrent
+            // writers of one session can never select the same file.
+            bootId: leaseBootId,
             // gh-1745 rework: the canonical bytes derivation threaded
             // through the config (no inline MB→bytes shift here).
             maxBytes: config.trajectoryRequestBlobMaxBytes,

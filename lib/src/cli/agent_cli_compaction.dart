@@ -1127,6 +1127,29 @@ extension AgentCliCompactionRun on AgentCli {
     );
   }
 
+  /// The two-phase open's owner-half (gh-2764 AC1): runs the deferred
+  /// resume boot cap ONCE, and only for the OWNER — a viewer stands down
+  /// with zero cap effects (no provider call, no trim receipt, no
+  /// compaction record). Called right after every lease-claim point
+  /// (interactive boot, headless gate, wire-serve boot, /session
+  /// switch).
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> capResumedContextIfOwner() async {
+    if (!resumeCapPending) return;
+    resumeCapPending = false;
+    final session = this.session;
+    if (session == null) return;
+    if (viewer != null) {
+      logDiagnostic(
+        'resume boot cap skipped sid=$logSid — viewer attachment; the '
+        'driving owner owns compaction',
+      );
+      return;
+    }
+    await capResumedContext(session);
+  }
+
   /// Internal: shared across the agent_cli facade files.
   @internal
   Future<void> capResumedContext(Session session) async {
@@ -1423,6 +1446,13 @@ extension AgentCliCompactionRun on AgentCli {
   Future<void> runManualCompact() async {
     final session = this.session;
     if (session == null) return;
+    // gh-2764 (AC2, defence in depth): a viewer never compacts the
+    // owner's session — the central gate refuses /compact, and this
+    // guard keeps any future caller honest too.
+    if (viewer != null) {
+      io.writeln(tuiError(viewerCommandRefusal('/compact')));
+      return;
+    }
     if (agent.state.messages.isEmpty) {
       io.writeln('nothing to compact');
       return;

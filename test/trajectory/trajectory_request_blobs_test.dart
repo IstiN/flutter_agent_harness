@@ -282,6 +282,118 @@ void main() {
     );
   });
 
+  group('bootId-qualified names (gh-2764 UT-4/IT-8, AC8)', () {
+    late MemoryExecutionEnv env;
+
+    setUp(() => env = MemoryExecutionEnv(cwd: '/work'));
+
+    test('a bootId-qualified store writes <bootId>-<n>.json, monotonic '
+        'per writer', () async {
+      final s = TrajectoryRequestBlobStore(
+        env: env,
+        sessionId: () => 's1',
+        bootId: 'boot-A',
+      );
+      final first = await s.write(detail: _detail());
+      final second = await s.write(detail: _detail());
+      expect(first!.file, '.fah/trajectories/s1/requests/boot-A-1.json');
+      expect(second!.file, '.fah/trajectories/s1/requests/boot-A-2.json');
+    });
+
+    test('same counter, same session, different bootIds — different final '
+        'paths, both payloads faithful (the incident collision)', () async {
+      final a = TrajectoryRequestBlobStore(
+        env: env,
+        sessionId: () => 's1',
+        bootId: 'boot-A',
+      );
+      final b = TrajectoryRequestBlobStore(
+        env: env,
+        sessionId: () => 's1',
+        bootId: 'boot-B',
+      );
+      // Interleaved identical counters.
+      final a1 = await a.write(detail: _detail(wireDumpHash: 'hash-a'));
+      final b1 = await b.write(detail: _detail(wireDumpHash: 'hash-b'));
+      expect(a1!.file, isNot(b1!.file));
+      final readA = await a.readDetail(a1.file);
+      final readB = await b.readDetail(b1.file);
+      expect(readA, isNotNull);
+      expect(readB, isNotNull);
+      expect(readA!.wireDumpHash, 'hash-a');
+      expect(readB!.wireDumpHash, 'hash-b');
+    });
+
+    test('legacy numeric files still read and do not crash the scan; a '
+        'bootId writer starts its own sequence at 1', () async {
+      await env.writeFile(
+        '.fah/trajectories/s1/requests/7.json',
+        jsonEncode({'detail': _detail().toJson()}),
+      );
+      final legacy = TrajectoryRequestBlobStore(
+        env: env,
+        sessionId: () => 's1',
+      );
+      final spill = await legacy.write(detail: _detail());
+      expect(spill!.file, '.fah/trajectories/s1/requests/8.json',
+          reason: 'the default store keeps the legacy naming');
+      final restored = await legacy.readDetail(spill.file);
+      expect(restored, isNotNull);
+
+      final fresh = TrajectoryRequestBlobStore(
+        env: env,
+        sessionId: () => 's1',
+        bootId: 'boot-C',
+      );
+      final bootSpill = await fresh.write(detail: _detail());
+      expect(bootSpill!.file, '.fah/trajectories/s1/requests/boot-C-1.json',
+          reason: 'bootId names never collide with numeric sequences');
+    });
+
+    test('malformed/legacy names do not crash the sequence probe', () async {
+      await env.writeFile(
+        '.fah/trajectories/s1/requests/garbage.json',
+        'not json',
+      );
+      await env.writeFile(
+        '.fah/trajectories/s1/requests/boot--weird.json',
+        'not json',
+      );
+      final s = TrajectoryRequestBlobStore(
+        env: env,
+        sessionId: () => 's1',
+        bootId: 'boot-D',
+      );
+      final spill = await s.write(detail: _detail());
+      expect(spill, isNotNull);
+      expect(spill!.file, '.fah/trajectories/s1/requests/boot-D-1.json');
+    });
+
+    test('rotation covers both naming schemes', () async {
+      await env.writeFile(
+        '.fah/trajectories/s1/requests/1.json',
+        jsonEncode({'detail': _detail().toJson()}),
+      );
+      final s = TrajectoryRequestBlobStore(
+        env: env,
+        sessionId: () => 's1',
+        bootId: 'boot-E',
+        maxBytes: 1,
+        clock: () => DateTime.now().add(const Duration(days: 40)),
+      );
+      await s.write(detail: _detail());
+      final deleted = await s.enforceBudget();
+      final listing = (await env.listDir('.fah/trajectories/s1/requests'))
+          .valueOrNull!
+          .map((f) => f.name)
+          .toList();
+      expect(deleted, greaterThanOrEqualTo(0));
+      // The NEWEST blob (any scheme) always survives.
+      expect(listing, isNotEmpty);
+      expect(listing.single, startsWith('boot-E-'));
+    });
+  });
+
   group('boot-time TTL sweep (gh-1745 review)', () {
     late MemoryExecutionEnv env;
 
