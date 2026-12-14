@@ -153,7 +153,22 @@ AgentTool _taskCancelTool(
       }
       if (job.status != TaskJobStatus.queued &&
           job.status != TaskJobStatus.running) {
-        return ToolExecutionResult.text('job $id already ${job.status.name}');
+        // gh-2761: a settled job is no longer untouchable — its child row
+        // can still hold pending inbox mail, and every wake sweep tick
+        // resurrects the child. The stand-down helper cancels an
+        // in-flight wake-run, drains the mail (undelivered) and
+        // tombstones the row aborted.
+        final handle = manager?[id];
+        if (handle == null) {
+          return ToolExecutionResult.text('job $id already ${job.status.name}');
+        }
+        return ToolExecutionResult.text(
+          await cancelSubagentWithoutJob(
+            id: id,
+            manager: manager,
+            executor: executor,
+          ),
+        );
       }
       job.cancel();
       // A yield-CONVERTED job (a blocking batch moved to background when
@@ -198,6 +213,22 @@ Future<String> cancelSubagentWithoutJob({
     return 'no background job with id "$id"';
   }
   if (handle.isTerminal) {
+    if (handle.status == SubagentStatus.completed) {
+      // gh-2761: a COMPLETED row with a live mailbox is the zombie gap —
+      // the wake sweep deliberately re-raises it for every pending mail.
+      // Stand it down: cancel an in-flight wake-run (the terminal check
+      // above used to bypass the executor entirely), drain the pending
+      // mail (undelivered, visible in the host UI's read log) and
+      // tombstone aborted — the same refusal surface an aborted child
+      // already has, so cancel sticks against mail, task_send and
+      // task_resume alike.
+      final woke = executor?.cancelInFlight(id) ?? false;
+      final dropped = await manager!.standDown(id, source: source);
+      return 'stood down subagent $id (was completed): '
+          '${woke ? 'in-flight wake run cancelled; ' : ''}'
+          '$dropped pending inbox message(s) marked undelivered — the '
+          'wake-on-mail sweep cannot resurrect an aborted child';
+    }
     return 'subagent $id already ${handle.status.name}';
   }
   await manager!.update(

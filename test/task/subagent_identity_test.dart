@@ -575,4 +575,189 @@ void main() {
       expect(await bare.wakeChildrenWithPendingMail(), 0);
     });
   });
+
+  group('gh-2761 stand-down: cancel must stick against the wake sweep', () {
+    Future<void> mailTo(
+      SubagentManager manager,
+      MessagingRepository fabric,
+      String id,
+      String text,
+    ) => fabric.send(
+      AgentMessage(
+        id: 'm-$id-$text',
+        fromId: 'parent',
+        toId: manager.mailboxOf(id),
+        text: text,
+        sentAt: '2026-09-26T10:00:00Z',
+      ),
+    );
+
+    test('task_cancel on a completed child with queued mail marks the mail '
+        'undelivered and the sweep never re-wakes it', () async {
+      final fabric = _FakeFabric();
+      final manager = SubagentManager(
+        parentSessionId: 'sess',
+        messaging: fabric,
+      );
+      await manager.register(
+        id: 'zombie',
+        name: 'zombie',
+        agentType: 'task',
+        task: 't',
+      );
+      await manager.update('zombie', status: SubagentStatus.completed);
+      // Two queued messages — the round-1 review shape from the incident.
+      await mailTo(manager, fabric, 'zombie', 'review round 1');
+      await mailTo(manager, fabric, 'zombie', 'review round 2');
+      var wakes = 0;
+      manager.wakeChild = (id) async => wakes++;
+
+      final text = await cancelSubagentWithoutJob(
+        id: 'zombie',
+        manager: manager,
+      );
+
+      expect(text, contains('stood down'));
+      final handle = manager['zombie']!;
+      expect(handle.status, SubagentStatus.aborted);
+      expect(handle.error, contains('stood down'));
+      expect(handle.isTerminal, isTrue);
+      // The queued mail is undelivered (dropped from the pending box), not
+      // silently lost forever — the inbox no longer holds a wake trigger.
+      expect(await fabric.peek(manager.mailboxOf('zombie')), isEmpty);
+      // No wake is scheduled — now, and on every later sweep tick.
+      expect(await manager.wakeChildrenWithPendingMail(), 0);
+      await Future<void>.delayed(Duration.zero);
+      expect(wakes, 0);
+      // New mail is refused like for any aborted child (UNDELIVERED).
+      expect(
+        () => manager.enqueueMessage(
+          'zombie',
+          SubagentMessage(
+            fromId: 'parent',
+            text: 'one more review',
+            sentAt: '2026-09-26T10:05:00Z',
+          ),
+        ),
+        throwsStateError,
+      );
+    });
+
+    test('a repeat cancel of a stood-down child reports honestly', () async {
+      final fabric = _FakeFabric();
+      final manager = SubagentManager(
+        parentSessionId: 'sess',
+        messaging: fabric,
+      );
+      await manager.register(
+        id: 'zombie',
+        name: 'zombie',
+        agentType: 'task',
+        task: 't',
+      );
+      await manager.update('zombie', status: SubagentStatus.completed);
+      await mailTo(manager, fabric, 'zombie', 'review round 1');
+      expect(
+        await cancelSubagentWithoutJob(id: 'zombie', manager: manager),
+        contains('stood down'),
+      );
+      expect(
+        await cancelSubagentWithoutJob(id: 'zombie', manager: manager),
+        contains('already aborted'),
+      );
+      expect(manager['zombie']!.status, SubagentStatus.aborted);
+    });
+
+    test('a quiet completed child (no mail) is also stood down so later '
+        'mail can never resurrect it', () async {
+      final fabric = _FakeFabric();
+      final manager = SubagentManager(
+        parentSessionId: 'sess',
+        messaging: fabric,
+      );
+      await manager.register(
+        id: 'settled',
+        name: 'settled',
+        agentType: 'task',
+        task: 't',
+      );
+      await manager.update('settled', status: SubagentStatus.completed);
+
+      final text = await cancelSubagentWithoutJob(
+        id: 'settled',
+        manager: manager,
+      );
+
+      expect(text, contains('stood down'));
+      expect(manager['settled']!.status, SubagentStatus.aborted);
+      // Mail arriving AFTER the cancel finds a refused mailbox.
+      await mailTo(manager, fabric, 'settled', 'late review');
+      var wakes = 0;
+      manager.wakeChild = (id) async => wakes++;
+      expect(await manager.wakeChildrenWithPendingMail(), 0);
+      await Future<void>.delayed(Duration.zero);
+      expect(wakes, 0);
+    });
+
+    test(
+      'failed rows keep their honest cancel report (no stand-down)',
+      () async {
+        final fabric = _FakeFabric();
+        final manager = SubagentManager(
+          parentSessionId: 'sess',
+          messaging: fabric,
+        );
+        await manager.register(
+          id: 'broken',
+          name: 'broken',
+          agentType: 'task',
+          task: 't',
+        );
+        await manager.update('broken', status: SubagentStatus.failed);
+
+        final text = await cancelSubagentWithoutJob(
+          id: 'broken',
+          manager: manager,
+        );
+
+        expect(text, contains('already failed'));
+        expect(manager['broken']!.status, SubagentStatus.failed);
+      },
+    );
+
+    test(
+      'task_status renders a wake-resume as "running via mail wake"',
+      () async {
+        final manager = SubagentManager(parentSessionId: 'sess');
+        await manager.register(
+          id: 'a1',
+          name: 'a1',
+          agentType: 'task',
+          task: 't',
+        );
+
+        await manager.update(
+          'a1',
+          status: SubagentStatus.running,
+          resumeSource: childInboxWakeResumeSource,
+        );
+        expect(manager['a1']!.statusLine, contains('running via mail wake'));
+
+        // An orchestrator-run resume renders the honest plain running.
+        await manager.update(
+          'a1',
+          status: SubagentStatus.running,
+          resumeSource: 'task_resume',
+        );
+        final line = manager['a1']!.statusLine;
+        expect(line, contains('running'));
+        expect(line, isNot(contains('mail wake')));
+
+        // The stamp survives the registry snapshot (a restored row that
+        // died mid-wake still renders the distinction).
+        final restored = SubagentHandle.fromJson(manager['a1']!.toJson());
+        expect(restored.lastResumeSource, 'task_resume');
+      },
+    );
+  });
 }
