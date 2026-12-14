@@ -144,6 +144,12 @@ class ProductRailBalanceRow extends StatelessWidget {
 /// [productRailIcon]; a `{svg}` source renders through `flutter_svg` —
 /// the source is the build-staged sanitized markup (I4: nothing else ever
 /// reaches this call). Null renders the rail-link pictogram fallback.
+///
+/// SVG widgets are CACHED by source: re-parsing on every hover rebuild
+/// made the recent-apps strip flicker badly on web. Reusing one instance
+/// per source keeps the parsed glyph stable across hover repaints.
+final _railSvgIconCache = <String, Widget>{};
+
 Widget? productRailIconWidget(FaProductRailIcon? icon, {Color? color}) {
   return switch (icon) {
     null => null,
@@ -154,10 +160,13 @@ Widget? productRailIconWidget(FaProductRailIcon? icon, {Color? color}) {
     ),
     // The sanitized source embeds its own geometry; the shell scales it
     // to the rail's icon size.
-    FaProductSvgIconRef() => SvgPicture.string(
+    FaProductSvgIconRef() => _railSvgIconCache.putIfAbsent(
       icon.source,
-      width: MessengerNavRail.iconSize,
-      height: MessengerNavRail.iconSize,
+      () => SvgPicture.string(
+        icon.source,
+        width: MessengerNavRail.iconSize,
+        height: MessengerNavRail.iconSize,
+      ),
     ),
   };
 }
