@@ -8,6 +8,7 @@ import 'package:test/test.dart';
 void main() {
   _attachRowGroup();
   _pidProbeGroup();
+  _legacyWholeFileGroup();
   group('AgentMessage.kind', () {
     test('round-trips a user-kind message', () {
       final message = AgentMessage(
@@ -892,6 +893,121 @@ void _pidProbeGroup() {
       expect(probePidAlive(exited.pid), isFalse);
     });
   });
+}
+
+/// The legacy whole-file transport (CRAP ratchet, gh-2764): a NON-ranged
+/// env must keep the whole-file poll — web and legacy backends have no
+/// `RangedReadFileSystem`, and the PR's own docstring promises them this
+/// path. Baseline, append, unreadable-poll and rewrite branches.
+void _legacyWholeFileGroup() {
+  group('FileSessionEventSource legacy whole-file poll (non-ranged env)', () {
+    late MemoryExecutionEnv env;
+
+    setUp(() {
+      env = MemoryExecutionEnv(cwd: '/work');
+    });
+
+    // No ForwardingRangedReadFs mixin: `is RangedReadFileSystem` is
+    // false, so the watcher must take the whole-file branch.
+    FileSessionEventSource legacySource(String id, String path) =>
+        FileSessionEventSource(
+          env: _LegacyWholeFileEnv(env),
+          resolvePath: (sid) async => sid == id ? path : null,
+          pollInterval: Duration.zero,
+        );
+
+    test('baseline and appends: backlog first, then only new rows', () async {
+      final created = await _seedSession(env, 'sess-legacy', 3);
+      final path = (await created.getMetadata()).path;
+
+      final source = legacySource('sess-legacy', path);
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-legacy').listen(events.add);
+      await pumpEventQueue(times: 20);
+      expect(events, hasLength(1)); // backlog: m0..m2
+      expect(events.last.appended, hasLength(3));
+      expect(events.last.reanchored, isFalse);
+
+      await created.appendMessage(_numberedMessage(3));
+      await pumpEventQueue(times: 40);
+      expect(events, hasLength(2));
+      expect(events.last.appended, hasLength(1));
+      expect(events.last.appended.single.text, 'm3');
+      expect(events.last.reanchored, isFalse);
+
+      await sub.cancel();
+      await source.dispose();
+    });
+
+    test(
+      'an unreadable poll keeps the cursor — no re-emit on recovery',
+      () async {
+        final created = await _seedSession(env, 'sess-legacy-gap', 2);
+        final path = (await created.getMetadata()).path;
+
+        final source = legacySource('sess-legacy-gap', path);
+        final events = <AttachedSessionEvent>[];
+        final sub = source.watch('sess-legacy-gap').listen(events.add);
+        await pumpEventQueue(times: 20);
+        expect(events, hasLength(1));
+
+        // The file vanishes mid-watch (rotation/seal race): the whole-file
+        // poll answers null and must NOT treat that as an empty rewrite.
+        final saved = (await env.readTextLines(path)).valueOrNull!;
+        await env.remove(path);
+        await pumpEventQueue(times: 40);
+        expect(events, hasLength(1), reason: 'a null poll is not a rewrite');
+
+        // The file is back with the same records — still no duplicate rows.
+        await env.writeFile(path, '${saved.join('\n')}\n');
+        await pumpEventQueue(times: 40);
+        expect(events, hasLength(1));
+        expect(events.last.appended, hasLength(2));
+
+        await sub.cancel();
+        await source.dispose();
+      },
+    );
+
+    test('equal-size rewrite re-anchors on record identity', () async {
+      final created = await _seedSession(env, 'sess-legacy-rewrite', 4);
+      final path = (await created.getMetadata()).path;
+
+      final source = legacySource('sess-legacy-rewrite', path);
+      final events = <AttachedSessionEvent>[];
+      final sub = source.watch('sess-legacy-rewrite').listen(events.add);
+      await pumpEventQueue(times: 20);
+      expect(events, hasLength(1));
+      expect(events.last.appended, hasLength(4));
+
+      // Same line count, reordered records: the line cursor is dead and
+      // the last-line anchor moved — identity must re-anchor and resume
+      // after the anchor wherever it now lives, not by line index.
+      final lines = (await env.readTextLines(path)).valueOrNull!;
+      final reordered = [
+        lines.first,
+        lines[1],
+        lines[4],
+        lines[2],
+        lines[3],
+      ]; // last line is now m2's record (an earlier anchor)
+      await env.writeFile(path, '${reordered.join('\n')}\n');
+      await pumpEventQueue(times: 40);
+      expect(events.last.reanchored, isTrue);
+      // Everything after the anchor's NEW position is (re)delivered —
+      // r1 and r2 — never by stale line index.
+      expect(events.last.appended.map((r) => r.text), ['m1', 'm2']);
+
+      await sub.cancel();
+      await source.dispose();
+    });
+  });
+}
+
+/// A forwarding env WITHOUT the ranged mixin: exercises the legacy
+/// whole-file poll branch (`_pollWholeFile`).
+final class _LegacyWholeFileEnv extends ForwardingFs {
+  _LegacyWholeFileEnv(super.delegate);
 }
 
 /// A session at `/sessions/<id>` with [records] alternating user /
