@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-14T01:39:49.214Z",
+  "ticketKey": "gh-2759",
+  "headSha": "27bb992bd6678f3cc21572d225b92536e2750839",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:c83c27a325639626",
+      "size": 462
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:e8dd4ada1b1d3933",
+      "size": 122061
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:0acdfbdcda7340fa",
+      "size": 3032244
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:216eedeb2d3ce6e8",
+      "size": 503
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:06fe7b74b44f0326",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:2865f824d6a067a4",
+      "size": 11896
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:85d86f9413f803d8",
+      "size": 5204
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:53194fd5d6f73c9d",
+      "size": 3038
+    },
+    "request.md": {
+      "hash": "fnv1a64:0b65cdd7042008af",
+      "size": 32908
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:53ee65b6b98fee6b",
+      "size": 818
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:f0d18782c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:f4d9f9b4dcad66eb",
+      "size": 33204
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:0b65cdd7042008af",
+      "size": 32908
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDOTXdlLc7DlVkP",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/compaction/structured/engine.dart:1606",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `loc` gate red — engine.dart part-family 2809 > 2800 lines (CI failed)**\n\nThe `CRAP + duplication` CI job fails on this commit (exit 2):\n\n```\n[FAIL] loc: 1/799 files over their limit\n  lib/src/compaction/structured/engine.dart:61: 2809 lines across 2 files > max 2800\n```\n\n(ci_failures.md, \"CRAP + duplication\" → `crap4dart check --baseline` step)\n\nThe gate measures a library + its part files as ONE unit (`crap4dart.yaml`:\n`is_aggregate_parts: true`, `max_lines: 2800`). On `origin/main` the family is\nexactly at the ceiling:\n\n- main: `engine.dart` 2231 + `engine_hand_over.dart` 569 = **2800** (passes)\n- this PR: net **+9** lines → 2240 + 569 = **2809** (fails)\n\nThe added `_buildView` comment block (this hunk) is what pushed it over.\nThe baseline cannot absorb it: `crap4dart.yaml` states loc entries are\n\"ONLY DOWN\" and the shrink-only baseline \"starts EMPTY of loc entries —\nnothing exceeds 2800 today\". AGENTS.md: *\"God-file ceiling: no `.dart` file\nover 2800 lines (crap4dart `loc` gate) … split by concern into `part` files —\nnever by extracting public API.\"*\n\n**Fix**: shrink the family by ≥9 lines — e.g. move the 10-line gh-2759\ncomment out of `engine.dart` (the rationale already lives on\n`RecordSeqIndex.branchComplete` and in the changelog entry), or split a\nconcern (e.g. the `_buildView`/view assembly block) into its own file.\nEverything else in the job passed (Max CRAP 12.00 OK; duplication WARN-only),\nso this is the sole red gate."
+    },
+    {
+      "id": "PRRT_kwDOTXdlLc7DlVla",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "lib/src/session/session_tree.dart:888",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: marker aliases moved to the branch-complete basis, but `compact_expand` (and the recoverables notice) still resolve the resident window — marker-named ids now hit the wrong records in windowed sessions**\n\nThis hunk makes the model-context projection render markers/ledger aliases\nfrom `RecordSeqIndex.branchComplete` (below-window records join at union\npositions 2..k). In a windowed storage — the exact state this PR fixes —\nthose below-window records are absent from `getEntries()`, yet the expand\nsurface still builds its index from it:\n\n- `expand_tool.dart:220`: `final entries = await live.getEntries(); final seqs = RecordSeqIndex(entries);`\n- the tool's own contract ties the two together — `expand_tool.dart:179`:\n  `'Numeric id or range from a context marker, e.g. \"5\" or \"2-6\"'`\n- `markers.dart:94`: the checkpoint header \"the expand id IS the range\"\n  (`[2-6:ckpt·38k→40tok·covers:3,5]`)\n\nAfter this change the two numbering spaces disagree. For a below-window\ncovered span rendered as `[2-6:ckpt…]`, `compact_expand` with target `2-6`\nresolves aliases 2..6 against the RESIDENT window (`expandValidIds` even\naccepts them), so:\n\n- **expand** returns unrelated resident content or fails (\"nothing\n  expandable\"), while the model trusts the marker ids;\n- **hide/pin** (`_segmentAction` → `_resolveRangeTargets`, and\n  `_hideAction`, whose ledger is built with this same resident-only `seqs`)\n  can silently mutate the WRONG records — the ids pass every validation\n  (they exist, are on-branch, not user turns) — and append a\n  `HiddenRangeRecord`/`SegmentPinRecord` over records the model never meant.\n\nBefore this PR both sides agreed (transcript and expand were both\nresident-only — that agreement is why below-window covered records rendered\nbroken `[0-…]` markers, the incident being fixed). The fix repaired the\nmarker side only. The PR's own IT-04 test digit-normalizes marker\ncomparisons because \"Marker lines carry residency-dependent numeric\naliases\" — proof the numbers no longer identify records across surfaces;\n`compact_expand` is not a display surface, it is an actuator keyed on those\nnumbers.\n\nSame root, second consumer: the over-window continuation notice\n(`agent_cli_compaction.dart:1944`,\n`hiddenRecoverablesSummary(await session.getEntries())`) names\n`compact_expand` recovery spans in resident-window numbering while the\nmarkers in the same context now use branch-complete numbering — the two\nid spaces are printed to the model side by side. (`projectPathWithSeqs`\nstaying resident is documented for the tag protocol; the expand tool is not\ncovered by that decision.)\n\n**Fix options**: build `compact_expand`'s index and the recoverables summary\non the same branch-complete basis the markers use (the bounded union the\nengine already materializes), or keep model-facing marker ids on the\nresident basis until the resolvers migrate. Please also add a UT: marker id\nfrom the incident fixture → `compact_expand` resolves that exact record."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:79a38208",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: `loc` gate red — engine.dart part-family 2809 > 2800 lines (CI failed)**\n\nThe `CRAP + duplication` CI job fails on this commit (exit 2):\n\n```\n[FAIL] loc: 1/799 files over their limit\n  lib/src/compaction/structured/engine.dart:61: 2809 lines across 2 files > max 2800\n```\n\n(ci_failures.md, \"CRAP + duplication\" → `crap4dart check --baseline` step)\n\nThe gate measures a library + its part files as ONE unit (`crap4dart.yaml`:\n`is_aggregate_parts: true`, `max_lines: 2800`). On `origin/main` the family is\nexactly at the ceiling:\n\n- main: `engine.dart` 2231 + `engine_hand_over.dart` 569 = **2800** (passes)\n- this PR: net **+9** lines → 2240 + 569 = **2809** (fails)\n\nThe added `_buildView` comment block (this hunk) is what pushed it over.\nThe baseline cannot absorb it: `crap4dart.yaml` states loc entries are\n\"ONLY DOWN\" and the shrink-only baseline \"starts EMPTY of loc entries —\nnothing exceeds 2800 today\". AGENTS.md: *\"God-file ceiling: no `.dart` file\nover 2800 lines (crap4dart `loc` gate) … split by concern into `part` files —\nnever by extracting public API.\"*\n\n**Fix**: shrink the family by ≥9 lines — e.g. move the 10-line gh-2759\ncomment out of `engine.dart` (the rationale already lives on\n`RecordSeqIndex.branchComplete` and in the changelog entry), or split a\nconcern (e.g. the `_buildView`/view assembly block) into its own file.\nEverything else in the job passed (Max CRAP 12.00 OK; duplication WARN-only),\nso this is the sole red gate."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:c7ee0fa1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: marker aliases moved to the branch-complete basis, but `compact_expand` (and the recoverables notice) still resolve the resident window — marker-named ids now hit the wrong records in windowed sessions**\n\nThis hunk makes the model-context projection render markers/ledger aliases\nfrom `RecordSeqIndex.branchComplete` (below-window records join at union\npositions 2..k). In a windowed storage — the exact state this PR fixes —\nthose below-window records are absent from `getEntries()`, yet the expand\nsurface still builds its index from it:\n\n- `expand_tool.dart:220`: `final entries = await live.getEntries(); final seqs = RecordSeqIndex(entries);`\n- the tool's own contract ties the two together — `expand_tool.dart:179`:\n  `'Numeric id or range from a context marker, e.g. \"5\" or \"2-6\"'`\n- `markers.dart:94`: the checkpoint header \"the expand id IS the range\"\n  (`[2-6:ckpt·38k→40tok·covers:3,5]`)\n\nAfter this change the two numbering spaces disagree. For a below-window\ncovered span rendered as `[2-6:ckpt…]`, `compact_expand` with target `2-6`\nresolves aliases 2..6 against the RESIDENT window (`expandValidIds` even\naccepts them), so:\n\n- **expand** returns unrelated resident content or fails (\"nothing\n  expandable\"), while the model trusts the marker ids;\n- **hide/pin** (`_segmentAction` → `_resolveRangeTargets`, and\n  `_hideAction`, whose ledger is built with this same resident-only `seqs`)\n  can silently mutate the WRONG records — the ids pass every validation\n  (they exist, are on-branch, not user turns) — and append a\n  `HiddenRangeRecord`/`SegmentPinRecord` over records the model never meant.\n\nBefore this PR both sides agreed (transcript and expand were both\nresident-only — that agreement is why below-window covered records rendered\nbroken `[0-…]` markers, the incident being fixed). The fix repaired the\nmarker side only. The PR's own IT-04 test digit-normalizes marker\ncomparisons because \"Marker lines carry residency-dependent numeric\naliases\" — proof the numbers no longer identify records across surfaces;\n`compact_expand` is not a display surface, it is an actuator keyed on those\nnumbers.\n\nSame root, second consumer: the over-window continuation notice\n(`agent_cli_compaction.dart:1944`,\n`hiddenRecoverablesSummary(await session.getEntries())`) names\n`compact_expand` recovery spans in resident-window numbering while the\nmarkers in the same context now use branch-complete numbering — the two\nid spaces are printed to the model side by side. (`projectPathWithSeqs`\nstaying resident is documented for the tag protocol; the expand tool is not\ncovered by that decision.)\n\n**Fix options**: build `compact_expand`'s index and the recoverables summary\non the same branch-complete basis the markers use (the bounded union the\nengine already materializes), or keep model-facing marker ids on the\nresident basis until the resolvers migrate. Please also add a UT: marker id\nfrom the incident fixture → `compact_expand` resolves that exact record."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:78fa739d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST CHANGES\n\n**Summary**: CI is red — the PR's +9 net lines push the `engine.dart` part-family to 2809 lines over the 2800 `loc` gate (`CRAP + duplication` job, exit 2). Separately, the new branch-complete marker aliases are not resolved by `compact_expand`/`hiddenRecoverablesSummary`, which still index the resident window — in the very windowed state this PR fixes, marker ids (`[2-6:ckpt…]`, \"the expand id IS the range\") resolve to different records inside the tool.\n\n**Key Issues**:\n- 🚨 `lib/src/compaction/structured/engine.dart:1606` — `loc` gate: 2809 > 2800 lines (family incl. `engine_hand_over.dart`; `is_aggregate_parts: true`, baseline entries only-down). CI failure, must shrink.\n- 🚨 `lib/src/session/session_tree.dart:888` — model-context markers now carry branch-complete aliases while `compact_expand` (`expand_tool.dart:220`) and the over-window recoverables notice (`agent_cli_compaction.dart:1944`) still number from `getEntries()` — marker-named ids mis-resolve (silent wrong-record hide/pin possible; expand fails or returns unrelated content).\n\n**Digest**:\n- `lib/src/cli/agent_cli_compaction.dart:50` — `isNoOpCompactionPass` keys on the `structured·` string prefix; a future zero-append structured label would classify as state-writing (fail-safe direction today). 💡\n- `lib/src/session/session_tree.dart:1161` — comment says loaded post-boundary anchors \"keep the truncation curation below\" while the code resets them; wording contradicts behavior. 🪶\n- Ticket AC6's terminal `onDone`/prompt-continuation half rides existing machinery (AC5 seed covers the gate); no new E2E in this PR — acceptable for the core tier, flagging the gap. 💡\n\n**Next Steps**:\n1. Shrink the `engine.dart` family below 2800 (split by concern per AGENTS.md — never by extracting public API) to turn CI green.\n2. Migrate the alias resolvers to the same branch-complete basis the markers now use (`compact_expand`, `hiddenRecoverablesSummary`), or keep marker ids on the resident basis until they are.\n\nVerified locally: `dart test test/cli/compaction_report_test.dart test/compaction/compaction_basis_anchor_test.dart` (40 passed), `test/compaction/windowed_post_fold_basis_test.dart` (3 passed), sibling `test/compaction test/session test/agent` (2195 passed); `dart analyze` and `dart format` clean on all changed files."
+    }
+  ]
+}
