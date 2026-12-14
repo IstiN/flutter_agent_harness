@@ -83,6 +83,7 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     this.onDeviceRoutes = const [],
     this.addProviderPage,
     this.restrictToProviderId,
+    this.skipSingleProviderStep = false,
   });
 
   /// The media slot being configured ([MediaSlot] name); null for the
@@ -136,6 +137,13 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
   /// build's model/role/slot flows never advertise third parties.
   final String? restrictToProviderId;
 
+  /// When true AND the restricted catalog leaves exactly one provider (the
+  /// host-only branded build), skip this provider step entirely and land on
+  /// the model list — a single preconfigured provider is not a choice.
+  /// Opt-in so the other provider→model flows (media slots, task roles)
+  /// keep their provider step unchanged.
+  final bool skipSingleProviderStep;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -159,6 +167,29 @@ class MediaSlotProviderPickerPage extends StatelessWidget {
     final selected = initial == null
         ? null
         : providerForBaseUrl(initial.baseUrl, registry);
+    // gh-2749: a restricted catalog that leaves exactly ONE provider (the
+    // host-only branded build) makes this step a no-op — there is nothing
+    // to choose, so land straight on the model list instead of showing a
+    // single-provider picker. Only the generic role flow (no main-
+    // connection row, no media-slot rows) short-circuits like this.
+    if (skipSingleProviderStep &&
+        restrictToProviderId != null &&
+        !allowMainConnection &&
+        slot == null) {
+      final only = registry.providers
+          .where((p) => p.id == restrictToProviderId)
+          .toList();
+      if (only.length == 1) {
+        return MediaSlotModelPage(
+          slot: slot,
+          provider: only.single,
+          registry: registry,
+          initialModel: _initialModelFor(only.single),
+          initialVoice: _initialVoiceFor(only.single),
+          modelsFetcher: modelsFetcher,
+        );
+      }
+    }
     return Scaffold(
       appBar: faRouteAppBar(context: context, title: Text(title)),
       body: SafeArea(

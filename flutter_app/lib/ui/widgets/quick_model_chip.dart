@@ -172,6 +172,9 @@ MediaSlotProviderPickerPage quickModelPickerPage(
     restrictToProviderId: ProductConfigScope.of(context).hostOnlyProviderCatalog
         ? 'host'
         : null,
+    // gh-2749: the host-only branded build preconfigures its single
+    // provider, so the chat model picker goes straight to the model list.
+    skipSingleProviderStep: true,
   );
 }
 

@@ -890,6 +890,42 @@ void main() {
       expect(find.text('OpenRouter'), findsNothing);
       expect(find.textContaining('Add provider'), findsNothing);
     });
+
+    testWidgets('gh-2749: a single restricted provider with '
+        'skipSingleProviderStep lands straight on the model page', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final registry = ProviderRegistry.inMemory();
+      await registry.upsert(
+        const CustomProvider(
+          id: 'host',
+          name: 'AIIN',
+          baseUrl: 'https://api.aiin.example/v1',
+          modelId: 'aiin/aiin_flash',
+          provenance: 'host',
+          kind: 'host-session',
+        ),
+      );
+      await _pumpWithOpener(
+        tester,
+        MediaSlotProviderPickerPage(
+          slot: null,
+          title: 'Default chat model',
+          mainBaseUrl: 'https://api.aiin.example/v1',
+          registry: registry,
+          connectedOnly: true,
+          allowMainConnection: false,
+          restrictToProviderId: 'host',
+          skipSingleProviderStep: true,
+        ),
+        (_) {},
+      );
+      await _open(tester);
+      expect(find.byType(MediaSlotModelPage), findsOneWidget);
+    });
   });
 
   group('MediaSlotPickerCatalogScope (gh-2391 review r3)', () {

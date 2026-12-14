@@ -7,9 +7,9 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show BindingBase;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
-import 'package:http/http.dart' as http;
 import 'package:fa/apps/fa_js3d_host.dart';
 import 'package:fa/apps/fa_webview_host.dart';
 import 'package:fa/apps/js_app_error_channel.dart';
@@ -532,6 +532,9 @@ class JsAppEngine {
       fetchHandler: _fetch,
       loadAssetHandler: _loadAsset,
       execHandler: _exec,
+      // Generic host capabilities invoked via jsr.hostCall(name, args) —
+      // currently clipboard.set for one-click secret copy in product apps.
+      onHostCall: _hostCall,
       // The dispatcher singleton (cube for primitives/OBJ, flame_3d for
       // GLB/GLTF) — shared with the renderer's `js3dHost`, which resolves
       // the same per-sceneId controllers the bridge mutates.
@@ -939,6 +942,18 @@ class JsAppEngine {
   bool _isAllowed(String capability) => true;
 
   // --- jsr.fetchJson ---------------------------------------------------------
+
+  /// Generic `jsr.hostCall(name, args)` dispatcher for product apps.
+  /// `clipboard.set` copies text to the system clipboard (one-click secret
+  /// copy in the Keys app) and works on web via the browser clipboard API.
+  Future<Object?> _hostCall(String name, Map<String, dynamic> args) async {
+    if (name == 'clipboard.set') {
+      final text = args['text'];
+      await Clipboard.setData(ClipboardData(text: text is String ? text : ''));
+      return const {'ok': true};
+    }
+    throw UnsupportedError('hostCall: $name');
+  }
 
   Future<void> _fetch(
     String id,
