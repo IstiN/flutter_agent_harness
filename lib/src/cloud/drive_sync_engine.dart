@@ -425,6 +425,21 @@ final class DriveSyncEngine {
         _mergePullUpdate(files, mutations, update);
       }
     }
+    // Pending uploads are the durable local truth even for a path absent
+    // from the remote listing (a brand-new file). Repair any stale sandbox
+    // copy through the SAME deferred-after-CAS channel as remote mutations;
+    // healthy files cost only a hash check and are never rewritten.
+    final pendingPaths = <String, DrivePath>{
+      for (final operation in snapshot.pending)
+        if (!operation.delete) operation.path.absolute: operation.path,
+    };
+    for (final entry in pendingPaths.entries) {
+      if (mutations.any((mutation) => mutation.path.absolute == entry.key)) {
+        continue;
+      }
+      final repair = await _pendingBytesRepair(snapshot, entry.value);
+      if (repair != null) mutations.add(repair);
+    }
     // Store FIRST (CAS), sandbox bytes second (thread PRRT_…38wu): a
     // concurrent-writer CAS failure must never leave mutated bytes behind a
     // stale `contentLocal=true` row — the mutations run only after this
@@ -546,9 +561,9 @@ final class DriveSyncEngine {
     );
   }
 
-  /// Remote deletion: a dirty lazy entry becomes an explicit conflict (E2),
-  /// a clean never/under-hydrated placeholder is dropped with no ghost row
-  /// (E8), everything else removes through the sandbox env — as a deferred
+  /// Remote deletion: a dirty entry in EITHER mode becomes an explicit
+  /// conflict (E2), a clean never/under-hydrated placeholder is dropped with
+  /// no ghost row (E8), everything else removes through the sandbox env — as a deferred
   /// mutation, after the store CAS save.
   Future<DrivePullUpdate?> _pullRemoteDeleted(
     DriveMountScope scope,
@@ -557,7 +572,7 @@ final class DriveSyncEngine {
     DriveFileState current,
   ) async {
     final path = remote.path;
-    if (mode == DriveSyncMode.lazy && current.dirty) {
+    if (current.dirty) {
       return (
         key: path.absolute,
         state: current.copyWith(
@@ -581,6 +596,25 @@ final class DriveSyncEngine {
     return (key: path.absolute, state: state, mutation: mutation);
   }
 
+  /// Returns the newest pending upload bytes when the sandbox copy does not
+  /// match them. The outbox is the durable local truth while an upload is
+  /// pending; replaying it heals copies already rolled back by the legacy
+  /// full-listing bug without rewriting a healthy file on every poll.
+  Future<DrivePullMutation?> _pendingBytesRepair(
+    DriveWorkspaceSnapshot snapshot,
+    DrivePath path,
+  ) async {
+    DriveOperationRecord? pending;
+    for (final operation in snapshot.pending) {
+      if (operation.path.absolute == path.absolute) pending = operation;
+    }
+    if (pending == null || pending.delete) return null;
+    final local = await env.readBinaryFile(path.absolute);
+    final bytes = local.valueOrNull;
+    if (bytes != null && cryptoSha256(bytes) == pending.sha256) return null;
+    return (path: path, bytes: pending.bytes);
+  }
+
   /// Content update: an unchanged entry is a no-op; a remote-revision change
   /// on a `tooLargeForDrive` entry is fenced into an explicit conflict (AC6
   /// data-loss edge — the oversized local edit is never silently replaced);
@@ -595,6 +629,14 @@ final class DriveSyncEngine {
   ) async {
     if (remote.sha256 == current.localSha256 &&
         remote.revision == current.remoteRevision) {
+      return null;
+    }
+    // The full-listing fallback replays the SAME remote base row on every
+    // poll. A dirty local file is already ahead of that base: downloading
+    // the row rolls back its pending edit and can truncate an append-only
+    // session. Only a revision ADVANCE is a conflict; the unchanged base
+    // leaves local bytes alone.
+    if (current.dirty && remote.revision == current.remoteRevision) {
       return null;
     }
     if (current.status == DriveSyncStatus.tooLargeForDrive &&

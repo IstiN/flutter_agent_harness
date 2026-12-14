@@ -160,6 +160,132 @@ void main() {
     },
   );
 
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: stale remote bytes never replace a pending local edit',
+      () async {
+        final remote = _FullListingRemoteDriveProvider()
+          ..seed(scope, path, _bytes('base'));
+        final store = MemoryDriveSyncStore();
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: store,
+          env: env,
+          mode: mode,
+          operationId: () => 'op-pending-pull-1',
+        );
+        await engine.pull(scope, identity);
+        if (mode == DriveSyncMode.lazy) {
+          await engine.hydrate(scope, identity, path);
+        }
+        await engine.enqueueUpload(
+          scope,
+          identity,
+          path,
+          _bytes('local-newer'),
+        );
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+        );
+
+        final pulled = await engine.pull(scope, identity);
+
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+          reason:
+              'the unchanged remote revision is the local edit\'s base, '
+              'not newer content that may replace its pending bytes',
+        );
+        expect(pulled.pending, hasLength(1));
+        expect(utf8.decode(pulled.pending.single.bytes), 'local-newer');
+        expect(pulled.files[path.absolute]!.dirty, isTrue);
+        expect(remote.textAt(scope, path), 'base');
+
+        // A build affected by the old rollback could already have stale
+        // sandbox bytes while the durable outbox still carries the full
+        // local edit. The next pull must HEAL that copy, not leave it stale
+        // forever after the remote upload catches up.
+        (await env.writeFile(path.absolute, 'base')).getOrThrow();
+        await engine.pull(scope, identity);
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+        );
+      },
+    );
+  }
+
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: a new pending file absent from the listing is healed',
+      () async {
+        final remote = _FullListingRemoteDriveProvider();
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: MemoryDriveSyncStore(),
+          env: env,
+          mode: mode,
+          operationId: () => 'op-new-pending-pull-1',
+        );
+        await engine.enqueueUpload(scope, identity, path, _bytes('new-local'));
+        (await env.writeFile(path.absolute, 'stale')).getOrThrow();
+
+        final pulled = await engine.pull(scope, identity);
+
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'new-local',
+        );
+        expect(pulled.pending, hasLength(1));
+        expect(pulled.files[path.absolute]!.dirty, isTrue);
+      },
+    );
+  }
+
+  for (final mode in DriveSyncMode.values) {
+    test(
+      '${mode.name}: a same-base remote deletion conflicts with local work',
+      () async {
+        final remote = _FullListingRemoteDriveProvider()
+          ..seed(scope, path, _bytes('base'));
+        final env = MemoryExecutionEnv();
+        final engine = DriveSyncEngine(
+          provider: remote,
+          store: MemoryDriveSyncStore(),
+          env: env,
+          mode: mode,
+          operationId: () => 'op-delete-pending-pull-1',
+        );
+        await engine.pull(scope, identity);
+        if (mode == DriveSyncMode.lazy) {
+          await engine.hydrate(scope, identity, path);
+        }
+        await engine.enqueueUpload(
+          scope,
+          identity,
+          path,
+          _bytes('local-newer'),
+        );
+        // A full listing has no tombstone dialect: a vanished live row is
+        // synthesized at the SAME revision the local edit is based on.
+        remote.accounts[scope.mountKey]!.remove(path.absolute);
+
+        final pulled = await engine.pull(scope, identity);
+
+        expect(pulled.files[path.absolute]!.status, DriveSyncStatus.conflict);
+        expect(pulled.pending, hasLength(1));
+        expect(
+          utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+          'local-newer',
+        );
+      },
+    );
+  }
+
   test(
     'two devices never overwrite silently: conflict is durable and retry is parked',
     () async {
@@ -526,6 +652,24 @@ final class _RemoteRecord {
   const _RemoteRecord(this.item, this.bytes);
   final RemoteDriveItem item;
   final Uint8List bytes;
+}
+
+/// The no-`changes` provider dialect used by the JSR drive extension: every
+/// poll is a COMPLETE live listing, so unchanged remote rows are re-evaluated.
+final class _FullListingRemoteDriveProvider extends FakeRemoteDriveProvider {
+  @override
+  Future<DriveResult<DriveChangesPage>> changes(
+    DriveChangesRequest request,
+  ) async {
+    final files = accounts[request.scope.mountKey] ?? {};
+    return DriveResult.ok(
+      DriveChangesPage(
+        items: files.values.map((record) => record.item).toList(),
+        nextCursor: 'full',
+        fullListing: true,
+      ),
+    );
+  }
 }
 
 final class _OperationRecord {
