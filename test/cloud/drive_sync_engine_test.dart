@@ -508,6 +508,30 @@ void main() {
     },
   );
 
+  test('parallel local writes serialize store revisions', () async {
+    final remote = FakeRemoteDriveProvider();
+    final store = MemoryDriveSyncStore();
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: store,
+      env: MemoryExecutionEnv(),
+    );
+    final pathA = DrivePath.parse('/drive/notes/a.txt');
+    final pathB = DrivePath.parse('/drive/notes/b.txt');
+
+    await Future.wait([
+      engine.enqueueUpload(scope, identity, pathA, _bytes('a')),
+      engine.enqueueUpload(scope, identity, pathB, _bytes('b')),
+    ]);
+
+    final snapshot = await store.load(scope.mountKey);
+    expect(snapshot.pending, hasLength(2));
+    expect(
+      snapshot.files[pathA.absolute]!.localRevision,
+      isNot(snapshot.files[pathB.absolute]!.localRevision),
+    );
+  });
+
   test(
     'parallel hydration errors merge into the latest store revision',
     () async {

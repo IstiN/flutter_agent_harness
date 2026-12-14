@@ -60,7 +60,32 @@ final class DriveSyncEngine {
   final DriveUtcNow now;
   final DriveOperationId operationId;
 
+  /// Serializes in-process snapshot mutations. Periodic pulls, session
+  /// writes and hydration can all run on different async turns; letting
+  /// them save snapshots derived from the same revision produces a false
+  /// DriveStoreConcurrencyException and aborts the owning chat turn.
+  Future<void> _operationTail = Future<void>.value();
+
+  Future<T> _serialize<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _operationTail = _operationTail.then((_) async {
+      try {
+        completer.complete(await action());
+      } on Object catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    return completer.future;
+  }
+
   Future<DriveWorkspaceSnapshot> enqueueUpload(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DrivePath path,
+    Uint8List bytes,
+  ) => _serialize(() => _enqueueUpload(scope, identity, path, bytes));
+
+  Future<DriveWorkspaceSnapshot> _enqueueUpload(
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
@@ -141,6 +166,12 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
+  ) => _serialize(() => _enqueueDelete(scope, identity, path));
+
+  Future<DriveWorkspaceSnapshot> _enqueueDelete(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DrivePath path,
   ) async {
     _checkIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
@@ -186,6 +217,13 @@ final class DriveSyncEngine {
     CloudIdentity identity,
     DrivePath path,
     int size,
+  ) => _serialize(() => _markTooLarge(scope, identity, path, size));
+
+  Future<DriveWorkspaceSnapshot> _markTooLarge(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DrivePath path,
+    int size,
   ) async {
     _checkIdentity(scope, identity);
     final snapshot = await store.load(scope.mountKey);
@@ -218,6 +256,11 @@ final class DriveSyncEngine {
   Future<DriveWorkspaceSnapshot> refencePending(
     DriveMountScope scope,
     CloudIdentity identity,
+  ) => _serialize(() => _refencePending(scope, identity));
+
+  Future<DriveWorkspaceSnapshot> _refencePending(
+    DriveMountScope scope,
+    CloudIdentity identity,
   ) async {
     _checkIdentity(scope, identity);
     final snapshot = await store.load(scope.mountKey);
@@ -236,6 +279,11 @@ final class DriveSyncEngine {
   /// operation id; a crash after remote success but before local CAS replays
   /// the same key and never creates a duplicate mutation.
   Future<DriveWorkspaceSnapshot> flush(
+    DriveMountScope scope,
+    CloudIdentity identity,
+  ) => _serialize(() => _flush(scope, identity));
+
+  Future<DriveWorkspaceSnapshot> _flush(
     DriveMountScope scope,
     CloudIdentity identity,
   ) async {
@@ -398,6 +446,11 @@ final class DriveSyncEngine {
   /// for entries that already hold local (hydrated) content, so opened files
   /// stay current while unread files never cost bytes (I2).
   Future<DriveWorkspaceSnapshot> pull(
+    DriveMountScope scope,
+    CloudIdentity identity,
+  ) => _serialize(() => _pull(scope, identity));
+
+  Future<DriveWorkspaceSnapshot> _pull(
     DriveMountScope scope,
     CloudIdentity identity,
   ) async {
@@ -802,7 +855,7 @@ final class DriveSyncEngine {
     final key = '${scope.mountKey}\n${path.collisionKey}';
     final running = _inFlight[key];
     if (running != null) return running;
-    final future = _hydrate(scope, identity, path);
+    final future = _serialize(() => _hydrate(scope, identity, path));
     _inFlight[key] = future;
     // Side channel: the single-flight future's error must never surface as
     // an unhandled async error — callers of [hydrate] own it.
@@ -917,6 +970,12 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity,
     int budgetBytes,
+  ) => _serialize(() => _evictToBudget(scope, identity, budgetBytes));
+
+  Future<DriveWorkspaceSnapshot> _evictToBudget(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    int budgetBytes,
   ) async {
     _checkIdentity(scope, identity);
     final snapshot = await store.load(scope.mountKey);
@@ -982,6 +1041,12 @@ final class DriveSyncEngine {
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
+  ) => _serialize(() => _resolveConflictKeepLocal(scope, identity, path));
+
+  Future<DriveWorkspaceSnapshot> _resolveConflictKeepLocal(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DrivePath path,
   ) async {
     _checkIdentity(scope, identity);
     var snapshot = await store.load(scope.mountKey);
@@ -1002,6 +1067,12 @@ final class DriveSyncEngine {
   }
 
   Future<DriveWorkspaceSnapshot> resolveConflictAcceptRemote(
+    DriveMountScope scope,
+    CloudIdentity identity,
+    DrivePath path,
+  ) => _serialize(() => _resolveConflictAcceptRemote(scope, identity, path));
+
+  Future<DriveWorkspaceSnapshot> _resolveConflictAcceptRemote(
     DriveMountScope scope,
     CloudIdentity identity,
     DrivePath path,
