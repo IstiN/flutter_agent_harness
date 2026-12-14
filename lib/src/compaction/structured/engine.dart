@@ -1603,11 +1603,11 @@ final class StructuredCompactor {
   }
 
   Future<_LedgerView?> _buildView() async {
-    final path = classicTransform(await session.getBranch());
+    final (:branch, :seqs) = await session.branchCompleteBasis();
+    final path = classicTransform(branch);
     final viewState = buildStructuredViewState(path);
     final visible = visibleStructuredPath(path, viewState);
     if (visible.isEmpty) return null;
-    final seqs = RecordSeqIndex(await session.getEntries());
     return _LedgerView(
       buildContextLedger(visiblePath: visible, seqs: seqs, cache: _ledgerCache),
       viewState,

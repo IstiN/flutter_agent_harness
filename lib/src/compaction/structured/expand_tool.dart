@@ -216,9 +216,15 @@ final class CompactExpandController {
     if (live == null) {
       return ToolExecutionResult.text('no active session to expand from');
     }
-    final entries = await live.getEntries();
-    final seqs = RecordSeqIndex(entries);
-    final validIds = expandValidIds(entries.length);
+    // gh-2759 rework: the marker numbering IS the expand numbering — the
+    // tool resolves against the SAME branch-complete index the context
+    // markers were rendered with (buildTranscriptProjection's index), so
+    // a below-window covered id in `[a-b:ckpt…]` names the record the
+    // model meant, not a resident lookalike. `getEntries()` alone would
+    // number the resident window and disagree with the markers in the
+    // exact windowed state this project fixes.
+    final seqs = (await live.buildTranscriptProjection()).index;
+    final validIds = expandValidIds(seqs.entries.length);
 
     final action = (args['action'] as String?)?.trim();
     if (action != null && action.isNotEmpty) {

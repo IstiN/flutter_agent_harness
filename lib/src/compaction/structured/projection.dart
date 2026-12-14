@@ -55,6 +55,36 @@ final class RecordSeqIndex {
         for (var i = 0; i < entries.length; i++) entries[i].id: i + 2,
       };
 
+  /// gh-2759: the branch-complete basis index. A windowed storage's
+  /// `getEntries()` returns only the resident window, while its branch
+  /// path ([branch]) also walks the below-window appended records —
+  /// deep-paged appends and this open's own writes parked under the
+  /// window. Building the index from `getEntries()` alone made every
+  /// below-window record aliasless: no ledger entry, no foldable range,
+  /// a receipt that counted zero over records that were really
+  /// summarized and persisted.
+  ///
+  /// The union below-window-first (root-first branch order), then the
+  /// resident entries in their file order, deduped by id (first
+  /// occurrence wins). Bounded: it holds only records the caller already
+  /// materialized — the branch walk and the resident window — so no new
+  /// residency class is created (PF7); the aliases are cosmetic markers
+  /// (durable identity stays the record ids), so residency-dependent
+  /// numbering is acceptable.
+  factory RecordSeqIndex.branchComplete({
+    required List<SessionRecord> branch,
+    required List<SessionRecord> entries,
+  }) {
+    final residentIds = {for (final entry in entries) entry.id: true};
+    final seen = <String>{};
+    return RecordSeqIndex([
+      for (final record in branch)
+        if (!residentIds.containsKey(record.id) && seen.add(record.id)) record,
+      for (final entry in entries)
+        if (seen.add(entry.id)) entry,
+    ]);
+  }
+
   /// All records in file order.
   final List<SessionRecord> entries;
 
