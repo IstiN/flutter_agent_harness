@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-14T21:26:16.977Z",
+  "ticketKey": "pr-2767",
+  "headSha": "32d313120193cf9ce74093a6aa8a36fb52a7d41b",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2f9742c45686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:c4f3f562882652bc",
+      "size": 106015
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:6d654b9a4ddf2eb8",
+      "size": 3022804
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:1e32842960a0930d",
+      "size": 312
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:ac848a6be6966ab5",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:0a505b1d7800651d",
+      "size": 11037
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:fda2a7f54088eafe",
+      "size": 4148
+    },
+    "request.md": {
+      "hash": "fnv1a64:5d5b3cf733f3809f",
+      "size": 3808
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:56bd18d3c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:8ed6e32ae095a988",
+      "size": 3918
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:5d5b3cf733f3809f",
+      "size": 3808
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:9451dd50",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: owner-side effects still run before the lease claim — the two-phase open does not meet AC1's ordering letter**\n\nAC1 (ticket.md:117) pins the two-phase open: *\"On a free session it writes the correct sidecar before resume-cap summarization, provider work, or any transcript/owner-state mutation; **only target metadata/header resolution may precede the claim**\"*.\n\nThe delivered boot order in `run()` (interactive) and `runHeadless()` is:\n\n```dart\nsession = await initializeSession(deferResumeCap: true); // ok — read-only load\nnotifyPluginSessionReady();                              // ← plugin hooks fire pre-claim\nawait waiting.captureLostJobs();                         // ← job-manifest WRITE pre-claim\nawait requireLeaseClaim();                               // the claim\nawait capResumedContextIfOwner();                        // ← only the cap was moved\n```\n\n`captureLostJobs()` is not metadata resolution — it takes the manifest lock, rewrites `running.json` (drops stale entries, quarantines corrupt manifests), re-adopts live entries, reaps orphan job groups and prunes old job logs. `notifyPluginSessionReady()` fires plugin hooks for a session the boot may not own. On a **blocked open** (viewer boot / headless exit 3) both have already mutated owner-side job/plugin state of a session this process will never drive — exactly the co-driver surface gh-2764 exists to close, and IT-5's \"zero bytes\" assertion does not cover the job manifest, so the gap is untested.\n\nFix: move `notifyPluginSessionReady()` and `captureLostJobs()` to after the claim (`requireLeaseClaim()` / `resolveHeadlessLeaseGate()`), keeping them before the first drive. Both only need the session id, which the pre-claim load already provides — a pure reorder in `agent_cli_run_orchestration.dart` (and the wire-serve boot, which has the same shape). A viewer then performs zero owner-side boot work, matching AC1's letter and AC2's job/subagent protection in spirit."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:b205bdb6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: `_probesIntact` contradicts its own contract — a transient null probe read invents a rewrite**\n\nThe method's contract (lines 171–173) says: *\"Null/short reads keep the current state — a transient read failure never invents a rewrite.\"* The code does the opposite for null reads:\n\n```dart\nfinal bytes = checked.valueOrNull;\nif (bytes == null || !_bytesEqual(bytes, probe)) return false; // :189 (and :195)\n```\n\nA `null` result (transient IO failure) returns `false` = \"rewrite detected\", so `_pollRanged`'s equal-size and append branches call `_reanchorRanged` — the viewer prints the spurious `sessionReanchorNotice` (\"the primary was rewritten\") for a pure read hiccup, the exact outcome the contract says must never happen. Delivery stays forward-only (no duplicates — the re-anchor resumes by record identity), so the harm is misleading diagnostics plus an extra bounded tail read per hiccup, but this is fresh code violating the invariant it itself documents; the whole-file path it replaces kept state on unreadable polls for this precise reason.\n\nFix: honor the contract — `if (bytes == null) return true;` in both probe arms (keep the genuine mismatch → `false` path). A short read at `[lineStart, lineStart + probe.length)` cannot happen while the recorded EOF holds unless the file actually shrank, so the mismatch arm correctly keeps detecting real shrinks; only the null arm needs to keep state."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:7e084e28",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: 4 changed files fail `dart format`**\n\n`dart format --output=none --set-exit-if-changed` flags the files this PR touched (no CI gate covers formatting in this repo, so this will not surface on its own):\n\n- `lib/src/cli/agent_cli_viewer.dart` (double blank line after `viewerCommandRefusal`, line joining)\n- `lib/src/cli/trajectory_commands.dart`\n- `lib/src/session/attach/file_attachment.dart`\n- `lib/src/trajectory/trajectory_request_blobs.dart`\n\nRun `dart format` on the touched files (or the whole tree) — no behavior change."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:856d463e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `notifyPluginSessionReady()` and `waiting.captureLostJobs()` now run strictly AFTER the lease claim, owner-only, on all three boot paths:\n\n- `lib/src/cli/agent_cli_run_orchestration.dart` (`run()`): the two calls moved below `requireLeaseClaim()`, guarded by `if (viewer == null)` — a blocked open flips into viewer mode inside the claim and executes neither.\n- `lib/src/cli/agent_cli_run_orchestration.dart` (`runHeadless()`): both calls moved below `resolveHeadlessLeaseGate()` — the blocked (exit 3) and refused (exit 4) arms `return` before them.\n- `lib/src/cli/agent_cli_wire_serve.dart` (`_wireServeBoot()`): both calls moved inside the `HeadlessLeaseClaimAcquired()` arm — the blocked/refused arms never touch owner state.\n\nThe owner path is unchanged in behavior (plugins fire once, the reconcile still re-adopts/reaps after the session id exists), so AC1's letter now holds: only target metadata/header resolution precedes the claim; a viewer performs zero owner-side boot work.\n\nTDD: `test/cli/agent_cli_ownership_two_phase_test.dart` grew three regression pins (RED before the reorder, GREEN after):\n\n1. *blocked: a viewer runs zero owner-side boot work* — a seeded stale `running.json` entry must survive a viewer boot (it was reaped pre-claim before), and a `pluginSessionReadyListeners` probe must count 0 hook fires.\n2. *headless blocked: exit 3 before any plugin hook or manifest reconcile* — same observables for the exit-3 path.\n3. *free: the owner boot still fires the plugin hook and reaps the stale entry — after the claim* — proves the reorder loses nothing on the owner path.\n\nAll three, the pre-existing two-phase tests, and the wire-serve refusal tests pass."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:f0734a6e",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `_probesIntact` now honors its own contract: a `null` probe read keeps the current state; only a genuine byte mismatch reports a rewrite.\n\n`lib/src/session/attach/file_attachment.dart`, both probe arms:\n\n```dart\nif (bytes == null) return true; // transient read hiccup — keep state\nif (!_bytesEqual(bytes, probe)) return false; // genuine mismatch → rewrite\n```\n\n(the arm for the last-line probe and the arm for the head probe both get the null→keep arm; the mismatch→rewrite path is untouched, so E8 equal-size rewrites and shrinks are still detected.)\n\nTDD: `test/session/attach/attach_test.dart` grew three regression tests driven by a new `_FlakyRangeEnv` (a forwarding env whose next N `readRange` calls fail transiently):\n\n1. *a transient null line-probe read keeps the state* — idle equal-size poll, the line-probe read fails: no `reanchored` event, no spurious notice, and a real append right after still streams as a plain append.\n2. *a transient null head-probe read keeps the state* — same, failing only the head probe (one clean line-probe read passes first).\n3. *a transient null probe read during an append poll keeps the cursor* — the probe failure mid-append must ride the normal append path (`reanchored == false`, the new row delivered).\n\nAll three were RED before the fix (spurious re-anchor fired) and are GREEN after, together with the full attach suite (34 tests) — including the pre-existing E8 rewrite-detection tests, which still detect real rewrites."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:dcd1a289",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "**Fixed** — `dart format` applied; `dart format --output=none --set-exit-if-changed` is now clean on the four flagged files (`lib/src/cli/agent_cli_viewer.dart`, `lib/src/cli/trajectory_commands.dart`, `lib/src/session/attach/file_attachment.dart`, `lib/src/trajectory/trajectory_request_blobs.dart`) plus the test files touched by this lap.\n\nNo behavior change — except one deliberate interaction fix the formatting itself surfaced: the three `// ignore: prefer_initializing_formals` comments in `trajectory_request_blobs.dart` detached from their initializers once the formatter joined the first one onto the `}) :` line, resurfacing the lint as a fatal analyzer info (`--fatal-infos` Static gate). The constructor now uses private named initializing formals (`this._env`, `this._sessionId`, `this._bootId`) instead of ignored initializers — call sites keep the exact names `env:`/`sessionId:`/`bootId:` (a private formal strips its trailing underscore at the call site), the ignores are gone, and both `dart format` and `dart analyze --fatal-infos --fatal-warnings` are clean."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:c86e589d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: gh-2764 delivers a solid, well-tested two-phase ownership open (124 tests of the PR's own verification suite pass locally; CI green), but two ⚠️ issues remain: the boot still runs owner-side effects (job-manifest reconcile, plugin-ready hooks) before the lease claim, and the new ranged transport's rewrite probe contradicts its own transient-failure contract.\n\n**Key Issues**:\n1. ⚠️ `agent_cli_run_orchestration.dart:41-47` — `captureLostJobs()` (job-manifest writes, orphan reaping, log pruning) and `notifyPluginSessionReady()` precede the lease claim on every boot path; AC1 (ticket.md:117) allows only target metadata/header resolution pre-claim, so a viewer/blocked run mutates owner-side state it will never own.\n2. ⚠️ `file_attachment.dart:189,195` — `_probesIntact` treats a transient null probe read as a rewrite, re-anchoring with a spurious warning, opposite of its documented \"null reads keep the current state\" contract.\n3. 🪶 4 changed files fail `dart format` (no CI gate covers it).\n\n**Ranked digest** (below thread threshold):\n- `bin/fah_runapp.dart:1870` — `leaseTerminal` reads `Platform.environment['TTY']`, which most terminals never set (ssh sets only `SSH_TTY`); the banner's tty will read `unknown` almost everywhere — consider resolving the real controlling tty.\n- `lib/src/session/attach/session_lease.dart:658` — `sanitizeOneLine` leaves C1 controls (U+0080–U+009F, incl. the 8-bit CSI introducer U+009B) unstripped; extend the control-char class.\n- `lib/src/session/attach/file_attachment.dart:428` — `_compactionRow` still filters a `compaction` record with empty summary and no positive `tokensBefore`; AC7 says the fold is never silently hidden — emit a minimal row.\n- `ticket.md:149-156` — E2E-1…6 (real two-PTY executable tests) are not delivered in this PR; UT/IT/REG-1 land here, the E2E leg remains owed before the GOAL closes.\n\n**Next Steps**:\n1. Reorder the boot: move `notifyPluginSessionReady()` + `captureLostJobs()` after the claim in `run()`, `runHeadless()` and the wire-serve boot (pure reorder; both only need the session id).\n2. Honor `_probesIntact`'s contract: `if (bytes == null) return true;` in both probe arms.\n3. `dart format` the 4 touched files."
+    }
+  ]
+}
