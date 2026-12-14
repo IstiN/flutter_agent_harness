@@ -129,7 +129,7 @@ void main() {
     expect(served, isFalse);
     expect(
       io.out.toString(),
-      contains('Driven by fa CLI (pid 999)'),
+      contains('driven by fa CLI (pid 999)'),
       reason: 'the refusal carries the banner',
     );
     expect((await store.inspect(meta.path)).state, LeaseState.live);

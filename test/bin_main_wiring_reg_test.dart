@@ -59,6 +59,18 @@ const _requiredReferences = <String, List<String>>{
     // resolution wired into the run config.
     'resolveStreamThinking',
   ],
+  'bin/fah_runapp.dart': [
+    // gh-2764 (AC1/REG-1): the production CLI boot wires the real lease
+    // store — nullable config is a test/web seam only. The exact
+    // construction pins BOTH the injection and the env: deleting the
+    // argument silently re-opens the two-terminal co-drive hole while
+    // every manually injected AgentCli test stays green.
+    'leaseStore: FileSessionLeaseStore(env: cliEnv)',
+    // gh-2764 review digest (E12): the tty diagnostic resolves the real
+    // controlling terminal — TTY first, SSH_TTY fallback — so the banner
+    // is honest on ssh-launched sessions instead of always `unknown`.
+    "leaseTerminal:\n            Platform.environment['TTY'] ?? Platform.environment['SSH_TTY'],",
+  ],
   'lib/src/cli/session_commands.dart': [
     // gh-968 (AC-R3): resume prices the FIRST request (parity budget).
     'resumeParityBudget',
@@ -93,6 +105,7 @@ String _executableSource() {
       if (next != 'fah_hub_plugin.dart') visit(next);
     }
   }
+
   visit('fah.dart');
   return buffer.toString();
 }

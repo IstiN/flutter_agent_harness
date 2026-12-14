@@ -112,11 +112,13 @@ void main() {
       final cli = cliFor(FakeStreamFunction([]).call, sessionName: 'proj');
       final run = cli.run();
       await waitForIt(
-        () => out().contains(
-          'Driven by fa CLI (pid 999) since 14:32 — you are viewing. '
-          'Your messages are delivered to the live agent.',
-        ),
-        reason: 'the exact viewer banner',
+        () => out().contains('driven by fa CLI (pid 999) since 14:32'),
+        reason: 'the viewer banner identity line',
+      );
+      expect(
+        out().contains('ALREADY DRIVEN — you are a viewer'),
+        isTrue,
+        reason: 'the actionable banner head names the situation',
       );
       await waitForIt(
         () => out().contains('2 earlier rows not shown'),
@@ -279,7 +281,7 @@ void main() {
     final exit = await cli.runHeadless('do the thing');
     expect(exit, 3);
     expect(
-      out().contains('Driven by fa CLI (pid 999)'),
+      out().contains('driven by fa CLI (pid 999)'),
       isTrue,
       reason: 'the refusal carries the banner',
     );
@@ -455,7 +457,7 @@ void main() {
     );
     final viewerRun = viewer.run();
     await waitForIt(
-      () => out().contains('you are viewing'),
+      () => out().contains('ALREADY DRIVEN — you are a viewer'),
       reason: 'viewer boot',
     );
     io.sendLine('hello from the viewer');
@@ -514,7 +516,7 @@ void main() {
     );
     final viewerRun = viewer.run();
     await waitForIt(
-      () => out().contains('you are viewing'),
+      () => out().contains('ALREADY DRIVEN — you are a viewer'),
       reason: 'viewer boot',
     );
 
@@ -557,7 +559,7 @@ void main() {
     );
     final run = cli.run();
     await waitForIt(
-      () => out().contains('you are viewing'),
+      () => out().contains('ALREADY DRIVEN — you are a viewer'),
       reason: 'viewer boot',
     );
 
@@ -663,7 +665,7 @@ void main() {
     );
     final run = cli.run();
     await waitForIt(
-      () => out().contains('you are viewing'),
+      () => out().contains('ALREADY DRIVEN — you are a viewer'),
       reason: 'viewer boot',
     );
 
@@ -703,7 +705,7 @@ void main() {
     );
     final run = cli.run();
     await waitForIt(
-      () => out().contains('you are viewing'),
+      () => out().contains('ALREADY DRIVEN — you are a viewer'),
       reason: 'viewer boot',
     );
     await waitForIt(
@@ -755,7 +757,7 @@ void main() {
       reason: 'the demotion notice',
     );
     await waitForIt(
-      () => out().contains('Driven by fa CLI (pid 31337)'),
+      () => out().contains('driven by fa CLI (pid 31337)'),
       reason: 'the viewer banner of the new owner',
     );
     // The demoted composer routes to the new owner's mailbox.
@@ -826,7 +828,7 @@ void main() {
         reason: 'the stalled beat demotes after the read resumes',
       );
       await waitForIt(
-        () => out().contains('Driven by fa CLI (pid 31337)'),
+        () => out().contains('driven by fa CLI (pid 31337)'),
         reason: 'the new owner viewer banner',
       );
 

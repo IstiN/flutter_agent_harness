@@ -236,7 +236,10 @@ export 'agent_cli_viewer.dart'
         AgentCliLease,
         viewerRowText,
         viewerBacklogSlice,
-        viewerStaleNotice;
+        viewerStaleNotice,
+        ViewerCommandVerdict,
+        viewerCommandPolicy,
+        viewerCommandRefusal;
 export 'session_commands.dart' show AgentCliSessionCommands;
 
 // W4-6 providers-a: the former parts below are real libraries now.
@@ -1340,6 +1343,13 @@ class AgentCli {
   /// cannot impersonate a dead owner because this differs.
   @internal
   late final String leaseBootId = FileSessionLeaseStore.newBootId();
+
+  /// The two-phase open (gh-2764 AC1): the resumed session loaded with
+  /// its resume-cap DEFERRED — the cap (an owner effect: LM pass, trim
+  /// receipt, compaction records) runs only after the lease claim, and
+  /// never for a viewer. [capResumedContextIfOwner] consumes this.
+  @internal
+  bool resumeCapPending = false;
 
   /// Consecutive lease-heartbeat IO failures (#2257): the alarm counter —
   /// a hiccup keeps ownership and retries; persistence re-alarms every
