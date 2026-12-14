@@ -535,10 +535,14 @@ Uint8List _probeOf(Uint8List bytes, int within) {
 
 const int _probeBudget = 512;
 
+/// The rewrite probe carried out of a ranged chunk: the absolute start
+/// offset and the capped first-slice of the chunk's LAST complete line.
+typedef _LastLineProbe = ({int start, Uint8List probe});
+
 /// After consuming [consumed] bytes of [chunk], the absolute start offset
 /// and probe of the chunk's LAST complete line; null when the chunk has
 /// none.
-({int start, Uint8List probe})? _lastProbeOfChunk(
+_LastLineProbe? _lastProbeOfChunk(
   Uint8List chunk,
   int chunkAbsoluteStart,
   int consumed,
