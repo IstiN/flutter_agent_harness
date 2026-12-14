@@ -1603,20 +1603,11 @@ final class StructuredCompactor {
   }
 
   Future<_LedgerView?> _buildView() async {
-    // gh-2759 BranchBasisView: ONE branch-complete basis — the branch
-    // path (which includes below-window `_appendedBelow` records) feeds
-    // BOTH the visible-range projection and the seq index, so ledger
-    // entries, range picking, marker aliases and receipt counts all
-    // describe the same records that will be summarized and persisted.
-    final branch = await session.getBranch();
+    final (:branch, :seqs) = await session.branchCompleteBasis();
     final path = classicTransform(branch);
     final viewState = buildStructuredViewState(path);
     final visible = visibleStructuredPath(path, viewState);
     if (visible.isEmpty) return null;
-    final seqs = RecordSeqIndex.branchComplete(
-      branch: branch,
-      entries: await session.getEntries(),
-    );
     return _LedgerView(
       buildContextLedger(visiblePath: visible, seqs: seqs, cache: _ledgerCache),
       viewState,

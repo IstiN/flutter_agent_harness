@@ -1941,7 +1941,13 @@ extension OverWindowContinuation on AgentCli {
     final session = this.session;
     final recoverables = session == null
         ? ''
-        : hiddenRecoverablesSummary(await session.getEntries());
+        : hiddenRecoverablesSummary(
+            // gh-2759 rework: the SAME branch-complete basis the context
+            // markers were rendered with — the notice names compact_expand
+            // spans, so it must not number the resident window while the
+            // markers number the full branch.
+            (await session.buildTranscriptProjection()).index,
+          );
     // The notice CLASS follows the stop that armed the funnel
     // ([contextStopIsProbableOverflow]): the guard's "request was NOT
     // sent" story would be false for a probable-overflow refusal, which

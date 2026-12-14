@@ -38,6 +38,16 @@ typedef ListListRecordSeqIndexTriple = (
   List<int?>,
   RecordSeqIndex,
 );
+
+/// gh-2759 BranchBasisView: the branch-complete basis pair — the raw
+/// branch path (which walks the below-window `_appendedBelow` records)
+/// plus the seq index built over it and the resident entries. One basis
+/// feeds the engine's ledger, range picking, marker aliases and receipt
+/// counts (see [Session.branchCompleteBasis]).
+typedef BranchCompleteBasis = ({
+  List<SessionRecord> branch,
+  RecordSeqIndex seqs,
+});
 typedef ThinkingLevelModelActiveToolNames = ({
   String thinkingLevel,
   SessionModelPin? model,
@@ -727,6 +737,21 @@ final class Session {
     return record.id;
   }
 
+  /// gh-2759 BranchBasisView: the ONE branch-complete basis for the
+  /// structured compaction engine — see [BranchCompleteBasis]. (The union
+  /// rules live on [RecordSeqIndex.branchComplete]; the transcript
+  /// renderer's twin unions the classic-hidden records too.)
+  Future<BranchCompleteBasis> branchCompleteBasis() async {
+    final branch = await getBranch();
+    return (
+      branch: branch,
+      seqs: RecordSeqIndex.branchComplete(
+        branch: branch,
+        entries: await getEntries(),
+      ),
+    );
+  }
+
   /// Rebuilds the model context from the active branch: messages in branch
   /// order, with compaction, branch-summary, and custom-message records
   /// projected per pi's `buildSessionContext` + `convertToLlm`.
@@ -1185,9 +1210,9 @@ final class Session {
       // boundary priced the PRE-fold projection — the per-open freshness
       // exemption vouches for anchors whose request this projection
       // produced, and after the fold it no longer renders that request.
-      // Anchors genuinely after the boundary stay vouchable (the
-      // gh-2237 live-turn rule); loaded anchors after it keep the
-      // truncation curation below.
+      // Fresh anchors genuinely after the boundary stay vouchable (the
+      // gh-2237 live-turn rule); loaded anchors after it stay under the
+      // truncation curation — reset below, as without a fresh boundary.
       if (boundary >= 0 && _appendedSinceOpen.contains(path[boundary].id)) {
         return {
           for (var i = 0; i <= boundary; i++) path[i].id,

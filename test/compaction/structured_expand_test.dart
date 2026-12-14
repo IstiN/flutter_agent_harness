@@ -569,7 +569,7 @@ void main() {
         ToolResultMessage(
           toolCallId: 'c2',
           toolName: 'read',
-          content: [TextContent(text: 'scan done\n${'x' * 800}')],
+          content: [TextContent(text: 'scan done\n${'x' * 1600}')],
           isError: false,
           timestamp: DateTime.utc(2026),
         ),
