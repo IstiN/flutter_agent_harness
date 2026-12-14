@@ -699,6 +699,73 @@ void main() {
       expect(wakes, 0);
     });
 
+    test('mailbox-form sends to a stood-down child are refused too — the '
+        'delivery guard resolves the address back to the handle '
+        '(gh-2761 review)', () async {
+      final fabric = _FakeFabric();
+      final manager = SubagentManager(
+        parentSessionId: 'sess1',
+        messaging: fabric,
+      )..mailboxPrefix = 'sess1';
+      await manager.register(
+        id: 'zombie',
+        name: 'zombie',
+        agentType: 'task',
+        task: 't',
+      );
+      await manager.update('zombie', status: SubagentStatus.completed);
+      await mailTo(manager, fabric, 'zombie', 'review round 1');
+      expect(
+        await cancelSubagentWithoutJob(id: 'zombie', manager: manager),
+        contains('stood down'),
+      );
+
+      // The mailbox-address form (`<prefix>/<childId>`) must hit the same
+      // refusal as the bare child id — resolving it to the mailbox used
+      // to skip the handle lookup entirely.
+      expect(
+        () => manager.enqueueMessage(
+          'sess1/zombie',
+          SubagentMessage(
+            fromId: 'parent',
+            text: 'one more review',
+            sentAt: '2026-09-26T10:05:00Z',
+          ),
+        ),
+        throwsStateError,
+      );
+      expect(await fabric.peek('sess1/zombie'), isEmpty);
+    });
+
+    test('a running row with no live runner drains its inbox too — a dead '
+        'box must not keep listing mail (gh-2761 review)', () async {
+      final fabric = _FakeFabric();
+      final manager = SubagentManager(
+        parentSessionId: 'sess',
+        messaging: fabric,
+      );
+      await manager.register(
+        id: 'orphan',
+        name: 'orphan',
+        agentType: 'task',
+        task: 't',
+      );
+      await manager.update('orphan', status: SubagentStatus.running);
+      await mailTo(manager, fabric, 'orphan', 'mid-run steering');
+
+      final text = await cancelSubagentWithoutJob(
+        id: 'orphan',
+        manager: manager,
+      );
+
+      expect(text, contains('tombstoned'));
+      expect(text, contains('marked undelivered'));
+      final handle = manager['orphan']!;
+      expect(handle.status, SubagentStatus.aborted);
+      expect(handle.error, contains('no live runner'));
+      expect(await fabric.peek(manager.mailboxOf('orphan')), isEmpty);
+    });
+
     test(
       'failed rows keep their honest cancel report (no stand-down)',
       () async {

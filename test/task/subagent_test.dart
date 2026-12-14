@@ -65,7 +65,9 @@ void main() {
             ..status = SubagentStatus.running
             ..tokens = 500
             ..modelId = 'mini';
-      expect(handle.statusLine, contains('🔄 running'));
+      // The running glyph routes through the symbol table (gh-1446 AC8),
+      // like every other status glyph.
+      expect(handle.statusLine, contains('◐ running'));
       expect(handle.statusLine, contains('500t'));
       expect(handle.statusLine, contains('mini'));
     });

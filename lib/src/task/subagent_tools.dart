@@ -185,7 +185,7 @@ AgentTool _taskCancelTool(
 /// Cancels the subagent named [id] when its id names no live background
 /// [TaskJob] (issue #332) — the ONE helper both cancel surfaces (the
 /// `task_cancel` tool and `/tasks cancel`) route through, so their wording
-/// can never diverge. Three honest outcomes:
+/// can never diverge. Four honest outcomes:
 ///
 /// - a child running inline on [executor] (a blocking-batch spawn or an
 ///   in-flight resume — these have NO TaskJob by design) is aborted through
@@ -194,7 +194,14 @@ AgentTool _taskCancelTool(
 ///   child and lock steering/task_send out until self-heal.
 /// - a registry row whose runner died with a previous host process (no
 ///   live runner ANYWHERE) is tombstoned [SubagentStatus.aborted] — cancel
-///   must always be able to clear a 'running' row.
+///   must always be able to clear a 'running' row. Pending inbox mail is
+///   drained with the tombstone (undelivered, host-visible): an aborted
+///   box must not keep listing mail in `agent_directory` that no loop
+///   will ever consume (gh-2761 review).
+/// - a settled `completed` row is STOOD DOWN (gh-2761): pending mail
+///   drains and the row tombstones aborted, so the wake-on-mail sweep —
+///   which deliberately re-raises completed children holding mail — can
+///   never resurrect it.
 /// - anything else reports honestly (terminal state / unknown id).
 Future<String> cancelSubagentWithoutJob({
   required String id,
@@ -231,7 +238,8 @@ Future<String> cancelSubagentWithoutJob({
     }
     return 'subagent $id already ${handle.status.name}';
   }
-  await manager!.update(
+  await manager!.drainMessages(id);
+  await manager.update(
     id,
     status: SubagentStatus.aborted,
     error:
@@ -239,7 +247,8 @@ Future<String> cancelSubagentWithoutJob({
         '(the host session restarted before this child settled)',
   );
   return 'tombstoned subagent $id as aborted — no live runner existed '
-      '(interrupted before start), registry row cleared';
+      '(interrupted before start), registry row cleared, pending inbox '
+      'mail marked undelivered';
 }
 
 /// `agent_directory` — the messaging fabric's phone book: the mailboxes

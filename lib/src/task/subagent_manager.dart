@@ -596,6 +596,11 @@ final class SubagentManager {
   /// local handle. Aborted children refuse messages; remote `a2a:` children
   /// refuse them too (nothing drains their local inbox — see the guard).
   Future<void> _guardRecipient(String id, SubagentHandle? handle) async {
+    // A mailbox-form id (`<prefix>/<childId>`) resolves to the child's
+    // mailbox address, so the caller's handle lookup missed — recover the
+    // local handle behind the address or the refusal checks below are
+    // skipped (gh-2761 review).
+    handle ??= _handleForAddress(id);
     if (!await _isDeliverable(id, handle)) {
       // A hub-shaped target while the hub is still connecting is a
       // transient state, not an unknown recipient: say so, so the model
@@ -648,6 +653,22 @@ final class SubagentManager {
           'its task text');
     }
     return null;
+  }
+
+  /// The local child a MAILBOX-form id (`<mailboxPrefix>/<childId>`)
+  /// addresses, or null. The delivery guard must see through the mailbox
+  /// form: address resolution resolves a `<prefix>/<child>` send to the
+  /// child's mailbox ADDRESS (not the bare child id), and a null handle
+  /// skips the refusal checks entirely — mail to a stood-down (aborted)
+  /// child would land in its drained inbox and the stale directory entry
+  /// would launch the detached headless wake of its session (gh-2761
+  /// review). Null outside our own prefix: cross-session mailboxes are
+  /// the other process's authority.
+  SubagentHandle? _handleForAddress(String id) {
+    if (mailboxPrefix.isEmpty || !id.startsWith('$mailboxPrefix/')) {
+      return null;
+    }
+    return _handles[id.substring(mailboxPrefix.length + 1)];
   }
 
   /// Whether [id] resolves on the routing (hub) transport — consulted only

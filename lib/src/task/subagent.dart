@@ -351,13 +351,7 @@ final class SubagentHandle {
         // symbol table — no hardcoded `⏳` outside tui_symbols.dart.
         parts.add('${FaThemeController.instance.sym('status.pending')} queued');
       case SubagentStatus.running:
-        // gh-2761: a queued-mail wake reads differently from an
-        // orchestrator-driven run — the zombie loop shape is visible.
-        parts.add(
-          lastResumeSource == childInboxWakeResumeSource
-              ? '🔄 running via mail wake'
-              : '🔄 running',
-        );
+        parts.add(_runningLine);
       case SubagentStatus.idle:
         parts.add('✋ idle');
       case SubagentStatus.completed:
@@ -377,5 +371,17 @@ final class SubagentHandle {
     if (compactionError != null) parts.add('compaction failing');
     if (modelId != null) parts.add(modelId!);
     return parts.join(' · ');
+  }
+
+  /// The `running` line (gh-2761): a queued-mail wake reads differently
+  /// from an orchestrator-driven run, so `task_status` shows a zombie
+  /// resurrection as such instead of reading as an honest runner.
+  String get _runningLine {
+    // gh-1446 AC8: the glyph resolves through the central symbol table —
+    // no hardcoded emoji outside tui_symbols.dart.
+    final glyph = FaThemeController.instance.sym('status.running');
+    return lastResumeSource == childInboxWakeResumeSource
+        ? '$glyph running via mail wake'
+        : '$glyph running';
   }
 }
