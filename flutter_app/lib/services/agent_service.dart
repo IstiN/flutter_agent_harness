@@ -20,6 +20,7 @@ import 'package:flutter_agent_harness/flutter_agent_harness.dart';
 import 'power_guard.dart';
 
 import 'app_log.dart';
+import 'agent_service_notice_wiring.dart';
 import 'app_config_loader.dart';
 import 'image_registry_loader.dart';
 import 'memory_config_loader.dart';
@@ -327,9 +328,9 @@ class AgentService extends ChangeNotifier
     activeBaseUrlValue = agent.state.model.baseUrl;
     activeApiKey = '';
     _wireImageDropNotice();
-    _wireTextOnlyImageDropNotice();
-    _wireOperativePinNotice();
-    _wireDeliverySloNotice();
+    wireTextOnlyImageDropNotice();
+    wireOperativePinNotice();
+    wireDeliverySloNotice();
     this.redactor = redactor;
     attachRedactor(redactor, bootSecrets);
     // gh-1077: the store-backed roles resolver — identical construction
@@ -390,32 +391,6 @@ class AgentService extends ChangeNotifier
       if (view != null) chatImageNotice.value = view;
     };
     imageDropReportNotice = armedImageDropReporter;
-  }
-
-  /// gh-1409 P4/P5/P6: pin notices (budget drops, lifecycle
-  /// supersedes/drops, AC3 repairs) must never be silent either — same
-  /// AppLog surface as the drop notices above.
-  static void _wireOperativePinNotice() {
-    operativePinNotice = (notice) => AppLog.i('skills', notice);
-  }
-
-  /// Text-only model image drops must never be silent either (issue #638):
-  /// same AppLog surface as the cap-drop notice above.
-  static void _wireTextOnlyImageDropNotice() {
-    textOnlyImageDropNotice = (dropped) {
-      AppLog.i(
-        'images',
-        '$dropped image(s) dropped — model declared text-only',
-      );
-    };
-  }
-
-  /// Delivery SLO stages must never be silent (issue #647 AC6): the app
-  /// surface is AppLog (`logs/app.log`), same rule as the drop notices
-  /// above. Armed from every constructor (public, `withEnv`, relay base
-  /// delegates here).
-  static void _wireDeliverySloNotice() {
-    deliverySloSink = (line) => AppLog.i('slo', line);
   }
 
   /// Relay-mode base construction (issue #34 item 1): builds the shell the
@@ -734,7 +709,7 @@ class AgentService extends ChangeNotifier
        sessionsRoot = sessionsRoot {
     maybeCurrent = this;
     // Issue #522: deletions refuse sessions with a live CLI heartbeat.
-    this.repo = JsonlSessionRepo(
+    repo = JsonlSessionRepo(
       fs: env,
       sessionsRoot: sessionsRoot,
       parseExecutor: parseExecutor,
@@ -742,9 +717,9 @@ class AgentService extends ChangeNotifier
       persistTransform: _persistTransform,
     );
     _wireImageDropNotice();
-    _wireTextOnlyImageDropNotice();
-    _wireOperativePinNotice();
-    _wireDeliverySloNotice();
+    wireTextOnlyImageDropNotice();
+    wireOperativePinNotice();
+    wireDeliverySloNotice();
     providerKindValue = config.providerKind;
     activeBaseUrlValue = config.baseUrl;
     activeApiKey = config.apiKey;
