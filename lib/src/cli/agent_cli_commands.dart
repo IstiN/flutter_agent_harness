@@ -50,6 +50,7 @@ import 'prompt_templates.dart';
 // envelope crypto — pure, shared with the headless export.
 import 'terminal_setup.dart';
 import 'tui_chrome.dart';
+import 'tui_theme.dart';
 
 import 'agent_cli.dart';
 
@@ -115,6 +116,18 @@ extension SlashCommandDispatch on AgentCli {
   }) async {
     final command = trimmed.split(commandWhitespace).first;
     final rest = trimmed.substring(command.length).trim();
+    // gh-2764 (AC2/E10): the CENTRAL viewer gate. A viewer runs
+    // read-only/local commands and the explicit switch family; every
+    // driver-shaped command is refused loudly BEFORE any handler can
+    // touch the owner's session (never executed against a cached
+    // branch).
+    if (viewer != null) {
+      final verdict = viewerCommandPolicy(command);
+      if (verdict == ViewerCommandVerdict.refused) {
+        io.writeln(tuiError(viewerCommandRefusal(command)));
+        return;
+      }
+    }
     if (await _handleInfoCommand(command, rest)) return;
     if (await _handleModelProviderCommand(command, rest)) return;
     if (await _handleSessionSwitchCommand(command, rest)) return;

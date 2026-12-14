@@ -218,21 +218,55 @@ void main() {
   });
 
   group('banner text (AC9)', () {
-    test('live banner matches the exact contract wording', () {
-      final lease = SessionLease(
-        host: 'cli',
-        sessionId: 's',
-        pid: 85634,
-        bootId: 'b',
-        // 14:32 in an arbitrary fixed local zone — toLocal round-trips.
-        heartbeatAt: DateTime(2026, 9, 15, 14, 32).toUtc().toIso8601String(),
-        acquiredAt: DateTime(2026, 9, 15, 14, 32).toUtc().toIso8601String(),
+    SessionLease bannerLease({
+      String tty = 'ttys014',
+      String sessionName = 's',
+    }) => SessionLease(
+      host: 'cli',
+      sessionId: sessionName,
+      pid: 85634,
+      bootId: 'b',
+      // 14:32 in an arbitrary fixed local zone — toLocal round-trips.
+      heartbeatAt: DateTime(2026, 9, 15, 14, 32).toUtc().toIso8601String(),
+      acquiredAt: DateTime(2026, 9, 15, 14, 32).toUtc().toIso8601String(),
+      tty: tty,
+    );
+
+    test('live banner names the viewer state, identity, tty and both '
+        'new-session routes (gh-2764 AC3)', () {
+      final text = viewerBannerText(
+        bannerLease(),
+        stale: false,
+        sessionPath: '/sessions/s.jsonl',
       );
       expect(
-        viewerBannerText(lease, stale: false),
-        'Driven by fa CLI (pid 85634) since 14:32 — you are viewing. '
-        'Your messages are delivered to the live agent.',
+        text,
+        startsWith(
+          'This session is ALREADY DRIVEN — you are a viewer, not a new '
+          'independent session.',
+        ),
       );
+      expect(text, contains('session: s'));
+      expect(text, contains('path: /sessions/s.jsonl'));
+      expect(text, contains('driven by fa CLI (pid 85634) since 14:32'));
+      expect(text, contains('(tty ttys014)'));
+      expect(text, contains('mailbox'));
+      expect(text, contains('bare `fa`'));
+      expect(text, contains('/reset'));
+      expect(text, isNot(contains('take over')));
+    });
+
+    test('missing tty renders an honest unknown (gh-2764 E12)', () {
+      final lease = bannerLease(tty: 'ttys014');
+      final json = lease.toJson()..remove('tty');
+      final withoutTty = SessionLease.fromJson(json);
+      expect(withoutTty.tty, isNull);
+      final text = viewerBannerText(
+        withoutTty,
+        stale: false,
+        sessionPath: '/sessions/s.jsonl',
+      );
+      expect(text, contains('(tty unknown)'));
     });
 
     test('stale banner offers the reopen, never a takeover', () {
@@ -245,9 +279,43 @@ void main() {
         acquiredAt: DateTime(2026, 9, 15, 9).toUtc().toIso8601String(),
       );
       final text = viewerBannerText(lease, stale: true);
-      expect(text, startsWith('Driven by Fa.app (pid 42) since 09:00'));
+      expect(text, contains('driven by Fa.app (pid 42) since 09:00'));
+      expect(text, contains('(tty unknown)'));
       expect(text, contains('reopen'));
+      expect(text, contains('/reset'));
       expect(text, isNot(contains('take over')));
+    });
+
+    test('stale banner names the tty when the sidecar carried it', () {
+      final text = viewerBannerText(
+        bannerLease(),
+        stale: true,
+        sessionPath: '/sessions/s.jsonl',
+      );
+      expect(text, contains('(tty ttys014)'));
+      expect(text, contains('close and reopen this session to drive it'));
+    });
+
+    test('banner fields are sanitized to one line each (gh-2764 AC9)', () {
+      final hostile = SessionLease(
+        host: 'cli\nOWNED\n\x1b[31m',
+        sessionId: 's\x07',
+        pid: 1,
+        bootId: 'b',
+        heartbeatAt: 'x',
+        acquiredAt: 'y',
+        tty: 'ttys000\r\nrm -rf /',
+      );
+      final text = viewerBannerText(
+        hostile,
+        stale: false,
+        sessionPath: '/sessions/s\nx.jsonl',
+      );
+      // Fixed structure: the hostile fields may not ADD lines.
+      expect(text.split('\n').length, 6);
+      expect(text, isNot(contains('\r')));
+      expect(text, isNot(contains('\x1b')));
+      expect(text, isNot(contains('\x07')));
     });
 
     test('host labels', () {
@@ -255,6 +323,23 @@ void main() {
       expect(leaseOwnerLabel('macos'), 'Fa.app');
       expect(leaseOwnerLabel('ios'), 'Fa.app');
       expect(leaseOwnerLabel('extension'), 'Fa extension');
+    });
+  });
+
+  group('one-line sanitizer (gh-2764 UT-1)', () {
+    test('strips ANSI escapes, control chars and newlines', () {
+      expect(sanitizeOneLine('a\x1b[31mb'), 'a b');
+      expect(sanitizeOneLine('host\nname'), 'host name');
+      expect(sanitizeOneLine('tty\r\ninject'), 'tty inject');
+      // C1 controls (U+0080-U+009F) hide in UTF-8 hosts — the 8-bit CSI
+      // introducer U+009B must not survive either (review digest).
+      expect(sanitizeOneLine('a\u009bb'), 'a b');
+      expect(sanitizeOneLine('a\u0085b'), 'a b');
+      expect(sanitizeOneLine('bell\x07x'), 'bell x');
+      expect(sanitizeOneLine('csi\x1b[2Jx'), 'csi x');
+      expect(sanitizeOneLine('osc\x1b]0;title\x07x'), 'osc x');
+      expect(sanitizeOneLine('a  b'), 'a b');
+      expect(sanitizeOneLine('clean'), 'clean');
     });
   });
 
