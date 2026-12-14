@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-14T20:54:42.389Z",
+  "ticketKey": "gh-2763",
+  "headSha": "ca3f1424adc3713e3cbc4b5d2b4744059716403c",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:9aeb6b0a8661931e",
+      "size": 582
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:356bb3b8a8f3e482",
+      "size": 122014
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:3807f53e03562106",
+      "size": 341047
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:f7fde324cd522232",
+      "size": 1194
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:2acc28e48ff04748",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:332c1d01e359badb",
+      "size": 20621
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:edfb8a87be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:32256b4ec511178a",
+      "size": 480
+    },
+    "request.md": {
+      "hash": "fnv1a64:92173892b3bb3acb",
+      "size": 29725
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:5fa72e45c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:a5ec8a1b2890cb1f",
+      "size": 29981
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:92173892b3bb3acb",
+      "size": 29725
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:4be1a1f4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: AC5 unmet — legacy/wrapped repetition error still renders the exhaustion story**\n\nTicket gh-2763 AC5 requires: *\"defensive formatting of a legacy/wrapped\nrepetition error must also name repetition rather than `endpoint kept\nfailing`\"* (same requirement in Architecture §3, pinned fact F9, and test row\nUT-4: \"Console/TUI/headless repetition renderer **and legacy wrapped error**;\nfixed text, no forbidden phrases\").\n\nThe implementation only matches the head-of-message\n`Provider finish_reason: <word>` shape. A wrapped shape like the actual\nincident line\n\n```\nProvider retry chain exhausted after 3 attempt(s) over 238s - the endpoint kept failing (last: Provider finish_reason: repeat)\n```\n\nfalls through to the `unclassified` passthrough, whose console line still\ncontains `exhausted` / `the endpoint kept failing` — exactly the forbidden\nwording AC5 bans for a user-facing repetition error. The new test at\n`test/cli/provider_error_classification_test.dart:440` **pins this\nnon-compliant behavior as expected** (\"pinned so the normal path's invariant\nis observable against the legacy shape\").\n\nThis shape is reachable for resumed/upgraded sessions re-rendering stored\nerrors (the incident session itself), and any host wrapper that composes the\nverdict into a larger message.\n\nFix: classify the wrapped shape as repetition too (e.g. scan for the\n`Provider finish_reason: ` marker inside the compacted message when the head\nmisses, and render the fixed repetition template), and flip the pinned test to\nassert the repetition category with no forbidden phrases."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:6eeeec87",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the soft-window regime bypasses the failed-turn recovery framing**\n\n`onTriggered?.call()` fires only on the `_autoCompactTrigger` path, but\n`maybeAutoCompact` returns earlier at `if (_softWindow) return\n_softWindowRelief(tokens);` (agent_cli_compaction.dart:723). In the\nsoft-window regime (gh-241) a repetition turn at/over the window therefore:\n\n- runs recovery relief **without** the `recovering context after a failed\n  repetition turn` announce and without the honest tail line, and\n- logs `recovery=below-trigger` in the diagnostic although a relief pass\n  **did** run — a misleading record (ticket AC6: at/over trigger the output\n  order must be repetition error → recovery-start notice → recovery result,\n  with the pass inside the failed-turn framing).\n\nDefault-config sessions are unaffected, but the framing contract silently\nbreaks for soft-window sessions. Fix: thread the hook through\n`_softWindowRelief` (or fire it on that branch too) so the framing wraps the\nrelief pass there as well."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:30d47b55",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: use the shared predicate here too — this site re-derives its negation by hand**\n\n`retryClass == FinishReasonClass.terminal || retryClass ==\nFinishReasonClass.nonReplayable` is a hand-rolled copy of\n`!finishReasonClassReplays(retryClass)`. The ticket's core invariant is that\nthe replay decision lives in ONE shared predicate (\"the ONE decision the\ntransient ladder, the mid-answer wrapper, the fallback chain, and the queue\nclassifier consult\") — the transient ladder and the fallback already call it,\nand the `QueueDeathKind.finishReason` branch right below already uses\n`finishReasonClassReplays(retryClass)`.\n\nA future fifth finish class would silently advance the queue from this hand\nrolled site unless someone remembers it. Behavior today is identical, so:\n\n```dart\nif (retryClass != null && !finishReasonClassReplays(retryClass)) return null;\n```"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:0fc0ffae",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: `??=` keeps the first headless run's clock across sequential runs**\n\n`repetitionFailureAt ??= DateTime.now()` never resets on a second\n`runHeadless` on the same instance (a wake/continuation loop or a test\nharness reusing one CLI — the same reuse gh-1589 guards against). The second\nrun's recovery diagnostic then reports `elapsed_ms` measured from the FIRST\nrun's start. The REPL path resets per turn in `beginUserPrompt`; mirror that\nhere with a plain `=` (or reset it next to the per-run resets at the top of\n`runHeadless`)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:3e115b43",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `c2bb3b9`. Both offenders dropped below the ratchet by extraction:\n\n- `runHeadless` (was 14): the repetition-arm block is now `armRepetitionFailureFrom(Message?)` on the `AgentCliRun` extension — the same helper the REPL settle (`runPrompt`) calls, so the duplicated settle logic is one function. Complexity 14 → 12 (≤ 12.0).\n- `classifyProviderFailure` (was 13): the whole head-of-message `Provider finish_reason:` family moved into `_finishFamilyFailure(...)`, and the new AC5 embedded-marker scan lives in its own `_embeddedNonReplayableWord(...)` helper. Complexity 13 → 10.\n\nBehavior unchanged for the head path (the helpers return the same `ClassifiedProviderError`s); the full suite and the CRAP job on this commit are the proof."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:83aeef53",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `c2bb3b9` — the reviewer read of AC5 is correct and the hedge is retracted: `classifyProviderFailure` now scans the compacted message for an embedded `Provider finish_reason: ` marker when the head misses, and a catalogued non-replayable word promotes the message to `repetitionLoop` with the fixed template. The word ends at the wrapper's `)`, the detail separator, a quote or a newline, so only the raw finish word is classified — never the surrounding payload.\n\nThe pinned non-compliant test was flipped (`provider_error_classification_test.dart`, `a legacy wrapped/exhaustion story naming repeat renders the repetition template, never the exhaustion story (AC5)`): the incident's exact line (`Provider retry chain exhausted after 3 attempt(s) over 238s - the endpoint kept failing (last: Provider finish_reason: repeat)`) now asserts `repetitionLoop` + `finish_reason: repeat` with `exhausted`, `the endpoint kept failing`, `attempt(s)` and `238s` all absent from the line. A control test pins that an embedded non-replayable-incompatible word (`network_error`) does NOT promote the message, so other embedded finish words keep today's classification."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:51b10b8b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `c2bb3b9`. `maybeAutoCompact` now threads `onTriggered` into the soft-window branch: `if (_softWindow) return _softWindowRelief(tokens, onTriggered: onTriggered)`, and `_softWindowRelief` fires the hook only after its skip branches (unmeasured estimate, no-op latch) — i.e. exactly when `relieveOverWindow` will actually run. The regime's hide-only cut IS the recovery pass, so the announce → pass → `context recovery complete; original turn failed` order now holds there too, and the diagnostic logs `recovery=pass` instead of the misleading `below-trigger` when the relief succeeds. Default-config sessions are untouched (the hook is `null` from every other caller, including the boot-cap calls at the other two `_softWindowRelief` sites)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:f33ac076",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `c2bb3b9` — exactly the suggested form: `if (retryClass != null && !finishReasonClassReplays(retryClass)) return null;`. The hand-rolled negation is gone; the queue classifier now consults the same shared predicate as the ladder, the mid-answer wrapper and the fallback, so a future fifth finish class cannot silently advance the queue. Queue suite green (no behavior change today)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:18b777a6",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `c2bb3b9` — the arm helper uses a plain `repetitionFailureAt = DateTime.now()` (and resets `repetitionLoopFailureTurn` with it), so a second `runHeadless` on the same instance measures its own turn's elapsed, matching the REPL's per-turn reset in `beginUserPrompt`. The `??=` is gone."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:4fe1bfeb",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the soft-window framing fix landed untested**\n\nThe F3 fix threads `onTriggered` into `_softWindowRelief` (this hunk fires the\nhook after every skip branch — code-verified correct), but no test exercises\nit: nothing in `test/` drives a repetition turn through the soft-window\nregime, and `onTriggered` has zero assertions anywhere in the suite. The\ndefault-config framing (IT-6) is pinned, the regime variant is not.\n\nWhy it matters: `_softWindowRelief` is shared by the pre-flight, boot-cap and\npost-run call sites, and its skip branches (unmeasured estimate, no-op latch)\nsit ABOVE the hook — exactly the mis-timing F3 described. A future refactor\nthat moves the hook above a skip branch, or drops the parameter, silently\nre-breaks AC6's framing for soft-window sessions with no failing test.\n\nFix: add the regime twin of IT-6 — a repetition turn in the soft-window regime\nat/over the window asserting the exact order (`recovering context after a\nfailed repetition turn` → relief → `context recovery complete; original turn\nfailed`), the `recovery=pass` diagnostic, and that below-window/sub-trigger\nsessions print no announce."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:c7938c28",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `3182b48` — the regime twins of IT-6/IT-7 now pin the framing in `test/cli/gh2763_repeat_recovery_test.dart`:\n\n- **IT-6 regime twin** (`over the window in the soft-window regime — the framing wraps the hide-only relief, recovery=pass, exit 1`): a repetition turn in the regime at/over the window asserts the exact order (`finish_reason: repeat` error → `recovering context after a failed repetition turn` → `context recovery complete; original turn failed`), that the failed ANSWER ran exactly once (the relief is the hide-only cut, never a re-ask), and that the fa.log diagnostic reads `recovery=pass` (never `below-trigger`) with the headless exit still 1. The fixture arithmetic is documented in the file (the CLI's real fixed overhead ≈1057 est; window 1900/reserve 400; a seeded old exchange gives the trim valve real tokens to drop so the relief genuinely succeeds — announce only fires past `_softWindowRelief`'s skip branches, exactly the mis-timing the finding describes).\n- **IT-7 regime twin** (`regime but below the window — the stand-down branch prints no announce and runs no pass`): the regime's stand-down (request under the window) prints no announce, runs no pass (one model call), and the diagnostic honestly reads `recovery=below-trigger`.\n\nA refactor that moves the hook above a skip branch or drops the parameter now fails these tests. The full touched-suite set (217 tests across the CLI/provider/model-roles/providers/types files) is green on this commit; the round-1 infra red (shard 3/4 `CreateArtifact` ECONNRESET) needed no code change — this push is the re-run trigger on the new head."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:850734fc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — the loc gate fails: this file is 2946 lines > max 2800**\n\nThe `CRAP + duplication` job fails on commit `d58477a0` (run 49360734227,\nexit code 2). Max CRAP is green again (12.00 OK) — the failure moved to the\nbaseline check's `loc` gate:\n\n```\n[FAIL] loc: 1/1391 files over their limit\n  test/providers/transient_retry_stream_test.dart: 2946 lines > max 2800\nGates: 0 passed, 1 failed, 0 warned, 0 skipped\n```\n\nAttribution is unambiguous: `main` holds this file at **2761** lines; this PR\nadded the gh-2763 finish-reason group (+185 lines — this hunk), pushing it to\n**2946**. The violation exists only on this branch (the machine's\n`confirmedBy: \"other-pr\"` classification looks like a mis-attribution — no\nother change touches this file). Round 1 never reported it because the CRAP\nmax failure aborted the job before the `check --baseline` step ran; with CRAP\nfixed, the loc gate now reports.\n\nThe repo's God-file ceiling (AGENTS.md, ≤2800 lines per `.dart`, loc-scope\ncovers `test/`) is a ratchet — only down. Fix by splitting by concern: extract\nthe `gh-2763 — finish_reason=repeat is non-replayable` group (this block,\n~185 lines) into its own file, e.g.\n`test/providers/gh2763_repeat_finish_reason_test.dart` (same helpers via\nimport or a small shared fixture file), which restores the ceiling and keeps\nthe REG-1 ladder suite untouched."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:ddacdd55",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed in `ca3f142` — the gh-2763 finish-reason group is extracted verbatim into its own file, exactly as suggested:\n\n- `test/providers/gh2763_repeat_finish_reason_test.dart` (236 lines): the `gh-2763 — finish_reason=repeat is non-replayable` group — the local `repeatError`/`repeatStream` helpers and IT-1a/IT-1b/REG-1 move untouched, and the file carries the same setUp/tearDown the ladder suite used to stub `transientRetrySleeper`/`transientRetryNotice`/`transientRetryBufferThinking`/`transientRetryAttemptFacts` (REG-1's replay sleeps through the stubbed sleeper, so the hooks ride with the group). The shared fixtures (`testAssistant`, `textTurn`, `FakeStreamFunction`, `testModel`) keep coming from the existing `agent_cli_test_support.dart` import — no new fixture file needed.\n- `test/providers/transient_retry_stream_test.dart` is back to **2727 lines** — below its `main` baseline of 2761, so the loc ratchet is restored with headroom to spare.\n\nVerification on `ca3f142`: both files together run 49 tests green (the 16 ladder-suite tests + the 3 moved gh-2763 tests), and the wider touched-set (199 tests across the CLI/model-roles/providers/types suites) stays green. `dart analyze` clean on both files. The attribution note stands: `confirmedBy: \"other-pr\"` was a mis-attribution — this branch owns the +185 lines, and this commit removes them."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:5204af47",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The `nonReplayable` taxonomy, replay predicate, quarantine and recovery framing are well-implemented and well-tested (150+ tests pass locally), but the CI `CRAP + duplication` job is red at this commit (Max CRAP 14.00 > 12.0 ratchet in `runHeadless` and `classifyProviderFailure`), and ticket AC5's legacy/wrapped repetition rendering is unimplemented — the new test pins the non-compliant behavior as expected.\n\n**Key Issues**:\n- 🚨 CI red: CRAP ratchet exceeded (14.00 / 13.00 > 12.0) in the two functions this PR adds branches to\n- 🚨 AC5 gap: a legacy-wrapped `Provider retry chain exhausted … (last: … finish_reason: repeat)` still renders the exhaustion story instead of the repetition template\n- ⚠️ Soft-window regime bypasses the failed-turn recovery framing and logs a misleading `recovery=below-trigger` diagnostic\n\n**Next Steps**:\n1. Extract the repetition-arm block from `runHeadless` (and a helper for the classification branch) to restore the CRAP ratchet ≤ 12.0; re-run the CRAP job\n2. Handle the legacy/wrapped repetition shape in `classifyProviderFailure` and flip the pinned test (`provider_error_classification_test.dart:440`)\n3. Fire the `onTriggered` hook on the `_softWindowRelief` path too so AC6's framing holds in the soft-window regime"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:f29faf6d",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — CRAP ratchet exceeded (14.00 > 12.0)**\n\nThe `CRAP + duplication` job failed on this exact commit (`2b5210f7`, run\n49322614511): `Max CRAP: 14.00 — FAIL (threshold: 12.00)`. The offenders are\nthe two functions this PR adds branches to:\n\n- `AgentCliRunOrchestration.runHeadless` — CRAP **14.00** (100% cov),\n  `lib/src/cli/agent_cli_run_orchestration.dart:145`\n- `classifyProviderFailure` — CRAP **13.00** (100% cov),\n  `lib/src/cli/provider_error_text.dart:192`\n\nThe gate is a ratchet (`crap4dart.yaml`: threshold `12.0`, \"pushes may only\nmake the codebase BETTER, never worse\"), so the +2 complexity from the new\nrepetition-arm `if` in `runHeadless` (this hunk) and the +1 from the new\n`repetitionLoop` branch in `classifyProviderFailure` push both over the line.\n\nFix: extract the repetition-arm block into a tiny private helper (e.g.\n`void _armRepetitionFailureFrom(Message? lastMessage)` on the extension, used\nby both the REPL settle and `runHeadless` — they are otherwise identical),\nand/or split the `repetitionLoop` branch body out of `classifyProviderFailure`.\nThen re-run the CRAP job green before merge."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:66ace93b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: All five round-1 findings are verified fixed in `ed636de` (CRAP extraction, AC5 wrapped-marker classification, soft-window framing hook, shared queue predicate, clock reset — every disposition cites its hunk, and the CRAP gate is green again). One fresh CI failure remains — `Core tests (shard 3/4)` died on the artifact upload (`Failed to CreateArtifact: ECONNRESET`) **after** 4670 tests passed / 10 skipped, i.e. infrastructure, not code — and the soft-window framing fix itself landed without a pinning test.\n\n**Key Issues**:\n- 🚨 BLOCKING (CI): `Core tests (shard 3/4)` red at `54b508fb` — all 4670 tests green, the job failed only in `CreateArtifact` with `ECONNRESET` (run 49343626122). Infra flake, not a code defect: remedy is a CI re-run of the leg, no code change indicated.\n- ⚠️ The soft-window × repetition framing hook (`agent_cli_compaction.dart:1042`) has no test — a refactor could silently re-break AC6 framing for soft-window sessions.\n\n**Digest** (non-thread, informational):\n- `provider_error_text.dart:386` — `_finishFamilyFailure`'s unknown-word tail duplicates the caller's final `unclassified` return (dup gate green; cosmetic only).\n- `provider_error_text.dart:372` — the embedded-marker scan can in principle be steered by a crafted provider payload embedding the exact marker+word; consequence is bounded (fixed inert template, no payload leak) — acceptable as is.\n- The branch carries two unrelated automated `chore(goldens)` re-captures (session-search-sidebar PNGs) — confirm intentional.\n\n**Next Steps**:\n1. Re-run the failed `Core tests (shard 3/4)` leg (infra `ECONNRESET`; 4670/4670 tests already green)\n2. Add the soft-window regime twin of IT-6 pinning the recovery framing order"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:872accc4",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The round-2 fix for the soft-window framing is verified done — the new IT-6/IT-7 regime twins pin the exact announce → relief → honest-tail order, the `recovery=pass` / `recovery=below-trigger` diagnostics, exit 1, and one-answer-attempt in the regime (all green locally). One CI failure remains, now decoded: the `loc` gate fails because this PR grew `test/providers/transient_retry_stream_test.dart` to 2946 lines (main: 2761) over the 2800 ceiling — it surfaced only now because round 1's CRAP failure aborted the job before the baseline check ran.\n\n**Key Issues**:\n- 🚨 BLOCKING (CI): `CRAP + duplication` red at `d58477a0` — `[FAIL] loc: test/providers/transient_retry_stream_test.dart: 2946 lines > max 2800` (run 49360734227). Max CRAP itself is green (12.00 OK). Fix: extract the gh-2763 group (`:2761`, ~185 lines) into its own test file.\n\n**Next Steps**:\n1. Split the gh-2763 finish-reason group out of `test/providers/transient_retry_stream_test.dart` to restore the ≤2800 loc ceiling, and re-run the `CRAP + duplication` job"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-14:5711d1fa",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The loc-gate fix is verified done — the gh-2763 finish-reason group now lives in its own `test/providers/gh2763_repeat_finish_reason_test.dart` (236 lines), the ladder suite is back under the 2800 ceiling (2946 → 2727), the split is coverage-neutral (all 49 test names preserved), every touched suite passes locally, and the `CRAP + duplication` job is green on `ca3f1424`. One CI failure remains: `PTY/CLI integration (linux, shard 2/3)` lost one test — but to a teardown flake, not this PR.\n\n**Key Issues**:\n- 🚨 BLOCKING (CI, flake): `PTY/CLI integration (linux, shard 2/3)` red at `ca3f1424` (run 49376153946) — 130 passed / 1 failed. The failing test is `dap_slash_flow_test.dart: secret asks masked input and enables DAP for the session`, which died in its own tearDown: `FileSystemException: Deletion failed, path = '/tmp/fah-dap-flow-RSNXWT' (OS Error: Directory not empty, errno = 39)` at `dap_slash_flow_test.dart:37` (`deleteSync`). This PR touches zero DAP files, the test and all its siblings pass locally (7/7 re-run just now), and its shard siblings passed on CI — a temp-dir teardown race. Remedy: re-run the leg; no code change indicated.\n\n**Next Steps**:\n1. Re-run the failed `PTY/CLI integration (linux, shard 2/3)` leg (teardown flake; the suite is green locally and everywhere else)"
+    }
+  ]
+}
