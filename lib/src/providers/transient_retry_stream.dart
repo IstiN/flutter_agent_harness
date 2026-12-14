@@ -1516,7 +1516,10 @@ bool _retryableWireFailure(ErrorEvent event) {
   if (event.reason != StopReason.error) return false;
   final retryClass = finishReasonRetryClass(event.error);
   final transient = retryClass != null
-      ? retryClass != FinishReasonClass.terminal
+      ? // gh-2763: the shared replay predicate — `transient` and `unknown`
+        // replay; `terminal` and `nonReplayable` (the catalogued
+        // repetition-loop class) are final for the answer.
+        finishReasonClassReplays(retryClass)
       : isTransientNetworkError(event.error);
   return transient;
 }

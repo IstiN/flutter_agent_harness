@@ -65,10 +65,16 @@ QueueDeath? classifyQueueDeath(ErrorEvent event) {
     return const QueueDeath(kind: QueueDeathKind.quota, immediate: true);
   }
 
-  // Content_filter family (terminal finish_reason class, issue #312):
-  // never a queue death — the error surfaces verbatim.
+  // Content_filter family (terminal finish_reason class, issue #312)
+  // and the catalogued repetition loop (gh-2763 nonReplayable class):
+  // never a queue death — the error surfaces verbatim. A different
+  // model is not an escape hatch for either verdict. The negation of the
+  // ONE shared replay predicate (gh-2763): a future fifth finish class
+  // cannot silently advance the queue from a hand-rolled copy.
   final retryClass = finishReasonRetryClass(event.error);
-  if (retryClass == FinishReasonClass.terminal) return null;
+  if (retryClass != null && !finishReasonClassReplays(retryClass)) {
+    return null;
+  }
 
   // Quota: the rate-limit patterns own 429/quota wordings; the cooldown
   // follows the structured Retry-After, else the default.
@@ -80,7 +86,9 @@ QueueDeath? classifyQueueDeath(ErrorEvent event) {
   }
 
   // Transient/unknown wire finish_reason after retries (issue #312).
-  if (retryClass != null) {
+  // gh-2763: the nonReplayable class already returned above — only the
+  // replayable classes advance the chain.
+  if (retryClass != null && finishReasonClassReplays(retryClass)) {
     return const QueueDeath(kind: QueueDeathKind.finishReason);
   }
 
