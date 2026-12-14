@@ -291,6 +291,145 @@ void main() {
     });
   });
 
+  group('classifyFinishReason — nonReplayable repetition loop (gh-2763)', () {
+    test('UT-1: normalized exact repeat is the nonReplayable class', () {
+      expect(classifyFinishReason('repeat'), FinishReasonClass.nonReplayable);
+      // The existing trim/case normalization applies to the new entry too.
+      expect(classifyFinishReason('Repeat'), FinishReasonClass.nonReplayable);
+      expect(classifyFinishReason(' REPEAT '), FinishReasonClass.nonReplayable);
+      expect(
+        classifyFinishReason('\trepeat\n'),
+        FinishReasonClass.nonReplayable,
+      );
+    });
+
+    test('UT-1/E1: lookalikes and speculative aliases do NOT match', () {
+      expect(classifyFinishReason('repetition'), FinishReasonClass.unknown);
+      expect(classifyFinishReason('repeatable'), FinishReasonClass.unknown);
+      expect(
+        classifyFinishReason('content_filter_repeat'),
+        FinishReasonClass.unknown,
+      );
+      expect(classifyFinishReason('repeats'), FinishReasonClass.unknown);
+      expect(
+        classifyFinishReason('the model started to repeat'),
+        FinishReasonClass.unknown,
+      );
+    });
+
+    test('UT-1: every legacy entry keeps its class (no semantic drift)', () {
+      const expected = <String, FinishReasonClass>{
+        'network_error': FinishReasonClass.transient,
+        'unexpected_state': FinishReasonClass.transient,
+        'content_filter': FinishReasonClass.terminal,
+        'content_policy_violation': FinishReasonClass.terminal,
+        'policy_violation': FinishReasonClass.terminal,
+        'moderation_blocked': FinishReasonClass.terminal,
+        'prohibited_content': FinishReasonClass.terminal,
+        'refusal': FinishReasonClass.terminal,
+      };
+      expected.forEach((reason, cls) {
+        expect(classifyFinishReason(reason), cls, reason: reason);
+      });
+    });
+
+    test('UT-2: the structured path carries repeat through the message',
+        () {
+      AssistantMessage msg({
+        StopReason stop = StopReason.error,
+        String? errorMessage = 'Provider finish_reason: repeat',
+        String? raw = 'repeat',
+      }) => AssistantMessage(
+        content: const [],
+        api: 'test-api',
+        provider: 'test-provider',
+        model: 'test-model',
+        usage: Usage.zero,
+        stopReason: stop,
+        errorMessage: errorMessage,
+        rawStopReason: raw,
+        timestamp: DateTime.utc(2026),
+      );
+      expect(finishReasonRetryClass(msg()), FinishReasonClass.nonReplayable);
+      // E2 — missing structured provenance never enters the vocabulary.
+      expect(finishReasonRetryClass(msg(raw: null)), isNull);
+      expect(finishReasonRetryClass(msg(errorMessage: null)), isNull);
+      expect(finishReasonRetryClass(msg(stop: StopReason.stop)), isNull);
+      // Prose merely containing "repeat" is outside the vocabulary.
+      expect(
+        finishReasonRetryClass(
+          msg(errorMessage: 'provider kept repeating itself', raw: null),
+        ),
+        isNull,
+      );
+    });
+
+    test('UT-3: the replay predicate replays only transient and unknown',
+        () {
+      expect(finishReasonClassReplays(FinishReasonClass.transient), isTrue);
+      expect(finishReasonClassReplays(FinishReasonClass.unknown), isTrue);
+      expect(finishReasonClassReplays(FinishReasonClass.terminal), isFalse);
+      expect(
+        finishReasonClassReplays(FinishReasonClass.nonReplayable),
+        isFalse,
+      );
+    });
+
+    test('UT-3: decision_new(r) == decision_old(r) for every legacy reason',
+        () {
+      // The predicate must not move ANY legacy reason: the old decision was
+      // `cls != terminal` for classified values; the new one is
+      // `cls == transient || cls == unknown` — equal on the legacy domain.
+      const legacy = [
+        'network_error',
+        'unexpected_state',
+        'content_filter',
+        'content_policy_violation',
+        'policy_violation',
+        'moderation_blocked',
+        'prohibited_content',
+        'refusal',
+        'error',
+        'upstream_restarted',
+        'some_brand_new_word',
+      ];
+      for (final reason in legacy) {
+        final cls = classifyFinishReason(reason);
+        final oldDecision = cls != FinishReasonClass.terminal;
+        final newDecision = finishReasonClassReplays(cls);
+        expect(newDecision, oldDecision, reason: reason);
+      }
+    });
+
+    test('isNonReplayableFinishFailure keys on the structured verdict', () {
+      AssistantMessage msg({
+        StopReason stop = StopReason.error,
+        String? errorMessage = 'Provider finish_reason: repeat',
+        String? raw = 'repeat',
+      }) => AssistantMessage(
+        content: const [],
+        api: 'test-api',
+        provider: 'test-provider',
+        model: 'test-model',
+        usage: Usage.zero,
+        stopReason: stop,
+        errorMessage: errorMessage,
+        rawStopReason: raw,
+        timestamp: DateTime.utc(2026),
+      );
+      expect(isNonReplayableFinishFailure(msg()), isTrue);
+      expect(
+        isNonReplayableFinishFailure(
+          msg(raw: 'content_filter', errorMessage: 'Provider finish_reason: '
+              'content_filter'),
+        ),
+        isFalse,
+      );
+      expect(isNonReplayableFinishFailure(msg(stop: StopReason.stop)),
+          isFalse);
+    });
+  });
+
   group('isBudgetExhaustion (issue #926)', () {
     AssistantMessage errorMsg(
       String text, {

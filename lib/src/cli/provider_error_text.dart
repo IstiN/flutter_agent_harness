@@ -90,6 +90,12 @@ enum ProviderErrorCategory {
   /// finish_reason family (`network_error`).
   network,
 
+  /// The catalogued repetition-loop finish family (gh-2763): the
+  /// provider stopped a repetitive answer and the partial was NOT
+  /// replayed. Final for the answer — recovery is context recovery plus
+  /// a real user submission, never a same-context retry.
+  repetitionLoop,
+
   /// Alive-but-silence: connect / first-byte / mid-stream idle stall
   /// (the gh-1395 taxonomy).
   stall,
@@ -276,6 +282,23 @@ ClassifiedProviderError classifyProviderFailure(
           'check connectivity; transient failures replay automatically',
         ),
         '${ProviderErrorCategory.network.name}:$compact',
+      );
+    }
+    // gh-2763: the catalogued repetition loop. The fixed template names
+    // the loop, the raw word and the no-replay fact; the provider's own
+    // detail never enters the line (it stays in the bounded, redacted
+    // diagnostic channel).
+    if (reasonClass == FinishReasonClass.nonReplayable) {
+      return ClassifiedProviderError._(
+        ProviderErrorCategory.repetitionLoop,
+        line(
+          'repetition loop',
+          'provider stopped a repetition loop (finish_reason: $raw); '
+              'the partial answer was not replayed',
+          'rephrase or start a new request; the context recovers '
+              'automatically when needed',
+        ),
+        '${ProviderErrorCategory.repetitionLoop.name}:$compact',
       );
     }
     // Unknown finish_reason word: unclassified passthrough (never a wrong

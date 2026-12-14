@@ -695,6 +695,7 @@ extension AgentCliCompactionRun on AgentCli {
   Future<bool> maybeAutoCompact({
     bool forceE1Pass = false,
     bool postRun = false,
+    void Function()? onTriggered,
   }) async {
     final session = this.session;
     if (session == null) return false;
@@ -741,6 +742,9 @@ extension AgentCliCompactionRun on AgentCli {
       tokens: tokens,
     );
     if (trigger == null) return false;
+    // gh-2763: the failed-turn recovery announce fires only when a pass
+    // will actually run — the caller's framing wraps the pass exactly.
+    onTriggered?.call();
     pushBusyPhase('Compacting context…');
     logDiagnostic('auto-compact start sid=$logSid tokens=$tokens');
     // gh-2423 C3: the hide snapshot the post-hide notice counts against.
