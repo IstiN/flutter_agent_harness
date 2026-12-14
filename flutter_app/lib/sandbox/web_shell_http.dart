@@ -119,6 +119,24 @@ final class _CurlGetArgs with _WebShellGetPositional {
       case '--fail':
         fail = true;
         return true;
+      case '-S':
+        // curl's show-error only changes progress output. This bounded shell
+        // has no progress meter and always surfaces transport errors.
+        return true;
+    }
+    if (arg.length > 2 && arg.startsWith('-') && !arg.startsWith('--')) {
+      final flags = arg.substring(1);
+      final supported = flags
+          .split('')
+          .every(
+            (flag) => flag == 's' || flag == 'S' || flag == 'L' || flag == 'f',
+          );
+      if (supported) {
+        silent = silent || flags.contains('s');
+        follow = follow || flags.contains('L');
+        fail = fail || flags.contains('f');
+        return true;
+      }
     }
     return false;
   }
