@@ -208,7 +208,7 @@ void main() {
         // sandbox bytes while the durable outbox still carries the full
         // local edit. The next pull must HEAL that copy, not leave it stale
         // forever after the remote upload catches up.
-        (await env.writeFile(path.absolute, 'base')).getOrThrow();
+        (await env.writeFile(path.absolute, 'local')).getOrThrow();
         await engine.pull(scope, identity);
         expect(
           utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
@@ -232,7 +232,7 @@ void main() {
           operationId: () => 'op-new-pending-pull-1',
         );
         await engine.enqueueUpload(scope, identity, path, _bytes('new-local'));
-        (await env.writeFile(path.absolute, 'stale')).getOrThrow();
+        (await env.writeFile(path.absolute, 'new')).getOrThrow();
 
         final pulled = await engine.pull(scope, identity);
 
@@ -286,6 +286,27 @@ void main() {
     );
   }
 
+  test('pending repair never truncates a newer local append', () async {
+    final remote = _FullListingRemoteDriveProvider()
+      ..seed(scope, path, _bytes('base'));
+    final env = MemoryExecutionEnv();
+    final engine = DriveSyncEngine(
+      provider: remote,
+      store: MemoryDriveSyncStore(),
+      env: env,
+      operationId: () => 'op-repair-race-1',
+    );
+    await engine.enqueueUpload(scope, identity, path, _bytes('local-newer'));
+    (await env.writeFile(path.absolute, 'local-newer-plus')).getOrThrow();
+
+    await engine.pull(scope, identity);
+
+    expect(
+      utf8.decode((await env.readBinaryFile(path.absolute)).getOrThrow()),
+      'local-newer-plus',
+    );
+  });
+
   for (final mode in DriveSyncMode.values) {
     test(
       '${mode.name}: flush heals stale sandbox bytes before upload',
@@ -305,7 +326,7 @@ void main() {
           path,
           _bytes('pending-full'),
         );
-        (await env.writeFile(path.absolute, 'stale')).getOrThrow();
+        (await env.writeFile(path.absolute, 'pending')).getOrThrow();
 
         // No preceding pull: production wiring starts flush first.
         final flushed = await engine.flush(scope, identity);

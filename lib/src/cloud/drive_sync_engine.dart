@@ -614,10 +614,11 @@ final class DriveSyncEngine {
     }
   }
 
-  /// Returns the newest pending upload bytes when the sandbox copy does not
-  /// match them. The outbox is the durable local truth while an upload is
-  /// pending; replaying it heals copies already rolled back by the legacy
-  /// full-listing bug without rewriting a healthy file on every poll.
+  /// Returns the newest pending upload bytes when the sandbox copy is
+  /// missing or a strict truncated prefix of them. The outbox is the durable
+  /// local truth while an upload is pending; replaying it heals copies
+  /// already rolled back by the legacy full-listing bug without rewriting a
+  /// healthy file — or a possibly newer divergent append — on every poll.
   Future<DrivePullMutation?> _pendingBytesRepair(
     DriveWorkspaceSnapshot snapshot,
     DrivePath path,
@@ -629,8 +630,23 @@ final class DriveSyncEngine {
     if (pending == null || pending.delete) return null;
     final local = await env.readBinaryFile(path.absolute);
     final bytes = local.valueOrNull;
-    if (bytes != null && cryptoSha256(bytes) == pending.sha256) return null;
+    if (bytes != null) {
+      if (cryptoSha256(bytes) == pending.sha256) return null;
+      // A local append can land between the outbox snapshot and this read.
+      // Only a missing file or a strict truncated PREFIX is provably stale;
+      // a longer/divergent file may be newer than the pending operation and
+      // must never be truncated by the repair itself.
+      if (!_isStrictPrefixOfPending(bytes, pending.bytes)) return null;
+    }
     return (path: path, bytes: pending.bytes);
+  }
+
+  static bool _isStrictPrefixOfPending(Uint8List local, Uint8List pending) {
+    if (local.length >= pending.length) return false;
+    for (var i = 0; i < local.length; i++) {
+      if (local[i] != pending[i]) return false;
+    }
+    return true;
   }
 
   /// Content update: an unchanged entry is a no-op; a remote-revision change
