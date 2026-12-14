@@ -2,17 +2,6 @@
   "pr-2534": [
     {
       "leg": "review",
-      "at": "2026-11-30T01:13:25Z",
-      "prompt": 154985,
-      "completion": 25712,
-      "total": 180697,
-      "cacheRead": 3209472,
-      "requests": 66,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    },
-    {
-      "leg": "review",
       "at": "2026-11-30T02:01:34Z",
       "prompt": 215508,
       "completion": 11160,
@@ -5394,6 +5383,17 @@
       "total": 124995,
       "cacheRead": 3471680,
       "requests": 58,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-14T01:57:40Z",
+      "prompt": 282041,
+      "completion": 53805,
+      "total": 335846,
+      "cacheRead": 24631552,
+      "requests": 153,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
