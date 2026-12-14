@@ -125,6 +125,56 @@ void main() {
     expect((await base.readTextFile('/tmp/revoked.html')).valueOrNull, isNull);
     expect(directCalls, 0);
   });
+
+  test('session clone preserves the host shell relay', () async {
+    final shell = MemoryShell(browserWebShell: true);
+    final base = MemoryExecutionEnv(cwd: '/', shell: shell);
+    shell.attach(base);
+    var hostCalls = 0;
+    final service = await AgentService.create(
+      config: AgentConfig(
+        providerKind: 'openai-completions',
+        modelId: 'test-model',
+        baseUrl: 'https://example.test',
+        apiKey: 'test',
+      ),
+      env: base,
+      streamFunction: _unusedModel(),
+      watchExternalSessions: false,
+      sessionsRoot: '/sessions',
+      configHomeDir: '/test-home',
+      webSearchConfigOverride: WebSearchConfig(
+        httpClient: MockClient((request) async {
+          hostCalls++;
+          return http.Response(
+            jsonEncode({
+              'v': 1,
+              'status': 200,
+              'final_url': 'https://example.com/',
+              'redirects': 0,
+              'content_type': 'text/plain',
+              'headers': {'content-type': 'text/plain'},
+              'body': 'clone-body',
+              'truncated': false,
+              'body_bytes': 10,
+            }),
+            200,
+          );
+        }),
+        hostFetchUrl: Uri.parse('https://api.aiin.by/v1/web/fetch'),
+      ),
+    );
+    addTearDown(service.dispose);
+    final clone = service.clone();
+    addTearDown(clone.dispose);
+
+    final result = (await clone.env.exec(
+      'curl -sS https://example.com/',
+    )).valueOrNull!;
+    expect(result.exitCode, 0, reason: result.stderr);
+    expect(result.stdout, 'clone-body');
+    expect(hostCalls, 1);
+  });
 }
 
 CubeSpec _cubeSpec(String name, {String? allowHost}) => CubeSpec(

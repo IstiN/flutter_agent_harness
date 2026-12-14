@@ -195,6 +195,7 @@ extension AgentServiceSessions on AgentService {
       config: config,
       sessionsRoot: sessionsRoot,
       redactor: redactor,
+      webSearchConfig: webSearchConfig,
       streamFunction: agent.streamFunction,
       // Clones inherit the external-watch setting (tests disable it).
       watchExternalSessions: watchExternalSessions,

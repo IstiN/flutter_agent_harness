@@ -192,6 +192,10 @@ class AgentService extends ChangeNotifier
   /// session unguarded; failures only log.
   final PowerAssertionController? powerAssertion;
 
+  /// Host web-search/fetch transport. Session clones must preserve this:
+  /// withEnv uses null to mean the stock, unavailable browser shell relay.
+  final WebSearchConfig? webSearchConfig;
+
   AgentService({
     required this.agent,
     required this.env,
@@ -199,6 +203,7 @@ class AgentService extends ChangeNotifier
     JsonlSessionRepo? repo,
     SecretRedactor? redactor,
     this.config,
+    this.webSearchConfig,
     this.promptSuffix = '',
     Duration? responseTimeout,
     ApprovalMode? initialApprovalMode,
@@ -637,7 +642,7 @@ class AgentService extends ChangeNotifier
     /// `models.overrides`. Null = the config-file read inside the body.
     ModelCapabilityOverrides? capabilityOverridesOverride,
     SecretRedactor? redactor,
-    WebSearchConfig? webSearchConfig,
+    this.webSearchConfig,
     StreamFunction? streamFunction,
     bool watchExternalSessions = true,
     bool includeSharedSessionRoots = true,
