@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -174,6 +175,133 @@ void main() {
       final result = await fs.readTextLines('nope.txt');
       expect(result.errorOrNull?.code, FileErrorCode.notFound);
       expect(result.errorOrNull?.path, '${tempDir.path}/nope.txt');
+    });
+
+    test('readTextLines maxLines:1 survives a multi-byte char straddling the '
+        '64KB chunk boundary AFTER the needed line (gh-271)', () async {
+      // gh-271: the bounded read kept the WHOLE 64KB window and ran a
+      // strict utf8.decode over it. Bytes past the header line — the
+      // start of the NEXT record — cut a multi-byte UTF-8 sequence
+      // exactly at the chunk boundary, the decode threw, and session
+      // listing skipped perfectly valid session files forever.
+      final straddle = writeStraddledBoundary(
+        File('${tempDir.path}/straddle.jsonl'),
+        segments: [
+          utf8.encode('{"v":1,"type":"header","id":"straddle"}\n'),
+          utf8.encode('x'),
+          utf8.encode('中'), // E4 B8 AD: first byte at offset 65535.
+          utf8.encode('\n'),
+          utf8.encode('{"v":1,"type":"record"}\n'),
+        ],
+      );
+      expect(straddle, 64 * 1024 - 1); // first byte of 中 really straddles.
+      final result = await fs.readTextLines('straddle.jsonl', maxLines: 1);
+      expect(result.getOrThrow(), ['{"v":1,"type":"header","id":"straddle"}']);
+    });
+
+    test('readTextLines maxLines:2 stops at the second newline: a straddling '
+        'char in the discarded window tail must not error (gh-271)', () async {
+      // Both needed lines are short; the straddling character lives in
+      // the window tail AFTER the second newline. The read must decode
+      // only the complete needed lines, not the whole 64KB window.
+      writeStraddledBoundary(
+        File('${tempDir.path}/straddle2.jsonl'),
+        segments: [
+          utf8.encode('line-1\n'),
+          utf8.encode('line-2\n'),
+          utf8.encode('中'), // straddles offset 65536, past line 2
+          utf8.encode('\n'),
+          utf8.encode('line-3\n'),
+        ],
+      );
+      final result = await fs.readTextLines('straddle2.jsonl', maxLines: 2);
+      expect(result.getOrThrow(), ['line-1', 'line-2']);
+    });
+
+    test('readTextLines maxLines still errors on genuinely malformed UTF-8 '
+        'inside a needed line (strict-decode invariant preserved)', () async {
+      final malformed = File('${tempDir.path}/malformed.txt');
+      malformed.writeAsBytesSync([
+        ...utf8.encode('bad-'),
+        0xFF,
+        ...utf8.encode('-line\n'),
+        ...utf8.encode('tail line long enough to fill a chunk.'),
+      ]);
+      final result = await fs.readTextLines('malformed.txt', maxLines: 1);
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull!.message, contains('UTF-8'));
+    });
+
+    test('readTextLines survives a multi-byte char straddling the 4MiB cap '
+        'when maxLines is never reached inside the window (gh-271 review: '
+        'the single-line-over-4MiB doc promise)', () async {
+      // One line longer than the whole window: the read stops at the
+      // cap with no newline found, and the window tail cuts a 3-byte
+      // character in half. The capped prefix must decode as-is instead
+      // of erroring (a FormatException here permanently skipped files
+      // from session listing — the exact gh-271 blast radius).
+      final builder = BytesBuilder();
+      builder.add(utf8.encode('a' * (4 * 1024 * 1024 - 1)));
+      builder.add(utf8.encode('中')); // E4 B8 AD: first byte at 4MiB-1.
+      builder.add(utf8.encode('\n'));
+      builder.add(utf8.encode('second\n'));
+      File(
+        '${tempDir.path}/over-cap.jsonl',
+      ).writeAsBytesSync(builder.toBytes());
+      final result = await fs.readTextLines('over-cap.jsonl', maxLines: 2);
+      final lines = result.getOrThrow();
+      expect(lines, hasLength(1));
+      expect(lines.single.length, 4 * 1024 * 1024 - 1);
+      expect(lines.single.startsWith('aaa'), isTrue);
+    });
+
+    test('readTextLines cap hit on a clean ASCII tail returns the capped '
+        'prefix unchanged', () async {
+      final builder = BytesBuilder();
+      builder.add(utf8.encode('a' * (4 * 1024 * 1024)));
+      builder.add(utf8.encode('\n'));
+      builder.add(utf8.encode('second\n'));
+      File(
+        '${tempDir.path}/over-cap-ascii.jsonl',
+      ).writeAsBytesSync(builder.toBytes());
+      final result = await fs.readTextLines(
+        'over-cap-ascii.jsonl',
+        maxLines: 2,
+      );
+      final lines = result.getOrThrow();
+      expect(lines, hasLength(1));
+      expect(lines.single.length, 4 * 1024 * 1024);
+    });
+
+    test('readTextLines keeps strict UTF-8 errors at EOF: a file truncated '
+        'mid-sequence is its own bytes, not a read artifact', () async {
+      final truncated = File('${tempDir.path}/eof-torn.txt');
+      truncated.writeAsBytesSync([
+        ...utf8.encode('ok\n'),
+        ...utf8.encode('x'),
+        0xE4,
+        0xB8, // 3-byte sequence cut by EOF, NOT by the window cap.
+      ]);
+      final result = await fs.readTextLines('eof-torn.txt', maxLines: 2);
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull!.message, contains('UTF-8'));
+    });
+
+    test('readTextLines keeps strict UTF-8 errors for an invalid leading '
+        'byte at the cap boundary (the trim never swallows garbage)', () async {
+      final builder = BytesBuilder();
+      builder.add(utf8.encode('a' * (4 * 1024 * 1024 - 2)));
+      builder.addByte(0xF5); // 5-one lead: invalid UTF-8, not trimmable.
+      builder.addByte(0x80);
+      builder.addByte(0x80);
+      builder.addByte(0x80);
+      builder.add(utf8.encode('\n'));
+      File(
+        '${tempDir.path}/cap-garbage.jsonl',
+      ).writeAsBytesSync(builder.toBytes());
+      final result = await fs.readTextLines('cap-garbage.jsonl', maxLines: 2);
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull!.message, contains('UTF-8'));
     });
 
     test('readRange reads a byte slice from real disk', () async {
@@ -722,4 +850,30 @@ class _FakeShell implements Shell {
     String command, {
     ShellExecOptions? options,
   }) => _handler(command, options: options);
+}
+
+/// Writes [segments] as one file, padding with 'a' bytes so segment index 2
+/// (the multi-byte character in the gh-271 tests) starts at exactly
+/// 64KB - 1 — the LAST byte of the first bounded-read chunk, so its
+/// continuation bytes land in the second chunk. Returns that start offset.
+int writeStraddledBoundary(File file, {required List<List<int>> segments}) {
+  const straddleOffset = 64 * 1024 - 1;
+  final builder = BytesBuilder();
+  var written = 0;
+  for (var i = 0; i < segments.length; i++) {
+    if (i == 2) {
+      final pad = straddleOffset - written;
+      expect(
+        pad,
+        greaterThanOrEqualTo(0),
+        reason: 'segment 2 would not straddle',
+      );
+      builder.add(List<int>.filled(pad, 0x61));
+      written += pad;
+    }
+    builder.add(segments[i]);
+    written += segments[i].length;
+  }
+  file.writeAsBytesSync(builder.toBytes());
+  return straddleOffset;
 }
