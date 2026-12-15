@@ -29,6 +29,10 @@ import 'process_probe_io.dart';
 typedef ResultDirectoryPair = (Result<Process, ExecutionError>, Directory?);
 typedef StringListPair = (String, List<String>);
 
+/// Newlines counted so far plus the byte offset just past the newline
+/// that satisfies `maxLines` (`null` when the chunk never gets there).
+typedef _ChunkScan = ({int breaks, int? cutoff});
+
 FileError _toFileError(Object error, String path) {
   if (error is FileError) return error;
   if (error is PathExistsException) {
@@ -236,9 +240,10 @@ final class LocalFileSystem
     if (maxLines != null) return _readTextLinesBounded(resolved, maxLines);
     try {
       final lines = <String>[];
-      final stream = File(
-        resolved,
-      ).openRead().transform(utf8.decoder).transform(const LineSplitter());
+      final stream = File(resolved)
+          .openRead()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter());
       await for (final line in stream) {
         lines.add(line);
         if (maxLines != null && lines.length >= maxLines) break;
@@ -267,7 +272,7 @@ final class LocalFileSystem
   /// the strict decode throw on perfectly valid files, so session
   /// listing skipped those sessions forever. A newline is always a
   /// character boundary.
-  static (int, int?) _scanChunkNewlines(
+  static _ChunkScan _scanChunkNewlines(
     List<int> chunk,
     int maxLines,
     int breaksBefore,
@@ -276,10 +281,10 @@ final class LocalFileSystem
     for (var i = 0; i < chunk.length; i++) {
       if (chunk[i] == 0x0a) {
         breaks++;
-        if (breaks >= maxLines) return (breaks, i + 1);
+        if (breaks >= maxLines) return (breaks: breaks, cutoff: i + 1);
       }
     }
-    return (breaks, null);
+    return (breaks: breaks, cutoff: null);
   }
 
   /// Length of the trailing sequence the read cap tore apart: a
@@ -375,7 +380,7 @@ final class LocalFileSystem
       while (breaks < maxLines && total < _boundedReadMaxBytes) {
         final chunk = await handle.read(_boundedReadChunkBytes);
         if (chunk.isEmpty) break;
-        final (chunkBreaks, cutoff) = _scanChunkNewlines(
+        final (breaks: chunkBreaks, cutoff: cutoff) = _scanChunkNewlines(
           chunk,
           maxLines,
           breaks,
@@ -948,9 +953,8 @@ final class LocalShell implements Shell, BackgroundShell, ShellFlavorReporting {
       return null;
     }
     try {
-      await File(
-        '${dir.path}/cmd.sh',
-      ).writeAsString('${bashGuardPrelude()}\n$command\n');
+      await File('${dir.path}/cmd.sh')
+          .writeAsString('${bashGuardPrelude()}\n$command\n');
       return dir;
     } on Object {
       try {
