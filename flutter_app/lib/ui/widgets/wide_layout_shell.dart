@@ -2138,13 +2138,22 @@ class WideLayoutShellState extends State<WideLayoutShell>
   );
 
   /// Saves the session title from the info dialog (empty clears → the
-  /// derived title), writing through the shared names store.
+  /// derived title) to BOTH the canonical JSONL record and the fast overlay.
   Future<void> saveSessionName(
     SessionNamesStore names,
     String sessionId,
     String value,
   ) async {
-    await names.rename(sessionId, value.trim().isEmpty ? null : value.trim());
+    final service = widget.manager.active?.service;
+    if (service?.currentSessionId == sessionId) {
+      await service!.materialiseSessionIfNeeded();
+    }
+    await persistSessionTitle(
+      session: service?.currentSessionId == sessionId ? service?.session : null,
+      names: names,
+      sessionId: sessionId,
+      title: value,
+    );
     if (mounted) setState(() {});
   }
 

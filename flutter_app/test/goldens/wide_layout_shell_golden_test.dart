@@ -964,8 +964,15 @@ void main() {
     await tester.pumpAndSettle();
     final createdId = manager.active!.id;
     expect(names.titleFor(createdId), 'Duo launch plan');
+    expect(
+      await manager.active!.service.session!.resolveSessionName(),
+      'Duo launch plan',
+      reason: 'the title must survive Drive sync and another device',
+    );
     expect(find.text('Duo launch plan'), findsWidgets);
     debugDefaultTargetPlatformOverride = null;
+    // Naming an untouched session materialises its JSONL watcher early.
+    manager.active!.service.dispose();
     await disposeGoldenShell(tester);
   });
 
