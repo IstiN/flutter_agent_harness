@@ -95,36 +95,58 @@ List<HostApiOperation> parseHostApiOperations({
   final pathEntries = paths.entries.toList()
     ..sort((a, b) => '${a.key}'.compareTo('${b.key}'));
   for (final pathEntry in pathEntries) {
-    final path = '${pathEntry.key}';
-    if (tools.excludePaths.contains(path)) continue;
-    final fullPath = _joinPaths(basePath, path);
-    if (!_insideApiBase(connection.baseUrl, fullPath)) continue;
-    final pathItem = pathEntry.value;
-    if (pathItem is! Map) continue;
-    final common = pathItem['parameters'] is List
-        ? pathItem['parameters']! as List
-        : const [];
-    final methods = pathItem.keys.map((key) => '$key'.toLowerCase()).toList()
-      ..sort();
-    for (final method in methods) {
-      if (!_httpMethods.contains(method)) continue;
-      final operation = pathItem[method] ?? pathItem[method.toUpperCase()];
-      if (operation is! Map) continue;
-      final parsed = _operation(
+    operations.addAll(
+      _pathOperations(
+        pathEntry: pathEntry,
         document: document,
         connection: connection,
-        method: method,
-        path: path,
-        fullPath: fullPath,
-        operation: operation,
-        commonParameters: common,
+        basePath: basePath,
         definitions: definitions,
         usedNames: usedNames,
-      );
-      if (parsed != null) operations.add(parsed);
-    }
+      ),
+    );
   }
   return List.unmodifiable(operations);
+}
+
+List<HostApiOperation> _pathOperations({
+  required MapEntry<Object?, Object?> pathEntry,
+  required Map<Object?, Object?> document,
+  required HostConnectionConfig connection,
+  required String basePath,
+  required Object? definitions,
+  required Set<String> usedNames,
+}) {
+  final path = '${pathEntry.key}';
+  if (connection.tools!.excludePaths.contains(path)) return const [];
+  final fullPath = _joinPaths(basePath, path);
+  if (!_insideApiBase(connection.baseUrl, fullPath)) return const [];
+  final pathItem = pathEntry.value;
+  if (pathItem is! Map) return const [];
+  final common = pathItem['parameters'] is List
+      ? pathItem['parameters']! as List
+      : const [];
+  final methods = pathItem.keys.map((key) => '$key'.toLowerCase()).toList()
+    ..sort();
+  final operations = <HostApiOperation>[];
+  for (final method in methods) {
+    if (!_httpMethods.contains(method)) continue;
+    final operation = pathItem[method] ?? pathItem[method.toUpperCase()];
+    if (operation is! Map) continue;
+    final parsed = _operation(
+      document: document,
+      connection: connection,
+      method: method,
+      path: path,
+      fullPath: fullPath,
+      operation: operation,
+      commonParameters: common,
+      definitions: definitions,
+      usedNames: usedNames,
+    );
+    if (parsed != null) operations.add(parsed);
+  }
+  return operations;
 }
 
 HostApiOperation? _operation({
@@ -139,34 +161,14 @@ HostApiOperation? _operation({
   required Set<String> usedNames,
 }) {
   if (!_jsonPayload(document, operation)) return null;
-  final properties = <String, Object?>{};
-  final required = <String>[];
-  final parameters = <Object?>[
-    ...commonParameters,
-    if (operation['parameters'] is List) ...operation['parameters']! as List,
-  ];
-  for (final raw in parameters) {
-    if (raw is! Map) return null;
-    final location = raw['in'];
-    if (location == 'formData') return null;
-    if (location == 'header') {
-      final name = '${raw['name']}'.toLowerCase();
-      if (raw['required'] == true && name != 'authorization') return null;
-      continue;
-    }
-    if (location == 'body') {
-      final schema = _resolveSchema(raw['schema'], definitions);
-      if (_containsSecretField(schema)) return null;
-      properties['body'] = schema;
-      if (raw['required'] == true) required.add('body');
-      continue;
-    }
-    if (location != 'path' && location != 'query') continue;
-    final name = raw['name'];
-    if (name is! String || name.isEmpty) return null;
-    properties[name] = _parameterSchema(raw, definitions);
-    if (location == 'path' || raw['required'] == true) required.add(name);
-  }
+  final bundle = _parameters(
+    commonParameters: commonParameters,
+    operation: operation,
+    definitions: definitions,
+  );
+  if (bundle == null) return null;
+  final properties = bundle.properties;
+  final required = bundle.required;
   final operationId = operation['operationId'];
   final baseName = _slug(
     operationId is String && operationId.trim().isNotEmpty
@@ -200,6 +202,72 @@ HostApiOperation? _operation({
       'additionalProperties': false,
     },
   );
+}
+
+({Map<String, Object?> properties, List<String> required})? _parameters({
+  required List<Object?> commonParameters,
+  required Map<Object?, Object?> operation,
+  required Object? definitions,
+}) {
+  final properties = <String, Object?>{};
+  final required = <String>[];
+  final parameters = <Object?>[
+    ...commonParameters,
+    if (operation['parameters'] is List) ...operation['parameters']! as List,
+  ];
+  for (final raw in parameters) {
+    if (!_collectParameter(raw, properties, required, definitions)) return null;
+  }
+  return (properties: properties, required: required);
+}
+
+bool _collectParameter(
+  Object? raw,
+  Map<String, Object?> properties,
+  List<String> required,
+  Object? definitions,
+) {
+  if (raw is! Map) return false;
+  final location = raw['in'];
+  if (location == 'formData') return false;
+  if (location == 'header') return _validHeader(raw);
+  if (location == 'body') {
+    return _collectBody(raw, properties, required, definitions);
+  }
+  if (location != 'path' && location != 'query') return true;
+  return _collectValue(raw, location, properties, required, definitions);
+}
+
+bool _validHeader(Map<Object?, Object?> raw) {
+  final name = '${raw['name']}'.toLowerCase();
+  return raw['required'] != true || name == 'authorization';
+}
+
+bool _collectBody(
+  Map<Object?, Object?> raw,
+  Map<String, Object?> properties,
+  List<String> required,
+  Object? definitions,
+) {
+  final schema = _resolveSchema(raw['schema'], definitions);
+  if (_containsSecretField(schema)) return false;
+  properties['body'] = schema;
+  if (raw['required'] == true) required.add('body');
+  return true;
+}
+
+bool _collectValue(
+  Map<Object?, Object?> raw,
+  Object? location,
+  Map<String, Object?> properties,
+  List<String> required,
+  Object? definitions,
+) {
+  final name = raw['name'];
+  if (name is! String || name.isEmpty) return false;
+  properties[name] = _parameterSchema(raw, definitions);
+  if (location == 'path' || raw['required'] == true) required.add(name);
+  return true;
 }
 
 /// Builds native tools around the validated operations and HTTP executor.
@@ -263,7 +331,7 @@ final class HostApiToolExecutor {
           Uri.encodeComponent('${entry.value}'),
         );
       } else {
-        query[entry.key] = entry.value;
+        _addQueryValue(query, entry.key, entry.value);
       }
     }
     if (RegExp(r'\{[^}]+\}').hasMatch(path) || path.contains('..')) {
@@ -302,6 +370,13 @@ final class HostApiToolExecutor {
     }
     return ToolExecutionResult.text('HTTP ${response.statusCode}\n$rendered');
   }
+}
+
+void _addQueryValue(Map<String, Object?> query, String name, Object? value) {
+  if (value == null) return;
+  query[name] = value is Iterable
+      ? [for (final item in value) '$item']
+      : '$value';
 }
 
 String _renderBody(String body) {
@@ -375,16 +450,8 @@ Map<String, Object?> _resolveSchema(
 ]) {
   if (schema is! Map || depth > 16) return {'type': 'object'};
   final reference = schema[r'$ref'];
-  if (reference is String) {
-    final prefix = '#/definitions/';
-    if (!reference.startsWith(prefix) || definitions is! Map) {
-      return {'type': 'object'};
-    }
-    return _resolveSchema(
-      definitions[reference.substring(prefix.length)],
-      definitions,
-      depth + 1,
-    );
+  if (reference != null) {
+    return _resolveReference(reference, definitions, depth);
   }
   final result = <String, Object?>{};
   for (final entry in schema.entries) {
@@ -407,6 +474,24 @@ Map<String, Object?> _resolveSchema(
     }
   }
   return result;
+}
+
+Map<String, Object?> _resolveReference(
+  Object? reference,
+  Object? definitions,
+  int depth,
+) {
+  const prefix = '#/definitions/';
+  if (reference is! String ||
+      !reference.startsWith(prefix) ||
+      definitions is! Map) {
+    return {'type': 'object'};
+  }
+  return _resolveSchema(
+    definitions[reference.substring(prefix.length)],
+    definitions,
+    depth + 1,
+  );
 }
 
 bool _jsonPayload(

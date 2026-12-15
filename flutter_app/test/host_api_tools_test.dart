@@ -92,7 +92,12 @@ Map<String, Object?> _swagger() => {
       },
     },
     '/v1/items': {
-      'get': {'operationId': 'listUserItems'},
+      'get': {
+        'operationId': 'listUserItems',
+        'parameters': [
+          {'in': 'query', 'name': 'verbose', 'type': 'boolean'},
+        ],
+      },
     },
     '/v1/chat/completions': {
       'post': {'summary': 'Excluded proxy'},
@@ -218,5 +223,109 @@ void main() {
     await delete.execute(const {'id': 'a b'}, null, null);
     expect(captured.url.toString(), contains('/v1/keys/a%20b'));
     expect(captured.headers['Authorization'], 'Bearer host-jwt');
+  });
+
+  test('binds JSON bodies and query parameters', () async {
+    final requests = <http.Request>[];
+    final tools = hostApiToolsFromSwagger(
+      document: _swagger(),
+      productConfig: _product(),
+      client: MockClient((request) async {
+        requests.add(request);
+        return http.Response('{}', 200);
+      }),
+      bridge: _Bridge(),
+    );
+    await tools
+        .singleWhere((tool) => tool.name == 'hostapi.ain.post_keys')
+        .execute(
+          const {
+            'body': {'name': 'test-key'},
+          },
+          null,
+          null,
+        );
+    expect(requests.single.body, jsonEncode({'name': 'test-key'}));
+    expect(requests.single.headers['Content-Type'], 'application/json');
+    await tools
+        .singleWhere((tool) => tool.name == 'hostapi.ain.list_user_items')
+        .execute(const {'verbose': true}, null, null);
+    expect(requests.last.url.queryParameters['verbose'], 'true');
+  });
+
+  test('renders empty and plain-text success responses', () async {
+    final bodies = ['', 'plain response'];
+    final tools = hostApiToolsFromSwagger(
+      document: _swagger(),
+      productConfig: _product(),
+      client: MockClient(
+        (request) async => http.Response(bodies.removeAt(0), 200),
+      ),
+      bridge: _Bridge(),
+    );
+    final balance = tools.singleWhere(
+      (tool) => tool.name == 'hostapi.ain.get_balance',
+    );
+    final empty = await balance.execute(const {}, null, null);
+    expect(
+      (empty.content.single as TextContent).text,
+      contains('(empty response)'),
+    );
+    final plain = await balance.execute(const {}, null, null);
+    expect(
+      (plain.content.single as TextContent).text,
+      contains('plain response'),
+    );
+  });
+
+  test('HTTP errors are typed and redact response secrets', () async {
+    final tools = hostApiToolsFromSwagger(
+      document: _swagger(),
+      productConfig: _product(),
+      client: MockClient(
+        (request) async =>
+            http.Response('{"error":"denied","token":"secret"}', 403),
+      ),
+      bridge: _Bridge(),
+    );
+    final balance = tools.singleWhere(
+      (tool) => tool.name == 'hostapi.ain.get_balance',
+    );
+    await expectLater(
+      balance.execute(const {}, null, null),
+      throwsA(
+        isA<StateError>()
+            .having((error) => error.message, 'message', contains('HTTP 403'))
+            .having(
+              (error) => error.message,
+              'redacted',
+              contains('<redacted>'),
+            )
+            .having(
+              (error) => error.message,
+              'secret',
+              isNot(contains('secret')),
+            ),
+      ),
+    );
+  });
+
+  test('executor refuses unresolved path placeholders', () async {
+    final executor = HostApiToolExecutor(
+      productConfig: _product(),
+      client: MockClient((request) async => http.Response('{}', 200)),
+      bridge: _Bridge(),
+    );
+    const operation = HostApiOperation(
+      name: 'hostapi.ain.delete_keys_id',
+      method: 'DELETE',
+      path: '/v1/keys/{id}',
+      description: 'delete',
+      parameters: {'type': 'object'},
+    );
+    await expectLater(
+      executor.execute(operation, const {}, null),
+      throwsArgumentError,
+    );
   });
 }

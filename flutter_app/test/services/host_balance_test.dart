@@ -4,6 +4,8 @@
 
 import 'package:fa/services/host_balance.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 void main() {
   group('HostBalanceController.parseAmountByn', () {
@@ -48,5 +50,71 @@ void main() {
     controller.debugAmount(500.971502);
     expect(controller.label, '500.97 BYN');
     controller.dispose();
+  });
+
+  group('HostBalanceController.refresh', () {
+    final endpoint = Uri.parse('https://api.example/v1/balance');
+
+    test('loads the amount with host headers', () async {
+      late http.Request captured;
+      final controller = HostBalanceController(
+        endpointOverride: endpoint,
+        headersOverride: (_) => const {'Authorization': 'Bearer test'},
+        client: MockClient((request) async {
+          captured = request;
+          return http.Response('{"balance_micro_byn":500970000}', 200);
+        }),
+      );
+      await controller.refresh();
+      expect(captured.headers['Authorization'], 'Bearer test');
+      expect(controller.amountByn, closeTo(500.97, 1e-9));
+      expect(controller.error, isNull);
+      expect(controller.loading, isFalse);
+      controller.dispose();
+    });
+
+    test('HTTP and malformed-payload failures clear the amount', () async {
+      var status = 401;
+      final controller = HostBalanceController(
+        endpointOverride: endpoint,
+        headersOverride: (_) => const {},
+        client: MockClient((request) async {
+          if (status == 200) return http.Response('[]', 200);
+          return http.Response('denied', status);
+        }),
+      );
+      controller.debugAmount(12);
+      await controller.refresh();
+      expect(controller.error, 'HTTP 401');
+      expect(controller.amountByn, isNull);
+      status = 200;
+      await controller.refresh();
+      expect(controller.error, 'unparsable balance payload');
+      expect(controller.amountByn, isNull);
+      controller.dispose();
+    });
+
+    test('transport failure is contained', () async {
+      final controller = HostBalanceController(
+        endpointOverride: endpoint,
+        headersOverride: (_) => const {},
+        client: MockClient((request) async => throw StateError('offline')),
+      );
+      await controller.refresh();
+      expect(controller.error, contains('offline'));
+      expect(controller.amountByn, isNull);
+      expect(controller.loading, isFalse);
+      controller.dispose();
+    });
+
+    test('no configured endpoint performs no request', () async {
+      final controller = HostBalanceController(
+        client: MockClient((request) async => throw StateError('unexpected')),
+      );
+      await controller.refresh();
+      expect(controller.loading, isFalse);
+      expect(controller.amountByn, isNull);
+      controller.dispose();
+    });
   });
 }

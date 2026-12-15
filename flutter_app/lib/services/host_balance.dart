@@ -17,10 +17,17 @@ import 'package:http/http.dart' as http;
 /// fetched. Amounts arrive as `balance_micro_byn` (integer micro units) or
 /// `balance_byn` (decimal string); the micro field wins.
 class HostBalanceController extends ChangeNotifier {
-  HostBalanceController({http.Client? client})
-    : _client = client ?? http.Client();
+  HostBalanceController({
+    http.Client? client,
+    @visibleForTesting Uri? endpointOverride,
+    @visibleForTesting Map<String, String> Function(Uri uri)? headersOverride,
+  }) : _client = client ?? http.Client(),
+       _endpointOverride = endpointOverride,
+       _headersOverride = headersOverride;
 
   final http.Client _client;
+  final Uri? _endpointOverride;
+  final Map<String, String> Function(Uri uri)? _headersOverride;
 
   double? _amountByn;
   bool _loading = false;
@@ -66,7 +73,7 @@ class HostBalanceController extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
-    final uri = balanceUri();
+    final uri = _endpointOverride ?? balanceUri();
     if (uri == null || _loading) return;
     _loading = true;
     _error = null;
@@ -76,14 +83,16 @@ class HostBalanceController extends ChangeNotifier {
       final response = await _client
           .get(
             uri,
-            headers: withAdoptedHostSessionAuth(
-              productConfig: config,
-              requestUrl: uri,
-              headers: const {'Accept': 'application/json'},
-              // Product chrome (not a JSR app): the adopted session is used
-              // natively, exactly like the JSR `keys: true` bridge.
-              allowed: true,
-            ),
+            headers:
+                _headersOverride?.call(uri) ??
+                withAdoptedHostSessionAuth(
+                  productConfig: config,
+                  requestUrl: uri,
+                  headers: const {'Accept': 'application/json'},
+                  // Product chrome (not a JSR app): the adopted session is
+                  // used natively, exactly like the JSR keys:true bridge.
+                  allowed: true,
+                ),
           )
           .timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) {
