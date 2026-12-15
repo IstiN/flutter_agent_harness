@@ -878,6 +878,30 @@ void main() {
     );
   });
 
+  test(
+    'an absent remote delete drains instead of blocking later uploads',
+    () async {
+      final provider = NotFoundDeleteProvider();
+      final store = MemoryDriveSyncStore();
+      final engine = lazyEngine(provider, store, MemoryExecutionEnv());
+      final missing = DrivePath.parse('/drive/messages/old_main');
+      final later = DrivePath.parse('/drive/sessions/latest.jsonl');
+
+      await engine.enqueueDelete(scope, identity, missing);
+      await engine.enqueueUpload(
+        scope,
+        identity,
+        later,
+        bytesOf('new session'),
+      );
+      final flushed = await engine.flush(scope, identity);
+
+      expect(flushed.pending, isEmpty);
+      expect(provider.records[later.absolute], isNotNull);
+      expect(flushed.files[later.absolute]!.status, DriveSyncStatus.synced);
+    },
+  );
+
   test('UT-CHANGES-3c: the fallback sweep removes hydrated bytes through the '
       'same deferred fence as the changes path (thread PRRT_…6NPw)', () async {
     final pathA = DrivePath.parse('/drive/hydrated.md');
@@ -990,6 +1014,14 @@ void main() {
     expect(after.files.containsKey('/drive/projects'), isFalse);
     expect(provider.downloadCalls, 0);
   });
+}
+
+final class NotFoundDeleteProvider extends LazyFakeProvider {
+  @override
+  Future<DriveResult<RemoteDriveItem>> delete(DriveDeleteRequest r) async =>
+      const DriveResult.failure(
+        DriveProviderException(DriveErrorKind.notFound, 'no drive item'),
+      );
 }
 
 /// gh-2618 thread PRRT_…6NPw: mimics the JSR adapter while the extension has

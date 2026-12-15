@@ -304,7 +304,7 @@ final class DriveSyncEngine {
       final file = snapshot.files[operation.path.absolute];
       if (file?.status == DriveSyncStatus.conflict) break;
       final baseRevision = file?.remoteRevision ?? operation.baseRevision;
-      final DriveResult<RemoteDriveItem> result;
+      DriveResult<RemoteDriveItem> result;
       if (operation.delete) {
         final deleted = await provider.delete(
           DriveDeleteRequest(
@@ -325,6 +325,23 @@ final class DriveSyncEngine {
             operationId: operation.operationId,
             baseRevision: baseRevision,
             authGeneration: identity.authGeneration,
+          ),
+        );
+      }
+      // Deleting an already-absent remote item is the desired end state,
+      // not a retryable failure. Parking this op blocks every later upload
+      // in the FIFO outbox forever (observed on the owner's second device).
+      if (!result.isOk &&
+          operation.delete &&
+          result.error!.kind == DriveErrorKind.notFound) {
+        result = DriveResult.ok(
+          RemoteDriveItem(
+            path: operation.path,
+            revision: baseRevision,
+            sha256: null,
+            size: 0,
+            modifiedAt: now(),
+            deleted: true,
           ),
         );
       }
