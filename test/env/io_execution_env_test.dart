@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -174,6 +175,61 @@ void main() {
       final result = await fs.readTextLines('nope.txt');
       expect(result.errorOrNull?.code, FileErrorCode.notFound);
       expect(result.errorOrNull?.path, '${tempDir.path}/nope.txt');
+    });
+
+    test('readTextLines maxLines:1 survives a multi-byte char straddling the '
+        '64KB chunk boundary AFTER the needed line (gh-271)', () async {
+      // gh-271: the bounded read kept the WHOLE 64KB window and ran a
+      // strict utf8.decode over it. Bytes past the header line — the
+      // start of the NEXT record — cut a multi-byte UTF-8 sequence
+      // exactly at the chunk boundary, the decode threw, and session
+      // listing skipped perfectly valid session files forever.
+      final straddle = writeStraddledBoundary(
+        File('${tempDir.path}/straddle.jsonl'),
+        segments: [
+          utf8.encode('{"v":1,"type":"header","id":"straddle"}\n'),
+          utf8.encode('x'),
+          utf8.encode('中'), // E4 B8 AD: first byte at offset 65535.
+          utf8.encode('\n'),
+          utf8.encode('{"v":1,"type":"record"}\n'),
+        ],
+      );
+      expect(straddle, 64 * 1024 - 1); // first byte of 中 really straddles.
+      final result = await fs.readTextLines('straddle.jsonl', maxLines: 1);
+      expect(result.getOrThrow(), ['{"v":1,"type":"header","id":"straddle"}']);
+    });
+
+    test('readTextLines maxLines:2 stops at the second newline: a straddling '
+        'char in the discarded window tail must not error (gh-271)', () async {
+      // Both needed lines are short; the straddling character lives in
+      // the window tail AFTER the second newline. The read must decode
+      // only the complete needed lines, not the whole 64KB window.
+      writeStraddledBoundary(
+        File('${tempDir.path}/straddle2.jsonl'),
+        segments: [
+          utf8.encode('line-1\n'),
+          utf8.encode('line-2\n'),
+          utf8.encode('中'), // straddles offset 65536, past line 2
+          utf8.encode('\n'),
+          utf8.encode('line-3\n'),
+        ],
+      );
+      final result = await fs.readTextLines('straddle2.jsonl', maxLines: 2);
+      expect(result.getOrThrow(), ['line-1', 'line-2']);
+    });
+
+    test('readTextLines maxLines still errors on genuinely malformed UTF-8 '
+        'inside a needed line (strict-decode invariant preserved)', () async {
+      final malformed = File('${tempDir.path}/malformed.txt');
+      malformed.writeAsBytesSync([
+        ...utf8.encode('bad-'),
+        0xFF,
+        ...utf8.encode('-line\n'),
+        ...utf8.encode('tail line long enough to fill a chunk.'),
+      ]);
+      final result = await fs.readTextLines('malformed.txt', maxLines: 1);
+      expect(result.isErr, isTrue);
+      expect(result.errorOrNull!.message, contains('UTF-8'));
     });
 
     test('readRange reads a byte slice from real disk', () async {
@@ -722,4 +778,30 @@ class _FakeShell implements Shell {
     String command, {
     ShellExecOptions? options,
   }) => _handler(command, options: options);
+}
+
+/// Writes [segments] as one file, padding with 'a' bytes so segment index 2
+/// (the multi-byte character in the gh-271 tests) starts at exactly
+/// 64KB - 1 — the LAST byte of the first bounded-read chunk, so its
+/// continuation bytes land in the second chunk. Returns that start offset.
+int writeStraddledBoundary(File file, {required List<List<int>> segments}) {
+  const straddleOffset = 64 * 1024 - 1;
+  final builder = BytesBuilder();
+  var written = 0;
+  for (var i = 0; i < segments.length; i++) {
+    if (i == 2) {
+      final pad = straddleOffset - written;
+      expect(
+        pad,
+        greaterThanOrEqualTo(0),
+        reason: 'segment 2 would not straddle',
+      );
+      builder.add(List<int>.filled(pad, 0x61));
+      written += pad;
+    }
+    builder.add(segments[i]);
+    written += segments[i].length;
+  }
+  file.writeAsBytesSync(builder.toBytes());
+  return straddleOffset;
 }

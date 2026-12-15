@@ -276,16 +276,33 @@ final class LocalFileSystem
       final bytes = <int>[];
       var breaks = 0;
       var total = 0;
+      int? decodeLength;
       while (breaks < maxLines && total < _boundedReadMaxBytes) {
         final chunk = await handle.read(_boundedReadChunkBytes);
         if (chunk.isEmpty) break;
-        for (final b in chunk) {
-          if (b == 0x0a) breaks++;
+        for (var i = 0; i < chunk.length; i++) {
+          if (chunk[i] == 0x0a) {
+            breaks++;
+            if (breaks >= maxLines) {
+              // gh-271: decode only the complete needed lines. Bytes past
+              // this newline are the beginning of the NEXT record; a
+              // multi-byte UTF-8 sequence straddling the 64KB chunk
+              // boundary made the strict decode throw on perfectly valid
+              // files, and session listing then skipped those sessions
+              // forever. A newline is always a character boundary.
+              decodeLength = total + i + 1;
+              break;
+            }
+          }
         }
         bytes.addAll(chunk);
         total += chunk.length;
       }
-      final text = utf8.decode(bytes);
+      final text = utf8.decode(
+        decodeLength == null || decodeLength == bytes.length
+            ? bytes
+            : bytes.sublist(0, decodeLength),
+      );
       var lines = text.split('\n');
       if (lines.isNotEmpty && lines.last.isEmpty) lines.removeLast();
       lines = [
