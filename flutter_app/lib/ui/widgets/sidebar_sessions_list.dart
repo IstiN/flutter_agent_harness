@@ -126,8 +126,31 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
   List<SessionMetadata>? _activitySessions;
   String? _activityFingerprint;
 
-  List<SessionMetadata> get _visiblePersistedSessions =>
-      _activitySessions ?? widget.persistedSessions;
+  List<SessionMetadata> get _visiblePersistedSessions {
+    final cached = _activitySessions;
+    if (cached == null) return widget.persistedSessions;
+    final lastMessageById = {
+      for (final metadata in cached) metadata.id: metadata.lastMessageAt,
+    };
+    // Hydration can replace the whole persisted snapshot while the bounded
+    // tail scan is still running. Keep ONLY the cached sort hint: the rows
+    // and their metadata always come from the CURRENT snapshot, so a newly
+    // arrived remote chat never disappears or reorders through a stale list.
+    return [
+      for (final metadata in widget.persistedSessions)
+        SessionMetadata(
+          id: metadata.id,
+          createdAt: metadata.createdAt,
+          cwd: metadata.cwd,
+          path: metadata.path,
+          lastUpdatedAt: metadata.lastUpdatedAt,
+          lastMessageAt: lastMessageById[metadata.id] ?? metadata.lastMessageAt,
+          parentSessionPath: metadata.parentSessionPath,
+          metadata: metadata.metadata,
+          sizeBytes: metadata.sizeBytes,
+        ),
+    ];
+  }
 
   void _onChanged() {
     if (mounted) setState(() {});
@@ -156,12 +179,15 @@ class _SidebarSessionsListState extends State<SidebarSessionsList> {
 
   Future<void> _warmLastMessages() async {
     final sessions = widget.persistedSessions;
-    final fingerprint = sessions
-        .map(
-          (m) =>
-              '${m.id}:${m.sizeBytes}:${m.lastUpdatedAt?.millisecondsSinceEpoch}',
-        )
-        .join('|');
+    final fingerprint =
+        (sessions
+                .map(
+                  (m) =>
+                      '${m.id}:${m.sizeBytes}:${m.lastUpdatedAt?.millisecondsSinceEpoch}',
+                )
+                .toList()
+              ..sort())
+            .join('|');
     if (fingerprint == _activityFingerprint) return;
     _activityFingerprint = fingerprint;
     if (sessions.isEmpty) return;

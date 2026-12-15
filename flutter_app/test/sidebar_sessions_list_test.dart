@@ -285,6 +285,43 @@ void main() {
     },
   );
 
+  test('last-message order is independent of hydration order', () async {
+    final first = await persistSession(userText: 'first-message');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final second = await persistSession(userText: 'second-message');
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final third = await persistSession(userText: 'third-message');
+
+    final forward = await manager.withLastMessages([first, second, third]);
+    final reverse = await manager.withLastMessages([third, second, first]);
+
+    expect(reverse.map((m) => m.id), forward.map((m) => m.id));
+    expect(forward.map((m) => m.id), [third.id, second.id, first.id]);
+  });
+
+  testWidgets('a newly hydrated row never waits for the activity refresh', (
+    tester,
+  ) async {
+    final old = await ageSession(await persistSession(userText: 'old-local'));
+    await tester.pumpWidget(
+      harness(persisted: [old], sessionInfoNames: {old.id: 'old-local'}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('old-local'), findsOneWidget);
+
+    // Simulates the next Drive snapshot: the previous last-message cache is
+    // still warm, while this remote row has not had its tail scan yet.
+    final remote = await persistSession(userText: 'fresh-remote-chat');
+    await tester.pumpWidget(
+      harness(
+        persisted: [old, remote],
+        sessionInfoNames: {old.id: 'old-local', remote.id: 'fresh-remote-chat'},
+      ),
+    );
+
+    expect(find.textContaining('fresh-remote-chat'), findsOneWidget);
+  });
+
   testWidgets('shows the session_info name; the app-local rename wins', (
     tester,
   ) async {
