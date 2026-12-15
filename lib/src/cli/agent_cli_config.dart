@@ -101,6 +101,7 @@ final class AgentCliConfig {
     this.providerExportIterationsOverride,
     this.presenceStore,
     this.leaseStore,
+    this.leaseTerminal,
     this.networkPresence,
     this.parseExecutor,
     this.sessionName,
@@ -978,6 +979,12 @@ final class AgentCliConfig {
   /// its session's `_owner.json` lease through. Null (tests, web)
   /// disables ownership — today's unenforced multi-writer behavior.
   final FileSessionLeaseStore? leaseStore;
+
+  /// The owning terminal id for the lease sidecar (gh-2764 AC3): the
+  /// boot's `TTY` (the host wires it); null renders `tty unknown` in the
+  /// viewer banner (E12). Diagnostic metadata only — never an
+  /// authorization input.
+  final String? leaseTerminal;
 
   /// Optional session name to resume or create on startup.
   final String? sessionName;

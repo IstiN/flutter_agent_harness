@@ -259,6 +259,127 @@ void main() {
     });
   });
 
+  group('AC6 — the watchdog covers the SM validation dispatch arm '
+      '(gh-2768)', () {
+    test('watchdog arms on workflow_dispatch validation runs of a PR head', () {
+      // The 2026-09 machine-loop redesign (gh-1537, the ci.yml `on:` block)
+      // made a workflow_dispatch on the PR head the SINGLE pre-merge gate:
+      // pushes fire no CI and pull_request events never reach this
+      // workflow any more, so the watchdog's PR arm is dead code and the
+      // tag arm covers only release pushes. Live repro: the pr-2768
+      // validation dispatch (run 49359735822, workflow_dispatch on
+      // dependabot/github_actions/github-actions-40ff5f2969) lost its
+      // self-hosted runner mid-`flutter build ios` — the gh-2358 signature
+      // (job `failure`, mid-flight + trailing steps frozen at `null`, no
+      // `failed` step); scripts/watchdog_trip_check.sh trips `true` on
+      // that exact jobs document, yet the watchdog job stayed `skipped`
+      // because the `if` never arms on workflow_dispatch. The quality
+      // gate reddened on the platform class, the SM stamped every
+      // required context red, and the PR sat red with no self-heal.
+      final condition = watchdog!['if'].toString();
+      expect(
+        condition,
+        contains("github.event_name == 'workflow_dispatch'"),
+        reason:
+            'the validation dispatch IS the pre-merge gate — a degraded-'
+            'runner kill on it must get the same one-shot retrigger the '
+            'tag arm already has',
+      );
+      expect(
+        condition,
+        contains("github.ref != 'refs/heads/main'"),
+        reason:
+            'main dispatches are the release arm (releaseDryRun/'
+            'releaseDispatch, gh-1172) — the tag push arm already covers '
+            'the release gate and a main-dispatch retrigger would fire a '
+            'full gate on main; scope the new arm to PR-head/dev refs',
+      );
+      expect(
+        condition,
+        contains("!startsWith(github.ref, 'refs/tags/v')"),
+        reason:
+            'a tag ref under dispatch is release flow — the push arm '
+            'already covers it; excluding tags here keeps exactly one '
+            'watchdog per gate',
+      );
+      expect(
+        condition,
+        contains('always()'),
+        reason:
+            'the dispatch arm must keep the always() verdict — the '
+            'watchdog evaluates precisely when legs fail',
+      );
+    });
+
+    test('the dispatch arm has a one-shot retrigger remedy scoped per head '
+        'SHA', () {
+      // The remedy steps are event-scoped: the empty-commit push rides
+      // `pull_request` (dead but kept, AC1) and the tag retrigger rides
+      // `push` + v* tags (gh-2290). The dispatch arm needs its OWN remedy
+      // step: `gh workflow run ci.yml --ref <branch>` — a fresh runner
+      // allocation on the exact PR-head tree, never `gh run rerun` (a
+      // rerun reallocates into the same degraded pool, issue #194). The
+      // tag arm's per-ref loop guard cannot work here — a PR branch
+      // legitimately accumulates validation dispatches — so the one-shot
+      // budget is counted per HEAD SHA: prior non-cancelled
+      // workflow_dispatch runs of this workflow on this ref whose
+      // headSha == the triggering run's GITHUB_SHA. The triggering run
+      // itself counts (gh-2675 verdict-awareness: a cancelled run is
+      // never a verdict), so the first kill fires one retrigger; if the
+      // retrigger dies the same way the count reaches 2 and the chain
+      // stops.
+      final steps = ((watchdog!['steps'] as YamlList).map(
+        (s) => s as YamlMap,
+      )).toList();
+      final remedies = steps
+          .where(
+            (s) => (s['if']?.toString() ?? '').contains(
+              "github.event_name == 'workflow_dispatch'",
+            ),
+          )
+          .toList();
+      expect(
+        remedies,
+        isNotEmpty,
+        reason:
+            'arming the watchdog on the dispatch arm without a '
+            'dispatch-scoped remedy step scans, trips — and does '
+            'nothing',
+      );
+      final remedy = remedies.first;
+      expect(
+        (remedy['if'] as String).contains("steps.trip.outputs.trip"),
+        isTrue,
+        reason: 'the remedy fires only off the trip decision',
+      );
+      final script = (remedy['run'] as String?) ?? '';
+      expect(
+        script,
+        contains('gh workflow run ci.yml'),
+        reason:
+            'a fresh allocation is a fresh dispatch of the gate on the '
+            'same ref (gh-2290 remedy shape)',
+      );
+      expect(
+        script,
+        contains('headSha'),
+        reason:
+            'the loop guard must count prior runs PER HEAD SHA — a '
+            'per-ref guard would see the PR branch prior validation '
+            'runs and never fire',
+      );
+      final env = remedy['env'] ?? YamlMap();
+      expect(
+        env['HEAD_SHA'].toString(),
+        contains('github.sha'),
+        reason:
+            'the guard anchors on the TRIGGERING run’s head sha '
+            '(github.sha), not the branch tip at remedy time — a '
+            'mid-run push must not dodge or void the budget',
+      );
+    });
+  });
+
   group('AC2 — the trip decision is a network-free repo script', () {
     test('scripts/watchdog_trip_check.sh exists and contracts trip=<bool>', () {
       final script = File('scripts/watchdog_trip_check.sh');
@@ -779,7 +900,11 @@ void main() {
       final steps = _jobSteps(jobs, 'watchdog');
       final tagStep = steps
           .where(
-            (s) => (s['run']?.toString() ?? '').contains('gh workflow run'),
+            (s) =>
+                (s['run']?.toString() ?? '').contains('gh workflow run') &&
+                (s['if']?.toString() ?? '').contains(
+                  "github.event_name == 'push'",
+                ),
           )
           .toList();
       expect(
@@ -788,7 +913,9 @@ void main() {
         reason:
             'gh-2290: the tag arm needs its own retrigger — tags '
             'cannot take an empty-commit push (moving a v* tag would '
-            're-trigger the release flow)',
+            're-trigger the release flow). Scoped to the push arm: '
+            'gh-2768 added a second, workflow_dispatch-scoped remedy '
+            'for the SM validation gate',
       );
       final run = tagStep.single['run'].toString();
       expect(
@@ -802,7 +929,11 @@ void main() {
       final steps = _jobSteps(jobs, 'watchdog');
       final tagStep = steps
           .where(
-            (s) => (s['run']?.toString() ?? '').contains('gh workflow run'),
+            (s) =>
+                (s['run']?.toString() ?? '').contains('gh workflow run') &&
+                (s['if']?.toString() ?? '').contains(
+                  "github.event_name == 'push'",
+                ),
           )
           .single;
       final run = tagStep['run'].toString();
@@ -831,56 +962,57 @@ void main() {
       );
     });
 
-    test(
-      'gh-2675: the guard counts BEHAVIORALLY — run the actual jq program '
-      'from ci.yml against a fixture (the string assertion alone passed '
-      'green while the single-L spelling made the filter a no-op)',
-      () {
-        final steps = _jobSteps(jobs, 'watchdog');
-        final tagStep = steps
-            .where(
-              (s) =>
-                  (s['run']?.toString() ?? '').contains('gh workflow run'),
-            )
-            .single;
-        final run = tagStep['run'].toString();
-        final match = RegExp("--jq '([^']+)'").firstMatch(run);
-        expect(
-          match,
-          isNotNull,
-          reason: 'the one-shot guard must carry a jq program',
-        );
-        final program = match!.group(1)!;
-        // The v1.0.849 census shape: one factory-cancelled dispatch, one
-        // in-flight dispatch, one concluded-green dispatch, one
-        // concluded-red dispatch. A verdict-aware count is 3 (the
-        // cancelled one is not a verdict); the broken single-L filter
-        // counted 4 and suppressed the retrigger forever.
-        final fixture = File(
-          '${Directory.systemTemp.path}/gh2675_watchdog_guard_fixture.json',
-        )..writeAsStringSync(
+    test('gh-2675: the guard counts BEHAVIORALLY — run the actual jq program '
+        'from ci.yml against a fixture (the string assertion alone passed '
+        'green while the single-L spelling made the filter a no-op)', () {
+      final steps = _jobSteps(jobs, 'watchdog');
+      final tagStep = steps
+          .where(
+            (s) =>
+                (s['run']?.toString() ?? '').contains('gh workflow run') &&
+                (s['if']?.toString() ?? '').contains(
+                  "github.event_name == 'push'",
+                ),
+          )
+          .single;
+      final run = tagStep['run'].toString();
+      final match = RegExp("--jq '([^']+)'").firstMatch(run);
+      expect(
+        match,
+        isNotNull,
+        reason: 'the one-shot guard must carry a jq program',
+      );
+      final program = match!.group(1)!;
+      // The v1.0.849 census shape: one factory-cancelled dispatch, one
+      // in-flight dispatch, one concluded-green dispatch, one
+      // concluded-red dispatch. A verdict-aware count is 3 (the
+      // cancelled one is not a verdict); the broken single-L filter
+      // counted 4 and suppressed the retrigger forever.
+      final fixture =
+          File(
+            '${Directory.systemTemp.path}/gh2675_watchdog_guard_fixture.json',
+          )..writeAsStringSync(
             '[{"conclusion":"cancelled"},{"conclusion":null},'
             '{"conclusion":"success"},{"conclusion":"failure"}]',
           );
-        try {
-          final result = Process.runSync('jq', ['-r', program, fixture.path]);
-          expect(
-            result.exitCode,
-            0,
-            reason: 'the jq program from ci.yml must parse: ${result.stderr}',
-          );
-          expect(
-            result.stdout.toString().trim(),
-            '3',
-            reason:
-                'the cancelled dispatch must NOT count; the in-flight '
-                '(null conclusion) and both concluded dispatches must',
-          );
-        } finally {
-          fixture.deleteSync();
-        }
-      },
-    );
+      try {
+        final result = Process.runSync('jq', ['-r', program, fixture.path]);
+        expect(
+          result.exitCode,
+          0,
+          reason: 'the jq program from ci.yml must parse: ${result.stderr}',
+        );
+        expect(
+          result.stdout.toString().trim(),
+          '3',
+          reason:
+              'the cancelled dispatch must NOT count; the in-flight '
+              '(null conclusion) and both concluded dispatches must',
+        );
+      } finally {
+        fixture.deleteSync();
+      }
+    });
 
     test('the PR arm keeps its empty-commit retrigger', () {
       final stepsText = ciText;

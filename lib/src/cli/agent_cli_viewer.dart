@@ -73,10 +73,13 @@ final class HeadlessLeaseClaimAcquired extends HeadlessLeaseClaim {
 /// A live owner blocked the claim: banner + exit 3 (never a second
 /// writer).
 final class HeadlessLeaseClaimBlocked extends HeadlessLeaseClaim {
-  const HeadlessLeaseClaimBlocked(this.lease);
+  const HeadlessLeaseClaimBlocked(this.lease, this.sessionPath);
 
   /// The owner's live lease (banner material).
   final SessionLease lease;
+
+  /// The blocked session's JSONL path (banner identity, gh-2764 AC3).
+  final String sessionPath;
 }
 
 /// The store could not prove the session free on an enforceable backend:
@@ -112,6 +115,7 @@ extension AgentCliLease on AgentCli {
       bootId: leaseBootId,
       pid: config.processId ?? 0,
       sessionName: await session.getSessionName(),
+      tty: config.leaseTerminal,
     );
 
     switch (result) {
@@ -120,7 +124,8 @@ extension AgentCliLease on AgentCli {
         if (replaced != null) {
           io.writeln(
             tuiWarning(
-              'lease: previous owner ${leaseOwnerLabel(replaced.host)} '
+              'lease: previous owner '
+              '${leaseOwnerLabel(sanitizeOneLine(replaced.host))} '
               '(pid ${replaced.pid}) looks dead (stale) — driving fresh',
             ),
           );
@@ -129,8 +134,9 @@ extension AgentCliLease on AgentCli {
         await _enterViewerMode(lease: lease, meta: meta);
       case LeaseUnenforced():
         // E5 fail-open: a backend WITHOUT atomic rename never blocks
-        // opening a session — drive without enforcement.
-        break;
+        // opening a session — drive without enforcement, loudly (gh-2764
+        // AC9: fail-open may never be silent).
+        _warnOwnershipUnconfirmed();
       case LeaseRefused(:final reason):
         // #2138: the store could not prove the session free on an
         // enforceable backend — a second writer may be live. Refuse the
@@ -172,6 +178,10 @@ extension AgentCliLease on AgentCli {
   Future<void> reclaimAfterSwitch(Session? previousSession) async {
     await releaseSessionLease();
     if (await claimSessionLease()) return;
+    // gh-2764: the restore/stop arms abandon the TARGET session — its
+    // deferred resume cap must never fire against the restored (already
+    // capped) previous session, nor against an unclaimed one.
+    resumeCapPending = false;
     if (previousSession != null) {
       session = previousSession;
       notifyPluginSessionReady();
@@ -216,18 +226,33 @@ extension AgentCliLease on AgentCli {
       bootId: leaseBootId,
       pid: config.processId ?? 0,
       sessionName: await session.getSessionName(),
+      tty: config.leaseTerminal,
     );
     switch (result) {
       case LeaseAcquired():
         heldLeasePath = meta.path;
         return const HeadlessLeaseClaimAcquired();
       case LeaseBlocked(:final lease):
-        return HeadlessLeaseClaimBlocked(lease);
+        return HeadlessLeaseClaimBlocked(lease, meta.path);
       case LeaseUnenforced():
+        _warnOwnershipUnconfirmed();
         return const HeadlessLeaseClaimAcquired();
       case LeaseRefused(:final reason):
         return HeadlessLeaseClaimRefused(reason);
     }
+  }
+
+  /// The E5 fail-open voice (gh-2764 AC9): a backend without atomic
+  /// rename (or a store that cannot read the sidecar) keeps driving, but
+  /// NEVER silently — every co-drive-capable open says so, once per
+  /// claim.
+  void _warnOwnershipUnconfirmed() {
+    io.writeln(
+      tuiWarning(
+        'lease: ownership unconfirmed on this filesystem — another '
+        'process may also drive this session',
+      ),
+    );
   }
 
   /// Resolves the headless/wire-serve lease gate (#428 + #2138):
@@ -241,8 +266,10 @@ extension AgentCliLease on AgentCli {
     switch (claim) {
       case HeadlessLeaseClaimAcquired():
         return null;
-      case HeadlessLeaseClaimBlocked(:final lease):
-        io.writeln(viewerBannerText(lease, stale: false));
+      case HeadlessLeaseClaimBlocked(:final lease, :final sessionPath):
+        io.writeln(
+          viewerBannerText(lease, stale: false, sessionPath: sessionPath),
+        );
         return 3;
       case HeadlessLeaseClaimRefused(:final reason):
         io.writeln(
@@ -339,7 +366,15 @@ extension AgentCliLease on AgentCli {
   Future<void> printViewerBannerIfAny() async {
     final viewer = this.viewer;
     if (viewer == null) return;
-    io.writeln(tuiWarning(viewerBannerText(viewer.lease, stale: viewer.stale)));
+    io.writeln(
+      tuiWarning(
+        viewerBannerText(
+          viewer.lease,
+          stale: viewer.stale,
+          sessionPath: viewer.sessionPath,
+        ),
+      ),
+    );
   }
 
   /// Viewer composer line → the owner's mailbox with CLI attribution.
@@ -497,6 +532,62 @@ extension AgentCliLease on AgentCli {
 /// fs outage stays visible without spamming every ~4s tick.
 @internal
 const leaseBeatAlarmEvery = 3;
+
+/// What a viewer may do with a slash command (gh-2764 UT-5/AC2). The
+/// policy is central: every dispatch path asks THIS verdict, so a new
+/// driver-shaped command lands on the safe side by default.
+///
+/// Deliberately NOT `@internal`: the rework lap publishes the gate
+/// through `agent_cli.dart`'s export show-clause (the facade files
+/// resolve it there, the policy test imports the barrel), and
+/// `--fatal-warnings` rejects re-exported internal members
+/// (`invalid_export_of_internal_element`) — the file's own precedent
+/// (`viewerRowText`/`viewerBacklogSlice`/`viewerStaleNotice`) is
+/// exported-and-public.
+enum ViewerCommandVerdict {
+  /// Read-only/local display — safe for a viewer.
+  allowed,
+
+  /// An intentional attachment switch (`/reset`, `/session` …): leaves
+  /// the viewer, claims the target before any owner work.
+  switchOperation,
+
+  /// Driver/owner-session mutation — refused loudly, never executed
+  /// against a cached branch.
+  refused,
+}
+
+/// The viewer capability policy for one slash command (gh-2764 AC2/E10):
+/// read-only/navigation/exit run; the switch family intentionally leaves
+/// the attachment and claims its target; EVERYTHING else — compaction,
+/// model/provider/key changes, modes, approvals, settings, skills,
+/// agent runners — is refused. Unknown commands refuse too: a viewer has
+/// no business executing commands the driver owns.
+ViewerCommandVerdict viewerCommandPolicy(String command) {
+  final normalized = command.toLowerCase();
+  const local = {'/exit', '/help', '/stats', '/tasks', '/transcript'};
+  if (local.contains(normalized)) return ViewerCommandVerdict.allowed;
+  const switches = {
+    '/reset',
+    '/session',
+    '/session-new',
+    '/sessions',
+    '/resume',
+    '/handoff',
+  };
+  if (switches.contains(normalized)) {
+    return ViewerCommandVerdict.switchOperation;
+  }
+  return ViewerCommandVerdict.refused;
+}
+
+/// The one loud refusal line for a viewer's denied command: names the
+/// command, states why, and hands both escape routes (gh-2764 AC3/E10).
+String viewerCommandRefusal(String command) =>
+    'viewer: $command drives the session of the agent already running '
+    'here — refused. Type /reset for a new independent session (or run '
+    'bare `fa`); close and reopen this session to drive it yourself '
+    'once the owner is done.';
 
 /// Plain text of one transcript row as a viewer renders it (styles are
 /// applied by the caller; dimming and bolding are presentation). The

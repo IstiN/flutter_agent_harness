@@ -33,16 +33,19 @@ enum StopReason {
   aborted,
 }
 
-/// finish_reason retryability classification (issue #312).
+/// finish_reason retryability classification (issue #312, gh-2763).
 ///
-/// Vendor finish_reasons are tri-state at the wire: TRANSIENT failures
+/// Vendor finish_reasons are four-state at the wire: TRANSIENT failures
 /// heal on replay, TERMINAL ones (policy/refusal family) never retry —
-/// retrying a filter is a safety bug — and UNKNOWN vendor words default
-/// to transient so a new term degrades to a retry instead of killing the
-/// turn (that terminal-by-default was the #312 bug). Unknown words are
-/// loud-logged via [onUnknownFinishReason] so the table grows from
-/// production logs.
-enum FinishReasonClass { transient, terminal, unknown }
+/// retrying a filter is a safety bug — NON-REPLAYABLE catalogued words
+/// (the repetition-loop class) cannot be regenerated from the same
+/// model-visible context — the repetitive prefix is the poison, so no
+/// retry, resume anchor, or failover may rebuild the answer — and
+/// UNKNOWN vendor words default to transient so a new term degrades to a
+/// retry instead of killing the turn (that terminal-by-default was the
+/// #312 bug). Unknown words are loud-logged via [onUnknownFinishReason]
+/// so the table grows from production logs.
+enum FinishReasonClass { transient, terminal, nonReplayable, unknown }
 
 /// TRANSIENT finish_reasons, vendor-tagged:
 /// - `network_error` — generic wire-level word (several vendors);
@@ -61,8 +64,18 @@ const _terminalFinishReasons = {
   'refusal',
 };
 
+/// NON-REPLAYABLE finish_reasons (gh-2763): the provider's repetition/loop
+/// guard. The answer cannot be regenerated automatically from the same
+/// model-visible context — the repetitive partial is the poison — so the
+/// verdict is final for the answer: no same-context retry, no resume
+/// anchor, no model/key failover. Distinct from [terminal]: a filter keeps
+/// its content-filter UX, this class names the loop and the actual
+/// recovery state. Catalogued from the observed 2026-12-14 incident only;
+/// speculative aliases (`repetition`, …) deliberately stay unknown.
+const _nonReplayableFinishReasons = {'repeat'};
+
 /// Classifies a raw wire finish_reason ([AssistantMessage.rawStopReason]).
-/// Anything outside both sets is [FinishReasonClass.unknown].
+/// Anything outside the three sets is [FinishReasonClass.unknown].
 FinishReasonClass classifyFinishReason(String reason) {
   final key = reason.trim().toLowerCase();
   if (_transientFinishReasons.contains(key)) {
@@ -71,7 +84,39 @@ FinishReasonClass classifyFinishReason(String reason) {
   if (_terminalFinishReasons.contains(key)) {
     return FinishReasonClass.terminal;
   }
+  if (_nonReplayableFinishReasons.contains(key)) {
+    return FinishReasonClass.nonReplayable;
+  }
   return FinishReasonClass.unknown;
+}
+
+/// The shared replay predicate over the finish taxonomy (gh-2763): the
+/// ONE decision the transient ladder, the mid-answer wrapper, the
+/// fallback chain, and the queue classifier consult. Positive allowlist —
+/// only `transient` and `unknown` may rebuild the answer; `terminal` and
+/// `nonReplayable` are final (each with its own UX), so a future class
+/// defaults to no-replay. Invariant (gh-2763 UT-3): identical to the
+/// legacy `cls != terminal` decision on every legacy value.
+bool finishReasonClassReplays(FinishReasonClass cls) =>
+    cls == FinishReasonClass.transient || cls == FinishReasonClass.unknown;
+
+/// Whether [message] is a catalogued non-replayable finish failure (the
+/// repetition-loop class, gh-2763): the structured verdict only — never
+/// user-visible prose. Hosts key the failed-turn recovery framing and the
+/// model-context quarantine on this.
+bool isNonReplayableFinishFailure(AssistantMessage message) =>
+    finishReasonRetryClass(message) == FinishReasonClass.nonReplayable;
+
+/// gh-2763 quarantine: [message] unchanged unless it is a catalogued
+/// non-replayable failure — then a content-stripped twin. The repetitive
+/// partial never re-enters a retry, a fallback model, a compaction
+/// request, or the next answer request; the transcript itself keeps the
+/// original (display + session forensics).
+Message quarantineRepetitionPayload(Message message) {
+  if (message is! AssistantMessage) return message;
+  if (!isNonReplayableFinishFailure(message)) return message;
+  if (message.content.isEmpty) return message;
+  return message.copyWith(content: const []);
 }
 
 /// The loud log for UNKNOWN finish_reasons (the #312 cataloguing hook):

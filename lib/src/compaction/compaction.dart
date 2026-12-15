@@ -249,6 +249,15 @@ String serializeConversation(List<Message> messages) {
   final parts = <String>[];
 
   for (final msg in messages) {
+    // gh-2763 quarantine: a catalogued non-replayable failure serializes
+    // as a fixed one-line marker — the repetitive text never enters the
+    // summarization prompt, but the message itself stays in the chunk so
+    // the fold's hide bookkeeping still covers it (a skipped message
+    // would never be hidden and the payload would stay live in context).
+    if (msg is AssistantMessage && isNonReplayableFinishFailure(msg)) {
+      parts.add('[Assistant]: [repetition loop output withheld]');
+      continue;
+    }
     switch (msg) {
       case UserMessage(:final content):
         _serializeUserMessage(content, parts);

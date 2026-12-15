@@ -236,7 +236,10 @@ export 'agent_cli_viewer.dart'
         AgentCliLease,
         viewerRowText,
         viewerBacklogSlice,
-        viewerStaleNotice;
+        viewerStaleNotice,
+        ViewerCommandVerdict,
+        viewerCommandPolicy,
+        viewerCommandRefusal;
 export 'session_commands.dart' show AgentCliSessionCommands;
 
 // W4-6 providers-a: the former parts below are real libraries now.
@@ -1341,6 +1344,13 @@ class AgentCli {
   @internal
   late final String leaseBootId = FileSessionLeaseStore.newBootId();
 
+  /// The two-phase open (gh-2764 AC1): the resumed session loaded with
+  /// its resume-cap DEFERRED — the cap (an owner effect: LM pass, trim
+  /// receipt, compaction records) runs only after the lease claim, and
+  /// never for a viewer. [capResumedContextIfOwner] consumes this.
+  @internal
+  bool resumeCapPending = false;
+
   /// Consecutive lease-heartbeat IO failures (#2257): the alarm counter —
   /// a hiccup keeps ownership and retries; persistence re-alarms every
   /// [leaseBeatAlarmEvery] failed beats without demoting. Zeroed on
@@ -2425,6 +2435,21 @@ class AgentCli {
   /// it with the fresh turn.
   @internal
   bool runAbortRequested = false;
+
+  /// gh-2763: the settled turn failed with a catalogued non-replayable
+  /// repetition-loop verdict (`finish_reason: repeat`). Set in
+  /// [runPrompt] when the last assistant message carries the structured
+  /// verdict, read by [afterRun] for the failed-turn recovery framing
+  /// (`recovering context after a failed repetition turn` → one existing
+  /// post-run pass → honest result), reset with the fresh turn in
+  /// [beginUserPrompt].
+  @internal
+  bool repetitionLoopFailureTurn = false;
+
+  /// gh-2763: the current real user turn's start clock — the recovery
+  /// diagnostic's elapsed basis. Null while no real turn is active.
+  @internal
+  DateTime? repetitionFailureAt;
 
   /// gh-1929: a submit's pre-flight compaction was cancelled by the user
   /// (the prompt was never sent) — the TUI submit boundary consumes this

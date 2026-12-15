@@ -695,6 +695,7 @@ extension AgentCliCompactionRun on AgentCli {
   Future<bool> maybeAutoCompact({
     bool forceE1Pass = false,
     bool postRun = false,
+    void Function()? onTriggered,
   }) async {
     final session = this.session;
     if (session == null) return false;
@@ -719,7 +720,13 @@ extension AgentCliCompactionRun on AgentCli {
     // ...and at or over the window (in the regime) the pass is the
     // hide-only relief — the owner's live test: skipping there grew the
     // context to 114% with no pass ever running.
-    if (_softWindow) return _softWindowRelief(tokens);
+    // gh-2763: the failed-turn recovery framing wraps the soft-window
+    // relief too — the regime's hide-only cut IS the recovery pass, so
+    // the announce must fire when it will actually run (never on the
+    // skip branches below), and the outcome line reads the verdict.
+    if (_softWindow) {
+      return _softWindowRelief(tokens, onTriggered: onTriggered);
+    }
     // gh-2423 C3: the honest near-limit notice rides the trigger's own
     // basis, ahead of the hard/soft gates — once per compaction cycle.
     // It sits AFTER both regime branches on purpose (gh-2411 × gh-2423):
@@ -741,6 +748,9 @@ extension AgentCliCompactionRun on AgentCli {
       tokens: tokens,
     );
     if (trigger == null) return false;
+    // gh-2763: the failed-turn recovery announce fires only when a pass
+    // will actually run — the caller's framing wraps the pass exactly.
+    onTriggered?.call();
     pushBusyPhase('Compacting context…');
     logDiagnostic('auto-compact start sid=$logSid tokens=$tokens');
     // gh-2423 C3: the hide snapshot the post-hide notice counts against.
@@ -1001,7 +1011,11 @@ extension AgentCliCompactionRun on AgentCli {
   /// [maybeAutoCompact] returns here, before its own hide snapshot and
   /// notice, so the pass is never reported twice; a pass that hid
   /// nothing prints none.
-  Future<bool> _softWindowRelief(int tokens, {Session? session}) async {
+  Future<bool> _softWindowRelief(
+    int tokens, {
+    Session? session,
+    void Function()? onTriggered,
+  }) async {
     // gh-241 follow-up #5 (F3/R6): the relief is an in-memory cut — an
     // UNMEASURED estimate never makes it, at the first prompt's pre-flight
     // as little as at boot. The request goes out as is (provider truth
@@ -1023,6 +1037,9 @@ extension AgentCliCompactionRun on AgentCli {
       );
       return false;
     }
+    // gh-2763: the announce fires only after every skip branch — a
+    // pass will actually run now.
+    onTriggered?.call();
     final relieved = await relieveOverWindow(
       agent.state.messages,
       session: session,
@@ -1108,6 +1125,29 @@ extension AgentCliCompactionRun on AgentCli {
       '$site sid=$logSid — dropped $leading leading non-user '
       'message(s) so the request opens on a user turn',
     );
+  }
+
+  /// The two-phase open's owner-half (gh-2764 AC1): runs the deferred
+  /// resume boot cap ONCE, and only for the OWNER — a viewer stands down
+  /// with zero cap effects (no provider call, no trim receipt, no
+  /// compaction record). Called right after every lease-claim point
+  /// (interactive boot, headless gate, wire-serve boot, /session
+  /// switch).
+  /// Internal: shared across the agent_cli facade files.
+  @internal
+  Future<void> capResumedContextIfOwner() async {
+    if (!resumeCapPending) return;
+    resumeCapPending = false;
+    final session = this.session;
+    if (session == null) return;
+    if (viewer != null) {
+      logDiagnostic(
+        'resume boot cap skipped sid=$logSid — viewer attachment; the '
+        'driving owner owns compaction',
+      );
+      return;
+    }
+    await capResumedContext(session);
   }
 
   /// Internal: shared across the agent_cli facade files.
@@ -1406,6 +1446,13 @@ extension AgentCliCompactionRun on AgentCli {
   Future<void> runManualCompact() async {
     final session = this.session;
     if (session == null) return;
+    // gh-2764 (AC2, defence in depth): a viewer never compacts the
+    // owner's session — the central gate refuses /compact, and this
+    // guard keeps any future caller honest too.
+    if (viewer != null) {
+      io.writeln(tuiError(viewerCommandRefusal('/compact')));
+      return;
+    }
     if (agent.state.messages.isEmpty) {
       io.writeln('nothing to compact');
       return;
