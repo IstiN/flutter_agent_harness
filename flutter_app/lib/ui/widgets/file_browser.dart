@@ -353,6 +353,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     widget.fsRevision?.addListener(_onFsRevision);
+    _driveContentVersion = widget.driveSyncController?.contentVersion ?? -1;
     widget.driveSyncController?.addListener(_onDriveSync);
     // gh-2631 R1 trigger arming: Files-visible starts the pull cadence
     // (open + every interval while visible) — the controller's contract.
@@ -369,6 +370,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.driveSyncController != widget.driveSyncController) {
       oldWidget.driveSyncController?.removeListener(_onDriveSync);
+      _driveContentVersion = widget.driveSyncController?.contentVersion ?? -1;
       widget.driveSyncController?.addListener(_onDriveSync);
       _armDriveSync(widget.driveSyncController);
     }
@@ -408,6 +410,7 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
   /// synchronously — a swapped controller must never leave its timer
   /// behind (widget-test pending-timer leak).
   DriveSyncController? _driveSyncArmed;
+  var _driveContentVersion = -1;
 
   void _armDriveSync(DriveSyncController? next) {
     if (identical(_driveSyncArmed, next)) return;
@@ -426,9 +429,12 @@ class _FileBrowserState extends State<FileBrowser> with WidgetsBindingObserver {
 
   /// Host-side search capsule typed into — re-run the (cheap) name filter.
   void _onDriveSync() {
-    // A settled pull changes the HydratingEnv listing, not only the sync
-    // badge. Re-read it; otherwise a root opened before the initial pull
-    // keeps its stale folders (notably /uploads) for the whole panel life.
+    // ChangeNotifier also fires for no-op periodic pulls and status-only
+    // updates. Reload the listing ONLY for a real snapshot-content change;
+    // otherwise the panel reloads (and loses its current folder) forever.
+    final version = widget.driveSyncController?.contentVersion ?? -1;
+    if (version == _driveContentVersion) return;
+    _driveContentVersion = version;
     if (mounted) unawaited(_load());
   }
 

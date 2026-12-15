@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/flutter_agent_harness.dart';
@@ -30,6 +31,44 @@ final class DriveSyncController extends ChangeNotifier {
   DriveWorkspaceSnapshot? _snapshot;
   Object? lastError;
 
+  /// Changes only when the Files/session-visible snapshot content changes.
+  /// The store's CAS revision increments even for a no-op pull, so it cannot
+  /// drive UI reloads (an unchanged periodic pull used to reload the chat).
+  var _contentVersion = 0;
+  String? _contentFingerprint;
+
+  int get contentVersion => _contentVersion;
+
+  static String _fingerprintOf(DriveWorkspaceSnapshot snapshot) {
+    final files = snapshot.files.entries.toList()
+      ..sort((a, b) => a.key.compareTo(b.key));
+    final pending =
+        snapshot.pending
+            .map(
+              (op) => <String, Object?>{
+                'path': op.path.absolute,
+                'delete': op.delete,
+              },
+            )
+            .toList()
+          ..sort((a, b) => jsonEncode(a).compareTo(jsonEncode(b)));
+    return jsonEncode(<String, Object?>{
+      'files': <String, Object?>{
+        for (final entry in files) entry.key: entry.value.toJson(),
+      },
+      'pending': pending,
+    });
+  }
+
+  void _setSnapshot(DriveWorkspaceSnapshot? next) {
+    final fingerprint = next == null ? null : _fingerprintOf(next);
+    if (fingerprint != _contentFingerprint) {
+      _contentFingerprint = fingerprint;
+      _contentVersion++;
+    }
+    _snapshot = next;
+  }
+
   /// Debounce window for [scheduleFlush] (ticket: 2 s after every captured
   /// write). Injectable so tests run with millisecond windows.
   final Duration flushDebounce;
@@ -46,15 +85,14 @@ final class DriveSyncController extends ChangeNotifier {
   Timer? _flushTimer;
   Timer? _pullTimer;
 
-  /// gh-2699: fires after EVERY pull attempt settles (success or failure) —
-  /// the pull is what materializes remote files into the local store, so a
-  /// host caching a listing (the session manager) re-reads it. Failures are
-  /// announced too: the refresh is idempotent and a stale listing is worse
-  /// than a redundant one.
+  /// The FIRST settled attempt releases boot; later attempts announce only
+  /// a real Files/session-visible change. A periodic pull that merely bumps
+  /// the store CAS revision must not reload the open chat or Files folder.
   final StreamController<void> _contentPulled =
       StreamController<void>.broadcast();
+  var _contentPullAnnounced = false;
 
-  /// Broadcast signal — one event per settled pull of this controller.
+  /// Initial answer plus subsequent content-changing pulls.
   Stream<void> get contentPulled => _contentPulled.stream;
 
   /// Account switch/sign-out advances the fence BEFORE another flush. The
@@ -72,7 +110,7 @@ final class DriveSyncController extends ChangeNotifier {
       throw ArgumentError('identity switch must advance the auth fence');
     }
     _identity = next;
-    _snapshot = null;
+    _setSnapshot(null);
     lastError = null;
     notifyListeners();
     unawaited(refresh());
@@ -318,10 +356,12 @@ final class DriveSyncController extends ChangeNotifier {
     ];
     for (final key in conflicts) {
       try {
-        _snapshot = await engine.resolveConflictAcceptRemote(
-          scope,
-          identity,
-          DrivePath.parse(key),
+        _setSnapshot(
+          await engine.resolveConflictAcceptRemote(
+            scope,
+            identity,
+            DrivePath.parse(key),
+          ),
         );
       } on Object catch (error) {
         lastError = error;
@@ -344,7 +384,7 @@ final class DriveSyncController extends ChangeNotifier {
 
   Future<void> refresh() async {
     try {
-      _snapshot = await engine.store.load(scope.mountKey);
+      _setSnapshot(await engine.store.load(scope.mountKey));
       lastError = null;
       await _autoResolveConflicts();
     } catch (error) {
@@ -371,21 +411,25 @@ final class DriveSyncController extends ChangeNotifier {
   Future<void> pull() => _pull();
 
   /// Every pull arm funnels here (the user/focus arm, the Files-visible
-  /// cadence, [synchronize]) so [contentPulled] covers ALL of them, not just
-  /// the first one (gh-2699 review PRRT_…D269): the pull is the only arm
-  /// that materializes remote files into the local store, so a host caching
-  /// a listing must re-read it after each one.
+  /// cadence, [synchronize]). The first answer releases boot; subsequent
+  /// no-op pulls stay quiet so hosts do not re-open the active transcript
+  /// and Files does not jump out of the folder being browsed.
   Future<void> _pull({bool rethrowUnknown = true}) async {
-    // Signed out there is no network op and no new content — the
-    // announcement would only cost a redundant re-list.
     if (signedOut) return;
+    final versionBefore = _contentVersion;
+    var pulled = false;
     try {
       await _guarded(
         () => engine.pull(scope, _identity!),
         rethrowUnknown: rethrowUnknown,
       );
+      pulled = lastError == null;
     } finally {
-      if (!_contentPulled.isClosed) _contentPulled.add(null);
+      final changed = pulled && versionBefore != _contentVersion;
+      if ((!_contentPullAnnounced || changed) && !_contentPulled.isClosed) {
+        _contentPulled.add(null);
+      }
+      _contentPullAnnounced = true;
     }
   }
 
@@ -404,7 +448,7 @@ final class DriveSyncController extends ChangeNotifier {
   }) async {
     if (signedOut) return;
     try {
-      _snapshot = await action();
+      _setSnapshot(await action());
       lastError = null;
     } on DriveStoreConcurrencyException {
       await refresh();
@@ -433,7 +477,7 @@ final class DriveSyncController extends ChangeNotifier {
 
   Future<void> _run(Future<DriveWorkspaceSnapshot> Function() action) async {
     try {
-      _snapshot = await action();
+      _setSnapshot(await action());
       lastError = null;
     } catch (error) {
       await refresh();

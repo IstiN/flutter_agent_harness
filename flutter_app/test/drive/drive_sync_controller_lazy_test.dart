@@ -235,6 +235,33 @@ void main() {
   });
 
   test(
+    'unchanged periodic pulls do not reload Files or the open session',
+    () async {
+      final (controller, _, provider, _) = await makeController();
+      addTearDown(controller.dispose);
+      provider.records[testDrivePath.absolute] = bytesOf('one');
+      var events = 0;
+      final sub = controller.contentPulled.listen((_) => events++);
+      addTearDown(sub.cancel);
+
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1, reason: 'the first answer releases boot');
+      final version = controller.contentVersion;
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 1, reason: 'same remote content is a no-op');
+      expect(controller.contentVersion, version);
+
+      provider.records['/drive/new-from-other-device.md'] = bytesOf('two');
+      await controller.pull();
+      await Future<void>.delayed(Duration.zero);
+      expect(events, 2, reason: 'a real remote addition still notifies');
+      expect(controller.contentVersion, greaterThan(version));
+    },
+  );
+
+  test(
     'IT-AUTH-1: signed out — zero network, writes queue, sign-in flushes (AC8)',
     () async {
       final (controller, engine, provider, _) = await makeController(

@@ -143,10 +143,16 @@ final class HydratingEnv extends ForwardingFs
     return trimmed;
   }
 
-  /// FileBrowser addresses the current directory as `.`; normalize it to the
-  /// delegate's absolute cwd before testing mount membership.
-  String _effectivePath(String path) =>
-      path == '.' || path.isEmpty ? delegate.cwd : path;
+  /// FileBrowser addresses the cwd as `.` and children relative to it.
+  /// Normalize BOTH forms before testing mount membership: a cloud-only
+  /// `uploads` folder can appear in the root but must not fall through to
+  /// the local delegate when the user enters it (`No such directory`).
+  String _effectivePath(String path) {
+    if (path == '.' || path.isEmpty) return delegate.cwd;
+    if (path.startsWith('/')) return path;
+    final cwd = delegate.cwd;
+    return cwd.endsWith('/') ? '$cwd$path' : '$cwd/$path';
+  }
 
   /// The mounted path relative to [sandboxRoot]: `/sessions/a/b.md` →
   /// `a/b.md`; root-mounted `/sessions/a/b.md` → `sessions/a/b.md`.

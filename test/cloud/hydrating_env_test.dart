@@ -142,6 +142,15 @@ void main() {
       (info) => info.name == 'uploads',
     );
     expect(uploads.kind, FileKind.directory);
+
+    // FileBrowser enters the row with a cwd-relative path, not '/uploads'.
+    final children = await env.listDir('uploads');
+    expect(
+      children.getOrThrow().map((info) => info.name),
+      contains('picture.png'),
+    );
+    final picture = await env.fileInfo('uploads/picture.png');
+    expect(picture.getOrThrow().kind, FileKind.file);
   });
 
   test('whole-sandbox mount: an apps/ write is captured too', () async {

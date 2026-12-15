@@ -714,8 +714,14 @@ final class DriveSyncEngine {
     RemoteDriveItem remote,
     DriveFileState current,
   ) async {
-    if (remote.sha256 == current.localSha256 &&
-        remote.revision == current.remoteRevision) {
+    if (remote.revision == current.remoteRevision &&
+        (remote.sha256 == current.localSha256 ||
+            // An unchanged lazy placeholder is a no-op too. Rebuilding it
+            // stamped lastSyncedAt=now on EVERY periodic pull, which looked
+            // like remote content churn and reloaded the open chat forever.
+            (!current.contentLocal &&
+                !current.dirty &&
+                remote.sha256 == current.remoteSha256))) {
       return null;
     }
     // The full-listing fallback replays the SAME remote base row on every
