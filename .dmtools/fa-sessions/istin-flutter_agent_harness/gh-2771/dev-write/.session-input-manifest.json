@@ -1,0 +1,165 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-15T22:07:51.415Z",
+  "ticketKey": "gh-2771",
+  "headSha": "5e94aae8f7ea420ed8b8597c4dd747bc5e16f852",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:0eda73751b41784f",
+      "size": 953
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:322b878d3c3c2465",
+      "size": 288
+    },
+    "merge_conflicts.md": {
+      "hash": "fnv1a64:2c2f1d932c98d25b",
+      "size": 601
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:6d8a5473f85811a0",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:63a88f4fb06daf60",
+      "size": 14387
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:aad2e504be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:e5059916416b48fd",
+      "size": 3228
+    },
+    "request.md": {
+      "hash": "fnv1a64:0ec06ffc56fc5c00",
+      "size": 6002
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:756539705c91ddf9",
+      "size": 1729
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:eff839e4c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:5413cbc90691d114",
+      "size": 6111
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:0ec06ffc56fc5c00",
+      "size": 6002
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:5cc995cc",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Reply — PRT_kwDOTXdlLc7EhOFb (4 MiB cap straddle)\n\nPicked up and fixed in commit `4b17c0406f` (fix option 1 — trim, not a doc soften).\n\n**What changed** (`lib/src/env/io_execution_env.dart`):\n\n- `_decodeWindow`: when the read stops at the `_boundedReadMaxBytes` cap with no newline found (`decodeLength == null && capped`), the buffer is trimmed by `_tornTailLength` before the strict decode — the exact character-boundary insight the PR applies at newlines, extended to the cap.\n- `_tornTailLength` scans back over continuation bytes to the leading byte and trims only when its declared sequence length runs past the window end; `_utf8LeadLength` rejects non-lead bytes (`< 0xC2`) and invalid 4-byte leads (`0xF5..0xF7` share the 4-one shape but encode nothing — the trim never swallows garbage).\n- EOF paths are untouched: a file truncated mid-sequence is its own bytes, not a read artifact, and still errors strictly. The doc comment on `_boundedReadMaxBytes` now states the trim.\n\n**Tests** (`test/env/io_execution_env_test.dart`), all RED-verified against PR head `71706ef` in a clean worktree before the fix:\n\n- `readTextLines survives a multi-byte char straddling the 4MiB cap when maxLines is never reached inside the window` — the exact probe from this thread (`4 MiB−1 × a`, `E4 B8 AD` straddling the cap, `\\n`, `second\\n`, `maxLines: 2`): failed pre-fix with the reported `FormatException: Unfinished UTF-8 octet sequence (at offset 4194304)`, passes post-fix with the capped prefix returned as-is.\n- Guards (pass on both sides, pin the new invariants): cap hit on a clean ASCII tail returns the prefix unchanged; strict UTF-8 error preserved for a file truncated mid-sequence at EOF; strict error preserved for an invalid leading byte (`0xF5`) at the cap boundary.\n\nBoth changed suites green locally (`dart test test/env test/session`: 805 passed, 1 skipped); `dart analyze` clean; `crap4dart analyze` green. The CRAP-gate refactor that CI flagged on `71706ef` (this same function, comp 14 → 7 via `_scanChunkNewlines` / `_decodeWindow` / `_boundedLines` helpers) rides the same commit range."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:ecadf245",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red at head `4b17c04` — two record-shape gates fail on the new helper signature**\n\nThe `CRAP + duplication` CI job fails on this PR head (run 49604205108, job 152770025563 — `input/ci_failures.md`). The CRAP refactor itself worked (Max CRAP 12.00 — OK), but it introduced an inline unnamed record type in a signature, which this repo's `crap4dart` gates reject:\n\n```\n[FAIL] record_named_fields: 1 positional record fields or .$N accesses\n  lib/src/env/io_execution_env.dart:270: record type '(int, int?)' in signature: 2 unnamed field(s) — name the fields ({int x, ...}) and declare the shape as a typedef\n[FAIL] inline_record_types: 1 inline record types in signatures\n  lib/src/env/io_execution_env.dart:270: inline record type '(int, int?)' in signature — declare the shape as a typedef and reference it by name\n```\n\nReproduced locally on this branch: `dart pub global run crap4dart check --baseline` → exit 2, `Gates: 7 passed, 2 failed` — identical to CI.\n\nFix — this same file already declares the established pattern for exactly this shape (`lib/src/env/io_execution_env.dart:29-30`: `StringListPair`, `ResultDirectoryPair`):\n\n```dart\n/// Newlines in [chunk] plus the offset just past the newline that\n/// reaches [maxLines] (`null` when the chunk never gets there).\ntypedef _ChunkScan = ({int breaks, int? cutoff});\n\nstatic _ChunkScan _scanChunkNewlines(\n  List<int> chunk,\n  int maxLines,\n  int breaksBefore,\n) {\n  var breaks = breaksBefore;\n  for (var i = 0; i < chunk.length; i++) {\n    if (chunk[i] == 0x0a) {\n      breaks++;\n      if (breaks >= maxLines) return (breaks: breaks, cutoff: i + 1);\n    }\n  }\n  return (breaks: breaks, cutoff: null);\n}\n```\n\nCall site (named-field destructuring, same shape as today):\n\n```dart\nfinal (breaks: chunkBreaks, cutoff: cutoff) = _scanChunkNewlines(\n  chunk,\n  maxLines,\n  breaks,\n);\n```\n\nOne typedef + one signature change clears both gates with no behavior change. The 4 MiB torn-tail logic and its tests are unaffected."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:bf1acac1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "outputs/review_replies/thread_1.md"
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:e9c6f224",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# Reply — PRT_kwDOTXdlLc7EkKS7 (record-shape gates red)\n\nFixed in commit `590dc68e5a`, exactly per this thread's prescription.\n\n**What changed** (`lib/src/env/io_execution_env.dart`):\n\n- New file-level typedef next to the established `StringListPair` / `ResultDirectoryPair` pattern:\n  ```dart\n  typedef _ChunkScan = ({int breaks, int? cutoff});\n  ```\n- `_scanChunkNewlines` signature: `static (int, int?)` → `static _ChunkScan`; both returns now use named fields (`(breaks: breaks, cutoff: i + 1)` / `(breaks: breaks, cutoff: null)`).\n- Call site destructures by name: `final (breaks: chunkBreaks, cutoff: cutoff) = _scanChunkNewlines(chunk, maxLines, breaks);` — same variables, same behavior.\n\n**Verification**:\n\n- `dart pub global run crap4dart check --baseline` → exit 0, `Gates: 9 passed, 4 warned, 20 skipped` (was exit 2, `7 passed, 2 failed` with `record_named_fields` + `inline_record_types` failing at `:270` — both gates now clear).\n- `dart pub global run crap4dart analyze` → exit 0, `Max CRAP: 0.00 — OK (threshold: 12.00)` (the CRAP fix from the previous lap is untouched).\n- `dart analyze lib/src/env/io_execution_env.dart` → no issues; `dart test test/env/io_execution_env_test.dart` → 58 passed.\n\nNo behavior change: the 4 MiB torn-tail trim and its tests are unaffected (full-suite run recorded in the rework response)."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:105c1d5a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-271 fix is correct, analyze-clean, and fully tested (both changed suites green locally — 99 tests; boundary repros + e2e listing probe verified). One CI gate is red: the changelog-entries guard passes for no PR without its own entry file, and this PR adds none.\n\n**Key Issues**:\n- 🚨 **BLOCKING (general — repo-level, no diff line)**: missing changelog entry. `python3 scripts/check_changelog_entry.py` exits 1 exactly as CI runs it (`.github/workflows/ci.yml:646-665`, guard step at `:661`): \"no changelog/entries/<issue-or-pr>-<slug>.md file ADDED\". Add e.g. `changelog/entries/271-straddle-bounded-read.md` (frontmatter `type: fix` / `scope` / `issue: 271` + 1-3 bullets). This is a user-facing fix, so the `no-changelog` label would be wrong.\n- 💡 SUGGESTION `lib/src/env/io_execution_env.dart:301` — residual sibling straddle at the 4 MiB cap (probe-verified: `FormatException … (at offset 4194304)`), contradicting the doc comment's \"partial text is returned as-is\" (`io_execution_env.dart:255-258`). Pre-existing, corrupt-file-only; see inline thread.\n- 🪶 Digest `test/session/session_storage_test.dart` — ~100 format-only churn lines (8 trailing-comma toggles, mixed old/new formatter style; token-verified semantic-neutral beyond imports + the new test). Harmless (CI has no format stage) — diff-size awareness only.\n\n**Next Steps**:\n1. Add `changelog/entries/271-<slug>.md` — clears the static gate; the code fix itself is otherwise mergeable.\n2. Optional: trim the bounded-read buffer to the last complete UTF-8 boundary (or fix the 4 MiB doc comment) per the inline thread."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:357f72e1",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 **SUGGESTION: residual straddle at the 4 MiB cap — same bug class as gh-271, pre-existing**\n\nThe fix itself is correct and verified on this branch: both new boundary repros pass, and a straddling `中` in the discarded window tail now decodes cleanly (ran both changed suites: 99 tests green).\n\nThe sibling case remains unfixed: when `maxLines` is **never reached** inside the window (a single line ≥ `_boundedReadMaxBytes`, `io_execution_env.dart:258`), the full 4 MiB buffer is still strict-decoded, and a multi-byte char straddling the cap boundary throws. Probe on this branch (file = 4 MiB−1 × `a`, `E4 B8 AD` straddling the cap, `\\n`, `second\\n`; `readTextLines(maxLines: 2)`):\n\n```\ncase2 ok=false err=FormatException: Unfinished UTF-8 octet sequence (at offset 4194304)\n```\n\nThat contradicts the doc comment right above the constant (`io_execution_env.dart:255-258`): *\"a single line past 4 MiB is not a header, and the partial text is returned as-is\"* — an `Err` is returned instead, and a listing/catalog consumer would permanently skip that file (the exact gh-271 blast radius).\n\nPre-existing (identical behavior on `origin/main`), and only reachable for corrupt/hostile files — a valid session header's newline always lands in chunk 1 — so this is suggestion-tier. Options: trim the final buffer back to the last complete UTF-8 boundary before the strict decode (the same character-boundary insight this PR applies at newlines), or soften the doc comment to match the actual behavior."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:4b5dff5a",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES (re-review, head `4b17c04`)\n\n**Summary**: Rework verified — the 4 MiB-cap straddle fix (F1) is closed with the torn-tail trim + 4 new tests (103 green locally) and the changelog gate now passes. One CI break remains: the `CRAP + duplication` job fails at this head on two record-shape gates caused by the new inline unnamed record `(int, int?)` at `lib/src/env/io_execution_env.dart:270`.\n\n**Key Issues**:\n- 🚨 **BLOCKING (CI breakage)**: `record_named_fields` + `inline_record_types` gates fail at `lib/src/env/io_execution_env.dart:270` (`input/ci_failures.md`; reproduced locally — `dart pub global run crap4dart check --baseline` → exit 2, `Gates: 7 passed, 2 failed`). Fix via a named-field record typedef — the pattern already used in this same file (`io_execution_env.dart:29-30`). See inline thread.\n- ✅ Registry F1 (residual 4 MiB-cap straddle, 💡) — **fixed**: `_tornTailLength`/`_utf8LeadLength`/`_decodeWindow` trim only genuinely cap-torn tails (`io_execution_env.dart:277-311`, window call at `:388-392`); EOF and garbage-lead strictness preserved and pinned by the new tests, including this finding's exact probe. Locally verified: both suites green (103 tests), new over-cap test passes.\n- ✅ Changelog entry `changelog/entries/271-straddle-bounded-read.md` added — guard passes (`check_changelog_entry.py` exit 0).\n- 🪶 Digest `flutter_app/test/goldens/goldens/session_search_sidebar_*.png` — LFS re-captures ride the branch from the machine's own `[golden-regen]` commit `318c5be8`, unrelated to the ticket; informational gate only.\n- 🪶 Digest `lib/src/env/io_execution_env.dart:373-388` — a file exactly 4 MiB in size that is itself truncated mid-sequence is trimmed (treated as cap artifact) instead of strict-erroring; ultra-pathological, doc-comment nuance only.\n\n**Next Steps**:\n1. Replace the `(int, int?)` inline record with a named-field typedef per the inline thread — clears both red gates; nothing else in the rework needs changing.\n2. Then merge: the gh-271 fix, its F1 follow-up, and the test story are all verified green."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:e2fefa3b",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (re-review, head `6760efc57`)\n\n**Summary**: The rework applies exactly the prescribed fix — `_scanChunkNewlines` now returns a named-field `_ChunkScan` typedef (`lib/src/env/io_execution_env.dart:34,275,284,287,383`), clearing both record-shape gates that red CI on `4b17c04`. Verified locally with grader parity: `dart pub global run crap4dart check --baseline` → exit 0 (`Gates: 9 passed, 4 warned, 20 skipped` — matches green CI), `dart analyze` clean, changelog guard exit 0, and 103 tests green across `test/env` + `test/session`.\n\n**Key Issues**:\n- ✅ Registry F2 (CI red: record-shape gates at `:270`) — **fixed** by the typedef hunk above; both gates pass locally and in CI.\n- ✅ Registry F1 (4 MiB-cap straddle, fixed in the prior lap) — still fixed: torn-tail trim + tests untouched by this delta; the suite stays green.\n- 🪶 Digest `flutter_app/test/goldens/goldens/session_search_sidebar_*.png` — second consecutive machine `[golden-regen]` re-capture on this PR (commit `23a79472`); informational gate only, but the back-to-back flapping is worth an infra look if it recurs on future PRs.\n\n**Next Steps**:\n1. None blocking — the PR is merge-ready as-is. The gh-271 fix, both registry findings, and the full test story are verified green."
+    },
+    {
+      "id": "pr_discussions.md:ai-teammate:2026-12-15:780603a5",
+      "kind": "comment",
+      "author": "ai-teammate",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (confirmation re-run, head `6760efc57`)\n\n**Summary**: The reviewed head is unchanged since the prior APPROVE and every gate re-verified green fresh this run: `dart pub global run crap4dart check --baseline` → exit 0 (`Gates: 9 passed, 4 warned, 20 skipped`), `dart analyze` clean on all three changed Dart files, changelog guard exit 0, and 103 tests green across `test/env/io_execution_env_test.dart` + `test/session/session_storage_test.dart` — matching green CI (`ci_failures.md` absent).\n\n**Key Issues**:\n- ✅ gh-271 fix verified at both boundaries: the 64KB chunk straddle (decode truncates at the maxLines-th newline — always a character boundary) and the 4 MiB cap straddle (`_tornTailLength`/`_decodeWindow` trim only genuinely cap-torn tails; EOF and garbage-lead bytes stay strict). Both registry findings (F1 4 MiB-cap straddle, F2 record-shape CI break) were fixed in laps `4b17c040` / `590dc68e` and remain fixed.\n- 🪶 Digest `flutter_app/test/goldens/goldens/session_search_sidebar_*.png` — machine `[golden-regen]` re-captures only; informational gate, unrelated to the ticket.\n\n**Next Steps**:\n1. None blocking — merge-ready. The gh-271 root cause is fixed, regression-tested, and all quality gates pass."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-15:d9b4b291",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-15",
+      "updatedAt": "2026-12-15",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🛑 stale-cancel 6760efc5776d78a76622f68d5d314ee2a4b05fe1 — stale base at 2026-12-15T20:45:03.474Z\n\nCancelled 1 validation run(s) dispatched on a superseded head of this PR — the silent refresh moved the base and their results would be discarded anyway (gh-846). `cancelled` is not a verdict (gh-755): no fail-validation, no zombie re-dispatch, no red-head count is recorded for these heads — validation re-dispatches only on the current head."
+    }
+  ]
+}
